@@ -34,6 +34,22 @@ fn a_malformed_amount_stays_in_the_new_transaction_form_and_is_not_posted() {
         "12.3.4",
     ));
     assert!(text(&typed).contains("Check the commas and decimal point"));
+    let edit = |seq, value| {
+        first(super::room_support::change_text_seq(
+            &handle,
+            typed.instance,
+            "field/amount",
+            seq,
+            value,
+        ))
+    };
+    let comma = text(&edit(2, "72,5"));
+    assert!(
+        comma.contains("minor=7250") && !comma.contains("Check the commas"),
+        "{comma}"
+    );
+    assert!(text(&edit(3, "1,250")).contains("minor=125000"));
+    let typed = edit(4, "12.3.4");
 
     let _save = tap(&handle, typed.instance, "form/save");
     let rows = reader(&handle)

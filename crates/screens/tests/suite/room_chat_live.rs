@@ -324,7 +324,7 @@ fn without_a_model_the_chat_offers_the_download_on_wifi_or_mobile_data() {
     let composer = drawn.composer.expect("a disabled composer under the card");
     assert!(!composer.enabled);
     assert_eq!(composer.placeholder, "Ready after the download");
-    let mobile = action(&setup.actions, "Use mobile data instead")
+    let mobile = action(&setup.actions, "Use cellular instead")
         .selector_id
         .clone();
     action(&setup.actions, "Download on Wi‑Fi");
@@ -335,12 +335,12 @@ fn without_a_model_the_chat_offers_the_download_on_wifi_or_mobile_data() {
         .setup
         .expect("still setting up");
     assert_eq!(setup.phase(), wire::RoomChatPhase::AskMobileData);
-    assert_eq!(setup.title, "Use mobile data?");
+    assert_eq!(setup.title, "Use cellular?");
     assert!(!setup.size_label.is_empty());
     assert_eq!(
         setup.body,
         format!(
-            "The model is {}. Downloading it now uses that much of your mobile data.",
+            "The model is {}. Downloading it now uses that much of your cellular plan.",
             setup.size_label
         )
     );
@@ -424,7 +424,7 @@ fn a_question_streams_in_and_settles_with_the_row_under_the_latest_answer_and_a_
     let items: Vec<_> = menu.sections.iter().flat_map(|s| &s.items).collect();
     assert_eq!(
         items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
-        ["Rename", "Pin", "Delete"]
+        ["Rename", "Pin", "Move to trash"]
     );
     assert!(items[2].destructive);
 }
@@ -696,7 +696,7 @@ fn waiting_for_wifi_never_lets_the_transfer_use_mobile_data() {
     let setup = thread(shown.room.as_ref().expect("room"))
         .setup
         .expect("the offer shows");
-    let mobile = action(&setup.actions, "Use mobile data instead")
+    let mobile = action(&setup.actions, "Use cellular instead")
         .selector_id
         .clone();
     let asked = phone.tap(shown.instance, &mobile);
@@ -810,7 +810,7 @@ fn a_phone_holding_a_model_the_release_cannot_use_says_chat_needs_a_newer_one() 
     assert!(setup.body.contains("The new one is "), "{}", setup.body);
     assert!(setup.body.contains("MB;"), "{}", setup.body);
     action(&setup.actions, "Download on Wi\u{2011}Fi");
-    action(&setup.actions, "Use mobile data instead");
+    action(&setup.actions, "Use cellular instead");
 }
 
 /// Puts a working model on the phone, with a newer one on offer when `newer`; returns the file
@@ -1027,11 +1027,11 @@ fn a_reopened_source_card_says_when_as_its_own_app_does() {
     assert_eq!(
         metas,
         [
-            "Tue 5 March",
-            "Tue 5 March · 17:00",
+            "5 Mar 2030",
+            "5 Mar 2030 · 17:00",
             "",
-            "Tue 5 March · 11:15–12:30 · Café Lume",
-            "Tue 5 March",
+            "5 Mar 2030 · 11:15–12:30 · Café Lume",
+            "5 Mar 2030",
         ]
     );
 }
@@ -1427,7 +1427,7 @@ fn the_drawer_lists_chats_by_date_marks_the_current_one_and_opens_by_replacing()
             .iter()
             .map(|i| i.label.as_str())
             .collect::<Vec<_>>(),
-        ["Rename", "Pin", "Delete"]
+        ["Rename", "Pin"]
     );
 
     let chat = open(h, "chat", true);
@@ -1493,12 +1493,12 @@ fn deleting_the_open_chat_leaves_for_a_new_one_and_offers_undo() {
     );
     let id = saved["thread_id"].as_str().unwrap();
     let detail = open(h, &format!("chat/{id}"), true);
-    let gone = first(tap(h, detail.instance, "thread/menu/delete"));
+    let gone = first(tap(h, detail.instance, "thread/menu/trash"));
     assert_eq!(gone.room.as_ref().unwrap().key, "chat");
     assert!(status_of(&gone).is_some_and(|line| !line.action_selector_id.is_empty()));
     assert_eq!(
         status_of(&gone).map(|line| line.sentence.clone()),
-        Some("Leave dates moved to trash".to_owned())
+        Some("“Leave dates” moved to trash".to_owned())
     );
     assert!(h.with_vault(|v| Ok(v.chat_threads(1)?)).unwrap().is_empty());
 }

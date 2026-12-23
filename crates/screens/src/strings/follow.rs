@@ -7,16 +7,17 @@ catalog! {
     plain connection_details = ("Connection details", "Connection details");
     plain follow_row = ("Connect {store}", "Connect {store}");
     plain follow_meta = (
-        "Changes on your phone come in. Nothing here is written back.",
-        "Changes on your phone come in. Nothing here is written back."
+        "Changes on your phone come in. Nothing is sent back.",
+        "Changes on your phone come in. Nothing is sent back."
     );
     plain follow_meta_health_connect = (
-        "From Health Connect. Changes on your phone come in. Nothing here is written back.",
-        "From Health Connect. Changes on your phone come in. Nothing here is written back."
+        "From Health Connect. Changes on your phone come in. Nothing is sent back.",
+        "From Health Connect. Changes on your phone come in. Nothing is sent back."
     );
+    plain bring_in = ("Bring in {source}.", "Bring in {source}.");
+    plain bring_in_body = ("New and changed {items} keep coming in. Nothing is sent back.", "New and changed {items} keep coming in. Nothing is sent back.");
+    plain connect = ("Connect", "Connect");
     plain connected = ("Connected", "Connected");
-    plain not_connected = ("Not connected", "Not connected");
-    plain status_label = ("Status", "Status");
     plain last_read = ("Last read", "Last read");
     plain held_photos = ("Photos", "Photos");
     plain held_videos = ("Videos", "Videos");
@@ -72,4 +73,10 @@ catalog! {
     plain source_health = ("your phone’s health data", "your phone’s health data");
     plain source_camera_roll = ("your phone’s photos", "your phone’s photos");
     plain source_files = ("the folder", "the folder");
+    plain items_contacts = ("contacts", "contacts");
+    plain items_calendar = ("events", "events");
+    plain items_reminders = ("reminders", "reminders");
+    plain items_health = ("readings", "readings");
+    plain items_camera_roll = ("photos", "photos");
+    plain items_files = ("files", "files");
 }

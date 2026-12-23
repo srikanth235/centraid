@@ -745,7 +745,7 @@ impl Enter {
         );
         let day = local
             .get(..10)
-            .map(|day| crate::kit::civil::day_month(self.locale, day));
+            .map(|day| crate::kit::civil::short(self.locale, day, ""));
         [
             day.unwrap_or_default(),
             crate::kit::civil::clock_for(self.locale, &local, self.cycle),

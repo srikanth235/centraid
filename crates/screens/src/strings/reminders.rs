@@ -22,7 +22,6 @@ catalog! {
     plain section_details = ("Details", "Details");
     plain section_notes = ("Notes", "Notes");
     plain section_alerts = ("Alerts", "Alerts");
-    plain task_noun = ("Task", "Task");
     plain alert_at_due_time = ("At due time", "At due time");
     plain alert_on_the_day = ("On the day, {time}", "On the day, {time}");
     plain day_alert_hint = ("A reminder for a day with no time sounds at {time} that day.", "A reminder for a day with no time sounds at {time} that day.");
@@ -31,8 +30,6 @@ catalog! {
     plain section_mentioned = ("Mentioned in", "Mentioned in");
     plain earlier_versions_label = ("History", "History");
     plain search_placeholder = ("Search reminders", "Search reminders");
-    plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("No reminder matches “{term}”.", "No reminder matches “{term}”.");
     plain calendar_today_note = ("Tick a reminder here. A row opens in Reminders.", "Tick a reminder here. A row opens in Reminders.");
     plain add_task = ("New reminder", "New reminder");
     plain add_subtask = ("Add subtask", "Add subtask");
@@ -42,12 +39,12 @@ catalog! {
     plain new_task = ("New reminder", "New reminder");
     plain more_export = ("Export", "Export");
     plain more_export_meta = ("Reminders as a calendar file", "Reminders as a calendar file");
-    plain empty_title = ("Nothing here", "Nothing here");
-    plain empty_body = ("Add a reminder or pick another list.", "Add a reminder or pick another list.");
+    plain empty_body = ("Nothing here yet.", "Nothing here yet.");
+    plain empty_list = ("This list is empty.", "This list is empty.");
+    plain empty_overdue = ("Nothing is overdue.", "Nothing is overdue.");
     plain empty_completed_body = ("Finished reminders appear here.", "Finished reminders appear here.");
     plain empty_starred_body = ("Starred reminders appear here.", "Starred reminders appear here.");
     plain field_title = ("Title", "Title");
-    plain field_title_hint = ("What needs doing", "What needs doing");
     plain field_due = ("Due", "Due");
     plain field_due_timing = ("Due time", "Due time");
     plain field_zone = ("Time zone", "Time zone");
@@ -73,8 +70,6 @@ catalog! {
     plain capture_link_kicker = ("Link · {kind}", "Link · {kind}");
     plain capture_next_week = ("Next week", "Next week");
     plain completed_clear_short = ("Clear", "Clear");
-    plain quick_add_understood = ("{when} · understood from “{typed}”", "{when} · understood from “{typed}”");
-    plain quick_add_preview = ("Review before adding · due {date}", "Review before adding · due {date}");
     plain field_scheduled = ("Scheduled", "Scheduled");
     plain field_list = ("List", "List");
     plain field_list_none = ("No list", "No list");
@@ -85,7 +80,6 @@ catalog! {
     plain field_notes_hint = ("Add notes", "Add notes");
     plain field_url = ("Link", "Link");
     plain field_list_name = ("Name", "Name");
-    plain field_list_name_hint = ("List name", "List name");
     plain priority_none = ("None", "None");
     plain date_none = ("None", "None");
     plain priority_low = ("Low", "Low");
@@ -107,8 +101,6 @@ catalog! {
     plain action_snooze = ("Snooze", "Snooze");
     plain task_shared = ("Ready to share", "Ready to share");
     plain status_task_created = ("Reminder added", "Reminder added");
-    plain status_task_saved = ("Reminder saved", "Reminder saved");
-    plain status_list_created = ("List added", "List added");
     plain status_completed = ("Completed", "Completed");
     plain status_reopened = ("Reopened", "Reopened");
     plain status_next_kept = ("Reopened. The next one stays, because you changed it.", "Reopened. The next one stays, because you changed it.");
@@ -116,11 +108,6 @@ catalog! {
     plain error_title_required = ("Enter a title.", "Enter a title.");
     plain date_invalid = ("Enter a valid date.", "Enter a valid date.");
     plain error_not_found = ("This reminder is no longer here.", "This reminder is no longer here.");
-    plain purge_title = ("Erase forever?", "Erase forever?");
-    plain purge_body = ("This item leaves this vault for good.", "This item leaves this vault for good.");
-    plain trash_list_title = ("Move list to trash?", "Move list to trash?");
-    counted trash_list_body = ("This list and its 1 task move to trash.", "This list and its {n} tasks move to trash.");
-    plain trash_list_empty_body = ("This list moves to trash.", "This list moves to trash.");
     plain chip_starred = ("Starred", "Starred");
     plain origin_labeled = ("From {label}", "From {label}");
     plain status_open = ("Open", "Open");
@@ -132,7 +119,6 @@ catalog! {
     plain completed_hide = ("Hide", "Hide");
     plain completed_clear = ("Clear completed", "Clear completed");
     plain menu_new_section = ("New section", "New section");
-    plain menu_new_section_meta = ("Group reminders under a heading", "Group reminders under a heading");
     plain menu_show_completed = ("Show completed", "Show completed");
     plain menu_hide_completed = ("Hide completed", "Hide completed");
     plain filter_label = ("Filter and sort", "Filter and sort");
@@ -157,10 +143,9 @@ catalog! {
     plain move_to_section = ("Move to section", "Move to section");
     plain section_none = ("No section", "No section");
     plain field_section_name = ("Heading", "Heading");
-    plain field_section_hint = ("Section name", "Section name");
-    plain status_section_added = ("Section added", "Section added");
     plain error_heading_required = ("Enter a heading.", "Enter a heading.");
     plain field_all_day = ("All day", "All day");
+    plain field_date = ("Date", "Date");
     plain field_alert = ("Alert", "Alert");
     plain field_alert_second = ("Second alert", "Second alert");
     plain field_more = ("More details", "More details");
@@ -187,14 +172,11 @@ catalog! {
     plain alert_none = ("None", "None");
     plain alert_1_hour = ("1 hour before", "1 hour before");
     plain alert_1_day = ("1 day before", "1 day before");
-    plain row_tags = ("Tags", "Tags");
-    plain section_linked = ("Linked in your vault", "Linked in your vault");
     plain row_star = ("Star", "Star");
     plain field_color = ("Color", "Color");
     plain field_icon = ("Icon", "Icon");
     plain icon_none = ("No icon", "No icon");
     plain edit_list = ("Edit list", "Edit list");
-    plain edit_list_meta = ("Name, color and icon", "Name, color and icon");
     plain color_blue = ("Blue", "Blue");
     plain color_mustard = ("Mustard", "Mustard");
     plain color_violet = ("Violet", "Violet");

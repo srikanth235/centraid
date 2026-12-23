@@ -239,8 +239,8 @@ final class RoomStore: ObservableObject {
                 if change.table == "shelf" || change.table == "vault" {
                     await self?.observeStoreAccess()
                 }
-                if change.table == "vault", let self {
-                    self.clearWidgetSnapshots()
+                if change.table == "shelf" || change.table == "vault", let self {
+                    if change.table == "vault" { self.clearWidgetSnapshots() }
                     await Notifications.launch(core: self.core)
                     await self.refreshWidgetSnapshots()
                 } else if change.table == "widget.snapshots" {

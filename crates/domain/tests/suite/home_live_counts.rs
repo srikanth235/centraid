@@ -86,3 +86,27 @@ fn live_home_counts_cover_all_parents_and_exclude_the_actual_owner_starters_and_
         "trash is outside the live count"
     );
 }
+
+#[test]
+fn a_timed_reminder_counts_on_the_members_day_and_not_on_the_utc_one() {
+    let world = World::new("reminder-local-day");
+    world.ok(
+        "task.add",
+        json!({ "title": "Late call", "due": "2026-12-23T20:00:00.000Z", "zone": "Asia/Kolkata" }),
+    );
+    let reader = world.reader();
+    let counts = |day: &str| {
+        let zone = centraid_vault::time::FireZone::named("Asia/Kolkata").expect("zone");
+        let args = centraid_domain::apps::reminders::day_args(&zone, day).expect("day");
+        reader
+            .run(&centraid_domain::apps::reminders::SMART_COUNTS, &args)
+            .expect("counts")
+            .rows[0]
+    };
+    let before = counts("2026-12-23");
+    assert_eq!((before.today, before.overdue), (0, 0));
+    let same = counts("2026-12-24");
+    assert_eq!((same.today, same.overdue), (1, 0));
+    let after = counts("2026-12-25");
+    assert_eq!((after.today, after.overdue), (1, 1));
+}

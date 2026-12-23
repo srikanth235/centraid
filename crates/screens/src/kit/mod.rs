@@ -11,3 +11,4 @@ pub mod quantity;
 pub mod read;
 pub mod rich_text;
 pub mod text_diff;
+pub mod typed;

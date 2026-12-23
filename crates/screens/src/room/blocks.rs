@@ -120,6 +120,17 @@ pub fn banner(title: &str, body: &str) -> wire::RoomBlock {
     }))
 }
 
+/// One sentence about what the phone keeps from this page, and the key that changes it.
+#[must_use]
+pub fn line(sentence: &str, action: Option<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Banner(wire::RoomBanner {
+        title: sentence.to_owned(),
+        tone: wire::RoomTone::Neutral as i32,
+        action,
+        ..Default::default()
+    }))
+}
+
 /// An amber band with `icon` before its words: what a member must know before going on.
 #[must_use]
 pub fn warning(icon: &str, text: &str) -> wire::RoomBlock {
@@ -785,6 +796,15 @@ impl Row {
         self
     }
 
+    /// A trailing Link key that joins the row's item to the page's own; `label` is what a screen
+    /// reader says.
+    #[must_use]
+    pub fn link_key(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
+        self.0.link_selector_id = sel.on(id, handler);
+        self.0.link_label = label.to_owned();
+        self
+    }
+
     /// A trailing (i) that opens the row's details; `label` is what a screen reader says.
     #[must_use]
     pub fn info_key(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
@@ -1158,6 +1178,29 @@ pub fn progress(
 #[must_use]
 pub fn empty(
     glyph: wire::RoomGlyph,
+    sentence: &str,
+    action: Option<wire::RoomAction>,
+) -> wire::RoomBlock {
+    explained(glyph, sentence, "", action)
+}
+
+#[must_use]
+pub fn no_match(hue: &str, term: &str) -> wire::RoomBlock {
+    let body = crate::strings::fill(
+        &crate::strings::shared::no_match_body(EN),
+        &[("term", term)],
+    );
+    explained(
+        glyph("Search", hue),
+        &crate::strings::shared::no_match_title(EN),
+        &body,
+        None,
+    )
+}
+
+#[must_use]
+pub fn explained(
+    glyph: wire::RoomGlyph,
     title: &str,
     body: &str,
     action: Option<wire::RoomAction>,
@@ -1167,24 +1210,6 @@ pub fn empty(
         title: title.to_owned(),
         body: body.to_owned(),
         action,
-        hint: String::new(),
-    }))
-}
-
-/// An empty page with its way to add by hand under the action.
-#[must_use]
-pub fn empty_hinted(
-    glyph: wire::RoomGlyph,
-    title: &str,
-    hint: &str,
-    action: wire::RoomAction,
-) -> wire::RoomBlock {
-    block(B::Empty(wire::RoomEmpty {
-        glyph: Some(glyph),
-        title: title.to_owned(),
-        body: String::new(),
-        action: Some(action),
-        hint: hint.to_owned(),
     }))
 }
 
@@ -1381,47 +1406,13 @@ pub fn widgets(widgets: wire::RoomWidgets) -> wire::RoomBlock {
     block(B::Widgets(widgets))
 }
 
-pub fn trash_row(
-    sel: &mut Sel,
-    id: &str,
-    title: &str,
-    meta: &str,
-    restore: Handler,
-    purge: Handler,
-) -> wire::RoomTrashRow {
-    wire::RoomTrashRow {
-        selector_id: sel.anchor(id),
-        title: title.to_owned(),
-        meta: meta.to_owned(),
-        mark: None,
-        restore_selector_id: sel.on(format!("{id}/restore"), restore),
-        purge_selector_id: sel.on(format!("{id}/purge"), purge),
-    }
-}
-
 #[must_use]
-pub fn trash(
-    tile: wire::RoomGlyph,
-    rows: Vec<wire::RoomTrashRow>,
-    empty_trash: Option<wire::RoomAction>,
-) -> wire::RoomTrash {
-    let rows = rows
-        .into_iter()
-        .map(|mut row| {
-            if row.mark.is_none() {
-                row.mark = Some(wire::RoomMark {
-                    kind: Some(wire::room_mark::Kind::Glyph(tile.clone())),
-                });
-            }
-            row
-        })
-        .collect();
+pub fn trash(rows: Vec<wire::RoomTrashRow>, empty_trash: wire::RoomAction) -> wire::RoomTrash {
     wire::RoomTrash {
-        heading: String::new(),
         rows,
-        empty_trash: empty_trash.map(|action| wire::RoomAction {
+        empty_trash: Some(wire::RoomAction {
             link: true,
-            ..action
+            ..empty_trash
         }),
         ..Default::default()
     }
@@ -1464,25 +1455,6 @@ pub fn attachments(items: Vec<wire::RoomRow>, add: Option<wire::RoomMenu>) -> wi
         heading: shared::footer_attachments(EN),
         items,
         add,
-    }))
-}
-
-#[must_use]
-pub fn linked(items: Vec<wire::RoomRow>) -> wire::RoomBlock {
-    let heading = if items.is_empty() {
-        String::new()
-    } else {
-        shared::footer_linked_to(EN)
-    };
-    block(B::Linked(wire::RoomLinked { heading, items }))
-}
-
-#[must_use]
-pub fn mentioned_in(heading: &str, items: Vec<wire::RoomRow>) -> wire::RoomBlock {
-    block(B::MentionedIn(wire::RoomMentionedIn {
-        heading: heading.to_owned(),
-        items,
-        ..Default::default()
     }))
 }
 

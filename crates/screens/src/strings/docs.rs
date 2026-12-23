@@ -4,7 +4,6 @@ catalog! {
     plain new_folder_title = ("New folder", "New folder");
     plain new_text_title = ("New text document", "New text document");
 
-    plain recents_title = ("Recents", "Recents");
     plain browse_title = ("Browse", "Browse");
     plain starred_title = ("Starred", "Starred");
     plain tab_recents = ("Recents", "Recents");
@@ -13,7 +12,6 @@ catalog! {
     plain breadcrumb = ("{parent} › {child}", "{parent} › {child}");
     plain library_meta = ("{file} · {date}", "{file} · {date}");
     plain folder_subtitle = ("{path} · {count}", "{path} · {count}");
-    counted recents_count = ("Changed lately · 1 document in Docs", "Changed lately · {n} documents in Docs");
 
     plain more_followed = ("Connected folders", "Connected folders");
     plain more_followed_meta = ("Folders read from Files", "Folders read from Files");
@@ -58,35 +56,24 @@ catalog! {
     plain section_documents = ("Documents", "Documents");
     plain section_details = ("Details", "Details");
 
-    plain empty_folders_title = ("No folders yet", "No folders yet");
     plain empty_folders_body = ("Group documents into folders.", "Group documents into folders.");
-    plain empty_folder_title = ("This folder is empty", "This folder is empty");
-    plain empty_folder_body = ("Add a document to start it.", "Add a document to start it.");
-    plain empty_starred_title = ("No starred documents", "No starred documents");
+    plain empty_folder_title = ("This folder is empty.", "This folder is empty.");
     plain empty_starred_body = ("Star a document to keep it here.", "Star a document to keep it here.");
-    plain empty_filtered_title = ("Nothing matches", "Nothing matches");
     plain empty_filtered_body = ("No document matches these filters.", "No document matches these filters.");
-    plain empty_followed_title = ("No connected folders", "No connected folders");
     plain empty_followed_body = ("Connect a folder on this phone to keep its files here.", "Connect a folder on this phone to keep its files here.");
-    plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("No document matches “{term}”.", "No document matches “{term}”.");
 
     plain not_found = ("This document isn’t here.", "This document isn’t here.");
     plain missing = ("This document isn’t on this phone yet.", "This document isn’t on this phone yet.");
-    plain folder_not_found = ("This folder isn’t here", "This folder isn’t here");
+    plain folder_not_found = ("This folder isn’t here.", "This folder isn’t here.");
 
     counted docs_count = ("1 document", "{n} documents");
     counted folders_count = ("1 folder", "{n} folders");
     counted selected_count = ("1 selected", "{n} selected");
 
-    plain menu_open = ("Open", "Open");
     plain menu_star = ("Star", "Star");
     plain menu_edit = ("Edit", "Edit");
-    plain menu_unstar = ("Unstar", "Unstar");
     plain menu_share = ("Share", "Share");
-    plain menu_select = ("Select", "Select");
     plain menu_download = ("Download original", "Download original");
-    plain menu_versions = ("History", "History");
 
     plain fact_changed = ("Changed {day}", "Changed {day}");
     plain fact_created = ("Created", "Created");
@@ -104,25 +91,17 @@ catalog! {
     plain kind_other = ("File", "File");
 
     plain footer_add_link = ("Add link", "Add link");
-    plain footer_mentioned = ("Mentioned in", "Mentioned in");
 
     plain field_name = ("Name", "Name");
     plain field_name_required = ("Enter a name", "Enter a name");
     plain field_body = ("Text", "Text");
     plain field_folder_name = ("Folder name", "Folder name");
 
-    plain folder_created = ("Folder created", "Folder created");
-    plain doc_created = ("Document saved", "Document saved");
-    plain doc_saved = ("Document saved", "Document saved");
     plain shared = ("Ready to share", "Ready to share");
     plain followed_stop_row = ("Disconnect {name}", "Disconnect {name}");
     counted followed_stays = ("1 document stays in Docs", "{n} documents stay in Docs");
     plain followed_body = ("Files added, changed or removed in these folders reach Docs. Disconnecting keeps every document.", "Files added, changed or removed in these folders reach Docs. Disconnecting keeps every document.");
 
-    plain trash_folder_title = ("Move folder to trash?", "Move folder to trash?");
-    counted trash_folder_body = ("“{title}” and its 1 item move to trash. Restore brings them back.", "“{title}” and its {n} items move to trash. Restore brings them back.");
-    plain trash_folder_empty_body = ("“{title}” moves to trash.", "“{title}” moves to trash.");
-    plain trash_folder_confirm = ("Move to trash", "Move to trash");
 
     plain history_subtitle = ("One version for each time the file changes", "One version for each time the file changes");
     plain versions_empty_body = ("Earlier versions appear after replacements or edits.", "Earlier versions appear after replacements or edits.");

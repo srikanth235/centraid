@@ -208,8 +208,6 @@ internal fun RoomBlockView(
         block.confirm != null -> RoomConfirmBlock(block.confirm!!, onTap, modifier)
         block.menu != null -> RoomMenuBlock(block.menu!!, onTap, modifier)
         block.attachments != null -> RoomAttachmentsBlock(block.attachments!!, onTap, modifier)
-        block.linked != null -> RoomLinkedBlock(block.linked!!, onTap, modifier)
-        block.mentioned_in != null -> RoomMentionedInBlock(block.mentioned_in!!, onTap, modifier)
         block.says != null -> RoomSaysBlock(block.says!!, onTap, modifier)
         block.earlier_versions != null -> RoomEarlierVersionsBlock(block.earlier_versions!!, onTap, modifier)
         block.origin != null -> RoomOriginBlock(block.origin!!, onTap, modifier)
@@ -221,7 +219,7 @@ internal fun RoomBlockView(
         block.actions != null -> RoomActionsBlock(block.actions!!, onTap, modifier)
         block.tags != null -> RoomTagsBlock(block.tags!!, onTap, onChange, modifier)
         block.notice != null -> RoomNoticeBlock(block.notice!!, modifier)
-        block.banner != null -> RoomBannerBlock(block.banner!!, modifier)
+        block.banner != null -> RoomBannerBlock(block.banner!!, modifier, onTap)
         block.steps != null -> RoomStepsBlock(block.steps!!, modifier)
         block.doc_cards != null -> RoomDocCardsBlock(block.doc_cards!!, onTap, modifier)
         block.photo_crop != null -> PhotoCropCanvas(block.photo_crop!!, onCanvas, modifier)
@@ -960,16 +958,10 @@ internal fun RoomRowBlock(
                 }
             }
             if (row.remove_selector_id.isNotEmpty()) {
-                Box(
-                    Modifier
-                        .size(KitGeometry.ROW_MIN)
-                        .clickable(role = Role.Button) { onTap(row.remove_selector_id) }
-                        .semantics { contentDescription = row.remove_label }
-                        .testTag(row.remove_selector_id),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CentraidIcon("X", tint = Surface.meta, size = 14.dp)
-                }
+                QuietRowKey("X", 14.dp, row.remove_label, row.remove_selector_id, onTap)
+            }
+            if (row.link_selector_id.isNotEmpty()) {
+                QuietRowKey("Link", 18.dp, row.link_label, row.link_selector_id, onTap)
             }
         }
     }
@@ -1015,6 +1007,20 @@ internal fun RoomRowBlock(
 }
 
 /** The round box that leads a row while its room is selecting: the app's colour with a tick when picked. */
+@Composable
+private fun QuietRowKey(icon: String, size: Dp, label: String, selector: String, onTap: (String) -> Unit) {
+    Box(
+        Modifier
+            .size(KitGeometry.ROW_MIN)
+            .clickable(role = Role.Button) { onTap(selector) }
+            .semantics { contentDescription = label }
+            .testTag(selector),
+        contentAlignment = Alignment.Center,
+    ) {
+        CentraidIcon(icon, tint = Surface.meta, size = size)
+    }
+}
+
 @Composable
 internal fun RoomPickBox(on: Boolean, modifier: Modifier = Modifier) {
     Box(
@@ -2196,15 +2202,6 @@ internal fun RoomEmptyBlock(
                 )
             }
         }
-        if (empty.hint.isNotEmpty()) {
-            Text(
-                empty.hint,
-                style = kitTextStyle(KitType.Meta),
-                color = Surface.meta,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 10.dp),
-            )
-        }
     }
 }
 
@@ -2376,6 +2373,7 @@ internal fun RoomTrashBlock(
                     }
                     val words: @Composable ColumnScope.() -> Unit = {
                         KitText(row.title, KitType.Row, Surface.ink, maxLines = if (largest) Int.MAX_VALUE else 2)
+                        if (row.detail.isNotEmpty()) MetaLine(listOf(row.detail))
                         if (row.meta.isNotEmpty()) MetaLine(listOf(row.meta))
                     }
                     val menu = buildList {
@@ -2394,6 +2392,7 @@ internal fun RoomTrashBlock(
                     Column(
                         Modifier
                             .fillMaxWidth()
+                            .clickable(enabled = row.selector_id.isNotEmpty(), role = Role.Button) { onTap(row.selector_id) }
                             .heightIn(min = KitGeometry.ROW_MIN)
                             .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
                             .testTag(row.selector_id.ifEmpty { "trash-row-$index" }),

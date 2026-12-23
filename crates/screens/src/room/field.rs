@@ -96,6 +96,7 @@ impl std::fmt::Debug for TextField {
 pub struct Fields {
     by_name: BTreeMap<String, TextField>,
     limits: BTreeMap<String, usize>,
+    errors: BTreeMap<String, String>,
     mentions: BTreeSet<String>,
     sheet: Option<(String, String, String)>,
     pins: BTreeMap<String, Vec<(String, String)>>,
@@ -221,6 +222,7 @@ impl Fields {
     /// The shell's committed edit of field `name`, under the limit its builder declared.
     pub fn change(&mut self, name: &str, seq: u64, text: &str) -> Taken {
         let max = self.limits.get(name).copied().unwrap_or(0);
+        self.errors.remove(name);
         let taken = self
             .by_name
             .entry(name.to_owned())
@@ -240,6 +242,16 @@ impl Fields {
         field.seq = field.seq.max(seq);
     }
 
+    /// What is wrong with field `name`, drawn at the field until its value changes.
+    pub fn refuse(&mut self, name: &str, sentence: &str) {
+        self.errors.insert(name.to_owned(), sentence.to_owned());
+    }
+
+    #[must_use]
+    pub fn error(&self, name: &str) -> &str {
+        self.errors.get(name).map_or("", String::as_str)
+    }
+
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&TextField> {
         self.by_name.get(name)
@@ -253,6 +265,7 @@ impl Fields {
     /// only when it answers its newest edit, so one counted from zero again would never be shown.
     pub fn reset(&mut self, name: &str, initial: impl Into<String>) {
         self.pins.remove(name);
+        self.errors.remove(name);
         self.by_name
             .entry(name.to_owned())
             .or_default()

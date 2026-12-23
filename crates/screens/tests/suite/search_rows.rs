@@ -19,7 +19,7 @@ const PNG: &[u8] = &[
     0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
-fn add_photo(handle: &Handle, title: &str, salt: u8) -> (String, String) {
+pub fn add_photo(handle: &Handle, title: &str, salt: u8) -> (String, String) {
     let mut bytes = PNG.to_vec();
     bytes.push(salt);
     let staged = stage_bytes(handle, "image/png", &bytes);
@@ -125,16 +125,15 @@ fn a_label_or_a_notes_own_words_is_one_reason_and_an_earlier_version_is_the_line
 
     let text = searched(&handle, "photos", "lisbon");
     assert!(
-        row_of(&text, "Sunset").contains("meta=\"Photo · In ⟦Lisbon⟧\""),
+        row_of(&text, "Sunset").contains("meta=\"In ⟦Lisbon⟧\""),
         "{text}"
     );
     assert!(
-        row_of(&text, "Dusk").contains("meta=\"Photo · Tagged ⟦lisbon⟧\""),
+        row_of(&text, "Dusk").contains("meta=\"Tagged ⟦lisbon⟧\""),
         "{text}"
     );
     assert!(
-        row_of(&text, "IMG_0043")
-            .contains("meta=\"Photo · Note: …flights for ⟦Lisbon⟧ in May and the…\""),
+        row_of(&text, "IMG_0043").contains("meta=\"Note: …flights for ⟦Lisbon⟧ in May and the…\""),
         "{text}"
     );
     let earlier = row_of(&text, "Harbour");
@@ -193,7 +192,7 @@ fn a_chat_search_lists_the_chats_as_the_list_does_and_a_miss_says_so() {
     assert!(found.contains("Chat settings"), "{found}");
 
     let missed = searched(&handle, "chat/threads", "tax");
-    assert!(missed.contains("No chats match “tax”."), "{missed}");
+    assert!(missed.contains("Nothing matches “tax”."), "{missed}");
     assert!(missed.contains("Ask about “tax”"), "{missed}");
     assert!(missed.contains("Chat settings"), "{missed}");
     assert!(!missed.contains("row #search/hit"), "{missed}");
@@ -215,7 +214,7 @@ fn searching_a_hash_tag_finds_the_notes_with_that_tag_and_a_heading_is_not_one()
     );
     let text = searched(&handle, "notes", "#lisbon");
     assert!(
-        row_of(&text, "Packing").contains("snippet=\"Tagged lisbon\""),
+        row_of(&text, "Packing").contains("snippet=\"Tagged ⟦lisbon⟧\""),
         "{text}"
     );
     assert!(!text.contains("Heading only"), "{text}");
@@ -288,9 +287,9 @@ fn a_workout_is_found_by_the_name_on_screen_its_kind_and_its_own_title() {
     let list = rendered(&open(&handle, "health/workouts"));
     assert!(list.contains("Morning walk"), "{list}");
     for (term, day, other) in [
-        ("after", "26 Nov", "Race day"),
-        ("run", "26 Nov", "Race day"),
-        ("26 Nov", "26 Nov", "Race day"),
+        ("after", "Today", "Race day"),
+        ("run", "Today", "Race day"),
+        ("26 Nov", "Today", "Race day"),
         ("race", "24 Nov", "Afternoon run"),
         ("morning", "22 Nov", "Afternoon run"),
     ] {

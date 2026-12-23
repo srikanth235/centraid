@@ -249,8 +249,8 @@ message RoomPlace {
 }
 
 message RoomBlock {
-  reserved 14, 19;
-  reserved "glance";
+  reserved 14, 19, 21, 22;
+  reserved "glance", "linked", "mentioned_in";
   oneof kind {
     RoomHero hero = 1;
     RoomSection section = 2;
@@ -270,8 +270,6 @@ message RoomBlock {
     RoomConfirm confirm = 16;
     RoomMenu menu = 17;
     RoomAttachments attachments = 20;
-    RoomLinked linked = 21;
-    RoomMentionedIn mentioned_in = 22;
     RoomSays says = 23;
     RoomEarlierVersions earlier_versions = 24;
     RoomOrigin origin = 25;
@@ -302,8 +300,10 @@ message RoomBanner {
   string title = 1;
   string body = 2;
   // WARNING draws the band in amber, with `icon` before the title (an export's unencrypted notice).
+  // NEUTRAL draws a plain card: `title` is one sentence and `action` a key at its end (access off).
   RoomTone tone = 3;
   string icon = 4;
+  RoomAction action = 5;
 }
 
 // THE STEPS OF A FIRST USE ("Step 1 of 2"): one short pill for each step, the first `reached` of them
@@ -711,7 +711,8 @@ message RoomChip {
   RoomTone tone = 2;
   string remove_selector_id = 3;
   // A glyph the chat thread draws before the label when the chip is a message's status line
-  // ("Stop" for Stopped, "AlertCircle" for Did not finish); empty for a plain chip.
+  // ("Stop" for Stopped, "AlertCircle" for Did not finish), and "Plus" on a tag that a tap would
+  // add; empty for a plain chip.
   string icon = 4;
   // A tap on the chip itself ("Add a tag"). Empty: the chip is not a key.
   string selector_id = 5;
@@ -948,6 +949,9 @@ message RoomRow {
   optional uint32 bar_bp = 90;
   // Words after `trailing`, drawn as meta on its line ("of ₹23,200").
   string trailing_rest = 91;
+  // A trailing Link key that joins the row's item to the page's own; the label is what a screen reader says.
+  string link_selector_id = 96;
+  string link_label = 97;
 }
 
 message RoomSection {
@@ -961,7 +965,7 @@ message RoomSection {
   // The line said when the next page could not be read: the shell waits for a tap on it, and never asks again by itself.
   string next_page_failed = 67;
   RoomSectionStyle style = 19;
-  // An app's results on Search: the heading in the app's colour, in words, not small caps.
+  // An app's results on Search: the heading in the app's colour, in words.
   string hue_key = 50;
   // The heading is an index letter: the page draws a trailing rail of the letters and a tap or drag on it scrolls to that section (People's A to Z).
   bool rail = 60;
@@ -1146,11 +1150,10 @@ message RoomMoment {
   string zone = 3;
   string display = 4;
   bool clearable = 5;
-  // Drawn as chips under the label (a reminder's Due): the day and the time, each a key that
-  // opens its picker. `day_label` and `time_label` are the words on them.
-  bool chips = 6;
-  string day_label = 7;
-  string time_label = 8;
+  // The words on the day's and the time's own keys, at the end of the row. `display` is the whole
+  // moment as it is spoken, or what the row says while it holds none.
+  string day_label = 6;
+  string time_label = 7;
 }
 
 message RoomToggle {
@@ -1185,8 +1188,8 @@ message RoomField {
   string error = 4;
   bool required = 5;
   bool focused = 6;
-  // A line under the field while it holds text: what Save will do with it ("Review before adding ·
-  // due Friday"), the version it writes. `hint` is the placeholder of an empty field.
+  // A line under the field while it holds text: what was read from it ("Tomorrow 9 AM, from
+  // “tomorrow 9am”"), the version it writes. `hint` is the placeholder of an empty field.
   string note = 60;
   // A trailing (i) key beside the field that opens what is being typed in full; `info_label` is spoken.
   string info_selector_id = 61;
@@ -1211,7 +1214,9 @@ message RoomField {
   RoomGlyph icon = 66;
   // The field opens a new card.
   bool starts_group = 67;
-  // A small action drawn inside the field at its trailing edge (Money's target "Use average").
+  // A small action drawn inside the field at its trailing edge (Money's target "Use average"). A text
+  // field that has a `note` too draws both as one line under its card, the note in body colour and
+  // the action in bold ("“Travel” already exists.", "Use it").
   RoomAction accessory = 68;
   // The record's own title (a task, an event): drawn larger and bold. Every other field is plain.
   bool title = 69;
@@ -1304,7 +1309,7 @@ message RoomFigure {
   repeated RoomShare segments = 23;
   // The value is drawn in the monospace face (an amount on a bank's own terms).
   bool mono = 24;
-  // No card around the figure: it sits on the page, its label in small caps (Health's metric).
+  // No card around the figure: it sits on the page, its label over it (Health's metric).
   bool bare = 25;
   // One more line under the caption, in its own tone ("1,100 above your typical day" in green).
   string note = 26;
@@ -1450,8 +1455,6 @@ message RoomEmpty {
   string title = 2;
   string body = 3;
   RoomAction action = 4;
-  // The way to add by hand, drawn under the action.
-  string hint = 5;
 }
 
 message RoomWall {
@@ -1614,7 +1617,10 @@ message RoomTrashRow {
   RoomMark mark = 3;
   string restore_selector_id = 4;
   string purge_selector_id = 5;
+  // Opens the item read-only.
   string selector_id = 6;
+  // What a holder is and took with it ("Notebook, 6 notes"), above the date.
+  string detail = 7;
 }
 
 message RoomTrash {
@@ -1652,20 +1658,6 @@ message RoomAttachments {
   repeated RoomRow items = 2;
   // The card's last row, "Add attachment", opens this.
   RoomMenu add = 3;
-}
-
-message RoomLinked {
-  reserved 3, 4;
-  reserved "next_page_selector_id";
-  string heading = 1;
-  repeated RoomRow items = 2;
-}
-
-message RoomMentionedIn {
-  string heading = 1;
-  repeated RoomRow items = 2;
-  string next_page_selector_id = 3;
-  string next_page_failed = 4;
 }
 
 enum RoomSaysSource {

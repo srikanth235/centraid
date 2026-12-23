@@ -1,9 +1,7 @@
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::notes::TAGS;
-use centraid_domain::read::Args;
 use serde_json::json;
 
-use crate::promise_support::{command, last, open, phone, push, read, rendered, send, tap};
+use crate::promise_support::{command, last, open, phone, push, rendered, send, tap};
 
 #[test]
 fn a_row_menus_select_picks_that_row_on_every_list_page() {
@@ -41,13 +39,6 @@ fn a_row_menus_select_picks_that_row_on_every_list_page() {
         "lease",
     );
     let loose = id_of("document.create_text", json!({ "title": "Deed" }), "loose");
-    command(
-        &handle,
-        "tag.add",
-        json!({ "ids": [note], "label": "travel" }),
-        "tag",
-    );
-    let tag = read(&handle, &TAGS, &Args::new())[0].id.clone();
     let account = id_of(
         "account.add",
         json!({ "title": "Checking", "type": "checking", "currency": "USD" }),
@@ -71,7 +62,6 @@ fn a_row_menus_select_picks_that_row_on_every_list_page() {
         ("health/workouts".to_owned(), format!("row/{workout}")),
         (format!("notes/notebook/{notebook}"), format!("note/{note}")),
         ("notes/journal".to_owned(), format!("journal/{entry}")),
-        (format!("notes/tag/{tag}"), format!("note/{note}")),
         (format!("docs/folder/{folder}"), format!("doc/{lease}")),
         ("docs/folders".to_owned(), format!("doc/{loose}")),
         ("docs".to_owned(), format!("doc/{lease}")),

@@ -6,7 +6,9 @@ pub mod runner;
 pub mod snippet;
 pub mod sqlite;
 
-pub use matching::{MAX_MATCH_TOKENS, MIN_WORD_LETTERS, match_expression, title_expression};
+pub use matching::{
+    MAX_MATCH_TOKENS, MIN_WORD_LETTERS, match_expression, one_letter, title_expression,
+};
 pub use page::{Page, PageCursor, PageRequest};
 pub use sqlite::{SqliteDoor, TAIL_ROWS};
 

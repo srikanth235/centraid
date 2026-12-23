@@ -11,6 +11,7 @@ use super::frame::room;
 use super::screen::Build;
 use super::screen::Outcome;
 use super::selector::Handler;
+use crate::kit::permission::State;
 use crate::strings::{Locale, home as words};
 
 const EN: Locale = Locale::En;
@@ -156,53 +157,30 @@ pub fn welcome(b: &mut Build<'_>) -> wire::Room {
         .build()
 }
 
-/// What follows a first-open sentence: the "Or" only where an import precedes it.
-#[derive(Clone, Copy)]
-pub enum Tail {
-    None,
-    OrWrite,
-    OrAdd,
-    Write,
-}
-
-/// One app's first-open card. `action` is the app's one add or import, when it has one, and
-/// `refused` the title and body said instead when the member refused the OS permission.
+/// One app's first-open card. `action` is the app's one add or import. It is left out while the
+/// phone refuses the store: the page's access line has the only key that helps.
 pub struct FirstOpen<'a> {
     pub app: &'a str,
     pub icon: &'a str,
     pub hue: &'a str,
     pub sentence: String,
-    pub action: Option<(Handler, String)>,
-    pub tail: Tail,
-    pub refused: Option<(String, String)>,
+    pub action: (Handler, String, &'a str),
 }
 
 #[must_use]
 pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
     b.watch(&[super::follow::WATCH]);
-    if let Some((title, body)) = card.refused {
-        return access_off(b, card.app, glyph(card.icon, card.hue), &title, &body);
-    }
-    let tail = match card.tail {
-        Tail::None => String::new(),
-        Tail::OrWrite => words::first_open_or_write(EN),
-        Tail::OrAdd => words::first_open_or_add(EN),
-        Tail::Write => words::first_open_write(EN),
-    };
-    let action = card.action.map(|(handler, label)| {
+    let (handler, label, icon) = card.action;
+    let action = (!refused(b.door, card.app)).then(|| {
         blocks::action(
             &mut b.sel,
             &format!("first/{}/action", card.app),
             &label,
-            "Download",
+            icon,
             handler,
         )
     });
-    let mut empty = blocks::empty(glyph(card.icon, card.hue), &card.sentence, "", action);
-    if let Some(wire::room_block::Kind::Empty(held)) = empty.kind.as_mut() {
-        held.hint = tail;
-    }
-    empty
+    blocks::empty(glyph(card.icon, card.hue), &card.sentence, action)
 }
 
 /// The core's system for one of the stores a day-one widget or card names.
@@ -236,79 +214,31 @@ pub fn following(door: &dyn Door, store: &str) -> bool {
 #[must_use]
 pub fn refused(door: &dyn Door, store: &str) -> bool {
     super::follow::status(door, system(store))
-        .as_ref()
-        .is_some_and(permission_refused)
+        .is_some_and(|status| super::follow::blocked(&status).is_some())
 }
 
-pub(super) fn permission_refused(status: &wire::FollowStatus) -> bool {
-    matches!(
-        wire::FollowGrant::try_from(status.blocked),
-        Ok(wire::FollowGrant::Refused | wire::FollowGrant::Restricted)
-    )
-}
-
-pub(super) fn access_off(
-    b: &mut Build<'_>,
-    app: &str,
-    icon: wire::RoomGlyph,
-    title: &str,
-    body: &str,
-) -> wire::RoomBlock {
-    let action = blocks::action(
-        &mut b.sel,
-        &format!("first/{app}/settings"),
-        &words::refused_open_settings(EN),
-        "",
-        settings(app),
-    );
-    blocks::empty(icon, title, body, Some(action))
-}
-
-pub(super) fn store_access_off(b: &mut Build<'_>, system: &str) -> Option<wire::RoomBlock> {
-    if !refused(b.door, system) {
-        return None;
-    }
-    let (app, icon, hue, title, body) = match system {
-        "contacts" => (
-            "people",
-            "User",
-            "people",
-            words::refused_contacts_title(EN),
-            words::refused_contacts_body(EN),
-        ),
-        "calendar" => (
-            "calendar",
-            "Calendar",
+/// The line on an app's own page while the phone keeps its store from Centraid. It goes when access
+/// is back, and the store connects again by itself.
+pub(super) fn access_off(b: &mut Build<'_>, store: &str) -> Option<wire::RoomBlock> {
+    b.watch(&[super::follow::WATCH]);
+    let (sentence, state) = super::follow::unseen(b.door, system(store))?;
+    let open = (state == State::Refused).then(|| {
+        blocks::action(
+            &mut b.sel,
+            "access/settings",
+            &words::refused_open_settings(EN),
             "",
-            words::refused_calendar_title(EN),
-            words::refused_calendar_body(EN),
-        ),
-        "reminders" => (
-            "reminders",
-            "Bell",
-            "reminders",
-            words::refused_reminders_title(EN),
-            words::refused_reminders_body(EN),
-        ),
-        "health" => (
-            "health",
-            "Activity",
-            "app.health",
-            words::refused_health_title(EN),
-            words::refused_health_body(EN),
-        ),
-        _ => return None,
-    };
-    Some(access_off(b, app, glyph(icon, hue), &title, &body))
+            settings(store),
+        )
+    });
+    Some(blocks::line(&sentence, open))
 }
 
 pub(super) fn connected_empty(
     b: &mut Build<'_>,
     app: &str,
     icon: wire::RoomGlyph,
-    title: &str,
-    body: &str,
-    hint: String,
+    sentence: &str,
 ) -> wire::RoomBlock {
     let action = blocks::action(
         &mut b.sel,
@@ -317,9 +247,5 @@ pub(super) fn connected_empty(
         "",
         Handler::Open(super::follow::store_route(system(app))),
     );
-    let mut empty = blocks::empty(icon, title, body, Some(action));
-    if let Some(wire::room_block::Kind::Empty(card)) = empty.kind.as_mut() {
-        card.hint = hint;
-    }
-    empty
+    blocks::empty(icon, sentence, Some(action))
 }

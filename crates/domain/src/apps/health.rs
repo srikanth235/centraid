@@ -93,7 +93,7 @@ pub struct WorkoutSummary {
 }
 
 impl WorkoutSummary {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+    pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
             title: row.get("title")?,
@@ -501,37 +501,79 @@ pub const READING_BY_ID: Read<ReadingDetail> = read(
     ReadingDetail::of,
 );
 
+/// What a trashed reading or workout is called by: its value, or its kind and time of day.
 #[derive(Debug, Clone, PartialEq)]
-pub struct TrashedReading {
-    pub metric: String,
-    pub value: f64,
+pub struct TrashedHealth {
+    pub id: String,
+    pub title: String,
+    pub metric: Option<String>,
+    pub value: Option<f64>,
     pub value2: Option<f64>,
-    pub unit: String,
+    pub unit: Option<String>,
+    pub workout_kind: Option<String>,
+    pub starts: Option<String>,
+    pub offset_min: Option<i64>,
+    pub deleted_at: String,
+    pub n: i64,
 }
 
-pub const TRASHED_READING: Read<TrashedReading> = read(
-    ReadDecl {
-        name: "health.trashed_reading",
-        shape: Shape::ByKey,
-        sql: "SELECT reading.metric, reading.value, reading.value2, health_metric.unit \
-              FROM reading \
-              JOIN entity ON entity.id = reading.id \
-              JOIN health_metric ON health_metric.code = reading.metric \
-              WHERE reading.id = :id AND +entity.deleted_at IS NOT NULL",
-        params: &[param("id", ParamTy::Id)],
-        reads: &["reading", "health_metric"],
-        across: &["entity"],
-        bound: 1,
-        cursor: &[],
-    },
-    |row| {
-        Ok(TrashedReading {
+impl TrashedHealth {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            title: row.get("title")?,
             metric: row.get("metric")?,
             value: row.get("value")?,
             value2: row.get("value2")?,
             unit: row.get("unit")?,
+            workout_kind: row.get("workout_kind")?,
+            starts: opt_instant(row, "starts")?,
+            offset_min: row.get("offset_min")?,
+            deleted_at: instant(row, "deleted_at")?,
+            n: row.get("n")?,
         })
+    }
+}
+
+/// Health's trash in its own order, so one read names a page of it.
+pub const TRASH_NAMES: Read<TrashedHealth> = read(
+    ReadDecl {
+        name: "health.trash_names",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, e.title, r.metric, r.value, r.value2, m.unit, k.title AS workout_kind, \
+                     a.starts, a.offset_min, e.deleted_at, e.n \
+              FROM entity e INDEXED BY entity_trashed \
+              LEFT JOIN reading r ON r.id = e.id LEFT JOIN health_metric m ON m.code = r.metric \
+              LEFT JOIN activity a ON a.id = e.id LEFT JOIN entity k ON k.id = a.type_id \
+              WHERE e.deleted_at IS NOT NULL AND e.trashed_by IS NULL \
+                AND e.kind IN ('reading', 'workout') AND (e.deleted_at, e.n) < (:a, :b) \
+              ORDER BY e.deleted_at DESC, e.n DESC LIMIT :n",
+        params: &[],
+        reads: &["reading", "health_metric", "activity"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_int("deleted_at", "a"), desc_int("n", "b")],
     },
+    TrashedHealth::of,
+);
+
+pub const TRASHED_NAME: Read<TrashedHealth> = read(
+    ReadDecl {
+        name: "health.trashed_name",
+        shape: Shape::BoundedChild,
+        sql: "SELECT e.id, e.title, r.metric, r.value, r.value2, m.unit, k.title AS workout_kind, \
+                     a.starts, a.offset_min, e.deleted_at, e.n \
+              FROM entity e \
+              LEFT JOIN reading r ON r.id = e.id LEFT JOIN health_metric m ON m.code = r.metric \
+              LEFT JOIN activity a ON a.id = e.id LEFT JOIN entity k ON k.id = a.type_id \
+              WHERE e.id = :id AND +e.deleted_at IS NOT NULL ORDER BY e.n LIMIT 2",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["reading", "health_metric", "activity"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    TrashedHealth::of,
 );
 
 pub const WORKOUT_KINDS: Read<WorkoutKindRow> = read(
@@ -657,7 +699,8 @@ pub const READS: &[ReadDecl] = &[
     LATEST_READING.decl,
     READING_MEAN.decl,
     READING_BY_ID.decl,
-    TRASHED_READING.decl,
+    TRASH_NAMES.decl,
+    TRASHED_NAME.decl,
     WORKOUT_KINDS.decl,
     WORKOUT_COUNT_BY_TYPE.decl,
     TRASH.decl,

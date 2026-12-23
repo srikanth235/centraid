@@ -260,7 +260,7 @@ struct Entry {
     deferred_effect_results: Vec<wire::ShellEffectResult>,
     outbox: Vec<wire::ShellEffect>,
     asked: u64,
-    discard: Option<Handler>,
+    asking: Option<Asking>,
     /// The next page being asked for, and the one whose read failed: a tap on that one reads it again.
     turning: Option<String>,
     unread: Option<String>,
@@ -277,6 +277,12 @@ pub struct Rooms {
     /// When Centraid went to the background with Locker's lock delay running (the core clock's
     /// milliseconds); the lock is decided when the member returns.
     locker_left_ms: Option<i64>,
+}
+
+/// A question asked in place of the room until it is answered.
+enum Asking {
+    Discard(Handler),
+    Sure(super::screen::Sure),
 }
 
 /// What the rest of an event leaves to do after a handler ran.
@@ -436,7 +442,7 @@ impl Rooms {
             deferred_effect_results: Vec::new(),
             outbox: Vec::new(),
             asked: 0,
-            discard: None,
+            asking: None,
             turning: None,
             unread: None,
         };
@@ -705,12 +711,17 @@ impl Rooms {
             let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
             if prior_undo_is_current {
                 // A navigation or no-op interaction cannot consume the current undo slot.
-                if let Some(status) = entry.status.as_mut() {
-                    status.undo = true;
-                } else {
-                    entry.status.clone_from(&prior_status);
+                match entry.status.as_mut() {
+                    Some(status) if status.refused => entry.status_undo_generation = None,
+                    Some(status) => {
+                        status.undo = true;
+                        entry.status_undo_generation = prior_status_generation;
+                    }
+                    None => {
+                        entry.status.clone_from(&prior_status);
+                        entry.status_undo_generation = prior_status_generation;
+                    }
                 }
-                entry.status_undo_generation = prior_status_generation;
             } else if let Some(status) = entry.status.as_mut()
                 && status.undo
             {
@@ -764,7 +775,7 @@ impl Rooms {
                 let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
                 // A sheet swiped away has already left the shell's screen: only a push puts
                 // the question back up.
-                let asking_over_sheet = entry.discard.is_some()
+                let asking_over_sheet = entry.asking.is_some()
                     && entry
                         .last
                         .as_ref()
@@ -895,7 +906,7 @@ impl Rooms {
                 self.pop(door, tab)?
             }
             Nav::Leave(id) => self.leave(door, tab, &id)?,
-            Nav::Stay => self
+            Nav::Stay | Nav::Sure(_) => self
                 .top(tab)
                 .ok_or_else(|| Refusal::NoRoom("the active tab has no room".to_owned()))?,
         };
@@ -1299,7 +1310,7 @@ impl Rooms {
             entry.watched.clear();
             entry.status = None;
             entry.last = None;
-            entry.discard = None;
+            entry.asking = None;
             stack.push(entry);
             stack.extend(preserved);
         }
@@ -1619,13 +1630,17 @@ fn leaves_edits(entry: &Entry, selector: &str, door: &dyn Door) -> bool {
 }
 
 fn ask_to_discard(entry: &mut Entry) -> Then {
-    entry.discard = form_save(entry)
+    entry.asking = form_save(entry)
         .and_then(|save| entry.handlers.get(&save.cancel_selector_id))
-        .cloned();
+        .cloned()
+        .map(Asking::Discard);
     Then::Rebuild
 }
 
 fn dismiss(entry: &mut Entry, door: &dyn Door) -> Then {
+    if entry.asking.take().is_some() {
+        return Then::Rebuild;
+    }
     if let Some(cancel) = entry.last.as_ref().and_then(confirm_cancel) {
         return dispatch(entry, &cancel, &Input::Tap, door);
     }
@@ -1656,24 +1671,43 @@ fn draft_held(door: &dyn Door, key: &str) -> bool {
     })
 }
 
-fn discard_question(key: &str) -> Result<(wire::Room, HandlerMap), RoomError> {
+fn question(key: &str, asking: &Asking) -> Result<(wire::Room, HandlerMap), RoomError> {
+    use crate::strings::shared;
     let locale = crate::strings::Locale::En;
     let mut sel = super::selector::Sel::new();
-    let title = crate::strings::shared::discard_title(locale);
-    let confirm = super::blocks::confirm(
-        &mut sel,
-        super::blocks::Confirm {
-            class: wire::RoomConfirmClass::Outlined,
-            title: &title,
-            body: &crate::strings::shared::discard_body(locale),
-            warning: "",
-            confirm_label: &crate::strings::shared::discard_confirm(locale),
-            confirm: Handler::Tag("system:discard".to_owned()),
-            cancel_label: &crate::strings::shared::discard_keep(locale),
-            cancel: Handler::Tag("system:keep".to_owned()),
-        },
-    );
-    let room = super::frame::room(wire::RoomKind::Sheet, &format!("{key}/discard"))
+    let keep = Handler::Tag("system:keep".to_owned());
+    let (name, title, confirm) = match asking {
+        Asking::Discard(_) => (
+            "discard",
+            shared::discard_title(locale),
+            super::blocks::Confirm {
+                class: wire::RoomConfirmClass::Outlined,
+                title: &shared::discard_title(locale),
+                body: &shared::discard_body(locale),
+                warning: "",
+                confirm_label: &shared::discard_confirm(locale),
+                confirm: Handler::Tag("system:discard".to_owned()),
+                cancel_label: &shared::discard_keep(locale),
+                cancel: keep,
+            },
+        ),
+        Asking::Sure(sure) => (
+            "sure",
+            sure.title.clone(),
+            super::blocks::Confirm {
+                class: wire::RoomConfirmClass::Unspecified,
+                title: &sure.title,
+                body: &sure.body,
+                warning: "",
+                confirm_label: &shared::odd_change(locale),
+                confirm: keep,
+                cancel_label: &shared::odd_anyway(locale),
+                cancel: Handler::Tag("system:anyway".to_owned()),
+            },
+        ),
+    };
+    let confirm = super::blocks::confirm(&mut sel, confirm);
+    let room = super::frame::room(wire::RoomKind::Sheet, &format!("{key}/{name}"))
         .title(&title)
         .ready(vec![confirm])
         .build();
@@ -1721,7 +1755,7 @@ fn clear_locker_entry(entry: &mut Entry, door: Option<&dyn Door>) {
         }
     }
     cancel_owner_prompts_into_outbox(entry);
-    entry.discard = None;
+    entry.asking = None;
     entry.screen.clear_ephemeral();
     scrub_locker_snapshot(entry);
     entry.deferred_effect_results.clear();
@@ -2018,12 +2052,16 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
         }
         Handler::Tag(tag) if tag == "system:read-retry" => Then::Rebuild,
         Handler::Tag(tag) if tag == "system:keep" => {
-            entry.discard = None;
+            entry.asking = None;
             Then::Rebuild
         }
-        Handler::Tag(tag) if tag == "system:discard" => match entry.discard.take() {
-            Some(Handler::Tag(cancel)) => own(entry, &cancel, input, door),
+        Handler::Tag(tag) if tag == "system:discard" => match entry.asking.take() {
+            Some(Asking::Discard(Handler::Tag(cancel))) => own(entry, &cancel, input, door),
             _ => Then::Go(Nav::Pop),
+        },
+        Handler::Tag(tag) if tag == "system:anyway" => match entry.asking.take() {
+            Some(Asking::Sure(sure)) => own(entry, &sure.anyway, input, door),
+            _ => Then::Rebuild,
         },
         Handler::Tag(tag) => own(entry, &tag, input, door),
         Handler::NextPage(section) => next_page(entry, selector, &section, input, door),
@@ -2065,7 +2103,6 @@ fn say_unread(blocks: &mut [wire::RoomBlock], asked: &impl Fn(&str) -> bool) {
             }
             Some(B::Trash(trash)) => (&trash.next_page_selector_id, &mut trash.next_page_failed),
             Some(B::PhotoGrid(grid)) => (&grid.next_page_selector_id, &mut grid.next_page_failed),
-            Some(B::MentionedIn(rows)) => (&rows.next_page_selector_id, &mut rows.next_page_failed),
             _ => continue,
         };
         if asked(selector) {
@@ -2085,10 +2122,16 @@ fn own(entry: &mut Entry, tag: &str, input: &Input, door: &dyn Door) -> Then {
             door,
         };
         super::follow::handle(&mut event, tag)
+            .or_else(|| super::item_menu::handle(&mut event, tag))
+            .or_else(|| super::export::handle(&mut event, tag, input))
             .unwrap_or_else(|| entry.screen.on(&mut event, tag, input))
     };
     match take_outcome(entry, outcome) {
         Nav::Stay => Then::Rebuild,
+        Nav::Sure(sure) => {
+            entry.asking = Some(Asking::Sure(sure));
+            Then::Rebuild
+        }
         other => Then::Go(other),
     }
 }
@@ -2119,8 +2162,8 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         }
         entry.status_undo_generation = None;
     }
-    if entry.discard.is_some() {
-        let (mut room, handlers) = discard_question(&entry.screen.key())?;
+    if let Some(asking) = &entry.asking {
+        let (mut room, handlers) = question(&entry.screen.key(), asking)?;
         room.hue_key.clone_from(&entry.hue_key);
         entry.handlers = handlers;
         entry.last = Some(room);
@@ -2175,7 +2218,15 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         if !preserve_status_on_read_failure {
             entry.status = None;
         }
-        sel.fail_closed();
+        let more: std::collections::BTreeSet<String> = room
+            .band
+            .iter()
+            .filter_map(|band| band.more.as_ref())
+            .flat_map(|menu| &menu.sections)
+            .flat_map(|section| &section.items)
+            .map(|item| item.selector_id.clone())
+            .collect();
+        sel.fail_closed(&more);
         if let Some(header) = room.header.as_mut() {
             header.keys.retain(|key| sel.handles(&key.selector_id));
             header.filter = None;
@@ -2186,25 +2237,20 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
                 }
             }
         }
-        if let Some(band) = room.band.as_mut() {
-            band.search_selector_id.clear();
-            band.more_selector_id.clear();
-            band.more = None;
+        if let Some(search) = room.search.as_mut() {
+            search.recent.clear();
+            search.containers.clear();
+            search.ask = None;
         }
-        room.search = room
-            .search
-            .filter(|search| search.open)
-            .map(|search| wire::RoomSearch {
-                recent: Vec::new(),
-                containers: Vec::new(),
-                ask: None,
-                ..search
-            });
+        let sentence = super::unread::sentence(
+            &room.key,
+            &crate::strings::shared::read_failed(crate::strings::Locale::En),
+        );
         room.state = Some(if opening {
             wire::room::State::Loading(wire::RoomLoading::default())
         } else {
             wire::room::State::Failed(wire::RoomFailed {
-                sentence: crate::strings::shared::read_failed(crate::strings::Locale::En),
+                sentence,
                 retry_label: crate::strings::shared::kit_retry(crate::strings::Locale::En),
                 retry_selector_id: sel.on(
                     "system/read-retry",
@@ -2491,7 +2537,7 @@ mod hue_tests {
                     page: centraid_search::Page {
                         rows: vec![centraid_search::Target {
                             id: format!("found-{}", job.run),
-                            entity: "note".to_owned(),
+                            entity: "photo".to_owned(),
                             title: "Lisbon".to_owned(),
                             ..Default::default()
                         }],
@@ -2514,11 +2560,11 @@ mod hue_tests {
 
         fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
             b.ui.set_term("lisbon");
-            crate::room::search_view::load(b.ui, b.door, &["note"], "lisbon")
+            crate::room::search_view::load(b.ui, b.door, &["photo"], "lisbon")
                 .expect("the search is pending");
             crate::room::frame::room(wire::RoomKind::AppPlace, &self.key())
                 .search(&mut b.sel, b.ui, "Search")
-                .ready(crate::room::search_view::rows(&mut b.sel, b.ui, false))
+                .ready(crate::room::search_view::rows(b, false))
                 .build()
         }
     }
@@ -2561,7 +2607,7 @@ mod hue_tests {
                         page: centraid_search::Page {
                             rows: vec![centraid_search::Target {
                                 id: page.to_owned(),
-                                entity: "note".to_owned(),
+                                entity: "photo".to_owned(),
                                 title: page.to_owned(),
                                 ..Default::default()
                             }],
@@ -2589,9 +2635,9 @@ mod hue_tests {
         fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
             b.ui.set_term("lisbon");
             let built = crate::room::frame::room(wire::RoomKind::AppPlace, &self.key());
-            match crate::room::search_view::load(b.ui, b.door, &["note"], "lisbon") {
+            match crate::room::search_view::load(b.ui, b.door, &["photo"], "lisbon") {
                 Ok(()) => {
-                    let rows = crate::room::search_view::rows(&mut b.sel, b.ui, false);
+                    let rows = crate::room::search_view::rows(b, false);
                     built.ready(rows).build()
                 }
                 Err(error) => built.failed(&mut b.sel, &error, "Try again").build(),
@@ -2880,13 +2926,13 @@ mod hue_tests {
         assert_eq!(rooms.changed(&door, [&*done]).len(), 1);
         let first = door.runs(channel);
 
-        for table in ["photo", "entity", "search:photo", "backup"] {
+        for table in ["note", "entity", "search:note", "backup"] {
             assert!(rooms.changed(&door, [table]).is_empty(), "{table}");
         }
         assert_eq!(door.runs(channel), first, "nothing it covers was written");
 
         for _ in 0..20 {
-            assert!(rooms.changed(&door, ["note", "search:note"]).is_empty());
+            assert!(rooms.changed(&door, ["photo", "search:photo"]).is_empty());
         }
         assert_eq!(door.runs(channel), first + 1);
         let entry = &rooms.stacks["main"][0];

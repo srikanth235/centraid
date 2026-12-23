@@ -7,7 +7,7 @@
 # the ask is out, or the refused state's sentence).
 #
 # BEFORE IT RUNS: a vault on the simulator (`mobile/scripts/demo-vault.sh`, or `onboarding.yaml`).
-# Health must not be followed yet. Ids are the room's own (`first_open_health.txt`).
+# Health must not be followed yet. Ids are the room's own.
 appId: dev.centraid.Centraid
 name: health-connect
 ---

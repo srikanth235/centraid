@@ -240,6 +240,25 @@ final class RoomStoreTests: XCTestCase {
         store.stop()
     }
 
+    func testAlertsArePlannedOnceTheVaultIsOpenEvenWhenTheLaunchCameBefore() async {
+        let core = RoomEffectTestCore()
+        let store = RoomStore(core: core)
+        await store.start()
+        let planned = expectation(description: "the core hears the launch again")
+        let reading = Task {
+            for await request in core.requests {
+                if case .notify(let notify)? = request.kind, case .launched? = notify.kind {
+                    planned.fulfill()
+                    return
+                }
+            }
+        }
+        await core.emitChange(table: "shelf")
+        await fulfillment(of: [planned], timeout: 2)
+        reading.cancel()
+        store.stop()
+    }
+
     func testAMosaicAsksForItsPicturesAgainWhenAPreviewOrTheOriginalArrives() {
         func key(_ pictures: [Centraid_Core_V1_RoomThumbPicture]) -> String {
             PhotoCellsKey.resolve(scope: "s", refs: ["a", "b"], pictures: pictures)

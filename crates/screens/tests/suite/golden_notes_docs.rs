@@ -274,7 +274,13 @@ fn docs_journey_typed_words_autosave_survive_leaving_and_a_stale_save_is_refused
         &editor,
         note_edit("", "Lisbon, 12 to 18 December.", 1),
     );
-    assert!(rendered(edited.shown.last().expect("the editor")).contains("title=\"Saved\""));
+    let bar = edited
+        .shown
+        .last()
+        .and_then(|shown| shown.room.as_ref()?.header.as_ref())
+        .expect("the editor's bar");
+    assert_eq!(bar.title, "Trip plan");
+    assert_eq!(bar.back.as_ref().expect("back").label, "Docs");
     let reopened = rendered(&open(&handle, &format!("docs/doc/{id}")));
     assert!(
         reopened.contains("12 to 18 December"),
@@ -299,7 +305,16 @@ fn docs_journey_typed_words_autosave_survive_leaving_and_a_stale_save_is_refused
         "concurrent-doc-edit",
     );
     let stale = send(&handle, &editor, note_edit("", "Stale words", 2));
-    assert!(rendered(stale.shown.last().expect("the editor")).contains("title=\"Not saved\""));
+    let stale = stale.shown.last().expect("the editor");
+    assert!(rendered(stale).contains("Not saved"));
+    let asked = last(send(&handle, stale, tap("back")));
+    assert!(
+        rendered(&asked).contains("Your latest changes will be lost."),
+        "{}",
+        rendered(&asked)
+    );
+    let kept = last(send(&handle, &asked, tap("confirm/no")));
+    assert!(rendered(&kept).contains("Stale words"));
     let after = rendered(&open(&handle, &format!("docs/doc/{id}")));
     assert!(
         after.contains("Newer words") && !after.contains("Stale words"),
@@ -395,7 +410,7 @@ fn health_metric_is_a_pushed_page_without_the_root_band() {
             .as_ref()
             .expect("return")
             .label,
-        "Summary"
+        "Health"
     );
 }
 
@@ -522,8 +537,14 @@ fn a_document_can_be_tagged_from_its_menu_and_its_tile_says_date_and_size() {
     let handle = phone(dir.path(), "docs-tag");
     let id = doc_with_bytes(&handle, "Packing list.txt", "doc-tag");
     let page = rendered(&open(&handle, &format!("docs/doc/{id}")));
-    assert!(page.contains("item \"Tag\" #header/menu/tag"), "{page}");
-    assert!(page.contains("item \"Edit\" #header/menu/edit"), "{page}");
+    assert!(
+        page.contains("item \"Tag\" sym=\"Tag\" #header/menu/tag"),
+        "{page}"
+    );
+    assert!(
+        page.contains("item \"Edit\" sym=\"Pencil\" #header/menu/edit"),
+        "{page}"
+    );
     assert!(
         !bar_ids(&page).contains(&"bar/organize".to_owned()),
         "{page}"
@@ -668,7 +689,10 @@ fn back_from_a_note_whose_save_was_refused_asks_before_the_words_are_dropped() {
 
     let asked = last(send(&handle, &created, tap("back")));
     let question = rendered(&asked);
-    assert!(question.contains("This note isn't saved"), "{question}");
+    assert!(
+        question.contains("Your latest changes will be lost."),
+        "{question}"
+    );
     let swiped = last(send(
         &handle,
         &asked,
@@ -679,58 +703,6 @@ fn back_from_a_note_whose_save_was_refused_asks_before_the_words_are_dropped() {
     let asked = last(send(&handle, &created, tap("back")));
     let left = last(send(&handle, &asked, tap("confirm/yes")));
     assert_eq!(left.room.as_ref().expect("a room").key, "notes");
-}
-
-#[test]
-fn a_tag_page_shares_its_notes_and_deletes_its_tag() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let handle = phone(dir.path(), "tag-page");
-    let note = command(
-        &handle,
-        "note.create",
-        json!({ "title": "Packing", "body": "Boots" }),
-        "note",
-    )["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
-    command(
-        &handle,
-        "tag.add",
-        json!({ "ids": [note], "label": "trip" }),
-        "tag",
-    );
-    open(&handle, "notes");
-    let tags = push(&handle, "notes/tags");
-    let drawn = rendered(&tags);
-    let row = drawn
-        .lines()
-        .find(|line| line.contains("trip"))
-        .and_then(|line| line.split('#').nth(1))
-        .and_then(|id| id.split_whitespace().next())
-        .unwrap_or_else(|| panic!("{drawn}"));
-    let page = last(send(&handle, &tags, tap(row)));
-    let shared = send(&handle, &page, tap(&format!("note/{note}/menu/share")));
-    assert!(!shared.effects.is_empty(), "{}", rendered(&page));
-    let id = page.room.as_ref().expect("a room").key.rsplit('/').next();
-    let id = id.expect("a tag id").to_owned();
-    let drawn = rendered(&page);
-    assert!(drawn.contains("Delete tag"), "{drawn}");
-    let delete = drawn
-        .lines()
-        .find(|line| line.contains("Delete tag"))
-        .and_then(|line| line.split('#').nth(1))
-        .and_then(|id| id.split_whitespace().next())
-        .expect("a selector");
-    let after = last(send(&handle, &page, tap(delete)));
-    let drawn = rendered(&after);
-    assert_eq!(
-        after.room.as_ref().expect("a room").key,
-        "notes/tags",
-        "{id}"
-    );
-    assert!(!drawn.contains("trip"), "{drawn}");
-    assert!(drawn.contains("#status/undo"), "{drawn}");
 }
 
 #[test]

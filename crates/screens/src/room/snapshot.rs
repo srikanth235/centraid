@@ -75,6 +75,14 @@ fn q_highlighted(text: &str, highlights: &[wire::RoomHighlight]) -> String {
     q(&marked)
 }
 
+fn named(name: &str, text: &str) -> String {
+    if text.is_empty() {
+        String::new()
+    } else {
+        format!(" {name}={text:?}")
+    }
+}
+
 fn q(text: &str) -> String {
     if text.is_empty() {
         String::new()
@@ -651,6 +659,14 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
                     format!("{} {}", q(&row.remove_label), sel(&row.remove_selector_id))
                 },
             ),
+            (
+                "link",
+                if row.link_selector_id.is_empty() {
+                    String::new()
+                } else {
+                    format!("{} {}", q(&row.link_label), sel(&row.link_selector_id))
+                },
+            ),
             ("pending", flag(row.pending)),
             ("selected", flag(row.selected)),
             (
@@ -891,7 +907,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ),
                     ("", q(&empty.title)),
                     ("body", q(&empty.body)),
-                    ("hint", q(&empty.hint)),
                 ],
             );
             if let Some(action) = &empty.action {
@@ -1002,6 +1017,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ),
                 ],
             );
+            if let Some(action) = &banner.action {
+                action_of(out, depth + 1, "action", action);
+            }
         }
         B::Steps(steps) => {
             out.line(
@@ -1124,6 +1142,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     &[
                         ("", sel(&row.selector_id)),
                         ("", q(&row.title)),
+                        ("detail", q(&row.detail)),
                         ("meta", q(&row.meta)),
                         ("mark", mark_of(row.mark.as_ref())),
                         ("restore", sel(&row.restore_selector_id)),
@@ -1173,26 +1192,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
             if let Some(add) = &attachments.add {
                 menu_of(out, depth + 1, add);
-            }
-        }
-        B::Linked(linked) => {
-            out.line(depth, "linked", &[("", q(&linked.heading))]);
-            for row in &linked.items {
-                row_of(out, depth + 1, row, "row");
-            }
-        }
-        B::MentionedIn(mentioned) => {
-            out.line(
-                depth,
-                "mentioned_in",
-                &[
-                    ("", q(&mentioned.heading)),
-                    ("next", sel(&mentioned.next_page_selector_id)),
-                    ("next_failed", q(&mentioned.next_page_failed)),
-                ],
-            );
-            for row in &mentioned.items {
-                row_of(out, depth + 1, row, "row");
             }
         }
         B::Says(says) => {
@@ -1986,8 +1985,10 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
             money.exponent
         ),
         Some(I::Moment(moment)) => format!(
-            "{} value={} zone={}",
+            "{}{}{} value={} zone={}",
             q(&moment.display),
+            named("day", &moment.day_label),
+            named("time", &moment.time_label),
             q(&moment.value),
             q(&moment.zone)
         ),
@@ -2017,6 +2018,9 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
             ("focused", flag(field.focused)),
         ],
     );
+    if let Some(action) = &field.accessory {
+        action_of(out, depth + 1, "action", action);
+    }
     match &field.input {
         Some(I::Choice(choice)) => {
             for option in &choice.options {

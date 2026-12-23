@@ -20,6 +20,7 @@ use super::field::Fields;
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
+use super::item_menu::{self, ItemMenu};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
@@ -164,8 +165,6 @@ pub fn registry() -> Registry {
         })
         .exact(CATEGORIES_RULES, || Box::new(CategoriesRulesRoom))
         .exact(IMPORT_EXPORT, || Box::new(ImportExportRoom))
-        .exact(TRASH, || Box::new(MoneyTrash::default()))
-        .exact("money/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
             if let Some((category, month)) = key
                 .strip_prefix("money/target/")
@@ -184,9 +183,6 @@ pub fn registry() -> Registry {
             if let Some(ids) = key.strip_prefix(CATEGORIZE) {
                 return super::organize::parse_ids(ids)
                     .map(|ids| Box::new(TxnCategorySheet { ids }) as Box<dyn RoomScreen>);
-            }
-            if let Some(id) = key.strip_prefix("money/trash/purge/") {
-                return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
             }
             if let Some(rest) = key.strip_prefix("money/txn/") {
                 if let Some(page) = super::versions::resolve("money/txn", rest, &words::title(EN)) {
@@ -223,9 +219,6 @@ pub fn registry() -> Registry {
                 }
                 if let Some(id) = rest.strip_suffix("/checkpoint") {
                     return Some(Box::new(CheckpointForm::new(id.to_owned())));
-                }
-                if let Some(id) = rest.strip_suffix("/trash-confirm") {
-                    return Some(Box::new(TrashAccountConfirm { id: id.to_owned() }));
                 }
                 return Some(Box::new(AccountDetailRoom {
                     id: rest.to_owned(),
@@ -308,6 +301,49 @@ fn activity_row(
     } else {
         Handler::Open(format!("money/txn/{}", txn.id))
     };
+    let menu = txn_row_menu(sel, txn);
+    txn_look(sel, &format!("row/{}", txn.id), txn, tap)
+        .selected(ui.is_picked(&txn.id))
+        .menu(menu)
+        .swipe(
+            sel,
+            &format!("row/{}/trash", txn.id),
+            &shared::trash_move(EN),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [txn.id] }))),
+        )
+        .into_block()
+}
+
+fn txn_words(txn: &reads::TxnSummary) -> String {
+    if txn.transfer {
+        return words::transfer_meta(EN);
+    }
+    match txn.category_title.as_deref() {
+        Some(category) => format!("{category} · {}", txn.account_title),
+        None => txn.account_title.clone(),
+    }
+}
+
+/// A payment's row on a page that has no day headings: its day leads the line.
+pub(super) fn dated_look(
+    sel: &mut Sel,
+    key: &str,
+    txn: &reads::TxnSummary,
+    tap: Handler,
+    today: &str,
+) -> blocks::Row {
+    let day = crate::kit::civil::short(EN, &txn.posted_on, today);
+    let meta = format!("{day} · {}", txn_words(txn));
+    txn_look(sel, key, txn, tap).meta(&meta)
+}
+
+/// What a payment's row says, without its menu and swipe.
+pub(super) fn txn_look(
+    sel: &mut Sel,
+    key: &str,
+    txn: &reads::TxnSummary,
+    tap: Handler,
+) -> blocks::Row {
     let amount = if txn.transfer {
         fmt_minor(txn.amount_minor.saturating_abs(), &txn.currency)
     } else if txn.amount_minor > 0 {
@@ -320,14 +356,6 @@ fn activity_row(
     } else {
         wire::RoomTone::Neutral
     };
-    let meta = if txn.transfer {
-        words::transfer_meta(EN)
-    } else {
-        match txn.category_title.as_deref() {
-            Some(category) => format!("{category} · {}", txn.account_title),
-            None => txn.account_title.clone(),
-        }
-    };
     let mark = if txn.transfer {
         blocks::tinted_glyph_mark("Transfer", "app.money")
     } else if let Some(category) = txn.category_id.as_deref() {
@@ -335,20 +363,11 @@ fn activity_row(
     } else {
         blocks::initials_mark(&merchant_initial(&txn.title), "", false)
     };
-    let menu = txn_row_menu(sel, txn);
-    let mut row = blocks::row(sel, &format!("row/{}", txn.id), &txn.title, tap)
-        .meta(&meta)
+    let mut row = blocks::row(sel, key, &txn.title, tap)
+        .meta(&txn_words(txn))
         .mark(mark)
         .amount(&amount, tone)
-        .selected(ui.is_picked(&txn.id))
-        .menu(menu)
-        .swipe(
-            sel,
-            &format!("row/{}/trash", txn.id),
-            &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [txn.id] }))),
-        );
-    row = row.chips_inline();
+        .chips_inline();
     if txn.transfer {
         row = row.dimmed();
     } else if txn.category_id.is_none() {
@@ -363,7 +382,7 @@ fn activity_row(
             wire::RoomTone::Warning,
         ));
     }
-    row.into_block()
+    row
 }
 
 /// A category's mark on Activity: the stock categories by their key, and a member's own a tag.
@@ -409,8 +428,8 @@ pub(super) fn merchant_initial(title: &str) -> String {
 }
 
 /// The month menu over Activity ("November 2026"): the twelve months up to this one.
-fn month_choice(sel: &mut Sel, (year, month): (i32, u32), now_ms: i64) -> wire::RoomBlock {
-    let (cy, cm) = current_ym(now_ms);
+fn month_choice(door: &dyn Door, sel: &mut Sel, (year, month): (i32, u32)) -> wire::RoomBlock {
+    let (cy, cm) = current_ym(door);
     let options = (0..12)
         .map(|back| {
             let (y, m) = shift_ym(cy, cm, -back);
@@ -432,9 +451,8 @@ fn month_choice(sel: &mut Sel, (year, month): (i32, u32), now_ms: i64) -> wire::
     ))
 }
 
-/// `November 2026`.
 fn month_title(year: i32, month: u32) -> String {
-    format!("{} {year}", crate::kit::civil::month_name(EN, month))
+    crate::kit::civil::month_year(EN, &ym_string(year, month))
 }
 
 #[derive(Default)]
@@ -452,7 +470,6 @@ fn month_overview(
     (year, month): (i32, u32),
     from_day: &str,
     to_day: &str,
-    now_ms: i64,
 ) -> Vec<wire::RoomBlock> {
     let Ok(order) = currencies(b) else {
         return Vec::new();
@@ -485,7 +502,7 @@ fn month_overview(
         outflow,
         planned,
     } = total;
-    let (cy, cm) = current_ym(now_ms);
+    let (cy, cm) = current_ym(b.door);
     let this_month = (year, month) == (cy, cm);
     let (_, last) = month_bounds(year, month);
     let days_in_month: u32 = last.get(8..10).and_then(|d| d.parse().ok()).unwrap_or(30);
@@ -628,18 +645,13 @@ fn small_note(text: &str) -> wire::RoomBlock {
     })
 }
 
-/// `Wed 11 March` for a civil day, or the input when it is not one.
-fn day_words(day: &str) -> String {
-    crate::kit::civil::day_month(EN, day)
-}
-
 /// What a money field reported, in minor units. `None` for text that is not yet an amount.
 fn entered_minor(input: &Input, currency: &str) -> Option<i64> {
     match input {
         Input::Integer(minor) => Some(*minor),
         Input::Text(text) if matches!(text.trim(), "" | "-") => Some(0),
         Input::Text(text) => fmt_money::parse_signed(
-            text,
+            &crate::kit::typed::plain(text)?,
             u32::from(fmt_money::minor_units(currency)),
             LOCALE_TAG,
         ),
@@ -779,9 +791,10 @@ fn valid_civil_day(day: &str) -> bool {
     crate::kit::civil::epoch_day_of(day).is_some()
 }
 
-fn current_ym(now_ms: i64) -> (i32, u32) {
-    let (y, m, _) = crate::kit::civil::epoch_ms_to_ymd(now_ms);
-    (y, m)
+fn current_ym(door: &dyn Door) -> (i32, u32) {
+    let today = door.today();
+    let part = |range: std::ops::Range<usize>| today.get(range).and_then(|part| part.parse().ok());
+    (part(0..4).unwrap_or(1970), part(5..7).unwrap_or(1) as u32)
 }
 
 fn shift_ym(year: i32, month: u32, delta: i32) -> (i32, u32) {
@@ -813,8 +826,8 @@ fn month_bounds(year: i32, month: u32) -> (String, String) {
 
 /// This month's spending as Home's Money widget words it, a finished amount for each currency, the
 /// one used most first. Nothing is added across currencies.
-pub(super) fn month_spend(b: &mut Build<'_>, now_ms: i64) -> Result<Vec<String>, String> {
-    let (y, m) = current_ym(now_ms);
+pub(super) fn month_spend(b: &mut Build<'_>) -> Result<Vec<String>, String> {
+    let (y, m) = current_ym(b.door);
     let (from_day, to_day) = month_bounds(y, m);
     let spent: BTreeMap<String, i64> = read_all_currency_pages(
         b,
@@ -1009,86 +1022,63 @@ pub(super) fn handle_band_nav(tag: &str) -> Option<Outcome> {
     }
 }
 
-fn transfer_item(sel: &mut Sel, at: &str, id: &str, linked: bool) -> wire::RoomMenuItem {
-    if linked {
-        blocks::menu_item(
-            sel,
-            at,
-            &words::menu_unlink_transfer(EN),
+fn txn_menu<'a>(
+    sel: &'a mut Sel,
+    at: &str,
+    id: &str,
+    starred: bool,
+    transfer: bool,
+) -> ItemMenu<'a> {
+    let page = format!("money/txn/{id}");
+    let (label, handler) = if transfer {
+        (
+            words::menu_unlink_transfer(EN),
             Handler::Act(Act::new("txn.unlink_transfer", json!({ "id": id }))),
         )
     } else {
-        blocks::menu_item(
-            sel,
-            at,
-            &words::menu_link_transfer(EN),
-            Handler::Open(format!("money/txn/{id}/transfer")),
+        (
+            words::menu_link_transfer(EN),
+            Handler::Open(format!("{page}/transfer")),
         )
-    }
+    };
+    ItemMenu::new(sel, at, id)
+        .share()
+        .star(starred)
+        .tag()
+        .link()
+        .own("transfer", &label, "Transfer", handler)
+        .history(&page)
 }
 
 fn txn_row_menu(sel: &mut Sel, txn: &reads::TxnSummary) -> wire::RoomMenu {
     let id = &txn.id;
-    let starred = txn.starred_at.is_some();
-    let star_act = if starred {
-        Act::new(
-            "flag.clear/starred",
-            json!({ "flag": "starred", "ids": [id] }),
-        )
-    } else {
-        Act::new(
-            "flag.set/starred",
-            json!({ "flag": "starred", "ids": [id] }),
-        )
-    };
-    let mut trash = blocks::menu_item(
+    txn_menu(
         sel,
-        &format!("row/{id}/menu/trash"),
-        &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-    );
-    trash.destructive = true;
-    let items = vec![
-        blocks::menu_item(
-            sel,
-            &format!("row/{id}/menu/open"),
-            &shared::kit_open(EN),
-            Handler::Open(format!("money/txn/{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("row/{id}/menu/edit"),
-            &words::menu_edit(EN),
-            Handler::Open(format!("money/txn/{id}/edit")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("row/{id}/menu/star"),
-            &if starred {
-                words::menu_unstar(EN)
-            } else {
-                words::menu_star(EN)
-            },
-            Handler::Act(star_act),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("row/{id}/menu/select"),
-            &words::menu_select(EN),
-            Handler::SelectWith(id.to_owned()),
-        ),
-        trash,
-    ];
-    let mut items = items;
-    items.insert(
-        items.len() - 1,
-        transfer_item(sel, &format!("row/{id}/menu/transfer"), id, txn.transfer),
-    );
-    blocks::menu(
         &format!("row/{id}/menu"),
-        vec![blocks::menu_section("", items)],
-        sel,
+        id,
+        txn.starred_at.is_some(),
+        txn.transfer,
     )
+    .select(id)
+    .trash(item_menu::to_trash(id, false))
+    .build()
+}
+
+pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
+    let reader = match e.door.reader() {
+        Ok(reader) => reader,
+        Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
+    };
+    let detail = match reader.run(&reads::TXN_BY_ID, &Args::new().text("id", id)) {
+        Ok(answer) => answer.rows.into_iter().next(),
+        Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
+    };
+    match detail {
+        Some(txn) => {
+            super::export::share(&txn.title, "txn", txn.memo.as_deref(), &words::shared(EN))
+        }
+        None => Outcome::refuse(&words::txn_not_found(EN)),
+    }
 }
 
 #[derive(Default)]
@@ -1116,12 +1106,10 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
             title: &words::title(EN),
             placeholder: &words::search_placeholder(EN),
             kinds: &["txn", "account"],
-            mark: glyph("Coin", "app.money"),
-            nothing: &words::empty_search_title(EN),
-            no_match: &words::empty_search_body(EN),
+            hue: "app.money",
         },
         |b, key| money_band(&mut b.sel, key),
-        |b, _| search_view::rows(&mut b.sel, b.ui, false),
+        |b, _| search_view::rows(b, false),
     )
 }
 
@@ -1140,6 +1128,7 @@ impl RoomScreen for ActivityRoom {
                 return room(wire::RoomKind::AppPlace, MONEY)
                     .title(&words::title(EN))
                     .band(money_band(&mut b.sel, MONEY))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1150,6 +1139,7 @@ impl RoomScreen for ActivityRoom {
                 return room(wire::RoomKind::AppPlace, MONEY)
                     .title(&words::title(EN))
                     .band(money_band(&mut b.sel, MONEY))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1157,8 +1147,7 @@ impl RoomScreen for ActivityRoom {
         let uncategorized_only = b.ui.is_filtered(FILTER_UNCATEGORIZED);
         let pending_only = b.ui.is_filtered(FILTER_PENDING);
         let transfers_only = b.ui.is_filtered(FILTER_TRANSFERS);
-        let now_ms = b.door.now_ms();
-        let (year, month) = *self.year_month.get_or_insert_with(|| current_ym(now_ms));
+        let (year, month) = *self.year_month.get_or_insert_with(|| current_ym(b.door));
         let (from_day, to_day) = month_bounds(year, month);
         let query_args = Args::new()
             .day("from_day", &from_day)
@@ -1185,6 +1174,7 @@ impl RoomScreen for ActivityRoom {
                 return room(wire::RoomKind::AppPlace, MONEY)
                     .title(&words::title(EN))
                     .band(money_band(&mut b.sel, MONEY))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1379,7 +1369,6 @@ impl RoomScreen for ActivityRoom {
                 vec![blocks::empty(
                     glyph("Search", "app.money"),
                     &words::empty_filtered(EN),
-                    "",
                     Some(clear),
                 )]
             } else if first::holds(b, "txn") {
@@ -1389,7 +1378,6 @@ impl RoomScreen for ActivityRoom {
                         &words::empty_month(EN),
                         &[("month", &crate::kit::civil::month_name(EN, month))],
                     ),
-                    "",
                     None,
                 )]
             } else {
@@ -1400,12 +1388,11 @@ impl RoomScreen for ActivityRoom {
                         icon: "Coin",
                         hue: "app.money",
                         sentence: home_words::first_open_money(EN),
-                        action: Some((
+                        action: (
                             Handler::Open(IMPORT_CSV.to_owned()),
                             words::empty_action(EN),
-                        )),
-                        tail: first::Tail::None,
-                        refused: None,
+                            "Download",
+                        ),
                     },
                 )]
             }
@@ -1443,7 +1430,7 @@ impl RoomScreen for ActivityRoom {
                 let mut section = blocks::section(
                     &mut b.sel,
                     &format!("section/activity/{day}"),
-                    &crate::kit::civil::relative_day(EN, &day, &today),
+                    &crate::kit::civil::heading(EN, &day, &today),
                 )
                 .style(wire::RoomSectionStyle::Day)
                 .count_label(&total)
@@ -1463,9 +1450,9 @@ impl RoomScreen for ActivityRoom {
             || transfers_only;
         let mut blocks_out = blocks_out;
         if !selecting && (!filtered.is_empty() || first::holds(b, "txn")) {
-            let mut head = vec![month_choice(&mut b.sel, (year, month), now_ms)];
+            let mut head = vec![month_choice(b.door, &mut b.sel, (year, month))];
             if !has_filters {
-                head.extend(month_overview(b, (year, month), &from_day, &to_day, now_ms));
+                head.extend(month_overview(b, (year, month), &from_day, &to_day));
             }
             blocks_out.splice(0..0, head);
         }
@@ -1544,8 +1531,8 @@ struct SpendingRoom {
 }
 
 impl SpendingRoom {
-    fn ym(&mut self, now_ms: i64) -> (i32, u32) {
-        *self.year_month.get_or_insert_with(|| current_ym(now_ms))
+    fn ym(&mut self, door: &dyn Door) -> (i32, u32) {
+        *self.year_month.get_or_insert_with(|| current_ym(door))
     }
 }
 
@@ -1564,13 +1551,13 @@ impl RoomScreen for SpendingRoom {
         if let Some(found) = search_results(b, SPENDING) {
             return found;
         }
-        let now_ms = b.door.now_ms();
-        let (year, month) = self.ym(now_ms);
+        let (year, month) = self.ym(b.door);
         let (from_day, to_day) = month_bounds(year, month);
         let failed = |b: &mut Build<'_>, reason: &str| {
             room(wire::RoomKind::AppPlace, SPENDING)
                 .title(&words::spending_title(EN))
                 .band(money_band(&mut b.sel, SPENDING))
+                .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .failed(&mut b.sel, reason, &shared::kit_retry(EN))
                 .build()
         };
@@ -1652,7 +1639,7 @@ impl RoomScreen for SpendingRoom {
             group.uncategorized = none;
         }
 
-        let mut blocks_out = vec![month_choice(&mut b.sel, (year, month), now_ms)];
+        let mut blocks_out = vec![month_choice(b.door, &mut b.sel, (year, month))];
         for (code, mut group) in by_use(groups, &order) {
             let value = fmt_minor(group.spent, &code);
             let mut figure = wire::RoomFigure {
@@ -2105,7 +2092,10 @@ impl RoomScreen for TargetSheet {
                 drafted: false,
             },
         ));
-        let amount_form = form::form(vec![amount_field.build()], Vec::new(), save);
+        let amount_form = form::ready_to_type(
+            form::form(vec![amount_field.build()], Vec::new(), save),
+            this.budget.is_none(),
+        );
         let carry_form = form::form(vec![carry_field.build()], Vec::new(), Save::None);
         let preview = blocks::still_row(
             &mut b.sel,
@@ -2272,13 +2262,13 @@ impl RoomScreen for CashflowRoom {
         if let Some(found) = search_results(b, CASHFLOW) {
             return found;
         }
-        let now_ms = b.door.now_ms();
-        let (end_y, end_m) = *self.year_month.get_or_insert_with(|| current_ym(now_ms));
+        let (end_y, end_m) = *self.year_month.get_or_insert_with(|| current_ym(b.door));
         let account = self.account_filter.clone().unwrap_or_default();
         let failed = |b: &mut Build<'_>, reason: &str| {
             room(wire::RoomKind::AppPlace, CASHFLOW)
                 .title(&words::cashflow_title(EN))
                 .band(money_band(&mut b.sel, CASHFLOW))
+                .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .failed(&mut b.sel, reason, &shared::kit_retry(EN))
                 .build()
         };
@@ -2308,7 +2298,7 @@ impl RoomScreen for CashflowRoom {
             Ok(flows) => flows,
             Err(refused) => return failed(b, &refused.0),
         };
-        let mut blocks_out = vec![month_choice(&mut b.sel, (end_y, end_m), now_ms)];
+        let mut blocks_out = vec![month_choice(b.door, &mut b.sel, (end_y, end_m))];
         for (currency, flows) in by_use(by_currency, &order) {
             let mut inflow_points = Vec::new();
             let mut outflow_points = Vec::new();
@@ -2529,7 +2519,6 @@ impl RoomScreen for TxnDetailRoom {
                 .ready(vec![blocks::empty(
                     glyph("Coin", "app.money"),
                     &words::txn_not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -2552,63 +2541,9 @@ impl RoomScreen for TxnDetailRoom {
 
         let amount_str = fmt_minor(txn.amount_minor, &txn.currency);
         let starred = txn.starred_at.is_some();
-        let star_act = if starred {
-            Act::new(
-                "flag.clear/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
-            )
-        } else {
-            Act::new(
-                "flag.set/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
-            )
-        };
-        let trash_act =
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back());
-        let star_label = if starred {
-            words::menu_unstar(EN)
-        } else {
-            words::menu_star(EN)
-        };
-        let mut menu_items = vec![
-            blocks::iconed_item(
-                blocks::menu_item(
-                    &mut b.sel,
-                    "menu/share",
-                    &words::menu_share(EN),
-                    Handler::Tag("share".to_owned()),
-                ),
-                "Share",
-            ),
-            blocks::iconed_item(
-                blocks::menu_item(&mut b.sel, "menu/star", &star_label, Handler::Act(star_act)),
-                "Star",
-            ),
-        ];
-        menu_items.push(blocks::iconed_item(
-            blocks::menu_item(
-                &mut b.sel,
-                "menu/tag",
-                &words::menu_tag(EN),
-                Handler::Open(super::organize::route(&[&self.id])),
-            ),
-            "Tag",
-        ));
-        menu_items.push(blocks::iconed_item(
-            transfer_item(&mut b.sel, "menu/transfer", &self.id, !transfers.is_empty()),
-            "Link",
-        ));
-        let mut trash_item = blocks::iconed_item(
-            blocks::menu_item(&mut b.sel, "menu/trash", &shared::trash_move(EN), trash_act),
-            "Trash",
-        );
-        trash_item.destructive = true;
-        menu_items.push(trash_item);
-        let page_menu = blocks::menu(
-            "txn/menu",
-            vec![blocks::menu_section("", menu_items)],
-            &mut b.sel,
-        );
+        let page_menu = txn_menu(&mut b.sel, "menu", &self.id, starred, !transfers.is_empty())
+            .trash(item_menu::to_trash(&self.id, true))
+            .build();
 
         let mut direction = vec![if txn.amount_minor > 0 {
             words::money_in(EN)
@@ -2646,7 +2581,7 @@ impl RoomScreen for TxnDetailRoom {
             ),
             blocks::fact(
                 &words::field_posted(EN),
-                &crate::kit::civil::short_date(EN, &txn.posted_on),
+                &crate::kit::civil::short(EN, &txn.posted_on, &b.door.today()),
                 wire::RoomFactKind::Date,
             ),
         ];
@@ -2703,7 +2638,7 @@ impl RoomScreen for TxnDetailRoom {
         {
             facts.push(blocks::fact(
                 &words::field_value_date(EN),
-                &crate::kit::civil::short_date(EN, value_date),
+                &crate::kit::civil::short(EN, value_date, &b.door.today()),
                 wire::RoomFactKind::Date,
             ));
         }
@@ -2795,7 +2730,10 @@ impl RoomScreen for TxnDetailRoom {
                 other_title,
                 Handler::Open(format!("money/txn/{other_id}")),
             )
-            .meta(&format!("{account} · {}", day_words(other_day)))
+            .meta(&format!(
+                "{account} · {}",
+                crate::kit::civil::short(EN, other_day, &b.door.today())
+            ))
             .amount(&fmt_minor(other_minor, other_cur), wire::RoomTone::Neutral)
             .into_block();
             blocks_out.push(
@@ -2847,8 +2785,8 @@ impl RoomScreen for TxnDetailRoom {
                         &mut b.sel,
                         "says/date",
                         &words::field_date(EN),
-                        &day_words(stated_day),
-                        &day_words(&txn.posted_on),
+                        &crate::kit::civil::short(EN, stated_day, &b.door.today()),
+                        &crate::kit::civil::short(EN, &txn.posted_on, &b.door.today()),
                         Handler::Tag(format!("take:date:{stated_day}")),
                     ));
                 }
@@ -2882,8 +2820,6 @@ impl RoomScreen for TxnDetailRoom {
         let mut around = None;
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
             blocks_out.extend(connected.linked);
-            blocks_out.extend(connected.mentioned);
-            blocks_out.extend(connected.unlinked);
             around = connected.around;
         }
 
@@ -2934,33 +2870,11 @@ impl RoomScreen for TxnDetailRoom {
         if let Some(outcome) = super::person_links::refuse_with(&mut self.not_them, tag) {
             return outcome;
         }
-        if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
-            return outcome;
-        }
-        if let Some(outcome) = super::export::handle(e, tag, input) {
+        if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
             return outcome;
-        }
-        if tag == "share" {
-            let reader = match e.door.reader() {
-                Ok(reader) => reader,
-                Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-            };
-            let detail = match reader.run(&reads::TXN_BY_ID, &Args::new().text("id", &self.id)) {
-                Ok(answer) => answer.rows.into_iter().next(),
-                Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-            };
-            let Some(txn) = detail else {
-                return Outcome::refuse(&words::txn_not_found(EN));
-            };
-            return super::export::share(
-                &txn.title,
-                "txn",
-                txn.memo.as_deref(),
-                &words::shared(EN),
-            );
         }
         if let Some(title) = tag.strip_prefix("take:title:") {
             return match e.door.act(&Act::new(
@@ -3038,7 +2952,6 @@ impl RoomScreen for TransferSheet {
                 .ready(vec![blocks::empty(
                     glyph("Link", "app.money"),
                     &words::transfer_none(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -3055,7 +2968,7 @@ impl RoomScreen for TransferSheet {
                 .meta(&format!(
                     "{} · {}",
                     side.account_title,
-                    day_words(&side.posted_on)
+                    crate::kit::civil::short(EN, &side.posted_on, &b.door.today())
                 ))
                 .amount(
                     &fmt_minor_signed(side.amount_minor, &side.currency),
@@ -3689,9 +3602,6 @@ impl RoomScreen for TxnForm {
                 &display,
             )
             .required();
-        if self.editing_id.is_none() {
-            amount_field = amount_field.focused();
-        }
         if let Some(err) = &self.error {
             amount_field = amount_field.error(err);
         }
@@ -3740,15 +3650,10 @@ impl RoomScreen for TxnForm {
             .to_owned();
         let mut date_field = form::moment(
             &mut b.sel,
-            b.door.hour_cycle(),
+            b.door,
             "date",
             &words::field_date(EN),
-            wire::RoomMoment {
-                kind: wire::RoomMomentKind::Day as i32,
-                value: date_value.clone(),
-                display: crate::kit::civil::day_month(EN, &date_value),
-                ..wire::RoomMoment::default()
-            },
+            form::When::Day(&date_value),
         );
         if let Some(err) = &self.date_error {
             date_field = date_field.error(err);
@@ -3779,20 +3684,12 @@ impl RoomScreen for TxnForm {
         let value_date_value = self.fields.get_or("value_date", "").value().to_owned();
         let mut value_date_field = form::moment(
             &mut b.sel,
-            b.door.hour_cycle(),
+            b.door,
             "value_date",
             &words::field_value_date(EN),
-            wire::RoomMoment {
-                kind: wire::RoomMomentKind::Day as i32,
-                value: value_date_value.clone(),
-                display: if value_date_value.is_empty() {
-                    words::value_date_same(EN)
-                } else {
-                    crate::kit::civil::day_month(EN, &value_date_value)
-                },
-                ..wire::RoomMoment::default()
-            },
-        );
+            form::When::Day(&value_date_value),
+        )
+        .when_empty(&words::value_date_same(EN));
         if let Some(err) = &self.value_date_error {
             value_date_field = value_date_field.error(err);
         }
@@ -3947,7 +3844,10 @@ impl RoomScreen for TxnForm {
         if self.more || !self.splits.is_empty() {
             repeats.push(splits_repeat);
         }
-        let mut content = vec![form::stacked(form::form(fields, repeats, save))];
+        let mut content = vec![form::ready_to_type(
+            form::stacked(form::form(fields, repeats, save)),
+            self.editing_id.is_none(),
+        )];
         if self.more && self.editing_id.is_none() {
             let mut import = blocks::action(
                 &mut b.sel,
@@ -4248,7 +4148,7 @@ impl TxnForm {
             Outcome {
                 nav: super::screen::Nav::Pop,
                 status: Some(super::screen::Status {
-                    sentence: words::txn_saved(EN),
+                    sentence: done.sentence,
                     undo: done.undo,
                     refused: false,
                     seq: 0,
@@ -4291,7 +4191,7 @@ impl TxnForm {
                     Outcome {
                         nav: super::screen::Nav::Pop,
                         status: Some(super::screen::Status {
-                            sentence: words::txn_saved(EN),
+                            sentence: done.sentence,
                             undo: done.undo,
                             refused: false,
                             seq: 0,
@@ -4393,6 +4293,7 @@ impl CsvImportRoom {
         account: &str,
         currency: &str,
         known: &BTreeSet<String>,
+        today: &str,
     ) -> Vec<wire::RoomBlock> {
         let readable: Vec<&ImportRow> = statement.readable().map(|(_, row)| row).collect();
         let (inflow, outflow) = readable
@@ -4452,13 +4353,7 @@ impl CsvImportRoom {
                 compact: true,
                 label: account.to_owned(),
                 trailing: match (first, last) {
-                    (Some(first), Some(last)) => fill(
-                        &words::csv_range(EN),
-                        &[
-                            ("from", &crate::kit::civil::short_date(EN, first)),
-                            ("to", &crate::kit::civil::short_date(EN, last)),
-                        ],
-                    ),
+                    (Some(first), Some(last)) => crate::kit::civil::days(EN, first, last, today),
                     _ => String::new(),
                 },
                 columns,
@@ -4824,7 +4719,13 @@ impl RoomScreen for CsvImportRoom {
                 if new_row_count == 0 && !self.import_rows.is_empty() {
                     blocks_out.push(blocks::prose(&words::csv_no_new_rows(EN)));
                 }
-                blocks_out.extend(Self::summary(&parsed, account_title, &currency, &known));
+                blocks_out.extend(Self::summary(
+                    &parsed,
+                    account_title,
+                    &currency,
+                    &known,
+                    &b.door.today(),
+                ));
                 let mut rows = Vec::new();
                 for row in &parsed.rows {
                     let block = match &row.result {
@@ -4851,7 +4752,11 @@ impl RoomScreen for CsvImportRoom {
                                 &format!("preview/line/{}", row.line),
                                 &read.description,
                             )
-                            .meta(&crate::kit::civil::short_date(EN, &read.posted_on))
+                            .meta(&crate::kit::civil::short(
+                                EN,
+                                &read.posted_on,
+                                &b.door.today(),
+                            ))
                             .amount(&fmt_minor_signed(amount, &currency), tone);
                             if known.contains(&read.external_id) {
                                 row.chip(blocks::chip(
@@ -5316,7 +5221,7 @@ impl AccountsRoom {
             Some(cp) => {
                 let after_cp = Self::after(b, &acc.id, &cp.day)?;
                 let then = balance - after_cp;
-                let day = crate::kit::civil::short_date(EN, &cp.day);
+                let day = crate::kit::civil::short_in_line(EN, &cp.day, &b.door.today());
                 if then == cp.balance_minor {
                     Statement::Matches(day)
                 } else {
@@ -5396,7 +5301,6 @@ impl RoomScreen for AccountsRoom {
         if all.is_empty() {
             let empty = blocks::empty(
                 glyph("Coin", "app.money"),
-                &words::accounts_empty_title(EN),
                 &words::accounts_empty_body(EN),
                 Some(blocks::action(
                     &mut b.sel,
@@ -5611,7 +5515,6 @@ impl RoomScreen for AccountForm {
                         .ready(vec![blocks::empty(
                             glyph("Coin", "app.money"),
                             &words::account_not_found(EN),
-                            "",
                             None,
                         )])
                         .build();
@@ -5708,10 +5611,13 @@ impl RoomScreen for AccountForm {
         ));
         room(wire::RoomKind::Editor, &self.key())
             .title(&self.title())
-            .ready(vec![form::form(
-                vec![name.build(), kind.build(), currency.build(), number.build()],
-                Vec::new(),
-                save,
+            .ready(vec![form::ready_to_type(
+                form::form(
+                    vec![name.build(), kind.build(), currency.build(), number.build()],
+                    Vec::new(),
+                    save,
+                ),
+                self.editing.is_none(),
             )])
             .build()
     }
@@ -5769,7 +5675,7 @@ impl RoomScreen for AccountForm {
                     return match e.door.act(&edit) {
                         Ok(done) => Outcome {
                             nav: super::screen::Nav::Pop,
-                            ..Outcome::done(&words::account_saved(EN), done.undo)
+                            ..Outcome::done(&done.sentence, done.undo)
                         },
                         Err(refused) => Outcome::refuse(&refused.0),
                     };
@@ -5795,7 +5701,7 @@ impl RoomScreen for AccountForm {
                         self.clear_draft(e.door);
                         Outcome {
                             nav: super::screen::Nav::Answer(id),
-                            ..Outcome::done(&words::account_saved(EN), done.undo)
+                            ..Outcome::done(&done.sentence, done.undo)
                         }
                     }
                     Err(refused) => Outcome::refuse(&refused.0),
@@ -5834,7 +5740,6 @@ impl RoomScreen for AccountDetailRoom {
                 .ready(vec![blocks::empty(
                     glyph("Coin", "app.money"),
                     &words::account_not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -5921,55 +5826,43 @@ impl RoomScreen for AccountDetailRoom {
             )
         };
         let trash_handler = if line_count > 0 {
-            Handler::Open(format!("money/account/{}/trash-confirm", self.id))
+            super::trash::move_question("money", &self.id)
         } else {
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back())
+            item_menu::to_trash(&self.id, true)
         };
-        let mut trash_item = blocks::menu_item(
-            &mut b.sel,
-            "menu/trash",
-            &shared::trash_move(EN),
-            trash_handler,
-        );
-        trash_item.destructive = true;
-        let menu = blocks::menu(
-            "account/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/edit",
-                        &words::edit_account_title(EN),
-                        Handler::Open(format!("money/account/{}/edit", self.id)),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/currency",
-                        &words::menu_currency(EN),
-                        Handler::Open(format!("money/account/{}/currency", self.id)),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/checkpoint",
-                        &words::menu_checkpoint(EN),
-                        Handler::Open(format!("money/account/{}/checkpoint", self.id)),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/archive",
-                        &if archived {
-                            words::menu_unarchive(EN)
-                        } else {
-                            words::menu_archive(EN)
-                        },
-                        Handler::Act(archive_act),
-                    ),
-                    trash_item,
-                ],
-            )],
-            &mut b.sel,
-        );
+        let page = self.key();
+        let (archive_label, archive_icon) = if archived {
+            (words::menu_unarchive(EN), "Reset")
+        } else {
+            (words::menu_archive(EN), "Archive")
+        };
+        let menu = ItemMenu::new(&mut b.sel, "menu", &self.id)
+            .own(
+                "edit",
+                &words::edit_account_title(EN),
+                "Pencil",
+                Handler::Open(format!("{page}/edit")),
+            )
+            .own(
+                "currency",
+                &words::menu_currency(EN),
+                "Coin",
+                Handler::Open(format!("{page}/currency")),
+            )
+            .own(
+                "checkpoint",
+                &words::menu_checkpoint(EN),
+                "CheckCircle",
+                Handler::Open(format!("{page}/checkpoint")),
+            )
+            .own(
+                "archive",
+                &archive_label,
+                archive_icon,
+                Handler::Act(archive_act),
+            )
+            .trash(trash_handler)
+            .build();
 
         let mut hero = blocks::hero(&acc.title)
             .noun(&account_type_label(&acc.account_type))
@@ -5982,6 +5875,7 @@ impl RoomScreen for AccountDetailRoom {
             ));
         }
 
+        let today = b.door.today();
         let mut blocks_out = vec![
             hero.block(),
             blocks::figure(
@@ -5996,12 +5890,16 @@ impl RoomScreen for AccountDetailRoom {
             let cp_rows: Vec<wire::RoomBlock> = checkpoints
                 .iter()
                 .map(|cp| {
-                    blocks::still_row(&mut b.sel, &format!("cp/{}", cp.day), &day_words(&cp.day))
-                        .amount(
-                            &fmt_minor(cp.balance_minor, &acc.currency),
-                            wire::RoomTone::Neutral,
-                        )
-                        .into_block()
+                    blocks::still_row(
+                        &mut b.sel,
+                        &format!("cp/{}", cp.day),
+                        &crate::kit::civil::short(EN, &cp.day, &today),
+                    )
+                    .amount(
+                        &fmt_minor(cp.balance_minor, &acc.currency),
+                        wire::RoomTone::Neutral,
+                    )
+                    .into_block()
                 })
                 .collect();
             blocks_out.push(
@@ -6025,7 +5923,7 @@ impl RoomScreen for AccountDetailRoom {
                         &t.title,
                         Handler::Open(format!("money/txn/{}", t.id)),
                     )
-                    .meta(&day_words(&t.posted_on))
+                    .meta(&crate::kit::civil::short(EN, &t.posted_on, &today))
                     .amount(
                         &fmt_minor(t.amount_minor, &t.currency),
                         wire::RoomTone::Neutral,
@@ -6108,7 +6006,6 @@ impl RoomScreen for CurrencyRoom {
                             .ready(vec![blocks::empty(
                                 glyph("Coin", "app.money"),
                                 &words::account_not_found(EN),
-                                "",
                                 None,
                             )])
                             .build();
@@ -6186,14 +6083,9 @@ impl RoomScreen for CurrencyRoom {
             .map(|(code, name)| Self::row(sel, code, name, *code == self.held))
             .collect();
         if firsts.is_empty() && rest.is_empty() {
-            content.push(blocks::empty(
-                glyph("Search", "app.money"),
-                &words::empty_search_title(EN),
-                &fill(
-                    &words::currency_no_match(EN),
-                    &[("term", b.ui.fields.value("search").unwrap_or("").trim())],
-                ),
-                None,
+            content.push(blocks::no_match(
+                "app.money",
+                b.ui.fields.value("search").unwrap_or("").trim(),
             ));
         }
         for (id, heading, rows) in [
@@ -6355,15 +6247,10 @@ impl RoomScreen for CheckpointForm {
             .to_owned();
         let mut day = form::moment(
             &mut b.sel,
-            b.door.hour_cycle(),
+            b.door,
             "day",
             &words::field_date(EN),
-            wire::RoomMoment {
-                kind: wire::RoomMomentKind::Day as i32,
-                display: crate::kit::civil::short_day(EN, &day_value),
-                value: day_value,
-                ..wire::RoomMoment::default()
-            },
+            form::When::Day(&day_value),
         );
         if let Some(err) = &self.date_error {
             day = day.error(err);
@@ -6382,10 +6269,9 @@ impl RoomScreen for CheckpointForm {
         ));
         room(wire::RoomKind::Sheet, &self.key())
             .title(&words::checkpoint_title(EN))
-            .ready(vec![form::form(
-                vec![amt.build(), day.build()],
-                Vec::new(),
-                save,
+            .ready(vec![form::ready_to_type(
+                form::form(vec![amt.build(), day.build()], Vec::new(), save),
+                true,
             )])
             .build()
     }
@@ -6448,93 +6334,6 @@ impl RoomScreen for CheckpointForm {
     }
 }
 
-struct TrashAccountConfirm {
-    id: String,
-}
-
-impl RoomScreen for TrashAccountConfirm {
-    fn key(&self) -> String {
-        format!("money/account/{}/trash-confirm", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let name = match b.run(&reads::ACCOUNT_BY_ID, &Args::new().text("id", &self.id)) {
-            Ok(answer) => match answer.rows.into_iter().next() {
-                Some(account) => account.title,
-                None => {
-                    return room(wire::RoomKind::Sheet, &self.key())
-                        .title(&words::accounts_title(EN))
-                        .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                        .build();
-                }
-            },
-            Err(refused) => {
-                return room(wire::RoomKind::Sheet, &self.key())
-                    .title(&words::accounts_title(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let count = match b.run(
-            &reads::ACCOUNT_LINES,
-            &Args::new().text("account", &self.id),
-        ) {
-            Ok(answer) => answer
-                .rows
-                .into_iter()
-                .next()
-                .map_or(0, |head| u64::try_from(head.count).unwrap_or(0)),
-            Err(refused) => {
-                return room(wire::RoomKind::Sheet, &self.key())
-                    .title(&words::accounts_title(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let title = fill(&words::trash_account_title(EN), &[("name", &name)]);
-        let body = fill(&words::trash_account_body(EN, count), &[("name", &name)]);
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &title,
-                body: &body,
-                warning: "",
-                confirm_label: &shared::trash_move(EN),
-                confirm: Handler::Tag("trash:yes".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "trash:yes" {
-            return match e
-                .door
-                .act(&Act::new("entity.trash", json!({ "ids": [self.id] })))
-            {
-                Ok(done) => Outcome {
-                    nav: super::screen::Nav::Replace(ACCOUNTS.to_owned()),
-                    status: Some(super::screen::Status {
-                        sentence: done.sentence,
-                        undo: done.undo,
-                        refused: false,
-                        seq: 0,
-                    }),
-                    ..Outcome::default()
-                },
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
-    }
-}
-
 #[derive(Default)]
 struct BudgetsRoom {
     edit: AmountEdit,
@@ -6547,8 +6346,8 @@ struct BudgetsRoom {
 }
 
 impl BudgetsRoom {
-    fn ym(&mut self, now_ms: i64) -> (i32, u32) {
-        *self.year_month.get_or_insert_with(|| current_ym(now_ms))
+    fn ym(&mut self, door: &dyn Door) -> (i32, u32) {
+        *self.year_month.get_or_insert_with(|| current_ym(door))
     }
 }
 
@@ -6558,9 +6357,8 @@ impl RoomScreen for BudgetsRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let (year, month) = self.ym(b.door.now_ms());
+        let (year, month) = self.ym(b.door);
         let month_key = ym_string(year, month);
-        let month_label = short_month_label(year, month);
         let (from_day, to_day) = month_bounds(year, month);
         let order = match currencies(b) {
             Ok(order) => order,
@@ -6607,7 +6405,6 @@ impl RoomScreen for BudgetsRoom {
         if budgets.is_empty() {
             blocks_out.push(blocks::empty(
                 glyph("Sliders", "app.money"),
-                &fill(&words::budgets_empty_title(EN), &[("month", &month_label)]),
                 &words::budgets_empty_body(EN),
                 None,
             ));
@@ -6798,7 +6595,7 @@ impl RoomScreen for BudgetsRoom {
                 Outcome::default()
             }
             "budget:save" if self.edit.valid() => {
-                let (y, m) = self.ym(e.door.now_ms());
+                let (y, m) = self.ym(e.door);
                 let month = ym_string(y, m);
                 match e.door.act(&Act::new(
                     "budget.set",
@@ -6981,15 +6778,18 @@ impl RulesRoom {
         room(wire::RoomKind::Sheet, NEW_RULE)
             .title(&words::rule_add_heading(EN))
             .back(&mut b.sel, &words::rules_title(EN))
-            .ready(vec![form::form(
-                vec![
-                    match_field.build(),
-                    text_field.build(),
-                    display_field.build(),
-                    cat_field.build(),
-                ],
-                Vec::new(),
-                save,
+            .ready(vec![form::ready_to_type(
+                form::form(
+                    vec![
+                        match_field.build(),
+                        text_field.build(),
+                        display_field.build(),
+                        cat_field.build(),
+                    ],
+                    Vec::new(),
+                    save,
+                ),
+                true,
             )])
             .build()
     }
@@ -7118,7 +6918,6 @@ impl RoomScreen for RulesRoom {
         if all_rules.is_empty() {
             blocks_out.push(blocks::empty(
                 glyph("List", "app.money"),
-                &words::rules_empty_title(EN),
                 &words::rules_empty_body(EN),
                 None,
             ));
@@ -7127,19 +6926,14 @@ impl RoomScreen for RulesRoom {
                 .iter()
                 .map(|r| {
                     let meta = rule_meta(r);
-                    let menu = blocks::menu(
-                        &format!("rule/{}/menu", r.id),
-                        vec![blocks::menu_section(
-                            "",
-                            vec![blocks::menu_item(
-                                &mut b.sel,
-                                &format!("rule/{}/edit", r.id),
-                                &words::menu_edit(EN),
-                                Handler::Open(format!("money/rule/{}/edit", r.id)),
-                            )],
-                        )],
-                        &mut b.sel,
-                    );
+                    let menu = ItemMenu::new(&mut b.sel, &format!("rule/{}/menu", r.id), &r.id)
+                        .own(
+                            "edit",
+                            &words::menu_edit(EN),
+                            "Pencil",
+                            Handler::Open(format!("money/rule/{}/edit", r.id)),
+                        )
+                        .build();
                     blocks::row(
                         &mut b.sel,
                         &format!("rule/{}", r.id),
@@ -7333,6 +7127,8 @@ impl CategoriesRoom {
             MAX_TEXT,
         )
         .required();
+        let typed = self.fields.value("name").unwrap_or("").to_owned();
+        let (name, free) = super::naming::judged(b, "category", &typed, None, name);
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
             Explicit {
@@ -7340,7 +7136,7 @@ impl CategoriesRoom {
                 save: Handler::Tag("category:add".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Tag("cancel".to_owned()),
-                save_enabled: !self.fields.get_or("name", "").value().trim().is_empty(),
+                save_enabled: free && !typed.trim().is_empty(),
                 dirty: self.dirty,
                 drafted: self.drafted,
             },
@@ -7348,7 +7144,10 @@ impl CategoriesRoom {
         room(wire::RoomKind::Sheet, NEW_CATEGORY)
             .title(&words::category_add_heading(EN))
             .back(&mut b.sel, &words::categories_title(EN))
-            .ready(vec![form::form(vec![name.build()], Vec::new(), save)])
+            .ready(vec![form::ready_to_type(
+                form::form(vec![name.build()], Vec::new(), save),
+                true,
+            )])
             .build()
     }
 }
@@ -7416,7 +7215,6 @@ impl RoomScreen for CategoriesRoom {
         if categories.is_empty() {
             blocks_out.push(blocks::empty(
                 glyph("Tag", "app.money"),
-                &words::categories_empty_title(EN),
                 &words::categories_empty_body(EN),
                 None,
             ));
@@ -7425,27 +7223,20 @@ impl RoomScreen for CategoriesRoom {
             let rows: Vec<wire::RoomBlock> = members
                 .iter()
                 .map(|c| {
-                    let menu = blocks::menu(
-                        &format!("cat/{}/menu", c.id),
-                        vec![blocks::menu_section(
-                            "",
-                            vec![
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("cat/{}/edit", c.id),
-                                    &words::menu_edit(EN),
-                                    Handler::Open(format!("money/category/{}/edit", c.id)),
-                                ),
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("cat/{}/merge", c.id),
-                                    &words::menu_merge(EN),
-                                    Handler::Open(format!("money/category/{}/merge", c.id)),
-                                ),
-                            ],
-                        )],
-                        &mut b.sel,
-                    );
+                    let menu = ItemMenu::new(&mut b.sel, &format!("cat/{}/menu", c.id), &c.id)
+                        .own(
+                            "edit",
+                            &words::menu_edit(EN),
+                            "Pencil",
+                            Handler::Open(format!("money/category/{}/edit", c.id)),
+                        )
+                        .own(
+                            "merge",
+                            &words::menu_merge(EN),
+                            "GitBranch",
+                            Handler::Open(format!("money/category/{}/merge", c.id)),
+                        )
+                        .build();
                     blocks::still_row(&mut b.sel, &format!("cat/{}", c.id), &c.title)
                         .menu_key(menu)
                         .into_block()
@@ -7484,7 +7275,7 @@ impl RoomScreen for CategoriesRoom {
                 }
                 Outcome::default()
             }
-            "cancel" => {
+            _ if tag == "cancel" || tag.starts_with("use:") => {
                 self.clear_draft(e.door);
                 Outcome::pop()
             }
@@ -7498,7 +7289,7 @@ impl RoomScreen for CategoriesRoom {
                     Ok(done) => {
                         self.fields.set_str("name", "");
                         self.clear_draft(e.door);
-                        let mut outcome = Outcome::done(&words::category_saved(EN), done.undo);
+                        let mut outcome = Outcome::done(&done.sentence, done.undo);
                         outcome.nav = super::screen::Nav::Pop;
                         outcome
                     }
@@ -7584,6 +7375,8 @@ impl RoomScreen for CategoryEditForm {
             MAX_TEXT,
         )
         .required();
+        let typed = self.fields.value("category-name").unwrap_or("").to_owned();
+        let (name, free) = super::naming::judged(b, "category", &typed, Some(&self.id), name);
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
             Explicit {
@@ -7591,13 +7384,7 @@ impl RoomScreen for CategoryEditForm {
                 save: Handler::Tag("category/save".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Tag("category/cancel".to_owned()),
-                save_enabled: self.loaded
-                    && !self
-                        .fields
-                        .get_or("category-name", "")
-                        .value()
-                        .trim()
-                        .is_empty(),
+                save_enabled: free && !typed.trim().is_empty(),
                 dirty: self.dirty,
                 drafted: false,
             },
@@ -7640,7 +7427,7 @@ impl RoomScreen for CategoryEditForm {
                     }),
                 )) {
                     Ok(done) if done.supersedes_undo => {
-                        let mut outcome = Outcome::done(&words::category_renamed(EN), done.undo);
+                        let mut outcome = Outcome::done(&done.sentence, done.undo);
                         outcome.nav = super::screen::Nav::Pop;
                         outcome
                     }
@@ -8469,238 +8256,13 @@ impl RoomScreen for ImportExportRoom {
         menu_page(b, IMPORT_EXPORT, &words::more_import_export(EN), rows)
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(out) = super::export::handle(e, tag, input) {
-            return out;
-        }
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if tag == "page:export" {
             return super::export::ask(
                 "txn.export_csv",
                 json!({}),
                 &shared::owner_reason_export(EN),
             );
-        }
-        Outcome::default()
-    }
-}
-
-#[derive(Default)]
-struct MoneyTrash {
-    loaded: usize,
-}
-
-impl RoomScreen for MoneyTrash {
-    fn key(&self) -> String {
-        TRASH.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match b.pages(
-            &reads::TRASH,
-            &Args::new(),
-            self.loaded.max(50),
-            LastPage::Keep,
-        ) {
-            Ok(ans) => ans,
-            Err(refused) => {
-                return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&shared::trash_entry(EN))
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let blocks_out = if answer.rows.is_empty() {
-            vec![blocks::empty(
-                glyph("Trash", ""),
-                &shared::trash_empty_headline(EN),
-                "",
-                None,
-            )]
-        } else {
-            let rows: Vec<wire::RoomTrashRow> = answer
-                .rows
-                .iter()
-                .map(|row| {
-                    let erases = super::said::trash_line(EN, b.door, &row.purge_at);
-                    let meta = if row.kind == "account" {
-                        format!("{} · {erases}", words::field_account(EN))
-                    } else {
-                        erases
-                    };
-                    let title = if row.title.is_empty() {
-                        shared::trash_bare_transaction(EN)
-                    } else {
-                        row.title.clone()
-                    };
-                    blocks::trash_row(
-                        &mut b.sel,
-                        &format!("trash/{}", row.id),
-                        &title,
-                        &meta,
-                        Handler::Act(Act::new("entity.restore", json!({ "ids": [row.id] }))),
-                        Handler::Open(format!("money/trash/purge/{}", row.id)),
-                    )
-                })
-                .collect();
-            let empty_action = blocks::destructive(
-                &mut b.sel,
-                "trash/empty",
-                &shared::trash_empty_action(EN),
-                "Trash",
-                Handler::Open("money/trash/empty".to_owned()),
-            );
-            let mut trash = blocks::trash(blocks::glyph("Coin", "money"), rows, Some(empty_action));
-            if answer.next.is_some() {
-                trash.next_page_selector_id = b.sel.next_page("trash/more", "trash");
-            }
-            vec![blocks::trash_block(trash)]
-        };
-        room(wire::RoomKind::PushedPage, TRASH)
-            .title(&shared::trash_title(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .ready(blocks_out)
-            .build()
-    }
-
-    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "next:trash" {
-            self.loaded = self.loaded.max(50).saturating_add(50);
-        }
-        Outcome::default()
-    }
-}
-
-struct PurgeConfirm {
-    id: String,
-}
-
-impl RoomScreen for PurgeConfirm {
-    fn key(&self) -> String {
-        format!("money/trash/purge/{}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match b.run(&reads::PURGEABLE, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer,
-            Err(refused) => {
-                return room(wire::RoomKind::Sheet, &self.key())
-                    .title(&shared::trash_purge(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let Some(row) = answer.rows.into_iter().next() else {
-            return room(wire::RoomKind::Sheet, &self.key())
-                .title(&shared::trash_purge(EN))
-                .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                .build();
-        };
-        let title = if row.title.trim().is_empty() {
-            fill(
-                &shared::trash_purge_title(EN),
-                &[("noun", &shared::trash_noun_transaction(EN))],
-            )
-        } else {
-            fill(&words::purge_title(EN), &[("name", &row.title)])
-        };
-        let lines = u64::try_from(row.lines).unwrap_or(0);
-        let body = if lines == 0 {
-            words::purge_body(EN)
-        } else {
-            format!(
-                "{} {}",
-                words::purge_lines(EN, lines),
-                words::purge_body(EN)
-            )
-        };
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &title,
-                body: &body,
-                warning: "",
-                confirm_label: &shared::trash_purge(EN),
-                confirm: Handler::Tag("purge:yes".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "purge:yes" {
-            return match e
-                .door
-                .act(&Act::new("entity.purge", json!({ "id": self.id })))
-            {
-                Ok(_) => Outcome {
-                    nav: super::screen::Nav::Pop,
-                    status: Some(super::screen::Status {
-                        sentence: words::purged(EN),
-                        undo: false,
-                        refused: false,
-                        seq: 0,
-                    }),
-                    ..Outcome::default()
-                },
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
-    }
-}
-
-struct EmptyTrashConfirm;
-
-impl RoomScreen for EmptyTrashConfirm {
-    fn key(&self) -> String {
-        "money/trash/empty".to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &shared::trash_empty_title(EN),
-                body: &shared::trash_empty_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_empty_action(EN),
-                confirm: Handler::Tag("empty:yes".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, "money/trash/empty")
-            .title(&shared::trash_empty_title(EN))
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "empty:yes" {
-            return match e.door.act(&Act::new(
-                "entity.empty_trash",
-                json!({ "kind": "account", "with_kind": "txn" }),
-            )) {
-                Ok(_) => Outcome {
-                    nav: super::screen::Nav::Pop,
-                    status: Some(super::screen::Status {
-                        sentence: words::trash_emptied(EN),
-                        undo: false,
-                        refused: false,
-                        seq: 0,
-                    }),
-                    ..Outcome::default()
-                },
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
         }
         Outcome::default()
     }

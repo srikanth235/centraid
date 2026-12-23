@@ -65,7 +65,11 @@ fn deleting_an_account_forever_names_it_and_counts_what_goes_with_it() {
         );
     }
     let trash = text(&open(&handle, "money/trash", false));
-    assert_eq!(trash.matches("Account · Erases").count(), 3, "{trash}");
+    assert_eq!(trash.matches("detail=\"Account").count(), 3, "{trash}");
+    assert!(
+        trash.contains("detail=\"Account, 3 transactions\" meta=\"Erases "),
+        "{trash}"
+    );
     for (id, title, lines) in [
         (&wallet, "Wallet", "Its 3 transactions are deleted too. "),
         (&cash, "Cash", "Its 1 transaction is deleted too. "),

@@ -183,43 +183,8 @@ pub(super) fn clock(door: &dyn Door, instant: &str) -> String {
     door.clock_at(&local)
 }
 
-fn local_day(door: &dyn Door, instant: &str) -> String {
-    door.wall_time(instant)
-        .unwrap_or_else(|| instant.to_owned())
-        .get(..10)
-        .unwrap_or(instant)
-        .to_owned()
-}
-
 pub(super) fn day_heading(door: &dyn Door, instant: &str) -> String {
-    civil::relative_day(EN, &local_day(door, instant), &door.today())
-}
-
-/// `Today · 09:15`.
-pub(super) fn page_title(door: &dyn Door, instant: &str) -> String {
-    let day = local_day(door, instant);
-    let today = door.today();
-    let near = [0, 1, -1]
-        .iter()
-        .any(|shift| civil::plus_days(&today, *shift).as_deref() == Some(day.as_str()));
-    let heading = if near {
-        civil::relative_day(EN, &day, &today)
-    } else {
-        civil::short_day(EN, &day)
-    };
-    fill(
-        &shared::version_when(EN),
-        &[("day", &heading), ("time", &clock(door, instant))],
-    )
-}
-
-fn day_and_month(door: &dyn Door, instant: &str) -> String {
-    let day = local_day(door, instant);
-    format!(
-        "{} {}",
-        civil::day_of_month_of(&day).unwrap_or_default(),
-        civil::month_of(EN, &day)
-    )
+    civil::heading(EN, &door.local_day(instant), &door.today())
 }
 
 fn lower_first(text: &str) -> String {
@@ -526,8 +491,7 @@ impl RoomScreen for HistoryPage {
                 .back(&mut b.sel, &back_label)
                 .ready(vec![blocks::empty(
                     super::blocks::glyph("History", ""),
-                    &shared::empty_versions_title(EN),
-                    &doc_words::versions_empty_body(EN),
+                    &shared::empty_versions_body(EN),
                     None,
                 )])
                 .build();
@@ -606,6 +570,15 @@ fn legend() -> wire::RoomRichLine {
             marked(Span::Removed, &words::version_mark_removed(EN)),
         ],
     )
+}
+
+/// Text as it was written, its links and checks drawn and none of them live.
+pub(super) fn still_text(body: &str) -> wire::RoomBlock {
+    let lines = rich_text::parse(body)
+        .iter()
+        .map(|line| rich_text::still_line(line, plain_spans(line)))
+        .collect();
+    blocks::rich_prose(body, lines)
 }
 
 fn plain_spans(line: &rich_text::Line) -> Vec<wire::RoomRichSpan> {
@@ -829,7 +802,7 @@ impl RoomScreen for VersionPage {
                         &doc_words::version_replaced_by(EN),
                         &[
                             ("next", &size_words(newer.size)),
-                            ("day", &day_and_month(b.door, &newer.ended)),
+                            ("day", &super::said::day_in_line(EN, b.door, &newer.ended)),
                         ],
                     )));
                 }
@@ -872,16 +845,13 @@ impl RoomScreen for VersionPage {
             );
         }
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&page_title(b.door, &entry.ended))
+            .title(&super::said::titled(EN, b.door, &entry.ended))
             .back_from(b, &shared::history_title(EN))
             .ready(content)
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = export::handle(e, tag, input) {
-            return outcome;
-        }
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         match (tag, self.which) {
             ("copy", _) => export::copy(&self.text, &words::version_copied(EN)),
             ("restore", Which::Seq(seq)) => {

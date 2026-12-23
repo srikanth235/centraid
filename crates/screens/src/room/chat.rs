@@ -1,6 +1,6 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::action::MAX_TARGETS;
-use centraid_domain::apps::{chat as reads, entity as entity_reads, shared as shared_reads};
+use centraid_domain::apps::{chat as reads, entity as entity_reads};
 use centraid_domain::read::Args;
 use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
@@ -12,6 +12,7 @@ use super::chat_stored::{self, Parts};
 use super::door::Door;
 use super::form::{self, Explicit, Save};
 use super::frame::{Frame, room};
+use super::item_menu::ItemMenu;
 use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
@@ -26,8 +27,6 @@ const DELETE_ALL: &str = "chat/threads/delete-all";
 const REMOVE_MODEL: &str = "chat/settings/remove-model";
 pub const CONCEPTS: &str = "chat/concepts";
 pub const TRASH: &str = "chat/trash";
-const TRASH_EMPTY: &str = "chat/trash/empty";
-const TRASH_PURGE: &str = "chat/trash/purge/";
 
 const EN: Locale = Locale::En;
 const THREAD_TITLE_MAX_CHARS: usize = 60;
@@ -46,12 +45,7 @@ pub fn registry() -> Registry {
             })
         })
         .exact(DELETE_ALL, || Box::new(DeleteAllConfirm::default()))
-        .exact(TRASH, || Box::new(ChatTrash::default()))
-        .exact(TRASH_EMPTY, || Box::new(EmptyChatTrashConfirm))
         .with(Box::new(|key| {
-            if let Some(id) = key.strip_prefix(TRASH_PURGE) {
-                return Some(Box::new(PurgeChatConfirm { id: id.to_owned() }));
-            }
             if let Some(id) = key
                 .strip_prefix(THREADS_FROM)
                 .filter(|id| !id.is_empty() && !id.contains('/'))
@@ -61,22 +55,14 @@ pub fn registry() -> Registry {
                     current: Some(id.to_owned()),
                 }));
             }
-            if let Some(rest) = key.strip_prefix("chat/concept/") {
-                if let Some(id) = rest.strip_suffix("/rename") {
-                    return Some(Box::new(ConceptRenameForm::new(id.to_owned())));
-                }
-                if let Some((from, into)) = rest.split_once("/merge/") {
-                    return Some(Box::new(ConceptMergeConfirm {
-                        from: from.to_owned(),
-                        into: into.to_owned(),
-                    }));
-                }
-                if let Some(id) = rest.strip_suffix("/merge") {
-                    return Some(Box::new(ConceptMergePick {
-                        id: id.to_owned(),
-                        loaded: 50,
-                    }));
-                }
+            if let Some(id) = key
+                .strip_prefix("chat/concept/")
+                .and_then(|rest| rest.strip_suffix("/merge"))
+            {
+                return Some(Box::new(ConceptMergePick {
+                    id: id.to_owned(),
+                    loaded: 50,
+                }));
             }
             if let Some(id) = key
                 .strip_prefix("chat/")
@@ -242,7 +228,7 @@ fn day_and_time(door: &dyn Door, day: &str, time: &str) -> String {
     if day.is_empty() {
         return String::new();
     }
-    let day = crate::kit::civil::relative_day(EN, day, &door.today());
+    let day = crate::kit::civil::short(EN, day, &door.today());
     if time.is_empty() {
         return day;
     }
@@ -353,7 +339,6 @@ fn chat_frame(
     frame
 }
 
-/// Rename, Pin or Unpin, and Delete for one saved chat. Deleting the chat on screen leaves it for a new one.
 fn thread_menu(
     sel: &mut Sel,
     id: &str,
@@ -361,48 +346,33 @@ fn thread_menu(
     pinned: bool,
     leaves: bool,
 ) -> wire::RoomMenu {
-    let mut rename = blocks::menu_item(
-        sel,
-        &format!("{id}/rename"),
-        &words::rename_action(EN),
-        Handler::Open(format!("chat/{thread}/rename")),
-    );
-    rename.icon = "Pencil".to_owned();
-    let mut pin = blocks::menu_item(
-        sel,
-        &format!("{id}/pin"),
-        &if pinned {
-            words::unpin(EN)
-        } else {
-            words::pin(EN)
-        },
-        Handler::Act(Act::new(
-            if pinned {
-                "flag.clear/starred"
-            } else {
-                "flag.set/starred"
-            },
-            json!({"ids":[thread],"flag":"starred"}),
-        )),
-    );
-    pin.icon = "Pin".to_owned();
+    let pin = if pinned {
+        ("flag.clear/starred", words::unpin(EN))
+    } else {
+        ("flag.set/starred", words::pin(EN))
+    };
     let mut trash = Act::new("entity.trash", json!({ "ids": [thread] }));
     if leaves {
         trash = trash.then_replace(CHAT);
     }
-    let mut delete = blocks::menu_item(
-        sel,
-        &format!("{id}/delete"),
-        &words::delete_chat(EN),
-        Handler::Act(trash),
-    );
-    delete.destructive = true;
-    delete.icon = "Trash".to_owned();
-    blocks::menu(
-        id,
-        vec![blocks::menu_section("", vec![rename, pin, delete])],
-        sel,
-    )
+    ItemMenu::new(sel, id, thread)
+        .own(
+            "rename",
+            &words::rename_action(EN),
+            "Pencil",
+            Handler::Open(format!("chat/{thread}/rename")),
+        )
+        .own(
+            "pin",
+            &pin.1,
+            "Pin",
+            Handler::Act(Act::new(
+                pin.0,
+                json!({ "ids": [thread], "flag": "starred" }),
+            )),
+        )
+        .trash(Handler::Act(trash))
+        .build()
 }
 
 #[derive(Default)]
@@ -811,8 +781,8 @@ impl RoomScreen for ChatSettingsRoom {
             );
             blocks_out.push(blocks::quiet(&words::model_note(EN)));
         }
-        let trashed = match b.run(&reads::TRASH_COUNT, &Args::new()) {
-            Ok(page) => page.rows.first().copied().unwrap_or_default(),
+        let trashed = match super::trash::count(b, "chat") {
+            Ok(count) => count,
             Err(refused) => {
                 return room(wire::RoomKind::PushedPage, SETTINGS)
                     .title(&words::settings_title(EN))
@@ -857,192 +827,6 @@ impl RoomScreen for ChatSettingsRoom {
             .back(&mut b.sel, &words::title(EN))
             .ready(blocks_out)
             .build()
-    }
-}
-
-struct ChatTrash {
-    loaded: usize,
-}
-
-impl Default for ChatTrash {
-    fn default() -> Self {
-        Self { loaded: 50 }
-    }
-}
-
-impl RoomScreen for ChatTrash {
-    fn key(&self) -> String {
-        TRASH.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match b.pages(
-            &shared_reads::TRASH,
-            &Args::new(),
-            self.loaded,
-            LastPage::Trim,
-        ) {
-            Ok(answer) => answer,
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&shared::trash_title(EN))
-                    .back_from(b, &words::settings_title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let mut content = Vec::new();
-        if answer.rows.is_empty() {
-            content.push(blocks::empty(
-                blocks::glyph("Trash", ""),
-                &shared::trash_empty_headline(EN),
-                &shared::trash_empty_state_body(EN),
-                None,
-            ));
-        } else {
-            let rows: Vec<_> = answer
-                .rows
-                .iter()
-                .map(|row| {
-                    let title = if row.title.is_empty() {
-                        shared::trash_untitled(EN)
-                    } else {
-                        row.title.clone()
-                    };
-                    let meta = super::said::trash_line(EN, b.door, &row.purge_at);
-                    let mut drawn = blocks::trash_row(
-                        &mut b.sel,
-                        &format!("trash/{}", row.id),
-                        &title,
-                        &meta,
-                        Handler::Act(Act::new("entity.restore", json!({ "ids": [&row.id] }))),
-                        Handler::Open(format!("{TRASH_PURGE}{}", row.id)),
-                    );
-                    drawn.mark = Some(blocks::glyph_mark("MessageCircle", ""));
-                    drawn
-                })
-                .collect();
-            let empty_button = blocks::destructive(
-                &mut b.sel,
-                "trash/empty",
-                &shared::trash_empty_action(EN),
-                "Trash",
-                Handler::Open(TRASH_EMPTY.to_owned()),
-            );
-            let mut trash =
-                blocks::trash(blocks::glyph("MessageCircle", ""), rows, Some(empty_button));
-            if answer.next.is_some() {
-                trash.next_page_selector_id = b.sel.next_page("trash/more", "trash");
-            }
-            content.push(blocks::trash_block(trash));
-        }
-        room(wire::RoomKind::PushedPage, TRASH)
-            .title(&shared::trash_title(EN))
-            .back_from(b, &words::settings_title(EN))
-            .ready(content)
-            .build()
-    }
-
-    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag.starts_with("next:") {
-            self.loaded = self.loaded.saturating_add(50);
-        }
-        Outcome::default()
-    }
-}
-
-struct PurgeChatConfirm {
-    id: String,
-}
-
-impl RoomScreen for PurgeChatConfirm {
-    fn key(&self) -> String {
-        format!("{TRASH_PURGE}{}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let title = fill(
-            &shared::trash_purge_title(EN),
-            &[("noun", &shared::trash_noun_chat(EN))],
-        );
-        let body = format!(
-            "{} {}",
-            shared::trash_purge_lead(EN),
-            shared::trash_cannot_undo(EN)
-        );
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &title,
-                body: &body,
-                warning: "",
-                confirm_label: &shared::trash_purge(EN),
-                confirm: Handler::Tag("confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "confirm" {
-            return Outcome::default();
-        }
-        pop_after(e, &Act::new("entity.purge", json!({ "id": self.id })))
-    }
-}
-
-struct EmptyChatTrashConfirm;
-
-impl RoomScreen for EmptyChatTrashConfirm {
-    fn key(&self) -> String {
-        TRASH_EMPTY.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &shared::trash_empty_title(EN),
-                body: &shared::trash_empty_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_empty_action(EN),
-                confirm: Handler::Tag("confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, TRASH_EMPTY)
-            .title(&shared::trash_empty_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "confirm" {
-            return Outcome::default();
-        }
-        pop_after(
-            e,
-            &Act::new("entity.empty_trash", json!({ "kinds": ["thread"] })),
-        )
-    }
-}
-
-fn pop_after(e: &mut Event<'_>, act: &Act) -> Outcome {
-    match e.door.act(act) {
-        Ok(done) => {
-            let mut out = Outcome::done(&done.sentence, false);
-            out.nav = super::screen::Nav::Pop;
-            out
-        }
-        Err(refused) => Outcome::refuse(&refused.0),
     }
 }
 
@@ -1810,7 +1594,7 @@ impl RoomScreen for ConceptsRoom {
                                     sel,
                                     &format!("concept/{}/rename", c.id),
                                     &words::concept_rename(EN),
-                                    Handler::Open(format!("chat/concept/{}/rename", c.id)),
+                                    Handler::Open(super::naming::rename_route(&c.id)),
                                 ),
                                 blocks::menu_item(
                                     sel,
@@ -1826,7 +1610,7 @@ impl RoomScreen for ConceptsRoom {
                         sel,
                         &format!("concept/{}", c.id),
                         &c.title,
-                        Handler::Open(format!("chat/concept/{}/rename", c.id)),
+                        Handler::Open(super::naming::rename_route(&c.id)),
                     )
                     .menu(menu)
                     .into_block()
@@ -1880,90 +1664,6 @@ impl RoomScreen for ConceptsRoom {
     }
 }
 
-struct ConceptRenameForm {
-    id: String,
-    loaded: bool,
-    original: String,
-}
-
-impl ConceptRenameForm {
-    fn new(id: String) -> Self {
-        Self {
-            id,
-            loaded: false,
-            original: String::new(),
-        }
-    }
-}
-
-impl RoomScreen for ConceptRenameForm {
-    fn key(&self) -> String {
-        format!("chat/concept/{}/rename", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if !self.loaded {
-            if let Ok(ans) = b.run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
-                && let Some(meta) = ans.rows.into_iter().next()
-            {
-                b.ui.fields.get_or("name", &meta.title);
-                self.original = meta.title;
-            }
-            self.loaded = true;
-        }
-        let field = form::text(
-            &mut b.sel,
-            &mut b.ui.fields,
-            "name",
-            &words::concept_name_label(EN),
-            wire::RoomTextKind::Line,
-            "",
-            40,
-        )
-        .build();
-        let dirty = b.ui.fields.value("name").unwrap_or("") != self.original;
-        let save = form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &shared::kit_save(EN),
-                save: Handler::Tag("concept:rename".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-                save_enabled: true,
-                dirty,
-                drafted: false,
-            },
-        );
-        let form_block = form::form(vec![field], Vec::new(), Save::Explicit(save));
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::concept_rename_title(EN))
-            .ready(vec![form_block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "concept:rename" {
-            return Outcome::default();
-        }
-        let name =
-            e.ui.fields
-                .value("name")
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
-        if name.is_empty() {
-            return Outcome::refuse(&shared::write_refused(EN));
-        }
-        match e.door.act(&Act::new(
-            "entity.retitle",
-            json!({ "id": self.id, "title": name }),
-        )) {
-            Ok(_) => Outcome::pop(),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
-    }
-}
-
 struct ConceptMergePick {
     id: String,
     loaded: usize,
@@ -2005,7 +1705,7 @@ impl RoomScreen for ConceptMergePick {
                     &mut b.sel,
                     &format!("target/{}", c.id),
                     &c.title,
-                    Handler::Open(format!("chat/concept/{}/merge/{}", self.id, c.id)),
+                    Handler::Open(super::naming::merge_route(&kind, &self.id, &c.id)),
                 )
                 .into_block()
             })
@@ -2031,72 +1731,6 @@ impl RoomScreen for ConceptMergePick {
             self.loaded = self.loaded.saturating_add(50);
         }
         Outcome::default()
-    }
-}
-
-struct ConceptMergeConfirm {
-    from: String,
-    into: String,
-}
-
-impl RoomScreen for ConceptMergeConfirm {
-    fn key(&self) -> String {
-        format!("chat/concept/{}/merge/{}", self.from, self.into)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let from_title = b
-            .run(
-                &entity_reads::META_BY_ID,
-                &Args::new().text("id", &self.from),
-            )
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|m| m.title)
-            .unwrap_or_else(|| self.from.clone());
-        let into_title = b
-            .run(
-                &entity_reads::META_BY_ID,
-                &Args::new().text("id", &self.into),
-            )
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|m| m.title)
-            .unwrap_or_else(|| self.into.clone());
-        let body = fill(
-            &words::concept_merge_body(EN),
-            &[("from", &from_title), ("into", &into_title)],
-        );
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &words::concept_merge_title(EN),
-                body: &body,
-                warning: "",
-                confirm_label: &words::concept_merge_confirm(EN),
-                confirm: Handler::Tag("concept:merge".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::concept_merge_title(EN))
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "concept:merge" {
-            return Outcome::default();
-        }
-        match e.door.act(&Act::new(
-            "concept.merge",
-            json!({ "from": self.from, "into": self.into }),
-        )) {
-            Ok(_) => Outcome::replace(CONCEPTS),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
     }
 }
 

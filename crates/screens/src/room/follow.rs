@@ -224,18 +224,7 @@ fn display_item(door: &dyn Door, field: &str, item: &serde_json::Value) -> Strin
 
 fn display_text(door: &dyn Door, field: &str, text: &str) -> String {
     if matches!(field, "starts" | "ends" | "due") {
-        if crate::kit::civil::epoch_day_of(text).is_some() {
-            return crate::kit::civil::short_day(EN, text);
-        }
-        if let Some(local) = door.wall_time(text) {
-            let time = door.clock_at(&local);
-            return match local.get(..10) {
-                Some(day) if !time.is_empty() => {
-                    format!("{} · {time}", crate::kit::civil::short_day(EN, day))
-                }
-                _ => local,
-            };
-        }
+        return super::said::moment(EN, door, text);
     }
     text.to_owned()
 }
@@ -286,6 +275,17 @@ fn blocked_state(grant: wire::FollowGrant) -> Option<State> {
         wire::FollowGrant::Restricted => Some(State::Restricted),
         _ => None,
     }
+}
+
+/// Why the phone keeps a store from Centraid, when it does.
+pub(super) fn blocked(status: &wire::FollowStatus) -> Option<State> {
+    blocked_state(wire::FollowGrant::try_from(status.blocked).unwrap_or_default())
+}
+
+/// What Centraid cannot see of `system`, and why.
+pub(super) fn unseen(door: &dyn Door, system: &str) -> Option<(String, State)> {
+    let state = blocked(&status(door, system)?)?;
+    Some((permission::unseen(EN, resource(system), state), state))
 }
 
 /// The rows a More sheet holds for `system`, and the watch that redraws them.
@@ -455,15 +455,15 @@ impl RoomScreen for StorePage {
         let system = self.system.as_str();
         let status = status(b.door, system).unwrap_or_default();
         let name = store(b.door, system);
-        let with_store = |template: String| sentence(fill(&template, &[("store", &name)]));
         let mut content = Vec::new();
+        let access_off = super::first::access_off(b, system);
         if status.enrolled {
             match held(b, system) {
                 Ok(facts) => content.push(blocks::inline_facts(facts)),
                 Err(error) => {
                     return room(wire::RoomKind::PushedPage, &self.key())
                         .title(&name)
-                        .back(&mut b.sel, &parent(system))
+                        .back_from(b, &parent(system))
                         .failed(&mut b.sel, &error, &shared::kit_retry(EN))
                         .build();
                 }
@@ -479,43 +479,26 @@ impl RoomScreen for StorePage {
                 };
                 content.push(blocks::prose(&guidance));
             }
-        } else {
-            content.push(blocks::inline_facts(vec![blocks::fact(
-                &words::status_label(EN),
-                &words::not_connected(EN),
-                wire::RoomFactKind::Text,
-            )]));
-        }
-        content.push(blocks::prose(&words::follow_meta(EN)));
-        let access_off = super::first::store_access_off(b, system);
-        let refused = access_off.is_some();
-        content.extend(access_off);
-        let verb = if status.enrolled {
-            blocks::row(
+            content.push(blocks::prose(&words::follow_meta(EN)));
+            content.extend(access_off);
+            let stop = blocks::row(
                 &mut b.sel,
                 "store/stop",
-                &with_store(words::stop_row(EN)),
+                &fill(&words::stop_row(EN), &[("store", &name)]),
                 Handler::Open(format!("follow/stop/{system}")),
             )
-            .destructive()
-        } else {
-            blocks::row(
-                &mut b.sel,
-                "store/enrol",
-                &with_store(words::follow_row(EN)),
-                Handler::Tag(format!("follow:enrol:{system}")),
-            )
-        };
-        if status.enrolled || !refused {
+            .destructive();
             content.push(
                 blocks::section(&mut b.sel, "section/store", "")
-                    .block(verb.into_block())
+                    .block(stop.into_block())
                     .into_block(),
             );
+        } else {
+            content.push(access_off.unwrap_or_else(|| bring_in(b, system)));
         }
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&name)
-            .back(&mut b.sel, &parent(system))
+            .back_from(b, &parent(system))
             .ready(content)
             .build()
     }
@@ -523,6 +506,47 @@ impl RoomScreen for StorePage {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         handle(e, tag).unwrap_or_default()
     }
+}
+
+fn mark(system: &str) -> (&'static str, &'static str) {
+    match system {
+        "contacts" => ("User", "people"),
+        "calendar" => ("Calendar", ""),
+        "reminders" => ("Bell", "reminders"),
+        "health" => ("Activity", "app.health"),
+        "files" => ("Folder", "docs"),
+        _ => ("Image", "photos"),
+    }
+}
+
+/// A store not connected yet: what comes in, and one key.
+fn bring_in(b: &mut Build<'_>, system: &str) -> wire::RoomBlock {
+    let connect = blocks::action(
+        &mut b.sel,
+        "store/enrol",
+        &words::connect(EN),
+        "",
+        if system == "health" {
+            Handler::Open(super::health::CONNECT.to_owned())
+        } else {
+            Handler::Tag(format!("follow:enrol:{system}"))
+        },
+    );
+    let items = match system {
+        "contacts" => words::items_contacts(EN),
+        "calendar" => words::items_calendar(EN),
+        "reminders" => words::items_reminders(EN),
+        "health" => words::items_health(EN),
+        "files" => words::items_files(EN),
+        _ => words::items_camera_roll(EN),
+    };
+    let (icon, hue) = mark(system);
+    blocks::explained(
+        blocks::glyph(icon, hue),
+        &fill(&words::bring_in(EN), &[("source", &source(system))]),
+        &fill(&words::bring_in_body(EN), &[("items", &items)]),
+        Some(connect),
+    )
 }
 
 /// The vault's own `origin.system` for a store.

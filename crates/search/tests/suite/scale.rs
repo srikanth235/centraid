@@ -275,7 +275,7 @@ fn year_three_queries_bound_rows_statements_steps_and_deletion_work() {
                     .iter()
                     .filter(|hit| hit.entity == kind)
                     .count(),
-                4,
+                centraid_search::runner::HOME_ROWS_PER_APP,
                 "{query}/{kind}"
             );
         }

@@ -25,9 +25,9 @@ catalog! {
     );
     plain settings_details_source = ("Centraid · now", "Centraid · now");
     plain settings_details_sample_task = ("Call the dentist", "Call the dentist");
-    plain settings_details_sample_task_when = ("Tomorrow at 09:00 · Home", "Tomorrow at 09:00 · Home");
+    plain settings_details_sample_task_when = ("Tomorrow at {time} · Home", "Tomorrow at {time} · Home");
     plain settings_details_sample_event = ("Design review", "Design review");
-    plain settings_details_sample_event_when = ("Today at 14:00 · Studio B", "Today at 14:00 · Studio B");
+    plain settings_details_sample_event_when = ("Today at {time} · Studio B", "Today at {time} · Studio B");
     plain settings_details_refused = ("Couldn’t save that. Try again.", "Couldn’t save that. Try again.");
     plain settings_locker = ("Locker", "Locker");
     plain settings_locker_lock = ("Lock Locker", "Lock Locker");

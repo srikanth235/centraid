@@ -765,12 +765,16 @@ fn pre_export(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// The member-facing filename for an aggregate archive, dated by the vault
-/// clock at the start of the export job.
-#[must_use]
-pub fn archive_filename(now: &str) -> String {
-    let day: String = now.chars().take(10).collect();
-    format!("Centraid export {day}.zip")
+/// The member-facing filename for an aggregate archive, dated by the member's day at the start of
+/// the export job.
+///
+/// # Errors
+/// SQLite's refusal.
+pub fn archive_filename(connection: &rusqlite::Connection, now: &str) -> Result<String> {
+    let zone: Option<String> =
+        connection.query_row("SELECT zone FROM vault", [], |row| row.get(0))?;
+    let day = crate::time::zone::day_in(zone.as_deref(), now).unwrap_or_else(|| now.to_owned());
+    Ok(format!("Centraid export {day}.zip"))
 }
 
 /// One small file into the archive.
@@ -796,7 +800,7 @@ fn export_all(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     match write_archive(ctx, &target) {
         Ok((count, left)) => Ok(serde_json::json!({
             "path": target.to_string_lossy(),
-            "name": archive_filename(&ctx.now),
+            "name": archive_filename(ctx.connection(), &ctx.now)?,
             "media_type": "application/zip",
             "count": count,
             "missing": left.len(),
@@ -1076,5 +1080,23 @@ mod archive_tests {
         let written = zip.finish().expect("closed").into_inner();
         let entries = stored_entries(&written).expect("valid archive");
         assert_eq!(entries[0].1, bytes);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_archive_is_dated_by_the_members_day() -> Result<()> {
+        let connection = rusqlite::Connection::open_in_memory()?;
+        connection.execute_batch(
+            "CREATE TABLE vault (zone TEXT); INSERT INTO vault VALUES ('Asia/Kolkata');",
+        )?;
+        assert_eq!(
+            archive_filename(&connection, "2026-12-23T20:00:00.000Z")?,
+            "Centraid export 2026-12-24.zip"
+        );
+        Ok(())
     }
 }

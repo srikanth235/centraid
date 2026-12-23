@@ -254,7 +254,7 @@ fn a_chip_remove_and_a_tag_delete_act_at_once_and_one_undo_puts_each_back() {
         .to_owned();
     let shown = last(send(&handle, &shown, tap(&remove)));
     let text = rendered(&shown);
-    assert!(text.contains("status \"Tag removed\""), "{text}");
+    assert!(text.contains("status \"#travel removed\""), "{text}");
     assert!(!body_of(&handle, &one).contains("#travel"));
     assert_eq!(wears(&one), 0, "removed");
     let undo = text
@@ -292,14 +292,17 @@ fn a_chip_remove_and_a_tag_delete_act_at_once_and_one_undo_puts_each_back() {
     }
     let shown = open(&handle, "notes/tags");
     let text = rendered(&shown);
-    assert!(text.contains("2 notes"), "each tag shows its notes: {text}");
+    assert!(
+        text.contains("2 items"),
+        "each tag says how many wear it: {text}"
+    );
     let shown = last(send(
         &handle,
         &shown,
-        tap(&format!("tag/{travel}/menu/delete")),
+        tap(&format!("tag/{travel}/menu/remove")),
     ));
     let text = rendered(&shown);
-    assert!(text.contains("Tag deleted"), "{text}");
+    assert!(text.contains("#travel removed"), "{text}");
     assert!(!body_of(&handle, &one).contains("#travel"));
     assert!(!body_of(&handle, &two).contains("#travel"));
     assert!(body_of(&handle, &two).contains("#work"));
@@ -345,16 +348,21 @@ fn renaming_a_tag_onto_an_existing_one_offers_the_merge() {
         .find(|(_, title)| title == "trip")
         .expect("trip")
         .0;
-    let shown = open(&handle, &format!("notes/tag/{trip}/rename"));
+    let shown = open(&handle, &format!("rename/{trip}"));
     let shown = last(send(
         &handle,
         &shown,
         text_change("field/name", 1, "Travel"),
     ));
-    let shown = last(send(&handle, &shown, tap("form/save")));
+    assert!(
+        rendered(&shown).contains("“travel” already exists."),
+        "{}",
+        rendered(&shown)
+    );
+    let shown = last(send(&handle, &shown, tap("name/exists")));
     let text = rendered(&shown);
     assert!(text.contains("#travel already exists"), "{text}");
-    assert!(text.contains("Merge 1 note into #travel"), "{text}");
+    assert!(text.contains("Merge 1 item into #travel"), "{text}");
 }
 
 #[test]
@@ -391,7 +399,7 @@ fn bulk_tagging_is_a_sheet_whose_shared_tags_are_chips_and_a_partial_tag_adds_to
         .expect("a partial chip");
     let selector = all
         .split_whitespace()
-        .find(|word| word.starts_with("key#"))
+        .find(|word| word.starts_with("key#") && word.contains("/all"))
         .expect("its key")
         .trim_start_matches("key#")
         .trim_end_matches(',')

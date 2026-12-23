@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings, notifications off</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+  <div style="display: flex; align-items: flex-start; justify-content: space-between; padding: 56px 20px 8px;">
+    <h1 style="margin: 4px 0 0; flex: 1; min-width: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.5px;">Settings</h1>
+    <a href="HomeWidgets.dc.html" aria-label="Back to Home" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg>
+    </a>
+    <span aria-hidden="true"></span>
+  </div>
+  
+
+
+  <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); margin: 14px 32px 6px;">Appearance</div>
+  <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px; padding: 8px;">
+    <div role="radiogroup" aria-label="Appearance" style="display: flex; background: var(--surface-fill); border-radius: 12px; padding: 3px; font-size: 15px;">
+      <span role="radio" aria-checked="true" style="flex: 1; height: 34px; border-radius: 9px; background: var(--surface-card); border: 1px solid var(--surface-border); box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-weight: 600;">System</span>
+      <span role="radio" aria-checked="false" style="flex: 1; height: 34px; display: flex; align-items: center; justify-content: center; color: var(--text-body);">Light</span>
+      <span role="radio" aria-checked="false" style="flex: 1; height: 34px; display: flex; align-items: center; justify-content: center; color: var(--text-body);">Dark</span>
+    </div>
+  </div>
+  <p style="margin: 6px 32px 0; font-size: 13px; color: var(--text-meta); line-height: 1.4;">System follows your phone.</p>
+  <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); margin: 12px 32px 6px;">App icon</div>
+  <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px; padding: 8px;">
+    <div role="radiogroup" aria-label="App icon" style="display: flex; background: var(--surface-fill); border-radius: 12px; padding: 3px; font-size: 15px;">
+      <span role="radio" aria-checked="true" style="flex: 1; height: 34px; border-radius: 9px; background: var(--surface-card); border: 1px solid var(--surface-border); box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-weight: 600;">Light</span>
+      <span role="radio" aria-checked="false" style="flex: 1; height: 34px; display: flex; align-items: center; justify-content: center; color: var(--text-body);">Dark</span>
+      <span role="radio" aria-checked="false" style="flex: 1; height: 34px; display: flex; align-items: center; justify-content: center; color: var(--text-body);">Mono</span>
+    </div>
+  </div>
+  <p style="margin: 6px 32px 0; font-size: 13px; color: var(--text-meta); line-height: 1.4;">The icon on your Home Screen. Your phone tells you when it changes.</p>
+
+  <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); margin: 12px 32px 6px;">Units</div>
+  <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px; padding: 8px;">
+    <div role="radiogroup" aria-label="Units" style="display: flex; background: var(--surface-fill); border-radius: 12px; padding: 3px; font-size: 15px;">
+      <span role="radio" aria-checked="true" style="flex: 1; height: 34px; border-radius: 9px; background: var(--surface-card); border: 1px solid var(--surface-border); box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-weight: 600;">System</span>
+      <span role="radio" aria-checked="false" style="flex: 1; height: 34px; display: flex; align-items: center; justify-content: center; color: var(--text-body);">Metric</span>
+      <span role="radio" aria-checked="false" style="flex: 1; height: 34px; display: flex; align-items: center; justify-content: center; color: var(--text-body);">Imperial</span>
+    </div>
+  </div>
+  <p style="margin: 6px 32px 0; font-size: 13px; color: var(--text-meta); line-height: 1.4;">Distances, weights and temperatures. System follows your region.</p>
+
+  
+
+  <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); margin: 12px 32px 6px;">Locker</div>
+  <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px;">
+    <div role="button" aria-haspopup="menu" aria-label="Lock Locker, Immediately" style="display: flex; align-items: center; gap: 12px; padding: 9px 14px; min-height: 48px; font-size: 16px;">
+      <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--app-locker-fill); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"></rect><path d="M8 11V8a4 4 0 018 0v3"></path></svg></span>
+      <span style="flex-grow: 1;">Lock Locker</span>
+      <span style="color: var(--text-meta);">Immediately</span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+    </div>
+  </div>
+  <p style="margin: 6px 32px 0; font-size: 13px; color: var(--text-meta); line-height: 1.4;">Locker locks when you leave it, and after 5 minutes without use. Revealed values hide when it locks.</p>
+
+  <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); margin: 12px 32px 6px;">Notifications</div>
+  <div style="display: flex; align-items: center; gap: 12px; margin: 0 16px 8px; padding: 4px 6px 4px 14px; border-radius: 16px; background: var(--surface-card);"><span style="flex: 1; font-size: 14px; line-height: 1.35;">Notifications are off.</span><button style="height: 44px; padding: 0 10px; border: 0; background: none; font-size: 15px; font-weight: 600; white-space: nowrap;">Open Settings</button></div>
+  <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px;">
+    <a href="NotifyShowDetails.dc.html" style="text-decoration: none; color: inherit; display: flex; align-items: center; gap: 12px; padding: 9px 14px;">
+      <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--chip-slate); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 20h4"></path></svg></span>
+      <span style="flex-grow: 1; font-size: 16px;">Show details on the lock screen</span>
+      <span style="font-size: 15px; color: var(--text-meta);">On</span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+    </a>
+  </div>
+
+  <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); margin: 12px 32px 6px;">Backup</div>
+  <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px;">
+    <a href="BackupSettings.dc.html" style="text-decoration: none; color: inherit; display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--surface-line);">
+      <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--accent); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 10-3 6.2M20 6v6h-6"></path></svg></span>
+      <div style="flex-grow: 1;"><div style="font-size: 16px;">Backup</div><div style="font-size: 13px; color: var(--text-meta);">10 minutes ago to Sara’s Mac mini</div></div>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+    </a>
+    <div style="display: flex; align-items: center; gap: 12px; padding: 9px 14px;">
+      <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--chip-slate); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"></path></svg></span>
+      <span id="settings-export-everything" aria-label="Export everything, including your Journal and My card" style="flex-grow: 1; font-size: 16px;">Export everything</span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+    </div>
+  </div>
+
+  <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); margin: 12px 32px 6px;">Recovery key</div>
+  <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px;">
+    <div style="display: flex; align-items: center; gap: 12px; padding: 9px 14px;">
+      <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--state-amber-fill); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="15" r="4"></circle><path d="M11 12l9-9M17 6l3 3"></path></svg></span>
+      <span style="flex-grow: 1; font-size: 16px;">Show recovery key</span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+    </div>
+  </div>
+  <p style="margin: 6px 32px 0; font-size: 13px; color: var(--text-meta); line-height: 1.4;">Save a copy of your recovery key. Without it, losing this phone can lose your vault.</p>
+
+  <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); margin: 12px 32px 6px;">About</div>
+  <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px;">
+    <div style="display: flex; align-items: center; padding: 9px 14px;">
+      <span style="flex-grow: 1; font-size: 16px;">Version</span>
+      <span style="font-size: 15px; color: var(--text-meta);">1.0 (412)</span>
+    </div>
+  </div>
+
+  <div role="status" aria-live="polite" style="position: absolute; left: 16px; right: 16px; bottom: 24px; min-height: 44px; border-radius: 22px; background: var(--surface-card); border: 1px solid var(--surface-border); display: flex; align-items: center; padding: 0 16px; box-sizing: border-box;">
+    <span style="flex-grow: 1; font-size: 15px; color: var(--state-red);">Couldn’t save your units. Try again.</span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

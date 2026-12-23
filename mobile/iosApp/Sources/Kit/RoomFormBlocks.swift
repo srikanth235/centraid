@@ -65,6 +65,9 @@ struct RoomFormBlock: View {
                         }
                         .kitCard()
                         .padding(.horizontal, CentraidGeometry.pageMargin)
+                        ForEach(run.indices.filter { RoomFieldAnswer.stands(in: form.fields[$0]) }, id: \.self) { index in
+                            RoomFieldAnswer(field: form.fields[index], onTap: callbacks.tap)
+                        }
                     } else {
                         ForEach(run.indices, id: \.self) { index in line(index) }
                     }
@@ -233,6 +236,52 @@ extension EnvironmentValues {
     }
 }
 
+struct RoomFieldAnswer: View {
+    let field: Centraid_Core_V1_RoomField
+    let onTap: (String) -> Void
+
+    static func stands(in field: Centraid_Core_V1_RoomField) -> Bool {
+        guard case .text? = field.input else { return false }
+        return field.hasAccessory && !field.note.isEmpty
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                words
+                Spacer(minLength: 0)
+                action
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                words
+                action
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, CentraidGeometry.pageMargin + 16)
+    }
+
+    private var words: some View {
+        Text(field.note)
+            .kitType(.meta)
+            .foregroundStyle(Surface.body)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("\(field.selectorID)-note")
+    }
+
+    private var action: some View {
+        Button { onTap(field.accessory.selectorID) } label: {
+            Text(field.accessory.label)
+                .kitType(.action)
+                .foregroundStyle(Surface.ink)
+                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(field.accessory.selectorID)
+    }
+}
+
 struct RoomFieldView: View {
     let field: Centraid_Core_V1_RoomField
     let callbacks: RoomCallbacks
@@ -293,7 +342,7 @@ struct RoomFieldView: View {
             if isNotice { notice }
         }
             .overlay(alignment: .bottomTrailing) {
-                if field.hasAccessory && !isNotice {
+                if field.hasAccessory && !isNotice && !RoomFieldAnswer.stands(in: field) {
                     Button { callbacks.tap(field.accessory.selectorID) } label: {
                         Text(field.accessory.label)
                             .kitType(.meta)
@@ -318,7 +367,7 @@ struct RoomFieldView: View {
                     selectorID: field.selectorID,
                     label: field.label,
                     hint: field.hint,
-                    note: field.note,
+                    note: RoomFieldAnswer.stands(in: field) ? "" : field.note,
                     infoSelectorID: field.infoSelectorID,
                     infoLabel: field.infoLabel,
                     error: field.error,
@@ -493,35 +542,27 @@ private struct RoomMomentField: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var date = Date()
     @State private var sync = RoomTextSync()
-    @Environment(\.roomStacked) private var stacked
-
-    private var components: DatePickerComponents {
-        switch moment.kind {
-        case .time: return [.hourAndMinute]
-        case .dayTime: return [.date, .hourAndMinute]
-        case .day, .unspecified, .UNRECOGNIZED: return [.date]
-        }
-    }
 
     private var selection: Binding<Date> {
-        Binding(
-            get: { date },
-            set: { next in
-                date = next
-                let encoded = RoomMomentCodec.encode(next, kind: moment.kind, zone: moment.zone)
-                let seq = sync.nextSeq()
-                onChange(seq, encoded)
-            }
-        )
+        Binding(get: { date }, set: { send($0) })
+    }
+
+    private func send(_ next: Date) {
+        date = next
+        onChange(sync.nextSeq(), RoomMomentCodec.encode(next, kind: moment.kind, zone: moment.zone))
+    }
+
+    private func chipFace(_ words: String, ink: Color) -> some View {
+        Text(words)
+            .kitType(.row)
+            .foregroundStyle(ink)
+            .padding(.horizontal, 12)
+            .frame(minHeight: CentraidGeometry.targetMinCoarse - 8)
+            .background(Surface.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func momentChip(_ words: String, components: DatePickerComponents, suffix: String) -> some View {
-        Text(words)
-            .kitType(.row)
-            .foregroundStyle(Surface.ink)
-            .padding(.horizontal, 12)
-            .frame(minHeight: CentraidGeometry.targetMinCoarse - 4)
-            .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        chipFace(words, ink: Surface.ink)
             .overlay {
                 DatePicker("", selection: selection, displayedComponents: components)
                     .labelsHidden()
@@ -529,135 +570,56 @@ private struct RoomMomentField: View {
                     .accessibilityLabel("\(label), \(words)")
                     .accessibilityIdentifier("\(selectorID)-\(suffix)")
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    @ViewBuilder
-    private var clearButton: some View {
-        if moment.clearable, !moment.value.isEmpty {
-            KitIconKey(
-                iconKey: "X",
-                label: KitWords.DISMISS,
-                identifier: "\(selectorID)-clear",
-                action: {
-                    let seq = sync.nextSeq()
-                    onChange(seq, "")
+    private var keys: some View {
+        let layout = dynamicTypeSize >= Theme.reflowSize ? AnyLayout(KitWrapLayout()) : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            if moment.value.isEmpty {
+                Button { send(Date()) } label: {
+                    chipFace(moment.display.isEmpty ? KitWords.setMoment(label: label) : moment.display, ink: Surface.meta)
                 }
-            )
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(label), \(moment.display)")
+                .accessibilityIdentifier(selectorID)
+            }
+            if !moment.dayLabel.isEmpty {
+                momentChip(moment.dayLabel, components: [.date], suffix: "day")
+            }
+            if !moment.timeLabel.isEmpty {
+                momentChip(moment.timeLabel, components: [.hourAndMinute], suffix: "time")
+            }
+            if moment.clearable, !moment.value.isEmpty {
+                KitIconKey(
+                    iconKey: "X",
+                    label: KitWords.DISMISS,
+                    identifier: "\(selectorID)-clear",
+                    action: { onChange(sync.nextSeq(), "") }
+                )
+            }
         }
     }
 
-    /// The compact picker is a pill that cannot shrink: at the largest sizes its own text is capped so
-    /// the row never grows wider than the card.
-    private var reflowedPicker: some View {
-        DatePicker("", selection: selection, displayedComponents: components)
-            .labelsHidden()
+    private var name: some View {
+        Text(label)
             .kitType(.row)
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .foregroundStyle(Surface.ink)
-            .accessibilityLabel(label)
-            .accessibilityIdentifier(selectorID)
-    }
-
-    /// The board's row: the label over the value, the system's picker under the words.
-    private var stackedRow: some View {
-        HStack(spacing: 8) {
-            RoomStackedValue(label: label, value: moment.display)
-                .accessibilityHidden(true)
-                .overlay(alignment: .leading) {
-                    DatePicker("", selection: selection, displayedComponents: components)
-                        .labelsHidden()
-                        .colorMultiply(.clear)
-                        .accessibilityLabel("\(label), \(moment.display)")
-                        .accessibilityIdentifier(selectorID)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            clearButton
-            CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
-                .accessibilityHidden(true)
-        }
-        .frame(minHeight: CentraidGeometry.targetMinCoarse)
+            .accessibilityHidden(true)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if moment.value.isEmpty, stacked, !moment.chips {
-                stackedRow
-                    .onTapGesture {
-                        date = Date()
-                        onChange(sync.nextSeq(), RoomMomentCodec.encode(date, kind: moment.kind, zone: moment.zone))
-                    }
-            } else if moment.value.isEmpty {
-                Button {
-                    let now = Date()
-                    date = now
-                    let seq = sync.nextSeq()
-                    onChange(seq, RoomMomentCodec.encode(now, kind: moment.kind, zone: moment.zone))
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(moment.display.isEmpty ? KitWords.setMoment(label: label) : label)
-                            .kitType(.row)
-                            .foregroundStyle(Surface.ink)
-                        Spacer(minLength: 8)
-                        if !moment.display.isEmpty {
-                            Text(moment.display)
-                                .kitType(.row)
-                                .foregroundStyle(Surface.meta)
-                        }
-                    }
-                    .frame(minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(selectorID)
-            } else if stacked, !moment.chips {
-                stackedRow
-            } else if moment.chips {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(label)
-                        .kitType(.row)
-                        .foregroundStyle(Surface.ink)
-                        .accessibilityHidden(true)
-                    HStack(spacing: 8) {
-                        momentChip(moment.dayLabel, components: [.date], suffix: "day")
-                        if !moment.timeLabel.isEmpty {
-                            momentChip(moment.timeLabel, components: [.hourAndMinute], suffix: "time")
-                        }
-                        Spacer(minLength: 0)
-                        clearButton
-                    }
-                }
-            } else if dynamicTypeSize >= Theme.reflowSize {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(label)
-                        .kitType(.row)
-                        .foregroundStyle(Surface.ink)
-                        .accessibilityHidden(true)
-                    ViewThatFits(in: .horizontal) {
-                        HStack {
-                            reflowedPicker
-                            Spacer(minLength: 0)
-                            clearButton
-                        }
-                        VStack(alignment: .leading, spacing: 4) {
-                            reflowedPicker
-                            clearButton
-                        }
-                    }
-                }
+            if dynamicTypeSize >= Theme.reflowSize {
+                name
+                keys
             } else {
-                HStack {
-                    DatePicker(
-                        label,
-                        selection: selection,
-                        displayedComponents: components
-                    )
-                    .kitType(.row)
-                    .foregroundStyle(Surface.ink)
-                    .accessibilityLabel(label)
-                    .accessibilityIdentifier(selectorID)
-                    clearButton
+                HStack(spacing: 8) {
+                    name
+                    Spacer(minLength: 8)
+                    keys
                 }
+                .frame(minHeight: CentraidGeometry.targetMinCoarse)
             }
             if !error.isEmpty {
                 Text(error)
@@ -665,6 +627,7 @@ private struct RoomMomentField: View {
                     .foregroundStyle(StateColor.red.text)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear {
             if !moment.value.isEmpty {
                 if let parsed = RoomMomentCodec.parse(moment.value, kind: moment.kind, zone: moment.zone) {

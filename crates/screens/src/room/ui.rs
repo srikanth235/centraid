@@ -53,6 +53,7 @@ pub struct Ui {
     pub search_pending: bool,
     pub search_indexing: bool,
     pub search_scope: String,
+    pub search_today: String,
     pub search_private: bool,
     pub search_channel: u64,
     search_generation: u64,
@@ -76,9 +77,8 @@ pub struct Ui {
     lens: Option<String>,
     scroll: Option<Scroll>,
     pub fields: Fields,
-    pub around_loaded: usize,
-    /// The notes shown under "Mentioned in" past the first page.
-    pub mentions_loaded: usize,
+    pub around_all: bool,
+    pub linked_loaded: usize,
     pub(super) page_turns: BTreeMap<String, u32>,
 }
 

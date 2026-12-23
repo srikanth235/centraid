@@ -118,8 +118,8 @@ public enum class StateColor {
 }
 
 /**
- * THE TYPE SCALE (#1173): titles 34 bold, the centred heroes' title 24 bold, sections 20, rows 16, meta 13, plus the 12pt group head
- * in capitals and the 11pt badge, plus a sheet or form title at 17 bold, a key or strong row title at 16 bold and an inline action
+ * THE TYPE SCALE (#1173): titles 34 bold, the centred heroes' title 24 bold, sections 20, rows 16, meta 13, plus the 13pt bold group head
+ * and the 11pt badge, plus a sheet or form title at 17 bold, a key or strong row title at 16 bold and an inline action
  * at 15 bold. Sizes and weights are the generated [CentraidScale]; the
  * face is the shell's own, so a weight with no file of its own draws at the nearest face that
  * has one (700 draws at the semibold file). The size follows the font scale, capped at the root.
@@ -127,24 +127,23 @@ public enum class StateColor {
 public enum class KitType(
     internal val size: Float,
     internal val weight: Int,
-    public val caps: Boolean,
 ) {
-    Title(CentraidScale.titleSize, CentraidScale.titleWeight, CentraidScale.titleCaps),
-    Subtitle(CentraidScale.subtitleSize, CentraidScale.subtitleWeight, CentraidScale.subtitleCaps),
-    AppTitle(CentraidScale.appTitleSize, CentraidScale.appTitleWeight, CentraidScale.appTitleCaps),
-    Hero(CentraidScale.heroSize, CentraidScale.heroWeight, CentraidScale.heroCaps),
-    RestoreTitle(CentraidScale.restoreTitleSize, CentraidScale.restoreTitleWeight, CentraidScale.restoreTitleCaps),
-    Section(CentraidScale.sectionSize, CentraidScale.sectionWeight, CentraidScale.sectionCaps),
-    SheetTitle(CentraidScale.sheetTitleSize, CentraidScale.sheetTitleWeight, CentraidScale.sheetTitleCaps),
-    Key(CentraidScale.keySize, CentraidScale.keyWeight, CentraidScale.keyCaps),
-    Action(CentraidScale.actionSize, CentraidScale.actionWeight, CentraidScale.actionCaps),
-    Row(CentraidScale.rowSize, CentraidScale.rowWeight, CentraidScale.rowCaps),
-    Meta(CentraidScale.metaSize, CentraidScale.metaWeight, CentraidScale.metaCaps),
-    Group(CentraidScale.groupSize, CentraidScale.groupWeight, CentraidScale.groupCaps),
-    Badge(CentraidScale.badgeSize, CentraidScale.badgeWeight, CentraidScale.badgeCaps),
-    Hour(CentraidScale.hourSize, CentraidScale.hourWeight, CentraidScale.hourCaps),
-    Ampm(CentraidScale.ampmSize, CentraidScale.ampmWeight, CentraidScale.ampmCaps),
-    Cell(CentraidScale.cellSize, CentraidScale.cellWeight, CentraidScale.cellCaps),
+    Title(CentraidScale.titleSize, CentraidScale.titleWeight),
+    Subtitle(CentraidScale.subtitleSize, CentraidScale.subtitleWeight),
+    AppTitle(CentraidScale.appTitleSize, CentraidScale.appTitleWeight),
+    Hero(CentraidScale.heroSize, CentraidScale.heroWeight),
+    RestoreTitle(CentraidScale.restoreTitleSize, CentraidScale.restoreTitleWeight),
+    Section(CentraidScale.sectionSize, CentraidScale.sectionWeight),
+    SheetTitle(CentraidScale.sheetTitleSize, CentraidScale.sheetTitleWeight),
+    Key(CentraidScale.keySize, CentraidScale.keyWeight),
+    Action(CentraidScale.actionSize, CentraidScale.actionWeight),
+    Row(CentraidScale.rowSize, CentraidScale.rowWeight),
+    Meta(CentraidScale.metaSize, CentraidScale.metaWeight),
+    Group(CentraidScale.groupSize, CentraidScale.groupWeight),
+    Badge(CentraidScale.badgeSize, CentraidScale.badgeWeight),
+    Hour(CentraidScale.hourSize, CentraidScale.hourWeight),
+    Ampm(CentraidScale.ampmSize, CentraidScale.ampmWeight),
+    Cell(CentraidScale.cellSize, CentraidScale.cellWeight),
 }
 
 /** The text style of a rung of the scale, on the shell's face. */
@@ -167,7 +166,7 @@ public fun kitTextStyle(rung: KitType): TextStyle {
     )
 }
 
-/** Text drawn in a rung of the scale: its capitals when the rung says so. */
+/** Text drawn in a rung of the scale. */
 @Composable
 public fun KitText(
     text: String,
@@ -181,7 +180,7 @@ public fun KitText(
     // text ("Compromised" was cut). The capsule's padding is dp, so only the word holds.
     val draw: @Composable () -> Unit = {
         Text(
-            text = if (rung.caps) text.uppercase() else text,
+            text = text,
             style = kitTextStyle(rung),
             color = color,
             modifier = modifier,

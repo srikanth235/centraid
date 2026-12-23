@@ -24,9 +24,7 @@ import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomAttachments
 import centraid.core.v1.RoomEarlierVersions
 import centraid.core.v1.RoomGlyph
-import centraid.core.v1.RoomLinked
 import centraid.core.v1.RoomMark
-import centraid.core.v1.RoomMentionedIn
 import centraid.core.v1.RoomOrigin
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSays
@@ -73,44 +71,6 @@ internal fun RoomAttachmentsBlock(
                 )
             }
         }
-    }
-}
-
-@Composable
-internal fun RoomLinkedBlock(
-    block: RoomLinked,
-    onTap: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).testTag("block-linked")) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (block.heading.isNotEmpty()) {
-                RoomGroupHeading(block.heading, Modifier.weight(1f).semantics { heading() })
-            }
-        }
-        if (block.items.isNotEmpty()) {
-            RoomGroupedItems(block.items, onTap)
-        }
-    }
-}
-
-@Composable
-internal fun RoomMentionedInBlock(
-    block: RoomMentionedIn,
-    onTap: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).testTag("block-mentioned-in")) {
-        if (block.heading.isNotEmpty()) {
-            RoomGroupHeading(block.heading, Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() })
-        }
-        if (block.items.isNotEmpty()) {
-            RoomGroupedItems(block.items, onTap)
-        }
-        NextPageFoot(block.next_page_selector_id, block.next_page_failed, onTap)
     }
 }
 

@@ -129,7 +129,7 @@ struct PairLaptopPageView: View {
                 // whole number is what a screen reader says.
                 VStack(spacing: 8) {
                     if !state.safetyLabel.isEmpty {
-                        Text(state.safetyLabel.uppercased())
+                        Text(state.safetyLabel)
                             .centraidType("eyebrow")
                             .foregroundStyle(Theme.color("textFaint", scheme))
                             .accessibilityHidden(true)

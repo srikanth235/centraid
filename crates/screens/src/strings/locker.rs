@@ -19,7 +19,6 @@ catalog! {
     plain export_confirm_note = ("Confirm it’s you, then choose where to save.", "Confirm it’s you, then choose where to save.");
     plain export_write = ("Write the file", "Write the file");
     counted selected_count = ("1 selected", "{n} selected");
-    plain menu_select = ("Select", "Select");
 
     plain open_failed = ("Couldn’t open Locker. Try again.", "Couldn’t open Locker. Try again.");
     plain wall_title = ("Locker is locked", "Locker is locked");
@@ -59,11 +58,9 @@ catalog! {
     plain wall_no_passcode = ("Set a passcode on this phone to open Locker.", "Set a passcode on this phone to open Locker.");
     plain wall_unlock_failed = ("That didn’t work. Try again.", "That didn’t work. Try again.");
 
-    plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("No item matches “{term}”.", "No item matches “{term}”.");
     plain search_placeholder = ("Search titles and usernames", "Search titles and usernames");
     plain items_empty_title = ("Locker is empty", "Locker is empty");
-    plain items_empty_body = ("Add logins, cards, IDs, or private notes.", "Add logins, cards, IDs, or private notes.");
+    plain items_empty_body = ("Keep a password, a card, a Wi\u{2011}Fi network or a code.", "Keep a password, a card, a Wi\u{2011}Fi network or a code.");
     plain starred_empty_title = ("No starred items", "No starred items");
     plain starred_empty_body = ("Star an item to keep it at hand.", "Star an item to keep it at hand.");
 
@@ -74,7 +71,6 @@ catalog! {
 
     plain item_add = ("Add item", "Add item");
     plain item_edit = ("Edit item", "Edit item");
-    plain item_saved = ("Item saved", "Item saved");
     plain item_type_label = ("Type", "Type");
     plain item_title_label = ("Title", "Title");
     plain item_title_required = ("Enter a title.", "Enter a title.");
@@ -105,11 +101,9 @@ catalog! {
     plain match_mode_regex = ("Regular expression", "Regular expression");
     plain match_mode_never = ("Never", "Never");
     plain item_url_match_label = ("{label} · {mode}", "{label} · {mode}");
-    plain item_field_saved = ("Field saved", "Field saved");
     plain item_field_remove = ("Remove field", "Remove field");
     plain item_field_removed = ("Field removed", "Field removed");
     plain item_change_type = ("Change type", "Change type");
-    plain item_type_changed = ("Item type updated", "Item type updated");
     plain item_duplicate = ("Duplicate", "Duplicate");
     plain item_duplicated = ("Item duplicated", "Item duplicated");
     plain item_menu_edit = ("Edit", "Edit");
@@ -130,7 +124,6 @@ catalog! {
     plain item_tags_joined = ("{first} · {second}", "{first} · {second}");
     plain item_created = ("Created {date}", "Created {date}");
     plain item_password_changed = ("Password changed {date}", "Password changed {date}");
-    plain item_day_year = ("{day} {year}", "{day} {year}");
     plain item_footer_joined = ("{created} · {changed}", "{created} · {changed}");
     plain editor_note = ("Secrets are encrypted when you save. Type to replace a secret.", "Secrets are encrypted when you save. Type to replace a secret.");
     plain editor_code_hint = ("Setup key or otpauth:// link", "Setup key or otpauth:// link");
@@ -151,7 +144,6 @@ catalog! {
     plain month_year_hint = ("MM/YY", "MM/YY");
 
     plain alerts_title = ("Expiry alerts", "Expiry alerts");
-    plain alerts_empty_title = ("No expiry alerts", "No expiry alerts");
     plain alerts_empty_body = ("An item shows here once its reminder is due.", "An item shows here once its reminder is due.");
     plain alert_snooze = ("Snooze 1 hour", "Snooze 1 hour");
     plain alert_snoozed = ("Alert snoozed for 1 hour", "Alert snoozed for 1 hour");
@@ -181,10 +173,9 @@ catalog! {
 
     plain mentioned_heading = ("Mentioned in", "Mentioned in");
     plain versions_title = ("History", "History");
-    plain versions_empty_title = ("No earlier versions", "No earlier versions");
     plain versions_empty_body = ("Changes to this item appear here.", "Changes to this item appear here.");
     plain version_restored = ("Version restored", "Version restored");
     plain versions_hidden_note = ("Earlier passwords stay hidden until you reveal them.", "Earlier passwords stay hidden until you reveal them.");
-    plain history_noun = ("Item", "Item");
-    plain trash_purge_body = ("It leaves this vault for good. This cannot be undone.", "It leaves this vault for good. This cannot be undone.");
+    plain history_noun = ("item", "item");
+    plain history_the_field = ("the {label}", "the {label}");
 }

@@ -453,7 +453,7 @@ fn selector_ending(room: &wire::Room, suffix: &str) -> String {
 }
 
 #[test]
-fn an_undo_line_names_the_item_only_when_the_act_left_its_page() {
+fn an_undo_line_names_the_item_from_a_list_and_from_its_page() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "wording");
     let note_id = cmd(
@@ -498,7 +498,7 @@ fn an_undo_line_names_the_item_only_when_the_act_left_its_page() {
         .filter_map(|shown| shown.room.as_ref()?.status_line.as_ref())
         .next_back()
         .expect("a status line");
-    assert_eq!(line.sentence, "Moved to trash");
+    assert_eq!(line.sentence, "“Second” moved to trash");
 
     let detail = open_detail(&handle, &format!("notes/note/{note_id}"), "notes");
     let from_detail = selector_ending(detail.room.as_ref().expect("room"), "header/menu/trash");
@@ -509,7 +509,7 @@ fn an_undo_line_names_the_item_only_when_the_act_left_its_page() {
         .filter_map(|shown| shown.room.as_ref()?.status_line.as_ref())
         .next_back()
         .expect("a status line");
-    assert_eq!(line.sentence, "Questions for the bank moved to trash");
+    assert_eq!(line.sentence, "“Questions for the bank” moved to trash");
 }
 
 fn form_of(shown: &wire::RoomShown) -> wire::RoomForm {

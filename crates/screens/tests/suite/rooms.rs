@@ -451,7 +451,7 @@ fn a_read_failure_fails_closed_and_retry_rebuilds_instead_of_saving_empty_data()
     let Some(wire::room::State::Failed(failed)) = opened.room.state.as_ref() else {
         panic!("a failed primary read must not become an empty editor")
     };
-    assert_eq!(failed.sentence, "Couldn’t load this. Try again.");
+    assert_eq!(failed.sentence, "Couldn’t load this page.");
     assert!(opened.room.header.as_ref().unwrap().keys.is_empty());
     assert_eq!(door.read_calls.load(Ordering::Relaxed), 1);
 
@@ -795,6 +795,33 @@ fn a_refused_action_does_not_invalidate_an_older_undo() {
         "Back where it was"
     );
     assert_eq!(*door.undone.lock().unwrap(), 1);
+}
+
+#[test]
+fn a_refusal_never_carries_the_undo_of_an_earlier_action() {
+    let (mut rooms, door) = rooms();
+    let first = rooms.open("notes", "t", true).unwrap();
+    let first = rooms
+        .event(first.instance, &tap("row/n1/trash"))
+        .unwrap()
+        .unwrap();
+    assert!(
+        !first
+            .room
+            .status_line
+            .unwrap()
+            .action_selector_id
+            .is_empty()
+    );
+
+    *door.refuse.lock().unwrap() = true;
+    let refused = rooms
+        .event(first.instance, &tap("row/n2/trash"))
+        .unwrap()
+        .unwrap();
+    let line = refused.room.status_line.unwrap();
+    assert!(line.refused);
+    assert_eq!(line.action_selector_id, "", "{}", line.sentence);
 }
 
 #[test]
@@ -1199,6 +1226,57 @@ fn a_reminder_with_an_alert_says_notifications_are_off() {
         &format!("reminders/task/{task}/edit"),
     );
     assert!(form.contains("Notifications are off"), "{form}");
+    for page in ["settings", "settings/details"] {
+        let page = drawn_room(&door, centraid_screens::room::shell::registry(), page);
+        assert!(page.contains("Notifications are off"), "{page}");
+        assert!(page.contains("#alerts/settings"), "{page}");
+    }
+}
+
+#[test]
+fn an_items_page_says_notifications_are_off_only_when_an_alert_is_still_to_come() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = super::room_support::phone(dir.path(), "alerts-off");
+    let made = |name: &str, input: serde_json::Value| {
+        super::room_support::command(&handle, name, input.clone(), &input.to_string())["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned()
+    };
+    let alerted = made(
+        "task.add",
+        json!({ "title": "Rent", "due": "2099-01-05T09:00", "reminders": [0] }),
+    );
+    let plain = made("task.add", json!({ "title": "Milk" }));
+    let event = |day: &str| {
+        made(
+            "event.propose",
+            json!({ "title": "Dinner", "timing": "floating", "reminders": [10],
+                    "starts": format!("{day}T18:00"), "ends": format!("{day}T19:00") }),
+        )
+    };
+    let (ahead, past) = (event("2099-01-05"), event("1969-01-05"));
+    let door = Recorder::default();
+    *door.reader_path.lock().unwrap() = Some(
+        handle
+            .with_vault(|vault| Ok(vault.path().to_owned()))
+            .expect("the path"),
+    );
+    door.alerts.lock().unwrap().permission = Some(wire::NotificationPermission::Denied);
+    for (key, says) in [
+        (format!("reminders/task/{alerted}"), true),
+        (format!("reminders/task/{plain}"), false),
+        (format!("calendar/event/{ahead}"), true),
+        (format!("calendar/event/{past}"), false),
+    ] {
+        let page = drawn_room(&door, centraid_screens::room::shell::registry(), &key);
+        assert_eq!(
+            page.contains("Notifications are off"),
+            says,
+            "{key}: {page}"
+        );
+        assert_eq!(page.contains("#alerts/settings"), says, "{key}: {page}");
+    }
 }
 
 #[test]
@@ -1229,6 +1307,63 @@ fn settings_asks_for_a_saved_copy_until_the_member_has_one_wherever_the_key_sync
     for synced in [true, false] {
         assert!(asked(synced, false), "a synced key is not a saved copy");
         assert!(!asked(synced, true));
+    }
+}
+
+#[test]
+fn a_page_that_cannot_be_read_names_it_and_keeps_its_title_bar_search_and_more() {
+    let door = Recorder::default();
+    for (key, registry, title, sentence) in [
+        (
+            "notes",
+            centraid_screens::room::notes::registry(),
+            "Notes",
+            "Couldn’t load your notes.",
+        ),
+        (
+            "reminders",
+            centraid_screens::room::reminders::registry(),
+            "Reminders",
+            "Couldn’t load your reminders.",
+        ),
+        (
+            "money",
+            centraid_screens::room::money::registry(),
+            "Money",
+            "Couldn’t load your transactions.",
+        ),
+        (
+            "docs",
+            centraid_screens::room::docs::registry(),
+            "Docs",
+            "Couldn’t load your documents.",
+        ),
+    ] {
+        let mut rooms = Rooms::new(registry);
+        let opened = rooms
+            .open(&door, key, "home", true)
+            .expect("the page opens");
+        let Some(wire::room::State::Failed(failed)) = opened.room.state.as_ref() else {
+            panic!("{key} drew something it could not read")
+        };
+        assert_eq!(failed.sentence, sentence);
+        assert_eq!(failed.retry_label, "Try again");
+        assert_eq!(opened.room.header.as_ref().expect("a header").title, title);
+        let band = opened.room.band.as_ref().expect("the bar");
+        assert!(!band.tabs.is_empty(), "{key}");
+        assert!(!band.search_selector_id.is_empty(), "{key}");
+        let more = band.more.as_ref().expect("More");
+        assert!(
+            more.sections
+                .iter()
+                .any(|section| !section.items.is_empty())
+        );
+        let search = opened.room.search.as_ref().expect("the search field");
+        let typed = rooms
+            .event(&door, opened.instance, &tap(&search.selector_id))
+            .expect("search opens")
+            .expect("and is shown");
+        assert!(typed.room.search.as_ref().is_some_and(|search| search.open));
     }
 }
 

@@ -207,7 +207,7 @@ internal fun PairLaptopPage(
             ) {
                 if (state.safety_label.isNotEmpty()) {
                     Text(
-                        state.safety_label.uppercase(),
+                        state.safety_label,
                         style = centraidType("eyebrow"),
                         color = centraidColor("textFaint"),
                         modifier = Modifier.clearAndSetSemantics { },

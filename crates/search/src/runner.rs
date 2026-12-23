@@ -8,7 +8,8 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-const HOME_ROWS_PER_APP: usize = 4;
+/// Four that Home shows, one that may be its top hit, and one that says there is more to see.
+pub const HOME_ROWS_PER_APP: usize = 6;
 
 /// How long a refresh waits before it reads, so that writes landing together are one search.
 const REFRESH_PAUSE: std::time::Duration = std::time::Duration::from_millis(400);
@@ -278,7 +279,10 @@ fn load_page(
     request: &SearchRequest,
     grouped: bool,
 ) -> Result<(Page<Target>, String), SearchError> {
-    if let Err(SearchError::NoSearchableWords { .. }) = crate::match_expression(&request.query) {
+    let letter = crate::one_letter(&request.query).is_some();
+    if !letter
+        && let Err(SearchError::NoSearchableWords { .. }) = crate::match_expression(&request.query)
+    {
         return Ok((
             Page {
                 rows: Vec::new(),
@@ -364,7 +368,7 @@ fn load_page(
         .original_query
         .as_ref()
         .map_or_else(String::new, |_| request.query.clone());
-    if page.rows.len() < 3 && request.page.after.is_none() {
+    if !letter && page.rows.len() < 3 && request.page.after.is_none() {
         let kinds: Vec<_> = request.kinds.iter().map(String::as_str).collect();
         let replacement = if page.rows.is_empty() {
             search.correct(&Principal::Owner, &kinds, &request.query)?

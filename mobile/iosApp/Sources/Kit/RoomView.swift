@@ -284,6 +284,12 @@ struct RoomView: View {
 
     private var photosUnderBar: Bool { photoLibrary && photoScroll.underBar }
 
+    /// The access line of the Library, which stands under its title and steps aside for older photos.
+    private var libraryLine: Centraid_Core_V1_RoomBanner? {
+        guard photoLibrary else { return nil }
+        return room.ready.blocks.lazy.compactMap { if case .banner(let banner)? = $0.kind { banner } else { nil } }.first
+    }
+
     /// The Photos grid's zoom level, when this room is the library grid.
     private var photoZoom: Centraid_Core_V1_RoomPhotoZoom? {
         guard case .ready(let ready)? = room.state, let first = ready.blocks.first,
@@ -395,10 +401,18 @@ struct RoomView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .top) {
             if photoLibrary {
-                PhotoLibraryHeader(header: shownHeader, overPhotos: photosUnderBar, onTap: callbacks.tap)
-                    .onGeometryChange(for: CGFloat.self) { max(PhotoGridMath.headerInset, $0.size.height) } action: {
-                        photoHeaderInset = $0
+                VStack(spacing: 0) {
+                    PhotoLibraryHeader(header: shownHeader, overPhotos: photosUnderBar, onTap: callbacks.tap)
+                    if let libraryLine {
+                        RoomBannerBlock(banner: libraryLine, onTap: callbacks.tap)
+                            .opacity(photoScroll.away ? 0 : 1)
+                            .allowsHitTesting(!photoScroll.away)
+                            .accessibilityHidden(photoScroll.away)
                     }
+                }
+                .onGeometryChange(for: CGFloat.self) { max(PhotoGridMath.headerInset, $0.size.height) } action: {
+                    photoHeaderInset = $0
+                }
             }
         }
         .overlay(alignment: .bottom) { if chatStatus == nil { messageLine.readableColumn() } }
@@ -536,6 +550,7 @@ struct RoomView: View {
                 )
             }
             roomBodyContent(readable: true)
+                .hardTopScrollEdge()
         }
         .environment(\.saveInHeader, save != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -547,11 +562,20 @@ struct RoomView: View {
             if save == nil { roomToolbar(largeLeadingTitle: false) }
             if save == nil, let words = barAutosaveWords {
                 ToolbarItem(placement: .principal) {
-                    Text(words)
-                        .kitType(.meta)
-                        .foregroundStyle(Surface.meta)
-                        .lineLimit(1)
-                        .accessibilityIdentifier("note-autosave-status")
+                    VStack(spacing: 0) {
+                        if !room.header.title.isEmpty {
+                            Text(room.header.title)
+                                .kitType(.sheetTitle)
+                                .foregroundStyle(Surface.ink)
+                                .lineLimit(1)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        Text(words)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                            .lineLimit(1)
+                            .accessibilityIdentifier("note-autosave-status")
+                    }
                 }
             }
         }
@@ -691,7 +715,7 @@ struct RoomView: View {
     private func roomBodyContent(readable: Bool, search: Centraid_Core_V1_RoomSearch? = nil) -> some View {
         if case .ready(let ready)? = room.state {
             RoomReadyContent(
-                blocks: ready.blocks,
+                blocks: libraryLine == nil ? ready.blocks : ready.blocks.filter { if case .banner? = $0.kind { false } else { true } },
                 head: contentHead,
                 search: search,
                 readable: readable,

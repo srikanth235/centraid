@@ -24,7 +24,7 @@ pub struct NoteRow {
 }
 
 impl NoteRow {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+    pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
             title: row.get("title")?,
@@ -408,7 +408,8 @@ pub const TAGS: Read<TagRow> = read(
         shape: Shape::PagedList,
         sql: "SELECT c.id, e.title, c.key, \
                      (SELECT COUNT(*) FROM edge x JOIN entity w ON w.id = x.from_id \
-                       WHERE x.to_id = c.id AND x.rel = 'tagged' AND w.deleted_at IS NULL) AS uses \
+                       WHERE x.to_id = c.id AND x.rel = 'tagged' AND w.deleted_at IS NULL \
+                         AND w.kind <> 'locker_item') AS uses \
               FROM grouping c JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'tag' AND e.deleted_at IS NULL AND c.key > :after_key \
               ORDER BY c.key ASC LIMIT :n",
@@ -454,26 +455,6 @@ pub const TAG_WEARERS: Read<WearerRow> = read(
         cursor: &[asc_id("id", "after_id")],
     },
     |row| Ok(WearerRow { id: id(row, "id")? }),
-);
-
-pub const BY_TAG: Read<NoteRow> = read(
-    ReadDecl {
-        name: "notes.by_tag",
-        shape: Shape::PagedList,
-        sql: "SELECT e.id, COALESCE(NULLIF(e.title, ''), COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled')) AS title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, n.journal_on, n.mood, \
-                     substr(n.body, 1, 600) AS head, NULL AS about_title \
-              FROM edge x JOIN entity e ON e.id = x.from_id JOIN note n ON n.id = e.id \
-              WHERE x.to_id = :tag AND x.rel = 'tagged' AND e.kind = 'note' \
-                AND e.deleted_at IS NULL AND x.from_id < :after \
-              ORDER BY x.from_id DESC LIMIT :n",
-        params: &[param("tag", ParamTy::Id)],
-        reads: &["edge", "entity", "note"],
-        across: &[],
-        bound: DEFAULT_PAGE,
-        cursor: &[desc_id("id", "after")],
-    },
-    NoteRow::of,
 );
 
 pub const NOTE_TAGS: Read<TagRow> = read(
@@ -574,7 +555,6 @@ pub const READS: &[ReadDecl] = &[
     TAGS.decl,
     TAG_BY_ID.decl,
     TAG_WEARERS.decl,
-    BY_TAG.decl,
     NOTE_TAGS.decl,
     ABOUT.decl,
     ABOUT_KIND.decl,

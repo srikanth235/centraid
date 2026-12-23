@@ -10,7 +10,7 @@ use super::super::blocks::{self, glyph};
 use super::super::frame::room;
 use super::super::screen::{Build, Event, Input, Outcome, RoomScreen};
 use super::super::selector::Handler;
-use super::{EN, SEND_COPY_MAX_BYTES, capture_local, short_day, stamp_date};
+use super::{EN, SEND_COPY_MAX_BYTES, capture_local, long_day};
 use crate::strings::{fill, photos as words, shared};
 
 enum EditSource {
@@ -274,7 +274,6 @@ impl RoomScreen for PhotoEditor {
                 .ready(vec![blocks::empty(
                     glyph("Image", "photos"),
                     &words::edit_not_a_photo(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -378,10 +377,10 @@ impl RoomScreen for PhotoEditor {
         content.push(blocks::key_row(tools));
         content.push(blocks::prose(&words::edit_explanation(EN)));
         let local = capture_local(b.door, &photo);
-        if !local.stamp.is_empty() {
+        if !local.is_empty() {
             content.push(blocks::prose(&fill(
                 &words::edit_from_dated(EN),
-                &[("date", &stamp_date(short_day(&local.stamp)))],
+                &[("date", &long_day(b.door, &local))],
             )));
         }
 

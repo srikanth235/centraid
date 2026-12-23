@@ -18,7 +18,6 @@ use centraid_vault::time::FireZone;
 
 use super::line::{CLOCK_TOLERANCE_MS, STALE_MS};
 use super::reading::Reading;
-use crate::kit::civil::long_day;
 use crate::strings::{Locale, backup_check as words, fill};
 
 /// The Android channel: its own, so a member can silence it without silencing reminders.
@@ -124,11 +123,11 @@ fn notices_from(
     } else {
         vec![passed, passed + 1]
     };
-    let since = since_day(locale, zone, raw);
     steps
         .into_iter()
         .map(|step| {
             let days = (due_of(step) - base) / DAY_MS;
+            let since = day_words(locale, zone, raw, due_of(step));
             let (title, body) = match device {
                 None => (
                     words::stale_backlog_title(locale),
@@ -162,8 +161,12 @@ fn notices_from(
         .collect()
 }
 
-/// `Monday 9 November`, in the member's zone.
-pub(super) fn since_day(locale: Locale, zone: &str, ms: i64) -> String {
+/// The day of `ms` in the member's zone, as it reads on the day of `read_at_ms`.
+pub(super) fn day_words(locale: Locale, zone: &str, ms: i64, read_at_ms: i64) -> String {
+    crate::kit::civil::short_in_line(locale, &local_day(zone, ms), &local_day(zone, read_at_ms))
+}
+
+pub(super) fn local_day(zone: &str, ms: i64) -> String {
     let Some(zone) = FireZone::named(zone)
         .or_else(|_| FireZone::named("UTC"))
         .ok()
@@ -171,10 +174,7 @@ pub(super) fn since_day(locale: Locale, zone: &str, ms: i64) -> String {
         return String::new();
     };
     let wall = zone.wall_clock(ms);
-    long_day(
-        locale,
-        &format!("{:04}-{:02}-{:02}", wall.year, wall.month, wall.day),
-    )
+    format!("{:04}-{:02}-{:02}", wall.year, wall.month, wall.day)
 }
 
 #[cfg(test)]
@@ -222,7 +222,7 @@ mod tests {
         assert_eq!(n[0].title, "Not backed up yet");
         assert_eq!(
             n[0].body,
-            "Nothing has reached Mac mini since it was paired on Sunday 8 November. Open Centraid to see why."
+            "Nothing has reached Mac mini since it was paired on Sun 8 Nov. Open Centraid to see why."
         );
         assert_eq!(n[0].id, format!("backup-stale:{T}:1"));
         // With no pairing time either, there is nothing to count from.
@@ -255,7 +255,7 @@ mod tests {
         assert_eq!(n[1].title, "Backup is 10 days old");
         assert_eq!(
             n[0].body,
-            "Nothing has reached Mac mini since Sunday 8 November. Open Centraid to see why."
+            "Nothing has reached Mac mini since Sun 8 Nov. Open Centraid to see why."
         );
         assert_eq!(n[0].id, format!("backup-stale:{T}:1"));
         assert_eq!(n[0].channel, "backup");

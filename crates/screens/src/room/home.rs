@@ -228,7 +228,7 @@ impl Home {
             "Calendar",
             handler,
         );
-        let date = crate::kit::civil::short_day(EN, &day);
+        let date = crate::kit::civil::dated(EN, &day);
         let Ok(today) = calendar::widget_events(b, &day) else {
             return self.unknown(widget);
         };
@@ -289,11 +289,7 @@ impl Home {
         let lead = events
             .first()
             .map_or(nothing.as_str(), |event| event.title.as_str());
-        let said = format!(
-            "{} {}, {lead}",
-            weekday_long(&day),
-            crate::kit::civil::day_of_month_of(&day).unwrap_or_default()
-        );
+        let said = format!("{}, {lead}", crate::kit::civil::long(EN, &day, &day));
         Self::content(
             widget,
             String::new(),
@@ -317,7 +313,10 @@ impl Home {
             "Check",
             handler,
         );
-        let owed = match b.run(&task_reads::SMART_COUNTS, &Args::new().text("today", &day)) {
+        let owed = match b.run(
+            &task_reads::SMART_COUNTS,
+            &reminders::smart_day(b.door, &day),
+        ) {
             Ok(answer) => answer.rows.first().map_or(0, |counts| counts.today),
             Err(_) => return self.unknown(widget),
         };
@@ -453,7 +452,7 @@ impl Home {
                 .into_iter()
                 .filter(|photo| {
                     photo.taken_at.as_deref().is_some_and(|taken| {
-                        let local = b.door.wall_time(taken).unwrap_or_else(|| taken.to_owned());
+                        let local = super::photos::taken_wall(b.door, taken, photo.offset_min);
                         local.get(..4) == Some(&year.to_string())
                             && local.get(5..10) == Some(&month_day)
                     })
@@ -488,7 +487,7 @@ impl Home {
                 &home_words::tile_empty_money(EN),
             );
         }
-        match money::month_spend(b, b.door.now_ms()) {
+        match money::month_spend(b) {
             Ok(spent) => {
                 let Some((figure, others)) = spent.split_first() else {
                     return Self::empty(
@@ -686,12 +685,10 @@ impl Home {
             let teach = home_words::tile_empty_notes(EN);
             return Self::empty(b, widget, "notes", false, &teach, &teach, &teach);
         };
-        let today = b.door.today();
-        let day = b
-            .door
-            .wall_time(&first.at)
-            .unwrap_or_else(|| first.at.clone());
-        let meta = edited_line(day.get(..10).unwrap_or(&day), &today);
+        let meta = fill(
+            &home_words::tile_notes_edited_on(EN),
+            &[("day", &super::said::day_in_line(EN, b.door, &first.at))],
+        );
         let total = live_counts
             .and_then(|counts| counts.get("note"))
             .copied()
@@ -736,11 +733,6 @@ impl Home {
         let Some(first) = newest.rows.into_iter().next() else {
             return self.unknown(widget);
         };
-        let added_day = b
-            .door
-            .wall_time(&first.at)
-            .unwrap_or_else(|| first.at.clone());
-        let added_day = added_day.get(..10).unwrap_or(&added_day).to_owned();
         let total = live_counts
             .and_then(|counts| counts.get("document"))
             .copied()
@@ -758,7 +750,7 @@ impl Home {
                 title: first.title,
                 meta: fill(
                     &home_words::tile_docs_added(EN),
-                    &[("date", &crate::kit::civil::short_date(EN, &added_day))],
+                    &[("date", &super::said::day_in_line(EN, b.door, &first.at))],
                 ),
             }),
         )
@@ -859,37 +851,6 @@ fn pictures_held<'a>(
             }
         })
         .collect()
-}
-
-fn weekday_long(day: &str) -> String {
-    use crate::strings::shared as w;
-    match crate::kit::civil::iso_weekday_of(day) {
-        Some(1) => w::weekday_full_mon(EN),
-        Some(2) => w::weekday_full_tue(EN),
-        Some(3) => w::weekday_full_wed(EN),
-        Some(4) => w::weekday_full_thu(EN),
-        Some(5) => w::weekday_full_fri(EN),
-        Some(6) => w::weekday_full_sat(EN),
-        Some(7) => w::weekday_full_sun(EN),
-        _ => String::new(),
-    }
-}
-
-/// "Edited today", "Edited yesterday", else "Edited 4 Nov".
-fn edited_line(day: &str, today: &str) -> String {
-    if day.is_empty() {
-        return String::new();
-    }
-    if day == today {
-        home_words::tile_notes_edited_today(EN)
-    } else if crate::kit::civil::plus_days(today, -1).as_deref() == Some(day) {
-        home_words::tile_notes_edited_yesterday(EN)
-    } else {
-        fill(
-            &home_words::tile_notes_edited_on(EN),
-            &[("day", &crate::kit::civil::short_date(EN, day))],
-        )
-    }
 }
 
 /// The noun for `count`: singular only at exactly one.
@@ -1030,17 +991,9 @@ impl RoomScreen for Home {
             if let Err(sentence) = super::search_view::load_home(b.ui, b.door, &term) {
                 search_failure = Some(sentence);
             }
-            let content = super::search_view::everywhere(&mut b.sel, b.ui);
+            let content = super::search_view::everywhere(b);
             if content.is_empty() && !b.ui.search_pending && !b.ui.search_indexing {
-                vec![blocks::empty(
-                    glyph("Search", ""),
-                    &home_words::home_search_no_match_headline(EN),
-                    &fill(
-                        &home_words::home_search_no_match_body(EN),
-                        &[("term", &term)],
-                    ),
-                    None,
-                )]
+                vec![blocks::no_match("", &term)]
             } else {
                 content
             }

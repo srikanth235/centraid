@@ -11,7 +11,7 @@
 //! `container.create` takes them at birth. A followed calendar's colour is a key of the palette
 //! too (the party wheel) and is read, never refused, wherever it was stored.
 
-use crate::commands::entity::{home_refusal, lookup_live, move_home};
+use crate::commands::entity::{home_refusal, lookup_live, move_home, name_refusal};
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::{Result, VaultError};
 use crate::model::Kind;
@@ -109,6 +109,15 @@ fn pre_create(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(format!("Enter a name for the {}.", kind.noun())));
     }
     if let Some(sentence) = style_refusal(&ctx.input, kind) {
+        return Ok(Some(sentence));
+    }
+    if let Some(sentence) = name_refusal(
+        ctx.connection(),
+        kind,
+        ctx.required_str("title")?,
+        None,
+        ctx.optional_str("parent"),
+    )? {
         return Ok(Some(sentence));
     }
     parent_refusal(ctx, kind, None)

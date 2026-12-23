@@ -243,7 +243,7 @@ fn a_trashed_photo_is_a_tile_with_its_days_left_and_opens_to_restore() {
 
     let opened = last(send(&handle, &trash, tap(&format!("trash/{id}"))));
     let page = rendered(&opened);
-    for expected in ["30 days left", "Erases ", "Delete forever", "Restore"] {
+    for expected in ["In Trash. Erases Sat 26 Dec.", "Delete forever", "Restore"] {
         assert!(page.contains(expected), "{expected}: {page}");
     }
 

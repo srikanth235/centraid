@@ -82,8 +82,6 @@ pub(super) fn header(
     } else {
         shared::selection_none(EN)
     };
-    header.subtitle.clear();
-    header.subtitle_clear_selector_id.clear();
     header.filter = None;
     header.lead = None;
     header.keys = vec![

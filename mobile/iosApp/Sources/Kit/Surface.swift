@@ -77,8 +77,8 @@ enum StateColor: CaseIterable {
     }
 }
 
-/// THE TYPE SCALE (#1173): titles 34 bold, the centred heroes' title 24 bold, sections 20, rows 16, meta 13, plus the 12pt group
-/// head in capitals and the 11pt badge, plus a sheet or form title at 17 bold, a key or strong row title
+/// THE TYPE SCALE (#1173): titles 34 bold, the centred heroes' title 24 bold, sections 20, rows 16, meta 13, plus the 13pt bold group
+/// head and the 11pt badge, plus a sheet or form title at 17 bold, a key or strong row title
 /// at 16 bold and an inline action at 15 bold. Sizes and weights are `CentraidScale`, the
 /// generated file; the face is the one the shell ships (`centraidTypeFaces`), so a weight with
 /// no file of its own draws at the nearest face that has one (700 draws at the semibold file).
@@ -127,25 +127,6 @@ enum KitType: String, CaseIterable {
         }
     }
 
-    var caps: Bool {
-        switch self {
-        case .title: CentraidScale.titleCaps
-        case .hero: CentraidScale.heroCaps
-        case .restoreTitle: CentraidScale.restoreTitleCaps
-        case .section: CentraidScale.sectionCaps
-        case .sheetTitle: CentraidScale.sheetTitleCaps
-        case .key: CentraidScale.keyCaps
-        case .action: CentraidScale.actionCaps
-        case .row: CentraidScale.rowCaps
-        case .meta: CentraidScale.metaCaps
-        case .group: CentraidScale.groupCaps
-        case .badge: CentraidScale.badgeCaps
-        case .hour: CentraidScale.hourCaps
-        case .ampm: CentraidScale.ampmCaps
-        case .cell: CentraidScale.cellCaps
-        }
-    }
-
     /// The line box: a tight title, an open row.
     var lineHeight: CGFloat { (size * (self == .title || self == .hero || self == .restoreTitle || self == .section ? 1.18 : 1.32)).rounded() }
 
@@ -165,10 +146,9 @@ enum KitType: String, CaseIterable {
 }
 
 extension View {
-    /// A rung of the scale, with its capitals when the rung says so.
+    /// A rung of the scale.
     func kitType(_ rung: KitType, scales: Bool = true) -> some View {
         centraidType(rung.role, scales: scales)
-            .textCase(rung.caps ? .uppercase : nil)
     }
 
     /// A white card on a card page: the card radius, no shadow, no border.

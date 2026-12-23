@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import androidx.compose.ui.text.font.FontWeight
 import dev.centraid.android.kit.hueColor
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
@@ -338,7 +339,12 @@ internal fun RoomTextField(
                 )
             }
             if (fieldValue.text.isEmpty() && field.hint.isNotEmpty()) {
-                KitText(field.hint, textRung, Surface.meta, Modifier.padding(start = inset))
+                Text(
+                    field.hint,
+                    Modifier.padding(start = inset),
+                    color = Surface.meta,
+                    style = kitTextStyle(textRung).copy(fontWeight = FontWeight.Normal),
+                )
             }
             BasicTextField(
                 value = fieldValue,

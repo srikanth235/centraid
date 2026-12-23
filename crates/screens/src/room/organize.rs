@@ -3,14 +3,14 @@
 use std::collections::BTreeSet;
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::{entity, notes};
+use centraid_domain::apps::{Held, cards, entity, notes};
 use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::blocks;
 use super::form;
 use super::frame::room;
-use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen};
+use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler, Sel};
 use crate::strings::{Locale, shared};
 use centraid_vault::model::fold_label;
@@ -22,29 +22,22 @@ fn is_container(kind: &str) -> bool {
     centraid_vault::model::Kind::parse(kind).is_some_and(centraid_vault::model::Kind::is_container)
 }
 
-/// Whether the Move page has anywhere to offer this kind: a container home, or the top level of a
-/// home.
-#[must_use]
-pub fn can_move(kind: &str) -> bool {
+/// The one kind of container `kind` is filed in.
+pub(super) fn container_of(kind: &str) -> Option<&'static str> {
     centraid_domain::KINDS
         .iter()
-        .find(|decl| decl.id == kind)
-        .is_some_and(|decl| {
-            decl.home.sits_in.iter().any(|home| is_container(home))
-                || (decl.home.top && !decl.home.sits_in.is_empty())
-        })
+        .find(|decl| decl.id == kind)?
+        .home
+        .sits_in
+        .iter()
+        .copied()
+        .find(|home| is_container(home))
 }
 
-/// Whether this kind can wear a tag under the current `tagged('*', 'tag')` edge shape.
+/// Whether the Move to sheet has anywhere to offer this kind.
 #[must_use]
-pub fn can_tag(kind: &str) -> bool {
-    centraid_vault::model::Kind::parse(kind).is_some_and(centraid_vault::model::Kind::is_link_end)
-}
-
-/// Whether either shared organize verb applies to this kind.
-#[must_use]
-pub fn can_organize(kind: &str) -> bool {
-    can_move(kind) || can_tag(kind)
+pub fn can_move(kind: &str) -> bool {
+    container_of(kind).is_some()
 }
 
 /// The shared organizer route for a non-empty set of selected item ids.
@@ -59,7 +52,7 @@ pub fn route(ids: &[impl AsRef<str>]) -> String {
     )
 }
 
-/// The page that moves the selected items into a container.
+/// The sheet that puts the selected items in another container.
 #[must_use]
 pub fn move_route(ids: &[impl AsRef<str>]) -> String {
     format!(
@@ -79,17 +72,31 @@ pub fn move_item(
     kind: &str,
     ids: &[impl AsRef<str>],
 ) -> Option<wire::RoomMenuItem> {
-    if !can_move(kind) {
-        return None;
-    }
-    let mut item = blocks::menu_item(
-        sel,
-        key,
-        &shared::move_to_menu(EN),
-        Handler::Open(move_route(ids)),
-    );
-    item.icon = "Folder".to_owned();
-    Some(item)
+    can_move(kind).then(|| {
+        blocks::iconed_item(
+            blocks::menu_item(
+                sel,
+                key,
+                &shared::move_to_menu(EN),
+                Handler::Open(move_route(ids)),
+            ),
+            "Folder",
+        )
+    })
+}
+
+/// The "Move to…" item of one item's own menu.
+#[must_use]
+pub fn move_one(sel: &mut Sel, menu: &str, id: &str) -> wire::RoomMenuItem {
+    blocks::iconed_item(
+        blocks::menu_item(
+            sel,
+            &format!("{menu}/move"),
+            &shared::move_to_menu(EN),
+            Handler::Open(move_route(&[id])),
+        ),
+        "Folder",
+    )
 }
 
 pub(super) fn parse_ids(path: &str) -> Option<Vec<String>> {
@@ -114,35 +121,36 @@ pub(super) fn parse_ids(path: &str) -> Option<Vec<String>> {
     (!ids.is_empty()).then_some(ids)
 }
 
+/// What the live ones among `ids` are and where they sit.
+pub(super) fn metas(b: &mut Build<'_>, ids: &[String]) -> Result<Vec<entity::EntityMeta>, String> {
+    let mut found = Vec::with_capacity(ids.len());
+    for batch in ids.chunks(cards::BATCH) {
+        let answer = b
+            .run(&entity::METAS, &cards::args(batch))
+            .map_err(|error| error.0)?;
+        found.extend(answer.rows);
+    }
+    Ok(found)
+}
+
+/// The kind `metas` share, or none when they are of several.
+pub(super) fn one_kind(metas: &[entity::EntityMeta]) -> &str {
+    metas
+        .first()
+        .filter(|first| metas.iter().all(|meta| meta.kind == first.kind))
+        .map_or("", |first| first.kind.as_str())
+}
+
+fn counted(metas: &[entity::EntityMeta], n: usize) -> String {
+    super::trash::counted(&Held {
+        kind: one_kind(metas).to_owned(),
+        count: i64::try_from(n).unwrap_or(i64::MAX),
+    })
+}
+
 const TAG_FIELD: &str = "tag-field";
 const TAG_OPEN: &str = "tag-open";
 const TAG_PICK: &str = "tag-field:add:";
-
-/// A card row for an item's tags, `Tags` leading and the tags trailing; a tap opens the inline editor. An untagged item, or one whose editor is open, shows the editor's own block.
-pub fn tag_row(b: &mut Build<'_>, id: &str, label: &str) -> Result<wire::RoomBlock, String> {
-    let open = b.ui.fields.value(TAG_OPEN) == Some("1");
-    let rows = b
-        .run(&notes::NOTE_TAGS, &Args::new().text("id", id))
-        .map_err(|error| error.0)?
-        .rows;
-    if open || rows.is_empty() {
-        return tag_block(b, std::slice::from_ref(&id.to_owned()), false);
-    }
-    let titles = rows
-        .iter()
-        .map(|tag| format!("#{}", tag.title))
-        .collect::<Vec<_>>()
-        .join(" ");
-    Ok(blocks::row(
-        &mut b.sel,
-        "tag-field/row",
-        label,
-        Handler::Tag("tag-field:open".to_owned()),
-    )
-    .trailing(&titles, wire::RoomTone::Neutral)
-    .mark(blocks::glyph_mark("Hash", "graphite"))
-    .into_block())
-}
 
 /// The tags `ids` all wear as chips, then either the dashed add chip or, while the member is adding,
 /// the inline field with its suggestion list. `always_open` keeps the field up (a page that exists
@@ -180,6 +188,10 @@ pub fn tag_block(
         .iter()
         .map(|(tag, title)| {
             let mut chip = blocks::chip(&format!("#{title}"), wire::RoomTone::Neutral);
+            chip.selector_id = b.sel.on(
+                format!("tag-field/{tag}"),
+                Handler::Open(super::tags::route(tag)),
+            );
             chip.remove_selector_id = b.sel.on(
                 format!("tag-field/{tag}/remove"),
                 Handler::Tag(format!("tag-field:remove:{title}")),
@@ -193,6 +205,7 @@ pub fn tag_block(
             format!("tag-field/{tag}/all"),
             Handler::Tag(format!("tag-field:add:{title}")),
         );
+        chip.icon = "Plus".to_owned();
         chips.push(chip);
     }
     let open = always_open || b.ui.fields.value(TAG_OPEN) == Some("1");
@@ -248,6 +261,35 @@ pub fn tag_block(
     ))
 }
 
+/// The tags an item wears, each opening its page, for a page that only reads; none when it has none.
+pub(super) fn worn_tags(b: &mut Build<'_>, id: &str) -> Option<wire::RoomBlock> {
+    let worn = b
+        .run(&notes::NOTE_TAGS, &Args::new().text("id", id))
+        .ok()?
+        .rows;
+    if worn.is_empty() {
+        return None;
+    }
+    let chips = worn
+        .iter()
+        .map(|tag| {
+            let mut chip = blocks::chip(&format!("#{}", tag.title), wire::RoomTone::Neutral);
+            chip.selector_id = b.sel.on(
+                format!("tag-field/{}", tag.id),
+                Handler::Open(super::tags::route(&tag.id)),
+            );
+            chip
+        })
+        .collect();
+    Some(blocks::tags(
+        &mut b.sel,
+        "tag-field",
+        chips,
+        None,
+        &crate::strings::tags::title(EN),
+    ))
+}
+
 fn typed_label(value: Option<&str>) -> String {
     value
         .unwrap_or_default()
@@ -274,7 +316,13 @@ pub fn tag_on(e: &mut Event<'_>, ids: &[String], tag: &str) -> Option<Outcome> {
             if let Some(label) = other.strip_prefix("remove:") {
                 let act = Act::new("tag.remove", json!({ "ids": ids, "label": label }));
                 return Some(match e.door.act(&act) {
-                    Ok(done) => Outcome::done(&shared::tag_removed(EN), done.undo),
+                    Ok(done) => {
+                        let said = crate::strings::fill(
+                            &crate::strings::tags::removed(EN),
+                            &[("tag", label)],
+                        );
+                        Outcome::done(&said, done.undo)
+                    }
                     Err(refused) => Outcome::refuse(&refused.0),
                 });
             }
@@ -314,18 +362,8 @@ pub fn registry() -> Registry {
         }))
         .with(Box::new(|key| {
             let route = key.strip_prefix("move-to/")?;
-            Some(Box::new(MoveTo {
-                ids: parse_ids(route)?,
-                loaded: PAGE,
-                expanded: false,
-            }))
+            Some(Box::new(super::moving::MoveTo::new(parse_ids(route)?)))
         }))
-}
-
-struct MoveTo {
-    ids: Vec<String>,
-    loaded: usize,
-    expanded: bool,
 }
 
 struct TagSheet {
@@ -340,26 +378,7 @@ impl RoomScreen for TagSheet {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let mut nouns = BTreeSet::new();
-        for id in &self.ids {
-            if let Ok(answer) = b.run(&entity::META_BY_ID, &Args::new().text("id", id))
-                && let Some(meta) = answer.rows.into_iter().next()
-            {
-                nouns.insert(meta.kind);
-            }
-        }
-        let n = u64::try_from(self.ids.len()).unwrap_or(u64::MAX);
-        let plural = match nouns.iter().next() {
-            Some(kind) if nouns.len() == 1 => centraid_domain::KINDS
-                .iter()
-                .find(|decl| decl.id == kind)
-                .map(|decl| if n == 1 { decl.noun } else { decl.plural }),
-            _ => None,
-        };
-        self.what = format!(
-            "{n} {}",
-            plural.unwrap_or(if n == 1 { "item" } else { "items" })
-        );
+        self.what = counted(&metas(b, &self.ids).unwrap_or_default(), self.ids.len());
         let title = crate::strings::fill(&shared::tag_sheet_title(EN), &[("what", &self.what)]);
         let mut content = Vec::new();
         match tag_block(b, &self.ids, true) {
@@ -426,168 +445,9 @@ impl RoomScreen for TagSheet {
     }
 }
 
-const FIRST_SHOWN: usize = 2;
-const PAGE: usize = entity::CONTAINERS_BY_KIND.decl.bound;
-const CONTAINERS: &str = "organize/move";
-
-impl RoomScreen for MoveTo {
-    fn key(&self) -> String {
-        move_route(&self.ids)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let mut kinds = Vec::with_capacity(self.ids.len());
-        for id in &self.ids {
-            let meta = match b.run(&entity::META_BY_ID, &Args::new().text("id", id)) {
-                Ok(answer) => answer.rows.into_iter().next(),
-                Err(error) => {
-                    return room(wire::RoomKind::PushedPage, &self.key())
-                        .title(&shared::organize(EN))
-                        .back_from(b, &shared::back(EN))
-                        .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
-                        .build();
-                }
-            };
-            let Some(meta) = meta else {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&shared::organize(EN))
-                    .back_from(b, &shared::back(EN))
-                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                    .build();
-            };
-            kinds.push(meta.kind);
-        }
-
-        let declarations: Vec<_> = kinds
-            .iter()
-            .filter_map(|kind| centraid_domain::KINDS.iter().find(|decl| decl.id == kind))
-            .collect();
-        let mut content = Vec::new();
-
-        if declarations.len() == self.ids.len() {
-            let mut common_homes: BTreeSet<&str> =
-                declarations[0].home.sits_in.iter().copied().collect();
-            for declaration in declarations.iter().skip(1) {
-                common_homes.retain(|home| declaration.home.sits_in.contains(home));
-            }
-
-            let mut move_rows = Vec::new();
-            // Only containers are destinations; a record that sits under another record (a photo
-            // on a note, a subtask) is attached from that record, never moved to it from here.
-            let container = common_homes.into_iter().find(|home| is_container(home));
-            if declarations
-                .iter()
-                .all(|declaration| declaration.home.top && !declaration.home.sits_in.is_empty())
-            {
-                move_rows.push(
-                    blocks::row(
-                        &mut b.sel,
-                        "organize/move/top",
-                        &shared::move_to_top(EN),
-                        Handler::Act(Act::new("entity.move", json!({ "ids": &self.ids }))),
-                    )
-                    .chevron()
-                    .into_block(),
-                );
-            }
-            let mut more = false;
-            if let Some(kind) = container {
-                let args = Args::new().text("kind", kind);
-                let answer = match b.pages(
-                    &entity::CONTAINERS_BY_KIND,
-                    &args,
-                    self.loaded,
-                    LastPage::Keep,
-                ) {
-                    Ok(answer) => answer,
-                    Err(error) => {
-                        return room(wire::RoomKind::PushedPage, &self.key())
-                            .title(&shared::organize(EN))
-                            .back_from(b, &shared::back(EN))
-                            .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
-                            .build();
-                    }
-                };
-                let mut containers = answer.rows;
-                containers.retain(|container| !self.ids.contains(&container.id));
-                let folded =
-                    !self.expanded && (containers.len() > FIRST_SHOWN || answer.next.is_some());
-                if folded {
-                    containers.truncate(FIRST_SHOWN);
-                }
-                more = answer.next.is_some() && !folded;
-                move_rows.extend(containers.into_iter().map(|container| {
-                    let initial: String = container
-                        .title
-                        .chars()
-                        .take(1)
-                        .flat_map(char::to_uppercase)
-                        .collect();
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("organize/move/{}", container.id),
-                        &container.title,
-                        Handler::Act(Act::new(
-                            "entity.move",
-                            json!({ "ids": &self.ids, "parent": container.id }),
-                        )),
-                    )
-                    .mark(blocks::initials_mark(
-                        &initial,
-                        centraid_design::identity_hue_key(&container.id),
-                        false,
-                    ))
-                    .chevron()
-                    .into_block()
-                }));
-                if folded {
-                    move_rows.push(
-                        blocks::row(
-                            &mut b.sel,
-                            "organize/show-all",
-                            &shared::show_all(EN),
-                            Handler::Tag("show-all".to_owned()),
-                        )
-                        .into_block(),
-                    );
-                }
-            }
-            if !move_rows.is_empty() {
-                let mut section = blocks::section(&mut b.sel, CONTAINERS, &shared::move_to(EN))
-                    .style(wire::RoomSectionStyle::Eyebrow)
-                    .blocks(move_rows);
-                if more {
-                    section = section.next_page(&mut b.sel, "organize/more");
-                }
-                content.push(section.into_block());
-            }
-        }
-
-        let title = if self.ids.len() == 1 {
-            shared::move_to_menu(EN)
-        } else {
-            shared::selected_count(EN, u64::try_from(self.ids.len()).unwrap_or(u64::MAX))
-        };
-        room(wire::RoomKind::PushedPage, &self.key())
-            .title(&title)
-            .back_from(b, &shared::back(EN))
-            .ready(content)
-            .build()
-    }
-
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "show-all" {
-            self.expanded = true;
-        } else if tag.strip_prefix("next:") == Some(CONTAINERS) {
-            self.loaded = self.loaded.saturating_add(PAGE);
-        }
-        Outcome::default()
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{can_move, can_organize, can_tag, is_container};
+    use super::{can_move, is_container};
 
     #[test]
     fn every_kind_moves_into_one_kind_of_container() {
@@ -598,13 +458,8 @@ mod tests {
     }
 
     #[test]
-    fn move_and_tag_options_follow_kind_and_home_capabilities() {
+    fn move_follows_kind_and_home_capabilities() {
         assert!(can_move("event"));
         assert!(!can_move("workout"));
-        assert!(can_tag("event"));
-        assert!(can_tag("workout"));
-        assert!(can_tag("locker_item"));
-        assert!(!can_tag("reading"));
-        assert!(!can_organize("reading"));
     }
 }

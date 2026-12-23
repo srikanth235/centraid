@@ -20,47 +20,72 @@ room pushed_page key="reminders/smart/today"
       row #task/01900000-0000-7000-8000-000000000203 "Renew passport" meta="Work · 5 days ago" mark=check:off#task/01900000-0000-7000-8000-000000000203/check swipe="Move to trash" #task/01900000-0000-7000-8000-000000000203/swipe
         menu #task/01900000-0000-7000-8000-000000000203/menu
           section
-            item "Open" #task/01900000-0000-7000-8000-000000000203/menu/open
-            item "Done" #task/01900000-0000-7000-8000-000000000203/menu/done
-            item "Star" #task/01900000-0000-7000-8000-000000000203/menu/star
-            item "Snooze" #task/01900000-0000-7000-8000-000000000203/menu/snooze
-            item "Select" #task/01900000-0000-7000-8000-000000000203/menu/select
-            item "Move to trash" destructive #task/01900000-0000-7000-8000-000000000203/menu/trash
+            item "Share" sym="Share" #task/01900000-0000-7000-8000-000000000203/menu/share
+            item "Star" sym="Star" #task/01900000-0000-7000-8000-000000000203/menu/star
+            item "Tag" sym="Tag" #task/01900000-0000-7000-8000-000000000203/menu/tag
+            item "Link to…" sym="Link" #task/01900000-0000-7000-8000-000000000203/menu/link-to
+            item "Move to…" sym="Folder" #task/01900000-0000-7000-8000-000000000203/menu/move
+            item "Done" sym="Check" #task/01900000-0000-7000-8000-000000000203/menu/done
+            item "Snooze" sym="Clock" #task/01900000-0000-7000-8000-000000000203/menu/snooze
+            item "History" sym="History" #task/01900000-0000-7000-8000-000000000203/menu/versions
+            item "Select" sym="CheckCircle" #task/01900000-0000-7000-8000-000000000203/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #task/01900000-0000-7000-8000-000000000203/menu/trash
     section #section/part-0 "Today" count="4"
       row #task/01900000-0000-7000-8000-000000000202 "!!! Send invoice" meta="Work" mark=check:off#task/01900000-0000-7000-8000-000000000202/check a11y="Send invoice, high priority, Work" starred swipe="Move to trash" #task/01900000-0000-7000-8000-000000000202/swipe
         menu #task/01900000-0000-7000-8000-000000000202/menu
           section
-            item "Open" #task/01900000-0000-7000-8000-000000000202/menu/open
-            item "Done" #task/01900000-0000-7000-8000-000000000202/menu/done
-            item "Unstar" #task/01900000-0000-7000-8000-000000000202/menu/star
-            item "Snooze" #task/01900000-0000-7000-8000-000000000202/menu/snooze
-            item "Select" #task/01900000-0000-7000-8000-000000000202/menu/select
-            item "Move to trash" destructive #task/01900000-0000-7000-8000-000000000202/menu/trash
+            item "Share" sym="Share" #task/01900000-0000-7000-8000-000000000202/menu/share
+            item "Unstar" sym="Star" #task/01900000-0000-7000-8000-000000000202/menu/star
+            item "Tag" sym="Tag" #task/01900000-0000-7000-8000-000000000202/menu/tag
+            item "Link to…" sym="Link" #task/01900000-0000-7000-8000-000000000202/menu/link-to
+            item "Move to…" sym="Folder" #task/01900000-0000-7000-8000-000000000202/menu/move
+            item "Done" sym="Check" #task/01900000-0000-7000-8000-000000000202/menu/done
+            item "Snooze" sym="Clock" #task/01900000-0000-7000-8000-000000000202/menu/snooze
+            item "History" sym="History" #task/01900000-0000-7000-8000-000000000202/menu/versions
+            item "Select" sym="CheckCircle" #task/01900000-0000-7000-8000-000000000202/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #task/01900000-0000-7000-8000-000000000202/menu/trash
       row #task/01900000-0000-7000-8000-000000000204 "Water the ferns" meta="Weekly" mark=check:off#task/01900000-0000-7000-8000-000000000204/check swipe="Move to trash" #task/01900000-0000-7000-8000-000000000204/swipe
         menu #task/01900000-0000-7000-8000-000000000204/menu
           section
-            item "Open" #task/01900000-0000-7000-8000-000000000204/menu/open
-            item "Done" #task/01900000-0000-7000-8000-000000000204/menu/done
-            item "Star" #task/01900000-0000-7000-8000-000000000204/menu/star
-            item "Snooze" #task/01900000-0000-7000-8000-000000000204/menu/snooze
-            item "Select" #task/01900000-0000-7000-8000-000000000204/menu/select
-            item "Move to trash" destructive #task/01900000-0000-7000-8000-000000000204/menu/trash
+            item "Share" sym="Share" #task/01900000-0000-7000-8000-000000000204/menu/share
+            item "Star" sym="Star" #task/01900000-0000-7000-8000-000000000204/menu/star
+            item "Tag" sym="Tag" #task/01900000-0000-7000-8000-000000000204/menu/tag
+            item "Link to…" sym="Link" #task/01900000-0000-7000-8000-000000000204/menu/link-to
+            item "Move to…" sym="Folder" #task/01900000-0000-7000-8000-000000000204/menu/move
+            item "Done" sym="Check" #task/01900000-0000-7000-8000-000000000204/menu/done
+            item "Snooze" sym="Clock" #task/01900000-0000-7000-8000-000000000204/menu/snooze
+            item "History" sym="History" #task/01900000-0000-7000-8000-000000000204/menu/versions
+            item "Select" sym="CheckCircle" #task/01900000-0000-7000-8000-000000000204/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #task/01900000-0000-7000-8000-000000000204/menu/trash
       row #task/01900000-0000-7000-8000-000000000205 "Call about the quote" meta="@ Priya Nair" mark=check:off#task/01900000-0000-7000-8000-000000000205/check swipe="Move to trash" #task/01900000-0000-7000-8000-000000000205/swipe
         menu #task/01900000-0000-7000-8000-000000000205/menu
           section
-            item "Open" #task/01900000-0000-7000-8000-000000000205/menu/open
-            item "Done" #task/01900000-0000-7000-8000-000000000205/menu/done
-            item "Star" #task/01900000-0000-7000-8000-000000000205/menu/star
-            item "Snooze" #task/01900000-0000-7000-8000-000000000205/menu/snooze
-            item "Select" #task/01900000-0000-7000-8000-000000000205/menu/select
-            item "Move to trash" destructive #task/01900000-0000-7000-8000-000000000205/menu/trash
+            item "Share" sym="Share" #task/01900000-0000-7000-8000-000000000205/menu/share
+            item "Star" sym="Star" #task/01900000-0000-7000-8000-000000000205/menu/star
+            item "Tag" sym="Tag" #task/01900000-0000-7000-8000-000000000205/menu/tag
+            item "Link to…" sym="Link" #task/01900000-0000-7000-8000-000000000205/menu/link-to
+            item "Move to…" sym="Folder" #task/01900000-0000-7000-8000-000000000205/menu/move
+            item "Done" sym="Check" #task/01900000-0000-7000-8000-000000000205/menu/done
+            item "Snooze" sym="Clock" #task/01900000-0000-7000-8000-000000000205/menu/snooze
+            item "History" sym="History" #task/01900000-0000-7000-8000-000000000205/menu/versions
+            item "Select" sym="CheckCircle" #task/01900000-0000-7000-8000-000000000205/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #task/01900000-0000-7000-8000-000000000205/menu/trash
       row #task/01900000-0000-7000-8000-000000000206 "Book flights" mark=check:on#task/01900000-0000-7000-8000-000000000206/check dimmed swipe="Move to trash" #task/01900000-0000-7000-8000-000000000206/swipe
         menu #task/01900000-0000-7000-8000-000000000206/menu
           section
-            item "Open" #task/01900000-0000-7000-8000-000000000206/menu/open
-            item "Reopen" #task/01900000-0000-7000-8000-000000000206/menu/done
-            item "Star" #task/01900000-0000-7000-8000-000000000206/menu/star
-            item "Select" #task/01900000-0000-7000-8000-000000000206/menu/select
-            item "Move to trash" destructive #task/01900000-0000-7000-8000-000000000206/menu/trash
+            item "Share" sym="Share" #task/01900000-0000-7000-8000-000000000206/menu/share
+            item "Star" sym="Star" #task/01900000-0000-7000-8000-000000000206/menu/star
+            item "Tag" sym="Tag" #task/01900000-0000-7000-8000-000000000206/menu/tag
+            item "Link to…" sym="Link" #task/01900000-0000-7000-8000-000000000206/menu/link-to
+            item "Move to…" sym="Folder" #task/01900000-0000-7000-8000-000000000206/menu/move
+            item "Reopen" sym="Reset" #task/01900000-0000-7000-8000-000000000206/menu/done
+            item "History" sym="History" #task/01900000-0000-7000-8000-000000000206/menu/versions
+            item "Select" sym="CheckCircle" #task/01900000-0000-7000-8000-000000000206/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #task/01900000-0000-7000-8000-000000000206/menu/trash
     row #today/new "New reminder" mark=glyph:Plus
   selection

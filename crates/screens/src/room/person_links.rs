@@ -1,7 +1,8 @@
-//! The one picker that links an item to a person, and for a Locker item to an account or a place:
-//! the people on a document or a photograph (the section on its page), a transaction's "With" row
-//! and a Locker item's "Linked to". A tap on a row adds the link, and a tap on one already linked
-//! takes it off.
+//! The one picker that joins an item to another: the people on a document or a photograph (the
+//! section on its page), a transaction's "With" row, and "Link to…" on every item's page and menu.
+//! A tap on a row adds the link, and a tap on one already linked takes it off. A Locker item is
+//! joined only from its own page, to an account, a place or a person, and no other item is offered
+//! one.
 
 use std::collections::BTreeSet;
 
@@ -31,7 +32,7 @@ pub enum Tie {
     Depicts,
     /// A transaction with someone.
     With,
-    /// A Locker item linked to an account, a place or a person.
+    /// Any item linked to any other.
     LinkedTo,
 }
 
@@ -56,14 +57,6 @@ impl Tie {
         }
     }
 
-    fn kinds(self) -> Vec<String> {
-        let kinds: &[&str] = match self {
-            Self::LinkedTo => &["account", "place", "person"],
-            _ => &["person"],
-        };
-        kinds.iter().map(|kind| (*kind).to_owned()).collect()
-    }
-
     fn title(self) -> String {
         match self {
             Self::LinkedTo => shared::link_picker_title(EN),
@@ -71,9 +64,10 @@ impl Tie {
         }
     }
 
-    fn search_label(self) -> String {
+    fn search_label(self, from_locker: bool) -> String {
         match self {
-            Self::LinkedTo => shared::link_picker_search(EN),
+            Self::LinkedTo if from_locker => shared::link_picker_search(EN),
+            Self::LinkedTo => shared::link_picker_search_all(EN),
             _ => shared::people_search(EN),
         }
     }
@@ -109,6 +103,12 @@ impl Tie {
 #[must_use]
 pub fn picker_route(tie: Tie, id: &str) -> String {
     format!("{PREFIX}{}/{id}", tie.rel())
+}
+
+/// Where "Link to…" opens, for the item `id`.
+#[must_use]
+pub fn link_route(id: &str) -> String {
+    picker_route(Tie::LinkedTo, id)
 }
 
 pub fn section(b: &mut Build<'_>, id: &str, tie: Tie) -> wire::RoomBlock {
@@ -312,15 +312,37 @@ struct Candidate {
 }
 
 impl Picker {
-    fn candidates(&self, b: &mut Build<'_>, term: &str) -> Result<Vec<Candidate>, String> {
-        let kinds = self.tie.kinds();
+    fn candidates(
+        &self,
+        b: &mut Build<'_>,
+        term: &str,
+        from_locker: bool,
+    ) -> Result<Vec<Candidate>, String> {
+        if self.tie == Tie::LinkedTo && !from_locker {
+            return super::mention::candidates_of(b, term, MATCHES).map(|found| {
+                found
+                    .into_iter()
+                    .filter(|hit| hit.id != self.id)
+                    .map(|hit| Candidate {
+                        id: hit.id,
+                        kind: hit.kind,
+                        title: hit.title,
+                    })
+                    .collect()
+            });
+        }
+        let kinds: &[&str] = if self.tie == Tie::LinkedTo {
+            &["account", "place", "person"]
+        } else {
+            &["person"]
+        };
         if term.is_empty() {
             let mut found = Vec::new();
-            for kind in &kinds {
+            for kind in kinds {
                 let page = b
                     .run(
                         &entity_reads::TITLES_BY_KIND_PAGE,
-                        &Args::new().text("kind", kind),
+                        &Args::new().text("kind", *kind),
                     )
                     .map_err(|refused| refused.0)?;
                 found.extend(page.rows.into_iter().map(|row| Candidate {
@@ -332,7 +354,8 @@ impl Picker {
             return Ok(found);
         }
         let request =
-            SearchRequest::across(kinds, term.to_owned(), MATCHES).excluding(vec![self.id.clone()]);
+            SearchRequest::across(kinds.iter().map(|kind| (*kind).to_owned()), term, MATCHES)
+                .excluding(vec![self.id.clone()]);
         match b.door.search_page(&request).map_err(|refused| refused.0)? {
             SearchAnswer::Data { page, .. } => Ok(page
                 .rows
@@ -372,7 +395,10 @@ impl RoomScreen for Picker {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let sheet = room(wire::RoomKind::Sheet, &self.key()).title(&self.tie.title());
         let term = b.ui.fields.value(SEARCH).unwrap_or("").trim().to_owned();
-        let found = match self.candidates(b, &term) {
+        let from_locker = self.tie == Tie::LinkedTo
+            && b.run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
+                .is_ok_and(|meta| meta.rows.iter().any(|row| row.kind == "locker_item"));
+        let found = match self.candidates(b, &term, from_locker) {
             Ok(found) => found,
             Err(sentence) => {
                 return sheet
@@ -390,7 +416,7 @@ impl RoomScreen for Picker {
             "",
             200,
         )
-        .hint(&self.tie.search_label())
+        .hint(&self.tie.search_label(from_locker))
         .build();
         let mut content = vec![form::form(vec![search], Vec::new(), Save::None)];
         let rows: Vec<wire::RoomBlock> = found
@@ -398,6 +424,11 @@ impl RoomScreen for Picker {
             .map(|candidate| {
                 let held = linked.contains(&candidate.id);
                 let verb = if held { "unpick" } else { "pick" };
+                let title = if candidate.title.trim().is_empty() {
+                    super::link_picker::kind_word(&candidate.kind)
+                } else {
+                    candidate.title.clone()
+                };
                 let mark = if candidate.kind == "person" {
                     super::people::avatar(&candidate.title, &candidate.id)
                 } else {
@@ -409,7 +440,7 @@ impl RoomScreen for Picker {
                 let mut row = blocks::row(
                     &mut b.sel,
                     &format!("pick/{}", candidate.id),
-                    &candidate.title,
+                    &title,
                     Handler::Tag(format!("{verb}:{}", candidate.id)),
                 )
                 .mark(mark)
@@ -427,12 +458,7 @@ impl RoomScreen for Picker {
                     .into_block(),
             );
         } else if term.is_empty() {
-            content.push(blocks::empty(
-                glyph("Users", ""),
-                &self.tie.none(),
-                "",
-                None,
-            ));
+            content.push(blocks::empty(glyph("Users", ""), &self.tie.none(), None));
         }
         sheet.ready(content).build()
     }

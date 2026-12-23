@@ -1,4 +1,4 @@
-//! Every row under "Linked to", "Around this" and "Mentioned in" opens the item it names.
+//! Every row under "Linked" and "Around this" opens the item it names.
 
 use centraid_core::Handle;
 use centraid_vault::model::Kind;
@@ -146,20 +146,23 @@ fn every_linked_row_opens_the_item_it_names() {
             &format!("link-{}-{id}", kind.as_str()),
         );
         let page = open(&handle, &format!("calendar/event/{hub}"));
+        if *kind == Kind::LockerItem {
+            assert!(
+                !rendered(&page).contains(&format!("linked/{id}")),
+                "a Locker item shows its links on its own page only"
+            );
+            continue;
+        }
         let opened = last(send(&handle, &page, tap(&format!("linked/{id}"))));
         let room = opened.room.as_ref().expect("a room");
         let drawn = rendered(&opened);
-        if *kind == Kind::LockerItem {
-            assert_eq!(room.key, "locker", "a locked Locker asks first");
-        } else {
-            assert_ne!(room.key, "home", "{}", kind.as_str());
-            assert!(drawn.contains(title), "{}: {drawn}", kind.as_str());
-        }
+        assert_ne!(room.key, "home", "{}", kind.as_str());
+        assert!(drawn.contains(title), "{}: {drawn}", kind.as_str());
     }
 }
 
 #[test]
-fn every_row_around_a_day_and_every_mention_opens_its_own_item() {
+fn every_row_around_a_day_opens_its_own_item() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "around-rows");
     let items = one_of_each(&handle);
@@ -173,6 +176,7 @@ fn every_row_around_a_day_and_every_mention_opens_its_own_item() {
     let mut tried = 0;
     let page = open(&handle, &format!("calendar/event/{hub}"));
     let mut page = last(send(&handle, &page, tap("around:all")));
+    assert!(!rendered(&page).contains("Router"), "{}", rendered(&page));
     for (kind, id, title) in &items {
         if !rendered(&page).contains(&format!("#around/{id} ")) {
             continue;
@@ -184,7 +188,7 @@ fn every_row_around_a_day_and_every_mention_opens_its_own_item() {
         page = last(send(&handle, &opened, tap("back")));
         tried += 1;
     }
-    assert!(tried >= 6, "{tried}: {}", rendered(&page));
+    assert!(tried >= 5, "{tried}: {}", rendered(&page));
 }
 
 #[test]

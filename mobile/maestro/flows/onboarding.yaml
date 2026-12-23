@@ -4,7 +4,7 @@
 # THE POINT OF THIS FLOW is what the shared specs cannot see: that Get started lands on Home with one
 # vault, that an empty app opens on its own card with nothing borrowed, that People offers the phone's
 # contacts at the point of use (the OS prompt itself is not tapped here), and that Locker opens on its
-# wall. Ids are the room's own (`day_one_welcome.txt`, `first_open_*.txt`, `locker_*.txt`).
+# wall. Ids are the room's own.
 #
 # THE RECOVERY KEY. On both platforms Get started keeps the key without showing it and goes straight to
 # Home; only a vault on its own key shows the words at creation, so the conditional step below runs

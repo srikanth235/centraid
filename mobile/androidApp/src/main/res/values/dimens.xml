@@ -10,7 +10,7 @@
     <dimen name="centraid_text_appTitle">28sp</dimen>
     <dimen name="centraid_text_badge">11sp</dimen>
     <dimen name="centraid_text_cell">10sp</dimen>
-    <dimen name="centraid_text_group">12sp</dimen>
+    <dimen name="centraid_text_group">13sp</dimen>
     <dimen name="centraid_text_hero">24sp</dimen>
     <dimen name="centraid_text_hour">11sp</dimen>
     <dimen name="centraid_text_key">16sp</dimen>
