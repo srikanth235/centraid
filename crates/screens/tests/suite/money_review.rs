@@ -137,6 +137,45 @@ fn the_banner_counts_the_queue_and_each_answer_is_reversible() {
 }
 
 #[test]
+fn a_question_takes_the_page_without_the_message_of_the_answer_before_it() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-review-two");
+    let account = seeded(&handle);
+    command(
+        &handle,
+        "txn.add",
+        json!({ "account_id": account, "posted_on": "2026-11-12", "amount_minor": -905, "title": "Bakery" }),
+        "add-second",
+    );
+    command(
+        &handle,
+        "follow.statement",
+        json!({
+            "origin": { "ref": "match-ref", "label": "Checking", "fills": account },
+            "records": [{ "external_id": "csv:bakery", "fields": {
+                "title": "Old Mill", "posted_on": "2026-11-12", "amount_minor": -905 } }],
+        }),
+        "second-statement",
+    );
+    let key = |page: &str, prefix: &str| {
+        page.split('#')
+            .filter_map(|part| part.split_whitespace().next())
+            .find(|id| id.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no {prefix}:\n{page}"))
+            .to_owned()
+    };
+
+    let review = open(&handle, "money/review", false);
+    let first = key(&text(&review), "review/different/");
+    let answered = tap(&handle, review.instance, &first);
+    assert!(status_of(&answered.shown[0]).is_some());
+    let next = key(&text(&answered.shown[0]), "review/same/");
+    let asked = tap(&handle, review.instance, &next);
+    assert!(text(&asked.shown[0]).contains("cannot be undone"));
+    assert!(status_of(&asked.shown[0]).is_none());
+}
+
+#[test]
 fn a_new_transaction_takes_the_payees_category_and_keeps_a_chosen_one() {
     use super::room_support::change_text_seq;
 

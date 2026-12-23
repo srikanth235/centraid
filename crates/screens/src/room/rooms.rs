@@ -2298,6 +2298,19 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             ..super::frame::search_slot(&mut sel, &entry.ui, &drawn.placeholder)
         });
     }
+    let turned_into_a_question = room.kind() == wire::RoomKind::Sheet
+        && entry
+            .last
+            .as_ref()
+            .is_some_and(|last| last.kind() != wire::RoomKind::Sheet);
+    if turned_into_a_question
+        && entry
+            .status
+            .as_ref()
+            .is_some_and(|status| status.seq != 0 && !status.refused)
+    {
+        entry.status = None;
+    }
     if let Some(status) = entry.status.as_mut()
         && status.seq == 0
     {
