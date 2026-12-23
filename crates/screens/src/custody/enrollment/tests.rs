@@ -157,7 +157,7 @@ impl Phone {
     }
 
     fn kept(&mut self, words: Vec<String>) -> Option<Refusal> {
-        match self.run(Job::keep(words, true, true)) {
+        match self.run(Job::keep(words, true)) {
             Out::Kept(refusal) => refusal,
             other => panic!("keep answered {other:?}"),
         }
@@ -246,14 +246,7 @@ fn kept_words_are_stored_and_settled_before_the_vault_is_founded() {
         vec!["found own=None name=My vault seed=true".to_owned()]
     );
     assert!(phone.secrets.pending_filings().is_empty());
-    // SHOWN AND KEPT counts as saved; kept unshown (the keychain held it) does not.
-    assert!(phone.secrets.words_saved());
-    let mut quiet = Phone::new();
-    assert_eq!(
-        quiet.run(Job::keep(words_a(), true, false)),
-        Out::Kept(None)
-    );
-    assert!(!quiet.secrets.words_saved());
+    assert!(!phone.secrets.words_saved(), "nobody has seen them");
 }
 
 #[test]

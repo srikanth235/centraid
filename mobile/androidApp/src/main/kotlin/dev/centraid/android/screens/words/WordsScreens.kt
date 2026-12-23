@@ -11,7 +11,6 @@ import dev.centraid.android.kit.rememberLargestText
 import dev.centraid.android.kit.CourtyardBar
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.DisposableEffect
-import dev.centraid.android.kit.SecureWindow
 import dev.centraid.android.screens.pairing.PairCodeField
 import android.os.Build
 import android.text.InputType
@@ -113,7 +112,6 @@ import centraid.core.v1.WordsMakeEvent
 import centraid.core.v1.WordsMakeState
 import centraid.core.v1.WordsPrimary
 import centraid.core.v1.WordsRestoreTapped
-import centraid.core.v1.WordsSaveCopy
 import centraid.core.v1.WordsAnother
 import centraid.core.v1.WordsOfferRow
 import centraid.core.v1.WordsSecondary
@@ -164,7 +162,6 @@ internal fun WordsLifecycle(finished: Boolean, onDone: () -> Unit, onDismiss: ()
 internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -> Unit, onDone: () -> Unit) {
     WordsLifecycle(state.finished, onDone) { onEvent(WordsMakeEvent(dismissed = WordsDismissed())) }
 
-    SecureWindow(state.secure)
     NoAutofill()
     WordsPage(
         testTag = "words-make",
@@ -173,12 +170,6 @@ internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -
         closeTag = "words-make-secondary",
         onClose = { onEvent(WordsMakeEvent(secondary = WordsSecondary())) },
         footer = {
-            if (state.save_label.isNotEmpty() && state.words.isNotEmpty()) {
-                KitTonalButton(state.save_label, modifier = Modifier.fillMaxWidth(), testTag = "words-save-copy", iconKey = "Share") {
-                    onEvent(WordsMakeEvent(save_copy = WordsSaveCopy()))
-                }
-            }
-            // THE PRIMARY AND RESTORING ARE ALTERNATIVES: one ink button.
             if (state.primary_label.isNotEmpty()) {
                 InkButton(
                     label = state.primary_label,
@@ -187,20 +178,13 @@ internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -
                 ) { onEvent(WordsMakeEvent(primary = WordsPrimary())) }
             }
             if (state.restore_label.isNotEmpty()) {
-                val restore = { onEvent(WordsMakeEvent(restore = WordsRestoreTapped())) }
-                if (state.primary_label.isEmpty()) {
-                    InkButton(label = state.restore_label, testTag = "words-make-restore", onPress = restore)
-                } else {
-                    KitTonalButton(state.restore_label, modifier = Modifier.fillMaxWidth(), testTag = "words-make-restore", onPress = restore)
+                InkButton(label = state.restore_label, testTag = "words-make-restore") {
+                    onEvent(WordsMakeEvent(restore = WordsRestoreTapped()))
                 }
             }
         },
     ) {
         WordsHead(state.title, state.body)
-        if (state.words.isNotEmpty()) ShownWords(state.words, state.groups)
-        // WHERE THE KEY IS KEPT, in the platform's own words: something the member should act
-        // on (Save a copy), so it is amber.
-        if (state.custody.isNotEmpty()) WordsCallout(state.custody, StateColor.Amber, testTag = "words-custody")
         WordsNotice(state.notice)
         if (state.phase == WordsMakeState.Phase.PHASE_CHECKING || state.phase == WordsMakeState.Phase.PHASE_MAKING) {
             Box(Modifier.fillMaxWidth().testTag("words-making"), contentAlignment = Alignment.Center) {

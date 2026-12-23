@@ -305,7 +305,6 @@ catalog! {
     plain owner_reason_export = ("Confirm it’s you to export this.", "Confirm it’s you to export this.");
     plain owner_reason_restore = ("Confirm it’s you to restore from your recovery key.", "Confirm it’s you to restore from your recovery key.");
     plain owner_reason_reveal = ("Confirm it’s you to show your recovery key.", "Confirm it’s you to show your recovery key.");
-    plain owner_reason_share = ("Confirm it’s you to share this.", "Confirm it’s you to share this.");
     plain owner_title = ("Confirm it’s you", "Confirm it’s you");
     plain owner_unprotected = ("This phone has no passcode, so nothing confirmed it’s you.", "This phone has no passcode, so nothing confirmed it’s you.");
     // TAKE OUT (#1185): the one export screen and the one Share entry, said the same in every app.

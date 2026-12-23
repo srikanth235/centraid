@@ -8,7 +8,7 @@
 //! each secret answer into the shared cache before the job reads it.
 //!
 //! * **Making a vault** ([`Job::keep`], then [`Job::make`]): the words are
-//!   minted, shown once, THEN their seed is stored and settled, THEN the vault
+//!   minted, THEN their seed is stored and settled, THEN the vault
 //!   is founded at the next index, keyed from its first commit. A crash between
 //!   the store and the found leaves a phone that makes its vault from the same
 //!   words next time.
@@ -559,14 +559,12 @@ impl Job {
         Self(Flow::Assess(Assess::default()))
     }
 
-    /// Store `words`' seed and settle it, after the member saw them (`shown`)
-    /// or while the keychain keeps them without being shown.
+    /// Store fresh `words`' seed and settle it. Nobody has seen them, so nothing is claimed saved.
     #[must_use]
-    pub fn keep(words: Vec<String>, sync: bool, shown: bool) -> Self {
+    pub fn keep(words: Vec<String>, sync: bool) -> Self {
         Self(Flow::Keep(Keep {
             words,
             sync,
-            shown,
             store: None,
         }))
     }
@@ -802,7 +800,6 @@ impl Assess {
 struct Keep {
     words: Vec<String>,
     sync: bool,
-    shown: bool,
     store: Option<Store>,
 }
 
@@ -813,7 +810,7 @@ impl Keep {
             let Some(seed) = door::seed(env.ctx, &words) else {
                 return Step::Done(Out::Kept(Some(Refusal::NotAPhrase)));
             };
-            self.store = Some(Store::new(seed, words, self.sync, self.shown));
+            self.store = Some(Store::new(seed, words, self.sync, false));
         }
         let Some(store) = self.store.as_mut() else {
             return Step::Done(Out::Kept(Some(Refusal::StoreRefused)));

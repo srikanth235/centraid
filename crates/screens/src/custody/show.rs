@@ -1,11 +1,13 @@
-//! SHOW THE RECOVERY KEY AGAIN, FROM THE BACKUP TAB (`words.show`; #1047 E4,
-//! Q-1047-19).
+//! SHOW THE RECOVERY KEY AGAIN (`words.show`; #1047 E4, Q-1047-19).
 //!
-//! The words are kept in this phone's device-only store beside the seed. This
-//! screen reads them only after the phone's own owner check passed (the generic
-//! `OwnerCheck` effect, the posture Locker's unlock has, Q-1047-12) and holds
+//! The words are kept in this phone's device-only store beside the seed. The page raises the
+//! phone's own owner check as it opens (the row was already the ask, #1301), reads them only after
+//! it passed (the generic `OwnerCheck` effect, the posture Locker's unlock has, Q-1047-12) and holds
 //! them only while PHASE_SHOW is up. Done, a dismissal, the app leaving the
-//! foreground and leaving the screen all drop them. A phone whose seed arrived
+//! foreground and leaving the screen all drop them.
+//!
+//! **A COPY IS A FILE** the member puts where they choose, after one warning (#1301): the words
+//! never go to a share sheet, where they would be text in a message or a note. A phone whose seed arrived
 //! through the synchronised keychain has no words, and says so rather than
 //! showing an empty grid.
 //!
@@ -52,6 +54,11 @@ pub struct Show {
     /// The vault in front, when it is on its own words (R-1047-E18).
     own_name: Option<String>,
     failure: Option<Failure>,
+    opened: bool,
+    /// The warning before the file saver is up.
+    warning: bool,
+    /// The phone's file saver holds the copy, and its answer is still to come.
+    filing: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -59,6 +66,7 @@ enum Failure {
     NoPasscode,
     Verification,
     Store,
+    File,
 }
 
 impl fmt::Debug for Show {
@@ -85,6 +93,9 @@ impl Show {
             seed_held: false,
             own_name: None,
             failure: None,
+            opened: false,
+            warning: false,
+            filing: false,
         }
     }
 
@@ -94,7 +105,6 @@ impl Show {
         !self.words.is_empty()
     }
 
-    /// The owner check, raised at once: "Show recovery key" was already the ask.
     fn ask(&mut self, locale: Locale) -> Vec<wire::Effect> {
         self.failure = None;
         self.gate.begin(locale, Leaving::Reveal)
@@ -214,6 +224,48 @@ impl Show {
         }
     }
 
+    /// THE MEMBER HAS THEIR OWN KEY SAVED: that quiets the Backup tab's warning (R-ONBOARD-10); a
+    /// vault's own key is filed in Locker and claims nothing. The words are dropped at once; the
+    /// screen closes once the claim is recorded.
+    fn saved(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
+        self.words.clear();
+        self.phase = Phase::Loading;
+        self.saving = true;
+        self.begin(Job::write(vec![VaultSecrets::mark_words_saved()]), ctx)
+    }
+
+    /// The file's text: what it is, the words numbered as they are typed back, and the warning.
+    fn copy(&self, locale: Locale) -> String {
+        let numbered: Vec<String> = self
+            .words
+            .iter()
+            .enumerate()
+            .map(|(at, word)| format!("{} {word}", at + 1))
+            .collect();
+        format!(
+            "{}\n\n{}\n\n{}\n",
+            self.title(locale),
+            numbered.join("\n"),
+            words::save_warn_body(locale)
+        )
+    }
+
+    /// What the file saver came to. The words may be gone by now: Android's saver covers the app.
+    fn filed(&mut self, result: &wire::EffectResult, ctx: &Ctx) -> Vec<wire::Effect> {
+        use wire::effect_result::Outcome;
+        self.filing = false;
+        match &result.outcome {
+            Some(Outcome::Done(_)) if self.own_name.is_none() => return self.saved(ctx),
+            Some(Outcome::Done(_)) => {}
+            Some(Outcome::Failed(failed)) if failed.cancelled => {}
+            _ => self.failure = Some(Failure::File),
+        }
+        if self.words.is_empty() {
+            self.phase = Phase::Ask;
+        }
+        Vec::new()
+    }
+
     fn event(&mut self, event: wire::WordsShowEvent, ctx: &Ctx) -> Vec<wire::Effect> {
         use wire::words_show_event::Kind as K;
         match event.kind {
@@ -221,15 +273,8 @@ impl Show {
                 self.close();
                 Vec::new()
             }
-            // "I'VE SAVED IT" ON THE MEMBER'S OWN KEY quiets the Backup tab's
-            // warning (R-ONBOARD-10); a vault's own key is filed in Locker. The
-            // words are dropped at once; the screen closes once the claim is
-            // recorded.
             Some(K::Primary(_)) if self.phase == Phase::Show && self.own_name.is_none() => {
-                self.words.clear();
-                self.phase = Phase::Loading;
-                self.saving = true;
-                self.begin(Job::write(vec![VaultSecrets::mark_words_saved()]), ctx)
+                self.saved(ctx)
             }
             Some(K::Primary(_)) if self.phase == Phase::Ask && !self.gate.asking() => {
                 self.ask(ctx.locale())
@@ -238,14 +283,33 @@ impl Show {
                 self.close();
                 Vec::new()
             }
-            Some(K::SaveCopy(_)) if self.phase == Phase::Show => {
-                vec![effect(wire::effect::Kind::Share(wire::Share {
-                    text: self.words.join(" "),
-                    url: String::new(),
-                    subject: words::save_subject(ctx.locale()),
+            Some(K::SaveCopy(_)) if self.phase == Phase::Show && !self.filing => {
+                self.failure = None;
+                self.warning = true;
+                Vec::new()
+            }
+            Some(K::SaveConfirmed(_)) if self.warning && self.phase == Phase::Show => {
+                self.warning = false;
+                self.filing = true;
+                vec![effect(wire::effect::Kind::SaveFile(wire::SaveFile {
+                    name: words::save_file_name(ctx.locale()),
+                    media_type: "text/plain".to_owned(),
+                    content: self.copy(ctx.locale()).into_bytes(),
                 }))]
             }
+            Some(K::SaveCancelled(_)) => {
+                self.warning = false;
+                Vec::new()
+            }
             _ => Vec::new(),
+        }
+    }
+
+    fn title(&self, locale: Locale) -> String {
+        match (self.phase, self.own_name.as_deref()) {
+            (Phase::NoneHere, _) => words::show_again_none_title(locale),
+            (Phase::Show, Some(name)) => fill(&words::show_own_title(locale), &[("name", name)]),
+            _ => words::show_again_title(locale),
         }
     }
 
@@ -254,11 +318,7 @@ impl Show {
         let show = phase == Phase::Show && !self.finished;
         let own = self.own_name.as_deref();
         let name = own.unwrap_or_default();
-        let title = match phase {
-            Phase::NoneHere => words::show_again_none_title(locale),
-            Phase::Show if own.is_some() => fill(&words::show_own_title(locale), &[("name", name)]),
-            _ => words::show_again_title(locale),
-        };
+        let title = self.title(locale);
         let body = match phase {
             Phase::Ask => words::show_again_ask_body(locale),
             Phase::Show if own.is_some() => {
@@ -273,6 +333,7 @@ impl Show {
             _ => String::new(),
         };
         let primary = match phase {
+            Phase::Ask if self.gate.asking() => String::new(),
             Phase::Ask => words::show_again_primary(locale),
             Phase::Show if own.is_none() => words::show_again_saved(locale),
             Phase::Show | Phase::NoneHere => words::done(locale),
@@ -282,6 +343,7 @@ impl Show {
             Some(Failure::NoPasscode) => words::show_again_no_passcode(locale),
             Some(Failure::Verification) => words::show_again_verify_failed(locale),
             Some(Failure::Store) => words::read_key_failed(locale),
+            Some(Failure::File) => words::save_file_failed(locale),
             None => String::new(),
         };
         wire::WordsShowState {
@@ -317,6 +379,12 @@ impl Show {
             } else {
                 String::new()
             },
+            save_confirm: (show && self.warning).then(|| wire::Confirm {
+                title: words::save_warn_title(locale),
+                body: words::save_warn_body(locale),
+                confirm_label: words::save_warn_confirm(locale),
+                ..Default::default()
+            }),
             finished: self.finished,
             title,
             body,
@@ -331,9 +399,16 @@ impl Screen for Show {
             return Vec::new();
         }
         match event.kind {
+            Some(E::Appeared(_)) if !self.opened => {
+                self.opened = true;
+                self.ask(ctx.locale())
+            }
             Some(E::EffectResult(result)) => {
                 if self.gate.asking() {
                     return self.checked(&result, ctx);
+                }
+                if self.filing {
+                    return self.filed(&result, ctx);
                 }
                 let keeper = self.keeper.get();
                 let absent = Absent;
@@ -349,6 +424,11 @@ impl Screen for Show {
                 }
             }
             // THE WORDS ARE DROPPED the moment the app leaves the foreground.
+            Some(E::Lifecycle(lifecycle)) if !lifecycle.foreground && self.filing => {
+                self.words.clear();
+                self.phase = Phase::Loading;
+                Vec::new()
+            }
             Some(E::Lifecycle(lifecycle)) if !lifecycle.foreground => {
                 self.close();
                 self.gate.cancel()

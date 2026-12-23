@@ -113,7 +113,7 @@
             {"name": "RestoreHeldNone", "title": "3 · Restore: no backup for the key found on this phone"},
             {"name": "RestoreHere", "title": "3 · Restore: the vault and its computer are known here"},
             {"name": "FirstImports", "title": "5 · Home after the first imports"},
-            {"name": "RecoveryKeyConfirm", "title": "1 · Recovery key, confirm it is you"},
+            {"name": "RecoveryKeySaveFile", "title": "1 · Recovery key, the warning before the file saver (#1301)"},
             {"name": "RecoveryKeyRefused", "title": "1 · Recovery key, not confirmed"},
             {"name": "RestoreUnreachable", "title": "2 · Restore: backup device not reached"},
             {"name": "BackupRolledBack", "title": "4 · A backup device holds an older backup (#1188)"},

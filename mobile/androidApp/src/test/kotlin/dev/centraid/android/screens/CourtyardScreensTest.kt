@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import centraid.core.v1.Confirm
 import centraid.core.v1.CourtyardMark
 import centraid.core.v1.PairLaptopEvent
 import centraid.core.v1.PairLaptopState
@@ -20,6 +21,9 @@ import centraid.core.v1.WordCell
 import centraid.core.v1.WordsEnterState
 import centraid.core.v1.WordsGroup
 import centraid.core.v1.WordsRestoreStep
+import centraid.core.v1.WordsSaveConfirmed
+import centraid.core.v1.WordsSaveCopy
+import centraid.core.v1.WordsShowEvent
 import centraid.core.v1.WordsShowState
 import dev.centraid.android.kit.CourtyardRooms
 import dev.centraid.android.kit.TransferScreen
@@ -188,6 +192,36 @@ class CourtyardScreensTest {
         rule.onNodeWithTag("pair-primary").assertIsNotEnabled()
         rule.onNodeWithTag("pair-secondary").assertIsDisplayed().performClick()
         rule.runOnIdle { assertEquals(PairLaptopEvent(secondary = PairLaptopEvent.Secondary()), events.single()) }
+    }
+
+    @Test
+    fun savingTheRecoveryKeyAsksOnceAndSendsTheAnswer() {
+        val events = mutableListOf<WordsShowEvent>()
+        val warned = mutableStateOf(false)
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                WordsShowScreen(
+                    WordsShowState(
+                        phase = WordsShowState.Phase.PHASE_SHOW,
+                        title = "Your recovery key",
+                        groups = groups(),
+                        words = groups().flatMap { it.words },
+                        save_label = "Save a copy",
+                        save_confirm = if (warned.value) Confirm(title = "Save to a file?", body = "Anyone who has it.", confirm_label = "Save file") else null,
+                    ),
+                    onEvent = { events.add(it) },
+                    onDone = {},
+                )
+            }
+        }
+        rule.onNodeWithTag("words-save-copy").performClick()
+        rule.runOnIdle {
+            assertEquals(WordsShowEvent(save_copy = WordsSaveCopy()), events.single())
+            events.clear()
+            warned.value = true
+        }
+        rule.onNodeWithTag("confirm-primary").performClick()
+        rule.runOnIdle { assertEquals(WordsShowEvent(save_confirmed = WordsSaveConfirmed()), events.first()) }
     }
 
     @Test

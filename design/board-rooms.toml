@@ -201,7 +201,7 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 [FirstImports]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
-[RecoveryKeyConfirm]
+[RecoveryKeySaveFile]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [RecoveryKeyRefused]
@@ -876,6 +876,19 @@ reach = "manual: secure room: the owner check runs first"
 
 [Settings]
 room = "settings"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ConnectedApps]
+room = "settings/apps"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[ExportEverything]
+room = "settings"
+events = ["row/export"]
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"

@@ -448,6 +448,32 @@ fn settings_lists_the_connected_apps_and_offers_a_restore() {
 }
 
 #[test]
+fn the_recovery_keys_row_opens_the_words_page_with_nothing_between() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "settings-recovery");
+    let settings = open(&handle, "settings", true);
+    let answer = tap(&handle, settings.instance, "row/recovery-key");
+    let Some(wire::shell_effect::Kind::OpenScreen(shown)) = answer
+        .effects
+        .first()
+        .and_then(|effect| effect.kind.clone())
+    else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(
+        shown.route.expect("a route"),
+        centraid_screens::custody::routes::show()
+    );
+    assert!(
+        answer
+            .shown
+            .iter()
+            .all(|shown| super::room_support::key_of(shown) == "settings"),
+        "no page of its own"
+    );
+}
+
+#[test]
 fn the_sentence_under_lock_locker_follows_the_choice() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "settings-locker-words");

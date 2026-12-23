@@ -39,7 +39,7 @@ private func wordColumns(_ size: DynamicTypeSize) -> [GridItem] {
 
 // MARK: - words.make
 
-/// MAKE A VAULT, AND ITS 24 WORDS (`VaultWordsState`).
+/// MAKE A VAULT (`WordsMakeState`): the wait, a refusal, or the way to a restore. It never holds a word.
 struct VaultWordsView: View {
     let state: Centraid_Core_V1_WordsMakeState
     let send: (Centraid_Core_V1_WordsMakeEvent) -> Void
@@ -47,59 +47,32 @@ struct VaultWordsView: View {
     let onDone: () -> Void
 
     var body: some View {
-        WordsShield(secure: state.secure) {
-            WordsFrame(
-                closeLabel: state.secondaryLabel,
-                closeIdentifier: "words-make-secondary",
-                onClose: { send(Self.event { $0.secondary = .init() }) },
-                identifier: "words-make"
-            ) {
-                WordsHead(title: state.title, lead: state.body)
-
-                if !state.groups.isEmpty {
-                    ShownWordGroups(groups: state.groups)
-                } else if !state.words.isEmpty {
-                    ShownWords(cells: state.words)
+        WordsFrame(
+            closeLabel: state.secondaryLabel,
+            closeIdentifier: "words-make-secondary",
+            onClose: { send(Self.event { $0.secondary = .init() }) },
+            identifier: "words-make"
+        ) {
+            WordsHead(title: state.title, lead: state.body)
+            WordsNotice(notice: state.notice)
+            if state.phase == .checking || state.phase == .making {
+                KitSpinner()
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("words-making")
+            }
+        } footer: {
+            if !state.primaryLabel.isEmpty {
+                KitInkButton(label: state.primaryLabel) {
+                    send(Self.event { $0.primary = .init() })
                 }
-                // WHERE THE KEY IS KEPT, in the platform's own words: a state the member should
-                // act on (Save a copy), so it is amber.
-                if !state.custody.isEmpty {
-                    WordsCallout(text: state.custody, state: .amber, identifier: "words-custody")
+                .disabled(!state.primaryEnabled)
+                .accessibilityIdentifier("words-make-primary")
+            }
+            if !state.restoreLabel.isEmpty {
+                KitInkButton(label: state.restoreLabel) {
+                    send(Self.event { $0.restore = .init() })
                 }
-
-                WordsNotice(notice: state.notice)
-
-                if state.phase == .checking || state.phase == .making {
-                    KitSpinner()
-                        .frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("words-making")
-                }
-            } footer: {
-                if !state.saveLabel.isEmpty, !state.words.isEmpty {
-                    WordsTonalButton(label: state.saveLabel, iconKey: "Share", identifier: "words-save-copy") {
-                        send(Self.event { $0.saveCopy = .init() })
-                    }
-                }
-                // THE PRIMARY AND RESTORING ARE ALTERNATIVES: one stack, one ink button.
-                if !state.primaryLabel.isEmpty {
-                    KitInkButton(label: state.primaryLabel) {
-                        send(Self.event { $0.primary = .init() })
-                    }
-                    .disabled(!state.primaryEnabled)
-                    .accessibilityIdentifier("words-make-primary")
-                }
-                if !state.restoreLabel.isEmpty {
-                    if state.primaryLabel.isEmpty {
-                        KitInkButton(label: state.restoreLabel) {
-                            send(Self.event { $0.restore = .init() })
-                        }
-                        .accessibilityIdentifier("words-make-restore")
-                    } else {
-                        WordsTonalButton(label: state.restoreLabel, identifier: "words-make-restore") {
-                            send(Self.event { $0.restore = .init() })
-                        }
-                    }
-                }
+                .accessibilityIdentifier("words-make-restore")
             }
         }
         .onAppear { if state.finished { onDone() } }
@@ -620,7 +593,7 @@ struct WordsShowView: View {
                 }
             } footer: {
                 if !state.saveLabel.isEmpty, !state.words.isEmpty {
-                    WordsTonalButton(label: state.saveLabel, iconKey: "Share", identifier: "words-save-copy") {
+                    WordsTonalButton(label: state.saveLabel, iconKey: "Download", identifier: "words-save-copy") {
                         send(Self.event { $0.saveCopy = .init() })
                     }
                 }
@@ -633,6 +606,20 @@ struct WordsShowView: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(state.accessibilityLabel)
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { state.hasSaveConfirm },
+                set: { open in
+                    if !open, state.hasSaveConfirm { send(Self.event { $0.saveCancelled = .init() }) }
+                }
+            )
+        ) {
+            ConfirmSheet(
+                state.saveConfirm,
+                onConfirm: { send(Self.event { $0.saveConfirmed = .init() }) },
+                onDismiss: { send(Self.event { $0.saveCancelled = .init() }) }
+            )
         }
         .onAppear { if state.finished { onDone() } }
         .onChange(of: state.finished) { _, finished in if finished { onDone() } }

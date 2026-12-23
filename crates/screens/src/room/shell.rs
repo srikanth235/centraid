@@ -6,20 +6,17 @@ use serde_json::{Value, json};
 
 use crate::custody::secrets::VaultSecrets;
 
-use super::blocks::{self, Confirm};
+use super::blocks;
 use super::form;
 
 use super::frame::room;
-use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen};
+use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::Handler;
 use crate::backup::{line, reading};
-use crate::strings::{
-    Locale, fill, home as home_words, room as words, settings as settings_words, shared,
-};
+use crate::strings::{Locale, fill, home as home_words, room as words, settings as settings_words};
 
 pub const HOME: &str = "home";
 pub const SETTINGS: &str = "settings";
-pub const SETTINGS_RECOVERY: &str = "settings/recovery-key";
 pub const SETTINGS_DETAILS: &str = "settings/details";
 
 const EN: Locale = Locale::En;
@@ -60,7 +57,6 @@ pub fn registry_with(secrets: &VaultSecrets) -> Registry {
                 secrets: secrets.clone(),
             })
         })
-        .exact(SETTINGS_RECOVERY, || Box::new(RecoveryKeyConfirm))
         .exact(SETTINGS_DETAILS, || Box::new(ShowDetails))
         .merge(super::follow::registry())
         .merge(super::people::registry())
@@ -325,7 +321,7 @@ impl RoomScreen for Settings {
             &mut b.sel,
             "row/recovery-key",
             &settings_words::settings_show_recovery_key(EN),
-            Handler::Open(SETTINGS_RECOVERY.to_owned()),
+            Handler::Tag(OPEN_RECOVERY.to_owned()),
         )
         .mark(blocks::glyph_mark("Key", "state.amber"))
         .chevron()
@@ -443,6 +439,14 @@ impl RoomScreen for Settings {
                 "restore:opened",
                 wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
                     route: Some(crate::custody::routes::restore()),
+                }),
+            );
+        }
+        if tag == OPEN_RECOVERY {
+            return Outcome::effect(
+                "recovery:opened",
+                wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
+                    route: Some(crate::custody::routes::show()),
                 }),
             );
         }
@@ -621,6 +625,7 @@ impl RoomScreen for ShowDetails {
 pub const OPEN_BACKUP: &str = "backup:open";
 const OPEN_EXPORT: &str = "settings:export";
 const OPEN_RESTORE: &str = "settings:restore";
+const OPEN_RECOVERY: &str = "settings:recovery-key";
 
 #[must_use]
 pub fn open_backup() -> Outcome {
@@ -632,47 +637,6 @@ fn open_backup_page(route: wire::Route) -> Outcome {
         "backup:opened",
         wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen { route: Some(route) }),
     )
-}
-
-struct RecoveryKeyConfirm;
-
-impl RoomScreen for RecoveryKeyConfirm {
-    fn key(&self) -> String {
-        SETTINGS_RECOVERY.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Owner,
-                title: &settings_words::settings_recovery_key(EN),
-                body: &shared::owner_reason_reveal(EN),
-                warning: "",
-                confirm_label: &settings_words::settings_show_recovery_key(EN),
-                confirm: Handler::Tag("recovery:owner".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, SETTINGS_RECOVERY)
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "recovery:owner" {
-            let mut outcome = Outcome::effect(
-                "recovery:opened",
-                wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
-                    route: Some(crate::custody::routes::show()),
-                }),
-            );
-            outcome.nav = Nav::Pop;
-            return outcome;
-        }
-        Outcome::default()
-    }
 }
 
 #[cfg(test)]

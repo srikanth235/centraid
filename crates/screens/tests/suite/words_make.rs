@@ -1,6 +1,5 @@
-//! `words.make`: make a vault, and its words (#1047 E1, R-1047-E1/E2), headless.
-//! Ports `VaultWordsSpec`: every phase, what is drawn, what is secure, when the
-//! words are dropped, and the order of the effects.
+//! `words.make`: make a vault (#1047 E1, R-1047-E1/E2), headless: every phase, what is drawn and
+//! the order of the effects. Its state has no place for a word.
 
 use crate::words_support;
 
@@ -51,8 +50,6 @@ fn a_phone_with_no_seed_mints_and_keeps_it_without_showing_the_words_even_with_n
     phone.serve();
     let state = phone.make();
     assert!(state.finished, "{state:?}");
-    assert_ne!(state.phase, Phase::Show as i32);
-    assert!(state.words.is_empty() && !state.secure);
     // NOT CLAIMED SAVED: the Backup tab asks for it after the first backup.
     assert!(!phone.shell.device.contains_key(secrets::WORDS_SAVED));
     assert!(phone.shell.device.contains_key(secrets::LOCAL_SEED));
@@ -68,13 +65,9 @@ fn a_phone_with_no_seed_mints_and_keeps_it_without_showing_the_words_even_with_n
 #[test]
 fn a_keychain_that_will_hold_the_key_keeps_it_without_showing_the_words() {
     let mut phone = make_phone("ios");
-    let mut shown_words = false;
     phone.serve();
-    shown_words |= phone.make().phase == Phase::Show as i32;
     let state = phone.make();
     assert!(state.finished, "{state:?}");
-    assert!(!shown_words);
-    assert!(state.words.is_empty() && !state.secure);
     // The key is in the synchronised store, and not claimed saved: the Backup
     // tab still offers it.
     assert!(phone.shell.synced.contains_key(secrets::SEED_KEY));
@@ -193,4 +186,8 @@ fn a_store_that_took_nothing_refuses_the_keep_and_try_again_keeps_the_same_words
     phone.primary_make();
     assert!(phone.make().finished);
     assert!(phone.shell.device.contains_key(secrets::LOCAL_WORDS));
+    assert!(
+        !phone.shell.device.contains_key(secrets::WORDS_SAVED),
+        "a second try is not a saved copy"
+    );
 }

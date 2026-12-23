@@ -11,7 +11,8 @@
 //    cover drawn when the scene resigns active.
 // 2. A word is never put on the clipboard: no copy control, no long-press copy
 //    on a shown word, and no paste target that reads the clipboard. "Save a
-//    copy" sends `SaveCopy`; Rust answers with a `Share` effect.
+//    copy" sends `SaveCopy`; Rust warns once, then answers with a `SaveFile` effect.
+//    No word goes to a share sheet.
 // 3. Every word-entry field turns off autocorrect, autocapitalisation,
 //    suggestions and keyboard learning, so the words do not end up in a
 //    keyboard's dictionary.
@@ -24,6 +25,7 @@ syntax = "proto3";
 
 package centraid.core.v1;
 
+import "centraid/core/v1/kit_screens.proto";
 import "centraid/core/v1/room.proto";
 import "centraid/core/v1/route.proto";
 
@@ -36,19 +38,13 @@ message WordCell {
 }
 
 // ---------------------------------------------------------------------------
-// words.make: make a vault, and its words
+// words.make: make a vault
 // ---------------------------------------------------------------------------
 
 message WordsMakeState {
   Phase phase = 1;
-  // SHIELD THE SCREEN (duty 1). Set while the words are on it.
-  bool secure = 2;
   string title = 3;
   string body = 4;
-  // SHOW: the 24 words, in order. Empty in every other phase.
-  repeated WordCell words = 5;
-  // SHOW: the same words in four groups of six, A to D (`words` stays the flat list).
-  repeated WordsGroup groups = 20;
   // The one control the phase offers; empty when there is none to draw.
   string primary_label = 6;
   bool primary_enabled = 7;
@@ -56,29 +52,24 @@ message WordsMakeState {
   string secondary_label = 8;
   // Why nothing was made.
   string notice = 9;
-  // SHOW: where this phone keeps the key, in the platform's own sentence.
-  string custody = 10;
   // RESTORE_FIRST: the intent's label ("Restore my vaults"). A tap sends
   // `RestoreTapped`; Rust then asks the shell to open the restore screen
   // (`OpenRoute`) and finishes this one.
   string restore_label = 11;
   string accessibility_label = 12;
-  // SHOW: the label of "Save a copy" (`SaveCopy`). Empty in every other phase.
-  string save_label = 13;
   // 14-17 were `own_label`, `own_on`, `name_label`, `name` (multi-vault / custom-seed, stripped).
   reserved 14, 15, 16, 17;
   reserved "own_label", "own_on", "name_label", "name";
   // The flow is over; the shell pops the screen.
   bool finished = 18;
-  reserved 19;
-  reserved "made_line";
+  // The words are never drawn here (#1301): `words.show` shows them, behind the phone's check.
+  reserved 2, 5, 10, 13, 19, 20;
+  reserved "secure", "words", "custody", "save_label", "made_line", "groups";
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;
     // Reading what this phone already holds.
     PHASE_CHECKING = 1;
-    // The words are shown, once.
-    PHASE_SHOW = 2;
     // The key is being kept and the vault founded.
     PHASE_MAKING = 3;
     // `notice` says why; `primary_label` offers another try.
@@ -86,16 +77,15 @@ message WordsMakeState {
     // This phone holds a key from another phone and no record of which vaults
     // it made: restore them first (R-1047-E2).
     PHASE_RESTORE_FIRST = 5;
-    // 6 was `PHASE_CHOOSE` (multi-vault / custom-seed, stripped).
-    reserved 6;
-    reserved "PHASE_CHOOSE";
+    reserved 2, 6;
+    reserved "PHASE_SHOW", "PHASE_CHOOSE";
   }
 }
 
 message WordsMakeEvent {
   // 5 and 6 were `own` (`WordsOwnToggled`) and `name` (`WordsNameTyped`), stripped.
-  reserved 5, 6;
-  reserved "own", "name";
+  reserved 5, 6, 7;
+  reserved "own", "name", "save_copy";
   oneof kind {
     // The phase's primary control, whatever it is labelled.
     WordsPrimary primary = 1;
@@ -104,8 +94,6 @@ message WordsMakeEvent {
     WordsDismissed dismissed = 3;
     // INTENT: open the restore screen.
     WordsRestoreTapped restore = 4;
-    // "Save a copy": the words go to the platform's share sheet as one line.
-    WordsSaveCopy save_copy = 7;
   }
 }
 
@@ -368,11 +356,14 @@ message WordsShowState {
   bool finished = 12;
   // SHOW: the 24 words in four groups of six, A to D.
   repeated WordsGroup groups = 13;
+  // SHOW, after "Save a copy": the one warning before the file saver opens. Its answers are
+  // `save_confirmed` and `save_cancelled`.
+  Confirm save_confirm = 14;
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;
-    // Why the phone checks it is the owner, with a primary that raises the
-    // check; after a refused or cancelled one, drawn with its notice.
+    // The phone's check is up, raised as the page opens; after a refused or
+    // cancelled one, drawn with its notice and a primary that raises it again.
     PHASE_ASK = 1;
     // The words are being read from the store.
     PHASE_LOADING = 2;
@@ -389,5 +380,10 @@ message WordsShowEvent {
     WordsSecondary secondary = 2;
     WordsDismissed dismissed = 3;
     WordsSaveCopy save_copy = 4;
+    WordsSaveConfirmed save_confirmed = 5;
+    WordsSaveCancelled save_cancelled = 6;
   }
 }
+
+message WordsSaveConfirmed {}
+message WordsSaveCancelled {}

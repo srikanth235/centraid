@@ -115,7 +115,11 @@ catalog! {
     plain stopped_close = ("Close", "Close");
     plain restoring = ("Looking for your computer and checking what it holds. This can take a minute.", "Looking for your computer and checking what it holds. This can take a minute.");
     plain save_label = ("Save a copy", "Save a copy");
-    plain save_subject = ("Centraid recovery key", "Centraid recovery key");
+    plain save_file_name = ("Centraid recovery key.txt", "Centraid recovery key.txt");
+    plain save_warn_title = ("Save your recovery key to a file?", "Save your recovery key to a file?");
+    plain save_warn_body = ("Anyone who has the file can open your backups.", "Anyone who has the file can open your backups.");
+    plain save_warn_confirm = ("Save file", "Save file");
+    plain save_file_failed = ("Couldn’t save the file. Try again.", "Couldn’t save the file. Try again.");
     plain show_a11y = ("Your recovery key, 24 words. Save it or write it down.", "Your recovery key, 24 words. Save it or write it down.");
     plain show_again_ask_body = ("Your phone checks it’s you before it shows your recovery key. Make sure nobody can see your screen.", "Your phone checks it’s you before it shows your recovery key. Make sure nobody can see your screen.");
     plain show_again_body = ("Write these words down, in order. Anyone with them can open your vault.", "Write these words down, in order. Anyone with them can open your vault.");
@@ -129,11 +133,7 @@ catalog! {
     plain show_again_saved = ("I’ve saved it", "I’ve saved it");
     plain show_again_title = ("Your recovery key", "Your recovery key");
     plain show_again_verify_failed = ("Couldn’t confirm it’s you, so your recovery key stays hidden.", "Couldn’t confirm it’s you, so your recovery key stays hidden.");
-    plain show_body = ("Write these words down, in order. Anyone with them can open your vault.", "Write these words down, in order. Anyone with them can open your vault.");
-    plain show_own_body = ("This key opens {name} only. Your main vault’s Locker keeps a copy after you next unlock it. Anyone with it can open {name}.", "This key opens {name} only. Your main vault’s Locker keeps a copy after you next unlock it. Anyone with it can open {name}.");
     plain show_own_title = ("Recovery key for {name}", "Recovery key for {name}");
-    plain show_primary = ("I’ve saved it", "I’ve saved it");
-    plain show_title = ("Your recovery key", "Your recovery key");
     plain still_opening = ("Centraid is still opening. Try again in a moment.", "Centraid is still opening. Try again in a moment.");
     plain try_again = ("Try again", "Try again");
     plain unknown_word = ("Word {n} isn’t a recovery key word. Check the spelling.", "Word {n} isn’t a recovery key word. Check the spelling.");
@@ -144,5 +144,4 @@ catalog! {
     plain found_no_core = ("Couldn’t make a vault on this phone.", "Couldn’t make a vault on this phone.");
     plain found_not_founded = ("Couldn’t make the vault. Try again.", "Couldn’t make the vault. Try again.");
     plain found_already_held = ("This phone already holds that vault.", "This phone already holds that vault.");
-    plain save_a_copy_now = ("Save a copy. Without it, losing this phone can lose your vault.", "Save a copy. Without it, losing this phone can lose your vault.");
 }
