@@ -70,6 +70,7 @@ if sys.argv[3] == "empty":
         json.dump(world, target)
     sys.exit(0)
 today = datetime.date.today()
+offset = int(datetime.datetime.now().astimezone().utcoffset().total_seconds() // 60)
 days, workouts = [], []
 for back in range(35, -1, -1):
     day = today - datetime.timedelta(days=back)
@@ -89,6 +90,7 @@ for back in range(35, -1, -1):
         workouts.append({
             "key": f"demo-run-{back}",
             "kind": "run",
+            "offset_min": offset,
             "starts": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "ends": (start + datetime.timedelta(minutes=34)).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "distance_m": round(km * 1000),

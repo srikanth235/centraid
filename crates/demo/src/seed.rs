@@ -379,6 +379,7 @@ impl Seeder {
                 "energy_kcal",
                 "heart_bpm",
                 "climb_m",
+                "offset_min",
             ] {
                 if let Some(value) = row.get(name) {
                     fields.insert(name.to_owned(), value.clone());

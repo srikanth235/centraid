@@ -857,7 +857,13 @@ fn latest_workout(b: &mut Build<'_>, units: Units) -> Option<wire::RoomBlock> {
     let row = blocks::row(
         &mut b.sel,
         &format!("row/{}", workout.id),
-        &workout_name(b.door, &workout.title, &workout.type_title, &workout.starts),
+        &workout_name(
+            b.door,
+            &workout.title,
+            &workout.type_title,
+            &workout.starts,
+            workout.offset_min,
+        ),
         Handler::Open(format!("health/workout/{}", workout.id)),
     )
     .meta(&workout_meta(b.door, units, &workout))
@@ -2244,7 +2250,8 @@ impl RoomScreen for WorkoutsRoom {
                 .rows
                 .iter()
                 .map(|w| {
-                    let title = workout_name(b.door, &w.title, &w.type_title, &w.starts);
+                    let title =
+                        workout_name(b.door, &w.title, &w.type_title, &w.starts, w.offset_min);
                     let title = title.as_str();
                     let id = &w.id;
                     let starred = w.starred_at.is_some();
@@ -2436,13 +2443,24 @@ fn kind_mark(kind: &str) -> &'static str {
     }
 }
 
-/// A workout's name: the member's title, or the kind named by its time of day ("Morning run").
+/// A workout's name: the member's title, or the kind named by the time of day where it was done
+/// ("Morning run").
 /// The vault titles an unnamed workout with its kind, as a phone store's workouts carry no name.
-fn workout_name(door: &dyn Door, title: &str, kind: &str, starts: &str) -> String {
+fn workout_name(
+    door: &dyn Door,
+    title: &str,
+    kind: &str,
+    starts: &str,
+    offset_min: Option<i64>,
+) -> String {
     if !title.is_empty() && !title.eq_ignore_ascii_case(kind) {
         return title.to_owned();
     }
-    let local = door.wall_time(starts).unwrap_or_else(|| starts.to_owned());
+    let local = offset_min
+        .zip(centraid_vault::time::recurrence::parse_instant_ms(starts))
+        .map(|(offset, ms)| centraid_vault::clock::format_iso_ms(ms + offset * 60_000))
+        .or_else(|| door.wall_time(starts))
+        .unwrap_or_else(|| starts.to_owned());
     let hour: u32 = local.get(11..13).and_then(|h| h.parse().ok()).unwrap_or(12);
     centraid_ontology::strings::search::workout_name(kind, hour)
 }
@@ -2465,7 +2483,13 @@ pub(super) fn name_of(door: &dyn Door, id: &str) -> Option<String> {
         .into_iter()
         .next()?
         .title;
-    Some(workout_name(door, &found.title, &kind, &found.starts))
+    Some(workout_name(
+        door,
+        &found.title,
+        &kind,
+        &found.starts,
+        found.offset_min,
+    ))
 }
 
 fn workout_card(
@@ -2531,7 +2555,13 @@ impl RoomScreen for WorkoutDetailRoom {
             .and_then(|a| a.rows.into_iter().next())
             .map(|m| m.title)
             .unwrap_or_else(|| detail.type_id.clone());
-        let title = workout_name(b.door, &detail.title, &type_title, &detail.starts);
+        let title = workout_name(
+            b.door,
+            &detail.title,
+            &type_title,
+            &detail.starts,
+            detail.offset_min,
+        );
         let store = store_name(b.door);
 
         let local_start = b
@@ -2820,7 +2850,13 @@ impl WorkoutDetailRoom {
             .and_then(|answer| answer.rows.into_iter().next())
             .map(|meta| meta.title)
             .unwrap_or_default();
-        let title = workout_name(e.door, &detail.title, &kind, &detail.starts);
+        let title = workout_name(
+            e.door,
+            &detail.title,
+            &kind,
+            &detail.starts,
+            detail.offset_min,
+        );
         super::export::share(&title, "workout", None, &words::workout_shared(EN))
     }
 }
@@ -2956,6 +2992,7 @@ impl RoomScreen for WorkoutForm {
                     &w.title,
                     kind_title.as_deref().unwrap_or(&w.title),
                     &w.starts,
+                    w.offset_min,
                 );
                 b.ui.fields.get_or("title", &name);
                 let starts =

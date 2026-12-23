@@ -387,7 +387,8 @@ pub const WORKOUT_NAMING: Read<WorkoutNaming> = read(
     ReadDecl {
         name: "health.workout_naming",
         shape: Shape::ByKey,
-        sql: "SELECT entity.title AS title, activity.type_id AS type_id, activity.starts AS starts \
+        sql: "SELECT entity.title AS title, activity.type_id AS type_id, activity.starts AS starts, \
+                     activity.offset_min AS offset_min \
               FROM activity JOIN entity ON entity.id = activity.id \
               WHERE activity.kind = 'workout' AND activity.id = :id",
         params: &[param("id", ParamTy::Id)],
@@ -404,6 +405,7 @@ pub struct WorkoutNaming {
     pub title: String,
     pub type_id: String,
     pub starts: String,
+    pub offset_min: Option<i64>,
 }
 
 impl WorkoutNaming {
@@ -412,6 +414,7 @@ impl WorkoutNaming {
             title: row.get("title")?,
             type_id: id(row, "type_id")?,
             starts: instant(row, "starts")?,
+            offset_min: row.get("offset_min")?,
         })
     }
 }

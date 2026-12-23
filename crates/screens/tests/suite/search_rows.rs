@@ -279,11 +279,20 @@ fn a_workout_is_found_by_the_name_on_screen_its_kind_and_its_own_title() {
         json!({ "type": "ride", "starts": "2026-11-24T07:00:00.000Z", "title": "Race day" }),
         "named",
     );
-    for (term, name, other) in [
-        ("after", "Afternoon run", "Race day"),
-        ("run", "Afternoon run", "Race day"),
-        ("26 Nov", "Afternoon run", "Race day"),
-        ("race", "Race day", "Afternoon run"),
+    command(
+        &handle,
+        "workout.log",
+        json!({ "type": "walk", "starts": "2026-11-22T12:00:00.000Z", "offset_min": -300 }),
+        "abroad",
+    );
+    let list = rendered(&open(&handle, "health/workouts"));
+    assert!(list.contains("Morning walk"), "{list}");
+    for (term, day, other) in [
+        ("after", "26 Nov", "Race day"),
+        ("run", "26 Nov", "Race day"),
+        ("26 Nov", "26 Nov", "Race day"),
+        ("race", "24 Nov", "Afternoon run"),
+        ("morning", "22 Nov", "Afternoon run"),
     ] {
         let found = searched(&handle, "health/workouts", term);
         let found = found.replace(['⟦', '⟧'], "");
@@ -291,10 +300,7 @@ fn a_workout_is_found_by_the_name_on_screen_its_kind_and_its_own_title() {
             .lines()
             .find(|line| line.contains("row #search/hit"))
             .unwrap_or_else(|| panic!("{term}: {found}"));
-        assert!(
-            row.contains("26 Nov") == (name == "Afternoon run"),
-            "{term}: {row}"
-        );
+        assert!(row.contains(day), "{term}: {row}");
         assert!(!found.contains(other), "{term}: {found}");
     }
 }
