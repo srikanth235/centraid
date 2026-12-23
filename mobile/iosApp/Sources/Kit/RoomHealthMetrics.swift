@@ -30,7 +30,7 @@ struct RoomHealthMetricsBlock: View {
                 }
             }
         }
-        .padding(.horizontal, CentraidGeometry.pageMargin - 4)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 4)
     }
 }
