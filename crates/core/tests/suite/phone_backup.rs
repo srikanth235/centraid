@@ -1585,3 +1585,42 @@ fn twenty_four_words_only_discovery_restores_full_vault_in_r3_order() {
         "R3 phase 3: original restored"
     );
 }
+
+#[test]
+fn an_address_that_cannot_be_published_is_not_tried_again_on_every_pass() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let relay = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let url = format!("http://{}", relay.local_addr().expect("an address"));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    std::thread::spawn(move || {
+        for call in relay.incoming() {
+            counted.fetch_add(1, Ordering::SeqCst);
+            drop(call);
+        }
+    });
+    let home = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone_with(dir.path(), |config| {
+        config.with_pkarr_relays(vec![url.clone()])
+    });
+    pair(&phone, &home);
+    let paired = calls.load(Ordering::SeqCst);
+    assert!(paired > 0, "pairing publishes the address");
+
+    let unasked = wire::DrainRequest {
+        reach_now: false,
+        ..at_home()
+    };
+    for title in ["One", "Two", "Three"] {
+        note(&phone, title, "words");
+        let answer = drain(&phone, unasked);
+        assert_eq!(answer.stopped, wire::DrainStop::Empty as i32, "{answer:?}");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), paired, "it waits its turn");
+
+    drain(&phone, at_home());
+    assert!(calls.load(Ordering::SeqCst) > paired);
+}

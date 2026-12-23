@@ -691,16 +691,20 @@ pub(crate) fn publish_discovery_slot_for(
 }
 
 /// Retry publishing every active gateway whose `CD2` discovery slot is marked
-/// dirty.
+/// dirty. After one that failed, the next waits its turn.
 pub(crate) fn sync_dirty_discovery_slots(
     plane: &Plane,
     keyring: &Keyring,
     state: &DeviceState,
     runtime: &tokio::runtime::Handle,
 ) {
+    if !plane.with_contact(|contact| contact.address.due()) {
+        return;
+    }
     let Ok(paired) = state.paired_gateway() else {
         return;
     };
+    let mut failed = false;
     if let Some(row) = paired {
         let expired = row.discovery_published_ms.is_none_or(|stamp| {
             i64::try_from(now_ms())
@@ -709,7 +713,7 @@ pub(crate) fn sync_dirty_discovery_slots(
                 >= 24 * 60 * 60 * 1000
         });
         if (row.discovery_dirty || expired) && row.moved_epoch.is_none() {
-            let _ = publish_discovery_slot_for(plane, keyring, state, &row, true, runtime);
+            failed |= !publish_discovery_slot_for(plane, keyring, state, &row, true, runtime);
         }
     }
     for (slot, id) in state.discovery_removals().unwrap_or_default() {
@@ -725,8 +729,17 @@ pub(crate) fn sync_dirty_discovery_slots(
         row.discovery_slot = Some(slot);
         if publish_discovery_slot_for(plane, keyring, state, &row, false, runtime) {
             let _ = state.finish_discovery_removal(slot, &id);
+        } else {
+            failed = true;
         }
     }
+    plane.with_contact(|contact| {
+        if failed {
+            contact.address.missed();
+        } else {
+            contact.address = link::Retry::default();
+        }
+    });
 }
 
 pub(crate) fn moved_epoch(state: &DeviceState) -> Result<Option<u64>> {
@@ -1023,6 +1036,7 @@ pub fn refresh_destination(
     renewed.addrs.clone_from(&addrs);
     if renewed.addrs != destination.addrs {
         renewed.discovery_dirty = true;
+        plane.with_contact(link::Contact::try_now);
     }
     // The row is written over, and what it confirmed stays (the epoch is the same): only where
     // to reach it changed, which the directory records, so it is marked stale.

@@ -850,13 +850,42 @@ pub const REACH_CAP: std::time::Duration = std::time::Duration::from_secs(12);
 const FIRST_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 const LAST_RETRY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
+/// When something that did not answer is tried again: later each time.
+#[derive(Debug, Default)]
+pub struct Retry {
+    misses: u32,
+    next: Option<std::time::Instant>,
+}
+
+impl Retry {
+    pub fn due(&self) -> bool {
+        self.next
+            .is_none_or(|next| std::time::Instant::now() >= next)
+    }
+
+    pub fn missed(&mut self) {
+        let wait = FIRST_RETRY
+            .saturating_mul(1 << self.misses.min(8))
+            .min(LAST_RETRY);
+        self.misses = self.misses.saturating_add(1);
+        self.next = Some(std::time::Instant::now() + wait);
+    }
+
+    fn after(&self) -> Option<std::time::Duration> {
+        self.next
+            .map(|next| next.saturating_duration_since(std::time::Instant::now()))
+    }
+}
+
 /// Whether the paired gateway answers, and when one that did not is tried again. A gateway that is
 /// switched off costs one wait and is then left alone, for longer each time.
 #[derive(Debug, Default)]
 pub struct Contact {
     tries: usize,
-    misses: u32,
-    next: Option<std::time::Instant>,
+    reach: Retry,
+    /// Writing the gateway's address where a new phone finds it. The relays that keep it can be
+    /// out of reach while the gateway itself answers.
+    pub address: Retry,
     /// The connection the last pass opened. A photograph on its way in is sent over it, and
     /// never opens one of its own.
     line: Option<(String, Client)>,
@@ -864,13 +893,12 @@ pub struct Contact {
 
 impl Contact {
     pub fn may_try(&self) -> bool {
-        self.next
-            .is_none_or(|next| std::time::Instant::now() >= next)
+        self.reach.due()
     }
 
     pub fn try_now(&mut self) {
-        self.misses = 0;
-        self.next = None;
+        self.reach = Retry::default();
+        self.address = Retry::default();
     }
 
     pub const fn answers(&self) -> bool {
@@ -882,8 +910,7 @@ impl Contact {
     }
 
     pub fn retry_after(&self) -> Option<std::time::Duration> {
-        self.next
-            .map(|next| next.saturating_duration_since(std::time::Instant::now()))
+        self.reach.after()
     }
 
     fn answered(&mut self, gateway_id: &str, client: &Client) {
@@ -892,11 +919,7 @@ impl Contact {
 
     pub fn missed(&mut self) {
         self.line = None;
-        let wait = FIRST_RETRY
-            .saturating_mul(1 << self.misses.min(8))
-            .min(LAST_RETRY);
-        self.misses = self.misses.saturating_add(1);
-        self.next = Some(std::time::Instant::now() + wait);
+        self.reach.missed();
     }
 
     pub fn line(&self, gateway_id: &str) -> Option<Client> {
@@ -951,7 +974,7 @@ pub fn reach(
         if matches!(answer, Probe::Silent) {
             contact.missed();
         } else {
-            contact.try_now();
+            contact.reach = Retry::default();
         }
     }
     match answer {

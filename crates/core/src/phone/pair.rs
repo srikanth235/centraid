@@ -736,6 +736,7 @@ pub fn pair(
         held.insert(gateway_id.clone(), token);
         held
     });
+    plane.with_contact(super::link::Contact::try_now);
     super::sync_dirty_discovery_slots(plane, keyring, &ledger, runtime);
     Ok(wire::PairResponse {
         credentials_to_store: Vec::new(),
