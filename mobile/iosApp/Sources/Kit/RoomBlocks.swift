@@ -3238,7 +3238,7 @@ private struct RoomDocCardView: View {
                             DocPreviewView(
                                 thumb: card.thumb,
                                 textBottomInset: card.badge.isEmpty ? 0 : 28,
-                                fitPicture: true
+                                fitPicture: !card.thumb.mediaType.hasPrefix("image/")
                             )
                             .accessibilityHidden(true)
                         }
