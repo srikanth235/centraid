@@ -1163,23 +1163,15 @@ struct CalendarGridCanvasView: View {
 private struct StepSwipe: ViewModifier {
     let grid: Centraid_Core_V1_RoomCalendarGrid
     let onTap: (String) -> Void
-    @GestureState private var swiping = false
 
     func body(content: Content) -> some View {
         content
-            .disabled(swiping)
             .contentShape(Rectangle())
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 20)
-                    .updating($swiping) { drag, state, _ in
-                        if abs(drag.translation.width) > abs(drag.translation.height) * 2 { state = true }
-                    }
-                    .onEnded { drag in
-                        guard abs(drag.translation.width) > abs(drag.translation.height) * 2 else { return }
-                        if drag.translation.width < -50 { step(grid.nextSelectorID) }
-                        if drag.translation.width > 50 { step(grid.prevSelectorID) }
-                    }
-            )
+            .background(SidewaysPan(onEnd: { distance in
+                guard let distance else { return }
+                if distance < -50 { step(grid.nextSelectorID) }
+                if distance > 50 { step(grid.prevSelectorID) }
+            }))
             .accessibilityAction(named: Text(grid.prevLabel)) { step(grid.prevSelectorID) }
             .accessibilityAction(named: Text(grid.nextLabel)) { step(grid.nextSelectorID) }
             .accessibilityScrollAction { edge in

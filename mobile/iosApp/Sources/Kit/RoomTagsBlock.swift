@@ -13,10 +13,13 @@ struct RoomTagsBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if tags.hasInput, !tags.closeSelectorID.isEmpty, case .text(let text)? = tags.input.input {
-                chipRow(inline: tags.input, text: text)
-                if text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
-                    KitSuggestionList(suggest: text.suggest, onTap: onTap)
+                VStack(alignment: .leading, spacing: 8) {
+                    chipRow(inline: tags.input, text: text)
+                    if text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
+                        KitSuggestionList(suggest: text.suggest, onTap: onTap)
+                    }
                 }
+                .background(TagDismissal(selector: tags.closeSelectorID, onTap: onTap))
             } else {
                 chipRow(inline: nil, text: nil)
                 if tags.hasInput {
@@ -38,7 +41,7 @@ struct RoomTagsBlock: View {
                 tagChip(chip)
             }
             if let field, let text {
-                RoomInlineTagField(field: field, text: text, closeSelectorID: tags.closeSelectorID, callbacks: callbacks)
+                RoomInlineTagField(field: field, text: text, callbacks: callbacks)
             }
             if tags.hasAdd, !tags.add.label.isEmpty {
                 Button { onTap(tags.add.selectorID) } label: {
@@ -224,11 +227,10 @@ struct RoomNoticeBlock: View {
     }
 }
 
-/// The field in the chips' own row: bare, focused, closing when focus leaves; its suggestions drop under the row.
+/// The field in the chips' own row: bare and focused; its suggestions drop under the row.
 private struct RoomInlineTagField: View {
     let field: Centraid_Core_V1_RoomField
     let text: Centraid_Core_V1_RoomText
-    let closeSelectorID: String
     let callbacks: RoomCallbacks
     @Environment(\.appAccent) private var accent
 
@@ -249,7 +251,6 @@ private struct RoomInlineTagField: View {
         .frame(width: 168)
         .overlay(alignment: .bottom) { Rectangle().fill(accent.fill).frame(height: 1.5).accessibilityHidden(true) }
         .accessibilityIdentifier("tag-field-input")
-        .background(TagDismissal(selector: closeSelectorID, onTap: callbacks.tap))
     }
 }
 
@@ -283,53 +284,5 @@ private struct TagDismissal: View {
                 guard !Task.isCancelled else { return }
                 armedFor = selector
             }
-    }
-}
-
-private struct DismissOnTapOutside: UIViewRepresentable {
-    let armed: Bool
-    let onClose: () -> Void
-
-    func makeUIView(context: Context) -> UIView { UIView() }
-
-    func updateUIView(_ view: UIView, context: Context) {
-        context.coordinator.onClose = onClose
-        context.coordinator.armed = armed
-        context.coordinator.attach(to: view)
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var onClose: () -> Void = {}
-        var armed = false
-        private weak var window: UIWindow?
-        private weak var host: UIView?
-        private var recognizer: UITapGestureRecognizer?
-
-        func attach(to view: UIView) {
-            host = view
-            guard recognizer == nil, let window = view.window else { return }
-            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
-            tap.cancelsTouchesInView = false
-            tap.delegate = self
-            window.addGestureRecognizer(tap)
-            self.window = window
-            recognizer = tap
-        }
-
-        @objc private func tapped() { if armed { onClose() } }
-
-        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard armed, let host else { return false }
-            return !host.convert(host.bounds, to: nil).contains(touch.location(in: nil))
-        }
-
-        func gestureRecognizer(
-            _ gesture: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-        ) -> Bool { true }
-
-        deinit { if let recognizer { window?.removeGestureRecognizer(recognizer) } }
     }
 }

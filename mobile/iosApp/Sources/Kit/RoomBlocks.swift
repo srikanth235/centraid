@@ -1013,7 +1013,6 @@ struct RoomRowBlock: View {
     @Environment(\.appAccent) private var accent
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.rowInCard) private var inCard
-    @State private var swiping = false
     @State private var markWidth: CGFloat = 0
 
     @Environment(\.rowUnboxed) private var unboxed
@@ -1047,13 +1046,11 @@ struct RoomRowBlock: View {
             if row.selectorID.isEmpty || row.informational {
                 rowBody
             } else if row.toggleSelectorID.isEmpty {
-                Button {
-                    if !swiping { onTap(row.selectorID) }
-                } label: { rowBody }
+                Button { onTap(row.selectorID) } label: { rowBody }
                     .buttonStyle(KitRowPress())
             } else {
                 // A switch inside a button's label is not pressable on its own.
-                rowBody.onTapGesture { if !swiping { onTap(row.selectorID) } }
+                rowBody.onTapGesture { onTap(row.selectorID) }
             }
         }
         .padding(
@@ -1067,7 +1064,6 @@ struct RoomRowBlock: View {
         .modifier(RoomContextMenuModifier(menu: row.hasMenu ? row.menu : nil, onTap: onTap))
         .modifier(RoomSwipeModifier(
             swipes: row.swipeBefore + (row.hasSwipe ? [row.swipe] : []),
-            swiping: $swiping,
             onTap: onTap
         ))
         .overlay(alignment: .trailing) {
@@ -1471,7 +1467,6 @@ enum RoomSwipeMath {
 /// rows in a lazy stack, so there the system swipe was silently dropped.
 private struct RoomSwipeModifier: ViewModifier {
     let swipes: [Centraid_Core_V1_RoomSwipe]
-    @Binding var swiping: Bool
     let onTap: (String) -> Void
 
     func body(content: Content) -> some View {
@@ -1479,7 +1474,7 @@ private struct RoomSwipeModifier: ViewModifier {
         if live.isEmpty {
             content
         } else {
-            content.modifier(RoomTrailingSwipe(swipes: live, swiping: $swiping, onTap: onTap))
+            content.modifier(RoomTrailingSwipe(swipes: live, onTap: onTap))
         }
     }
 }
@@ -1487,14 +1482,10 @@ private struct RoomSwipeModifier: ViewModifier {
 private struct RoomTrailingSwipe: ViewModifier {
     /// In drawing order; the last is the outermost, destructive key.
     let swipes: [Centraid_Core_V1_RoomSwipe]
-    /// Raised while a horizontal drag runs: a drag inside the row ends as a press on its button too,
-    /// which would open the row under the finger that meant to swipe it.
-    @Binding var swiping: Bool
     let onTap: (String) -> Void
 
     @Environment(\.layoutDirection) private var direction
     @Environment(\.rowInCard) private var inCard
-    @GestureState private var dragging = false
     @State private var reach: CGFloat = 0
     @State private var isOpen = false
     @State private var widths: [String: CGFloat] = [:]
@@ -1518,19 +1509,20 @@ private struct RoomTrailingSwipe: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .allowsHitTesting(!isOpen)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
             .overlay {
                 if isOpen {
-                    Button {
-                        if !swiping { setOpen(false) }
-                    } label: {
+                    Button { setOpen(false) } label: {
                         Color.clear.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(KitWords.DISMISS)
+                    .padding(.trailing, reach)
                 }
             }
-            .background(reach > 0 ? (inCard == .no ? Surface.page : Surface.card) : .clear)
+            // The mask hides this paper over the keys and does not stop it taking their taps.
+            .background((reach > 0 ? (inCard == .no ? Surface.page : Surface.card) : .clear).allowsHitTesting(false))
             .mask(alignment: direction == .rightToLeft ? .trailing : .leading) {
                 Rectangle().frame(width: reach > 0 ? max(rowWidth - reach, 0) : nil)
             }
@@ -1552,10 +1544,11 @@ private struct RoomTrailingSwipe: ViewModifier {
                                 .padding(.horizontal, 12)
                                     .frame(width: reach * (widths[swipe.selectorID] ?? RoomSwipeMath.minKeyWidth) / key)
                                     .frame(maxHeight: .infinity)
+                                    .background(fill(index))
                                     .clipped()
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .background(fill(index))
                             .accessibilityIdentifier(swipe.selectorID)
                         }
                     }
@@ -1574,32 +1567,29 @@ private struct RoomTrailingSwipe: ViewModifier {
                         }
                 }
             }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 16)
-                    .updating($dragging) { _, state, _ in state = true }
-                    .onChanged { value in
-                        guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                        swiping = true
-                        reach = RoomSwipeMath.reach(translation: value.translation.width * toward, wasOpen: isOpen, key: key, row: rowWidth)
-                    }
-                    .onEnded { value in
-                        guard reach > 0 || isOpen else { return }
-                        let moved = value.translation.width * toward
-                        if RoomSwipeMath.performs(translation: moved, wasOpen: isOpen, key: key, row: rowWidth), let last = swipes.last {
-                            commit(last)
-                            return
-                        }
-                        setOpen(RoomSwipeMath.restsOpen(translation: value.translation.width * toward, wasOpen: isOpen, key: key))
-                    }
-            )
-            .onChange(of: dragging) { _, active in
-                if !active { DispatchQueue.main.async { swiping = false } }
+            .background(SidewaysPan(
+                mayBegin: { isOpen || $0 * toward < 0 },
+                onMove: { reach = RoomSwipeMath.reach(translation: $0 * toward, wasOpen: isOpen, key: key, row: rowWidth) },
+                onEnd: lifted
+            ))
+            .background {
+                if isOpen { DismissOnTapOutside(armed: true) { setOpen(false) } }
             }
             .accessibilityActions {
                 ForEach(swipes, id: \.selectorID) { swipe in
                     Button(label(swipe)) { onTap(swipe.selectorID) }
                 }
             }
+    }
+
+    private func lifted(after distance: CGFloat?) {
+        guard let distance else { return setOpen(isOpen) }
+        let moved = distance * toward
+        if RoomSwipeMath.performs(translation: moved, wasOpen: isOpen, key: key, row: rowWidth), let last = swipes.last {
+            commit(last)
+        } else {
+            setOpen(RoomSwipeMath.restsOpen(translation: moved, wasOpen: isOpen, key: key))
+        }
     }
 
     private func setOpen(_ open: Bool) {
@@ -2822,7 +2812,6 @@ private struct TrashRowView: View {
     let onTap: (String) -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var swiping = false
 
     var body: some View {
         let layout = typeSize.isAccessibilitySize
@@ -2869,7 +2858,7 @@ private struct TrashRowView: View {
                 Button(KitWords.TRASH_PURGE, role: .destructive) { onTap(row.purgeSelectorID) }
             }
         }
-        .modifier(RoomSwipeModifier(swipes: [purge], swiping: $swiping, onTap: onTap))
+        .modifier(RoomSwipeModifier(swipes: [purge], onTap: onTap))
         .accessibilityActions {
             if !row.purgeSelectorID.isEmpty {
                 Button("\(KitWords.TRASH_PURGE), \(row.title)") { onTap(row.purgeSelectorID) }
