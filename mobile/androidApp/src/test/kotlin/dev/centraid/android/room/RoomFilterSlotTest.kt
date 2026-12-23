@@ -3,8 +3,8 @@ package dev.centraid.android.room
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomFilterMenu
@@ -85,7 +85,7 @@ class RoomFilterSlotTest {
         rule.setContent { CentraidTheme(dark = false) { RoomFilterSlot(filter, onTap = { tapped += it }) } }
 
         rule.onNodeWithTag("money/filter").performClick()
-        rule.onNodeWithText("Show 12").assertExists()
+        rule.onNodeWithContentDescription("Show 12").assertExists()
         rule.onNodeWithTag("filter-show").performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("filter/starred").assertDoesNotExist()
