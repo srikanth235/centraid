@@ -129,6 +129,7 @@ catalog! {
     plain tile_reminders_due = ("due", "due");
     plain tile_reminders_none = ("Nothing due today", "Nothing due today");
     plain tile_money_caption = ("spent", "spent");
+    plain tile_money_caption_more = ("and {others} spent", "and {others} spent");
     plain tile_reminders_count = ("{n} today", "{n} today");
     plain tile_notes_edited_on = ("Edited {day}", "Edited {day}");
     plain tile_notes_edited_today = ("Edited today", "Edited today");

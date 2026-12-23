@@ -217,3 +217,75 @@ fn an_account_is_renamed_and_corrected_in_the_form_it_was_made_in() {
     );
     assert_eq!(numbers(), ["1234"]);
 }
+
+#[test]
+fn every_currency_has_its_own_line_and_the_one_used_most_is_first() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-two-currencies");
+    let groceries = added(&handle, "category.add", json!({ "title": "Trip" }), "trip");
+    for (title, currency, days) in [("Travel", "EUR", 1), ("Wallet", "INR", 3)] {
+        let id = added(
+            &handle,
+            "account.add",
+            json!({ "title": title, "type": "cash", "currency": currency }),
+            title,
+        );
+        for day in 0..days {
+            added(
+                &handle,
+                "txn.add",
+                json!({
+                    "account_id": id, "posted_on": format!("2026-11-2{day}"), "amount_minor": -18_800,
+                    "title": "Food", "category_id": groceries,
+                }),
+                &format!("{title}-{day}"),
+            );
+        }
+    }
+    for (currency, amount) in [("EUR", 20_000), ("INR", 50_000)] {
+        command(
+            &handle,
+            "budget.set",
+            json!({ "category_id": groceries, "month": "2026-11", "currency": currency, "amount_minor": amount }),
+            &format!("budget-{currency}"),
+        );
+    }
+
+    let money = text(&open(&handle, "money", true));
+    let first = money.find("₹564").unwrap_or_else(|| panic!("{money}"));
+    let second = money
+        .find("\"Spent in EUR\"")
+        .unwrap_or_else(|| panic!("{money}"));
+    assert!(first < second, "{money}");
+    assert!(money.contains("Planned €200.00 · Left €12.00"), "{money}");
+    assert!(!money.contains('$'), "{money}");
+
+    let home = text(&open(&handle, "home", true));
+    assert!(
+        home.contains("\"₹564\" caption=\"and €188.00 spent\""),
+        "{home}"
+    );
+
+    let budgets = text(&open(&handle, "money/budgets", false));
+    assert!(budgets.contains("€188.00"), "{budgets}");
+    assert!(budgets.contains("of €200.00"), "{budgets}");
+    assert!(budgets.contains("of ₹500"), "{budgets}");
+    let target = text(&open(
+        &handle,
+        &format!("money/target/{groceries}/2026-11/EUR"),
+        false,
+    ));
+    assert!(
+        target.contains("€200.00") && !target.contains('₹'),
+        "{target}"
+    );
+
+    let spending = text(&open(&handle, "money/spending", true));
+    let at = |code: &str| {
+        spending
+            .find(&format!("#section/currency/{code}"))
+            .unwrap_or_else(|| panic!("{spending}"))
+    };
+    assert!(at("INR") < at("EUR"), "{spending}");
+    assert!(!spending.contains("section/currency/USD"), "{spending}");
+}

@@ -48,12 +48,15 @@ impl AccountImportRef {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CurrencyCode {
     pub currency: String,
+    /// Transactions since `:from_day` in accounts kept in this currency.
+    pub line_count: i64,
 }
 
 impl CurrencyCode {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             currency: row.get("currency")?,
+            line_count: row.get("line_count")?,
         })
     }
 }
@@ -1631,13 +1634,15 @@ pub const CURRENCIES: Read<CurrencyCode> = read(
     ReadDecl {
         name: "money.currencies",
         shape: Shape::PagedList,
-        sql: "SELECT a.currency AS currency \
+        sql: "SELECT a.currency AS currency, COUNT(t.id) AS line_count \
               FROM account a INDEXED BY account_by_currency \
               CROSS JOIN entity e ON e.id = a.id \
+              LEFT JOIN txn t INDEXED BY txn_by_account_day \
+                ON t.account_id = a.id AND t.posted_on >= :from_day \
               WHERE a.currency > :after_currency AND e.deleted_at IS NULL \
               GROUP BY a.currency ORDER BY a.currency ASC LIMIT :n",
-        params: &[],
-        reads: &["account"],
+        params: &[param("from_day", ParamTy::Text)],
+        reads: &["account", "txn"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("currency", "after_currency")],

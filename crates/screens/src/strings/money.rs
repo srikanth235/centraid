@@ -7,6 +7,7 @@ catalog! {
 
     plain spent_in = ("Spent in {month}", "Spent in {month}");
     plain pending_total_policy = ("Monthly totals count posted entries. Daily totals include pending entries.", "Monthly totals count posted entries. Daily totals include pending entries.");
+    plain overview_line = ("In {in} · Net {net}", "In {in} · Net {net}");
     plain planned_left = ("Planned {planned} · Left {left}", "Planned {planned} · Left {left}");
     plain planned_over = ("Planned {planned} · Over {over}", "Planned {planned} · Over {over}");
     counted days_left = ("1 day left", "{n} days left");

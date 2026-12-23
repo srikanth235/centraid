@@ -97,7 +97,7 @@ fn clearing_a_saved_monthly_target_replaces_the_previous_amount_with_zero() {
             json!({"month": month, "category_id": id, "amount_minor": 12345}),
             month,
         );
-        let target = open(&handle, &format!("money/target/{id}/{month}"), false);
+        let target = open(&handle, &format!("money/target/{id}/{month}/USD"), false);
         let cleared = first(change_text(&handle, target.instance, "field/amount", text));
         let _save = tap(&handle, cleared.instance, "form/save");
         let rows = reader(&handle)
@@ -123,7 +123,7 @@ fn malformed_edits_block_save_until_that_field_is_corrected() {
     let category = command(&handle, "category.add", json!({"title": "Books"}), "books");
     let category = category["id"].as_str().unwrap();
     for (route, field) in [
-        (format!("money/target/{category}/2026-01"), "amount"),
+        (format!("money/target/{category}/2026-01/USD"), "amount"),
         (format!("money/account/{account}/checkpoint"), "balance"),
         ("money/budgets".to_owned(), "amount"),
         ("money/new".to_owned(), "split_amt_0"),

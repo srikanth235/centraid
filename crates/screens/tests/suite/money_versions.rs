@@ -186,10 +186,14 @@ fn a_budget_row_and_a_transaction_category_row_open_their_pages() {
     ] {
         assert!(page.contains(drawn), "{drawn}:\n{page}");
     }
-    let target = last(send(&handle, &budgets, tap(&format!("budget/{category}"))));
+    let target = last(send(
+        &handle,
+        &budgets,
+        tap(&format!("budget/{category}/USD")),
+    ));
     assert_eq!(
         target.room.as_ref().expect("room").key,
-        format!("money/target/{category}/2026-11")
+        format!("money/target/{category}/2026-11/USD")
     );
 }
 

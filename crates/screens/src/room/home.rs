@@ -481,25 +481,37 @@ impl Home {
             );
         }
         match money::month_spend(b, b.door.now_ms()) {
-            Ok(Some(figure)) => {
-                let caption = home_words::tile_money_caption(EN);
+            Ok(spent) => {
+                let Some((figure, others)) = spent.split_first() else {
+                    return Self::empty(
+                        b,
+                        widget,
+                        "money",
+                        true,
+                        &home_words::tile_quiet_money(EN),
+                        &home_words::tile_empty_money(EN),
+                        &home_words::tile_empty_money(EN),
+                    );
+                };
+                let caption = if others.is_empty() {
+                    home_words::tile_money_caption(EN)
+                } else {
+                    fill(
+                        &home_words::tile_money_caption_more(EN),
+                        &[("others", &others.join(", "))],
+                    )
+                };
                 let said = format!("{figure} {caption}");
                 Self::content(
                     widget,
                     String::new(),
                     &said,
-                    wire::room_widget::Face::Glance(wire::RoomWidgetGlance { figure, caption }),
+                    wire::room_widget::Face::Glance(wire::RoomWidgetGlance {
+                        figure: figure.clone(),
+                        caption,
+                    }),
                 )
             }
-            Ok(None) => Self::empty(
-                b,
-                widget,
-                "money",
-                true,
-                &home_words::tile_quiet_money(EN),
-                &home_words::tile_empty_money(EN),
-                &home_words::tile_empty_money(EN),
-            ),
             Err(_) => self.unknown(widget),
         }
     }

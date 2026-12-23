@@ -170,11 +170,16 @@ pub fn registry() -> Registry {
             if let Some((category, month)) = key
                 .strip_prefix("money/target/")
                 .and_then(|rest| rest.split_once('/'))
+                && let Some((month, currency)) = month.split_once('/')
                 && let Some((y, m)) = month.split_once('-')
                 && let (Ok(year), Ok(month)) = (y.parse::<i32>(), m.parse::<u32>())
                 && (1..=12).contains(&month)
             {
-                return Some(Box::new(TargetSheet::new(category, (year, month))));
+                return Some(Box::new(TargetSheet::new(
+                    category,
+                    (year, month),
+                    currency,
+                )));
             }
             if let Some(ids) = key.strip_prefix(CATEGORIZE) {
                 return super::organize::parse_ids(ids)
@@ -429,9 +434,16 @@ fn month_title(year: i32, month: u32) -> String {
     format!("{} {year}", crate::kit::civil::month_name(EN, month))
 }
 
-/// The month's overview card (PartFigure month) and the Need-a-category line, in the vault's
-/// currency: spent with the plan bar and the pace tick (this month only), planned and left, days
-/// left, and In, Out and Net. Nothing is added across currencies.
+#[derive(Default)]
+struct MonthTotal {
+    inflow: i64,
+    outflow: i64,
+    planned: i64,
+}
+
+/// The month's overview card (PartFigure month) and the Need-a-category line: for the currency used
+/// most, spent with the plan bar and the pace tick (this month only), planned and left, days left,
+/// and In, Out and Net; then a line for each other currency. Nothing is added across currencies.
 fn month_overview(
     b: &mut Build<'_>,
     (year, month): (i32, u32),
@@ -439,31 +451,37 @@ fn month_overview(
     to_day: &str,
     now_ms: i64,
 ) -> Vec<wire::RoomBlock> {
-    let Ok(currency) = try_vault_currency(b) else {
+    let Ok(order) = currencies(b) else {
         return Vec::new();
     };
     let window = Args::new()
         .text("from_day", from_day)
         .text("to_day", to_day);
-    let Ok(flows) = read_all_currency_pages(b, &reads::CASHFLOW_WINDOW, window.clone()) else {
+    let Ok(flows) = read_all_currency_pages(b, &reads::CASHFLOW_WINDOW, window) else {
         return Vec::new();
     };
-    let flow = flows.into_iter().find(|row| row.currency == currency);
-    let (inflow, outflow) = flow.map_or((0, 0), |row| (row.inflow_minor, row.outflow_minor));
-    let planned: i64 = b
-        .run(
-            &reads::BUDGETS_FOR_MONTH,
-            &Args::new().text("month", ym_string(year, month)),
-        )
-        .map(|answer| {
-            answer
-                .rows
-                .iter()
-                .filter(|row| row.currency == currency)
-                .map(|row| row.amount_minor)
-                .sum()
-        })
-        .unwrap_or(0);
+    let mut totals: BTreeMap<String, MonthTotal> = BTreeMap::new();
+    for flow in flows {
+        let total = totals.entry(flow.currency).or_default();
+        total.inflow = flow.inflow_minor;
+        total.outflow = flow.outflow_minor;
+    }
+    if let Ok(budgets) = b.run(
+        &reads::BUDGETS_FOR_MONTH,
+        &Args::new().text("month", ym_string(year, month)),
+    ) {
+        for budget in budgets.rows {
+            let total = totals.entry(budget.currency).or_default();
+            total.planned = total.planned.saturating_add(budget.amount_minor);
+        }
+    }
+    let mut totals = by_use(totals, &order);
+    let (currency, total) = totals.remove(0);
+    let MonthTotal {
+        inflow,
+        outflow,
+        planned,
+    } = total;
     let (cy, cm) = current_ym(now_ms);
     let this_month = (year, month) == (cy, cm);
     let (_, last) = month_bounds(year, month);
@@ -485,30 +503,13 @@ fn month_overview(
         if this_month {
             figure.pace_bp = Some(day_of_month * 10_000 / days_in_month.max(1));
         }
-        let left = planned - outflow;
-        figure.caption = if left >= 0 {
-            fill(
-                &words::planned_left(EN),
-                &[
-                    ("planned", &fmt_minor(planned, &currency)),
-                    ("left", &fmt_minor(left, &currency)),
-                ],
-            )
-        } else {
-            fill(
-                &words::planned_over(EN),
-                &[
-                    ("planned", &fmt_minor(planned, &currency)),
-                    ("over", &fmt_minor(-left, &currency)),
-                ],
-            )
-        };
+        figure.caption = planned_words(planned, outflow, &currency);
     }
     if this_month {
         figure.trailing =
             words::days_left(EN, u64::from(days_in_month.saturating_sub(day_of_month)));
     }
-    let net = inflow - outflow;
+    let net = inflow.saturating_sub(outflow);
     figure.columns = vec![
         wire::RoomFigureColumn {
             label: words::overview_in(EN),
@@ -531,6 +532,45 @@ fn month_overview(
         },
     ];
     let mut out = vec![blocks::figure_block(figure)];
+    let others: Vec<wire::RoomBlock> = totals
+        .iter()
+        .map(|(code, total)| {
+            let flow = fill(
+                &words::overview_line(EN),
+                &[
+                    ("in", &fmt_minor(total.inflow, code)),
+                    (
+                        "net",
+                        &fmt_minor_signed(total.inflow.saturating_sub(total.outflow), code),
+                    ),
+                ],
+            );
+            let meta = if total.planned > 0 {
+                format!(
+                    "{flow} · {}",
+                    planned_words(total.planned, total.outflow, code)
+                )
+            } else {
+                flow
+            };
+            blocks::still_row(
+                &mut b.sel,
+                &format!("overview/{code}"),
+                &fill(&words::spent_in(EN), &[("month", code)]),
+            )
+            .meta(&meta)
+            .amount(&fmt_minor(total.outflow, code), wire::RoomTone::Neutral)
+            .into_block()
+        })
+        .collect();
+    if !others.is_empty() {
+        out.push(
+            blocks::section(&mut b.sel, "section/currencies", "")
+                .style(wire::RoomSectionStyle::Card)
+                .blocks(others)
+                .into_block(),
+        );
+    }
     let note = small_note(&words::pending_total_policy(EN));
     let note_first = b.door.platform() == "ios";
     if note_first {
@@ -559,6 +599,22 @@ fn month_overview(
         out.push(note);
     }
     out
+}
+
+fn planned_words(planned: i64, outflow: i64, currency: &str) -> String {
+    let left = planned.saturating_sub(outflow);
+    let (sentence, key) = if left >= 0 {
+        (words::planned_left(EN), "left")
+    } else {
+        (words::planned_over(EN), "over")
+    };
+    fill(
+        &sentence,
+        &[
+            ("planned", &fmt_minor(planned, currency)),
+            (key, &fmt_minor(left.saturating_abs(), currency)),
+        ],
+    )
 }
 
 fn small_note(text: &str) -> wire::RoomBlock {
@@ -752,13 +808,12 @@ fn month_bounds(year: i32, month: u32) -> (String, String) {
     )
 }
 
-/// This month's spending in the vault's currency as Home's Money widget words it: the finished
-/// amount and the month's name, or `None` when nothing was spent. Nothing is added across currencies.
-pub(super) fn month_spend(b: &mut Build<'_>, now_ms: i64) -> Result<Option<String>, String> {
+/// This month's spending as Home's Money widget words it, a finished amount for each currency, the
+/// one used most first. Nothing is added across currencies.
+pub(super) fn month_spend(b: &mut Build<'_>, now_ms: i64) -> Result<Vec<String>, String> {
     let (y, m) = current_ym(now_ms);
     let (from_day, to_day) = month_bounds(y, m);
-    let currency = try_vault_currency(b).map_err(|_| shared::read_failed(EN))?;
-    let outflow = read_all_currency_pages(
+    let spent: BTreeMap<String, i64> = read_all_currency_pages(
         b,
         &reads::CASHFLOW_WINDOW,
         Args::new()
@@ -767,19 +822,26 @@ pub(super) fn month_spend(b: &mut Build<'_>, now_ms: i64) -> Result<Option<Strin
     )
     .map_err(|_| shared::read_failed(EN))?
     .into_iter()
-    .find(|row| row.currency == currency)
-    .map_or(0, |row| row.outflow_minor);
-    if outflow <= 0 {
-        return Ok(None);
+    .filter(|row| row.outflow_minor > 0)
+    .map(|row| (row.currency, row.outflow_minor))
+    .collect();
+    if spent.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(Some(crate::kit::money::compact(
-        &fmt_money::Amount::new(
-            outflow,
-            &currency,
-            u32::from(fmt_money::minor_units(&currency)),
-        ),
-        LOCALE_TAG,
-    )))
+    let order = currencies(b).map_err(|_| shared::read_failed(EN))?;
+    Ok(by_use(spent, &order)
+        .into_iter()
+        .map(|(currency, outflow)| {
+            crate::kit::money::compact(
+                &fmt_money::Amount::new(
+                    outflow,
+                    &currency,
+                    u32::from(fmt_money::minor_units(&currency)),
+                ),
+                LOCALE_TAG,
+            )
+        })
+        .collect())
 }
 
 fn short_month_label(year: i32, month: u32) -> String {
@@ -794,6 +856,51 @@ fn try_vault_currency(b: &mut Build<'_>) -> Result<String, super::door::Refused>
         .next()
         .map(|row| row.currency)
         .ok_or_else(|| super::door::Refused(shared::read_failed(EN)))
+}
+
+/// The currencies the member keeps money in, the one used most in the last year first. Never empty:
+/// with no account yet it is the phone's own, or the vault's.
+fn currencies(b: &mut Build<'_>) -> Result<Vec<String>, super::door::Refused> {
+    let today = b.door.today();
+    let from_day = centraid_domain::civil::shift_day(&today, -365).unwrap_or(today);
+    let mut used = read_all_currency_pages(
+        b,
+        &reads::CURRENCIES,
+        Args::new().text("from_day", &from_day),
+    )?;
+    used.sort_by(|a, b| {
+        b.line_count
+            .cmp(&a.line_count)
+            .then_with(|| a.currency.cmp(&b.currency))
+    });
+    if used.is_empty() {
+        let phone = b.door.currency();
+        return Ok(vec![if phone.is_empty() {
+            try_vault_currency(b)?
+        } else {
+            phone
+        }]);
+    }
+    Ok(used.into_iter().map(|row| row.currency).collect())
+}
+
+fn main_currency(b: &mut Build<'_>) -> Result<String, super::door::Refused> {
+    Ok(currencies(b)?.remove(0))
+}
+
+/// Figures kept by currency, the one used most first; the first of `order` alone when there are none.
+fn by_use<T: Default>(mut held: BTreeMap<String, T>, order: &[String]) -> Vec<(String, T)> {
+    let mut out: Vec<(String, T)> = order
+        .iter()
+        .filter_map(|code| held.remove_entry(code))
+        .collect();
+    out.extend(held);
+    if out.is_empty()
+        && let Some(first) = order.first()
+    {
+        out.push((first.clone(), T::default()));
+    }
+    out
 }
 
 fn currency_label(code: &str) -> String {
@@ -1457,8 +1564,8 @@ impl RoomScreen for SpendingRoom {
                 .failed(&mut b.sel, reason, &shared::kit_retry(EN))
                 .build()
         };
-        let currency = match try_vault_currency(b) {
-            Ok(currency) => currency,
+        let order = match currencies(b) {
+            Ok(order) => order,
             Err(refused) => return failed(b, &refused.0),
         };
         let categories = match read_all_app_pages(b, &reads::CATEGORIES) {
@@ -1486,14 +1593,13 @@ impl RoomScreen for SpendingRoom {
             uncategorized: i64,
         }
         let mut groups: BTreeMap<String, CurrencySpend> = BTreeMap::new();
-        let Some(budget_total) = budgets
-            .iter()
-            .filter(|budget| account.is_empty() && budget.currency == currency)
-            .try_fold(0_i64, |sum, budget| sum.checked_add(budget.amount_minor))
-        else {
-            return failed(b, &shared::read_failed(EN));
-        };
-        groups.entry(currency.clone()).or_default().budget = budget_total;
+        for budget in budgets.iter().filter(|_| account.is_empty()) {
+            let group = groups.entry(budget.currency.clone()).or_default();
+            let Some(total) = group.budget.checked_add(budget.amount_minor) else {
+                return failed(b, &shared::read_failed(EN));
+            };
+            group.budget = total;
+        }
         let window = Args::new()
             .text("account", &account)
             .text("from_day", &from_day)
@@ -1537,7 +1643,7 @@ impl RoomScreen for SpendingRoom {
         }
 
         let mut blocks_out = vec![month_choice(&mut b.sel, (year, month), now_ms)];
-        for (code, mut group) in groups {
+        for (code, mut group) in by_use(groups, &order) {
             let value = fmt_minor(group.spent, &code);
             let mut figure = wire::RoomFigure {
                 value: value.clone(),
@@ -1591,16 +1697,12 @@ impl RoomScreen for SpendingRoom {
             let mut rows = vec![blocks::figure_block(figure)];
             for (id, title, spent) in &group.categories[..named] {
                 let row_id = format!("spending/{code}/{id}");
-                let row = if code == currency {
-                    blocks::row(
-                        &mut b.sel,
-                        &row_id,
-                        title,
-                        Handler::Open(format!("{TARGET}/{id}/{}", ym_string(year, month))),
-                    )
-                } else {
-                    blocks::still_row(&mut b.sel, &row_id, title)
-                };
+                let row = blocks::row(
+                    &mut b.sel,
+                    &row_id,
+                    title,
+                    Handler::Open(format!("{TARGET}/{id}/{}/{code}", ym_string(year, month))),
+                );
                 rows.push(
                     row.amount(&fmt_minor(*spent, &code), wire::RoomTone::Neutral)
                         .into_block(),
@@ -1832,13 +1934,13 @@ struct TargetSheet {
 }
 
 impl TargetSheet {
-    fn new(category_id: &str, ym: (i32, u32)) -> Self {
+    fn new(category_id: &str, ym: (i32, u32), currency: &str) -> Self {
         Self {
             edit: AmountEdit::default(),
             category_id: category_id.to_owned(),
             ym,
             amount: None,
-            currency: String::new(),
+            currency: currency.to_owned(),
             carry: None,
             average: 0,
             had_target: false,
@@ -1880,7 +1982,7 @@ impl TargetSheet {
             )?
             .rows
             .into_iter()
-            .find(|row| row.category_id == category_id)
+            .find(|row| row.category_id == category_id && row.currency == currency)
             .map(|row| (row.amount_minor, row.carry));
         Ok(TargetMonth { budget, spent })
     }
@@ -1889,17 +1991,15 @@ impl TargetSheet {
 impl RoomScreen for TargetSheet {
     fn key(&self) -> String {
         format!(
-            "{TARGET}/{}/{}",
+            "{TARGET}/{}/{}/{}",
             self.category_id,
-            ym_string(self.ym.0, self.ym.1)
+            ym_string(self.ym.0, self.ym.1),
+            self.currency
         )
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let currency = match try_vault_currency(b) {
-            Ok(currency) => currency,
-            Err(refused) => return self.failed(b, &refused.0),
-        };
+        let currency = self.currency.clone();
         let category = match read_all_app_pages(b, &reads::CATEGORIES) {
             Ok(rows) => rows.into_iter().find(|row| row.id == self.category_id),
             Err(refused) => return self.failed(b, &refused.0),
@@ -1963,7 +2063,6 @@ impl RoomScreen for TargetSheet {
             ],
             ..Default::default()
         });
-        self.currency.clone_from(&currency);
         let amount_field = self
             .edit
             .field(
@@ -2069,6 +2168,7 @@ impl RoomScreen for TargetSheet {
         let mut input = json!({
             "month": month,
             "category_id": self.category_id,
+            "currency": self.currency,
             "amount_minor": amount,
         });
         if !amount.is_null()
@@ -2172,8 +2272,8 @@ impl RoomScreen for CashflowRoom {
                 .failed(&mut b.sel, reason, &shared::kit_retry(EN))
                 .build()
         };
-        let default_currency = match try_vault_currency(b) {
-            Ok(currency) => currency,
+        let order = match currencies(b) {
+            Ok(order) => order,
             Err(refused) => return failed(b, &refused.0),
         };
         let accounts = match read_all_app_pages(b, &reads::ACCOUNTS) {
@@ -2194,13 +2294,12 @@ impl RoomScreen for CashflowRoom {
                 crate::kit::civil::month_short(EN, m),
             ));
         }
-        let mut by_currency = match cashflow_months(b, &account, &windows) {
+        let by_currency = match cashflow_months(b, &account, &windows) {
             Ok(flows) => flows,
             Err(refused) => return failed(b, &refused.0),
         };
-        by_currency.entry(default_currency).or_default();
         let mut blocks_out = vec![month_choice(&mut b.sel, (end_y, end_m), now_ms)];
-        for (currency, flows) in by_currency {
+        for (currency, flows) in by_use(by_currency, &order) {
             let mut inflow_points = Vec::new();
             let mut outflow_points = Vec::new();
             let mut any = false;
@@ -3440,7 +3539,7 @@ impl RoomScreen for TxnForm {
         {
             currency
         } else {
-            match try_vault_currency(b) {
+            match main_currency(b) {
                 Ok(currency) => currency,
                 Err(refused) => {
                     return room(wire::RoomKind::Editor, &self.key())
@@ -4346,7 +4445,7 @@ impl RoomScreen for CsvImportRoom {
         let mut currency = if let Some(account) = selected_account {
             account.currency.clone()
         } else {
-            match try_vault_currency(b) {
+            match main_currency(b) {
                 Ok(currency) => currency,
                 Err(refused) => {
                     return room(wire::RoomKind::Sheet, IMPORT_CSV)
@@ -5203,13 +5302,16 @@ impl RoomScreen for AccountsRoom {
             }
         }
 
-        let mut worth: Vec<(String, i64)> = Vec::new();
+        let order = match currencies(b) {
+            Ok(order) => order,
+            Err(refused) => return Self::failed(b, &refused.0),
+        };
+        let mut worth: BTreeMap<String, i64> = BTreeMap::new();
         for line in lines.iter().filter(|l| l.acc.archived_at.is_none()) {
-            match worth.iter_mut().find(|(c, _)| *c == line.acc.currency) {
-                Some((_, total)) => *total = total.saturating_add(line.balance),
-                None => worth.push((line.acc.currency.clone(), line.balance)),
-            }
+            let total = worth.entry(line.acc.currency.clone()).or_default();
+            *total = total.saturating_add(line.balance);
         }
+        let worth = by_use(worth, &order);
         let mut figure = wire::RoomFigure {
             label: words::net_worth(EN),
             caption: words::net_worth_note(EN),
@@ -5372,7 +5474,7 @@ impl RoomScreen for AccountForm {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let phone = b.door.currency();
-        let default_currency = match try_vault_currency(b) {
+        let default_currency = match main_currency(b) {
             Ok(_) if !phone.is_empty() => phone,
             Ok(currency) => currency,
             Err(refused) => {
@@ -5917,8 +6019,8 @@ impl RoomScreen for CurrencyRoom {
             return sheet.ready(vec![confirm]).build();
         }
 
-        let used = match read_all_app_pages(b, &reads::CURRENCIES) {
-            Ok(rows) => rows.into_iter().map(|row| row.currency),
+        let used = match currencies(b) {
+            Ok(used) => used,
             Err(refused) => {
                 return sheet
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
@@ -5926,7 +6028,7 @@ impl RoomScreen for CurrencyRoom {
             }
         };
         let mut first: Vec<String> = Vec::new();
-        for code in used.chain([b.door.currency()]) {
+        for code in used.into_iter().chain([b.door.currency()]) {
             if !first.contains(&code) {
                 first.push(code);
             }
@@ -6341,8 +6443,8 @@ impl RoomScreen for BudgetsRoom {
         let month_key = ym_string(year, month);
         let month_label = short_month_label(year, month);
         let (from_day, to_day) = month_bounds(year, month);
-        let currency = match try_vault_currency(b) {
-            Ok(currency) => currency,
+        let order = match currencies(b) {
+            Ok(order) => order,
             Err(refused) => {
                 return room(wire::RoomKind::PushedPage, BUDGETS)
                     .title(&words::more_plans(EN))
@@ -6409,7 +6511,7 @@ impl RoomScreen for BudgetsRoom {
             for bg in &budgets {
                 let spending = totals
                     .get(&bg.category_id)
-                    .and_then(|group| group.get(&currency));
+                    .and_then(|group| group.get(&bg.currency));
                 let spent = match spending {
                     Some(amount) => match amount.checked_neg() {
                         Some(value) => value.max(0),
@@ -6434,15 +6536,18 @@ impl RoomScreen for BudgetsRoom {
                 };
                 let mut row = blocks::row(
                     &mut b.sel,
-                    &format!("budget/{}", bg.category_id),
+                    &format!("budget/{}/{}", bg.category_id, bg.currency),
                     &bg.category_title,
-                    Handler::Open(format!("{TARGET}/{}/{month_key}", bg.category_id)),
+                    Handler::Open(format!(
+                        "{TARGET}/{}/{month_key}/{}",
+                        bg.category_id, bg.currency
+                    )),
                 )
-                .amount(&fmt_minor(spent, &currency), tone)
+                .amount(&fmt_minor(spent, &bg.currency), tone)
                 .plan(
                     &fill(
                         &words::spending_of_budget(EN),
-                        &[("amount", &fmt_minor(bg.amount_minor, &currency))],
+                        &[("amount", &fmt_minor(bg.amount_minor, &bg.currency))],
                     ),
                     u32::try_from(spent.saturating_mul(10_000) / bg.amount_minor.max(1))
                         .unwrap_or(u32::MAX),
@@ -6474,7 +6579,23 @@ impl RoomScreen for BudgetsRoom {
                 wire::RoomChoiceStyle::Menu,
                 cat_opts,
             );
-            self.currency.clone_from(&currency);
+            if !order.contains(&self.currency) {
+                self.currency.clone_from(&order[0]);
+            }
+            let currency = self.currency.clone();
+            let currency_field = (order.len() > 1).then(|| {
+                form::choice(
+                    &mut b.sel,
+                    "currency",
+                    &words::field_currency(EN),
+                    wire::RoomChoiceStyle::Menu,
+                    order
+                        .iter()
+                        .map(|code| blocks::option(code, &currency_label(code), *code == currency))
+                        .collect(),
+                )
+                .build()
+            });
             let amt_field = self.edit.field(
                 &mut b.sel,
                 "amount",
@@ -6502,7 +6623,15 @@ impl RoomScreen for BudgetsRoom {
             blocks_out.push(
                 blocks::section(&mut b.sel, "section/set", &words::budget_set_heading(EN))
                     .block(form::form(
-                        vec![cat_field.build(), amt_field.build(), carry_field.build()],
+                        [
+                            Some(cat_field.build()),
+                            currency_field,
+                            Some(amt_field.build()),
+                            Some(carry_field.build()),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect(),
                         Vec::new(),
                         save,
                     ))
@@ -6529,6 +6658,12 @@ impl RoomScreen for BudgetsRoom {
                 }
                 Outcome::default()
             }
+            "currency" => {
+                if let Input::Option(code) = input {
+                    self.currency.clone_from(code);
+                }
+                Outcome::default()
+            }
             "amount" => {
                 if let Some(minor) = self.edit.read(input, &self.currency) {
                     self.amount_minor = minor.max(0);
@@ -6551,6 +6686,7 @@ impl RoomScreen for BudgetsRoom {
                     json!({
                         "category_id": self.category_id,
                         "month": month,
+                        "currency": self.currency,
                         "amount_minor": self.amount_minor,
                         "carry": self.carry,
                     }),

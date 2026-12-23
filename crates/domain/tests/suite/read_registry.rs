@@ -2015,11 +2015,13 @@ fn currency_catalogue_pages_every_live_account_currency_once() {
     loop {
         let args = after
             .take()
-            .map_or_else(Args::new, |cursor| Args::new().after(cursor));
+            .map_or_else(Args::new, |cursor| Args::new().after(cursor))
+            .text("from_day", "2026-01-01");
         let page = reader
             .run(&apps::money::CURRENCIES, &args)
             .expect("currency page");
         assert!(page.rows.len() <= apps::money::CURRENCIES.decl.bound);
+        assert!(page.rows.iter().all(|row| row.line_count == 1));
         currencies.extend(page.rows.into_iter().map(|row| row.currency));
         after = page.next;
         if after.is_none() {
