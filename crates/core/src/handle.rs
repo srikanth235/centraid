@@ -2169,6 +2169,12 @@ impl HandleState {
             // PAIRING NEEDS NO VAULT TO BE OPEN: it needs the vault's keys,
             // and keeps the gateway in the ledger beside the file.
             K::PairPhone(request) => {
+                if request.stop {
+                    self.plane.pairing().stop(request.attempt);
+                    return Ok(response(wire::response::Kind::PairPhone(
+                        wire::PairResponse::default(),
+                    )));
+                }
                 let runtime = self.runtime_handle()?;
                 // HOW FAR THIS COPY HAS RUN, read before the network is
                 // touched and the vault let go (the sweep's F4): a takeover
@@ -6272,6 +6278,7 @@ mod tests {
                     credentials: None,
                     payload: "not-a-pairing-code".to_owned(),
                     short_code: String::new(),
+                    ..Default::default()
                 }),
                 wire::ErrorCode::InvalidRequest,
             ),

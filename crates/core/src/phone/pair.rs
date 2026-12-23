@@ -76,10 +76,10 @@ use centraid_vault::backup::tree::Node;
 use super::{Keyring, Plane, now_ms, plane_error, wire_destination};
 use crate::error::{CoreError, Result};
 
-/// How long Pkarr short-code resolution may wait before falling back to mDNS.
+/// How long Pkarr short-code resolution may wait.
 const SHORT_CODE_PKARR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// How long local mDNS short-code browsing waits when Pkarr did not find a record.
+/// How long local mDNS short-code browsing waits.
 const SHORT_CODE_MDNS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How far a vault copy has run: `vault.writes` and `vault.written_at`, so a phone can tell
@@ -138,35 +138,77 @@ pub fn parse(text: &str) -> Result<PairPayload> {
     })
 }
 
-/// Resolve an 8-character short pairing code via Pkarr, falling back to local
-/// mDNS (`_centraid-pair._udp.local.`) for `--relay off` LANs.
-fn resolve_code(
-    code: &ShortCode,
-    pkarr_relays: Option<&[String]>,
-    runtime: &tokio::runtime::Handle,
-) -> Result<PairPayload> {
-    if !matches!(pkarr_relays, Some([])) {
+/// The pairing the member may stop, by the number its screen gave it. The last stop stays, so one
+/// that arrives before its attempt still ends it.
+#[derive(Debug)]
+pub(crate) struct Attempts(tokio::sync::watch::Sender<u64>);
+
+impl Default for Attempts {
+    fn default() -> Self {
+        Self(tokio::sync::watch::Sender::new(0))
+    }
+}
+
+impl Attempts {
+    pub(crate) fn stop(&self, attempt: u64) {
+        self.0.send_replace(attempt);
+    }
+
+    fn run<T>(
+        &self,
+        attempt: u64,
+        runtime: &tokio::runtime::Handle,
+        work: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        let mut stopped = self.0.subscribe();
+        runtime.block_on(async {
+            tokio::select! {
+                biased;
+                Ok(_) = stopped.wait_for(|stopped| attempt != 0 && *stopped == attempt) => {
+                    Err(CoreError::Cancelled { request_id: 0 })
+                }
+                answer = work => answer,
+            }
+        })
+    }
+}
+
+/// Resolve an 8-character short pairing code over Pkarr and the local network at once
+/// (`_centraid-pair._udp.local.`, the only way for a `--relay off` LAN); the first to find it wins.
+async fn resolve_code(code: &ShortCode, pkarr_relays: Option<&[String]>) -> Result<PairPayload> {
+    let listed = async {
         let pkarr = match pkarr_relays {
+            Some([]) => return None,
             Some(list) => {
                 let refs: Vec<&str> = list.iter().map(String::as_str).collect();
                 pkarr_client_with_relays(&refs)
             }
             None => default_pkarr_client(),
-        };
-        if let Ok(pkarr) = pkarr {
-            let resolved = runtime.block_on(async {
-                tokio::time::timeout(SHORT_CODE_PKARR_TIMEOUT, resolve_short_code(code, &pkarr))
-                    .await
-            });
-            if let Ok(Ok(payload)) = resolved {
-                return Ok(payload);
-            }
         }
-    }
-    if let Ok(Some(payload)) = resolve_short_code_mdns(code, SHORT_CODE_MDNS_TIMEOUT) {
-        return Ok(payload);
-    }
-    Err(CoreError::PairingCodeNotFound)
+        .ok()?;
+        tokio::time::timeout(SHORT_CODE_PKARR_TIMEOUT, resolve_short_code(code, &pkarr))
+            .await
+            .ok()?
+            .ok()
+    };
+    let nearby = {
+        let code = *code;
+        async move {
+            tokio::task::spawn_blocking(move || {
+                resolve_short_code_mdns(&code, SHORT_CODE_MDNS_TIMEOUT)
+            })
+            .await
+            .ok()?
+            .ok()?
+        }
+    };
+    tokio::pin!(listed, nearby);
+    let found = tokio::select! {
+        Some(payload) = &mut listed => Some(payload),
+        Some(payload) = &mut nearby => Some(payload),
+        else => None,
+    };
+    found.ok_or(CoreError::PairingCodeNotFound)
 }
 
 /// Resolve either a JSON v3 QR payload or an 8-character short pairing code
@@ -175,11 +217,10 @@ fn resolve_code(
 /// # Errors
 /// [`CoreError::InvalidRequest`] for malformed or (when `check_expiry` is true)
 /// expired input; [`CoreError::Unavailable`] when a short code cannot be found.
-pub(crate) fn resolve_payload(
+pub(crate) async fn resolve_payload(
     raw_payload: &str,
     raw_short_code: &str,
     pkarr_relays: Option<&[String]>,
-    runtime: &tokio::runtime::Handle,
     check_expiry: bool,
 ) -> Result<PairPayload> {
     let trimmed_code = raw_short_code.trim();
@@ -188,11 +229,11 @@ pub(crate) fn resolve_payload(
         let code = ShortCode::parse(trimmed_code).map_err(|_| CoreError::InvalidRequest {
             detail: "that is not a valid 8-character pairing code".to_owned(),
         })?;
-        resolve_code(&code, pkarr_relays, runtime)?
+        resolve_code(&code, pkarr_relays).await?
     } else if !trimmed_payload.starts_with('{')
         && let Ok(code) = ShortCode::parse(trimmed_payload)
     {
-        resolve_code(&code, pkarr_relays, runtime)?
+        resolve_code(&code, pkarr_relays).await?
     } else {
         parse(trimmed_payload)?
     };
@@ -229,12 +270,9 @@ pub(crate) fn pairing_error(error: ClientError) -> CoreError {
 
 /// Dial the payload's gateway over iroh authenticating its 32-byte EndpointId,
 /// and check the gateway that answered is the one it names.
-pub(crate) fn first_contact(
-    payload: &PairPayload,
-    runtime: &tokio::runtime::Handle,
-) -> Result<Client> {
+pub(crate) async fn first_contact(payload: &PairPayload) -> Result<Client> {
     let client = Client::from_payload(payload);
-    let info = runtime.block_on(client.info()).map_err(pairing_error)?;
+    let info = client.info().await.map_err(pairing_error)?;
     if info.gateway_id != payload.gw {
         return Err(CoreError::GatewayRefused {
             reason: format!(
@@ -248,11 +286,8 @@ pub(crate) fn first_contact(
 
 /// A single-use nonce from the gateway, which every pairing kind signs (E5):
 /// a recorded request cannot be replayed.
-pub(crate) fn nonce(client: &Client, runtime: &tokio::runtime::Handle) -> Result<Nonce> {
-    Ok(runtime
-        .block_on(client.nonce())
-        .map_err(pairing_error)?
-        .nonce)
+async fn nonce(client: &Client) -> Result<Nonce> {
+    Ok(client.nonce().await.map_err(pairing_error)?.nonce)
 }
 
 /// A client-generated bearer token confirmed by the gateway at `epoch`.
@@ -309,7 +344,7 @@ pub(crate) fn read_grant(
     gateway: &GatewayId,
     runtime: &tokio::runtime::Handle,
 ) -> Result<Option<GrantedToken>> {
-    let nonce = nonce(client, runtime)?;
+    let nonce = runtime.block_on(nonce(client))?;
     let token = new_token()?;
     let token_hash = token.hash();
     let request = PairRequest {
@@ -381,7 +416,7 @@ pub(crate) fn try_claim(
             gateway_id: *gateway,
         }));
     }
-    let nonce = nonce(client, runtime)?;
+    let nonce = runtime.block_on(nonce(client))?;
     let token_hash = token.hash();
     let request = PairRequest {
         vault_id: keyring.vault_id(),
@@ -535,6 +570,7 @@ pub(crate) fn take_over(
 /// **Redeem the pairing payload the member scanned** (`pair_phone`).
 ///
 /// # Errors
+/// [`CoreError::Cancelled`] for an attempt the member stopped before its code was sent;
 /// [`CoreError::InvalidRequest`] for a payload that is not one or has
 /// expired; [`CoreError::Unavailable`] for a core with no vault keys, or a
 /// gateway that did not answer; [`CoreError::GatewayRefused`] for a gateway
@@ -547,12 +583,15 @@ pub fn pair(
     request: &wire::PairRequest,
     runtime: &tokio::runtime::Handle,
 ) -> Result<wire::PairResponse> {
-    let payload = resolve_payload(
-        &request.payload,
-        &request.short_code,
-        plane.pkarr_relays(),
+    let payload = plane.pairing().run(
+        request.attempt,
         runtime,
-        true,
+        resolve_payload(
+            &request.payload,
+            &request.short_code,
+            plane.pkarr_relays(),
+            true,
+        ),
     )?;
     let Some(keyring) = keyring else {
         return Err(CoreError::Unavailable {
@@ -588,11 +627,14 @@ pub fn pair(
         });
     }
     let held = before.map(|row| row.epoch);
-    let client = first_contact(&payload, runtime)?;
     // THE SECRET PROVES NOTHING ALONE (E7): the vault key signs it with the
     // gateway's id and a fresh nonce, so a photograph of the code cannot
     // admit somebody else's vault id.
-    let nonce = nonce(&client, runtime)?;
+    let (client, nonce) = plane.pairing().run(request.attempt, runtime, async {
+        let client = first_contact(&payload).await?;
+        let nonce = nonce(&client).await?;
+        Ok((client, nonce))
+    })?;
     let secret_token_hash = secret_token.hash();
     let secret = PairRequest {
         vault_id: keyring.vault_id(),

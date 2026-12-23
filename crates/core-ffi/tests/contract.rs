@@ -1177,6 +1177,7 @@ fn the_phones_four_flows_round_trip_through_call() {
                 credentials: None,
                 payload: "not-a-pairing-code".to_owned(),
                 short_code: String::new(),
+                ..Default::default()
             }),
         ),
     );

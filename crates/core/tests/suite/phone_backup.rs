@@ -3,6 +3,7 @@ use crate::common;
 use std::collections::BTreeSet;
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_core::CoreError;
 use centraid_media::sealed::{self, CHUNK_BYTES, Class, Name};
 
 use common::*;
@@ -1447,6 +1448,7 @@ fn short_code_pairing_resolves_sealed_envelope_and_backs_up() {
             credentials: None,
             payload: String::new(),
             short_code: code.format(),
+            ..Default::default()
         }),
     ) else {
         panic!("a pairing answers");
@@ -1501,6 +1503,7 @@ fn a_code_issued_in_the_previous_hour_still_pairs() {
             credentials: None,
             payload: String::new(),
             short_code: code.format(),
+            ..Default::default()
         }),
     ) else {
         panic!("a pairing answers");
@@ -1611,4 +1614,67 @@ fn an_address_that_cannot_be_published_is_not_tried_again_on_every_pass() {
 
     drain(&phone, at_home());
     assert!(relay.calls() > paired);
+}
+
+#[test]
+fn a_stopped_pairing_ends_and_leaves_no_gateway() {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let relay = format!("http://{}", silent.local_addr().expect("an address"));
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone_with(dir.path(), |config| {
+        config.with_pkarr_relays(vec![relay.clone()])
+    });
+    let attempt = |attempt: u64, stop: bool| {
+        try_ask(
+            &phone,
+            wire::request::Kind::PairPhone(wire::PairRequest {
+                short_code: "K7QM-4XPD".to_owned(),
+                attempt,
+                stop,
+                ..Default::default()
+            }),
+        )
+    };
+    std::thread::scope(|scope| {
+        let pairing = scope.spawn(|| attempt(7, false));
+        let _held = silent.accept().expect("the lookup reaches the relay");
+        attempt(7, true).expect("a stop answers");
+        assert!(matches!(
+            pairing.join().expect("the attempt ends"),
+            Err(CoreError::Cancelled { .. })
+        ));
+    });
+    assert!(status(&phone).destinations.is_empty());
+
+    attempt(8, true).expect("a stop answers");
+    assert!(
+        matches!(attempt(8, false), Err(CoreError::Cancelled { .. })),
+        "a stop that arrives before its attempt still ends it"
+    );
+}
+
+#[test]
+fn a_stop_ends_only_the_attempt_it_names() {
+    let home = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    let ask_with = |attempt: u64, stop: bool, credentials| {
+        let wire::response::Kind::PairPhone(paired) = ask(
+            &phone,
+            wire::request::Kind::PairPhone(wire::PairRequest {
+                payload: home.payload(),
+                attempt,
+                stop,
+                credentials,
+                ..Default::default()
+            }),
+        ) else {
+            panic!("a pairing answers");
+        };
+        paired
+    };
+    ask_with(1, true, None);
+    let paired = ask_with(2, false, None);
+    assert!(paired.destination.is_some());
+    assert_eq!(status(&phone).destinations.len(), 1);
 }

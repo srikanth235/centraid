@@ -352,6 +352,11 @@ message PairRequest {
   string short_code = 2;
   // The first request prepares credentials. Echo only tokens read back from the device store.
   WriterCredentials credentials = 3;
+  // Names this attempt, so a stop ends it and no other. Zero for an attempt nobody stops.
+  uint64 attempt = 4;
+  // Stop `attempt` and answer empty; the attempt itself answers cancelled. One that has already
+  // sent the code to the gateway finishes, so no pairing lands that the member is not shown.
+  bool stop = 5;
 }
 
 message PairResponse {

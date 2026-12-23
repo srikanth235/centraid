@@ -361,6 +361,7 @@ fn run_restore_drill(
             credentials: None,
             payload: gateway.payload(),
             short_code: String::new(),
+            ..Default::default()
         }),
     ) else {
         panic!("a pairing answers");

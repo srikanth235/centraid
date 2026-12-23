@@ -1663,6 +1663,7 @@ mod tests {
             }),
             claim: None,
             read: None,
+            ..Default::default()
         };
         let paired = gateway.pair(&request, 1).expect("pairs");
         assert_eq!(paired.epoch, 1);

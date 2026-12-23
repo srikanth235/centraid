@@ -77,6 +77,7 @@ pub fn pair(ctx: &Ctx, source: &Source, saved: Vec<wire::GatewayToken>) {
             credentials: Some(wire::WriterCredentials { saved }),
             payload,
             short_code,
+            ..Default::default()
         }),
     );
 }

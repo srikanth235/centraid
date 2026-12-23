@@ -252,7 +252,12 @@ fn run_controlled(
     let seed = seed_of(request)?;
     let mut candidates = discover_slot_candidates(&seed, &request.indices, pkarr_relays, runtime);
     if !request.payload.trim().is_empty() {
-        let payload = pair::resolve_payload(&request.payload, "", pkarr_relays, runtime, false)?;
+        let payload = runtime.block_on(pair::resolve_payload(
+            &request.payload,
+            "",
+            pkarr_relays,
+            false,
+        ))?;
         let matching = candidates
             .iter()
             .position(|c| c.payload.gw == payload.gw)
@@ -274,16 +279,15 @@ fn run_controlled(
         );
     }
     let mut error = None;
-    let first =
-        candidates.iter().enumerate().find_map(|(at, candidate)| {
-            match pair::first_contact(&candidate.payload, runtime) {
-                Ok(client) => Some((at, client)),
-                Err(why) => {
-                    error = Some(why);
-                    None
-                }
+    let first = candidates.iter().enumerate().find_map(|(at, candidate)| {
+        match runtime.block_on(pair::first_contact(&candidate.payload)) {
+            Ok(client) => Some((at, client)),
+            Err(why) => {
+                error = Some(why);
+                None
             }
-        });
+        }
+    });
     let (at, client) = first.ok_or_else(|| error.unwrap_or_else(|| CoreError::Unavailable {
         reason: "no backup gateway was found for these 24 words; scan a gateway's pairing code or check your connection".to_owned(),
     }))?;
@@ -1676,6 +1680,7 @@ mod cancellation_tests {
                     credentials: None,
                     payload: gateway.payload().to_json(),
                     short_code: String::new(),
+                    ..Default::default()
                 }),
             );
             ask(
@@ -2203,6 +2208,7 @@ mod unchecked_tests {
                 credentials: None,
                 payload: gateway.payload().to_json(),
                 short_code: String::new(),
+                ..Default::default()
             }),
         )
         .expect("pairs");

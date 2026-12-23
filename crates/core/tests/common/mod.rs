@@ -312,6 +312,7 @@ pub fn pair_with(handle: &Handle, payload: &str) -> wire::PairResponse {
             credentials: None,
             payload: payload.to_owned(),
             short_code: String::new(),
+            ..Default::default()
         }),
     ) else {
         panic!("a pairing answers");
