@@ -77,6 +77,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -680,7 +681,7 @@ public fun InkButton(
             if (iconKey.isNotEmpty()) {
                 Box(Modifier.clearAndSetSemantics { }) { CentraidIcon(iconKey = iconKey, tint = ink, size = 20.dp) }
             }
-            Text(label, style = kitTextStyle(KitType.Key), color = ink)
+            Text(label, style = kitTextStyle(KitType.Key), color = ink, textAlign = TextAlign.Center)
         }
     }
 }

@@ -81,6 +81,7 @@ import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.theme.centraidDark
+import dev.centraid.android.kit.grown
 import dev.centraid.android.kit.kitTextStyle
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -160,7 +161,10 @@ internal fun rememberRoomText(selectorId: String, value: String, acceptedSeq: Lo
 }
 
 private val CAPTURE_CIRCLE = 32.dp
-internal val CAPTURE_WORDS = CAPTURE_CIRCLE + 18.dp
+private val CAPTURE_GAP = 18.dp
+
+@Composable
+internal fun captureWords(): Dp = CAPTURE_CIRCLE.grown() + CAPTURE_GAP
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -280,14 +284,14 @@ internal fun RoomTextField(
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) CAPTURE_WORDS - CAPTURE_CIRCLE else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) CAPTURE_GAP else 8.dp),
         ) {
         if ((unit || rowMode) && field.label.isNotEmpty()) KitText(field.label, KitType.Row, Surface.ink)
         if (unit) Spacer(Modifier.weight(1f))
         field.preview?.let { glyph ->
             if (inlineCapture) {
-                Box(Modifier.width(CAPTURE_CIRCLE), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(22.dp).border(1.5.dp, appAccent().fill, CircleShape))
+                Box(Modifier.width(CAPTURE_CIRCLE.grown()), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(22.dp.grown()).border(1.5.dp, appAccent().fill, CircleShape))
                 }
             } else {
                 Box(
