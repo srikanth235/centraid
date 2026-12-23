@@ -6266,7 +6266,8 @@ impl RoomScreen for AccountForm {
             wire::RoomTextKind::Line,
             "",
             64,
-        );
+        )
+        .hint(&words::field_account_number_hint(EN));
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
             Explicit {
@@ -6282,11 +6283,11 @@ impl RoomScreen for AccountForm {
         room(wire::RoomKind::Editor, &self.key())
             .title(&self.title())
             .ready(vec![form::ready_to_type(
-                form::form(
+                form::stacked(form::form(
                     vec![name.build(), kind.build(), currency.build(), number.build()],
                     Vec::new(),
                     save,
-                ),
+                )),
                 self.editing.is_none(),
             )])
             .build()

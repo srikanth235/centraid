@@ -266,6 +266,7 @@ catalog! {
     plain field_account_name = ("Account name", "Account name");
     plain field_account_type = ("Type", "Type");
     plain field_account_number = ("Account number · optional", "Account number · optional");
+    plain field_account_number_hint = ("Last four digits are enough", "Last four digits are enough");
     plain field_currency = ("Currency", "Currency");
     plain type_checking = ("Checking", "Checking");
     plain type_savings = ("Savings", "Savings");
