@@ -254,7 +254,7 @@ fn a_chip_remove_and_a_tag_delete_act_at_once_and_one_undo_puts_each_back() {
         .to_owned();
     let shown = last(send(&handle, &shown, tap(&remove)));
     let text = rendered(&shown);
-    assert!(text.contains("status \"Tag removed\""), "{text}");
+    assert!(text.contains("status \"#travel removed\""), "{text}");
     assert!(!body_of(&handle, &one).contains("#travel"));
     assert_eq!(wears(&one), 0, "removed");
     let undo = text

@@ -107,14 +107,10 @@ pub fn today(
     } else {
         words.counts(event_count, task_count)
     };
-    let counts = run_on(
-        connection,
-        &reminders::SMART_COUNTS,
-        &Args::new().day("today", &day),
-    )
-    .ok()
-    .and_then(|answer| answer.rows.into_iter().next())
-    .unwrap_or_default();
+    let counts = reminders::day_args(&zone, &day)
+        .and_then(|args| run_on(connection, &reminders::SMART_COUNTS, &args).ok())
+        .and_then(|answer| answer.rows.into_iter().next())
+        .unwrap_or_default();
     let line = |Line {
                     kind,
                     item,

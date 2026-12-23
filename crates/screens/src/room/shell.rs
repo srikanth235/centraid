@@ -14,7 +14,7 @@ use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen};
 use super::selector::Handler;
 use crate::backup::{line, reading};
 use crate::strings::{
-    Locale, home as home_words, room as words, settings as settings_words, shared,
+    Locale, fill, home as home_words, room as words, settings as settings_words, shared,
 };
 
 pub const HOME: &str = "home";
@@ -78,6 +78,7 @@ pub fn registry_with(secrets: &VaultSecrets) -> Registry {
         .merge(super::person_links::registry())
         .merge(super::around::registry())
         .merge(super::chat::registry())
+        .merge(super::trash::registry())
         .merge(super::home::registry())
         .merge(super::setup::registry())
 }
@@ -515,6 +516,8 @@ impl RoomScreen for ShowDetails {
             shown,
         )
         .build();
+        let door = b.door;
+        let sample = |words: &str, at: &str| fill(words, &[("time", &door.time_at(at))]);
         let on = Self::samples(
             b,
             "section/on",
@@ -522,11 +525,17 @@ impl RoomScreen for ShowDetails {
             [
                 (
                     settings_words::settings_details_sample_task(EN),
-                    settings_words::settings_details_sample_task_when(EN),
+                    sample(
+                        &settings_words::settings_details_sample_task_when(EN),
+                        "09:00",
+                    ),
                 ),
                 (
                     settings_words::settings_details_sample_event(EN),
-                    settings_words::settings_details_sample_event_when(EN),
+                    sample(
+                        &settings_words::settings_details_sample_event_when(EN),
+                        "14:00",
+                    ),
                 ),
             ],
         );

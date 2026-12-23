@@ -264,7 +264,6 @@ impl Check {
         Self::tell_backup(ctx);
     }
 
-    /// `Tuesday 10 November, 21:40`, in the member's zone.
     fn when(ctx: &Ctx, ms: i64) -> String {
         let locale = ctx.locale();
         let zone = FireZone::named(ctx.zone())
@@ -280,10 +279,17 @@ impl Check {
         let day = day_of(&wall);
         let stamp = format!("{day}T{:02}:{:02}", wall.hour, wall.minute);
         let clock = crate::kit::civil::clock_for(locale, &stamp, ctx.hour_cycle());
-        if day == day_of(&zone.wall_clock(Self::now_ms())) {
+        let today = ctx
+            .now_ms()
+            .map(|now| day_of(&zone.wall_clock(now)))
+            .unwrap_or_default();
+        if day == today {
             clock
         } else {
-            format!("{}, {clock}", crate::kit::civil::long_day(locale, &day))
+            format!(
+                "{}, {clock}",
+                crate::kit::civil::short_in_line(locale, &day, &today)
+            )
         }
     }
 

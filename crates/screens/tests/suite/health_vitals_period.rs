@@ -55,7 +55,7 @@ fn a_reading_sits_on_the_phones_own_day_and_a_typed_one_keeps_its_offset() {
     weigh(&handle, "2026-11-25T20:00:00Z", 72.4, "after-midnight");
     let page = rendered(&open_in(&handle, "health/vitals", "Asia/Kolkata"));
     assert!(
-        page.contains("26 Nov") && !page.contains("25 Nov"),
+        page.contains("\"Today\"") && !page.contains("Yesterday"),
         "{page}"
     );
 
@@ -83,7 +83,7 @@ fn the_time_picked_for_a_reading_or_a_workout_is_the_one_saved() {
     assert_eq!(newest_weight(&handle).at, "2026-11-25T21:30:00.000Z");
     let page = rendered(&open_in(&handle, "health/workouts", "Asia/Kolkata"));
     assert!(
-        page.contains("26 November") && !page.contains("25 November"),
+        page.contains("Today") && !page.contains("Yesterday"),
         "{page}"
     );
 }
@@ -140,7 +140,11 @@ fn vitals_show_one_period_at_a_time_and_say_when_it_holds_nothing() {
     let handle = phone(dir.path(), "vitals-period");
 
     let none = rendered(&open(&handle, "health/vitals"));
-    assert_eq!(none.matches("No readings yet").count(), 1, "{none}");
+    assert_eq!(
+        none.matches("Add a weight, blood pressure").count(),
+        1,
+        "{none}"
+    );
     assert!(!none.contains("Nothing in this period"), "{none}");
     assert!(!none.contains("readings yet."), "{none}");
     assert!(!none.contains("choice/period"), "{none}");
@@ -160,7 +164,6 @@ fn vitals_show_one_period_at_a_time_and_say_when_it_holds_nothing() {
         "week",
     )));
     assert!(week.contains("Nothing in this period"), "{week}");
-    assert!(week.contains("20 Nov"), "{week}");
     assert_eq!(week.matches("row #reading/").count(), 0, "{week}");
     assert!(!week.contains("chart #chart/vitals"), "{week}");
 

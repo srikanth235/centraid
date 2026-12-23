@@ -2,9 +2,27 @@
 //! notification says (app-plane §9). Settings and Backup keep their own files.
 
 catalog! {
-    plain act_trashed = ("Moved to trash", "Moved to trash");
-    plain act_restored = ("Restored", "Restored");
-    plain act_done = ("Done", "Done");
+    plain acted_title = ("“{title}”", "“{title}”");
+    plain acted_trashed = ("{what} moved to trash", "{what} moved to trash");
+    plain acted_restored = ("{what} restored", "{what} restored");
+    plain acted_moved = ("{what} moved", "{what} moved");
+    plain acted_renamed = ("Renamed to {what}", "Renamed to {what}");
+    plain acted_merged = ("Merged into {place}", "Merged into {place}");
+    plain acted_starred = ("{what} starred", "{what} starred");
+    plain acted_unstarred = ("{what} unstarred", "{what} unstarred");
+    plain acted_archived = ("{what} archived", "{what} archived");
+    plain acted_unarchived = ("{what} unarchived", "{what} unarchived");
+    plain acted_added_to = ("Added to {place}", "Added to {place}");
+    plain acted_removed_from = ("Removed from {place}", "Removed from {place}");
+    plain acted_linked = ("Linked to {what}", "Linked to {what}");
+    plain acted_unlinked = ("{what} unlinked", "{what} unlinked");
+    plain acted_completed = ("{what} completed", "{what} completed");
+    plain acted_reopened = ("{what} reopened", "{what} reopened");
+    plain acted_canceled = ("{what} canceled", "{what} canceled");
+    plain acted_brought_back = ("{what} is back on", "{what} is back on");
+    plain acted_snoozed = ("{what} snoozed for 1 hour", "{what} snoozed for 1 hour");
+    plain acted_added = ("{what} added", "{what} added");
+    plain acted_saved = ("{what} saved", "{what} saved");
     plain act_undone = ("Undone", "Undone");
     plain act_refused = ("That didn’t work. Try again.", "That didn’t work. Try again.");
     plain act_changed_since = ("This has changed since, so it can’t be undone.", "This has changed since, so it can’t be undone.");

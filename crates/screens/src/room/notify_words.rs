@@ -49,7 +49,7 @@ impl Catalogue {
         };
         let fire = zone.zoned_parts(fire_ms);
         let fire_day = format!("{:04}-{:02}-{:02}", fire.year, fire.month, fire.day);
-        let day_text = self.relative_day(&day, &fire_day);
+        let day_text = civil::short(self.locale, &day, &fire_day);
         let mut text = match time {
             Some(time) => fill(
                 &words::notify_day_at_time(self.locale),
@@ -67,32 +67,6 @@ impl Catalogue {
             );
         }
         text
-    }
-
-    fn relative_day(&self, day: &str, from: &str) -> String {
-        let apart = civil::epoch_day_of(day)
-            .zip(civil::epoch_day_of(from))
-            .map(|(day, from)| day - from);
-        match apart {
-            Some(0) => crate::strings::shared::today(self.locale),
-            Some(1) => crate::strings::shared::tomorrow(self.locale),
-            Some(2..=6) => self.weekday_full(day),
-            _ => civil::short_date(self.locale, day),
-        }
-    }
-
-    fn weekday_full(&self, day: &str) -> String {
-        use crate::strings::shared as s;
-        match civil::iso_weekday_of(day) {
-            Some(1) => s::weekday_full_mon(self.locale),
-            Some(2) => s::weekday_full_tue(self.locale),
-            Some(3) => s::weekday_full_wed(self.locale),
-            Some(4) => s::weekday_full_thu(self.locale),
-            Some(5) => s::weekday_full_fri(self.locale),
-            Some(6) => s::weekday_full_sat(self.locale),
-            Some(7) => s::weekday_full_sun(self.locale),
-            _ => civil::short_date(self.locale, day),
-        }
     }
 }
 
@@ -292,9 +266,18 @@ mod tests {
             body(&ev("2026-12-03"), UTC_NOON),
             "Tomorrow at 09:00 · Home"
         );
-        assert_eq!(body(&ev("2026-12-08"), UTC_NOON), "Tuesday at 09:00 · Home");
-        assert_eq!(body(&ev("2026-12-09"), UTC_NOON), "9 Dec at 09:00 · Home");
-        assert_eq!(body(&ev("2026-12-01"), UTC_NOON), "1 Dec at 09:00 · Home");
+        assert_eq!(
+            body(&ev("2026-12-08"), UTC_NOON),
+            "Tue 8 Dec at 09:00 · Home"
+        );
+        assert_eq!(
+            body(&ev("2026-12-09"), UTC_NOON),
+            "Wed 9 Dec at 09:00 · Home"
+        );
+        assert_eq!(
+            body(&ev("2026-12-01"), UTC_NOON),
+            "Yesterday at 09:00 · Home"
+        );
         // The text is read as of the fire, not as of when it was scheduled.
         assert_eq!(
             body(&ev("2026-12-03"), UTC_NOON + 86_400_000),
@@ -302,7 +285,7 @@ mod tests {
         );
         assert_eq!(
             body(&ev("2026-12-03"), UTC_NOON - 3 * 86_400_000),
-            "Thursday at 09:00 · Home"
+            "Thu 3 Dec at 09:00 · Home"
         );
     }
 

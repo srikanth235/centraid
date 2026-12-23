@@ -1,17 +1,19 @@
-//! The Earlier versions page of a reminder against board VersionsTask: each line says when it was
-//! due, its priority, how long before it sounded and how it repeated.
+//! The Earlier versions page of a reminder against board VersionsTask: each line names what changed.
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::reminders::OPEN_BY_DUE;
 use centraid_domain::read::Args;
 use serde_json::json;
 
-use crate::promise_support::{command, last, phone, push, read, rendered, send, tap};
+use crate::promise_support::{
+    A_SITTING, clock, command, last, phone, phone_at, push, read, rendered, send, tap,
+};
 
 #[test]
 fn each_version_of_a_reminder_says_its_priority_its_lead_and_its_repeat() {
     let dir = tempfile::tempdir().expect("dir");
-    let handle = phone(dir.path(), "history");
+    let clock = clock();
+    let handle = phone_at(dir.path(), "history", clock.clone());
     let task = command(
         &handle,
         "task.add",
@@ -21,12 +23,14 @@ fn each_version_of_a_reminder_says_its_priority_its_lead_and_its_repeat() {
         .as_str()
         .expect("an id")
         .to_owned();
+    clock.advance_ms(A_SITTING);
     command(
         &handle,
         "task.edit",
         json!({ "id": task, "priority": 0, "reminders": [] }),
         "plain",
     );
+    clock.advance_ms(A_SITTING);
     command(
         &handle,
         "task.edit",
@@ -35,9 +39,9 @@ fn each_version_of_a_reminder_says_its_priority_its_lead_and_its_repeat() {
     );
     let page = rendered(&push(&handle, &format!("reminders/task/{task}/versions")));
     for line in [
-        "#version/current \"Repeat set to Monthly\"",
-        "#version/2 \"Priority removed, Alert removed\"",
-        "#version/1 \"Reminder added\"",
+        "#version/current \"Added a repeat\"",
+        "#version/2 \"Removed the priority and alert\"",
+        "#version/1 \"Added the reminder\"",
     ] {
         assert!(page.contains(line), "{line}: {page}");
     }

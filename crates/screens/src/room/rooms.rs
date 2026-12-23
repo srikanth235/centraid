@@ -703,12 +703,17 @@ impl Rooms {
             let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
             if prior_undo_is_current {
                 // A navigation or no-op interaction cannot consume the current undo slot.
-                if let Some(status) = entry.status.as_mut() {
-                    status.undo = true;
-                } else {
-                    entry.status.clone_from(&prior_status);
+                match entry.status.as_mut() {
+                    Some(status) if status.refused => entry.status_undo_generation = None,
+                    Some(status) => {
+                        status.undo = true;
+                        entry.status_undo_generation = prior_status_generation;
+                    }
+                    None => {
+                        entry.status.clone_from(&prior_status);
+                        entry.status_undo_generation = prior_status_generation;
+                    }
                 }
-                entry.status_undo_generation = prior_status_generation;
             } else if let Some(status) = entry.status.as_mut()
                 && status.undo
             {
@@ -2029,6 +2034,8 @@ fn own(entry: &mut Entry, tag: &str, input: &Input, door: &dyn Door) -> Then {
             door,
         };
         super::follow::handle(&mut event, tag)
+            .or_else(|| super::item_menu::handle(&mut event, tag))
+            .or_else(|| super::export::handle(&mut event, tag, input))
             .unwrap_or_else(|| entry.screen.on(&mut event, tag, input))
     };
     match take_outcome(entry, outcome) {
@@ -2121,7 +2128,15 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         if !preserve_status_on_read_failure {
             entry.status = None;
         }
-        sel.fail_closed();
+        let more: std::collections::BTreeSet<String> = room
+            .band
+            .iter()
+            .filter_map(|band| band.more.as_ref())
+            .flat_map(|menu| &menu.sections)
+            .flat_map(|section| &section.items)
+            .map(|item| item.selector_id.clone())
+            .collect();
+        sel.fail_closed(&more);
         if let Some(header) = room.header.as_mut() {
             header.keys.retain(|key| sel.handles(&key.selector_id));
             header.filter = None;
@@ -2132,17 +2147,15 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
                 }
             }
         }
-        if let Some(band) = room.band.as_mut() {
-            band.search_selector_id.clear();
-            band.more_selector_id.clear();
-            band.more = None;
-        }
-        room.search = None;
+        let sentence = super::unread::sentence(
+            &room.key,
+            &crate::strings::shared::read_failed(crate::strings::Locale::En),
+        );
         room.state = Some(if opening {
             wire::room::State::Loading(wire::RoomLoading::default())
         } else {
             wire::room::State::Failed(wire::RoomFailed {
-                sentence: crate::strings::shared::read_failed(crate::strings::Locale::En),
+                sentence,
                 retry_label: crate::strings::shared::kit_retry(crate::strings::Locale::En),
                 retry_selector_id: sel.on(
                     "system/read-retry",

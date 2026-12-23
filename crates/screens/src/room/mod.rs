@@ -6,11 +6,13 @@
 //! The shells draw the room and send `RoomEvent`s; the runtime routes each through the
 //! handler map the build made.
 
+mod acted;
 mod around;
 pub(crate) mod attachments;
 pub mod blocks;
 pub mod calendar;
 pub(crate) mod calendar_chrome;
+mod changes;
 pub mod chat;
 mod chat_draft;
 mod chat_live;
@@ -29,6 +31,7 @@ pub mod frame;
 pub mod health;
 pub mod home;
 pub mod host;
+pub mod item_menu;
 mod item_row;
 pub(crate) mod link_picker;
 pub mod locker;
@@ -59,8 +62,11 @@ pub mod setup;
 pub mod shell;
 pub mod snapshot;
 mod tags;
+mod text_editor;
 pub(crate) mod timeline;
+pub mod trash;
 pub mod ui;
+mod unread;
 mod values;
 pub mod versions;
 pub mod widgets;

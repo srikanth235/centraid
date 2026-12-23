@@ -126,6 +126,10 @@ public fun CentraidRow(
     // A CHIP ALONE goes under the title too (#1202): beside it the subtitle was left a sliver and cut.
     val stackTrailing = rememberLargestText() && (trailing.isNotEmpty() || pending || trailingChips.isNotEmpty())
     val chipUnderFigure = trailing.isNotEmpty() && trailingChips.isNotEmpty()
+    // The trailing words stand on the title's line, so the meta line below has the row's whole width.
+    val trailingOnTitle = !stackTrailing && trailing.isNotEmpty() && onTrailing == null &&
+        trailingChips.isEmpty() && !pending && trailingNote.isEmpty()
+    val metaLines = if (rememberLargestText()) 4 else 2
     // THE FIGURE with its chip and sub-label, the ends aligned to [align].
     @Composable
     fun ColumnScope.TrailingFigure(align: Alignment.Horizontal) {
@@ -198,13 +202,18 @@ public fun CentraidRow(
                 )
             }
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (titleRuns != null) {
-                        Text(titleRuns, style = titleStyle, color = titleInk, maxLines = if (rememberLargestText()) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    } else {
-                        Text(title, style = titleStyle, color = titleInk, maxLines = if (rememberLargestText()) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (titleRuns != null) {
+                            Text(titleRuns, style = titleStyle, color = titleInk, maxLines = if (rememberLargestText()) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        } else {
+                            Text(title, style = titleStyle, color = titleInk, maxLines = if (rememberLargestText()) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        }
+                        if (starred) CentraidIcon("Star", tint = appAccent().text, size = 14.dp, solid = true)
                     }
-                    if (starred) CentraidIcon("Star", tint = appAccent().text, size = 14.dp, solid = true)
+                    if (trailingOnTitle) {
+                        Column(Modifier.padding(start = 8.dp), horizontalAlignment = Alignment.End) { TrailingFigure(Alignment.End) }
+                    }
                 }
                 if (snippet.isNotEmpty()) {
                     if (snippetRuns != null) {
@@ -231,11 +240,11 @@ public fun CentraidRow(
                             overflow = TextOverflow.Ellipsis,
                         )
                     } else if (metaParts.any { it.isNotEmpty() } || metaAccented.isNotEmpty()) {
-                        MetaLine(metaParts, metaAccented, ink = metaInk)
+                        MetaLine(metaParts, metaAccented, ink = metaInk, lines = metaLines)
                     } else if (meta.contains(" · ")) {
-                        MetaLine(listOf(meta), ink = metaInk, lines = 4)
+                        MetaLine(listOf(meta), ink = metaInk, lines = metaLines)
                     } else if (meta.isNotEmpty()) {
-                        KitText(meta, KitType.Meta, metaInk, maxLines = 4)
+                        KitText(meta, KitType.Meta, metaInk, maxLines = metaLines)
                     }
                     if (chipsInline) chips.forEach { StatusChipView(it) }
                 }
@@ -253,7 +262,7 @@ public fun CentraidRow(
             if (!chipUnderFigure && !stackTrailing) {
                 trailingChips.forEach { chip -> StatusChipView(chip, Modifier.align(Alignment.Top).padding(start = 8.dp, top = 2.dp)) }
             }
-            if (!stackTrailing && (trailing.isNotEmpty() || pending)) {
+            if (!stackTrailing && !trailingOnTitle && (trailing.isNotEmpty() || pending)) {
                 // THE FIGURE: right-aligned, with its sub-label under it.
                 Column(
                     Modifier.padding(start = 8.dp).then(

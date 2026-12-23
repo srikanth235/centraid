@@ -134,7 +134,7 @@ fn chat_settings_leads_to_a_trash_that_restores_and_deletes_only_chats() {
         &page,
         tap(&trash_row(&page)[0].purge_selector_id),
     ));
-    assert!(rendered(&sheet).contains("Delete this chat forever?"));
+    assert!(rendered(&sheet).contains("Delete “"));
     let after = last(send(&handle, &sheet, tap("confirm/yes")));
     assert!(trash_row(&after).is_empty());
 

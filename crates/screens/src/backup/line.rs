@@ -543,7 +543,7 @@ pub fn silence(
     let elapsed = now_ms - at;
     if elapsed < MINUTE_MS {
         words_home::device_silent_now(locale)
-    } else if same_day(locale, zone, at, now_ms) {
+    } else if same_day(zone, at, now_ms) {
         fill(
             &words_home::device_silent_for(locale),
             &[("time", &span(locale, elapsed))],
@@ -551,7 +551,7 @@ pub fn silence(
     } else {
         fill(
             &words_home::device_silent_since(locale),
-            &[("day", &since(locale, zone, at, now_ms))],
+            &[("day", &super::stale::day_words(locale, zone, at, now_ms))],
         )
     }
 }
@@ -604,18 +604,8 @@ pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64)
     })
 }
 
-fn same_day(locale: Locale, zone: &str, at_ms: i64, now_ms: i64) -> bool {
-    super::stale::since_day(locale, zone, at_ms) == super::stale::since_day(locale, zone, now_ms)
-}
-
-/// "Friday" within the week, else "Friday 30 October".
-pub(super) fn since(locale: Locale, zone: &str, at_ms: i64, now_ms: i64) -> String {
-    let day = super::stale::since_day(locale, zone, at_ms);
-    if now_ms - at_ms < 6 * DAY_MS {
-        day.split(' ').next().unwrap_or_default().to_owned()
-    } else {
-        day
-    }
+fn same_day(zone: &str, at_ms: i64, now_ms: i64) -> bool {
+    super::stale::local_day(zone, at_ms) == super::stale::local_day(zone, now_ms)
 }
 
 /// THE LINE'S SECOND CLAUSE, IN BYTES (#1144): "All 5.0 GB is backed up.",

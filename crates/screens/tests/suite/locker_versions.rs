@@ -168,9 +168,9 @@ fn the_current_and_earlier_rows_read_strongly_and_the_earlier_one_restores() {
         "{}",
         text(&versions)
     );
-    assert_eq!(listed[0].title, "Password changed");
+    assert_eq!(listed[0].title, "Changed the password");
     assert_eq!(listed[0].meta, "Current version");
-    assert_eq!(listed[1].title, "Item added");
+    assert_eq!(listed[1].title, "Added the item");
     assert!(
         listed.iter().all(|row| !row.trailing.contains("Restore")),
         "{}",

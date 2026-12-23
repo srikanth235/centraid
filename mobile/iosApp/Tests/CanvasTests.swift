@@ -66,8 +66,6 @@ final class CanvasTests: XCTestCase {
         let gb = CalendarGridMath.hourMarks(locale: Locale(identifier: "en_GB"), timeZone: zone)
         XCTAssertEqual(gb[5], CalendarHourMark(hour: "05:00", ampm: ""))
         XCTAssertEqual(gb[12], CalendarHourMark(hour: "12:00", ampm: ""))
-        XCTAssertFalse(KitType.hour.caps)
-        XCTAssertFalse(KitType.ampm.caps)
         XCTAssertLessThan(KitType.ampm.size, KitType.hour.size)
     }
 

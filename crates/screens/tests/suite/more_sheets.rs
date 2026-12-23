@@ -121,7 +121,7 @@ fn move_to_is_not_offered_to_a_record_that_has_nowhere_to_go() {
         .expect("an id")
         .to_owned();
     let workouts = rendered(&promise_open(&handle, "health/workouts"));
-    assert!(workouts.contains("/menu/organize"), "{workouts}");
+    assert!(workouts.contains("/menu/tag"), "{workouts}");
     assert!(!workouts.contains("/menu/move"), "{workouts}");
     let activity = promise_open(&handle, "money");
     let selecting = last(send(&handle, &activity, tap_event("filter/select")));

@@ -38,10 +38,10 @@ catalog! {
     plain contacts_limited = ("Centraid sees only the contacts you chose. Allow all contacts in Settings to bring in everyone.", "Centraid sees only the contacts you chose. Allow all contacts in Settings to bring in everyone.");
     plain reminders_limited = ("Centraid needs full access to your reminders. Turn it on in Settings.", "Centraid needs full access to your reminders. Turn it on in Settings.");
     plain notifications_not_asked = ("Centraid needs to send notifications to remind you.", "Centraid needs to send notifications to remind you.");
-    plain notifications_refused = ("Notifications are off. Turn them on in Settings.", "Notifications are off. Turn them on in Settings.");
+    plain notifications_refused = ("Notifications are off.", "Notifications are off.");
     plain notifications_inexact = ("Alerts may arrive a few minutes late. Allow exact timing in Settings.", "Alerts may arrive a few minutes late. Allow exact timing in Settings.");
     plain notifications_channel_off = ("{channel} alerts are off. Turn them on in Settings.", "{channel} alerts are off. Turn them on in Settings.");
-    plain notifications_reminders_off = ("The Reminders channel is off. Turn it on in Settings.", "The Reminders channel is off. Turn it on in Settings.");
+    plain notifications_reminders_off = ("The Reminders channel is off.", "The Reminders channel is off.");
     plain notifications_backup_channel_fallback = ("Backup", "Backup");
     plain notifications_open_settings = ("Open Settings", "Open Settings");
     plain notifications_restricted = ("This phone does not allow notifications.", "This phone does not allow notifications.");

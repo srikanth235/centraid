@@ -134,7 +134,7 @@ impl Cards {
                 super::notes::note_look(door, sel, key, &card.row, card.home.as_deref(), tap)
             }
             Card::Doc(card) => super::docs::library_look(door, sel, key, card, tap),
-            Card::Payment(card) => super::money::dated_look(sel, key, card, tap),
+            Card::Payment(card) => super::money::dated_look(sel, key, card, tap, &door.today()),
             Card::Workout(card) => super::health::workout_look(
                 door,
                 sel,
@@ -170,7 +170,7 @@ impl Cards {
                     row
                 }
             }
-            Card::Locker(card) => super::locker::item_look(sel, key, card, tap),
+            Card::Locker(card) => super::locker::item_look(sel, key, card, tap, &door.today()),
         })
     }
 }
@@ -179,7 +179,11 @@ impl Cards {
 fn event_words(door: &dyn Door, event: &EventCard) -> String {
     let start = super::calendar::local_wall(door, &event.starts, &event.timing)
         .unwrap_or_else(|| event.starts.clone());
-    let mut parts = vec![civil::day_month(EN, start.get(..10).unwrap_or_default())];
+    let mut parts = vec![civil::short(
+        EN,
+        start.get(..10).unwrap_or_default(),
+        &door.today(),
+    )];
     if event.timing != "all-day"
         && let Some(time) = start.get(11..16)
     {

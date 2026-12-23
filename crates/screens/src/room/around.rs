@@ -496,7 +496,7 @@ pub(super) fn section(
     }
     let mut section = blocks::section(&mut b.sel, "section/around", &shared::around_heading(EN));
     if let Some(day) = &found.day {
-        section = section.count_label(&civil::short_day(EN, day));
+        section = section.count_label(&civil::short(EN, day, &b.door.today()));
     }
     Ok(Some(section.blocks(rows).into_block()))
 }
@@ -555,7 +555,6 @@ impl RoomScreen for Folded {
                 .ready(vec![blocks::empty(
                     blocks::glyph("Link", ""),
                     &shared::around_none(EN),
-                    "",
                     None,
                 )])
                 .build();

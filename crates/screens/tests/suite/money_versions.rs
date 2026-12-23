@@ -3,12 +3,15 @@ use centraid_domain::apps::entity as entity_reads;
 use centraid_domain::read::Args;
 use serde_json::json;
 
-use super::promise_support::{command, last, open, phone, push, read, rendered, send, tap};
+use super::promise_support::{
+    A_SITTING, clock, command, last, open, phone, phone_at, push, read, rendered, send, tap,
+};
 
 #[test]
 fn a_transaction_lists_and_previews_its_earlier_versions() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let handle = phone(dir.path(), "txn-versions");
+    let clock = clock();
+    let handle = phone_at(dir.path(), "txn-versions", clock.clone());
     let account = command(
         &handle,
         "account.add",
@@ -27,6 +30,7 @@ fn a_transaction_lists_and_previews_its_earlier_versions() {
         .as_str()
         .expect("txn id")
         .to_owned();
+    clock.advance_ms(A_SITTING);
     command(
         &handle,
         "txn.edit",
@@ -42,7 +46,7 @@ fn a_transaction_lists_and_previews_its_earlier_versions() {
     assert!(page.contains("Espresso"), "{page}");
     assert!(
         page.contains("#version/current \"Renamed from “Espresso”\"")
-            && page.contains("Transaction added"),
+            && page.contains("Added the transaction"),
         "{page}"
     );
 
@@ -60,6 +64,7 @@ fn a_transaction_lists_and_previews_its_earlier_versions() {
     );
 
     let shown = push(&handle, &format!("money/txn/{txn}/versions/{seq}"));
+    clock.advance_ms(A_SITTING);
     send(&handle, &shown, tap("version/restore"));
     let after = rendered(&open(&handle, &format!("money/txn/{txn}/versions")));
     assert!(
@@ -90,7 +95,8 @@ fn rows(shown: &wire::RoomShown) -> Vec<&wire::RoomRow> {
 #[test]
 fn every_row_of_a_versions_page_reads_its_title_strongly() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let handle = phone(dir.path(), "txn-versions-strong");
+    let clock = clock();
+    let handle = phone_at(dir.path(), "txn-versions-strong", clock.clone());
     let account = command(
         &handle,
         "account.add",
@@ -109,6 +115,7 @@ fn every_row_of_a_versions_page_reads_its_title_strongly() {
         .as_str()
         .expect("txn id")
         .to_owned();
+    clock.advance_ms(A_SITTING);
     command(
         &handle,
         "txn.edit",

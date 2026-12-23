@@ -7,6 +7,7 @@ use centraid_domain::apps::entity::{self, ContainerRow, EntityMeta};
 use centraid_domain::read::Args;
 use serde_json::json;
 
+use super::acted;
 use super::blocks;
 use super::frame::room;
 use super::naming;
@@ -92,14 +93,6 @@ fn mark(home: &Home, place: &ContainerRow) -> wire::RoomMark {
     }
 }
 
-/// “Lisbon trip”, or "3 notes".
-fn named(items: &[EntityMeta]) -> String {
-    match items {
-        [one] if !one.title.trim().is_empty() => format!("“{}”", one.title.trim()),
-        _ => organize::counted(items, items.len()),
-    }
-}
-
 impl MoveTo {
     pub(super) fn new(ids: Vec<String>) -> Self {
         Self {
@@ -159,9 +152,17 @@ impl MoveTo {
         }
     }
 
+    fn what(&self) -> String {
+        let title = self.items.first().map_or("", |item| item.title.as_str());
+        acted::named(title, organize::one_kind(&self.items), self.items.len())
+    }
+
     fn said(&self, place: &str) -> String {
-        let what = named(&self.items);
-        fill(&words::moved_to(EN), &[("what", &what), ("place", place)])
+        let what = self.what();
+        fill(
+            &words::moved_to(EN),
+            &[("what", &what), ("place", &acted::shortened(place))],
+        )
     }
 }
 
@@ -290,7 +291,7 @@ impl RoomScreen for MoveTo {
                     "notebook" => words::moved_out_of_notebook(EN, n),
                     _ => return self.go(e, Vec::new(), "", &self.said(&words::inbox(EN))),
                 };
-                let said = fill(&out, &[("what", &named(&self.items))]);
+                let said = fill(&out, &[("what", &self.what())]);
                 return self.go(e, Vec::new(), "", &said);
             }
             _ => {

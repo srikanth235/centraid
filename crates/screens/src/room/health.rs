@@ -5,11 +5,12 @@ use centraid_domain::apps::{entity as entity_reads, health as reads};
 use centraid_domain::read::Args;
 use serde_json::{Map, Value, json};
 
-use super::blocks::{self, Confirm, glyph};
+use super::blocks::{self, glyph};
 use super::door::Door;
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
+use super::item_menu::{self, ItemMenu};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
@@ -70,18 +71,7 @@ pub fn registry() -> Registry {
         .exact(NEW_READING, || Box::new(ReadingForm::new_reading()))
         .exact(KINDS, || Box::new(WorkoutKindsRoom))
         .exact(EXPORT, || Box::new(ExportChoiceRoom))
-        .exact(TRASH, || Box::new(HealthTrash::default()))
-        .exact("health/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
-            if let Some(rest) = key.strip_prefix("health/trash/purge/")
-                && let Some((id, kind)) = rest.rsplit_once('/')
-                && matches!(kind, "workout" | "reading")
-            {
-                return Some(Box::new(PurgeConfirm {
-                    id: id.to_owned(),
-                    kind: kind.to_owned(),
-                }));
-            }
             if let Some(rest) = key.strip_prefix("health/day/")
                 && let Some(day) = rest.strip_suffix("/edit")
             {
@@ -255,8 +245,7 @@ fn connect_card(b: &mut Build<'_>, apple: String, health_connect: String) -> wir
             icon: "Activity",
             hue: "app.health",
             sentence,
-            action: Some((Handler::Open(CONNECT.to_owned()), label)),
-            tail: first::Tail::None,
+            action: (Handler::Open(CONNECT.to_owned()), label, "Download"),
         },
     )
 }
@@ -401,7 +390,7 @@ impl RoomScreen for ConnectRoom {
                 .title(&words::connect_title(EN))
                 .back(&mut b.sel, &words::title(EN))
                 .ready(vec![
-                    blocks::prose(&read_caption(&status, &b.door.today(), &store)),
+                    blocks::prose(&read_caption(&status, b.door, &b.door.today())),
                     review_access(b),
                 ])
                 .build();
@@ -529,10 +518,7 @@ impl RoomScreen for ExportChoiceRoom {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         let Some(kind) = tag.strip_prefix("health-export:") else {
             return Outcome::default();
         };
@@ -560,7 +546,7 @@ fn review_access(b: &mut Build<'_>) -> wire::RoomBlock {
     )])
 }
 
-fn read_caption(status: &wire::FollowStatus, day: &str, store: &str) -> String {
+fn read_caption(status: &wire::FollowStatus, door: &dyn Door, day: &str) -> String {
     let template = if super::follow::uncertain(status) {
         words::partial_read(EN)
     } else {
@@ -569,8 +555,8 @@ fn read_caption(status: &wire::FollowStatus, day: &str, store: &str) -> String {
     fill(
         &template,
         &[
-            ("day", &crate::kit::civil::long_day(EN, day)),
-            ("store", store),
+            ("day", &crate::kit::civil::long(EN, day, &door.today())),
+            ("store", &store_name(door)),
         ],
     )
 }
@@ -585,7 +571,7 @@ fn store_name(door: &dyn Door) -> String {
 
 fn summary_failed(b: &mut Build<'_>, refused: &str) -> wire::Room {
     room(wire::RoomKind::AppPlace, HEALTH)
-        .title(&words::tab_summary(EN))
+        .title(&words::title(EN))
         .band(health_band(b, HEALTH))
         .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
         .failed(&mut b.sel, refused, &shared::kit_retry(EN))
@@ -599,17 +585,12 @@ fn summary_search(b: &mut Build<'_>, query: &str) -> wire::Room {
     }
     let rows = search_view::rows(b, false);
     let content = if rows.is_empty() && !b.ui.search_pending && !b.ui.search_indexing {
-        vec![blocks::empty(
-            glyph("Search", "app.health"),
-            &words::empty_search_title(EN),
-            &fill(&words::empty_search_body(EN), &[("term", query)]),
-            None,
-        )]
+        vec![blocks::no_match("app.health", query)]
     } else {
         rows
     };
     room(wire::RoomKind::AppPlace, HEALTH)
-        .title(&words::tab_summary(EN))
+        .title(&words::title(EN))
         .band(health_band(b, HEALTH))
         .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
         .ready(content)
@@ -739,19 +720,14 @@ impl RoomScreen for SummaryRoom {
         }
 
         let subtitle = if phone_health_enrolled {
-            read_caption(&status, &day, &store)
+            read_caption(&status, b.door, &day)
         } else if first_open {
             String::new()
         } else {
-            crate::kit::civil::long_day(EN, &day)
-        };
-        let title = if first_open {
-            home_words::app_health(EN)
-        } else {
-            words::tab_summary(EN)
+            crate::kit::civil::long(EN, &day, &b.door.today())
         };
         let frame = room(wire::RoomKind::AppPlace, HEALTH)
-            .title(&title)
+            .title(&words::title(EN))
             .subtitle(&subtitle)
             .band(health_band(b, HEALTH))
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
@@ -830,10 +806,8 @@ fn reading_parts(units: Units, row: &reads::ReadingRow) -> (String, String) {
 
 fn workout_meta(door: &dyn Door, units: Units, workout: &reads::WorkoutSummary) -> String {
     let local = workout_local(door, &workout.starts, workout.offset_min);
-    let mut parts = vec![crate::kit::civil::day_month(
-        EN,
-        local.get(..10).unwrap_or(&local),
-    )];
+    let day = local.get(..10).unwrap_or(&local);
+    let mut parts = vec![crate::kit::civil::short(EN, day, &door.today())];
     parts.extend(workout.distance_m.map(|metres| fmt_distance(units, metres)));
     parts.extend(workout.moving_s.map(crate::kit::quantity::stopwatch));
     parts.join(" · ")
@@ -1081,7 +1055,7 @@ fn summary_cards(
             a11y_label: format!("{label_words}, {figure} {label}"),
             label: label_words,
             icon: metric_icon(&row.metric).to_owned(),
-            when: crate::kit::civil::relative_day(EN, day, today),
+            when: crate::kit::civil::short(EN, day, today),
             value: figure,
             unit: label,
             ..Default::default()
@@ -1436,7 +1410,6 @@ impl RoomScreen for TrendsRoom {
                 blocks::empty(
                     glyph("BarChart2", "app.health"),
                     &words::trends_empty(EN),
-                    "",
                     None,
                 ),
             ]
@@ -1490,20 +1463,6 @@ impl Period {
         }
     }
 
-    fn caption(self, today: &str) -> String {
-        let first = self.first_day(today);
-        if self.months().is_some() {
-            format!(
-                "{} – {} {}",
-                month_short_of(&first),
-                month_short_of(today),
-                today.get(..4).unwrap_or_default()
-            )
-        } else {
-            days_caption(&first, today)
-        }
-    }
-
     const ALL: [(Self, &'static str); 4] = [
         (Self::Week, "week"),
         (Self::Month, "month"),
@@ -1539,16 +1498,6 @@ fn month_first(day: &str, back: i64) -> Option<String> {
         index.div_euclid(12),
         index.rem_euclid(12) + 1
     ))
-}
-
-/// "27 Oct – 2 Nov 2026".
-fn days_caption(first: &str, last: &str) -> String {
-    format!(
-        "{} – {} {}",
-        crate::kit::civil::short_date(EN, first),
-        crate::kit::civil::short_date(EN, last),
-        last.get(..4).unwrap_or_default()
-    )
 }
 
 fn month_short_of(day: &str) -> String {
@@ -1613,22 +1562,17 @@ impl RoomScreen for MetricRoom {
             .strip_prefix("day:")
             .unwrap_or(&today)
             .to_owned();
-        let edit_menu = blocks::menu(
-            "header/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![blocks::menu_item(
-                    &mut b.sel,
-                    "menu/edit",
-                    &words::summary_edit_action(EN),
-                    Handler::Open(format!("health/day/{edit_day}/edit")),
-                )],
-            )],
-            &mut b.sel,
-        );
+        let edit_menu = ItemMenu::new(&mut b.sel, "menu", &edit_day)
+            .own(
+                "edit",
+                &words::summary_edit_action(EN),
+                "Pencil",
+                Handler::Open(format!("health/day/{edit_day}/edit")),
+            )
+            .build();
         let frame = room(wire::RoomKind::PushedPage, &self.key())
             .title(&label_words)
-            .back(&mut b.sel, &words::tab_summary(EN))
+            .back(&mut b.sel, &words::title(EN))
             .menu_key(
                 &mut b.sel,
                 "key/menu",
@@ -1718,12 +1662,7 @@ impl RoomScreen for MetricRoom {
                     when: crate::kit::civil::month_of(EN, &from),
                 });
             }
-            caption = format!(
-                "{} – {} {}",
-                month_short_of(&first),
-                month_short_of(&today),
-                today.get(..4).unwrap_or_default()
-            );
+            caption = crate::kit::civil::months(EN, &first, &today);
         } else {
             let span = if self.period == Period::Month { 30 } else { 7 };
             let first = shift_day(&today, -(span - 1));
@@ -1746,18 +1685,17 @@ impl RoomScreen for MetricRoom {
                         String::new()
                     },
                     x_label,
-                    when: crate::kit::civil::short_day(EN, day),
+                    when: crate::kit::civil::short(EN, day, &today),
                 });
             }
-            caption = days_caption(&first, &today);
+            caption = crate::kit::civil::days(EN, &first, &today, &today);
         }
 
         let mut content = vec![range_choice];
         if bars.is_empty() {
             content.push(blocks::empty(
                 glyph(metric_icon(&metric), "app.health"),
-                &words::period_empty_title(EN),
-                &caption,
+                &words::period_empty(EN),
                 None,
             ));
             return frame.ready(content).build();
@@ -2061,7 +1999,7 @@ impl RoomScreen for DayFiguresForm {
         let form_block = form::form(fields_out, Vec::new(), Save::Explicit(save));
         room(wire::RoomKind::Editor, &self.key())
             .title(&words::day_figures_title(EN))
-            .subtitle(&crate::kit::civil::long_day(EN, &self.day))
+            .subtitle(&crate::kit::civil::long(EN, &self.day, &b.door.today()))
             .ready(vec![form_block])
             .build()
     }
@@ -2216,12 +2154,7 @@ impl RoomScreen for WorkoutsRoom {
             let selecting = b.ui.selecting();
             let mut content = search_view::rows(b, selecting);
             if content.is_empty() {
-                content.push(blocks::empty(
-                    glyph("Search", "app.health"),
-                    &words::empty_search_title(EN),
-                    &fill(&words::empty_search_body(EN), &[("term", &query)]),
-                    None,
-                ));
+                content.push(blocks::no_match("app.health", &query));
             }
             let ids: Vec<String> =
                 b.ui.search_hits()
@@ -2256,6 +2189,7 @@ impl RoomScreen for WorkoutsRoom {
                 return room(wire::RoomKind::AppPlace, WORKOUTS)
                     .title(&words::workouts_title(EN))
                     .band(health_band(b, WORKOUTS))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -2282,7 +2216,6 @@ impl RoomScreen for WorkoutsRoom {
             } else {
                 vec![blocks::empty(
                     glyph("Activity", "app.health"),
-                    &words::workouts_empty_title(EN),
                     &words::workouts_empty_body(EN),
                     Some(blocks::action(
                         &mut b.sel,
@@ -2299,77 +2232,15 @@ impl RoomScreen for WorkoutsRoom {
                 .iter()
                 .map(|w| {
                     let id = &w.id;
-                    let starred = w.starred_at.is_some();
-                    let star_act = if starred {
-                        Act::new(
-                            "flag.clear/starred",
-                            json!({ "flag": "starred", "ids": [id] }),
-                        )
-                    } else {
-                        Act::new(
-                            "flag.set/starred",
-                            json!({ "flag": "starred", "ids": [id] }),
-                        )
-                    };
-                    let mut trash_item = blocks::menu_item(
+                    let menu = workout_menu(
                         &mut b.sel,
-                        &format!("row/{id}/menu/trash"),
-                        &shared::trash_move(EN),
-                        Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-                    );
-                    trash_item.destructive = true;
-                    let mut menu_items = vec![
-                        blocks::menu_item(
-                            &mut b.sel,
-                            &format!("row/{id}/menu/open"),
-                            &shared::kit_open(EN),
-                            Handler::Open(format!("health/workout/{id}")),
-                        ),
-                        blocks::menu_item(
-                            &mut b.sel,
-                            &format!("row/{id}/menu/edit"),
-                            &words::workout_menu_edit(EN),
-                            Handler::Open(format!("health/workout/{id}/edit")),
-                        ),
-                        blocks::menu_item(
-                            &mut b.sel,
-                            &format!("row/{id}/menu/star"),
-                            &if starred {
-                                words::workout_menu_unstar(EN)
-                            } else {
-                                words::workout_menu_star(EN)
-                            },
-                            Handler::Act(star_act),
-                        ),
-                    ];
-                    if super::organize::can_organize("workout") {
-                        menu_items.push(blocks::menu_item(
-                            &mut b.sel,
-                            &format!("row/{id}/menu/organize"),
-                            &shared::organize(EN),
-                            Handler::Open(super::organize::route(std::slice::from_ref(id))),
-                        ));
-                        menu_items.extend(super::organize::move_item(
-                            &mut b.sel,
-                            &format!("row/{id}/menu/move"),
-                            "workout",
-                            std::slice::from_ref(id),
-                        ));
-                    }
-                    if !selecting {
-                        menu_items.push(blocks::menu_item(
-                            &mut b.sel,
-                            &format!("row/{id}/menu/select"),
-                            &shared::menu_select(EN),
-                            Handler::SelectWith(id.clone()),
-                        ));
-                        menu_items.push(trash_item);
-                    }
-                    let menu = blocks::menu(
                         &format!("row/{id}/menu"),
-                        vec![blocks::menu_section("", menu_items)],
-                        &mut b.sel,
-                    );
+                        id,
+                        w.starred_at.is_some(),
+                    )
+                    .select(id)
+                    .trash(item_menu::to_trash(id, false))
+                    .build();
                     let tap = if selecting {
                         Handler::Pick(id.clone())
                     } else {
@@ -2409,7 +2280,7 @@ impl RoomScreen for WorkoutsRoom {
             blocks_out.insert(0, review_access(b));
         }
         let subtitle = if status.enrolled {
-            read_caption(&status, &b.door.today(), &store_name(b.door))
+            read_caption(&status, b.door, &b.door.today())
         } else {
             String::new()
         };
@@ -2536,6 +2407,56 @@ pub(super) fn name_of(door: &dyn Door, id: &str) -> Option<String> {
     ))
 }
 
+/// What each trashed reading and workout is called, and its icon.
+fn trashed_words(door: &dyn Door, row: &reads::TrashedHealth) -> (String, &'static str) {
+    if let (Some(metric), Some(value)) = (&row.metric, row.value) {
+        let value = fmt_metric_value(
+            member_units(door),
+            metric,
+            row.unit.as_deref().unwrap_or_default(),
+            value,
+            row.value2,
+        );
+        return (
+            format!("{} · {value}", metric_label(metric)),
+            metric_icon(metric),
+        );
+    }
+    let title = match (&row.workout_kind, &row.starts) {
+        (Some(kind), Some(starts)) => workout_name(door, &row.title, kind, starts, row.offset_min),
+        _ => row.title.clone(),
+    };
+    (title, "Gym")
+}
+
+pub(super) fn trash_names(
+    b: &mut Build<'_>,
+    loaded: usize,
+) -> Result<BTreeMap<String, (String, &'static str)>, super::door::Refused> {
+    let page = b.pages(
+        &reads::TRASH_NAMES,
+        &Args::new(),
+        loaded,
+        super::screen::LastPage::Trim,
+    )?;
+    Ok(page
+        .rows
+        .into_iter()
+        .map(|row| {
+            let words = trashed_words(b.door, &row);
+            (row.id, words)
+        })
+        .collect())
+}
+
+pub(super) fn trashed_name(
+    b: &mut Build<'_>,
+    id: &str,
+) -> Result<Option<(String, &'static str)>, super::door::Refused> {
+    let found = b.run(&reads::TRASHED_NAME, &Args::new().text("id", id))?;
+    Ok(found.rows.first().map(|row| trashed_words(b.door, row)))
+}
+
 fn workout_card(
     label: &str,
     (value, unit): (String, String),
@@ -2563,7 +2484,6 @@ impl WorkoutDetailRoom {
             .ready(vec![blocks::empty(
                 glyph("Gym", "app.health"),
                 &words::workout_gone(EN),
-                "",
                 None,
             )])
             .build()
@@ -2623,12 +2543,18 @@ impl RoomScreen for WorkoutDetailRoom {
             })
             .unwrap_or_default();
         let when = if to.is_empty() {
-            format!("{}, {from}", crate::kit::civil::day_month(EN, &start_day))
+            format!(
+                "{}, {from}",
+                crate::kit::civil::short(EN, &start_day, &b.door.today())
+            )
         } else {
             fill(
                 &words::workout_span(EN),
                 &[
-                    ("day", &crate::kit::civil::day_month(EN, &start_day)),
+                    (
+                        "day",
+                        &crate::kit::civil::short(EN, &start_day, &b.door.today()),
+                    ),
                     ("from", &from),
                     ("to", &to),
                 ],
@@ -2784,61 +2710,9 @@ impl RoomScreen for WorkoutDetailRoom {
             blocks_out.push(blocks::origin(&mut b.sel, &line, None));
         }
 
-        let starred = detail.starred_at.is_some();
-        let star_act = if starred {
-            Act::new(
-                "flag.clear/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
-            )
-        } else {
-            Act::new(
-                "flag.set/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
-            )
-        };
-        let mut trash = blocks::iconed_item(
-            blocks::menu_item(
-                &mut b.sel,
-                "menu/trash",
-                &shared::trash_move(EN),
-                Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
-            ),
-            "Trash",
-        );
-        trash.destructive = true;
-        let menu = blocks::menu(
-            "header/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::iconed_item(
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "menu/share",
-                            &words::workout_share(EN),
-                            Handler::Tag("share".to_owned()),
-                        ),
-                        "Share",
-                    ),
-                    blocks::iconed_item(
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "menu/star",
-                            &if starred {
-                                words::workout_menu_unstar(EN)
-                            } else {
-                                words::workout_menu_star(EN)
-                            },
-                            Handler::Act(star_act),
-                        ),
-                        "Star",
-                    ),
-                    super::link_picker::menu_item(&mut b.sel, "menu", &self.id),
-                    trash,
-                ],
-            )],
-            &mut b.sel,
-        );
+        let menu = workout_menu(&mut b.sel, "menu", &self.id, detail.starred_at.is_some())
+            .trash(item_menu::to_trash(&self.id, true))
+            .build();
 
         room(wire::RoomKind::PushedPage, &self.key())
             .back(&mut b.sel, &words::workouts_title(EN))
@@ -2859,78 +2733,79 @@ impl RoomScreen for WorkoutDetailRoom {
         if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
             return outcome;
         }
-        match tag {
-            "share" => self.share(e),
-            _ => Outcome::default(),
-        }
+        Outcome::default()
     }
 }
 
-impl WorkoutDetailRoom {
-    fn share(&self, e: &mut Event<'_>) -> Outcome {
-        let Ok(reader) = e.door.reader() else {
-            return Outcome::refuse(&shared::read_failed(EN));
-        };
-        let Some(detail) = reader
-            .run(&reads::WORKOUT_BY_ID, &Args::new().text("id", &self.id))
-            .ok()
-            .and_then(|answer| answer.rows.into_iter().next())
-        else {
-            return Outcome::refuse(&words::workout_gone(EN));
-        };
-        let kind = reader
-            .run(
-                &entity_reads::META_BY_ID,
-                &Args::new().text("id", &detail.type_id),
-            )
-            .ok()
-            .and_then(|answer| answer.rows.into_iter().next())
-            .map(|meta| meta.title)
-            .unwrap_or_default();
-        let title = workout_name(
-            e.door,
-            &detail.title,
-            &kind,
-            &detail.starts,
-            detail.offset_min,
-        );
-        let day = e
-            .door
-            .wall_time(&detail.starts)
-            .unwrap_or_else(|| detail.starts.clone());
-        let day = day.get(..10).unwrap_or(&day);
-        let mut lines = vec![format!(
-            "{} {}",
-            crate::kit::civil::day_month(EN, day),
-            day.get(..4).unwrap_or_default()
-        )];
-        if let Some(metres) = detail.distance_m {
-            lines.push(format!(
-                "{}: {}",
-                words::workout_distance_label(EN),
-                distance_words(e.door, metres)
-            ));
-        }
-        if let Some(secs) = detail.moving_s {
-            lines.push(format!(
-                "{}: {}",
-                words::workout_time_label(EN),
-                crate::kit::quantity::stopwatch(secs)
-            ));
-        }
-        super::export::share(
-            &title,
-            "workout",
-            Some(&lines.join("\n")),
-            &words::workout_shared(EN),
+fn workout_menu<'a>(
+    sel: &'a mut super::selector::Sel,
+    at: &str,
+    id: &str,
+    starred: bool,
+) -> ItemMenu<'a> {
+    ItemMenu::new(sel, at, id)
+        .share()
+        .star(starred)
+        .tag()
+        .link()
+        .history(&format!("health/workout/{id}"))
+}
+
+pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
+    let Ok(reader) = e.door.reader() else {
+        return Outcome::refuse(&shared::read_failed(EN));
+    };
+    let Some(detail) = reader
+        .run(&reads::WORKOUT_BY_ID, &Args::new().text("id", id))
+        .ok()
+        .and_then(|answer| answer.rows.into_iter().next())
+    else {
+        return Outcome::refuse(&words::workout_gone(EN));
+    };
+    let kind = reader
+        .run(
+            &entity_reads::META_BY_ID,
+            &Args::new().text("id", &detail.type_id),
         )
+        .ok()
+        .and_then(|answer| answer.rows.into_iter().next())
+        .map(|meta| meta.title)
+        .unwrap_or_default();
+    let title = workout_name(
+        e.door,
+        &detail.title,
+        &kind,
+        &detail.starts,
+        detail.offset_min,
+    );
+    let mut lines = vec![crate::kit::civil::short(
+        EN,
+        &e.door.local_day(&detail.starts),
+        "",
+    )];
+    if let Some(metres) = detail.distance_m {
+        lines.push(format!(
+            "{}: {}",
+            words::workout_distance_label(EN),
+            distance_words(e.door, metres)
+        ));
     }
+    if let Some(secs) = detail.moving_s {
+        lines.push(format!(
+            "{}: {}",
+            words::workout_time_label(EN),
+            crate::kit::quantity::stopwatch(secs)
+        ));
+    }
+    super::export::share(
+        &title,
+        "workout",
+        Some(&lines.join("\n")),
+        &words::workout_shared(EN),
+    )
 }
 
 fn workout_figure_label(name: &str) -> String {
@@ -3164,19 +3039,12 @@ impl RoomScreen for WorkoutForm {
             .build(),
             {
                 let starts = b.ui.fields.value("starts").unwrap_or_default().to_owned();
-                let display = crate::kit::civil::editor_instant(&starts, None, b.door.time_zone())
-                    .map_or_else(|| starts.clone(), |at| super::said::moment(EN, b.door, &at));
                 form::moment(
                     &mut b.sel,
-                    b.door.hour_cycle(),
+                    b.door,
                     "starts",
                     &words::workout_starts_label(EN),
-                    wire::RoomMoment {
-                        kind: wire::RoomMomentKind::DayTime as i32,
-                        value: starts,
-                        display,
-                        ..wire::RoomMoment::default()
-                    },
+                    form::When::DayTime(&starts),
                 )
                 .build()
             },
@@ -3245,7 +3113,10 @@ impl RoomScreen for WorkoutForm {
                 drafted: self.drafted,
             },
         );
-        let form_block = form::form(form_fields, Vec::new(), Save::Explicit(save));
+        let form_block = form::ready_to_type(
+            form::form(form_fields, Vec::new(), Save::Explicit(save)),
+            self.id.is_none(),
+        );
 
         let title = if self.id.is_some() {
             words::workout_edit(EN)
@@ -3524,7 +3395,6 @@ impl RoomScreen for VitalsRoom {
         if page.rows.is_empty() {
             blocks_out.push(blocks::empty(
                 glyph("Activity", "app.health"),
-                &words::vitals_empty_title(EN),
                 &words::vitals_empty_body(EN),
                 Some(blocks::action(
                     &mut b.sel,
@@ -3551,8 +3421,7 @@ impl RoomScreen for VitalsRoom {
         if shown.is_empty() && !page.rows.is_empty() {
             blocks_out.push(blocks::empty(
                 glyph("Activity", "app.health"),
-                &words::period_empty_title(EN),
-                &period.caption(&today),
+                &words::period_empty(EN),
                 None,
             ));
         }
@@ -3570,7 +3439,7 @@ impl RoomScreen for VitalsRoom {
                         .map_or(idx as f64, |(instant, first)| {
                             (instant - first) as f64 / 86_400_000.0
                         });
-                    let day = crate::kit::civil::short_date(EN, &b.door.local_day(&r.at));
+                    let day = super::said::day(EN, b.door, &r.at);
                     wire::RoomChartPoint {
                         id: format!("reading:{}", r.id),
                         x,
@@ -3622,7 +3491,7 @@ impl RoomScreen for VitalsRoom {
                 .iter()
                 .map(|r| {
                     let formatted = fmt_metric_value(units, &r.metric, &r.unit, r.value, r.value2);
-                    let day = crate::kit::civil::short_date(EN, &b.door.local_day(&r.at));
+                    let day = super::said::day(EN, b.door, &r.at);
                     let meta = match r.context.as_deref() {
                         Some(ctx) => format!("{day} · {ctx}"),
                         None => day,
@@ -3965,22 +3834,12 @@ impl RoomScreen for ReadingForm {
         }
         form_fields.push({
             let at = b.ui.fields.value("at").unwrap_or_default().to_owned();
-            let display = crate::kit::civil::editor_instant(&at, None, b.door.time_zone())
-                .map_or_else(
-                    || at.clone(),
-                    |instant| super::said::moment(EN, b.door, &instant),
-                );
             form::moment(
                 &mut b.sel,
-                b.door.hour_cycle(),
+                b.door,
                 "at",
                 &words::reading_at_label(EN),
-                wire::RoomMoment {
-                    kind: wire::RoomMomentKind::DayTime as i32,
-                    value: at,
-                    display,
-                    ..wire::RoomMoment::default()
-                },
+                form::When::DayTime(&at),
             )
             .build()
         });
@@ -4011,7 +3870,10 @@ impl RoomScreen for ReadingForm {
                 drafted: self.drafted,
             },
         );
-        blocks_out.push(form::form(form_fields, Vec::new(), Save::Explicit(save)));
+        blocks_out.push(form::ready_to_type(
+            form::form(form_fields, Vec::new(), Save::Explicit(save)),
+            self.id.is_none(),
+        ));
 
         let title = if self.id.is_some() {
             words::reading_edit(EN)
@@ -4170,7 +4032,6 @@ impl RoomScreen for WorkoutKindsRoom {
         let blocks_out = if kinds.is_empty() {
             vec![blocks::empty(
                 glyph("Activity", "app.health"),
-                &words::kinds_empty_title(EN),
                 &words::kinds_empty_body(EN),
                 None,
             )]
@@ -4187,27 +4048,20 @@ impl RoomScreen for WorkoutKindsRoom {
                         .and_then(|a| a.rows.into_iter().next())
                         .unwrap_or(0);
                     let meta = words::kind_workouts(EN, u64::try_from(count).unwrap_or(0));
-                    let menu = blocks::menu(
-                        &format!("kind/{}/menu", k.id),
-                        vec![blocks::menu_section(
-                            "",
-                            vec![
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("kind/{}/rename", k.id),
-                                    &words::kind_rename(EN),
-                                    Handler::Open(super::naming::rename_route(&k.id)),
-                                ),
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("kind/{}/merge", k.id),
-                                    &words::kind_merge(EN),
-                                    Handler::Open(format!("health/kind/{}/merge", k.id)),
-                                ),
-                            ],
-                        )],
-                        &mut b.sel,
-                    );
+                    let menu = ItemMenu::new(&mut b.sel, &format!("kind/{}/menu", k.id), &k.id)
+                        .own(
+                            "rename",
+                            &words::kind_rename(EN),
+                            "Pencil",
+                            Handler::Open(super::naming::rename_route(&k.id)),
+                        )
+                        .own(
+                            "merge",
+                            &words::kind_merge(EN),
+                            "GitBranch",
+                            Handler::Open(format!("health/kind/{}/merge", k.id)),
+                        )
+                        .build();
                     blocks::row(
                         &mut b.sel,
                         &format!("kind/{}", k.id),
@@ -4274,215 +4128,6 @@ impl RoomScreen for WorkoutKindMergePick {
                 .into_block(),
             ])
             .build()
-    }
-}
-
-#[derive(Default)]
-struct HealthTrash {
-    loaded: usize,
-}
-
-impl HealthTrash {
-    fn page_size(&self) -> usize {
-        if self.loaded == 0 { 50 } else { self.loaded }
-    }
-}
-
-impl RoomScreen for HealthTrash {
-    fn key(&self) -> String {
-        TRASH.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let page = match b.reload(&reads::TRASH, &Args::new(), self.page_size()) {
-            Ok(ans) => ans,
-            Err(refused) => {
-                return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&shared::trash_title(EN))
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let blocks_out = if page.rows.is_empty() {
-            vec![blocks::empty(
-                glyph("Trash", ""),
-                &shared::trash_empty_headline(EN),
-                &shared::trash_empty_state_body(EN),
-                None,
-            )]
-        } else {
-            let units = member_units(b.door);
-            let rows: Vec<wire::RoomTrashRow> = page
-                .rows
-                .iter()
-                .map(|item| {
-                    let reading = (item.kind == "reading")
-                        .then(|| {
-                            b.run(&reads::TRASHED_READING, &Args::new().text("id", &item.id))
-                                .ok()?
-                                .rows
-                                .into_iter()
-                                .next()
-                        })
-                        .flatten();
-                    let named = match &reading {
-                        Some(reading) => Some(format!(
-                            "{} · {}",
-                            metric_label(&reading.metric),
-                            fmt_metric_value(
-                                units,
-                                &reading.metric,
-                                &reading.unit,
-                                reading.value,
-                                reading.value2
-                            )
-                        )),
-                        None => (item.kind == "workout")
-                            .then(|| name_of(b.door, &item.id))
-                            .flatten(),
-                    };
-                    let title = named.unwrap_or_else(|| {
-                        if item.kind == "reading" {
-                            shared::trash_bare_reading(EN)
-                        } else if item.title.is_empty() {
-                            shared::trash_untitled(EN)
-                        } else {
-                            item.title.clone()
-                        }
-                    });
-                    let meta = super::said::trash_line(EN, b.door, &item.purge_at);
-                    let mut drawn = blocks::trash_row(
-                        &mut b.sel,
-                        &format!("trash/{}", item.id),
-                        &title,
-                        &meta,
-                        Handler::Act(Act::new("entity.restore", json!({ "ids": [item.id] }))),
-                        Handler::Open(format!("health/trash/purge/{}/{}", item.id, item.kind)),
-                    );
-                    if let Some(reading) = &reading {
-                        let symbol = metric_icon(&reading.metric);
-                        drawn.mark = Some(blocks::glyph_mark(symbol, "health"));
-                    }
-                    drawn
-                })
-                .collect();
-            let empty_action = Some(blocks::destructive(
-                &mut b.sel,
-                "trash/empty",
-                &shared::trash_empty_action(EN),
-                "Trash",
-                Handler::Open("health/trash/empty".to_owned()),
-            ));
-            let mut trash = blocks::trash(blocks::glyph("Gym", "health"), rows, empty_action);
-            if page.next.is_some() {
-                trash.next_page_selector_id = b.sel.next_page("trash/next", "trash");
-            }
-            vec![blocks::trash_block(trash)]
-        };
-        room(wire::RoomKind::PushedPage, TRASH)
-            .title(&shared::trash_title(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .ready(blocks_out)
-            .build()
-    }
-
-    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag.starts_with("next:") {
-            self.loaded = self.page_size().saturating_add(50);
-        }
-        Outcome::default()
-    }
-}
-
-struct PurgeConfirm {
-    id: String,
-    kind: String,
-}
-
-impl RoomScreen for PurgeConfirm {
-    fn key(&self) -> String {
-        format!("health/trash/purge/{}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let noun = match self.kind.as_str() {
-            "reading" => shared::trash_noun_reading(EN),
-            "workout" => shared::trash_noun_workout(EN),
-            _ => shared::trash_noun_item(EN),
-        };
-        let title = fill(&shared::trash_purge_title(EN), &[("noun", &noun)]);
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &title,
-                body: &words::trash_purge_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_purge(EN),
-                confirm: Handler::Tag("purge:confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "purge:confirm" {
-            return Outcome::default();
-        }
-        match e
-            .door
-            .act(&Act::new("entity.purge", json!({ "id": self.id })))
-        {
-            Ok(_) => Outcome::pop(),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
-    }
-}
-
-struct EmptyTrashConfirm;
-
-impl RoomScreen for EmptyTrashConfirm {
-    fn key(&self) -> String {
-        "health/trash/empty".to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &shared::trash_empty_title(EN),
-                body: &shared::trash_empty_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_empty_action(EN),
-                confirm: Handler::Tag("empty:confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&shared::trash_empty_title(EN))
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "empty:confirm" {
-            return Outcome::default();
-        }
-        match e.door.act(&Act::new(
-            "entity.empty_trash",
-            json!({ "kind": "workout", "with_kind": "reading" }),
-        )) {
-            Ok(_) => Outcome::pop(),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
     }
 }
 

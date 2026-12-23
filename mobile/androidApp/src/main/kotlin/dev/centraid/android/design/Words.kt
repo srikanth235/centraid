@@ -39,7 +39,7 @@ public object KitWords {
     public const val HEALTH_CONNECT_RATIONALE_TITLE: String = "Health Connect"
     public const val HEALTH_CONNECT_RATIONALE_CONTINUE: String = "Continue"
     public const val HEALTH_LABEL: String = "Health"
-    public const val FOLLOW_HEALTH_NOTE: String = "Connect your phone’s health data to read it here."
+    public const val FOLLOW_HEALTH_NOTE: String = "Health copies what you allow into your vault on this phone. Nothing is sent back."
     public const val JUMP_TO_LETTER: String = "Jump to letter"
     public const val LOADING_MORE: String = "Loading more"
     public const val NEXT: String = "Next"

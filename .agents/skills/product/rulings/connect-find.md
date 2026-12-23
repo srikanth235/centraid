@@ -2,7 +2,7 @@
 
 ## Which relationships are intentional?
 
-Use one picker for linkable records (#1214, 2026-11-26), opened by "Link to…" in every item's menu and at the end of its Linked section. Show both ends of links, guests, places and people in photos. A guest need not have an email address. Keep Chat threads out of the picker. A capture filed with its parent has a different lifetime from a link.
+Use one picker for linkable records (#1214, 2026-11-26), opened by "Link to…" at the end of an item's Linked section and, outside Locker, in its menu. Show both ends of links, guests, places and people in photos. A guest need not have an email address. Keep Chat threads out of the picker. A capture filed with its parent has a different lifetime from a link.
 
 An item's page has two sections and no more (#1301, 2026-12-23).
 

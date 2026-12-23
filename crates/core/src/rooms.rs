@@ -47,6 +47,8 @@ pub struct LockerEarlierFieldPreview {
     pub revealable: bool,
     /// Whether this field differs from the version it was read against, the live item when none.
     pub changed: bool,
+    /// Whether that version no longer holds the field.
+    pub gone: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,6 +208,13 @@ pub trait RoomCtx {
         seq: i64,
         field_id: &str,
     ) -> Result<zeroize::Zeroizing<String>>;
+
+    /// A record as it is now, in the shape the history keeps its versions in, so the two compare.
+    /// Refused for a Locker item: only Locker reads its own.
+    ///
+    /// # Errors
+    /// There is no such record, or it is a Locker item.
+    fn live_state(&self, id: &str) -> Result<serde_json::Value>;
 
     /// A masked, typed preview of a historical Locker item. It contains no sealed ciphertext,
     /// OTP seed or passkey private key and grants no reveal capability.

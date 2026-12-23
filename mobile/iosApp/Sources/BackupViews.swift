@@ -354,7 +354,7 @@ struct BackupHomeView: View {
 
     // MARK: groups
 
-    /// ONE GROUP: its name in the small caps rung over one card of rows.
+    /// One group: its name over one card of rows.
     @ViewBuilder
     private func group<Content: View>(_ heading: String, @ViewBuilder content: () -> Content) -> some View {
         if !heading.isEmpty {

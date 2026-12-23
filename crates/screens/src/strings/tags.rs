@@ -5,7 +5,6 @@ catalog! {
     counted apps_count = ("1 app", "{n} apps");
     plain items_in_apps = ("{items} in {apps}", "{items} in {apps}");
     plain see_all = ("See all {n}", "See all {n}");
-    plain empty_title = ("Nothing has this tag", "Nothing has this tag");
     plain empty_body = ("Tag an item to see it here.", "Tag an item to see it here.");
     plain menu_rename = ("Rename", "Rename");
     plain menu_merge = ("Merge", "Merge");

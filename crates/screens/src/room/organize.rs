@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::{cards, entity, notes};
+use centraid_domain::apps::{Held, cards, entity, notes};
 use centraid_domain::read::Args;
 use serde_json::json;
 
@@ -38,18 +38,6 @@ pub(super) fn container_of(kind: &str) -> Option<&'static str> {
 #[must_use]
 pub fn can_move(kind: &str) -> bool {
     container_of(kind).is_some()
-}
-
-/// Whether this kind can wear a tag under the current `tagged('*', 'tag')` edge shape.
-#[must_use]
-pub fn can_tag(kind: &str) -> bool {
-    centraid_vault::model::Kind::parse(kind).is_some_and(centraid_vault::model::Kind::is_link_end)
-}
-
-/// Whether either shared organize verb applies to this kind.
-#[must_use]
-pub fn can_organize(kind: &str) -> bool {
-    can_move(kind) || can_tag(kind)
 }
 
 /// The shared organizer route for a non-empty set of selected item ids.
@@ -145,23 +133,19 @@ pub(super) fn metas(b: &mut Build<'_>, ids: &[String]) -> Result<Vec<entity::Ent
     Ok(found)
 }
 
-/// "1 note" or "3 items", for `n` items that `metas` tells the kinds of.
-pub(super) fn counted(metas: &[entity::EntityMeta], n: usize) -> String {
-    let one = metas
+/// The kind `metas` share, or none when they are of several.
+pub(super) fn one_kind(metas: &[entity::EntityMeta]) -> &str {
+    metas
         .first()
-        .filter(|first| metas.iter().all(|meta| meta.kind == first.kind));
-    let decl = one.and_then(|meta| {
-        centraid_domain::KINDS
-            .iter()
-            .find(|decl| decl.id == meta.kind)
-    });
-    let noun = match (decl, n) {
-        (Some(decl), 1) => decl.noun,
-        (Some(decl), _) => decl.plural,
-        (None, 1) => "item",
-        (None, _) => "items",
-    };
-    format!("{n} {noun}")
+        .filter(|first| metas.iter().all(|meta| meta.kind == first.kind))
+        .map_or("", |first| first.kind.as_str())
+}
+
+fn counted(metas: &[entity::EntityMeta], n: usize) -> String {
+    super::trash::counted(&Held {
+        kind: one_kind(metas).to_owned(),
+        count: i64::try_from(n).unwrap_or(i64::MAX),
+    })
 }
 
 const TAG_FIELD: &str = "tag-field";
@@ -332,7 +316,13 @@ pub fn tag_on(e: &mut Event<'_>, ids: &[String], tag: &str) -> Option<Outcome> {
             if let Some(label) = other.strip_prefix("remove:") {
                 let act = Act::new("tag.remove", json!({ "ids": ids, "label": label }));
                 return Some(match e.door.act(&act) {
-                    Ok(done) => Outcome::done(&shared::tag_removed(EN), done.undo),
+                    Ok(done) => {
+                        let said = crate::strings::fill(
+                            &crate::strings::tags::removed(EN),
+                            &[("tag", label)],
+                        );
+                        Outcome::done(&said, done.undo)
+                    }
                     Err(refused) => Outcome::refuse(&refused.0),
                 });
             }
@@ -457,7 +447,7 @@ impl RoomScreen for TagSheet {
 
 #[cfg(test)]
 mod tests {
-    use super::{can_move, can_organize, can_tag, is_container};
+    use super::{can_move, is_container};
 
     #[test]
     fn every_kind_moves_into_one_kind_of_container() {
@@ -468,13 +458,8 @@ mod tests {
     }
 
     #[test]
-    fn move_and_tag_options_follow_kind_and_home_capabilities() {
+    fn move_follows_kind_and_home_capabilities() {
         assert!(can_move("event"));
         assert!(!can_move("workout"));
-        assert!(can_tag("event"));
-        assert!(can_tag("workout"));
-        assert!(can_tag("locker_item"));
-        assert!(!can_tag("reading"));
-        assert!(!can_organize("reading"));
     }
 }

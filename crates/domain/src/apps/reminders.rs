@@ -161,6 +161,19 @@ pub struct SmartCounts {
     pub overdue: i64,
 }
 
+/// The member's day for [`SMART_COUNTS`]: its civil days, and the instants it starts and ends at.
+#[must_use]
+pub fn day_args(zone: &centraid_vault::time::FireZone, today: &str) -> Option<crate::read::Args> {
+    let tomorrow = crate::civil::shift_day(today, 1)?;
+    Some(
+        crate::read::Args::new()
+            .day("today", today)
+            .day("tomorrow", &tomorrow)
+            .text("day_start", &crate::civil::day_start(zone, today)?)
+            .text("day_end", &crate::civil::day_start(zone, &tomorrow)?),
+    )
+}
+
 pub const SMART_COUNTS: Read<SmartCounts> = read(
     ReadDecl {
         name: "reminders.smart_counts",
@@ -168,12 +181,17 @@ pub const SMART_COUNTS: Read<SmartCounts> = read(
         sql: "SELECT count(*) AS all_open, ifnull(sum(e.parent_id IS NULL), 0) AS inbox, \
                 ifnull(sum(t.due IS NOT NULL), 0) AS scheduled, \
                 ifnull(sum(e.starred_at IS NOT NULL), 0) AS starred, \
-                ifnull(sum(t.due IS NOT NULL AND substr(t.due, 1, 10) < :today), 0) AS overdue, \
-                ifnull(sum((t.due IS NOT NULL AND substr(t.due, 1, 10) <= :today) \
+                ifnull(sum(t.due < iif(t.due_timing = 'zoned', :day_start, :today)), 0) AS overdue, \
+                ifnull(sum(t.due < iif(t.due_timing = 'zoned', :day_end, :tomorrow) \
                   OR t.scheduled_on = :today), 0) AS today \
               FROM task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id = t.id \
               WHERE t.status = 'open' AND e.deleted_at IS NULL",
-        params: &[param("today", ParamTy::Day)],
+        params: &[
+            param("today", ParamTy::Day),
+            param("tomorrow", ParamTy::Day),
+            param("day_start", ParamTy::Text),
+            param("day_end", ParamTy::Text),
+        ],
         reads: &["task"],
         across: &["entity"],
         bound: 1,

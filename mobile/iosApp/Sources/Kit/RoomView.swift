@@ -540,6 +540,7 @@ struct RoomView: View {
                 )
             }
             roomBodyContent(readable: true)
+                .hardTopScrollEdge()
         }
         .environment(\.saveInHeader, save != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -551,11 +552,20 @@ struct RoomView: View {
             if save == nil { roomToolbar(largeLeadingTitle: false) }
             if save == nil, let words = barAutosaveWords {
                 ToolbarItem(placement: .principal) {
-                    Text(words)
-                        .kitType(.meta)
-                        .foregroundStyle(Surface.meta)
-                        .lineLimit(1)
-                        .accessibilityIdentifier("note-autosave-status")
+                    VStack(spacing: 0) {
+                        if !room.header.title.isEmpty {
+                            Text(room.header.title)
+                                .kitType(.sheetTitle)
+                                .foregroundStyle(Surface.ink)
+                                .lineLimit(1)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        Text(words)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                            .lineLimit(1)
+                            .accessibilityIdentifier("note-autosave-status")
+                    }
                 }
             }
         }

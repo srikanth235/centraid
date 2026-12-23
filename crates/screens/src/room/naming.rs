@@ -87,8 +87,12 @@ pub fn name_form(
         was,
         MAX_NAME_CHARS,
     )
-    .required()
-    .focused();
+    .required();
+    let field = if own.is_none() {
+        field.focused()
+    } else {
+        field
+    };
     let typed = b.ui.fields.value(NAME).unwrap_or_default().to_owned();
     let (field, free) = judged(b, kind, &typed, own, field);
     let save = form::explicit(
@@ -232,7 +236,7 @@ impl RoomScreen for Rename {
         match e.door.act(&retitle) {
             Ok(done) if done.supersedes_undo => Outcome {
                 nav: Nav::Pop,
-                ..Outcome::done(&fill(&words::renamed(EN), &[("name", &name)]), done.undo)
+                ..Outcome::done(&done.sentence, done.undo)
             },
             Ok(_) => Outcome::pop(),
             Err(refused) => Outcome::refuse(&refused.0),
@@ -291,12 +295,11 @@ impl RoomScreen for Merge {
         } else {
             "concept.merge"
         };
-        let into = title_of(e, &self.into);
         let merge = Act::new(command, json!({ "from": self.from, "into": self.into }));
         match e.door.act(&merge) {
-            Ok(_) => Outcome {
+            Ok(done) => Outcome {
                 nav: Nav::Leave(self.from.clone()),
-                ..Outcome::done(&fill(&words::merged(EN), &[("into", &into)]), false)
+                ..Outcome::done(&done.sentence, done.undo)
             },
             Err(refused) => Outcome::refuse(&refused.0),
         }

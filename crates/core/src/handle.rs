@@ -2448,9 +2448,10 @@ impl HandleState {
                     });
                 }
                 let name = self.with_vault(|vault| {
-                    Ok(centraid_vault::commands::vault_export::archive_filename(
-                        &vault.clock().now_text(),
-                    ))
+                    let now = vault.clock().now_text();
+                    Ok(vault.read(|connection| {
+                        centraid_vault::commands::vault_export::archive_filename(connection, &now)
+                    })?)
                 })?;
                 let mut cancellations = self
                     .vault_export_cancellations

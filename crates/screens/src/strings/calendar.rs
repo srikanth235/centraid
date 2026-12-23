@@ -1,6 +1,5 @@
 catalog! {
-    plain connected_title = ("Calendar connected", "Calendar connected");
-    plain connected_empty = ("No events to show yet.", "No events to show yet.");
+    plain connected_empty = ("Your phone has no events to show yet.", "Your phone has no events to show yet.");
     plain create_event_on_day = ("Create event on {day}", "Create event on {day}");
     plain create_event_at_time = ("Create event on {day} at {time}", "Create event on {day} at {time}");
     plain calendar_day_summary = ("{day}. {items}{more}", "{day}. {items}{more}");
@@ -46,12 +45,7 @@ catalog! {
     plain next_year = ("Next year", "Next year");
     plain grid_all_day = ("all-day", "all-day");
     plain search_placeholder = ("Search events", "Search events");
-    plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("No event matches “{term}”.", "No event matches “{term}”.");
-    plain quick_hint = ("Lunch with Ana tomorrow 13:00", "Lunch with Ana tomorrow 13:00");
-    plain quick_read_both = ("“{words}” read as the date and time", "“{words}” read as the date and time");
-    plain quick_read_date = ("“{words}” read as the date", "“{words}” read as the date");
-    plain quick_read_time = ("“{words}” read as the time", "“{words}” read as the time");
+    plain quick_hint = ("Lunch with Ana tomorrow {time}", "Lunch with Ana tomorrow {time}");
     plain quick_unread = ("“{words}” was not read as a date", "“{words}” was not read as a date");
     plain quick_date_label = ("Date", "Date");
     plain quick_choose_date = ("Choose date", "Choose date");
@@ -71,7 +65,7 @@ catalog! {
     plain recurring_time_edit_blocked = ("Choose an event day to change its time.", "Choose an event day to change its time.");
     plain more_import_ics = ("Import events", "Import events");
     plain more_import_ics_meta = ("Events from a calendar file", "Events from a calendar file");
-    plain ics_choose_file = ("Choose .ics file", "Choose .ics file");
+    plain ics_choose_file = ("Choose a calendar file (.ics)", "Choose a calendar file (.ics)");
     plain ics_choose_another = ("Choose another file", "Choose another file");
     plain ics_ready = ("Ready to import", "Ready to import");
     plain ics_events = ("Events", "Events");
@@ -82,8 +76,7 @@ catalog! {
     plain more_export = ("Export", "Export");
     plain more_export_meta = ("Events as a calendar file", "Events as a calendar file");
     plain empty_title = ("Nothing scheduled", "Nothing scheduled");
-    plain empty_body = ("Add an event or import an .ics file.", "Add an event or import an .ics file.");
-    plain empty_calendars_title = ("No calendars yet", "No calendars yet");
+    plain empty_body = ("Add an event or import a calendar file.", "Add an event or import a calendar file.");
     plain empty_calendars_body = ("Create a calendar to group events.", "Create a calendar to group events.");
     plain overdue_heading = ("Overdue", "Overdue");
     plain all_day_label = ("All day", "All day");
@@ -94,20 +87,7 @@ catalog! {
     plain weekday_fri = ("Fri", "Fri");
     plain weekday_sat = ("Sat", "Sat");
     plain weekday_sun = ("Sun", "Sun");
-    plain month_jan_short = ("Jan", "Jan");
-    plain month_feb_short = ("Feb", "Feb");
-    plain month_mar_short = ("Mar", "Mar");
-    plain month_apr_short = ("Apr", "Apr");
-    plain month_may_short = ("May", "May");
-    plain month_jun_short = ("Jun", "Jun");
-    plain month_jul_short = ("Jul", "Jul");
-    plain month_aug_short = ("Aug", "Aug");
-    plain month_sep_short = ("Sep", "Sep");
-    plain month_oct_short = ("Oct", "Oct");
-    plain month_nov_short = ("Nov", "Nov");
-    plain month_dec_short = ("Dec", "Dec");
     plain field_title = ("Title", "Title");
-    plain field_title_hint = ("Event title", "Event title");
     plain field_starts = ("Starts", "Starts");
     plain field_ends = ("Ends", "Ends");
     plain field_all_day = ("All day", "All day");
@@ -116,7 +96,7 @@ catalog! {
     plain field_busy = ("Availability", "Availability");
     plain field_calendar = ("Calendar", "Calendar");
     plain field_location = ("Location", "Location");
-    plain field_location_hint = ("Place or address", "Place or address");
+    plain field_location_hint = ("Add a location", "Add a location");
     plain field_url = ("Link", "Link");
     plain field_notes = ("Notes", "Notes");
     plain field_repeat = ("Repeat", "Repeat");
@@ -174,9 +154,6 @@ catalog! {
     plain fact_status = ("Status", "Status");
     plain fact_snoozed = ("Snoozed until", "Snoozed until");
     plain action_edit = ("Edit", "Edit");
-    plain action_star = ("Star", "Star");
-    plain action_unstar = ("Unstar", "Unstar");
-    plain action_share = ("Share", "Share");
     plain event_shared = ("Event shared", "Event shared");
     plain action_snooze = ("Snooze", "Snooze");
     plain action_split = ("Edit this and later days", "Edit this and later days");
@@ -190,40 +167,28 @@ catalog! {
     plain status_days_removed = ("Removed from {day} on", "Removed from {day} on");
     plain action_uncancel_event = ("Bring event back", "Bring event back");
     plain action_uncancel_series = ("Bring series back", "Bring series back");
-    plain status_event_uncanceled = ("Event brought back", "Event brought back");
     plain action_cancel_event = ("Cancel event", "Cancel event");
     plain action_cancel_series = ("Cancel series", "Cancel series");
     plain keep_event = ("Keep event", "Keep event");
     plain cancel_event_title = ("Cancel event?", "Cancel event?");
     plain cancel_event_body = ("Cancel “{title}”? It will be marked canceled. You can bring it back from its menu.", "Cancel “{title}”? It will be marked canceled. You can bring it back from its menu.");
     plain cancel_series_body = ("Cancel the entire “{title}” series? Every occurrence will be marked canceled. You can bring it back from its menu.", "Cancel the entire “{title}” series? Every occurrence will be marked canceled. You can bring it back from its menu.");
-    plain status_event_saved = ("Event saved", "Event saved");
-    plain status_event_created = ("Event added", "Event added");
-    plain status_calendar_created = ("Calendar added", "Calendar added");
     plain status_snoozed = ("Snoozed 1 hour", "Snoozed 1 hour");
     counted status_ics_imported = ("Imported 1 event", "Imported {n} events");
     plain status_ics_import_summary = ("Imported {imported}; skipped {skipped}", "Imported {imported}; skipped {skipped}");
     plain error_title_required = ("Enter a title.", "Enter a title.");
     plain error_starts_required = ("Enter a start time.", "Enter a start time.");
     plain event_canceled = ("Canceled", "Canceled");
-    plain status_event_canceled = ("Event canceled", "Event canceled");
     plain error_ics_empty = ("No events found in that file.", "No events found in that file.");
     plain error_ics_invalid = ("Some events in that file can’t be read, so nothing was imported.", "Some events in that file can’t be read, so nothing was imported.");
     plain error_not_found = ("This event is no longer here.", "This event is no longer here.");
-    plain purge_title = ("Erase forever?", "Erase forever?");
-    plain purge_body = ("This item leaves this vault for good.", "This item leaves this vault for good.");
-    plain trash_calendar_title = ("Move calendar to trash?", "Move calendar to trash?");
-    counted trash_calendar_events = ("1 event", "{n} events");
-    counted trash_calendar_body = ("This calendar and its 1 event move to trash.", "This calendar and its {n} events move to trash.");
-    plain trash_calendar_empty_body = ("This calendar moves to trash.", "This calendar moves to trash.");
-    plain origin_ics = ("Imported from .ics", "Imported from .ics");
+    plain origin_ics = ("Imported from a calendar file", "Imported from a calendar file");
     plain origin_labeled = ("From {label}", "From {label}");
     plain from_people = ("{date} · People", "{date} · People");
     plain person_birthday = ("{name}’s birthday", "{name}’s birthday");
     plain person_anniversary = ("{name}’s anniversary", "{name}’s anniversary");
     plain person_date_labeled = ("{name} · {label}", "{name} · {label}");
     plain field_calendar_name = ("Name", "Name");
-    plain field_calendar_name_hint = ("Calendar name", "Calendar name");
     plain field_color = ("Color", "Color");
     plain field_icon = ("Icon", "Icon");
     plain icon_none = ("No icon", "No icon");
@@ -460,7 +425,7 @@ pub fn calendar_repeat_rule(locale: super::Locale, raw: &str) -> String {
         }
         centraid_vault::time::rrule::ShapeEnd::Until { year, month, day } => {
             let iso_day = format!("{year:04}-{month:02}-{day:02}");
-            let date = format!("{} {year}", crate::kit::civil::long_day(locale, &iso_day));
+            let date = crate::kit::civil::long(locale, &iso_day, "");
             parts.push(super::fill(&repeat_through(locale), &[("date", &date)]));
         }
     }
@@ -496,7 +461,7 @@ pub fn calendar_repeat_short(locale: super::Locale, raw: &str) -> Option<String>
 }
 
 /// "Monday", "Monday and Friday", "Monday, Wednesday and Friday".
-fn and_list(locale: super::Locale, items: &[String]) -> String {
+pub(crate) fn and_list(locale: super::Locale, items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),

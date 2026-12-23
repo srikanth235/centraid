@@ -250,7 +250,6 @@ fn named(b: &mut Build<'_>, id: &str, key: &str) -> Result<String, Box<wire::Roo
             .ready(vec![blocks::empty(
                 glyph("Tag", "notes"),
                 &words::not_found(EN),
-                "",
                 None,
             )])
             .build(),
@@ -299,7 +298,6 @@ impl RoomScreen for TagPage {
             return page
                 .ready(vec![blocks::empty(
                     glyph("Tag", "notes"),
-                    &words::empty_title(EN),
                     &words::empty_body(EN),
                     None,
                 )])

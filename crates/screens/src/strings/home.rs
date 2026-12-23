@@ -72,8 +72,6 @@ catalog! {
     plain connect_continue = ("Continue", "Continue");
     plain first_launch_make = ("Get started", "Get started");
     plain first_launch_restore = ("Restore backup", "Restore backup");
-    plain home_search_no_match_body = ("Nothing in this vault matches “{term}”.", "Nothing in this vault matches “{term}”.");
-    plain home_search_no_match_headline = ("No matches", "No matches");
     plain home_search_placeholder = ("Search everything", "Search everything");
     plain restore_first_action = ("Restore my vault", "Restore my vault");
     plain search_kind_document = ("Document", "Document");
@@ -132,8 +130,6 @@ catalog! {
     plain tile_money_caption_more = ("and {others} spent", "and {others} spent");
     plain tile_reminders_count = ("{n} today", "{n} today");
     plain tile_notes_edited_on = ("Edited {day}", "Edited {day}");
-    plain tile_notes_edited_today = ("Edited today", "Edited today");
-    plain tile_notes_edited_yesterday = ("Edited yesterday", "Edited yesterday");
     plain tile_photos_this_day = ("On this day, {year}", "On this day, {year}");
     plain tile_photos_count_one = ("photo", "photo");
     plain tile_photos_count_many = ("photos", "photos");
@@ -145,7 +141,7 @@ catalog! {
     plain first_open_reminders = ("Things to do, by day and by list.", "Things to do, by day and by list.");
     plain first_open_reminders_by_hand = ("Add the first thing you must not forget.", "Add the first thing you must not forget.");
     plain first_open_photos = ("Your photos and videos, in one library.", "Your photos and videos, in one library.");
-    plain first_open_notes = ("Write down what you want to keep.", "Write down what you want to keep.");
+    plain first_open_notes = ("Write things down and find them later.", "Write things down and find them later.");
     plain first_open_docs = ("Documents you own, kept in your vault.", "Documents you own, kept in your vault.");
     plain first_open_money = ("Your statements, sorted and searchable.", "Your statements, sorted and searchable.");
     plain first_open_health = ("Steps, sleep and workouts, read from Apple Health.", "Steps, sleep and workouts, read from Apple Health.");
@@ -156,9 +152,6 @@ catalog! {
     plain first_open_health_workouts_connect = ("Your workouts, read from Health Connect.", "Your workouts, read from Health Connect.");
     plain health_connect_rationale_title = ("Health Connect", "Health Connect");
     plain health_connect_rationale_continue = ("Continue", "Continue");
-    plain first_open_or_write = ("Or tap + to write one.", "Or tap + to write one.");
-    plain first_open_or_add = ("Or tap + to add one.", "Or tap + to add one.");
-    plain first_open_write = ("Tap + to write one.", "Tap + to write one.");
     plain first_open_import_calendar = ("Connect your calendar", "Connect your calendar");
     plain first_open_import_reminders = ("Connect your reminders", "Connect your reminders");
     plain first_open_import_contacts = ("Connect your contacts", "Connect your contacts");
@@ -168,8 +161,6 @@ catalog! {
     plain locker_step_one_body = ("Locker opens with your face or your passcode, every time.", "Locker opens with your face or your passcode, every time.");
     plain locker_step_one_action = ("Confirm it’s you", "Confirm it’s you");
     plain locker_step_two = ("Step 2 of 2", "Step 2 of 2");
-    plain locker_step_two_title = ("Add your first item", "Add your first item");
-    plain locker_step_two_body = ("A password, a card, a Wi\u{2011}Fi network or a code.", "A password, a card, a Wi\u{2011}Fi network or a code.");
     plain tile_locker_locked = ("Locked", "Locked");
     plain refused_open_settings = ("Open Settings", "Open Settings");
 }

@@ -199,7 +199,7 @@ pub(super) fn preview(b: &mut Build<'_>, typed: Option<String>) -> Option<String
     if let Some(line) = typed {
         parts.push(line);
     } else if let Some(day) = day_of(b, &staged.due) {
-        parts.push(civil::relative_day(EN, &day, &today));
+        parts.push(civil::short(EN, &day, &today));
     }
     if !staged.remind.is_empty() && !typed_date {
         parts.push(fill(

@@ -71,23 +71,16 @@ catalog! {
     plain section_touches = ("Catch-ups", "Catch-ups");
     plain section_details = ("Details", "Details");
 
-    plain empty_library_title = ("No photos yet", "No photos yet");
-    plain empty_library_body = ("Connect Photos or add a photo.", "Connect Photos or add a photo.");
-    plain empty_albums_title = ("No albums yet", "No albums yet");
+    plain empty_library_title = ("No photos yet.", "No photos yet.");
     plain empty_albums_body = ("Group photos into albums without moving them.", "Group photos into albums without moving them.");
-    plain empty_album_title = ("Album is empty", "Album is empty");
-    plain empty_album_body = ("Add photos to gather them here.", "Add photos to gather them here.");
-    plain empty_places_title = ("No places yet", "No places yet");
-    plain empty_places_body = ("Name a place to see photos, events, and workouts there.", "Name a place to see photos, events, and workouts there.");
-    plain empty_place_title = ("Nothing at this place", "Nothing at this place");
-    plain empty_place_body = ("Photos, events, and workouts at this place appear here.", "Photos, events, and workouts at this place appear here.");
-    plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("No photo matches “{term}”.", "No photo matches “{term}”.");
-    plain empty_filtered_photos = ("No photos match these filters", "No photos match these filters");
+    plain empty_album_title = ("This album is empty.", "This album is empty.");
+    plain empty_places_body = ("Name a place to see its photos, events and workouts.", "Name a place to see its photos, events and workouts.");
+    plain empty_place_body = ("Photos, events and workouts at this place appear here.", "Photos, events and workouts at this place appear here.");
+    plain empty_filtered_photos = ("No photos match these filters.", "No photos match these filters.");
 
     plain not_found = ("This photo isn’t here.", "This photo isn’t here.");
-    plain album_not_found = ("This album isn’t here", "This album isn’t here");
-    plain place_not_found = ("This place isn’t here", "This place isn’t here");
+    plain album_not_found = ("This album isn’t here.", "This album isn’t here.");
+    plain place_not_found = ("This place isn’t here.", "This place isn’t here.");
 
     plain starred_chip = ("Starred", "Starred");
     plain video_chip = ("Video", "Video");
@@ -103,7 +96,6 @@ catalog! {
     plain menu_remove_from_album = ("Remove from album", "Remove from album");
     plain menu_set_place = ("Adjust location", "Adjust location");
     plain menu_download = ("Download original", "Download original");
-    plain menu_select = ("Select", "Select");
     plain menu_rename = ("Rename", "Rename");
     plain menu_merge = ("Merge", "Merge");
     plain menu_details = ("Details", "Details");
@@ -120,7 +112,6 @@ catalog! {
     plain when_title = ("Adjust date and time", "Adjust date and time");
     plain when_field = ("Date and time", "Date and time");
     plain when_invalid = ("Enter a valid date and time.", "Enter a valid date and time.");
-    plain when_saved = ("Date and time changed", "Date and time changed");
     plain fact_albums = ("Albums", "Albums");
     plain fact_tags = ("Tags", "Tags");
     plain place_change = ("Change", "Change");
@@ -143,9 +134,6 @@ catalog! {
     plain field_place_address = ("Address", "Address");
     plain field_name_required = ("Enter a name", "Enter a name");
 
-    plain album_created = ("Album created", "Album created");
-    plain place_created = ("Place created", "Place created");
-    plain added_to_album = ("Added to album", "Added to album");
     plain removed_from_album = ("Removed from album", "Removed from album");
     plain editor_title = ("Crop and rotate", "Crop and rotate");
     plain edit_save = ("Save new photo", "Save new photo");
@@ -189,25 +177,19 @@ catalog! {
     plain delete_phone_body = ("It is in this phone’s camera roll too. This phone asks you to confirm before it deletes there.", "It is in this phone’s camera roll too. This phone asks you to confirm before it deletes there.");
     plain delete_phone_both = ("Delete from Centraid and this phone", "Delete from Centraid and this phone");
     plain delete_phone_only = ("Remove from Centraid only", "Remove from Centraid only");
-    plain delete_phone_done = ("Moved to trash. The phone’s copy is in its Recently Deleted.", "Moved to trash. The phone’s copy is in its Recently Deleted.");
+    plain delete_phone_done = ("{moved}. The phone’s copy is in its Recently Deleted.", "{moved}. The phone’s copy is in its Recently Deleted.");
     plain roll_gone_entry = ("Deleted on your phone", "Deleted on your phone");
     plain roll_gone_body = ("These photos are no longer in your camera roll. Centraid still has them.", "These photos are no longer in your camera roll. Centraid still has them.");
     plain roll_gone_empty = ("Nothing was deleted on your phone.", "Nothing was deleted on your phone.");
     plain roll_gone_preview = ("Only a preview is left.", "Only a preview is left.");
     plain roll_gone_delete = ("Delete here too", "Delete here too");
     plain roll_gone_keep = ("Keep", "Keep");
-    plain roll_gone_deleted = ("Moved to trash", "Moved to trash");
     plain roll_gone_kept = ("Kept in Centraid", "Kept in Centraid");
     plain delete_phone_failed = ("Couldn’t delete from this phone. Nothing was removed.", "Couldn’t delete from this phone. Nothing was removed.");
     counted purge_photos_title = ("Delete this photo forever?", "Delete {n} photos forever?");
-    plain purge_goes_too = ("Captions, tags and album entries go too.", "Captions, tags and album entries go too.");
 
     plain merge_place_title = ("Merge place", "Merge place");
     plain merge_pick_heading = ("Merge “{title}” into", "Merge “{title}” into");
-    plain merge_empty_title = ("No other places", "No other places");
     plain merge_empty_body = ("Add another place before merging.", "Add another place before merging.");
 
-    plain trash_album_title = ("Move album to trash?", "Move album to trash?");
-    plain trash_album_body = ("“{title}” moves to trash. Its photos stay in your library.", "“{title}” moves to trash. Its photos stay in your library.");
-    plain trash_album_confirm = ("Move to trash", "Move to trash");
 }

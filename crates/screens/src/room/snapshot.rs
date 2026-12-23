@@ -75,6 +75,14 @@ fn q_highlighted(text: &str, highlights: &[wire::RoomHighlight]) -> String {
     q(&marked)
 }
 
+fn named(name: &str, text: &str) -> String {
+    if text.is_empty() {
+        String::new()
+    } else {
+        format!(" {name}={text:?}")
+    }
+}
+
 fn q(text: &str) -> String {
     if text.is_empty() {
         String::new()
@@ -908,7 +916,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ),
                     ("", q(&empty.title)),
                     ("body", q(&empty.body)),
-                    ("hint", q(&empty.hint)),
                 ],
             );
             if let Some(action) = &empty.action {
@@ -1144,6 +1151,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     &[
                         ("", sel(&row.selector_id)),
                         ("", q(&row.title)),
+                        ("detail", q(&row.detail)),
                         ("meta", q(&row.meta)),
                         ("mark", mark_of(row.mark.as_ref())),
                         ("restore", sel(&row.restore_selector_id)),
@@ -1985,8 +1993,10 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
             money.exponent
         ),
         Some(I::Moment(moment)) => format!(
-            "{} value={} zone={}",
+            "{}{}{} value={} zone={}",
             q(&moment.display),
+            named("day", &moment.day_label),
+            named("time", &moment.time_label),
             q(&moment.value),
             q(&moment.zone)
         ),

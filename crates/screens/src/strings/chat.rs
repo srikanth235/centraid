@@ -18,7 +18,6 @@ catalog! {
     plain yesterday = ("Yesterday", "Yesterday");
     plain previous_seven_days = ("Previous 7 days", "Previous 7 days");
     plain older = ("Older", "Older");
-    plain delete_chat = ("Delete", "Delete");
     plain keep_draft = ("Send or clear your draft first.", "Send or clear your draft first.");
     plain voice = ("Voice chat", "Voice chat");
     plain end_voice = ("End voice chat", "End voice chat");
@@ -44,7 +43,7 @@ catalog! {
     plain empty_title = ("Chat isn’t ready yet", "Chat isn’t ready yet");
     plain empty_body = ("Saved chats stay on this phone. Sending a question will be available when Chat is ready.", "Saved chats stay on this phone. Sending a question will be available when Chat is ready.");
     plain threads_empty_title = ("Your chats appear here.", "Your chats appear here.");
-    plain threads_no_match = ("No chats match “{term}”.", "No chats match “{term}”.");
+    plain threads_no_match = ("Nothing matches “{term}”.", "Nothing matches “{term}”.");
     plain just_now = ("Just now", "Just now");
     plain minutes_ago = ("{n} min ago", "{n} min ago");
     plain hours_ago = ("{n} hr ago", "{n} hr ago");
@@ -164,15 +163,15 @@ catalog! {
     plain setup_greeting_line = ("Nothing you ask leaves it.", "Nothing you ask leaves it.");
     plain offer_body = ("It stays on this phone, and nothing you ask leaves it.", "It stays on this phone, and nothing you ask leaves it.");
     plain download_wifi = ("Download on Wi‑Fi", "Download on Wi‑Fi");
-    plain use_mobile_data = ("Use mobile data instead", "Use mobile data instead");
-    plain cellular_title = ("Use mobile data?", "Use mobile data?");
-    plain cellular_body = ("The model is {size}. Downloading it now uses that much of your mobile data.", "The model is {size}. Downloading it now uses that much of your mobile data.");
+    plain use_cellular = ("Use cellular instead", "Use cellular instead");
+    plain cellular_title = ("Use cellular?", "Use cellular?");
+    plain cellular_body = ("The model is {size}. Downloading it now uses that much of your cellular plan.", "The model is {size}. Downloading it now uses that much of your cellular plan.");
     plain download_now = ("Download now", "Download now");
     plain wait_for_wifi = ("Wait for Wi‑Fi", "Wait for Wi‑Fi");
     plain waiting_title = ("Waiting for Wi‑Fi", "Waiting for Wi‑Fi");
     plain waiting_progress = ("{done} of {total} saved", "{done} of {total} saved");
     plain waiting_body = ("The download carries on by itself when this phone joins Wi‑Fi.", "The download carries on by itself when this phone joins Wi‑Fi.");
-    plain waiting_mobile_data = ("Use mobile data for the rest", "Use mobile data for the rest");
+    plain waiting_cellular = ("Use cellular for the rest", "Use cellular for the rest");
     plain downloading_title = ("Downloading the model", "Downloading the model");
     plain downloading_progress = ("{done} of {total}", "{done} of {total}");
     plain downloading_percent = ("{percent}%", "{percent}%");

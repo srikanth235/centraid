@@ -532,7 +532,7 @@ private fun openBatterySettings(context: Context) {
     }
 }
 
-/** ONE GROUP: its name over one card of rows. */
+/** One group: its name over one card of rows. */
 @Composable
 private fun Group(heading: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

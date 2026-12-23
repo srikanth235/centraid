@@ -1160,7 +1160,7 @@ struct RoomRowBlock: View {
             } else {
                 joined
                     .kitType(.meta)
-                    .kitLineLimit(3, wide: 6)
+                    .kitLineLimit(2, wide: 6)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1183,6 +1183,40 @@ struct RoomRowBlock: View {
             inset: inset + (row.indent ? 28 : 0),
             marks: (row.picking ? [28] : []) + (row.hasMark ? [markWidth] : [])
         )
+    }
+
+    /// The trailing words stand on the title's line, so the meta line below has the row's whole width.
+    private var trailingOnTitle: Bool {
+        !dynamicTypeSize.isAccessibilitySize && !row.trailing.isEmpty && row.trailingSelectorID.isEmpty
+            && (row.chips.isEmpty || row.chipsInline)
+    }
+
+    private var trailingWords: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(row.trailing)
+                .centraidType(row.trailingFigure ? "smallStrong" : "small")
+                .monospacedDigit()
+                .foregroundStyle(
+                    row.trailingTone == .accent
+                        ? Surface.ink
+                        : row.dimmed
+                        ? Surface.body
+                        : RoomToneStyle.color(
+                            row.trailingTone,
+                            scheme: scheme,
+                            accent: accent,
+                            neutral: row.trailingFigure ? Surface.ink : Surface.body
+                        )
+                )
+                .kitLineLimit(1, wide: 2)
+            if !row.trailingRest.isEmpty {
+                Text(row.trailingRest)
+                    .centraidType("small")
+                    .monospacedDigit()
+                    .foregroundStyle(Surface.meta)
+                    .kitLineLimit(1, wide: 2)
+            }
+        }
     }
 
     private var rowBody: some View {
@@ -1215,6 +1249,10 @@ struct RoomRowBlock: View {
                     if row.starred {
                         CentraidIconView(iconKey: "Star", tint: accent.text, size: 14, solid: true)
                             .accessibilityHidden(true)
+                    }
+                    if trailingOnTitle {
+                        Spacer(minLength: 8)
+                        trailingWords.layoutPriority(row.trailingFigure ? 1 : 0)
                     }
                 }
                 if !row.snippet.isEmpty {
@@ -1253,35 +1291,11 @@ struct RoomRowBlock: View {
                 }
             }
             .padding(.vertical, alignCheck ? 10 : 0)
-            if !stacked { Spacer(minLength: 8) }
-            if !row.trailing.isEmpty || (!row.chips.isEmpty && !row.chipsInline) {
+            if !stacked, !trailingOnTitle { Spacer(minLength: 8) }
+            if !trailingOnTitle, !row.trailing.isEmpty || (!row.chips.isEmpty && !row.chipsInline) {
                 VStack(alignment: stacked ? .leading : .trailing, spacing: 4) {
                     if !row.trailing.isEmpty, row.trailingSelectorID.isEmpty {
-                        HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(row.trailing)
-                            .centraidType(row.trailingFigure ? "smallStrong" : "small")
-                            .monospacedDigit()
-                            .foregroundStyle(
-                                row.trailingTone == .accent
-                                    ? Surface.ink
-                                    : row.dimmed
-                                    ? Surface.body
-                                    : RoomToneStyle.color(
-                                        row.trailingTone,
-                                        scheme: scheme,
-                                        accent: accent,
-                                        neutral: row.trailingFigure ? Surface.ink : Surface.body
-                                    )
-                            )
-                            .kitLineLimit(1, wide: 2)
-                        if !row.trailingRest.isEmpty {
-                            Text(row.trailingRest)
-                                .centraidType("small")
-                                .monospacedDigit()
-                                .foregroundStyle(Surface.meta)
-                                .kitLineLimit(1, wide: 2)
-                        }
-                        }
+                        trailingWords
                     }
                     if !row.chips.isEmpty && !row.chipsInline {
                         HStack(spacing: 6) {
@@ -2607,7 +2621,6 @@ struct RoomEmptyBlock: View {
         var kitEmpty = Centraid_Core_V1_EmptyState()
         kitEmpty.headline = empty.title
         kitEmpty.body = empty.body
-        kitEmpty.hint = empty.hint
         kitEmpty.iconKey = empty.glyph.icon
         kitEmpty.actionLabel = empty.hasAction ? empty.action.label : ""
         return EmptyStateView(
@@ -2821,21 +2834,13 @@ private struct TrashRowView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(spacing: 12))
         return layout {
-            if row.hasMark {
-                if case .glyph(let glyph)? = row.mark.kind, glyph.hueKey.isEmpty {
-                    KitTile(iconKey: glyph.icon, size: 30, neutral: true)
-                } else {
-                    RoomMarkView(mark: row.mark, onTap: onTap, size: 30)
-                }
+            if row.selectorID.isEmpty {
+                words
+            } else {
+                Button { onTap(row.selectorID) } label: { words.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(row.selectorID)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(row.title)
-                    .kitType(.row)
-                    .foregroundStyle(Surface.ink)
-                    .modifier(OptionalIdentifier(identifier: row.selectorID))
-                if !row.meta.isEmpty { PartsMeta(text: row.meta) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
             if !row.restoreSelectorID.isEmpty {
                 Button { onTap(row.restoreSelectorID) } label: {
                     Text(KitWords.TRASH_RESTORE)
@@ -2866,6 +2871,26 @@ private struct TrashRowView: View {
             if !row.purgeSelectorID.isEmpty {
                 Button("\(KitWords.TRASH_PURGE), \(row.title)") { onTap(row.purgeSelectorID) }
             }
+        }
+    }
+
+    private var words: some View {
+        HStack(spacing: 12) {
+            if row.hasMark {
+                if case .glyph(let glyph)? = row.mark.kind, glyph.hueKey.isEmpty {
+                    KitTile(iconKey: glyph.icon, size: 30, neutral: true)
+                } else {
+                    RoomMarkView(mark: row.mark, onTap: onTap, size: 30)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title)
+                    .kitType(.row)
+                    .foregroundStyle(Surface.ink)
+                if !row.detail.isEmpty { PartsMeta(text: row.detail) }
+                if !row.meta.isEmpty { PartsMeta(text: row.meta) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

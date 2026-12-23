@@ -47,7 +47,7 @@ fn a_read_date_adds_and_an_unread_one_waits_for_a_chosen_date() {
     );
     let page = text(&typed.shown[0]);
     assert!(
-        page.contains("read as the date and time") && !page.contains("Choose date"),
+        page.contains("from “") && !page.contains("Choose date"),
         "{page}"
     );
     tap(&handle, quick.instance, "quick/add");

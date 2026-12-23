@@ -1,6 +1,5 @@
 catalog! {
-    plain connected_title = ("Contacts connected", "Contacts connected");
-    plain connected_empty = ("No contacts to show yet.", "No contacts to show yet.");
+    plain connected_empty = ("Your phone has no contacts to show yet.", "Your phone has no contacts to show yet.");
     plain title = ("People", "People");
     plain lists_title = ("Lists", "Lists");
     plain tab_people = ("People", "People");
@@ -54,20 +53,17 @@ catalog! {
     plain sort_recent = ("Recently updated", "Recently updated");
 
     plain more_import = ("Import", "Import");
-    plain more_import_meta = ("A vCard or CSV file", "A vCard or CSV file");
+    plain more_import_meta = ("A contact file or CSV", "A contact file or CSV");
     plain more_export = ("Export", "Export");
-    plain more_export_meta = ("People as a vCard file", "People as a vCard file");
+    plain more_export_meta = ("People as a contact file", "People as a contact file");
 
     plain empty_title = ("No people yet", "No people yet");
     plain empty_body = ("Add someone you want to keep up with.", "Add someone you want to keep up with.");
-    plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("No person matches “{term}”.", "No person matches “{term}”.");
-    plain empty_lists_title = ("No lists yet", "No lists yet");
+    plain empty_filtered = ("No one matches these filters.", "No one matches these filters.");
     plain empty_lists_body = ("Group people without moving them.", "Group people without moving them.");
-    plain empty_list_members_title = ("No one in this list", "No one in this list");
     plain empty_list_members_body = ("Add people to keep them together.", "Add people to keep them together.");
     plain not_found = ("This person isn’t here.", "This person isn’t here.");
-    plain list_not_found = ("This list isn’t here", "This list isn’t here");
+    plain list_not_found = ("This list isn’t here.", "This list isn’t here.");
 
     plain my_card = ("My card", "My card");
     plain starred_chip = ("Starred", "Starred");
@@ -85,14 +81,10 @@ catalog! {
     plain catch_up_logged = ("Touch logged · {kind}", "Touch logged · {kind}");
     plain menu_edit = ("Edit", "Edit");
     plain menu_star = ("Star", "Star");
-    plain menu_unstar = ("Unstar", "Unstar");
-    plain menu_share = ("Share", "Share");
     plain menu_merge = ("Merge", "Merge");
-    plain menu_select = ("Select", "Select");
     plain menu_rename = ("Rename", "Rename");
     plain menu_add_member = ("Add person", "Add person");
     plain menu_remove_member = ("Remove from list", "Remove from list");
-    plain menu_delete_list = ("Move to trash", "Move to trash");
 
     plain here_note = ("New note", "New note");
     plain here_event = ("New event", "New event");
@@ -175,35 +167,24 @@ catalog! {
     plain date_anniversary = ("Anniversary", "Anniversary");
     plain date_other = ("Date", "Date");
 
-    plain person_added = ("Person added", "Person added");
-    plain person_saved = ("Person saved", "Person saved");
-    plain list_saved = ("List created", "List created");
-    plain list_renamed = ("List renamed", "List renamed");
-    plain member_added = ("Added to list", "Added to list");
     plain member_removed = ("Removed from list", "Removed from list");
 
 
     plain merge_title = ("Merge person", "Merge person");
     plain merge_pick_heading = ("Merge {name} into", "Merge {name} into");
-    plain merge_empty_title = ("No other people", "No other people");
     plain merge_empty_body = ("Add another person before merging.", "Add another person before merging.");
     plain merge_confirm_title = ("Merge {from} into {into}?", "Merge {from} into {into}?");
     plain merge_confirm_body = ("Contact points, dates, catch-ups and captures move to {into}. {from} is removed. This cannot be undone.", "Contact points, dates, catch-ups and captures move to {into}. {from} is removed. This cannot be undone.");
     plain merge_confirm_action = ("Merge", "Merge");
     plain merge_done = ("People merged", "People merged");
 
-    plain trash_person_title = ("Move {name} to trash?", "Move {name} to trash?");
-    counted trash_person_body = ("1 catch-up with only {name} moves to trash too. Notes, events, photos, payments and docs stay.", "{n} catch-ups with only {name} move to trash too. Notes, events, photos, payments and docs stay.");
-    plain purge_person_body = ("It leaves this vault for good. This cannot be undone.", "It leaves this vault for good. This cannot be undone.");
-    plain purged = ("Deleted forever", "Deleted forever");
-    plain trash_emptied = ("Trash emptied", "Trash emptied");
 
     plain add_member_title = ("Add to {list}", "Add to {list}");
-    plain add_member_empty = ("Everyone is already in this list", "Everyone is already in this list");
-    plain import_note = ("Choose a vCard or CSV file on this phone to import.", "Choose a vCard or CSV file on this phone to import.");
+    plain add_member_empty = ("Everyone is already in this list.", "Everyone is already in this list.");
+    plain import_note = ("Choose a contact file (.vcf) or a CSV file on this phone.", "Choose a contact file (.vcf) or a CSV file on this phone.");
     plain import_failed = ("Couldn’t import this contacts file.", "Couldn’t import this contacts file.");
     plain import_review_title = ("Import people", "Import people");
-    plain import_intro = ("vCard files. People you already have are merged, not repeated.", "vCard files. People you already have are merged, not repeated.");
+    plain import_intro = ("Contact files. People you already have are merged, not repeated.", "Contact files. People you already have are merged, not repeated.");
     plain import_new_people = ("New people", "New people");
     plain import_merge_into = ("Merge into someone you have", "Merge into someone you have");
     plain import_already_here = ("Already here", "Already here");

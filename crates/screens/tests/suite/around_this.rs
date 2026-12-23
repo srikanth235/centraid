@@ -143,7 +143,7 @@ fn a_shared_person_leads_then_a_name_then_the_closest_in_time_and_each_app_has_o
         rendered(&shown)
     );
     assert!(
-        rendered(&shown).contains("Thu 26 Nov"),
+        rendered(&shown).contains("\"Around this\" count=\"Today\""),
         "the section says its day: {}",
         rendered(&shown)
     );

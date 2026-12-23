@@ -194,13 +194,18 @@ impl Sel {
         id.to_owned()
     }
 
-    /// Keep only handlers that cannot write data while a build is showing its read-failure state.
-    pub fn fail_closed(&mut self) {
+    /// Keep only handlers that cannot write data while a build is showing its read-failure state,
+    /// and the More sheet's own rows, which no read fills.
+    pub fn fail_closed(&mut self, more: &BTreeSet<String>) {
         self.rows.clear();
-        self.handlers.retain(|_, handler| {
-            matches!(
+        self.handlers.retain(|id, handler| {
+            more.contains(id)
+                || matches!(
                 handler,
                 Handler::Back
+                    | Handler::SearchOpen
+                    | Handler::SearchTerm
+                    | Handler::SearchClose
                     | Handler::Filter(_)
                     | Handler::FilterClear
                     | Handler::Lens(_)

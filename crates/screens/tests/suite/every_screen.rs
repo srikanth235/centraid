@@ -130,6 +130,7 @@ impl RoomCtx for Ctx<'_> {
         read fn locker_reveal_field(&self, item: &str, field: &str) -> Result<zeroize::Zeroizing<String>>;
         read fn locker_otp_code(&self, item: &str, field: &str) -> Result<LockerCode>;
         read fn locker_reveal_earlier_field(&self, item: &str, seq: i64, field: &str) -> Result<zeroize::Zeroizing<String>>;
+        read fn live_state(&self, id: &str) -> Result<Value>;
         read fn locker_earlier_preview(&self, item: &str, seq: i64, against: Option<i64>) -> Result<LockerEarlierPreview>;
         save fn locker_seal_field(&self, field: &str, plaintext: &str) -> Result<(String, String)>;
         read fn search(&self, request: &centraid_search::EachRequest) -> Result<Vec<centraid_search::Target>>;
@@ -1218,7 +1219,8 @@ fn dead_controls(phone: &Phone, report: &mut Report, key: &str, way: &Way, faile
         .collect();
     for node in nodes(failed) {
         let more = get(&node, "more_selector_id");
-        if !more.is_empty() {
+        let menu = failed.band.as_ref().and_then(|band| band.more.as_ref());
+        if !more.is_empty() && menu.is_none() {
             drawn.push((more.to_owned(), Control::Tap));
         }
     }
@@ -1228,8 +1230,20 @@ fn dead_controls(phone: &Phone, report: &mut Report, key: &str, way: &Way, faile
         .flat_map(|n| [get(n, "selector_id"), get(n, "retry_selector_id")])
         .map(str::to_owned)
         .collect();
+    let from_more: BTreeSet<&str> = failed
+        .band
+        .iter()
+        .filter_map(|band| band.more.as_ref())
+        .flat_map(|menu| &menu.sections)
+        .flat_map(|section| &section.items)
+        .map(|item| item.selector_id.as_str())
+        .collect();
     for (id, control) in drawn {
-        if settled.contains(&id) {
+        // A closed Locker answers each of its pages with its wall.
+        if settled.contains(&id)
+            || from_more.contains(id.as_str())
+                && (failed.key == "locker" || ANSWERS_UNSEEN.iter().any(|known| id.contains(known)))
+        {
             continue;
         }
         let Ok(at) = refused_room(phone, &way.0, &way.1) else {

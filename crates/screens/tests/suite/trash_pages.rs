@@ -1,3 +1,4 @@
+use centraid_core::rooms::RoomCtx as _;
 use serde_json::json;
 
 use super::promise_support::{command, last, phone, rendered, send, stage_bytes, tap};
@@ -167,19 +168,19 @@ fn trashing_from_a_sheet_or_a_page_closes_it_and_offers_undo() {
         (
             "calendar",
             format!("calendar/calendar/{calendar}/edit"),
-            format!("calendar/calendar/{calendar}/trash-confirm"),
+            format!("calendar/trash/move/{calendar}"),
             "confirm/yes",
         ),
         (
             "reminders",
             format!("reminders/list/{list}"),
-            format!("reminders/list/{list}/trash-confirm"),
+            format!("reminders/trash/move/{list}"),
             "confirm/yes",
         ),
         (
             "docs",
             format!("docs/folder/{folder}"),
-            format!("docs/folder/{folder}/trash-confirm"),
+            format!("docs/trash/move/{folder}"),
             "confirm/yes",
         ),
     ] {
@@ -235,6 +236,242 @@ fn a_trash_confirm_says_it_cannot_be_undone_once() {
     for app in ["calendar", "reminders"] {
         let trash = open(&handle, &format!("{app}/trash"), true);
         let empty = rendered(&last(send(&handle, &trash, tap("trash/empty"))));
-        assert_eq!(empty.matches("cannot be undone").count(), 1, "{empty}");
+        assert_eq!(empty.matches("can’t be undone").count(), 1, "{empty}");
+    }
+}
+
+fn seeded(
+    handle: &centraid_core::Handle,
+    name: &str,
+    input: serde_json::Value,
+    key: &str,
+) -> String {
+    command(handle, name, input, key)["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned()
+}
+
+fn trashed(handle: &centraid_core::Handle, id: &str) {
+    command(
+        handle,
+        "entity.trash",
+        json!({ "ids": [id] }),
+        &format!("trash-{id}"),
+    );
+}
+
+#[test]
+fn a_trashed_item_opens_read_only_with_restore_and_delete_forever() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "trash-opens");
+    let account = seeded(
+        &handle,
+        "account.add",
+        json!({ "title": "Checking", "type": "checking", "currency": "USD" }),
+        "account",
+    );
+    let items = [
+        (
+            "notes",
+            "note.create",
+            json!({ "title": "Packing", "body": "- [ ] Passport\n- [x] Charger" }),
+            "Charger",
+        ),
+        (
+            "calendar",
+            "event.propose",
+            json!({ "title": "Lunch", "starts": "2026-11-27T12:00", "ends": "2026-11-27T13:00",
+                    "timing": "floating", "location": "Cafe Lisboa" }),
+            "Cafe Lisboa",
+        ),
+        (
+            "reminders",
+            "task.add",
+            json!({ "title": "Renew passport", "due": "2026-11-27" }),
+            "Tomorrow",
+        ),
+        (
+            "money",
+            "txn.add",
+            json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1250,
+                    "title": "Espresso" }),
+            "12.50",
+        ),
+        (
+            "people",
+            "person.add",
+            json!({ "title": "Priya Nair", "org": "Acme" }),
+            "Acme",
+        ),
+        (
+            "docs",
+            "document.create_text",
+            json!({ "title": "Lease", "body_text": "Rent is due on the first." }),
+            "Rent is due",
+        ),
+    ];
+    for (app, name, input, holds) in items {
+        let title = input["title"].as_str().expect("a title").to_owned();
+        let id = seeded(&handle, name, input, app);
+        trashed(&handle, &id);
+        let trash = open(&handle, &format!("{app}/trash"), true);
+        let opened = last(send(&handle, &trash, tap(&format!("trash/{id}"))));
+        assert_eq!(header_of(&opened), format!("{app}/trash/open/{id}"));
+        let drawn = rendered(&opened);
+        for words in [
+            &*title,
+            holds,
+            "In Trash. Erases Sat 26 Dec.",
+            "Restore",
+            "Delete forever",
+        ] {
+            assert!(drawn.contains(words), "{app} {words}: {drawn}");
+        }
+        for words in ["Edit", "key ", "action_bar", "menu", "check="] {
+            assert!(!drawn.contains(words), "{app} {words}: {drawn}");
+        }
+        let back = last(send(&handle, &opened, tap("trash/restore")));
+        assert_eq!(header_of(&back), format!("{app}/trash"));
+        assert!(rendered(&back).contains("Trash is empty"), "{app}");
+        assert!(rendered(&back).contains("#status/undo"), "{app}");
+
+        trashed(&handle, &id);
+        let trash = open(&handle, &format!("{app}/trash"), true);
+        let opened = last(send(&handle, &trash, tap(&format!("trash/{id}"))));
+        let asked = last(send(&handle, &opened, tap("trash/purge")));
+        let drawn = rendered(&asked);
+        assert!(
+            drawn.contains(&format!("Delete “{title}” forever?")),
+            "{drawn}"
+        );
+        assert!(!drawn.contains("Older backups"), "{drawn}");
+        let after = last(send(&handle, &asked, tap("confirm/yes")));
+        assert_eq!(header_of(&after), format!("{app}/trash"));
+        assert!(rendered(&after).contains("Trash is empty"), "{app}");
+    }
+}
+
+#[test]
+fn a_trashed_locker_item_opens_behind_the_unlock_and_never_shows_a_secret() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "trash-locker");
+    let item = "019a1111-1111-7111-8111-222222222222";
+    handle.locker_unlock().expect("unlock to seed");
+    super::room_support::add_login(
+        &handle,
+        item,
+        "GitHub",
+        &centraid_vault::commands::locker::field_id_of(item, "password"),
+        "never-render-this",
+    );
+    trashed(&handle, item);
+    handle.locker_lock().expect("lock");
+    let page = format!("locker/trash/open/{item}");
+    let closed = rendered(&open(&handle, &page, false));
+    assert!(!closed.contains("GitHub"), "{closed}");
+
+    let wall = open(&handle, "locker", true);
+    unlock_wall(&handle, &wall, passed());
+    let opened = open(&handle, &page, false);
+    assert!(opened.room.as_ref().expect("room").secure);
+    let drawn = rendered(&opened);
+    assert!(
+        drawn.contains("GitHub") && drawn.contains("Restore"),
+        "{drawn}"
+    );
+    assert!(drawn.contains("••••"), "{drawn}");
+    assert!(!drawn.contains("never-render-this"), "{drawn}");
+    assert!(!drawn.contains("reveal"), "{drawn}");
+    let elsewhere = rendered(&open(&handle, &format!("notes/trash/open/{item}"), true));
+    assert!(!elsewhere.contains("GitHub"), "{elsewhere}");
+}
+
+#[test]
+fn a_holder_says_what_it_is_and_what_went_with_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "trash-holders");
+    let holders = [
+        (
+            "notes",
+            "notebook",
+            "note.create",
+            "Its 2 notes",
+            "Notebook, 2 notes",
+        ),
+        (
+            "docs",
+            "folder",
+            "document.create_text",
+            "Its 2 documents",
+            "Folder, 2 documents",
+        ),
+        (
+            "reminders",
+            "task_list",
+            "task.add",
+            "Its 2 reminders",
+            "List, 2 reminders",
+        ),
+    ];
+    for (app, kind, add, goes, line) in holders {
+        let holder = seeded(
+            &handle,
+            "container.create",
+            json!({ "kind": kind, "title": "Travel" }),
+            kind,
+        );
+        let asked = rendered(&open(&handle, &format!("{app}/trash/move/{holder}"), false));
+        assert!(
+            asked.contains("body=\"You can restore it for 30 days.\""),
+            "{asked}"
+        );
+        for title in ["First", "Second"] {
+            let member = seeded(
+                &handle,
+                add,
+                json!({ "title": title }),
+                &format!("{kind}-{title}"),
+            );
+            command(
+                &handle,
+                "entity.move",
+                json!({ "ids": [member], "parent": holder }),
+                &format!("{kind}-{title}-in"),
+            );
+        }
+        open(&handle, app, true);
+        let asked = open(&handle, &format!("{app}/trash/move/{holder}"), false);
+        let drawn = rendered(&asked);
+        assert!(drawn.contains("Move “Travel” to trash?"), "{drawn}");
+        assert!(
+            drawn.contains(&format!(
+                "{goes} move too. You can restore them for 30 days."
+            )),
+            "{drawn}"
+        );
+        last(send(&handle, &asked, tap("confirm/yes")));
+        let trash = rendered(&open(&handle, &format!("{app}/trash"), true));
+        assert!(trash.contains(&format!("detail=\"{line}\"")), "{trash}");
+        assert_eq!(trash.matches("Travel").count(), 1, "{trash}");
+        let opened = rendered(&open(&handle, &format!("{app}/trash/open/{holder}"), false));
+        assert!(
+            opened.contains("First") && opened.contains("Second"),
+            "{opened}"
+        );
+        let purge = rendered(&open(
+            &handle,
+            &format!("{app}/trash/purge/{holder}"),
+            false,
+        ));
+        assert!(
+            purge.contains(&format!("{goes} are deleted too. This can’t be undone.")),
+            "{purge}"
+        );
+        let empty = rendered(&open(&handle, &format!("{app}/trash/empty"), false));
+        assert!(
+            empty.contains("1 item is deleted. This can’t be undone."),
+            "{empty}"
+        );
     }
 }

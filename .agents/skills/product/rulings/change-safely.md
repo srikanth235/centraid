@@ -15,9 +15,9 @@ Keep appearance, units and lock-screen detail choices with the vault (2026-11-28
 
 ## What goes to trash?
 
-Trash is restorable for 30 days. Permanent deletion and emptying trash need confirmation. Explain refusals and [backup retention](../../backup/phone.md). Bulk actions apply once to the same set and Undo restores the earlier values.
+Trash is restorable for 30 days. A tap opens an item there read-only, with its erase date, Restore and Delete forever. It offers no edit and no links out. A Locker item needs the unlock and its secrets stay hidden (2026-12-23, #1301). Permanent deletion and emptying trash need confirmation. Explain refusals and [backup retention](../../backup/phone.md): the question says older backups keep a copy only when a backup device is paired. Bulk actions apply once to the same set and Undo restores the earlier values.
 
-- A notebook, folder, task list or account takes its contents. Confirm the count. Restore only what it took. A People list or photo album leaves its members alone.
+- A notebook, folder, task list or account takes its contents. Confirm the count. Restore only what it took. In the trash a holder keeps its own icon and says what it is and how much went with it ("Notebook, 6 notes"). A People list or photo album leaves its members alone.
 - Deleting a person takes their contact points, dates and touches. Independently owned records stay.
 - A capture filed inside an item follows that item through trash and restore. A link grants no ownership. Preserve [photo warnings](photos.md) and [category reassignment](records.md#money).
 - Put Select all in the selection menu. Offer only actions valid for the entire selection. “Move to…” is one sheet, in the selection menu and in the item’s own menu: a new folder, notebook, list or calendar first, the present one marked, then “No folder” or “No notebook” where an item can stand on its own (Inbox for reminders). It says what moved and where, and one Undo takes back a new place with the move (#1301, 2026-12-23).

@@ -92,7 +92,7 @@ fn a_date_typed_into_the_title_is_worded_like_a_due_row_and_lights_the_date_key(
     let shown = typed(&handle, &shown, 1, "Get passport photos tomorrow 10am");
     let page = rendered(&shown);
     assert!(
-        page.contains("note=\"Tomorrow, 10:00 · understood from “tomorrow 10am”\""),
+        page.contains("note=\"Tomorrow 10:00, from “tomorrow 10am”\""),
         "{page}"
     );
     assert!(
@@ -101,7 +101,7 @@ fn a_date_typed_into_the_title_is_worded_like_a_due_row_and_lights_the_date_key(
     );
     let shown = typed(&handle, &shown, 2, "Get passport photos 2026-12-01");
     assert!(
-        rendered(&shown).contains("Review before adding · due Tue 1 December"),
+        rendered(&shown).contains("Tue 1 Dec, from “"),
         "{}",
         rendered(&shown)
     );
@@ -537,4 +537,45 @@ fn details_reads_the_facts_and_the_editor_saves_the_star_and_two_alerts() {
     let page = rendered(&open(&handle, &format!("reminders/task/{id}")));
     assert!(page.contains("Second alert"), "{page}");
     assert!(page.contains("starred"), "{page}");
+}
+
+#[test]
+fn the_date_row_holds_a_day_and_a_time_and_all_day_takes_the_time_away() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "date-row");
+    let id = command(
+        &handle,
+        "task.add",
+        json!({ "title": "Pay rent", "due": "2026-11-27T09:00" }),
+        "rent",
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let editor = open(&handle, &format!("reminders/task/{id}/edit"));
+    let page = rendered(&editor);
+    assert!(
+        page.contains(
+            "moment #field/due \"Date\" \"Tomorrow · 09:00\" day=\"Tomorrow\" time=\"09:00\""
+        ),
+        "{page}"
+    );
+    let all_day = last(send_all(
+        &handle,
+        editor.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "field/all_day".to_owned(),
+            seq: 1,
+            value: Some(wire::room_change::Value::Flag(true)),
+        }),
+    ));
+    let page = rendered(&all_day);
+    assert!(
+        page.contains("moment #field/due \"Date\" \"Tomorrow\" day=\"Tomorrow\" value"),
+        "{page}"
+    );
+    assert!(
+        page.contains("toggle #field/all_day \"All day\" on"),
+        "{page}"
+    );
 }

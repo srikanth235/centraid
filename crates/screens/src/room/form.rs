@@ -6,8 +6,10 @@ use centraid_api_proto::core_v1 as wire;
 use wire::room_field::Input as I;
 
 use super::blocks::block;
+use super::door::Door;
 use super::field::Fields;
 use super::selector::{Handler, Sel};
+use crate::kit::civil;
 use crate::strings::{Locale, shared};
 
 const EN: Locale = Locale::En;
@@ -120,23 +122,27 @@ pub fn money(
     )
 }
 
-pub fn moment(
-    sel: &mut Sel,
-    cycle: crate::kit::civil::HourCycle,
-    name: &str,
-    label: &str,
-    mut moment: wire::RoomMoment,
-) -> Field {
-    if moment.kind == wire::RoomMomentKind::DayTime as i32
-        && moment.display == moment.value
-        && let Some((day, time)) = moment.value.split_once('T')
-        && let Some(time) = time.get(..5)
-    {
-        moment.display = format!(
-            "{} · {}",
-            crate::kit::civil::short_day(crate::strings::Locale::En, day),
-            crate::kit::civil::time_for(crate::strings::Locale::En, time, cycle)
-        );
+/// What a date row holds: a day, or a day and a time on the phone's own clock.
+#[derive(Debug, Clone, Copy)]
+pub enum When<'a> {
+    Day(&'a str),
+    DayTime(&'a str),
+}
+
+pub fn moment(sel: &mut Sel, door: &dyn Door, name: &str, label: &str, when: When<'_>) -> Field {
+    let (kind, value) = match when {
+        When::Day(value) => (wire::RoomMomentKind::Day, value.get(..10).unwrap_or(value)),
+        When::DayTime(value) => (wire::RoomMomentKind::DayTime, value),
+    };
+    let mut moment = wire::RoomMoment {
+        kind: kind as i32,
+        value: value.to_owned(),
+        ..wire::RoomMoment::default()
+    };
+    if let Some(day) = value.get(..10) {
+        moment.day_label = civil::short(EN, day, &door.today());
+        moment.time_label = door.clock_at(value);
+        moment.display = super::said::wall(EN, door, value);
     }
     field(sel, name, label, I::Moment(moment))
 }
@@ -271,6 +277,26 @@ pub fn secret_entry(
 }
 
 impl Field {
+    /// What a date row says while it holds nothing.
+    #[must_use]
+    pub fn when_empty(mut self, words: &str) -> Self {
+        if let Some(I::Moment(moment)) = &mut self.0.input
+            && moment.value.is_empty()
+        {
+            words.clone_into(&mut moment.display);
+        }
+        self
+    }
+
+    /// Let the member take a date away again.
+    #[must_use]
+    pub fn removable(mut self) -> Self {
+        if let Some(I::Moment(moment)) = &mut self.0.input {
+            moment.clearable = true;
+        }
+        self
+    }
+
     #[must_use]
     pub fn suffix(mut self, unit: &str) -> Self {
         self.0.suffix = unit.to_owned();
@@ -324,7 +350,7 @@ impl Field {
     #[must_use]
     pub fn required(mut self) -> Self {
         self.0.required = true;
-        if self.0.hint.is_empty() && !matches!(self.0.input, Some(I::Choice(_))) {
+        if !matches!(self.0.input, Some(I::Choice(_))) {
             self.0.hint = shared::field_required(EN);
         }
         self
@@ -603,6 +629,21 @@ pub fn stacked(mut block: wire::RoomBlock) -> wire::RoomBlock {
         form.stacked = true;
     }
     block
+}
+
+/// A form for something new opens ready to type in its first text field; one that edits does not.
+#[must_use]
+pub fn ready_to_type(mut form: wire::RoomBlock, new: bool) -> wire::RoomBlock {
+    if new
+        && let Some(wire::room_block::Kind::Form(held)) = form.kind.as_mut()
+        && let Some(first) = held
+            .fields
+            .iter_mut()
+            .find(|field| matches!(field.input, Some(I::Text(_) | I::Money(_))))
+    {
+        first.focused = true;
+    }
+    form
 }
 
 /// `form` with its first `lead` fields before the repeats.

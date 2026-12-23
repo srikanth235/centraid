@@ -710,7 +710,7 @@ fn a_restore_that_cannot_prove_the_newest_asks_before_it_claims() {
     assert!(state.primary_enabled);
     assert_eq!(state.offer_rows.len(), 1);
     assert_eq!(state.offer_rows[0].icon, "Clock");
-    assert!(state.offer_rows[0].title.contains("10 November"));
+    assert_eq!(state.offer_rows[0].title, "10 Nov 2026 · 21:40");
     assert_eq!(state.offer_rows[0].detail, "1.2 GB");
     for word in ["verified", "latest", "newest backup is"] {
         assert!(!state.body.contains(word), "{word}: {}", state.body);

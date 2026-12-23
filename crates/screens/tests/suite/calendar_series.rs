@@ -6,7 +6,8 @@ use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::promise_support::{
-    command, last, open, phone, push, read, rendered, send, tap, text_change,
+    A_SITTING, clock, command, last, open, phone, phone_at, push, read, rendered, send, tap,
+    text_change,
 };
 
 const FIRST: &str = "2026-11-02T09:00";
@@ -117,7 +118,8 @@ fn moving_a_day_of_a_series_to_trash_asks_which_days_and_each_answer_undoes() {
 #[test]
 fn a_canceled_event_is_brought_back_from_its_menu() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let handle = phone(dir.path(), "series-uncancel");
+    let clock = clock();
+    let handle = phone_at(dir.path(), "series-uncancel", clock.clone());
     let event = command(
         &handle,
         "event.propose",
@@ -127,7 +129,9 @@ fn a_canceled_event_is_brought_back_from_its_menu() {
         .as_str()
         .expect("an event")
         .to_owned();
+    clock.advance_ms(A_SITTING);
     command(&handle, "event.cancel", json!({ "id": event }), "cancel");
+    clock.advance_ms(A_SITTING);
     open(&handle, "calendar");
     let page = push(&handle, &format!("calendar/event/{event}"));
     let drawn = rendered(&page);

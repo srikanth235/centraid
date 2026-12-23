@@ -65,12 +65,17 @@ fn photos_of(locale: Locale, destination: &Destination) -> Option<String> {
     line::photo_count(locale, destination.photos_held, destination.photos_total)
 }
 
-/// "3 old files go Friday 20 November": deletes this phone made on a device that it holds for a
+/// "3 old files go Fri 20 Nov": deletes this phone made on a device that it holds for a
 /// week. The date is the earliest any of them goes, on the device's clock, in the member's zone.
 /// A paused device is not counting: its row says the files are kept while it is paused and shows
 /// no date. `None` with none held.
 #[must_use]
-pub fn held_words(locale: Locale, zone: &str, destination: &Destination) -> Option<String> {
+pub fn held_words(
+    locale: Locale,
+    zone: &str,
+    destination: &Destination,
+    now_ms: i64,
+) -> Option<String> {
     if destination.held_files == 0 {
         return None;
     }
@@ -85,7 +90,7 @@ pub fn held_words(locale: Locale, zone: &str, destination: &Destination) -> Opti
         &backup_home::row_held(locale, destination.held_files),
         &[
             ("count", &line::grouped(destination.held_files)),
-            ("date", &super::stale::since_day(locale, zone, at)),
+            ("date", &super::stale::day_words(locale, zone, at, now_ms)),
         ],
     ))
 }
@@ -93,7 +98,7 @@ pub fn held_words(locale: Locale, zone: &str, destination: &Destination) -> Opti
 /// The notes under a device's row, in the order a member should meet them: an old backup that
 /// cannot be read, a piece found damaged and on its way again, deletes held for a week.
 #[must_use]
-pub fn notes(locale: Locale, zone: &str, destination: &Destination) -> Vec<String> {
+pub fn notes(locale: Locale, zone: &str, destination: &Destination, now_ms: i64) -> Vec<String> {
     [
         destination
             .unreadable_backup
@@ -101,7 +106,7 @@ pub fn notes(locale: Locale, zone: &str, destination: &Destination) -> Vec<Strin
         destination
             .damage_found
             .then(|| backup_home::row_damage_resent(locale)),
-        held_words(locale, zone, destination),
+        held_words(locale, zone, destination, now_ms),
     ]
     .into_iter()
     .flatten()

@@ -6,10 +6,12 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
-use super::blocks::{self, Confirm, glyph};
+use super::blocks::{self, glyph};
+use super::changes;
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
+use super::item_menu::{self, ItemMenu};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler, Sel};
 use crate::strings::{Locale, calendar, fill, home as home_words, locker as words, people, shared};
@@ -28,29 +30,20 @@ pub const EXPORT: &str = "locker/export";
 const EN: Locale = Locale::En;
 const MAX_TEXT: usize = 200;
 
-fn committed_pop(done: super::door::Done, sentence: &str) -> Outcome {
+fn committed_pop(done: super::door::Done) -> Outcome {
     if !done.supersedes_undo {
         return Outcome::pop();
     }
-    let mut outcome = Outcome::done(sentence, done.undo);
+    let mut outcome = Outcome::done(&done.sentence, done.undo);
     outcome.nav = super::screen::Nav::Pop;
     outcome
 }
 
-fn stored_date(value: &str) -> String {
+pub(super) fn stored_date(value: &str, today: &str) -> String {
     if value.len() == 7 {
         return expiry_display(value).unwrap_or_else(|| value.to_owned());
     }
-    match (value.get(..10), value.get(..4)) {
-        (Some(day), Some(year)) => fill(
-            &words::item_day_year(EN),
-            &[
-                ("day", &crate::kit::civil::short_date(EN, day)),
-                ("year", year),
-            ],
-        ),
-        _ => value.to_owned(),
-    }
+    crate::kit::civil::short(EN, value.get(..10).unwrap_or(value), today)
 }
 
 fn reminds(field_key: Option<&str>) -> bool {
@@ -58,25 +51,10 @@ fn reminds(field_key: Option<&str>) -> bool {
 }
 
 fn date_entry(b: &mut Build<'_>, name: &str, label: &str, value: &str) -> wire::RoomField {
-    form::moment(
-        &mut b.sel,
-        b.door.hour_cycle(),
-        name,
-        label,
-        wire::RoomMoment {
-            kind: wire::RoomMomentKind::Day as i32,
-            value: value.to_owned(),
-            display: if value.is_empty() {
-                String::new()
-            } else {
-                stored_date(value)
-            },
-            clearable: true,
-            ..wire::RoomMoment::default()
-        },
-    )
-    .hint(&calendar::quick_choose_date(EN))
-    .build()
+    form::moment(&mut b.sel, b.door, name, label, form::When::Day(value))
+        .when_empty(&calendar::quick_choose_date(EN))
+        .removable()
+        .build()
 }
 
 fn remind_toggle(b: &mut Build<'_>, name: &str, on: bool) -> wire::RoomField {
@@ -136,13 +114,8 @@ pub fn registry() -> Registry {
         .exact(LOCKER, || Box::new(LockerItemsRoom::locked()))
         .exact(NEW_ITEM, || Box::new(LockerItemForm::new_item()))
         .exact(ALERTS, || Box::new(ExpiryAlertsRoom))
-        .exact(TRASH, || Box::new(LockerTrash::default()))
         .exact(EXPORT, || Box::new(LockerExport))
-        .exact("locker/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
-            if let Some(id) = key.strip_prefix("locker/trash/purge/") {
-                return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
-            }
             if let Some(rest) = key.strip_prefix("locker/item/") {
                 if let Some(id) = rest.strip_suffix("/field/new") {
                     return Some(Box::new(AddFieldForm::new(id.to_owned())));
@@ -348,82 +321,55 @@ fn lock_outcome(e: &Event<'_>) -> Outcome {
     Outcome::replace(LOCKER).and_effect("locker:clipboard_clear", clipboard_clear(e.door))
 }
 
+/// Neither tags nor links: a Locker item never shows in another app.
+fn locker_menu<'a>(sel: &'a mut Sel, at: &str, id: &str, starred: bool) -> ItemMenu<'a> {
+    let page = format!("locker/item/{id}");
+    ItemMenu::new(sel, at, id)
+        .star(starred)
+        .own(
+            "field_add",
+            &words::item_field_add(EN),
+            "Plus",
+            Handler::Open(format!("{page}/field/new")),
+        )
+        .own(
+            "fields",
+            &words::item_field_manage(EN),
+            "Rows",
+            Handler::Open(format!("{page}/fields")),
+        )
+        .own(
+            "type",
+            &words::item_change_type(EN),
+            "SwitchVert",
+            Handler::Open(format!("{page}/type")),
+        )
+        .history(&page)
+}
+
 fn item_row(
     sel: &mut Sel,
     item: &reads::LockerItemSummary,
     selecting: bool,
     selected: bool,
+    today: &str,
 ) -> wire::RoomBlock {
     let id = &item.id;
-    let starred = item.starred_at.is_some();
-    let star_act = if starred {
-        Act::new(
-            "flag.clear/starred",
-            json!({ "flag": "starred", "ids": [id] }),
-        )
-    } else {
-        Act::new(
-            "flag.set/starred",
-            json!({ "flag": "starred", "ids": [id] }),
-        )
-    };
-    let mut trash_item = blocks::menu_item(
+    let menu = locker_menu(
         sel,
-        &format!("row/{id}/menu/trash"),
-        &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-    );
-    trash_item.destructive = true;
-    let menu = blocks::menu(
         &format!("row/{id}/menu"),
-        vec![blocks::menu_section(
-            "",
-            vec![
-                blocks::menu_item(
-                    sel,
-                    &format!("row/{id}/menu/open"),
-                    &shared::kit_open(EN),
-                    Handler::Open(format!("locker/item/{id}")),
-                ),
-                blocks::menu_item(
-                    sel,
-                    &format!("row/{id}/menu/edit"),
-                    &words::item_menu_edit(EN),
-                    Handler::Open(format!("locker/item/{id}/edit")),
-                ),
-                blocks::menu_item(
-                    sel,
-                    &format!("row/{id}/menu/type"),
-                    &words::item_change_type(EN),
-                    Handler::Open(format!("locker/item/{id}/type")),
-                ),
-                blocks::menu_item(
-                    sel,
-                    &format!("row/{id}/menu/star"),
-                    &if starred {
-                        words::item_menu_unstar(EN)
-                    } else {
-                        words::item_menu_star(EN)
-                    },
-                    Handler::Act(star_act),
-                ),
-                blocks::menu_item(
-                    sel,
-                    &format!("row/{id}/menu/select"),
-                    &words::menu_select(EN),
-                    Handler::SelectWith(id.to_owned()),
-                ),
-                trash_item,
-            ],
-        )],
-        sel,
-    );
+        id,
+        item.starred_at.is_some(),
+    )
+    .select(id)
+    .trash(item_menu::to_trash(id, false))
+    .build();
     let tap = if selecting {
         Handler::Pick(id.clone())
     } else {
         Handler::Open(format!("locker/item/{id}"))
     };
-    let mut row = item_look(sel, &format!("row/{id}"), item, tap).selected(selected);
+    let mut row = item_look(sel, &format!("row/{id}"), item, tap, today).selected(selected);
     if !selecting {
         row = row.menu(menu).swipe(
             sel,
@@ -447,11 +393,14 @@ pub(super) fn item_look(
     key: &str,
     item: &reads::LockerItemSummary,
     tap: Handler,
+    today: &str,
 ) -> blocks::Row {
-    let expires = item
-        .card_expiry
-        .as_deref()
-        .map(|date| fill(&words::card_expires(EN), &[("date", &stored_date(date))]));
+    let expires = item.card_expiry.as_deref().map(|date| {
+        fill(
+            &words::card_expires(EN),
+            &[("date", &stored_date(date, today))],
+        )
+    });
     let meta = match item
         .username
         .as_deref()
@@ -643,6 +592,7 @@ impl RoomScreen for LockerItemsRoom {
                     .title(&words::title(EN))
                     .secure()
                     .band(locker_band(&mut b.sel, LOCKER, true, true))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -696,33 +646,28 @@ impl RoomScreen for LockerItemsRoom {
         let blocks_out = if searching {
             let found = super::search_view::rows(b, selecting);
             if found.is_empty() && !b.ui.search_pending && !b.ui.search_indexing {
-                vec![blocks::empty(
-                    glyph("Search", "app.locker"),
-                    &words::empty_search_title(EN),
-                    &fill(&words::empty_search_body(EN), &[("term", &term)]),
-                    None,
-                )]
+                vec![blocks::no_match("app.locker", &term)]
             } else {
                 found
             }
         } else if filtered.is_empty() {
-            let mut first = vec![blocks::empty_hinted(
+            let mut first = vec![blocks::empty(
                 glyph("Lock", "app.locker"),
-                &home_words::locker_step_two_title(EN),
-                &home_words::locker_step_two_body(EN),
-                blocks::action(
+                &words::items_empty_body(EN),
+                Some(blocks::action(
                     &mut b.sel,
                     "empty/add",
                     &words::item_add(EN),
                     "Plus",
                     Handler::Open(NEW_ITEM.to_owned()),
-                ),
+                )),
             )];
             if filtered_empty_first {
                 first.insert(0, blocks::steps(2, 2, &home_words::locker_step_two(EN)));
             }
             first
         } else {
+            let today = b.door.today();
             let mut out = Vec::new();
             if let Ok(counts) = b.run(&reads::COUNTS, &Args::new())
                 && let Some(counts) = counts.rows.into_iter().next()
@@ -754,7 +699,15 @@ impl RoomScreen for LockerItemsRoom {
                 if !starred_rows.is_empty() {
                     let rows: Vec<wire::RoomBlock> = starred_rows
                         .iter()
-                        .map(|item| item_row(&mut b.sel, item, selecting, b.ui.is_picked(&item.id)))
+                        .map(|item| {
+                            item_row(
+                                &mut b.sel,
+                                item,
+                                selecting,
+                                b.ui.is_picked(&item.id),
+                                &today,
+                            )
+                        })
                         .collect();
                     out.push(
                         blocks::section(&mut b.sel, "section/starred", &words::tab_starred(EN))
@@ -766,7 +719,15 @@ impl RoomScreen for LockerItemsRoom {
             } else {
                 let rows: Vec<wire::RoomBlock> = filtered
                     .iter()
-                    .map(|item| item_row(&mut b.sel, item, selecting, b.ui.is_picked(&item.id)))
+                    .map(|item| {
+                        item_row(
+                            &mut b.sel,
+                            item,
+                            selecting,
+                            b.ui.is_picked(&item.id),
+                            &today,
+                        )
+                    })
                     .collect();
                 let heading = if self.filter_type.as_deref() == Some("shared") {
                     words::shared_passwords_title(EN)
@@ -815,9 +776,6 @@ impl RoomScreen for LockerItemsRoom {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(outcome) = handle_band_nav(tag) {
-            return outcome;
-        }
-        if let Some(outcome) = super::export::handle(e, tag, input) {
             return outcome;
         }
         if tag == "more:export" {
@@ -1143,7 +1101,7 @@ impl RoomScreen for LockerDetailRoom {
                 }
                 "date" => blocks::fact(
                     &label,
-                    &stored_date(f.value_text.as_deref().unwrap_or_default()),
+                    &stored_date(f.value_text.as_deref().unwrap_or_default(), &b.door.today()),
                     wire::RoomFactKind::Date,
                 ),
                 kind => blocks::fact_actions(
@@ -1204,9 +1162,12 @@ impl RoomScreen for LockerDetailRoom {
                     &words::item_passkey_rename(EN),
                     Handler::Open(format!("locker/item/{}/passkey/{}/rename", self.id, pk.id)),
                 );
-                blocks::submenu(
-                    &fill(&words::item_passkey_for(EN), &[("site", &pk.rp_id)]),
-                    vec![rename, remove],
+                blocks::iconed_item(
+                    blocks::submenu(
+                        &fill(&words::item_passkey_for(EN), &[("site", &pk.rp_id)]),
+                        vec![rename, remove],
+                    ),
+                    "Key",
                 )
             })
             .collect();
@@ -1323,7 +1284,10 @@ impl RoomScreen for LockerDetailRoom {
 
         let created = fill(
             &words::item_created(EN),
-            &[("date", &dated_with_year(b.door, &item.created_at))],
+            &[(
+                "date",
+                &super::said::day_in_line(EN, b.door, &item.created_at),
+            )],
         );
         let footer = match fields
             .iter()
@@ -1338,7 +1302,7 @@ impl RoomScreen for LockerDetailRoom {
                         "changed",
                         &fill(
                             &words::item_password_changed(EN),
-                            &[("date", &dated_with_year(b.door, set_at))],
+                            &[("date", &super::said::day_in_line(EN, b.door, set_at))],
                         ),
                     ),
                 ],
@@ -1347,73 +1311,16 @@ impl RoomScreen for LockerDetailRoom {
         };
         blocks_out.push(blocks::prose(&footer));
 
-        let starred = item.starred_at.is_some();
-        let star_act = if starred {
-            Act::new(
-                "flag.clear/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
+        let menu = locker_menu(&mut b.sel, "menu", &self.id, item.starred_at.is_some())
+            .own_items(passkey_menus)
+            .own(
+                "lock",
+                &words::lock_action(EN),
+                "Lock",
+                Handler::Tag("locker:lock".to_owned()),
             )
-        } else {
-            Act::new(
-                "flag.set/starred",
-                json!({ "flag": "starred", "ids": [self.id] }),
-            )
-        };
-        let mut trash_item = blocks::menu_item(
-            &mut b.sel,
-            "menu/trash",
-            &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
-        );
-        trash_item.destructive = true;
-        let menu = blocks::menu(
-            "header/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/field_add",
-                        &words::item_field_add(EN),
-                        Handler::Open(format!("locker/item/{}/field/new", self.id)),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/fields",
-                        &words::item_field_manage(EN),
-                        Handler::Open(format!("locker/item/{}/fields", self.id)),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/type",
-                        &words::item_change_type(EN),
-                        Handler::Open(format!("locker/item/{}/type", self.id)),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/star",
-                        &if starred {
-                            words::item_menu_unstar(EN)
-                        } else {
-                            words::item_menu_star(EN)
-                        },
-                        Handler::Act(star_act),
-                    ),
-                    super::link_picker::menu_item(&mut b.sel, "menu", &self.id),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "menu/lock",
-                        &words::lock_action(EN),
-                        Handler::Tag("locker:lock".to_owned()),
-                    ),
-                ]
-                .into_iter()
-                .chain(passkey_menus)
-                .chain([trash_item])
-                .collect(),
-            )],
-            &mut b.sel,
-        );
+            .trash(item_menu::to_trash(&self.id, true))
+            .build();
 
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&item.title)
@@ -2184,7 +2091,10 @@ impl RoomScreen for LockerItemForm {
                 drafted: false,
             },
         );
-        blocks_out.push(form::form(entries, Vec::new(), Save::Explicit(save)));
+        blocks_out.push(form::ready_to_type(
+            form::form(entries, Vec::new(), Save::Explicit(save)),
+            self.id.is_none(),
+        ));
         if centraid_vault::commands::locker::schema::built_in(&self.item_type, "password").is_some()
         {
             blocks_out.extend(self.generator_blocks(b));
@@ -2347,7 +2257,7 @@ impl RoomScreen for LockerItemForm {
                 return Outcome::refuse(&refused.0);
             }
         }
-        committed_pop(done, &words::item_saved(EN))
+        committed_pop(done)
     }
 }
 
@@ -2414,7 +2324,7 @@ impl RoomScreen for ChangeTypeRoom {
             "locker.edit_item",
             json!({ "item_id": self.id, "type": new_type }),
         )) {
-            Ok(done) => committed_pop(done, &words::item_type_changed(EN)),
+            Ok(done) => committed_pop(done),
             Err(refused) => Outcome::refuse(&refused.0),
         }
     }
@@ -2699,7 +2609,10 @@ impl RoomScreen for AddFieldForm {
                 .build(),
             );
         }
-        let form_block = form::form(form_fields, Vec::new(), Save::Explicit(save));
+        let form_block = form::ready_to_type(
+            form::form(form_fields, Vec::new(), Save::Explicit(save)),
+            self.field_id.is_none(),
+        );
         let title = if self.field_id.is_some() {
             words::item_field_edit(EN)
         } else {
@@ -2823,7 +2736,7 @@ impl RoomScreen for AddFieldForm {
                 return Outcome::refuse(&sentence);
             }
         }
-        committed_pop(done, &words::item_field_saved(EN))
+        committed_pop(done)
     }
 }
 
@@ -2869,7 +2782,6 @@ impl RoomScreen for ExpiryAlertsRoom {
         let blocks_out = if alerts.is_empty() {
             vec![blocks::empty(
                 glyph("Bell", "app.locker"),
-                &words::alerts_empty_title(EN),
                 &words::alerts_empty_body(EN),
                 None,
             )]
@@ -2894,7 +2806,7 @@ impl RoomScreen for ExpiryAlertsRoom {
                         )],
                         &mut b.sel,
                     );
-                    let date = crate::kit::civil::plain_date(EN, &a.expires_on, &today);
+                    let date = crate::kit::civil::short_in_line(EN, &a.expires_on, &today);
                     let said = if a.expires_on < today {
                         words::card_expired(EN)
                     } else {
@@ -2948,7 +2860,7 @@ impl RoomScreen for ExpiryAlertsRoom {
     }
 }
 
-const MASK: &str = "••••••••";
+pub(super) const MASK: &str = "••••••••";
 
 struct EarlierVersionsRoom {
     id: String,
@@ -2977,7 +2889,6 @@ impl RoomScreen for EarlierVersionsRoom {
         let blocks_out = if versions.is_empty() {
             vec![blocks::empty(
                 glyph("History", "app.locker"),
-                &words::versions_empty_title(EN),
                 &words::versions_empty_body(EN),
                 None,
             )]
@@ -2994,21 +2905,23 @@ impl RoomScreen for EarlierVersionsRoom {
                 .map(|meta| meta.title)
                 .unwrap_or_default();
             let mut days: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
+            let noun = words::history_noun(EN);
             for at in 0..=versions.len() {
                 let seq = at.checked_sub(1).map(|at| versions[at].seq);
-                let since = super::versions::began_at(&versions, at, created.as_deref());
-                let line = match versions.get(at) {
-                    None => fill(
-                        &shared::history_added(EN),
-                        &[("noun", &words::history_noun(EN))],
-                    ),
-                    Some(older) => match b.door.locker_earlier_preview(&self.id, older.seq, seq) {
+                let since = &super::versions::began_at(&versions, at, created.as_deref());
+                let line = match versions.get(at).map(|older| older.seq) {
+                    None if versions.len() > super::versions::SHOWN => {
+                        fill(&shared::history_edited(EN), &[("noun", &noun)])
+                    }
+                    None => fill(&shared::history_added(EN), &[("noun", &noun)]),
+                    Some(older) => match b.door.locker_earlier_preview(&self.id, older, seq) {
                         Ok(preview) => {
-                            let newer_title = match seq {
-                                Some(_) => super::versions::title_in(&versions[at - 1].state),
-                                None => title.clone(),
-                            };
-                            change_line(&preview, &newer_title)
+                            let newer = at
+                                .checked_sub(1)
+                                .and_then(|at| serde_json::from_str(&versions[at].state).ok());
+                            let newer_title =
+                                newer.as_ref().map_or(title.as_str(), changes::title_of);
+                            changes::line(&noun, &changed_fields(&preview, newer_title))
                         }
                         Err(refused) => {
                             return room(wire::RoomKind::PushedPage, &self.key())
@@ -3021,7 +2934,7 @@ impl RoomScreen for EarlierVersionsRoom {
                     },
                 };
                 let tail = seq.map_or_else(|| "current".to_owned(), |seq| seq.to_string());
-                let heading = super::timeline::day_heading(b.door, &since);
+                let heading = super::timeline::day_heading(b.door, since);
                 let mut row = match seq {
                     Some(seq) => blocks::row(
                         &mut b.sel,
@@ -3034,7 +2947,7 @@ impl RoomScreen for EarlierVersionsRoom {
                         .meta(&shared::history_current(EN)),
                 };
                 row = row.strong_title().trailing(
-                    &super::timeline::clock(b.door, &since),
+                    &super::timeline::clock(b.door, since),
                     wire::RoomTone::Neutral,
                 );
                 let row = row.into_block();
@@ -3077,24 +2990,31 @@ impl RoomScreen for EarlierVersionsRoom {
     }
 }
 
-fn change_line(preview: &super::door::LockerEarlierPreview, newer_title: &str) -> String {
+fn changed_fields(preview: &super::door::LockerEarlierPreview, newer_title: &str) -> Vec<String> {
     let mut phrases = Vec::new();
-    if !preview.title.is_empty() && preview.title != newer_title {
-        phrases.push(fill(
-            &shared::history_renamed(EN),
-            &[("title", &preview.title)],
-        ));
+    if preview.title != newer_title {
+        phrases.push(changes::renamed(&preview.title));
     }
-    for label in &preview.added {
-        phrases.push(fill(&shared::history_field_added(EN), &[("label", label)]));
-    }
-    for field in preview.fields.iter().filter(|field| field.changed) {
-        phrases.push(fill(
-            &shared::history_changed(EN),
-            &[("label", &field.label)],
-        ));
-    }
-    super::versions::joined_changes(&phrases)
+    let named = |gone: bool| -> Vec<String> {
+        preview
+            .fields
+            .iter()
+            .filter(|field| field.changed && field.gone == gone)
+            .map(|field| changes::in_sentence(&field.label))
+            .collect()
+    };
+    let added: Vec<String> = preview
+        .added
+        .iter()
+        .map(|label| {
+            fill(
+                &words::history_the_field(EN),
+                &[("label", &changes::in_sentence(label))],
+            )
+        })
+        .collect();
+    phrases.extend(changes::told(&added, &named(false), &named(true)));
+    phrases
 }
 
 struct LockerVersionPreviewRoom {
@@ -3159,7 +3079,8 @@ impl RoomScreen for LockerVersionPreviewRoom {
         let protected_file = words::item_file_hidden(EN);
         let mut fields = Vec::new();
         for field in &preview.fields {
-            let shown_date = stored_date(field.value.as_deref().unwrap_or_default());
+            let shown_date =
+                stored_date(field.value.as_deref().unwrap_or_default(), &b.door.today());
             let has_secret = (field.kind == "sealed" && field.revealable) || field.kind == "otp";
             let secret_file = field.kind == "file";
             let target = (self.seq, field.id.clone());
@@ -3265,7 +3186,7 @@ impl RoomScreen for LockerVersionPreviewRoom {
                 .into_block(),
         );
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&super::timeline::page_title(b.door, &since))
+            .title(&super::said::titled(EN, b.door, &since))
             .subtitle(&shared::history_read_only(EN))
             .secure()
             .back(&mut b.sel, &shared::history_title(EN))
@@ -3337,17 +3258,6 @@ impl RoomScreen for LockerVersionPreviewRoom {
     }
 }
 
-#[derive(Default)]
-struct LockerTrash {
-    loaded: usize,
-}
-
-impl LockerTrash {
-    fn page_size(&self) -> usize {
-        if self.loaded == 0 { 50 } else { self.loaded }
-    }
-}
-
 /// The confirm before an export: what leaves, that it leaves unencrypted, and where it goes.
 struct LockerExport;
 
@@ -3408,10 +3318,7 @@ impl RoomScreen for LockerExport {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if tag == "export:write" {
             return super::export::ask(
                 "locker.export",
@@ -3420,171 +3327,6 @@ impl RoomScreen for LockerExport {
             );
         }
         Outcome::default()
-    }
-}
-
-impl RoomScreen for LockerTrash {
-    fn key(&self) -> String {
-        TRASH.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let page = match b.reload(&reads::TRASH, &Args::new(), self.page_size()) {
-            Ok(ans) => ans,
-            Err(refused) => {
-                return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&shared::trash_title(EN))
-                    .secure()
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let blocks_out = if page.rows.is_empty() {
-            vec![blocks::empty(
-                glyph("Trash", ""),
-                &shared::trash_empty_headline(EN),
-                &shared::trash_empty_state_body(EN),
-                None,
-            )]
-        } else {
-            let rows: Vec<wire::RoomTrashRow> = page
-                .rows
-                .iter()
-                .map(|item| {
-                    let title = if item.title.is_empty() {
-                        shared::trash_untitled(EN)
-                    } else {
-                        item.title.clone()
-                    };
-                    let meta = super::said::trash_line(EN, b.door, &item.purge_at);
-                    blocks::trash_row(
-                        &mut b.sel,
-                        &format!("trash/{}", item.id),
-                        &title,
-                        &meta,
-                        Handler::Act(Act::new("entity.restore", json!({ "ids": [item.id] }))),
-                        Handler::Open(format!("locker/trash/purge/{}", item.id)),
-                    )
-                })
-                .collect();
-            let empty_action = Some(blocks::destructive(
-                &mut b.sel,
-                "trash/empty",
-                &shared::trash_empty_action(EN),
-                "Trash",
-                Handler::Open("locker/trash/empty".to_owned()),
-            ));
-            let mut trash = blocks::trash(blocks::glyph("Key", "locker"), rows, empty_action);
-            if page.next.is_some() {
-                trash.next_page_selector_id = b.sel.next_page("trash/next", "trash");
-            }
-            vec![blocks::trash_block(trash)]
-        };
-
-        room(wire::RoomKind::PushedPage, TRASH)
-            .title(&shared::trash_title(EN))
-            .secure()
-            .back(&mut b.sel, &words::title(EN))
-            .ready(blocks_out)
-            .build()
-    }
-
-    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag.starts_with("next:") {
-            self.loaded = self.page_size().saturating_add(50);
-        }
-        Outcome::default()
-    }
-}
-
-struct PurgeConfirm {
-    id: String,
-}
-
-impl RoomScreen for PurgeConfirm {
-    fn key(&self) -> String {
-        format!("locker/trash/purge/{}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let title = fill(
-            &shared::trash_purge_title(EN),
-            &[("noun", &shared::trash_noun_item(EN))],
-        );
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &title,
-                body: &words::trash_purge_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_purge(EN),
-                confirm: Handler::Tag("purge:confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .secure()
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "purge:confirm" {
-            return Outcome::default();
-        }
-        match e
-            .door
-            .act(&Act::new("entity.purge", json!({ "id": self.id })))
-        {
-            Ok(_) => Outcome::pop(),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
-    }
-}
-
-struct EmptyTrashConfirm;
-
-impl RoomScreen for EmptyTrashConfirm {
-    fn key(&self) -> String {
-        "locker/trash/empty".to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &shared::trash_empty_title(EN),
-                body: &shared::trash_empty_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_empty_action(EN),
-                confirm: Handler::Tag("empty:confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&shared::trash_empty_title(EN))
-            .secure()
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "empty:confirm" {
-            return Outcome::default();
-        }
-        match e.door.act(&Act::new(
-            "entity.empty_trash",
-            json!({ "kind": "locker_item" }),
-        )) {
-            Ok(_) => Outcome::pop(),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
     }
 }
 
@@ -3624,23 +3366,6 @@ fn code_block(
             Handler::Tag("code:refresh".to_owned()),
         ),
     }))
-}
-
-/// `26 Nov 2026`: the footer's day, in the vault's own time zone.
-fn dated_with_year(door: &dyn super::door::Door, instant: &str) -> String {
-    let local = door
-        .wall_time(instant)
-        .unwrap_or_else(|| instant.to_owned());
-    match (local.get(..10), local.get(..4)) {
-        (Some(day), Some(year)) => fill(
-            &words::item_day_year(EN),
-            &[
-                ("day", &crate::kit::civil::short_date(EN, day)),
-                ("year", year),
-            ],
-        ),
-        _ => instant.to_owned(),
-    }
 }
 
 fn initial_of(title: &str) -> String {

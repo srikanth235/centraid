@@ -64,10 +64,6 @@ pub(crate) fn ymd_to_days(year: i32, month: u32, day: u32) -> i64 {
     days_from_civil(year.into(), month.into(), day.into())
 }
 
-pub(crate) fn epoch_ms_to_ymd(ms: i64) -> (i32, u32, u32) {
-    days_to_ymd(ms.div_euclid(86_400_000))
-}
-
 /// `Wed`, or empty for a day that does not parse.
 #[must_use]
 pub fn weekday_short(locale: Locale, day: &str) -> String {
@@ -123,35 +119,6 @@ pub fn month_short(locale: Locale, month: u32) -> String {
     }
 }
 
-/// `28 Oct`: the day of the month and the short month, in the locale's order, or the input when
-/// it is not a day.
-#[must_use]
-pub fn short_date(locale: Locale, day: &str) -> String {
-    let month = day
-        .get(5..7)
-        .and_then(|digits| digits.parse().ok())
-        .map(|month| month_short(locale, month))
-        .unwrap_or_default();
-    match day_of_month_of(day) {
-        Some(dom) if !month.is_empty() => crate::strings::fill(
-            &shared::short_date(locale),
-            &[("day", &dom.to_string()), ("month", &month)],
-        ),
-        _ => day.to_owned(),
-    }
-}
-
-/// `Wed 4 Nov`: the weekday, the day and the short month on ONE line, the way the editor's date
-/// rows and the boards write a day a person picks; the input when it is not a day.
-#[must_use]
-pub fn short_day(locale: Locale, day: &str) -> String {
-    let weekday = weekday_short(locale, day);
-    if weekday.is_empty() || day_of_month_of(day).is_none() {
-        return day.to_owned();
-    }
-    format!("{weekday} {}", short_date(locale, day))
-}
-
 /// `March` out of a `YYYY-MM-…` stamp, or empty.
 #[must_use]
 pub fn month_of(locale: Locale, stamp: &str) -> String {
@@ -162,53 +129,126 @@ pub fn month_of(locale: Locale, stamp: &str) -> String {
         .unwrap_or_default()
 }
 
-/// `Wed 11`: weekday AND day of month, because a bare weekday is ambiguous past
-/// a week.
+#[must_use]
+pub fn month_year(locale: Locale, stamp: &str) -> String {
+    match (month_of(locale, stamp), stamp.get(..4)) {
+        (month, Some(year)) if !month.is_empty() => format!("{month} {year}"),
+        _ => stamp.to_owned(),
+    }
+}
+
+#[must_use]
+pub fn months(locale: Locale, first: &str, last: &str) -> String {
+    let short = |day: &str| {
+        day.get(5..7)
+            .and_then(|digits| digits.parse().ok())
+            .map(|month| month_short(locale, month))
+            .unwrap_or_default()
+    };
+    format!(
+        "{} – {} {}",
+        short(first),
+        short(last),
+        last.get(..4).unwrap_or_default()
+    )
+}
+
+fn day_and_month(locale: Locale, day: &str, month: &str) -> Option<String> {
+    let dom = day_of_month_of(day).filter(|_| !month.is_empty())?;
+    Some(crate::strings::fill(
+        &shared::short_date(locale),
+        &[("day", &dom.to_string()), ("month", month)],
+    ))
+}
+
+fn other_year<'a>(day: &'a str, today: &str) -> Option<&'a str> {
+    day.get(..4).filter(|year| today.get(..4) != Some(*year))
+}
+
+fn near(locale: Locale, day: &str, today: &str) -> Option<String> {
+    match epoch_day_of(day)? - epoch_day_of(today)? {
+        0 => Some(shared::today(locale)),
+        1 => Some(shared::tomorrow(locale)),
+        -1 => Some(shared::yesterday(locale)),
+        _ => None,
+    }
+}
+
+fn stamped(locale: Locale, day: &str, today: &str) -> Option<String> {
+    let month = month_short(locale, day.get(5..7)?.parse().ok()?);
+    let date = day_and_month(locale, day, &month)?;
+    Some(match other_year(day, today) {
+        Some(year) => format!("{date} {year}"),
+        None => date,
+    })
+}
+
+/// The short form without its relative words: what today's own card names.
 #[must_use]
 pub fn dated(locale: Locale, day: &str) -> String {
-    match (weekday_short(locale, day), day_of_month_of(day)) {
-        (weekday, Some(dom)) if !weekday.is_empty() => format!("{weekday} {dom}"),
-        _ => day.to_owned(),
+    stamped(locale, day, day).map_or_else(
+        || day.to_owned(),
+        |date| format!("{} {date}", weekday_short(locale, day)),
+    )
+}
+
+/// The short form, for rows, facts, forms and chips. Every date a member reads is this or [`long`].
+#[must_use]
+pub fn short(locale: Locale, day: &str, today: &str) -> String {
+    if let Some(near) = near(locale, day, today) {
+        return near;
+    }
+    match stamped(locale, day, today) {
+        Some(date) if other_year(day, today).is_some() => date,
+        _ => dated(locale, day),
     }
 }
 
-/// `11 March`, with its year when that is not `today`'s; the input when it is not a day.
 #[must_use]
-pub fn plain_date(locale: Locale, day: &str, today: &str) -> String {
-    let Some(dom) = day_of_month_of(day) else {
+pub fn short_in_line(locale: Locale, day: &str, today: &str) -> String {
+    near(locale, day, today).map_or_else(|| short(locale, day, today), |near| near.to_lowercase())
+}
+
+/// The long form, for page titles and spoken labels.
+#[must_use]
+pub fn long(locale: Locale, day: &str, today: &str) -> String {
+    let Some(date) = day_and_month(locale, day, &month_of(locale, day)) else {
         return day.to_owned();
     };
-    let date = crate::strings::fill(
-        &shared::short_date(locale),
-        &[("day", &dom.to_string()), ("month", &month_of(locale, day))],
-    );
-    match day.get(..4) {
-        Some(year) if today.get(..4) != Some(year) => format!("{date} {year}"),
-        _ => date,
+    let named = format!("{} {date}", weekday_full(locale, day));
+    match other_year(day, today) {
+        Some(year) => format!("{named} {year}"),
+        None => named,
     }
 }
 
-/// `Wed 11 March`, or the input when it is not a day.
 #[must_use]
-pub fn day_month(locale: Locale, day: &str) -> String {
-    let weekday = weekday_short(locale, day);
-    let Some(dom) = day_of_month_of(day).filter(|_| !weekday.is_empty()) else {
-        return day.to_owned();
-    };
-    format!("{weekday} {dom} {}", month_of(locale, day))
+pub fn heading(locale: Locale, day: &str, today: &str) -> String {
+    near(locale, day, today).unwrap_or_else(|| long(locale, day, today))
 }
 
-/// `Today`, `Tomorrow`, `Yesterday`, else `Wed 11 March`.
 #[must_use]
-pub fn relative_day(locale: Locale, day: &str, today: &str) -> String {
-    if day == today {
-        shared::today(locale)
-    } else if plus_days(today, 1).as_deref() == Some(day) {
-        shared::tomorrow(locale)
-    } else if plus_days(today, -1).as_deref() == Some(day) {
-        shared::yesterday(locale)
-    } else {
-        day_month(locale, day)
+pub fn days(locale: Locale, first: &str, last: &str, today: &str) -> String {
+    let end = |day: &str| stamped(locale, day, today).unwrap_or_else(|| day.to_owned());
+    format!("{} – {}", end(first), end(last))
+}
+
+/// A birthday: never relative, because the stored day is not the coming one.
+#[must_use]
+pub fn yearly(locale: Locale, stored: &str) -> String {
+    let (day, year) = match stored.strip_prefix("--") {
+        Some(rest) => (format!("2000-{rest}"), None),
+        None => (stored.to_owned(), stored.get(..4)),
+    };
+    let month = day
+        .get(5..7)
+        .and_then(|digits| digits.parse().ok())
+        .map(|month| month_short(locale, month))
+        .unwrap_or_default();
+    match (day_and_month(locale, &day, &month), year) {
+        (Some(date), Some(year)) => format!("{date} {year}"),
+        (Some(date), None) => date,
+        (None, _) => stored.to_owned(),
     }
 }
 
@@ -275,6 +315,18 @@ pub fn time_for(locale: Locale, hhmm: &str, cycle: HourCycle) -> String {
         .unwrap_or_else(|| hhmm.to_owned())
 }
 
+/// The time of a typed example, the way the member would type it: `13:00`, or `1pm`.
+#[must_use]
+pub fn typed_time(hhmm: &str, cycle: HourCycle) -> String {
+    if cycle == HourCycle::H24 {
+        return hhmm.to_owned();
+    }
+    centraid_domain::civil::twelve_hour(hhmm, "am", "pm").map_or_else(
+        || hhmm.to_owned(),
+        |time| time.replace(":00", "").replace(' ', ""),
+    )
+}
+
 /// `08:15 – 09:45`, `08:15` with no end, or `All day` (12-hour on a 12-hour phone).
 #[must_use]
 pub fn span(locale: Locale, start: &str, end: &str, all_day: bool, cycle: HourCycle) -> String {
@@ -294,8 +346,7 @@ pub fn span(locale: Locale, start: &str, end: &str, all_day: bool, cycle: HourCy
 
 /// `Wednesday`, or empty for a day that does not parse.
 #[must_use]
-pub fn weekday_full(locale: crate::strings::Locale, day: &str) -> String {
-    use crate::strings::shared;
+pub fn weekday_full(locale: Locale, day: &str) -> String {
     match iso_weekday_of(day) {
         Some(1) => shared::weekday_full_mon(locale),
         Some(2) => shared::weekday_full_tue(locale),
@@ -306,27 +357,6 @@ pub fn weekday_full(locale: crate::strings::Locale, day: &str) -> String {
         Some(7) => shared::weekday_full_sun(locale),
         _ => String::new(),
     }
-}
-
-/// `Wednesday 11 March`, or the input when it is not a day.
-#[must_use]
-pub fn long_day(locale: crate::strings::Locale, day: &str) -> String {
-    use crate::strings::{fill, shared};
-    let weekday = weekday_full(locale, day);
-    if weekday.is_empty() {
-        return day.to_owned();
-    }
-    let Some(dom) = day_of_month_of(day) else {
-        return day.to_owned();
-    };
-    fill(
-        &shared::day_long(locale),
-        &[
-            ("weekday", &weekday),
-            ("day", &dom.to_string()),
-            ("month", &month_of(locale, day)),
-        ],
-    )
 }
 
 /// The zone an editor reads a stored moment in: the record's own zone when it names one, else
@@ -397,16 +427,12 @@ mod tests {
     const EN: Locale = Locale::En;
 
     #[test]
-    fn milliseconds_floor_to_civil_days_across_the_epoch_and_leap_years() {
-        assert_eq!(epoch_ms_to_ymd(-1), (1969, 12, 31));
-        assert_eq!(epoch_ms_to_ymd(0), (1970, 1, 1));
+    fn epoch_days_turn_into_civil_days_and_back_across_leap_years() {
+        assert_eq!(days_to_ymd(-1), (1969, 12, 31));
+        assert_eq!(days_to_ymd(0), (1970, 1, 1));
         for (year, month, day) in [(1900, 2, 28), (2000, 2, 29), (2025, 12, 31), (2026, 1, 1)] {
             let epoch = ymd_to_days(year, month, day);
             assert_eq!(days_to_ymd(epoch), (year, month, day));
-            assert_eq!(
-                epoch_ms_to_ymd((epoch + 1) * 86_400_000 - 1),
-                (year, month, day)
-            );
         }
     }
 
@@ -434,13 +460,55 @@ mod tests {
     }
 
     #[test]
-    fn a_day_in_words_is_relative_near_today_and_dated_beyond() {
-        assert_eq!(relative_day(EN, "2026-03-11", "2026-03-11"), "Today");
-        assert_eq!(relative_day(EN, "2026-03-12", "2026-03-11"), "Tomorrow");
-        assert_eq!(relative_day(EN, "2026-03-10", "2026-03-11"), "Yesterday");
-        assert_eq!(relative_day(EN, "2026-03-20", "2026-03-11"), "Fri 20 March");
-        assert_eq!(dated(EN, "2026-03-11"), "Wed 11");
-        assert_eq!(day_month(EN, "nope"), "nope");
+    fn a_short_day_is_relative_near_today_and_dated_beyond() {
+        const TODAY: &str = "2026-12-23";
+        assert_eq!(short(EN, "2026-12-23", TODAY), "Today");
+        assert_eq!(short(EN, "2026-12-24", TODAY), "Tomorrow");
+        assert_eq!(short(EN, "2026-12-22", TODAY), "Yesterday");
+        assert_eq!(short(EN, "2026-12-30", TODAY), "Wed 30 Dec");
+        assert_eq!(short(EN, "2026-12-02", TODAY), "Wed 2 Dec");
+        assert_eq!(short(EN, "2025-12-23", TODAY), "23 Dec 2025");
+        assert_eq!(short(EN, "2027-01-22", TODAY), "22 Jan 2027");
+        assert_eq!(short(EN, "nope", TODAY), "nope");
+        assert_eq!(dated(EN, TODAY), "Wed 23 Dec");
+        assert_eq!(typed_time("13:00", HourCycle::H12), "1pm");
+        assert_eq!(typed_time("13:30", HourCycle::H12), "1:30pm");
+        assert_eq!(typed_time("13:00", HourCycle::H24), "13:00");
+        assert_eq!(short_in_line(EN, "2026-12-22", TODAY), "yesterday");
+        assert_eq!(short_in_line(EN, "2026-12-02", TODAY), "Wed 2 Dec");
+    }
+
+    #[test]
+    fn yesterday_is_yesterday_across_a_new_year() {
+        assert_eq!(short(EN, "2026-12-31", "2027-01-01"), "Yesterday");
+        assert_eq!(heading(EN, "2027-01-01", "2026-12-31"), "Tomorrow");
+        assert_eq!(short(EN, "2026-12-30", "2027-01-01"), "30 Dec 2026");
+    }
+
+    #[test]
+    fn a_long_day_spells_everything_and_names_another_year() {
+        const TODAY: &str = "2026-12-23";
+        assert_eq!(long(EN, "2026-12-23", TODAY), "Wednesday 23 December");
+        assert_eq!(long(EN, "2025-12-23", TODAY), "Tuesday 23 December 2025");
+        assert_eq!(long(EN, "nope", TODAY), "nope");
+        assert_eq!(heading(EN, "2026-12-23", TODAY), "Today");
+        assert_eq!(heading(EN, "2026-11-02", TODAY), "Monday 2 November");
+    }
+
+    #[test]
+    fn a_range_a_month_and_a_yearly_date_use_the_same_words() {
+        const TODAY: &str = "2026-11-02";
+        assert_eq!(days(EN, "2026-10-27", TODAY, TODAY), "27 Oct – 2 Nov");
+        assert_eq!(
+            days(EN, "2025-12-29", "2026-01-04", TODAY),
+            "29 Dec 2025 – 4 Jan"
+        );
+        assert_eq!(months(EN, "2026-06-01", TODAY), "Jun – Nov 2026");
+        assert_eq!(month_year(EN, "2026-12"), "December 2026");
+        assert_eq!(month_year(EN, "?"), "?");
+        assert_eq!(yearly(EN, "--08-14"), "14 Aug");
+        assert_eq!(yearly(EN, "1990-08-14"), "14 Aug 1990");
+        assert_eq!(yearly(EN, "someday"), "someday");
     }
 
     #[test]

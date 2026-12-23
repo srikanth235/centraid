@@ -12,7 +12,7 @@ catalog! {
     plain check_heading_running = ("Checking", "Checking");
     plain check_heading_repair = ("Backing up", "Backing up");
     // WHAT A BACKUP THAT WAS CHECKED SAYS. `{when}` is the backup's own date, in the member's
-    // zone: "Tuesday 10 November, 21:40".
+    // zone: "Tue 10 Nov, 21:40".
     plain check_opens = ("Your backup from {when} opens.", "Your backup from {when} opens.");
     plain check_opens_whole = ("Your backup from {when} opens. Everything in it was read.", "Your backup from {when} opens. Everything in it was read.");
     plain check_wont_open = ("The newest backup is damaged.", "The newest backup is damaged.");

@@ -41,7 +41,6 @@ catalog! {
     plain more_export = ("Export", "Export");
 
     plain recurring_basis = ("Patterns from statement lines in the last 90 days.", "Patterns from statement lines in the last 90 days.");
-    plain recurring_empty_title = ("No recurring patterns found", "No recurring patterns found");
     plain recurring_empty_body = ("No repeating statement charges were found in the last 90 days.", "No repeating statement charges were found in the last 90 days.");
     plain recurring_weekly = ("Weekly", "Weekly");
     plain recurring_monthly = ("Monthly", "Monthly");
@@ -63,9 +62,7 @@ catalog! {
     plain empty_title = ("No transactions yet", "No transactions yet");
     plain empty_body = ("Import a statement or tap + to add one.", "Import a statement or tap + to add one.");
     plain empty_action = ("Import statement", "Import statement");
-    plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("No transaction matches “{term}”.", "No transaction matches “{term}”.");
-    plain empty_filtered = ("No transactions match these filters", "No transactions match these filters");
+    plain empty_filtered = ("No transactions match these filters.", "No transactions match these filters.");
 
     counted txn_count = ("1 transaction", "{n} transactions");
     counted selected_count = ("1 selected", "{n} selected");
@@ -74,18 +71,14 @@ catalog! {
     plain archived_chip = ("Archived", "Archived");
 
     plain menu_edit = ("Edit", "Edit");
-    plain menu_star = ("Star", "Star");
-    plain menu_unstar = ("Unstar", "Unstar");
-    plain menu_share = ("Share", "Share");
-    plain menu_select = ("Select", "Select");
     plain menu_categorize = ("Categorize", "Categorize");
-    plain menu_tag = ("Tag", "Tag");
     plain menu_link_transfer = ("Link transfer", "Link transfer");
     plain menu_unlink_transfer = ("Unlink transfer", "Unlink transfer");
+    plain transfer_unlinked = ("Transfer unlinked", "Transfer unlinked");
     plain menu_archive = ("Archive", "Archive");
     plain menu_unarchive = ("Unarchive", "Unarchive");
     plain menu_currency = ("Change currency", "Change currency");
-    plain menu_checkpoint = ("Record checkpoint", "Record checkpoint");
+    plain menu_checkpoint = ("Record balance", "Record balance");
     plain category_sheet_title = ("Category", "Category");
     plain category_set = ("Category set", "Category set");
     plain category_removed = ("Category removed", "Category removed");
@@ -97,8 +90,6 @@ catalog! {
     plain menu_merge = ("Merge", "Merge");
 
     plain shared = ("Ready to share", "Ready to share");
-    plain txn_saved = ("Transaction saved", "Transaction saved");
-    plain tagged = ("Tag added", "Tag added");
     plain transfer_linked = ("Transfer linked", "Transfer linked");
     plain transfer_title = ("Link to which transaction?", "Link to which transaction?");
     plain transfer_none = ("No matching transaction in another account.", "No matching transaction in another account.");
@@ -121,7 +112,7 @@ catalog! {
     plain field_memo = ("Memo", "Memo");
     plain field_memo_hint = ("Add a note", "Add a note");
     plain field_check_number = ("Check number", "Check number");
-    plain field_value_date = ("Value date", "Value date");
+    plain field_value_date = ("Counts from", "Counts from");
     plain field_status = ("Status", "Status");
     plain status_posted = ("Posted", "Posted");
     plain status_pending = ("Pending", "Pending");
@@ -194,7 +185,6 @@ catalog! {
     plain csv_file_kinds = ("CSV, OFX or QFX from your bank.", "CSV, OFX or QFX from your bank.");
     plain csv_choose_another = ("Choose another file", "Choose another file");
     plain csv_into = ("Into", "Into");
-    plain csv_range = ("{from} – {to}", "{from} – {to}");
     plain csv_statement_balance = ("Statement balance", "Statement balance");
     plain csv_new = ("New", "New");
     plain csv_no_new_rows = ("No new rows.", "No new rows.");
@@ -252,25 +242,23 @@ catalog! {
     counted csv_imported_rows = ("Imported 1 row", "Imported {n} rows");
 
     plain accounts_title = ("Accounts", "Accounts");
-    plain accounts_on_budget = ("On budget", "On budget");
-    plain accounts_off_budget = ("Off budget", "Off budget");
+    plain accounts_on_budget = ("Counts in budget", "Counts in budget");
+    plain accounts_off_budget = ("Not in budget", "Not in budget");
     plain account_closed = ("closed", "closed");
     plain net_worth = ("Net worth", "Net worth");
     plain net_worth_note = ("Each currency stands alone. Nothing is converted.", "Each currency stands alone. Nothing is converted.");
     plain statement_matches = ("Matches {day} statement", "Matches {day} statement");
     plain statement_off = ("Off from the {day} statement", "Off from the {day} statement");
     plain statement_none = ("No statement balance yet", "No statement balance yet");
-    plain accounts_empty_title = ("No accounts yet", "No accounts yet");
     plain accounts_empty_body = ("Add an account to track balances and statements.", "Add an account to track balances and statements.");
     plain add_account = ("Add account", "Add account");
     plain new_account_title = ("New account", "New account");
     plain edit_account_title = ("Edit account", "Edit account");
-    plain account_not_found = ("This account isn’t here", "This account isn’t here");
-    plain account_saved = ("Account saved", "Account saved");
+    plain account_not_found = ("This account isn’t here.", "This account isn’t here.");
     plain account_balance_label = ("Balance", "Balance");
     plain account_opening_label = ("Opening balance", "Opening balance");
     plain account_recent_heading = ("Transactions", "Transactions");
-    plain account_checkpoints_heading = ("Checkpoints", "Checkpoints");
+    plain account_checkpoints_heading = ("Recorded balances", "Recorded balances");
     plain field_account_name = ("Account name", "Account name");
     plain field_account_type = ("Type", "Type");
     plain field_account_number = ("Account number · optional", "Account number · optional");
@@ -287,24 +275,18 @@ catalog! {
     plain currency_confirm_action = ("Change currency", "Change currency");
     plain currency_search = ("Search currencies", "Search currencies");
     plain currency_all = ("All currencies", "All currencies");
-    plain currency_no_match = ("No currency matches “{term}”.", "No currency matches “{term}”.");
     plain currency_changed = ("Currency changed", "Currency changed");
 
-    plain checkpoint_title = ("Record checkpoint", "Record checkpoint");
-    plain checkpoint_saved = ("Checkpoint recorded", "Checkpoint recorded");
-    plain checkpoint_empty = ("No checkpoints yet.", "No checkpoints yet.");
+    plain checkpoint_title = ("Record balance", "Record balance");
+    plain checkpoint_saved = ("Balance recorded", "Balance recorded");
 
-    plain trash_account_title = ("Move {name} to trash?", "Move {name} to trash?");
-    counted trash_account_body = ("{name} and its 1 transaction move to trash. Restoring brings both back.", "{name} and its {n} transactions move to trash. Restoring brings all back.");
 
-    plain budgets_empty_title = ("No budgets for {month}", "No budgets for {month}");
     plain budgets_empty_body = ("Set a monthly amount for a category below.", "Set a monthly amount for a category below.");
     plain budget_saved = ("Budget saved", "Budget saved");
     plain budget_carry_on = ("Carry over", "Carry over");
     plain budget_set_heading = ("Set budget", "Set budget");
 
     plain rules_title = ("Rules", "Rules");
-    plain rules_empty_title = ("No rules yet", "No rules yet");
     plain rules_empty_body = ("Rules name payees and file lines into categories.", "Rules name payees and file lines into categories.");
     plain rule_add_heading = ("New rule", "New rule");
     counted rules_count = ("1 rule", "{n} rules");
@@ -337,13 +319,10 @@ catalog! {
 
     plain categories_title = ("Categories", "Categories");
     plain category_no_group = ("No group", "No group");
-    plain categories_empty_title = ("No categories yet", "No categories yet");
     plain categories_empty_body = ("Add categories to group spending.", "Add categories to group spending.");
     plain category_add_heading = ("New category", "New category");
     plain category_edit_title = ("Edit category", "Edit category");
     plain field_category_name = ("Category name", "Category name");
-    plain category_saved = ("Category added", "Category added");
-    plain category_renamed = ("Category renamed", "Category renamed");
     plain category_merge_title = ("Merge category", "Merge category");
     plain category_merge_pick = ("Merge {name} into", "Merge {name} into");
     plain category_merge_confirm_title = ("Merge {from} into {into}?", "Merge {from} into {into}?");
@@ -365,7 +344,6 @@ catalog! {
     plain category_merge_undo_warning = ("This merge cannot be undone.", "This merge cannot be undone.");
 
 
-    plain dismissals_empty_title = ("No dismissed matches", "No dismissed matches");
     plain dismissals_empty_body = ("Dismissed statement matches appear here.", "Dismissed statement matches appear here.");
 
     plain dismissals_title = ("Marked different", "Marked different");
@@ -387,12 +365,7 @@ catalog! {
     plain review_different_row = ("Marked different · {n}", "Marked different · {n}");
     plain review_entered = ("Entered by hand · {day} · {account}", "Entered by hand · {day} · {account}");
     plain review_statement = ("Statement line · {day}", "Statement line · {day}");
-    plain review_empty_title = ("Nothing to review", "Nothing to review");
+    plain review_empty_title = ("Nothing to review.", "Nothing to review.");
     plain filter_transfers = ("Transfers", "Transfers");
 
-    plain purge_title = ("Delete “{name}” forever?", "Delete “{name}” forever?");
-    counted purge_lines = ("Its 1 transaction is deleted too.", "Its {n} transactions are deleted too.");
-    plain purge_body = ("This can’t be undone.", "This can’t be undone.");
-    plain purged = ("Deleted forever", "Deleted forever");
-    plain trash_emptied = ("Trash emptied", "Trash emptied");
 }

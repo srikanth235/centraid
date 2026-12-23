@@ -970,7 +970,7 @@ message RoomSection {
   // The line said when the next page could not be read: the shell waits for a tap on it, and never asks again by itself.
   string next_page_failed = 67;
   RoomSectionStyle style = 19;
-  // An app's results on Search: the heading in the app's colour, in words, not small caps.
+  // An app's results on Search: the heading in the app's colour, in words.
   string hue_key = 50;
   // The heading is an index letter: the page draws a trailing rail of the letters and a tap or drag on it scrolls to that section (People's A to Z).
   bool rail = 60;
@@ -1153,11 +1153,10 @@ message RoomMoment {
   string zone = 3;
   string display = 4;
   bool clearable = 5;
-  // Drawn as chips under the label (a reminder's Due): the day and the time, each a key that
-  // opens its picker. `day_label` and `time_label` are the words on them.
-  bool chips = 6;
-  string day_label = 7;
-  string time_label = 8;
+  // The words on the day's and the time's own keys, at the end of the row. `display` is the whole
+  // moment as it is spoken, or what the row says while it holds none.
+  string day_label = 6;
+  string time_label = 7;
 }
 
 message RoomToggle {
@@ -1192,8 +1191,8 @@ message RoomField {
   string error = 4;
   bool required = 5;
   bool focused = 6;
-  // A line under the field while it holds text: what Save will do with it ("Review before adding ·
-  // due Friday"), the version it writes. `hint` is the placeholder of an empty field.
+  // A line under the field while it holds text: what was read from it ("Tomorrow 9 AM, from
+  // “tomorrow 9am”"), the version it writes. `hint` is the placeholder of an empty field.
   string note = 60;
   // A trailing (i) key beside the field that opens what is being typed in full; `info_label` is spoken.
   string info_selector_id = 61;
@@ -1313,7 +1312,7 @@ message RoomFigure {
   repeated RoomShare segments = 23;
   // The value is drawn in the monospace face (an amount on a bank's own terms).
   bool mono = 24;
-  // No card around the figure: it sits on the page, its label in small caps (Health's metric).
+  // No card around the figure: it sits on the page, its label over it (Health's metric).
   bool bare = 25;
   // One more line under the caption, in its own tone ("1,100 above your typical day" in green).
   string note = 26;
@@ -1459,8 +1458,6 @@ message RoomEmpty {
   string title = 2;
   string body = 3;
   RoomAction action = 4;
-  // The way to add by hand, drawn under the action.
-  string hint = 5;
 }
 
 message RoomWall {
@@ -1623,7 +1620,10 @@ message RoomTrashRow {
   RoomMark mark = 3;
   string restore_selector_id = 4;
   string purge_selector_id = 5;
+  // Opens the item read-only.
   string selector_id = 6;
+  // What a holder is and took with it ("Notebook, 6 notes"), above the date.
+  string detail = 7;
 }
 
 message RoomTrash {

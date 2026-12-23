@@ -157,51 +157,30 @@ pub fn welcome(b: &mut Build<'_>) -> wire::Room {
         .build()
 }
 
-/// What follows a first-open sentence: the "Or" only where an import precedes it.
-#[derive(Clone, Copy)]
-pub enum Tail {
-    None,
-    OrWrite,
-    OrAdd,
-    Write,
-}
-
-/// One app's first-open card. `action` is the app's one add or import, when it has one. It is left
-/// out while the phone refuses the store: the page's access line has the only key that helps.
+/// One app's first-open card. `action` is the app's one add or import. It is left out while the
+/// phone refuses the store: the page's access line has the only key that helps.
 pub struct FirstOpen<'a> {
     pub app: &'a str,
     pub icon: &'a str,
     pub hue: &'a str,
     pub sentence: String,
-    pub action: Option<(Handler, String)>,
-    pub tail: Tail,
+    pub action: (Handler, String, &'a str),
 }
 
 #[must_use]
 pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
     b.watch(&[super::follow::WATCH]);
-    let off = refused(b.door, card.app);
-    let tail = match card.tail {
-        _ if off => String::new(),
-        Tail::None => String::new(),
-        Tail::OrWrite => words::first_open_or_write(EN),
-        Tail::OrAdd => words::first_open_or_add(EN),
-        Tail::Write => words::first_open_write(EN),
-    };
-    let action = card.action.filter(|_| !off).map(|(handler, label)| {
+    let (handler, label, icon) = card.action;
+    let action = (!refused(b.door, card.app)).then(|| {
         blocks::action(
             &mut b.sel,
             &format!("first/{}/action", card.app),
             &label,
-            "Download",
+            icon,
             handler,
         )
     });
-    let mut empty = blocks::empty(glyph(card.icon, card.hue), &card.sentence, "", action);
-    if let Some(wire::room_block::Kind::Empty(held)) = empty.kind.as_mut() {
-        held.hint = tail;
-    }
-    empty
+    blocks::empty(glyph(card.icon, card.hue), &card.sentence, action)
 }
 
 /// The core's system for one of the stores a day-one widget or card names.
@@ -259,9 +238,7 @@ pub(super) fn connected_empty(
     b: &mut Build<'_>,
     app: &str,
     icon: wire::RoomGlyph,
-    title: &str,
-    body: &str,
-    hint: String,
+    sentence: &str,
 ) -> wire::RoomBlock {
     let action = blocks::action(
         &mut b.sel,
@@ -270,9 +247,5 @@ pub(super) fn connected_empty(
         "",
         Handler::Open(super::follow::store_route(system(app))),
     );
-    let mut empty = blocks::empty(icon, title, body, Some(action));
-    if let Some(wire::room_block::Kind::Empty(card)) = empty.kind.as_mut() {
-        card.hint = hint;
-    }
-    empty
+    blocks::empty(icon, sentence, Some(action))
 }

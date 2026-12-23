@@ -40,6 +40,7 @@ fn load_inner(
     home: bool,
 ) -> Result<(), String> {
     ui.begin_search(term);
+    ui.search_today = door.today();
     ui.search_private |= kinds == ["locker_item"]
         || (home
             && centraid_search::runner::home_scope(term).is_some_and(|(app, _)| app == "locker"));
@@ -179,9 +180,7 @@ pub struct Results<'a> {
     pub title: &'a str,
     pub placeholder: &'a str,
     pub kinds: &'a [&'a str],
-    pub mark: wire::RoomGlyph,
-    pub nothing: &'a str,
-    pub no_match: &'a str,
+    pub hue: &'a str,
 }
 
 /// The page `key` while a term is typed: the results in its place, or that nothing matches.
@@ -214,12 +213,7 @@ pub fn page(
         && !b.ui.search_pending
         && !b.ui.search_indexing
     {
-        content.push(blocks::empty(
-            results.mark,
-            results.nothing,
-            &fill(results.no_match, &[("term", &term)]),
-            None,
-        ));
+        content.push(blocks::no_match(results.hue, &term));
     }
     Some(frame.ready(content).build())
 }
@@ -383,7 +377,7 @@ fn hit_row(
 ) -> wire::RoomRow {
     let row = match cards.row(b, &target.id, key, action.clone()) {
         Some(row) => row.build(),
-        None => plain_row(&mut b.sel, target, key, action),
+        None => plain_row(&mut b.sel, target, key, action, &b.ui.search_today),
     };
     explained(row, target)
 }
@@ -394,6 +388,7 @@ pub(super) fn plain_row(
     target: &centraid_search::Target,
     key: &str,
     action: Handler,
+    today: &str,
 ) -> wire::RoomRow {
     let summary: serde_json::Value = serde_json::from_str(&target.summary).unwrap_or_default();
     let said = |name: &str| {
@@ -404,7 +399,7 @@ pub(super) fn plain_row(
     };
     let day = said("date").map(|text| match text.get(..10) {
         Some(day) if crate::kit::civil::epoch_day_of(day).is_some() => {
-            crate::kit::civil::short_date(EN, day)
+            crate::kit::civil::short(EN, day, today)
         }
         _ => text,
     });
@@ -795,6 +790,7 @@ mod tests {
             &target,
             "result",
             Handler::OpenSearchResult("photos/photo/item".to_owned()),
+            "2026-11-05",
         );
         explained(row, &target)
     }
@@ -885,6 +881,6 @@ mod tests {
             summary: serde_json::json!({ "date": "2026-10-04" }).to_string(),
             ..Default::default()
         });
-        assert_eq!(row.meta, "4 Oct · In an earlier version");
+        assert_eq!(row.meta, "Sun 4 Oct · In an earlier version");
     }
 }

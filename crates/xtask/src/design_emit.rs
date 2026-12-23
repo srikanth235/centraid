@@ -1099,7 +1099,6 @@ fn design_scale_swift(tokens: &Tokens, assets: &[ColorAsset]) -> String {
             step.size
         );
         let _ = writeln!(out, "    public static let {name}Weight = {}", step.weight);
-        let _ = writeln!(out, "    public static let {name}Caps = {}", step.caps);
     }
     let _ = writeln!(
         out,
@@ -1141,11 +1140,6 @@ fn design_scale_kotlin(tokens: &Tokens) -> String {
             out,
             "    public const val {name}Weight: Int = {}",
             step.weight
-        );
-        let _ = writeln!(
-            out,
-            "    public const val {name}Caps: Boolean = {}",
-            step.caps
         );
     }
     let _ = writeln!(

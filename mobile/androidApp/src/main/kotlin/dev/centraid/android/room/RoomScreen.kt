@@ -423,10 +423,10 @@ private fun RoomStandardLayout(
                 if (headerSave != null) {
                     RoomSheetHeader(header.title, headerSave, header.back?.selector_id.orEmpty(), onTap)
                 } else {
-                    val writing = readyBlocks.firstNotNullOfOrNull { it.note_editor }?.takeIf { !it.read_only && !it.body_only }
+                    val writing = readyBlocks.firstNotNullOfOrNull { it.note_editor }?.takeIf { !it.read_only }
                     val shown = room.selection?.takeIf { it.on && it.done_selector_id.isNotEmpty() }
                         ?.let { selectingHeader(header, it) }
-                        ?: writing?.let { header.copy(title = "", subtitle = it.autosave?.label.orEmpty()) }
+                        ?: writing?.let { header.copy(subtitle = it.autosave?.label.orEmpty()) }
                         ?: header
                     RoomHeaderSlot(
                         kind = room.kind,
@@ -438,6 +438,7 @@ private fun RoomStandardLayout(
                         onTap = onTap,
                         search = room.search?.takeIf { !it.open_ && room.band == null && room.selection?.on != true },
                         compactTitle = compactCapture,
+                        writing = writing != null,
                         heroLed = readyBlocks.firstOrNull()?.hero?.let { it.leading || !it.carded } == true,
                         appMark = room.hue_key.takeIf { room.kind == RoomKind.ROOM_KIND_APP_PLACE }.orEmpty(),
                     )
@@ -894,6 +895,7 @@ internal fun RoomHeaderSlot(
     heroLed: Boolean = false,
     appMark: String = "",
     compactTitle: Boolean = false,
+    writing: Boolean = false,
 ) {
     val inline = kind == RoomKind.ROOM_KIND_PUSHED_PAGE ||
         kind == RoomKind.ROOM_KIND_EDITOR ||
@@ -906,6 +908,7 @@ internal fun RoomHeaderSlot(
     val overPhotos = LocalHeaderGround.current == HeaderGround.Photos
     val inLibrary = LocalHeaderGround.current != HeaderGround.Page
     val titleRung = when {
+        writing -> KitType.SheetTitle
         editor || compactTitle || small -> KitType.Section
         inline || kind == RoomKind.ROOM_KIND_APP_PLACE -> KitType.AppTitle
         else -> KitType.Title
@@ -932,13 +935,7 @@ internal fun RoomHeaderSlot(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         header.back?.let { back ->
-            if (editor && back.label == KitWords.DONE) {
-                KitLink(
-                    label = back.label,
-                    onClick = { onTap(back.selector_id) },
-                    modifier = Modifier.testTag(back.selector_id.ifEmpty { "room-back" }),
-                )
-            } else if (editor) {
+            if (editor && !writing) {
                 IconKey(
                     iconKey = "X",
                     label = KitWords.backTo(back.label),
@@ -946,7 +943,7 @@ internal fun RoomHeaderSlot(
                     bordered = false,
                     onPress = { onTap(back.selector_id) },
                 )
-            } else if (small) {
+            } else if (writing || small) {
                 IconKey(
                     iconKey = "ChevronLeft",
                     label = KitWords.backTo(back.label),

@@ -8,7 +8,7 @@ The founding person alone does not count. The first addition or import counts. O
 
 - Welcome leads to optional connections, then Home. Skip connection setup for populated or restored vaults. The [courtyard](courtyard.md) gives day one a single next step. No persistent checklist.
 - Keep backup out of the day-one invitation. About a day after the first item, an unpaired vault invites pairing in the backup line. Ask about the recovery key after the first backup.
-- Empty tiles give one quiet action. Describe the app on first open, offer the relevant connection or file import, and offer creation when possible. Docs and Money start with files. Locker sets up the owner check before the first item. Show setup or Locked on Home without counts or contents (#1219, 2026-12-02).
+- Empty tiles give one quiet action. On first open an app says what it is for in one sentence and offers one key: its connection or file import where it has one, otherwise creation. The + stays for the rest (2026-12-23, #1301). Docs and Money start with files. Locker sets up the owner check before the first item. Show setup or Locked on Home without counts or contents (#1219, 2026-12-02).
 - Offer Reminders connection only on iOS. Android invites the member to write one (#1202). Ask for a permission in context once. A refusal puts one line on that app’s own page, above what the app already holds: “Centraid can’t see your contacts.” and Open Settings, without another prompt, alert or global message. It is kept across launches, since the phone ends the app when a permission changes, and the store connects by itself once the phone allows it (#1301, 2026-12-23).
 
 ## Where actions belong

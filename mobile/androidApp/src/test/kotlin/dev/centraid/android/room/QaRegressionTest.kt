@@ -237,7 +237,7 @@ class QaRegressionTest {
                                         selector_id = "field/quick",
                                         hint = "Add a reminder",
                                         focused = true,
-                                        note = if (typed.contains("tomorrow", ignoreCase = true)) "Review before adding · Due tomorrow" else "",
+                                        note = if (typed.contains("tomorrow", ignoreCase = true)) "Tomorrow, from “tomorrow”" else "",
                                         info_selector_id = "capture/info",
                                         info_label = "Reminder details",
                                         preview = RoomGlyph(icon = "CheckCircle", hue_key = "slate"),
@@ -309,7 +309,6 @@ class QaRegressionTest {
     fun reminderDueControlsShowOnlyAvailableValues() {
         var due by mutableStateOf(RoomMoment(
             kind = RoomMomentKind.ROOM_MOMENT_KIND_DAY,
-            chips = true,
             display = "None",
         ))
         rule.setContent {

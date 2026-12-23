@@ -2,7 +2,7 @@
 #
 # THE POINT OF THIS FLOW is one level up from the per-app flows': a Home that read nothing and a
 # Home that could not load both lack content, and only the failed one draws the failure sentence.
-# Ids are the room's own selector ids (`crates/screens/tests/rooms/home_springboard.txt`).
+# Ids are the room's own selector ids.
 appId: dev.centraid.Centraid
 name: home
 ---

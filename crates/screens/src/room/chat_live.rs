@@ -810,7 +810,7 @@ impl AssistChatState {
             tag(
                 sel,
                 "assist/mobile",
-                &words::use_mobile_data(EN),
+                &words::use_cellular(EN),
                 "chat:plan:ask_cellular".to_owned(),
             )
         };
@@ -864,7 +864,7 @@ impl AssistChatState {
                 setup.actions = vec![tag(
                     sel,
                     "assist/rest_cellular",
-                    &words::waiting_mobile_data(EN),
+                    &words::waiting_cellular(EN),
                     "chat:plan:rest_cellular".to_owned(),
                 )];
             }

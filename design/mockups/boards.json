@@ -168,6 +168,7 @@
             {"name": "CalendarStyle", "title": "9 · New calendar"},
             {"name": "CalendarStyleEdit", "title": "10 · Edit calendar"},
             {"name": "CustomRepeat", "title": "11 · Custom repeat"},
+            {"name": "NewEvent", "title": "12 · New event, ready to type"},
             {"name": "EventEditorRows", "title": "12 · Event editor"},
             {"name": "EventEditorMore", "title": "12 · Event editor, More details open"},
             {"name": "EventOccurrenceEdit", "title": "13 · Edit one event day"},
@@ -357,6 +358,7 @@
             {"name": "PhotosConnectedPartial", "title": "Photos connected · detail, partly read"},
             {"name": "PhotosDisconnect", "title": "Photos connected · disconnect"},
             {"name": "PhotosFreeUp", "title": "Photos · Free up space, albums to keep"},
+            {"name": "StoreConnect", "title": "Calendar · not connected yet"},
             {"name": "CalendarConnectedDetail", "title": "Calendar connected · detail"},
             {"name": "BackupTooLarge", "title": "Backup, a file is too large for a device (#1188)"}
           ]
@@ -379,6 +381,8 @@
           "title": "States: empty, first run, permission, failure, status line",
           "boards": [
             {"name": "EmptyReminders", "title": "1 · Empty Reminders"},
+            {"name": "LoadFailed", "title": "1 · A page that did not load (#1301)"},
+            {"name": "NoMatch", "title": "1 · A search that finds nothing (#1301)"},
             {"name": "FirstHome", "title": "2 · Home on first run, imports first"},
             {"name": "PermissionPhotos", "title": "3 · Asking for photos"},
             {"name": "BackupFailed", "title": "4 · Backup needs attention"},
@@ -460,6 +464,9 @@
           "title": "Change safely: Trash, Empty trash and More in every app",
           "boards": [
             {"name": "TrashNotes", "title": "1 · Notes trash"},
+            {"name": "TrashOpen", "title": "1 · An item opened from trash (#1301)"},
+            {"name": "TrashDeleteForever", "title": "1 · Delete a notebook forever (#1301)"},
+            {"name": "TrashHolderMove", "title": "1 · Move a notebook with its notes to trash (#1301)"},
             {"name": "TrashPeople", "title": "2 · People trash, after a restore"},
             {"name": "TrashReminders", "title": "3 · Reminders trash"},
             {"name": "TrashDocs", "title": "4 · Docs trash"},

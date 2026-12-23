@@ -1,6 +1,5 @@
 package dev.centraid.android.screens
 
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -200,8 +199,8 @@ private fun SettingsBody(data: SettingsData, onEvent: (SettingsEvent) -> Unit, o
 @Composable
 private fun GroupHead(title: String) {
     Text(
-        title.uppercase(),
-        style = kitTextStyle(KitType.Group).copy(letterSpacing = 0.4.sp),
+        title,
+        style = kitTextStyle(KitType.Group),
         color = Surface.meta,
         modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 6.dp).semantics { heading() },
     )

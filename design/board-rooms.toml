@@ -148,7 +148,6 @@ reach = "manual: no screen: a design sheet, part or system surface"
 reach = "manual: needs an item id, typed text or a staged state"
 
 [HomeWidgets]
-snapshot = "home_springboard"
 room = "home"
 world = "demo"
 platforms = ["ios", "android"]
@@ -263,7 +262,6 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [Calendar]
-snapshot = "calendar_day"
 room = "calendar"
 world = "demo"
 platforms = ["ios", "android"]
@@ -273,7 +271,6 @@ reach = "launch"
 reach = "manual: the view menu id does not change the view from a launch"
 
 [Main]
-snapshot = "reminders_root"
 room = "reminders"
 world = "demo"
 platforms = ["ios", "android"]
@@ -308,7 +305,6 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [Details]
-snapshot = "reminders_task_detail"
 room = "reminders/task/{task:Pay electricity bill and confirm the revised payment date}"
 world = "demo"
 platforms = ["ios", "android"]
@@ -347,6 +343,12 @@ reach = "launch"
 
 [CustomRepeat]
 reach = "manual: needs an item id, typed text or a staged state"
+
+[NewEvent]
+room = "calendar/new"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [EventEditorRows]
 room = "calendar/event/{event:Lunch with Ana}/edit"
@@ -417,7 +419,6 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [Person]
-snapshot = "people_detail"
 room = "person/{person:Ada Lindell}"
 world = "demo"
 platforms = ["ios", "android"]
@@ -461,7 +462,6 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [DocViewer]
-snapshot = "docs_detail"
 room = "docs/doc/{document:Amazon invoice}"
 world = "demo"
 platforms = ["ios", "android"]
@@ -477,7 +477,6 @@ reach = "manual: needs an item id or a staged state"
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [Health]
-snapshot = "health_summary"
 room = "health"
 world = "demo"
 platforms = ["ios", "android"]
@@ -511,7 +510,6 @@ reach = "manual: needs an item id, typed text or a staged state"
 reach = "manual: needs an item id, typed text or a staged state"
 
 [HealthVitals]
-snapshot = "health_vitals"
 room = "health/vitals"
 world = "demo"
 platforms = ["ios", "android"]
@@ -528,14 +526,12 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [MoneySpending]
-snapshot = "money_spending"
 room = "money/spending"
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
 [MoneyCashflow]
-snapshot = "money_cashflow"
 room = "money/cashflow"
 world = "demo"
 platforms = ["ios", "android"]
@@ -548,21 +544,18 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [MoneyAccounts]
-snapshot = "money_accounts"
 room = "money/accounts"
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
 [MoneyCategories]
-snapshot = "money_categories"
 room = "money/categories"
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
 [MoneyRules]
-snapshot = "money_rules"
 room = "money/rules"
 world = "demo"
 platforms = ["ios", "android"]
@@ -593,7 +586,6 @@ reach = "manual: needs an item id, typed text or a staged state"
 reach = "manual: needs an item id, typed text or a staged state"
 
 [MoneyImportStart]
-snapshot = "money_import_csv"
 room = "money/import-csv"
 world = "demo"
 platforms = ["ios", "android"]
@@ -615,7 +607,6 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [MoneyNewTransaction]
-snapshot = "money_new_txn"
 room = "money/new"
 world = "demo"
 platforms = ["ios", "android"]
@@ -625,7 +616,6 @@ reach = "launch"
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [AroundThis]
-snapshot = "calendar_event_detail"
 room = "calendar/event/{event:Lunch with Ana}"
 world = "demo"
 platforms = ["ios", "android"]
@@ -639,7 +629,6 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [NoteEditor]
-snapshot = "notes_editor"
 room = "notes/note/{note:Lisbon trip}"
 world = "demo"
 platforms = ["ios", "android"]
@@ -662,7 +651,6 @@ reach = "launch"
 reach = "manual: needs an item id, typed text or a staged state"
 
 [NotesNotebooks]
-snapshot = "notes_list"
 room = "notes"
 events = ["#tab/notebooks"]
 world = "demo"
@@ -694,7 +682,6 @@ reach = "manual: needs an item id, typed text or a staged state"
 reach = "manual: needs an item id, typed text or a staged state"
 
 [NotesJournal]
-snapshot = "notes_journal"
 room = "notes/journal"
 world = "demo"
 platforms = ["ios", "android"]
@@ -717,7 +704,6 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [PhotoViewer]
-snapshot = "photos_viewer"
 room = "photos/photo/{photo:The new desk}"
 world = "demo"
 platforms = ["ios", "android"]
@@ -736,7 +722,6 @@ reach = "manual: needs an item id or a staged state"
 reach = "manual: needs an item id, typed text or a staged state"
 
 [PersonEditor]
-snapshot = "people_edit_form"
 room = "person/{person:Ada Lindell}/edit"
 world = "demo"
 platforms = ["ios", "android"]
@@ -749,7 +734,6 @@ reach = "manual: secure room: the owner check runs first"
 reach = "manual: needs an item id or a staged state"
 
 [MoneyTransaction]
-snapshot = "money_txn_detail"
 room = "money/txn/{txn:Olive Beach}"
 world = "demo"
 platforms = ["ios", "android"]
@@ -780,14 +764,12 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [NoteHistory]
-snapshot = "notes_history"
 room = "notes/note/{note:Lisbon trip}/versions"
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
 [DocVersions]
-snapshot = "docs_history"
 room = "docs/doc/{document:Lease agreement}/versions"
 world = "demo"
 platforms = ["ios", "android"]
@@ -842,7 +824,6 @@ reach = "launch"
 reach = "manual: secure room: the owner check runs first"
 
 [PhotosCollections]
-snapshot = "photos_collections"
 room = "photos/collections"
 world = "demo"
 platforms = ["ios", "android"]
@@ -862,6 +843,12 @@ reach = "manual: needs an item id or a staged state"
 
 [PhotosFreeUp]
 room = "photos/free-space"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[StoreConnect]
+room = "follow/store/calendar"
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
@@ -888,7 +875,6 @@ reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell
 reach = "manual: secure room: the owner check runs first"
 
 [Settings]
-snapshot = "shell_settings"
 room = "settings"
 world = "demo"
 platforms = ["ios", "android"]
@@ -898,6 +884,12 @@ reach = "launch"
 reach = "manual: needs an item id, typed text or a staged state"
 
 [FilterSheet]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[LoadFailed]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NoMatch]
 reach = "manual: needs an item id, typed text or a staged state"
 
 [EmptyReminders]
@@ -1085,7 +1077,6 @@ reach = "manual: needs an item id, typed text or a staged state"
 reach = "manual: needs typed text"
 
 [PeopleLists]
-snapshot = "people_lists"
 room = "people/lists"
 world = "demo"
 platforms = ["ios", "android"]
@@ -1104,8 +1095,7 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [PersonTrashConfirm]
-snapshot = "people_trash_person_confirm"
-room = "person/{person:Priya Nair}/trash-confirm"
+room = "people/trash/move/{person:Priya Nair}"
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
@@ -1134,8 +1124,16 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
 
+[TrashOpen]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[TrashDeleteForever]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
+[TrashHolderMove]
+reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
+
 [TrashPeople]
-snapshot = "people_trash"
 room = "people/trash"
 world = "demo"
 platforms = ["ios", "android"]
@@ -1172,7 +1170,6 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [TrashMoney]
-snapshot = "money_trash"
 room = "money/trash"
 world = "demo"
 platforms = ["ios", "android"]
@@ -1262,7 +1259,6 @@ reach = "manual: needs an item id, typed text or a staged state"
 reach = "manual: needs an item id, typed text or a staged state"
 
 [MoneyTransactionDetail]
-snapshot = "money_txn_detail"
 room = "money/txn/{txn:Olive Beach}"
 world = "demo"
 platforms = ["ios", "android"]
@@ -1501,42 +1497,36 @@ reach = "manual: needs an item id or a staged state"
 reach = "manual: needs an item id or a staged state"
 
 [FirstOpenCalendar]
-snapshot = "first_open_calendar"
 room = "calendar"
 world = "empty"
 platforms = ["ios", "android"]
 reach = "launch"
 
 [FirstOpenNotes]
-snapshot = "first_open_notes"
 room = "notes"
 world = "empty"
 platforms = ["ios", "android"]
 reach = "launch"
 
 [FirstOpenDocs]
-snapshot = "first_open_docs"
 room = "docs"
 world = "empty"
 platforms = ["ios", "android"]
 reach = "launch"
 
 [FirstOpenPeople]
-snapshot = "first_open_people"
 room = "people"
 world = "empty"
 platforms = ["ios", "android"]
 reach = "launch"
 
 [FirstOpenMoney]
-snapshot = "first_open_money"
 room = "money"
 world = "empty"
 platforms = ["ios", "android"]
 reach = "launch"
 
 [FirstOpenHealth]
-snapshot = "first_open_health"
 room = "health"
 world = "empty"
 platforms = ["ios", "android"]
@@ -1570,7 +1560,6 @@ reach = "launch"
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
 [PeopleTouch]
-snapshot = "people_touch"
 room = "people/touch"
 world = "demo"
 platforms = ["ios", "android"]
@@ -1608,7 +1597,6 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [FirstOpenHealthWorkouts]
-snapshot = "health_workouts"
 room = "health"
 events = ["#tab/workouts"]
 world = "empty"

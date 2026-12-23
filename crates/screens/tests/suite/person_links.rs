@@ -340,19 +340,6 @@ fn any_item_links_to_any_other_from_its_page_or_menu_and_locker_is_not_offered()
     tap(&handle, picker.instance, &format!("pick/{note}"));
     let drawn = text(&open(&handle, &format!("calendar/event/{dinner}"), false));
     assert!(drawn.contains(&format!("#linked/{note}")), "{drawn}");
-    let shown = open(&handle, &format!("notes/note/{note}"), false);
-    let counts: Vec<String> = shown
-        .room
-        .as_ref()
-        .and_then(|room| room.header.as_ref())
-        .expect("header")
-        .keys
-        .iter()
-        .filter_map(|key| key.menu.as_ref())
-        .flat_map(|menu| &menu.sections)
-        .flat_map(|section| &section.items)
-        .filter(|item| item.selector_id == "header/menu/linked")
-        .map(|item| item.value.clone())
-        .collect();
-    assert_eq!(counts, ["1"], "the note counts its one link");
+    let shown = text(&open(&handle, &format!("notes/note/{note}/linked"), false));
+    assert!(shown.contains(&format!("#linked/{dinner}")), "{shown}");
 }

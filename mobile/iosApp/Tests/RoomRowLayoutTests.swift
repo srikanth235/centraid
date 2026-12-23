@@ -15,10 +15,16 @@ final class RoomRowLayoutTests: XCTestCase {
         XCTAssertEqual(height(meta: "Friend · London · yesterday"), height(meta: "Friend"), accuracy: 0.5)
     }
 
-    private func height(meta: String) -> CGFloat {
+    func testTrailingWordsLeaveTheMetaLineItsWholeWidth() {
+        let meta = "Edited 12 Nov · Lisbon trip notebook"
+        XCTAssertEqual(height(meta: meta, trailing: "1 of 3 done"), height(meta: meta), accuracy: 4)
+    }
+
+    private func height(meta: String, trailing: String = "") -> CGFloat {
         var row = Centraid_Core_V1_RoomRow()
         row.title = "Ada Lindell"
         row.meta = meta
+        row.trailing = trailing
         let host = UIHostingController(
             rootView: RoomRowBlock(row: row, onTap: { _ in })
                 .environment(\.dynamicTypeSize, .large)

@@ -343,22 +343,6 @@ fn latest_revision(
     Ok(answer.rows.first().map(|row| row.seq))
 }
 
-/// The title a toast names one record by, while it is live; `None` for none or an untitled one.
-fn live_title(ctx: &dyn RoomCtx, entity_id: &str) -> Option<String> {
-    let reader = ctx.reader().ok()?;
-    reader
-        .run(
-            &centraid_domain::apps::entity::META_BY_ID,
-            &centraid_domain::read::Args::new().text("id", entity_id),
-        )
-        .ok()?
-        .rows
-        .into_iter()
-        .next()
-        .map(|row| row.title)
-        .filter(|title| !title.trim().is_empty())
-}
-
 impl CtxDoor<'_> {
     fn key(&self) -> String {
         format!(
@@ -624,6 +608,12 @@ impl Door for CtxDoor<'_> {
             .map_err(|error| Refused::of(&error))
     }
 
+    fn live_state(&self, id: &str) -> std::result::Result<serde_json::Value, Refused> {
+        self.ctx
+            .live_state(id)
+            .map_err(|error| Refused::unread(&error))
+    }
+
     fn locker_earlier_preview(
         &self,
         item_id: &str,
@@ -649,6 +639,7 @@ impl Door for CtxDoor<'_> {
                         value: field.value,
                         revealable: field.revealable,
                         changed: field.changed,
+                        gone: field.gone,
                     })
                     .collect(),
                 passkeys: preview
@@ -679,20 +670,11 @@ impl Door for CtxDoor<'_> {
 
     fn act(&self, act: &Act) -> std::result::Result<Done, Refused> {
         let decl = decl_of(&act.name).ok_or_else(|| Refused(words::act_refused(Locale::En)))?;
-        let only_id = act
-            .input
-            .get("ids")
-            .and_then(serde_json::Value::as_array)
-            .filter(|ids| ids.len() == 1)
-            .and_then(|ids| ids[0].as_str())
-            .map(str::to_owned);
-        let trashed_title = (decl.verb == "trash" && (act.back || act.replace.is_some()))
-            .then(|| {
-                only_id.as_deref().and_then(|id| {
-                    super::health::name_of(self, id).or_else(|| live_title(self.ctx, id))
-                })
-            })
-            .flatten();
+        let subject = if act.quiet {
+            super::acted::Subject::told(decl, &act.input)
+        } else {
+            super::acted::Subject::read(self, decl, &act.input)
+        };
         let outcome = if act.quiet {
             dev_fail("save")?;
             Self::settle(
@@ -1061,29 +1043,7 @@ impl Door for CtxDoor<'_> {
                 |generation| Some(generation.saturating_add(1)),
             );
         }
-        let named = |template: String, title: Option<String>, generic: String| {
-            title.map_or(generic, |title| {
-                crate::strings::fill(&template, &[("title", &title)])
-            })
-        };
-        let sentence = match decl.verb {
-            "trash" => named(
-                crate::strings::shared::trash_moved(Locale::En),
-                trashed_title,
-                words::act_trashed(Locale::En),
-            ),
-            "restore" => named(
-                crate::strings::shared::trash_restored(Locale::En),
-                only_id.as_deref().filter(|_| act.back).and_then(|id| {
-                    super::health::name_of(self, id).or_else(|| live_title(self.ctx, id))
-                }),
-                words::act_restored(Locale::En),
-            ),
-            _ if output.get("kept_next") == Some(&serde_json::Value::Bool(true)) => {
-                crate::strings::reminders::status_next_kept(Locale::En)
-            }
-            _ => words::act_done(Locale::En),
-        };
+        let sentence = super::acted::sentence(self, decl, subject, &act.input, &output);
         Ok(Done {
             sentence,
             undo,
