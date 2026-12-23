@@ -1,20 +1,20 @@
 package dev.centraid.android.session
 
+import android.content.Context
+import android.content.pm.PackageManager
 import androidx.health.connect.client.aggregate.AggregationResult
 import androidx.health.connect.client.aggregate.AggregationResultGroupedByPeriod
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.BloodGlucoseRecord
 import androidx.health.connect.client.records.BloodPressureRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
-import androidx.health.connect.client.records.HeartRateRecord
-import androidx.health.connect.client.records.HeightRecord
-import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.units.BloodGlucose
 import androidx.health.connect.client.units.Pressure
+import androidx.test.core.app.ApplicationProvider
 import centraid.core.v1.ShellStoreRead
 import java.time.Instant
 import java.time.LocalDateTime
@@ -47,18 +47,24 @@ class HealthFollowReaderTest {
     }
 
     @Test
-    fun stage1And2ReadingPermissionsMapCleanlyToHealthConnectRecords() {
+    fun theManifestDeclaresOnlyWhatHealthShows() {
         val permissions = HealthFollowReader.permissions(
             ShellStoreRead(
                 system = "health",
-                chosen = listOf("blood_pressure", "height_cm", "hrv_sdnn_ms", "workouts"),
-                ask_background = false,
+                chosen = listOf(
+                    "steps", "sleep_min", "active_energy_kcal", "exercise_min", "resting_hr_bpm",
+                    "weight_kg", "blood_pressure", "glucose_mmol", "body_temp_c", "workouts",
+                ),
+                ask_background = true,
             ),
         )
-        assertTrue(HealthPermission.getReadPermission(BloodPressureRecord::class) in permissions)
-        assertTrue(HealthPermission.getReadPermission(HeightRecord::class) in permissions)
-        assertTrue(HealthPermission.getReadPermission(HeartRateRecord::class) in permissions)
-        assertTrue(HealthPermission.getReadPermission(ExerciseSessionRecord::class) in permissions)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val declared = context.packageManager
+            .getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+            .requestedPermissions.orEmpty()
+            .filter { it.startsWith("android.permission.health.") }
+            .toSet()
+        assertEquals(declared - HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY, permissions)
     }
 
     @Test
@@ -119,33 +125,6 @@ class HealthFollowReaderTest {
         assertEquals(320.5, workoutFields.getDouble("energy_kcal"), 0.001)
         assertEquals(152.0, workoutFields.getDouble("heart_bpm"), 0.001)
         assertEquals(45.0, workoutFields.getDouble("climb_m"), 0.001)
-    }
-
-    @Test
-    fun sleepStageTotalsBreakDownCoreDeepRemAwakeAndInBedMinutes() {
-        val start = Instant.parse("2026-06-01T23:00:00Z")
-        val sleep = SleepSessionRecord(
-            startTime = start,
-            startZoneOffset = ZoneOffset.UTC,
-            endTime = start.plusSeconds(3_600),
-            endZoneOffset = ZoneOffset.UTC,
-            metadata = Metadata.manualEntryWithId("slp-1", Device(type = Device.TYPE_WATCH)),
-            title = null,
-            notes = null,
-            stages = listOf(
-                SleepSessionRecord.Stage(start, start.plusSeconds(1_200), SleepSessionRecord.STAGE_TYPE_LIGHT),
-                SleepSessionRecord.Stage(start.plusSeconds(1_200), start.plusSeconds(2_400), SleepSessionRecord.STAGE_TYPE_DEEP),
-                SleepSessionRecord.Stage(start.plusSeconds(2_400), start.plusSeconds(3_000), SleepSessionRecord.STAGE_TYPE_REM),
-                SleepSessionRecord.Stage(start.plusSeconds(3_000), start.plusSeconds(3_600), SleepSessionRecord.STAGE_TYPE_AWAKE),
-            ),
-        )
-        val chosen = setOf("sleep_core_min", "sleep_deep_min", "sleep_rem_min", "sleep_awake_min", "sleep_in_bed_min")
-        val totals = HealthFollowReader.sleepStageTotals(listOf(sleep), chosen, ZoneId.of("UTC"))
-        assertEquals(20.0, totals["sleep_core_min" to "2026-06-02"]!!, 0.001)
-        assertEquals(20.0, totals["sleep_deep_min" to "2026-06-02"]!!, 0.001)
-        assertEquals(10.0, totals["sleep_rem_min" to "2026-06-02"]!!, 0.001)
-        assertEquals(10.0, totals["sleep_awake_min" to "2026-06-02"]!!, 0.001)
-        assertEquals(60.0, totals["sleep_in_bed_min" to "2026-06-02"]!!, 0.001)
     }
 
     private fun period(start: String, steps: Long) = AggregationResultGroupedByPeriod(

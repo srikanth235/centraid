@@ -1182,16 +1182,12 @@ final class RoomStore: ObservableObject {
 
     private static func healthWatchTypes() -> [HKSampleType] {
         let quantityIDs: [HKQuantityTypeIdentifier] = [
-            .stepCount, .activeEnergyBurned, .basalEnergyBurned, .appleExerciseTime,
-            .flightsClimbed, .distanceWalkingRunning, .restingHeartRate, .heartRate,
-            .bodyMass, .height, .bodyMassIndex, .bodyFatPercentage, .leanBodyMass,
-            .heartRateVariabilitySDNN, .oxygenSaturation, .respiratoryRate, .vo2Max,
+            .stepCount, .activeEnergyBurned, .appleExerciseTime, .restingHeartRate, .bodyMass,
             .bloodGlucose, .bodyTemperature, .bloodPressureSystolic, .bloodPressureDiastolic,
         ]
-        let categoryIDs: [HKCategoryTypeIdentifier] = [.sleepAnalysis, .appleStandHour]
         let quantities: [HKSampleType] = quantityIDs.compactMap { HKObjectType.quantityType(forIdentifier: $0) }
-        let categories: [HKSampleType] = categoryIDs.compactMap { HKObjectType.categoryType(forIdentifier: $0) }
-        return quantities + categories + [HKObjectType.workoutType()]
+        let sleep = HKObjectType.categoryType(forIdentifier: .sleepAnalysis).map { [$0 as HKSampleType] } ?? []
+        return quantities + sleep + [HKObjectType.workoutType()]
     }
 
     @discardableResult
@@ -3263,43 +3259,23 @@ final class RoomStore: ObservableObject {
         let code: String
         let identifier: HKQuantityTypeIdentifier
         let unit: HKUnit
-        let scale: Double
     }
 
     private static let healthTotalSpecs: [HealthTotalSpec] = [
         HealthTotalSpec(code: "steps", identifier: .stepCount, unit: .count(), option: .cumulativeSum),
         HealthTotalSpec(code: "active_energy_kcal", identifier: .activeEnergyBurned, unit: .kilocalorie(), option: .cumulativeSum),
-        HealthTotalSpec(code: "basal_energy_kcal", identifier: .basalEnergyBurned, unit: .kilocalorie(), option: .cumulativeSum),
         HealthTotalSpec(code: "exercise_min", identifier: .appleExerciseTime, unit: .minute(), option: .cumulativeSum),
-        HealthTotalSpec(code: "flights_climbed", identifier: .flightsClimbed, unit: .count(), option: .cumulativeSum),
-        HealthTotalSpec(code: "distance_walk_run_m", identifier: .distanceWalkingRunning, unit: .meter(), option: .cumulativeSum),
         HealthTotalSpec(code: "resting_hr_bpm", identifier: .restingHeartRate, unit: HKUnit.count().unitDivided(by: .minute()), option: .discreteAverage),
-        HealthTotalSpec(code: "lowest_hr_bpm", identifier: .heartRate, unit: HKUnit.count().unitDivided(by: .minute()), option: .discreteMin),
-        HealthTotalSpec(code: "highest_hr_bpm", identifier: .heartRate, unit: HKUnit.count().unitDivided(by: .minute()), option: .discreteMax),
     ]
 
     private static var healthReadingSpecs: [HealthReadingSpec] {
-        let bpm = HKUnit.count().unitDivided(by: .minute())
-        let vo2 = HKUnit.literUnit(with: .milli).unitDivided(by: HKUnit.gramUnit(with: .kilo).unitMultiplied(by: .minute()))
         let glucose = HKUnit.moleUnit(with: .milli, molarMass: HKUnitMolarMassBloodGlucose).unitDivided(by: .liter())
         return [
-            HealthReadingSpec(code: "weight_kg", identifier: .bodyMass, unit: .gramUnit(with: .kilo), scale: 1.0),
-            HealthReadingSpec(code: "height_cm", identifier: .height, unit: .meterUnit(with: .centi), scale: 1.0),
-            HealthReadingSpec(code: "bmi", identifier: .bodyMassIndex, unit: .count(), scale: 1.0),
-            HealthReadingSpec(code: "body_fat_pct", identifier: .bodyFatPercentage, unit: .percent(), scale: 100.0),
-            HealthReadingSpec(code: "lean_body_mass_kg", identifier: .leanBodyMass, unit: .gramUnit(with: .kilo), scale: 1.0),
-            HealthReadingSpec(code: "hrv_sdnn_ms", identifier: .heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), scale: 1.0),
-            HealthReadingSpec(code: "spo2_pct", identifier: .oxygenSaturation, unit: .percent(), scale: 100.0),
-            HealthReadingSpec(code: "respiratory_rate_bpm", identifier: .respiratoryRate, unit: bpm, scale: 1.0),
-            HealthReadingSpec(code: "vo2_max", identifier: .vo2Max, unit: vo2, scale: 1.0),
-            HealthReadingSpec(code: "glucose_mmol", identifier: .bloodGlucose, unit: glucose, scale: 1.0),
-            HealthReadingSpec(code: "body_temp_c", identifier: .bodyTemperature, unit: .degreeCelsius(), scale: 1.0),
+            HealthReadingSpec(code: "weight_kg", identifier: .bodyMass, unit: .gramUnit(with: .kilo)),
+            HealthReadingSpec(code: "glucose_mmol", identifier: .bloodGlucose, unit: glucose),
+            HealthReadingSpec(code: "body_temp_c", identifier: .bodyTemperature, unit: .degreeCelsius()),
         ]
     }
-
-    private static let sleepMetricCodes: Set<String> = [
-        "sleep_min", "sleep_core_min", "sleep_deep_min", "sleep_rem_min", "sleep_awake_min", "sleep_in_bed_min",
-    ]
 
     private static func healthSnapshot(
         askPermission: Bool,
@@ -3315,8 +3291,7 @@ final class RoomStore: ObservableObject {
 
         let selectedTotals = healthTotalSpecs.filter { allowed.contains($0.code) }
         let selectedReadings = healthReadingSpecs.filter { allowed.contains($0.code) }
-        let includeSleep = !allowed.isDisjoint(with: sleepMetricCodes)
-        let includeStand = allowed.contains("stand_hours")
+        let includeSleep = allowed.contains("sleep_min")
         let includeBP = allowed.contains("blood_pressure")
 
         var readTypes = Set<HKObjectType>([workoutType])
@@ -3328,9 +3303,6 @@ final class RoomStore: ObservableObject {
         }
         if includeSleep, let sleep = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) {
             readTypes.insert(sleep)
-        }
-        if includeStand, let stand = HKObjectType.categoryType(forIdentifier: .appleStandHour) {
-            readTypes.insert(stand)
         }
         if includeBP {
             if let sys = HKObjectType.quantityType(forIdentifier: .bloodPressureSystolic) { readTypes.insert(sys) }
@@ -3422,8 +3394,7 @@ final class RoomStore: ObservableObject {
             health,
             totals: selectedTotals,
             readings: selectedReadings,
-            allowedSleep: allowed.intersection(sleepMetricCodes),
-            includeStand: includeStand,
+            includeSleep: includeSleep,
             includeBloodPressure: includeBP,
             daysBack: max(daysBack, 1)
         ) else {
@@ -3465,8 +3436,7 @@ final class RoomStore: ObservableObject {
         _ health: HKHealthStore,
         totals: [HealthTotalSpec],
         readings: [HealthReadingSpec],
-        allowedSleep: Set<String>,
-        includeStand: Bool,
+        includeSleep: Bool,
         includeBloodPressure: Bool,
         daysBack: Int
     ) async -> (days: [[String: Any]], readings: [[String: Any]])? {
@@ -3507,8 +3477,6 @@ final class RoomStore: ObservableObject {
                 let quantity: HKQuantity?
                 switch spec.option {
                 case .cumulativeSum: quantity = statistic.sumQuantity()
-                case .discreteMin: quantity = statistic.minimumQuantity()
-                case .discreteMax: quantity = statistic.maximumQuantity()
                 default: quantity = statistic.averageQuantity()
                 }
                 guard let quantity else { continue }
@@ -3518,7 +3486,7 @@ final class RoomStore: ObservableObject {
             }
         }
 
-        if !allowedSleep.isEmpty, let sleepType = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) {
+        if includeSleep, let sleepType = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) {
             let samples: [HKCategorySample]? = await withCheckedContinuation { continuation in
                 let query = HKSampleQuery(sampleType: sleepType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, error in
                     continuation.resume(returning: error == nil ? samples as? [HKCategorySample] : nil)
@@ -3526,56 +3494,20 @@ final class RoomStore: ObservableObject {
                 health.execute(query)
             }
             guard let samples else { return nil }
-            var sleepBuckets: [String: [String: TimeInterval]] = [:]
-            for sample in samples {
+            var asleep: [String: TimeInterval] = [:]
+            let asleepValues: Set<Int> = [
+                HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue,
+                HKCategoryValueSleepAnalysis.asleepCore.rawValue,
+                HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
+                HKCategoryValueSleepAnalysis.asleepREM.rawValue,
+            ]
+            for sample in samples where asleepValues.contains(sample.value) {
                 let seconds = sample.endDate.timeIntervalSince(sample.startDate)
                 guard seconds > 0 else { continue }
-                let day = dateFormatter.string(from: sample.endDate)
-                let asleepValues: Set<Int> = [
-                    HKCategoryValueSleepAnalysis.asleep.rawValue,
-                    HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue,
-                    HKCategoryValueSleepAnalysis.asleepCore.rawValue,
-                    HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
-                    HKCategoryValueSleepAnalysis.asleepREM.rawValue,
-                ]
-                if asleepValues.contains(sample.value), allowedSleep.contains("sleep_min") {
-                    sleepBuckets["sleep_min", default: [:]][day, default: 0] += seconds
-                }
-                let stageMetric: String?
-                switch sample.value {
-                case HKCategoryValueSleepAnalysis.asleepCore.rawValue: stageMetric = "sleep_core_min"
-                case HKCategoryValueSleepAnalysis.asleepDeep.rawValue: stageMetric = "sleep_deep_min"
-                case HKCategoryValueSleepAnalysis.asleepREM.rawValue: stageMetric = "sleep_rem_min"
-                case HKCategoryValueSleepAnalysis.awake.rawValue: stageMetric = "sleep_awake_min"
-                case HKCategoryValueSleepAnalysis.inBed.rawValue: stageMetric = "sleep_in_bed_min"
-                default: stageMetric = nil
-                }
-                if let stageMetric, allowedSleep.contains(stageMetric) {
-                    sleepBuckets[stageMetric, default: [:]][day, default: 0] += seconds
-                }
+                asleep[dateFormatter.string(from: sample.endDate), default: 0] += seconds
             }
-            for (metric, byDay) in sleepBuckets {
-                for (day, seconds) in byDay {
-                    days.append(["day": day, "metric": metric, "value": seconds / 60])
-                }
-            }
-        }
-
-        if includeStand, let standType = HKObjectType.categoryType(forIdentifier: .appleStandHour) {
-            let samples: [HKCategorySample]? = await withCheckedContinuation { continuation in
-                let query = HKSampleQuery(sampleType: standType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, error in
-                    continuation.resume(returning: error == nil ? samples as? [HKCategorySample] : nil)
-                }
-                health.execute(query)
-            }
-            guard let samples else { return nil }
-            var standCounts: [String: Int] = [:]
-            for sample in samples where sample.value == HKCategoryValueAppleStandHour.stood.rawValue {
-                let day = dateFormatter.string(from: sample.startDate)
-                standCounts[day, default: 0] += 1
-            }
-            for (day, count) in standCounts {
-                days.append(["day": day, "metric": "stand_hours", "value": Double(count)])
+            for (day, seconds) in asleep {
+                days.append(["day": day, "metric": "sleep_min", "value": seconds / 60])
             }
         }
 
@@ -3589,7 +3521,7 @@ final class RoomStore: ObservableObject {
             }
             guard let samples else { return nil }
             for sample in samples {
-                let val = sample.quantity.doubleValue(for: spec.unit) * spec.scale
+                let val = sample.quantity.doubleValue(for: spec.unit)
                 guard val.isFinite else { continue }
                 var fields: [String: Any] = [
                     "metric": spec.code,

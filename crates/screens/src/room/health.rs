@@ -416,7 +416,7 @@ impl RoomScreen for ConnectRoom {
             (words::metric_sleep(EN), words::connect_sleep(EN)),
             (words::connect_energy_title(EN), words::connect_energy(EN)),
             (words::metric_resting_hr(EN), words::connect_resting_hr(EN)),
-            (words::metric_weight(EN), words::connect_weight(EN)),
+            (words::vitals_title(EN), words::connect_vitals(EN)),
             (words::workouts_title(EN), words::connect_workouts(EN)),
         ];
         let rows: Vec<wire::RoomBlock> = points

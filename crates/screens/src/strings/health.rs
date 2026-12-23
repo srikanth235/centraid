@@ -85,8 +85,8 @@ catalog! {
     plain connect_energy_title = ("Active energy and exercise", "Active energy and exercise");
     plain connect_energy = ("Daily totals", "Daily totals");
     plain connect_resting_hr = ("One reading a day", "One reading a day");
-    plain connect_weight = ("Your latest each day", "Your latest each day");
-    plain connect_workouts = ("Each one: kind, time, distance", "Each one: kind, time, distance");
+    plain connect_vitals = ("Weight, blood pressure, glucose and temperature", "Weight, blood pressure, glucose and temperature");
+    plain connect_workouts = ("Each one: kind, time, distance and heart rate", "Each one: kind, time, distance and heart rate");
     plain connect_note = ("{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.", "{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.");
     plain connect_action = ("Connect to {store}", "Connect to {store}");
     plain connect_unavailable = ("Health Connect isn’t available on this phone. You can still add weight, blood pressure, glucose, and temperature readings yourself.", "Health Connect isn’t available on this phone. You can still add weight, blood pressure, glucose, and temperature readings yourself.");
