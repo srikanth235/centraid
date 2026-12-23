@@ -293,10 +293,10 @@ fn home_scopes_app_nouns_with_literal_fallback_and_groups_older_apps() {
 }
 
 #[test]
-fn corrected_home_groups_rank_literal_hits_first_and_share_four_slots_per_app() {
+fn corrected_home_groups_rank_literal_hits_first_and_share_each_apps_slots() {
     let f = Fixture::new();
     let literal = f.note("Satrun", "Travel");
-    for _ in 0..4 {
+    for _ in 0..centraid_search::runner::HOME_ROWS_PER_APP {
         f.note("Saturn", "Space");
     }
     let notebook = f.vault.ids().next();
@@ -325,7 +325,7 @@ fn corrected_home_groups_rank_literal_hits_first_and_share_four_slots_per_app() 
         .iter()
         .filter(|row| row.title == "Saturn")
         .collect();
-    assert_eq!(extra.len(), 3);
+    assert_eq!(extra.len(), centraid_search::runner::HOME_ROWS_PER_APP - 1);
     assert!(extra.iter().any(|row| row.id == notebook));
     assert!(extra.iter().all(|row| row.score < first.score));
 }
