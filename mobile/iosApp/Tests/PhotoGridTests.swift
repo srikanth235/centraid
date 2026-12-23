@@ -154,7 +154,6 @@ final class PhotoGridTests: XCTestCase {
         let callbacks = RoomCallbacks(
             tap: { _ in },
             change: { _, _, _ in },
-            scrolled: { _, _ in },
             canvas: { event in
                 guard case .photoPage(let page)? = event.kind else { return }
                 let selector = event.selectorID

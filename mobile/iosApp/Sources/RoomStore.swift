@@ -607,14 +607,6 @@ final class RoomStore: ObservableObject {
         send(instance: instance, event: .change(change))
     }
 
-    func scrolled(instance: UInt64, anchorSelectorID: String, anchorFractionMilli: UInt32) {
-        guard !anchorSelectorID.isEmpty else { return }
-        var scrolled = Centraid_Core_V1_RoomScrolled()
-        scrolled.anchorSelectorID = anchorSelectorID
-        scrolled.anchorFractionMilli = min(anchorFractionMilli, 999)
-        send(instance: instance, event: .scrolled(scrolled))
-    }
-
     func sendCanvas(instance: UInt64, event: Centraid_Core_V1_RoomCanvasEvent) {
         guard !event.selectorID.isEmpty else { return }
         send(instance: instance, event: .canvas(event))
@@ -3998,7 +3990,10 @@ final class RoomStore: ObservableObject {
 
     /// Rooms the core has closed. A change line that was already on its way for one must not put it
     /// back on the stack, where the core no longer answers it.
-    private var closedInstances: Set<UInt64> = []
+    let places = PagePlaces()
+    private var closedInstances: Set<UInt64> = [] {
+        didSet { places.forget(closedInstances.subtracting(oldValue)) }
+    }
 
     func apply(_ shown: Centraid_Core_V1_RoomShown) {
         #if DEBUG

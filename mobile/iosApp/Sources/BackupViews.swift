@@ -155,39 +155,30 @@ struct BackupHomeView: View {
     }
 
     private func pagePaired(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    KitHeader(title: model.title)
-                        .padding(.horizontal, -CentraidGeometry.pageMargin)
-                    if model.optionsPage {
-                        options(model)
-                    } else {
-                        overview(model)
-                    }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                KitHeader(title: model.title)
+                    .padding(.horizontal, -CentraidGeometry.pageMargin)
+                if model.optionsPage {
+                    options(model)
+                } else {
+                    overview(model)
                 }
-                .padding(.horizontal, CentraidGeometry.pageMargin)
-                .padding(.top, 4)
-                // THE FLOATING BAND STANDS OVER THE FOOT: the last rows scroll clear of it.
-                .padding(.bottom, 120)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // THE READABLE COLUMN (ruling 27, #1202): Backup stood the iPad's whole width.
-                .readableColumn(alignment: .leading)
-                .id(Self.top)
             }
-            // THE PAGE OPENS AT ITS TOP AND STAYS THERE as the read fills it in.
-            .defaultScrollAnchor(.top)
-            .onAppear { proxy.scrollTo(Self.top, anchor: .top) }
-            .onChange(of: shell.backupScrollTop) { _, _ in
-                kitWithAnimation { proxy.scrollTo(Self.top, anchor: .top) }
-            }
+            .padding(.horizontal, CentraidGeometry.pageMargin)
+            .padding(.top, 4)
+            // THE FLOATING BAND STANDS OVER THE FOOT: the last rows scroll clear of it.
+            .padding(.bottom, 120)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // THE READABLE COLUMN (ruling 27, #1202): Backup stood the iPad's whole width.
+            .readableColumn(alignment: .leading)
         }
+        // THE PAGE OPENS AT ITS TOP AND STAYS THERE as the read fills it in.
+        .defaultScrollAnchor(.top)
         .hardTopScrollEdge()
         .background(Surface.page.ignoresSafeArea())
         .accessibilityIdentifier("backup-screen")
     }
-
-    private static let top = "backup-top"
 
     // MARK: the pages
 

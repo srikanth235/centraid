@@ -814,6 +814,7 @@ struct NoteEditorCanvasView: View {
             }
             .padding(.vertical, 12)
             .readableColumn()
+            .keepsPlace()
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) {

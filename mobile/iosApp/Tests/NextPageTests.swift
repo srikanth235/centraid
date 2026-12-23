@@ -68,12 +68,10 @@ final class NextPageTests: XCTestCase {
         return AnyView(RoomReadyContent(
             blocks: [above, paged],
             search: nil,
-            restore: nil,
-            restoredAnchor: .constant(""),
             readable: false,
             callbacks: RoomCallbacks(
                 tap: { [weak self] in self?.asked.append($0) },
-                change: { _, _, _ in }, scrolled: { _, _ in }, canvas: { _ in },
+                change: { _, _, _ in }, canvas: { _ in },
                 photoPaths: nil, photoTilePaths: nil, videoSource: nil, documentFile: nil, photoScope: ""
             )
         ))

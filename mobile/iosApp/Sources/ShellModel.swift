@@ -106,8 +106,6 @@ final class ShellModel: ObservableObject {
     /// THE SCHEME THE WINDOW IS HELD TO, or nil to follow the phone: Home's
     /// `scheme` (R-CHROME-7), which Rust keeps in the Keychain.
     @Published var preferredScheme: ColorScheme?
-    /// Bumped on each open of the Backup place: `BackupHomeView` scrolls to its top.
-    @Published var backupScrollTop = 0
     /// REOPEN FOR RESTORE: the single place the core's `restoreDamaged` key is sent. The damaged
     /// screen's button calls it: open again over the same shelf with the key, and on success attach
     /// the core and let Home enter the Rust restore entry. If the open fails again the damaged

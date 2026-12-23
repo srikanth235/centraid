@@ -114,10 +114,19 @@ struct RoomView: View {
     var isOverlay = false
 
     @Environment(\.colorScheme) private var scheme
-    @State private var restoredAnchor = ""
+    /// The page stood away from its top when it was covered. It lays out whole, so its rows are where they were.
+    @State private var returning: Bool
     @State private var typing = RoomTyping()
     @State private var moreMenuPresented = false
     @StateObject private var photoScroll = PhotoScrollState()
+
+    init(shown: Centraid_Core_V1_RoomShown, store: RoomStore, isOverlay: Bool = false) {
+        self.shown = shown
+        self.store = store
+        self.isOverlay = isOverlay
+        _returning = State(initialValue: store.places.isAway(shown.instance))
+    }
+
     @State private var photoHeaderInset = PhotoGridMath.headerInset
 
     #if DEBUG
@@ -302,9 +311,6 @@ struct RoomView: View {
             tap: { store.tap(instance: shown.instance, selectorID: $0) },
             change: { selector, seq, value in
                 store.change(instance: shown.instance, selectorID: selector, seq: seq, value: value)
-            },
-            scrolled: { anchor, fraction in
-                store.scrolled(instance: shown.instance, anchorSelectorID: anchor, anchorFractionMilli: fraction)
             },
             canvas: { event in
                 store.sendCanvas(instance: shown.instance, event: event)
@@ -744,12 +750,12 @@ struct RoomView: View {
                 blocks: ready.blocks,
                 head: contentHead,
                 search: search,
-                restore: room.hasRestore ? room.restore : nil,
-                restoredAnchor: $restoredAnchor,
                 readable: readable,
                 callbacks: callbacks,
-                pullsMark: lockedUp
+                pullsMark: lockedUp,
+                returning: returning
             )
+            .environment(\.pagePlace, PagePlace(places: store.places, page: shown.instance))
         } else if let search {
             ScrollView {
                 VStack(spacing: 0) {
@@ -894,11 +900,10 @@ struct RoomReadyContent: View {
     let blocks: [Centraid_Core_V1_RoomBlock]
     var head: AnyView? = nil
     let search: Centraid_Core_V1_RoomSearch?
-    let restore: Centraid_Core_V1_RoomPlace?
-    @Binding var restoredAnchor: String
     let readable: Bool
     let callbacks: RoomCallbacks
     var pullsMark = false
+    var returning = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .caption2) private var railRowHeight: CGFloat = 15
@@ -956,7 +961,7 @@ struct RoomReadyContent: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     Group {
-                        if hasPaged || growsInPlace || eagerColumnContent {
+                        if returning || hasPaged || growsInPlace || eagerColumnContent {
                             VStack(spacing: 0) { columnContent }
                         } else {
                             LazyVStack(spacing: 0) { columnContent }
@@ -968,16 +973,13 @@ struct RoomReadyContent: View {
                     .readableColumn(readable)
                     .padding(.bottom, 16)
                     .modifier(PullToTurn(on: pullsMark))
+                    .keepsPlace()
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .contentMargins(.bottom, 12, for: .scrollContent)
                 .clearBottomScrollEdge()
                 .onChange(of: growsInPlace, initial: true) { _, grows in
                     if grows { hasPaged = true }
-                }
-                .onAppear { applyRestore(using: proxy) }
-                .onChange(of: restore?.anchorSelectorID ?? "") { _, _ in
-                    applyRestore(using: proxy)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { scrollHeight = $0 }
                 .overlay(alignment: .trailing) {
@@ -1152,16 +1154,11 @@ struct RoomReadyContent: View {
                 }
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: geometry.size.height, alignment: .top)
+                .keepsPlace()
             }
             .scrollDismissesKeyboard(.interactively)
             .clearBottomScrollEdge()
         }
-    }
-
-    private func applyRestore(using proxy: ScrollViewProxy) {
-        guard let anchor = restore?.anchorSelectorID, !anchor.isEmpty, anchor != restoredAnchor else { return }
-        restoredAnchor = anchor
-        proxy.scrollTo(anchor, anchor: .top)
     }
 
     private func blockAnchor(_ block: Centraid_Core_V1_RoomBlock) -> String {

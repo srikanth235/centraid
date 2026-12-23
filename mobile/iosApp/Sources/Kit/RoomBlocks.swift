@@ -11,7 +11,6 @@ enum PhotoCellsKey {
 struct RoomCallbacks {
     let tap: (String) -> Void
     let change: (String, UInt64, Centraid_Core_V1_RoomChange.OneOf_Value) -> Void
-    let scrolled: (String, UInt32) -> Void
     let canvas: (Centraid_Core_V1_RoomCanvasEvent) -> Void
     let photoPaths: (@MainActor ([String]) async -> [String: PhotoContentLocation])?
     let photoTilePaths: (@MainActor ([String]) async -> [String: PhotoContentLocation])?
