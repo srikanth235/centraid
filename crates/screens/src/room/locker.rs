@@ -684,7 +684,17 @@ impl RoomScreen for LockerItemsRoom {
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let blocks_out = if searching {
-            super::search_view::rows(&mut b.sel, b.ui, selecting)
+            let found = super::search_view::rows(&mut b.sel, b.ui, selecting);
+            if found.is_empty() && !b.ui.search_pending && !b.ui.search_indexing {
+                vec![blocks::empty(
+                    glyph("Search", "app.locker"),
+                    &words::empty_search_title(EN),
+                    &fill(&words::empty_search_body(EN), &[("term", &term)]),
+                    None,
+                )]
+            } else {
+                found
+            }
         } else if filtered.is_empty() {
             let mut first = vec![blocks::empty_hinted(
                 glyph("Lock", "app.locker"),

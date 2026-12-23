@@ -42,7 +42,7 @@ fn made(handle: &Handle, name: &str, input: serde_json::Value) -> String {
         .to_owned()
 }
 
-fn searched(handle: &Handle, key: &str, term: &str) -> String {
+pub fn searched(handle: &Handle, key: &str, term: &str) -> String {
     let root = open(handle, key);
     let field = |shown: &wire::RoomShown| {
         shown

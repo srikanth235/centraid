@@ -59,6 +59,8 @@ catalog! {
     plain wall_no_passcode = ("Set a passcode on this phone to open Locker.", "Set a passcode on this phone to open Locker.");
     plain wall_unlock_failed = ("That didn’t work. Try again.", "That didn’t work. Try again.");
 
+    plain empty_search_title = ("Nothing matches", "Nothing matches");
+    plain empty_search_body = ("No item matches “{term}”.", "No item matches “{term}”.");
     plain search_placeholder = ("Search titles and usernames", "Search titles and usernames");
     plain items_empty_title = ("Locker is empty", "Locker is empty");
     plain items_empty_body = ("Add logins, cards, IDs, or private notes.", "Add logins, cards, IDs, or private notes.");

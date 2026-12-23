@@ -480,3 +480,27 @@ fn expiry_alerts_name_what_is_due_soonest_first_and_a_tap_opens_it() {
         format!("locker/item/{travel}")
     );
 }
+
+#[test]
+fn a_locker_search_that_finds_nothing_says_so() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-search");
+    handle.locker_unlock().expect("unlock to seed");
+    command(
+        &handle,
+        "locker.add_item",
+        json!({ "item_id": ITEM, "type": "login", "title": "GitHub" }),
+        "github",
+    );
+    let found = super::search_rows::searched(&handle, "locker", "gi");
+    assert!(
+        found.contains("row #search/hit") && !found.contains("Nothing matches"),
+        "{found}"
+    );
+    let missed = super::search_rows::searched(&handle, "locker", "xyz");
+    assert!(
+        missed.contains("Nothing matches") && missed.contains("No item matches “xyz”."),
+        "{missed}"
+    );
+    assert!(!missed.contains("Ask about"), "{missed}");
+}
