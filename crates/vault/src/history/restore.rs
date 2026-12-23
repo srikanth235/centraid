@@ -128,7 +128,6 @@ fn put_back(shape: &super::shape::Shape, state: &mut Json, change: &super::read:
     }
 }
 
-/// The currency an account had in `wanted`, when it is not the one it has `now`.
 pub(crate) fn other_currency<'a>(wanted: &'a Json, now: &Json) -> Option<&'a str> {
     let was = wanted.pointer("/account/currency")?.as_str()?;
     let is = now.pointer("/account/currency")?.as_str()?;
@@ -164,7 +163,6 @@ fn restore_state(
             writer.changed = true;
         }
         if let Some(was) = other_currency(wanted, now) {
-            // The one currency change: every figure kept in the account scales with it.
             crate::commands::money::relabel(connection, id, was)?;
             writer.changed = true;
         }

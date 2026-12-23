@@ -278,7 +278,6 @@ pub struct SystemMap {
     pub added: Option<Added>,
 }
 
-/// See [`SystemMap::added`].
 pub type Added = fn(&CommandCtx<'_, '_>, &BTreeSet<String>) -> Result<()>;
 
 /// See [`SystemMap::shape`].

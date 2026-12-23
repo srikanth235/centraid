@@ -928,7 +928,6 @@ pub const ACCOUNT_LINES: Read<Held> = read(
     lines,
 );
 
-/// One row of Trash and the transactions that go with it when it is purged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Purgeable {
     pub kind: String,
@@ -1484,7 +1483,6 @@ pub const TXN_TRANSFER: Read<TransferPair> = read(
     TransferPair::of,
 );
 
-/// A line that could be the other side of a transfer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferSide {
     pub id: String,

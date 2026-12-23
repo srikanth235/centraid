@@ -1134,7 +1134,6 @@ fn a_currency_change_is_its_own_inverse_and_an_earlier_version_rescales_too() {
     world.ok(back.command, json!({ "id": account, "currency": "USD" }));
     let in_yen = revision("max");
     assert_eq!(figure(), ("USD".to_owned(), 12_300, -1_200));
-    // Restoring an earlier version that changes the currency goes through the same rescale.
     world.ok(change.command, json!({ "id": account, "currency": "JPY" }));
     assert_eq!(figure().0, "JPY");
     let restore = ACTIONS

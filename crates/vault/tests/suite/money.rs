@@ -938,7 +938,6 @@ fn a_rule_names_and_files_a_line_when_it_is_added_and_a_correction_survives_a_re
         parts(&w, &coffee),
         [("category:food.dining".to_owned(), COFFEE.2)]
     );
-    // What the member chose is not taken back by a re-import.
     w.ok(
         "entity.retitle",
         json!({ "id": coffee, "title": "Morning coffee" }),

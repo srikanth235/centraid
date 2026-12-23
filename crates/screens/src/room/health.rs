@@ -846,7 +846,6 @@ fn workout_meta(door: &dyn Door, units: Units, workout: &reads::WorkoutSummary) 
     parts.join(" · ")
 }
 
-/// Summary's content while workouts are all there is: the newest one.
 fn latest_workout(b: &mut Build<'_>, units: Units) -> Option<wire::RoomBlock> {
     let workout = b
         .run(&reads::WORKOUTS, &Args::new())
@@ -3376,7 +3375,6 @@ impl RoomScreen for WorkoutForm {
 
 #[derive(Default)]
 struct VitalsRoom {
-    /// The metric a card opened this page at.
     opened_at: Option<&'static str>,
     selected_metric: Option<String>,
     /// The period the member picked; until then, the shortest from a month up that holds a reading.

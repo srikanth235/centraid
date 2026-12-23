@@ -139,7 +139,6 @@ impl centraid_search::Search for SyncDoor<'_> {
     }
 }
 
-/// What an app's results say around them.
 pub struct Results<'a> {
     pub title: &'a str,
     pub placeholder: &'a str,

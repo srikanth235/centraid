@@ -325,7 +325,6 @@ pub trait Door {
         wall
     }
 
-    /// The phone's offset from UTC at `instant`, in minutes.
     fn offset_min(&self, instant: &str) -> Option<i64> {
         let millis = centraid_vault::time::recurrence::parse_instant_ms(instant)?;
         Some(i64::from(self.time_zone()?.offset_minutes(millis)))

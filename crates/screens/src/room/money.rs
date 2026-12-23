@@ -2999,8 +2999,6 @@ impl RoomScreen for TxnDetailRoom {
     }
 }
 
-/// The category for one transaction or a selection: No category, then each group's categories.
-/// The other side of a transfer, chosen from the same money the other way in the other accounts.
 struct TransferSheet {
     id: String,
 }
@@ -5488,7 +5486,6 @@ impl RoomScreen for AccountsRoom {
 }
 
 struct AccountForm {
-    /// The account being edited; `None` for a new one.
     editing: Option<String>,
     fields: Fields,
     account_type: String,
@@ -5521,7 +5518,6 @@ impl AccountForm {
         }
     }
 
-    /// Shows the account as it is, and whether it is still there.
     fn load(&mut self, b: &mut Build<'_>, id: &str) -> Result<bool, super::door::Refused> {
         let found = b.run(&reads::ACCOUNT_BY_ID, &Args::new().text("id", id))?;
         let Some(account) = found.rows.into_iter().next() else {
