@@ -6,6 +6,8 @@ struct RoomFormBlock: View {
 
     @Environment(\.saveInHeader) private var saveInHeader
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.roomReveal) private var reveal
+    @Environment(\.roomPageHeight) private var pageHeight
 
     private func iconRowLayout(_ field: Centraid_Core_V1_RoomField) -> AnyLayout {
         dynamicTypeSize >= Theme.reflowSize
@@ -20,6 +22,10 @@ struct RoomFormBlock: View {
         if isCaptureRow {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(form.fields.enumerated()), id: \.offset) { index, _ in line(index) }
+            }
+            .id("capture-row")
+            .onChange(of: pageHeight) { was, now in
+                if now < was { reveal?.show("capture-row") }
             }
         } else {
             formBody

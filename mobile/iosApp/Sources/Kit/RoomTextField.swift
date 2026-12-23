@@ -83,7 +83,16 @@ private struct RoomRevealKey: EnvironmentKey {
     static var defaultValue: RoomReveal? { nil }
 }
 
+private struct RoomPageHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
 extension EnvironmentValues {
+    var roomPageHeight: CGFloat {
+        get { self[RoomPageHeightKey.self] }
+        set { self[RoomPageHeightKey.self] = newValue }
+    }
+
     var roomReveal: RoomReveal? {
         get { self[RoomRevealKey.self] }
         set { self[RoomRevealKey.self] = newValue }

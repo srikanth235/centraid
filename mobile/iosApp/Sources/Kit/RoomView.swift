@@ -805,7 +805,7 @@ struct RoomView: View {
                         RoomBlockView(block: block, callbacks: callbacks)
                             .padding(.bottom, ruled ? 6 : 0)
                             .background {
-                                if !section.blocks.contains(where: { $0.actions.toolbar }) {
+                                if section.blocks.count > 1 || !section.blocks.contains(where: { $0.actions.toolbar }) {
                                     Surface.page.ignoresSafeArea(edges: .bottom)
                                 }
                             }
@@ -936,6 +936,7 @@ struct RoomReadyContent: View {
                     })
                     .environment(\.roomReveal, RoomReveal { id in withAnimation { proxy.scrollTo(id) } })
                     .readableColumn(readable)
+                    .environment(\.roomPageHeight, scrollHeight)
                     .padding(.bottom, 16)
                     .modifier(PullToTurn(on: pullsMark))
                     .keepsPlace()
