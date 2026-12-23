@@ -487,6 +487,30 @@ fn a_commit_a_moment_ago_does_not_swallow_the_move_to_wifi() {
 }
 
 #[test]
+fn a_network_named_while_the_first_pass_runs_is_used_when_that_pass_ends() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    sim.hold = true;
+    let opened = sim.conductor.trigger(Reason::SessionOpened, 0);
+    sim.run(opened);
+    let wifi = sim
+        .conductor
+        .link_changed(&link(true, Some(false), Some(false)));
+    sim.run(wifi);
+    assert_eq!(sim.seen.len(), 1);
+    assert!(sim.seen[0].1.metered);
+    sim.release(&empty());
+    let asked: Vec<_> = sim
+        .requests()
+        .iter()
+        .map(|request| (request.metered, request.reach_now))
+        .collect();
+    assert_eq!(asked, [(true, false), (false, true)]);
+    sim.release(&empty());
+    assert_eq!(sim.seen.len(), 2);
+    assert!(!sim.conductor.facts().busy.contains("a"));
+}
+
+#[test]
 fn bytes_the_core_asked_for_are_streamed_in_and_the_pass_runs_again_without_a_second_snapshot() {
     let mut sim = Sim::new(vec![held("a", true)]);
     let mut round = 0;

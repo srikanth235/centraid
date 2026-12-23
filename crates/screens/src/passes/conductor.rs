@@ -331,6 +331,8 @@ struct Cur {
     stage: Stage,
     /// The latest outcome of this vault's run: the one that is reported.
     outcome: Option<Pass>,
+    /// The network its latest request was made under.
+    link: Link,
 }
 
 #[derive(Debug)]
@@ -916,6 +918,7 @@ impl Inner {
                                 recent_asks: VecDeque::new(),
                                 stage: Stage::Start,
                                 outcome: None,
+                                link: conditions.link,
                             });
                             Step::Again
                         }
@@ -967,6 +970,7 @@ impl Inner {
     /// A pass answered inside run `id`.
     fn after_pass(&mut self, id: u64, pass: Pass, out: &mut Vec<Action>) {
         let now = self.now();
+        let link = self.link;
         let Some(run) = self.runs.get_mut(&id) else {
             return;
         };
@@ -990,8 +994,9 @@ impl Inner {
             })
             .collect();
         if ask.is_empty() || (answer.confirmed_parts == 0 && cur.recent_asks.contains(&ask)) {
-            if answer.restore_more
-                && answer.stopped == Stopped::Empty
+            // A change of the network during a pass starts no pass of its own.
+            let link_moved = link.online && link != cur.link && answer.stopped != Stopped::Moved;
+            if (link_moved || (answer.restore_more && answer.stopped == Stopped::Empty))
                 && (each == 0 || remaining(each, cur.started, now) > MIN_ROUND_MS)
             {
                 self.next_round(id, out);
@@ -1057,7 +1062,7 @@ impl Inner {
         cur.stage = Stage::Draining;
         let mut request = conditions.request(remaining(each, cur.started, now), reason);
         request.wants_snapshot = false;
-        request.reach_now = false;
+        request.reach_now = std::mem::replace(&mut cur.link, conditions.link) != conditions.link;
         self.busy.insert(vault.clone());
         out.push(Action::Drain { vault, request });
     }
