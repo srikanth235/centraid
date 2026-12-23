@@ -11,6 +11,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
@@ -333,8 +338,14 @@ private fun RoomStandardLayout(
     }
     var footerHeightPx by remember(room.key) { mutableIntStateOf(0) }
     var captureHeightPx by remember(room.key) { mutableIntStateOf(0) }
+    var messageHeightPx by remember(room.key) { mutableIntStateOf(0) }
     val toolbarHeight = remember(room.key) { mutableIntStateOf(0) }
     val density = LocalDensity.current
+    val canvasFoot = if (hasBar && readyBlocks.any { it.calendar_grid != null && fillsPage(it) }) {
+        with(density) { footerHeightPx.toDp() } + FOOT_REST
+    } else {
+        0.dp
+    }
     // Keep space for the title, its due preview and Notes above the keyboard and Undo.
     val compactCapture = capturing && captureHeightPx > 0 && with(density) {
         (captureHeightPx - footerHeightPx).toDp() < 188.dp + 48.dp * fontScale
@@ -466,15 +477,14 @@ private fun RoomStandardLayout(
                         contentPadding = PaddingValues(
                             top = if (photoLibrary) 0.dp else 6.dp,
                             bottom = when {
-                                photoLibrary -> 0.dp
-                                capturing -> 12.dp
+                                photoLibrary || canvasFoot > 0.dp -> 0.dp
+                                capturing -> with(density) { (footerHeightPx + messageHeightPx).toDp() } + 12.dp
                                 hasBar -> with(density) { footerHeightPx.toDp() } + FOOT_REST
                                 else -> with(density) { footerHeightPx.toDp() } + PAGE_REST
                             },
                         ),
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(bottom = if (capturing) with(density) { footerHeightPx.toDp() } else 0.dp)
                             .testTag("room-scroll-content")
                             .then(LocalBandHazeState.current?.let { Modifier.hazeSource(it) } ?: Modifier),
                     ) {
@@ -533,7 +543,12 @@ private fun RoomStandardLayout(
                             } else if (prose != null && hasWidgets) {
                                 RoomProseBlock(prose, onTap, modifier = Modifier.padding(bottom = 8.dp), card = true)
                             } else if (fillsPage(block)) {
-                                CompositionLocalProvider(LocalCanvasFills provides true, LocalPageToolbarHeight provides toolbarHeight) {
+                                CompositionLocalProvider(
+                                    LocalCanvasFills provides true,
+                                    LocalCanvasFoot provides canvasFoot,
+                                    LocalPageToolbarHeight provides toolbarHeight,
+                                    LocalBandHazeState provides null,
+                                ) {
                                     RoomBlockView(block, onTap = onTap, onChange = onChange, modifier = Modifier.fillParentMaxHeight(), onCanvas = onCanvas)
                                 }
                             } else {
@@ -549,7 +564,7 @@ private fun RoomStandardLayout(
                                         Modifier.padding(bottom = 8.dp)
                                     },
                                     onCanvas = onCanvas,
-                                    bringIntoViewBottomInset = if (capturing) 0.dp else with(density) { footerHeightPx.toDp() },
+                                    bringIntoViewBottomInset = with(density) { (footerHeightPx + if (capturing) messageHeightPx else 0).toDp() },
                                 )
                             }
                         }
@@ -628,7 +643,12 @@ private fun RoomStandardLayout(
                 }
             }
             val overToolbar = if (toolbarHeight.intValue > 0) PAGE_REST else 0.dp
-            RoomMessage(room, onTap, Modifier.align(Alignment.BottomCenter).padding(bottom = with(density) { (footerHeightPx + toolbarHeight.intValue).toDp() } + overToolbar))
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = with(density) { (footerHeightPx + toolbarHeight.intValue).toDp() } + overToolbar)
+                    .onSizeChanged { messageHeightPx = it.height },
+            ) { RoomMessage(room, onTap) }
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -764,6 +784,7 @@ internal fun RoomSheetModal(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Surface.sheet,
         scrimColor = sheetScrim,
+        contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Top).union(WindowInsets.ime) },
         properties = ModalBottomSheetProperties(
             securePolicy = sheetPolicy(room.secure),
             shouldDismissOnBackPress = false,
@@ -823,8 +844,6 @@ internal fun RoomSheetBody(
         modifier
             .fillMaxWidth()
             .background(Surface.sheet)
-            .navigationBarsPadding()
-            .padding(bottom = 16.dp)
             .semantics { testTagsAsResourceId = true }
             .testTag("room-sheet"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -848,11 +867,12 @@ internal fun RoomSheetBody(
                 Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp).semantics { heading() },
             )
         }
-        val scroll = if (blocks.any { it.photo_grid?.in_page == false || fillsPage(it) }) Modifier else Modifier.verticalScroll(rememberScrollState())
+        val filled = blocks.any { it.photo_grid?.in_page == false || fillsPage(it) }
         val short = blocks.size in 1..3 && blocks.all { it.prose != null || it.row != null || it.facts != null || it.empty != null || it.confirm != null }
+        val rowsRest = !short && room.foot == null
         Box(Modifier.weight(1f, fill = false)) {
         Column(
-            scroll,
+            (if (filled) Modifier else Modifier.verticalScroll(rememberScrollState())).then(if (rowsRest) Modifier.sheetRest() else Modifier),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (room.ready == null) RoomPlaceholder(room, onTap)
@@ -889,12 +909,16 @@ internal fun RoomSheetBody(
                 }
             }
         }
-        if (!short) RoomMessage(room, onTap, Modifier.align(Alignment.BottomCenter))
+        if (!short) RoomMessage(room, onTap, Modifier.align(Alignment.BottomCenter).then(if (rowsRest) Modifier.navigationBarsPadding() else Modifier))
         }
         if (short) RoomMessage(room, onTap)
         RoomFoot(room, onTap)
+        if (!rowsRest) Spacer(Modifier.navigationBarsPadding().padding(bottom = 8.dp))
     }
 }
+
+@Composable
+private fun Modifier.sheetRest(): Modifier = navigationBarsPadding().padding(bottom = 16.dp)
 
 /** A row outside any section: with its neighbours it reads as one grouped card, on a page and in a sheet. */
 private val RoomBlock.looseRow: RoomRow?

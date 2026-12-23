@@ -3,6 +3,7 @@ package dev.centraid.android.room
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -19,6 +20,9 @@ import androidx.compose.ui.unit.dp
 
 /** A canvas that holds the whole page: its head and tools stay put and only its body scrolls. */
 internal val LocalCanvasFills = compositionLocalOf { false }
+
+/** Kept clear below a canvas's last line, which scrolls on under the page's bar. */
+internal val LocalCanvasFoot = compositionLocalOf { 0.dp }
 
 /** How much of the page's foot its own toolbar takes, so the page's message stands above it. */
 internal val LocalPageToolbarHeight = compositionLocalOf<MutableIntState> { mutableIntStateOf(0) }
@@ -39,7 +43,7 @@ internal fun ColumnScope.FillScroll(
                 state.scrollTo(opening)
             }
         }
-        Column(Modifier.weight(1f).then(page).verticalScroll(state), verticalArrangement = Arrangement.spacedBy(spacing), content = content)
+        Column(Modifier.weight(1f).then(page).verticalScroll(state).padding(bottom = LocalCanvasFoot.current), verticalArrangement = Arrangement.spacedBy(spacing), content = content)
     } else {
         content()
     }
