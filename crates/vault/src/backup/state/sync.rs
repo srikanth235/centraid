@@ -2249,12 +2249,30 @@ impl DeviceState {
     }
 }
 
+/// A pass, a photograph on its way out and a records flush each read the catalog, and each read
+/// saved by one makes the others ask again.
+const CATALOG_READS: usize = 8;
+
 impl DeviceState {
     pub fn observe_gateway_store(
         &self,
         store: &dyn crate::backup::store::Store,
         incarnation: &[u8; 16],
     ) -> Result<bool> {
+        for _ in 0..CATALOG_READS {
+            if let Some(changed) = self.observe_catalog(store, incarnation)? {
+                return Ok(changed);
+            }
+        }
+        Err(invariant("the gateway changed during catalog verification"))
+    }
+
+    /// `None` when another reading was saved while this one was asked for: this one is dropped.
+    fn observe_catalog(
+        &self,
+        store: &dyn crate::backup::store::Store,
+        incarnation: &[u8; 16],
+    ) -> Result<Option<bool>> {
         use centraid_gateway::rules::{
             ids::{Digest, Incarnation},
             wire::CatalogVersion,
@@ -2285,11 +2303,13 @@ impl DeviceState {
             _ => None,
         };
         let Some(view) = store.catalog(known)? else {
-            return self.observe_gateway_incarnation(store.gateway_id(), incarnation);
+            return self
+                .observe_gateway_incarnation(store.gateway_id(), incarnation)
+                .map(Some);
         };
         self.transaction(|state| {
             if read_saved(state)? != saved {
-                return Err(invariant("the gateway changed during catalog verification"));
+                return Ok(None);
             }
             let changed=if known.is_some() && view.agrees {
                 state.connection.execute("UPDATE gateway SET incarnation=?2 WHERE gateway_id=?1",params![store.gateway_id(),incarnation.as_slice()])?;
@@ -2303,7 +2323,7 @@ impl DeviceState {
             };
             state.connection.execute("UPDATE gateway SET catalog_id=?2,catalog_sequence=?3,catalog_hash=?4 WHERE gateway_id=?1",
                 params![store.gateway_id(),view.version.id.as_bytes(),signed(view.version.sequence),view.version.hash.as_bytes()])?;
-            Ok(changed)
+            Ok(Some(changed))
         })
     }
 
