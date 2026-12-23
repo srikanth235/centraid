@@ -143,7 +143,7 @@ fn a_canceled_event_says_so_and_offers_nothing_that_needs_it_live() {
     );
     let after = tap(&handle, confirm.instance, "confirm/yes").shown;
     let after = text(after.last().expect("the page"));
-    assert!(after.contains("Event canceled"), "{after}");
+    assert!(after.contains("“Dentist” canceled"), "{after}");
     assert!(after.contains("#status/undo"), "{after}");
     assert!(after.contains("Canceled · "), "{after}");
     for gone in ["#menu/cancel", "#menu/snooze", "#section/alerts"] {

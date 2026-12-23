@@ -2667,14 +2667,14 @@ impl RoomScreen for NewCalendarForm {
                 map.insert("icon".to_owned(), json!(icon));
                 let act = Act::new("container.create", Value::Object(map));
                 match e.door.act(&act) {
-                    Ok(_) => {
+                    Ok(done) => {
                         self.clear_draft(e.door);
                         self.drafted = false;
                         Outcome {
                             nav: super::screen::Nav::Pop,
                             status: Some(super::screen::Status {
-                                sentence: words::status_calendar_created(EN),
-                                undo: true,
+                                sentence: done.sentence,
+                                undo: done.undo,
                                 refused: false,
                                 seq: 0,
                             }),
@@ -2983,7 +2983,7 @@ impl RoomScreen for EventCancelConfirm {
             Ok(done) => Outcome {
                 nav: super::screen::Nav::Pop,
                 status: Some(super::screen::Status {
-                    sentence: words::status_event_canceled(EN),
+                    sentence: done.sentence,
                     undo: done.undo,
                     refused: false,
                     seq: 0,
@@ -4735,7 +4735,7 @@ impl RoomScreen for OccurrenceTimeForm {
                     Ok(done) if done.supersedes_undo => Outcome {
                         nav: super::screen::Nav::Pop,
                         status: Some(super::screen::Status {
-                            sentence: words::status_event_saved(EN),
+                            sentence: done.sentence,
                             undo: done.undo,
                             refused: false,
                             seq: 0,
@@ -6375,7 +6375,7 @@ impl RoomScreen for EventForm {
                     );
                 }
 
-                let (action_name, success_sentence) = if let Some(id) = &self.editing_id {
+                let action_name = if let Some(id) = &self.editing_id {
                     let Some(expected_rev) = self.expected_rev else {
                         return Outcome::refuse(&shared::read_failed(EN));
                     };
@@ -6383,9 +6383,9 @@ impl RoomScreen for EventForm {
                     payload.insert("expected_rev".to_owned(), json!(expected_rev));
                     if let Some(day) = &self.split_at {
                         payload.insert("original_start".to_owned(), json!(day));
-                        ("event.split", words::status_event_saved(EN))
+                        "event.split"
                     } else {
-                        ("event.edit", words::status_event_saved(EN))
+                        "event.edit"
                     }
                 } else {
                     if !self.calendar_id.is_empty() {
@@ -6400,7 +6400,7 @@ impl RoomScreen for EventForm {
                     } else if !guest.is_empty() {
                         payload.insert("guests".to_owned(), json!([{ "address": guest }]));
                     }
-                    ("event.propose", words::status_event_created(EN))
+                    "event.propose"
                 };
 
                 if !self.reminder_leads().is_empty() {
@@ -6419,7 +6419,7 @@ impl RoomScreen for EventForm {
                         Outcome {
                             nav,
                             status: Some(super::screen::Status {
-                                sentence: success_sentence,
+                                sentence: done.sentence,
                                 undo: done.undo,
                                 refused: false,
                                 seq: 0,

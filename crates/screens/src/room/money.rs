@@ -4122,7 +4122,7 @@ impl TxnForm {
             Outcome {
                 nav: super::screen::Nav::Pop,
                 status: Some(super::screen::Status {
-                    sentence: words::txn_saved(EN),
+                    sentence: done.sentence,
                     undo: done.undo,
                     refused: false,
                     seq: 0,
@@ -4165,7 +4165,7 @@ impl TxnForm {
                     Outcome {
                         nav: super::screen::Nav::Pop,
                         status: Some(super::screen::Status {
-                            sentence: words::txn_saved(EN),
+                            sentence: done.sentence,
                             undo: done.undo,
                             refused: false,
                             seq: 0,
@@ -5646,7 +5646,7 @@ impl RoomScreen for AccountForm {
                     return match e.door.act(&edit) {
                         Ok(done) => Outcome {
                             nav: super::screen::Nav::Pop,
-                            ..Outcome::done(&words::account_saved(EN), done.undo)
+                            ..Outcome::done(&done.sentence, done.undo)
                         },
                         Err(refused) => Outcome::refuse(&refused.0),
                     };
@@ -5672,7 +5672,7 @@ impl RoomScreen for AccountForm {
                         self.clear_draft(e.door);
                         Outcome {
                             nav: super::screen::Nav::Answer(id),
-                            ..Outcome::done(&words::account_saved(EN), done.undo)
+                            ..Outcome::done(&done.sentence, done.undo)
                         }
                     }
                     Err(refused) => Outcome::refuse(&refused.0),
@@ -7254,7 +7254,7 @@ impl RoomScreen for CategoriesRoom {
                     Ok(done) => {
                         self.fields.set_str("name", "");
                         self.clear_draft(e.door);
-                        let mut outcome = Outcome::done(&words::category_saved(EN), done.undo);
+                        let mut outcome = Outcome::done(&done.sentence, done.undo);
                         outcome.nav = super::screen::Nav::Pop;
                         outcome
                     }
@@ -7396,7 +7396,7 @@ impl RoomScreen for CategoryEditForm {
                     }),
                 )) {
                     Ok(done) if done.supersedes_undo => {
-                        let mut outcome = Outcome::done(&words::category_renamed(EN), done.undo);
+                        let mut outcome = Outcome::done(&done.sentence, done.undo);
                         outcome.nav = super::screen::Nav::Pop;
                         outcome
                     }

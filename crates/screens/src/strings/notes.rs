@@ -95,7 +95,6 @@ catalog! {
     plain field_property_value = ("Value", "Value");
     plain property_key_required = ("Enter a property name.", "Enter a property name.");
     plain property_remove = ("Remove property", "Remove property");
-    plain property_saved = ("Properties saved", "Properties saved");
     plain note_noun = ("note", "note");
     plain missing_title = ("No note called {title}", "No note called {title}");
     plain missing_create = ("Create note", "Create note");
@@ -124,12 +123,9 @@ catalog! {
     plain search_in_book = ("In {title}", "In {title}");
     plain field_mood = ("Mood (required)", "Mood (required)");
     plain field_entry = ("Entry (required)", "Entry (required)");
-    plain entry_saved = ("Entry saved", "Entry saved");
     plain field_notebook_name = ("Notebook name", "Notebook name");
     plain field_tag_name = ("Tag name", "Tag name");
 
-    plain note_created = ("Note created", "Note created");
-    plain notebook_created = ("Notebook created", "Notebook created");
     plain tag_renamed = ("Tag renamed", "Tag renamed");
     plain tag_deleted = ("Tag deleted", "Tag deleted");
     plain notebook_renamed = ("Notebook renamed", "Notebook renamed");

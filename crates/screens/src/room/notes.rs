@@ -1540,7 +1540,7 @@ impl RoomScreen for NewNotebookForm {
                     if let Some(key) = draft_key(e.door, "notebook") {
                         let _ = e.door.device_delete(&key);
                     }
-                    let mut out = Outcome::done(&words::notebook_created(EN), done.undo);
+                    let mut out = Outcome::done(&done.sentence, done.undo);
                     out.nav = super::screen::Nav::Pop;
                     return out;
                 }
@@ -1582,7 +1582,7 @@ impl RoomScreen for JournalList {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, JOURNAL)
-                    .title(&words::title(EN))
+                    .title(&words::tab_journal(EN))
                     .band(notes_band(&mut b.sel, JOURNAL))
                     .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
@@ -1634,7 +1634,7 @@ impl RoomScreen for JournalList {
         let band = notes_band(&mut b.sel, JOURNAL);
         let journal_menu = blocks::menu("journal-filter-menu", Vec::new(), &mut b.sel);
         room(wire::RoomKind::AppPlace, JOURNAL)
-            .title(&words::title(EN))
+            .title(&words::tab_journal(EN))
             .subtitle(if answer.rows.is_empty() {
                 ""
             } else {
@@ -1789,7 +1789,7 @@ impl RoomScreen for JournalEntryForm {
                 &b.door.today(),
             ));
         }
-        page.back(&mut b.sel, &words::title(EN))
+        page.back(&mut b.sel, &words::tab_journal(EN))
             .ready(vec![block])
             .build()
     }
@@ -1823,7 +1823,7 @@ impl RoomScreen for JournalEntryForm {
         match e.door.act(&act) {
             Ok(done) => {
                 super::draft::clear(e.door, JOURNAL_DRAFT);
-                let mut out = Outcome::done(&words::entry_saved(EN), done.undo);
+                let mut out = Outcome::done(&done.sentence, done.undo);
                 out.nav = super::screen::Nav::Pop;
                 out
             }
@@ -2436,7 +2436,7 @@ impl NoteEditor {
                     self.expected_rev = Some(0);
                     self.autosave_phase = wire::RoomAutosavePhase::Saved;
                     self.autosave_label = shared::autosave_saved(EN);
-                    Outcome::done(&words::note_created(EN), done.undo)
+                    Outcome::done(&done.sentence, done.undo)
                 }
                 Err(refused) => {
                     self.autosave_phase = wire::RoomAutosavePhase::Refused;
@@ -2664,7 +2664,7 @@ impl RoomScreen for MissingNoteSheet {
         match e.door.act(&act) {
             // The waiting [[link]] resolves to the new note, so the note's link now opens it.
             Ok(done) => {
-                let mut out = Outcome::done(&words::note_created(EN), done.undo);
+                let mut out = Outcome::done(&done.sentence, done.undo);
                 out.nav = super::screen::Nav::Pop;
                 out
             }
@@ -3318,7 +3318,7 @@ impl NotePropertiesSheet {
                 }
                 Outcome {
                     status: Some(super::screen::Status {
-                        sentence: words::property_saved(EN),
+                        sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
                         seq: 0,

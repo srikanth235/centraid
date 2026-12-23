@@ -792,7 +792,7 @@ impl RoomScreen for DocsList {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, DOCS)
-                    .title(&words::recents_title(EN))
+                    .title(&words::title(EN))
                     .band(docs_band(b, DOCS))
                     .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
@@ -810,7 +810,7 @@ impl RoomScreen for DocsList {
             && let Err(sentence) = search_view::load(b.ui, b.door, &["document", "folder"], &term)
         {
             return room(wire::RoomKind::AppPlace, DOCS)
-                .title(&words::recents_title(EN))
+                .title(&words::title(EN))
                 .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                 .band(docs_band(b, DOCS))
                 .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
@@ -882,9 +882,9 @@ impl RoomScreen for DocsList {
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let band = docs_band(b, DOCS);
         let place = room(wire::RoomKind::AppPlace, DOCS)
-            .title(&words::recents_title(EN))
+            .title(&words::title(EN))
             .subtitle(&if total > 0 {
-                words::recents_count(EN, u64::try_from(total).unwrap_or(0))
+                words::docs_count(EN, u64::try_from(total).unwrap_or(0))
             } else {
                 String::new()
             })
@@ -1601,7 +1601,7 @@ impl RoomScreen for NewFolderForm {
                     if let Some(key) = draft_key(e.door, "folder") {
                         let _ = e.door.device_delete(&key);
                     }
-                    let mut out = Outcome::done(&words::folder_created(EN), done.undo);
+                    let mut out = Outcome::done(&done.sentence, done.undo);
                     out.nav = super::screen::Nav::Pop;
                     return out;
                 }
@@ -1757,7 +1757,7 @@ impl RoomScreen for TextDocForm {
                     if let Some(key) = draft_key(e.door, "document") {
                         let _ = e.door.device_delete(&key);
                     }
-                    let mut out = Outcome::done(&words::doc_created(EN), done.undo);
+                    let mut out = Outcome::done(&done.sentence, done.undo);
                     out.nav = super::screen::Nav::Pop;
                     out
                 }
@@ -1888,7 +1888,7 @@ impl DocDetail {
             "expected_rev": rev,
         });
         match e.door.act(&Act::new("document.edit", input).quiet()) {
-            Ok(done) => Outcome::done(&words::doc_saved(EN), done.undo),
+            Ok(done) => Outcome::done(&done.sentence, done.undo),
             Err(refused) => Outcome::refuse(&refused.0),
         }
     }

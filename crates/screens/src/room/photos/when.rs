@@ -155,7 +155,7 @@ impl AdjustWhen {
             "photo.edit",
             json!({ "id": self.id, "taken_at": instant }),
         )) {
-            Ok(done) => committed_pop(done, &words::when_saved(EN)),
+            Ok(done) => committed_pop(done),
             Err(refused) => Outcome::refuse(&refused.0),
         }
     }

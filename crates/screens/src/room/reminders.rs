@@ -1849,8 +1849,18 @@ impl RoomScreen for TaskListDetail {
 
         let selection = task_selection_actions(&mut b.sel, &picked, unstar);
         let selected_count = shared::selected_count(EN, picked.len() as u64);
+        let open = b
+            .run(
+                &reads::LIST_OPEN_COUNT,
+                &Args::new().text("list_id", &self.id),
+            )
+            .ok()
+            .and_then(|count| u64::try_from(*count.rows.first()?).ok())
+            .filter(|count| *count > 0)
+            .map(|count| words::to_do(EN, count));
         let mut page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&list.title)
+            .subtitle(&open.unwrap_or_default())
             .back(&mut b.sel, &words::app_title(EN))
             .filter_select(&mut b.sel, funnel, Vec::new(), b.ui);
         page = view_chip(page, &mut b.sel, shown, false);
@@ -2071,7 +2081,7 @@ impl RoomScreen for NewSectionForm {
             json!({ "id": self.list_id, "title": heading }),
         )) {
             Ok(done) => {
-                let mut outcome = Outcome::done(&words::status_section_added(EN), done.undo);
+                let mut outcome = Outcome::done(&done.sentence, done.undo);
                 outcome.nav = super::screen::Nav::Pop;
                 outcome
             }
@@ -2380,9 +2390,13 @@ impl RoomScreen for ListStyleForm {
                     }
                 };
                 let mut last = None;
+                let mut sentence = None;
                 for act in &acts {
                     match e.door.act(act) {
-                        Ok(done) => last = Some(done),
+                        Ok(done) => {
+                            sentence.get_or_insert_with(|| done.sentence.clone());
+                            last = Some(done);
+                        }
                         Err(refused) => return Outcome::refuse(&refused.0),
                     }
                 }
@@ -2393,11 +2407,7 @@ impl RoomScreen for ListStyleForm {
                 Outcome {
                     nav: super::screen::Nav::Pop,
                     status: Some(super::screen::Status {
-                        sentence: if self.editing.is_some() {
-                            done.sentence
-                        } else {
-                            words::status_list_created(EN)
-                        },
+                        sentence: sentence.unwrap_or(done.sentence),
                         undo: done.undo,
                         refused: false,
                         seq: 0,
@@ -4345,6 +4355,7 @@ impl RoomScreen for TaskForm {
                     Ok(done) => done,
                     Err(refused) => return Outcome::refuse(&refused.0),
                 };
+                let sentence = done.sentence.clone();
                 if !self.is_subtask && self.parent_id != self.loaded_parent {
                     match e.door.act(&Act::new(
                         "entity.move",
@@ -4371,7 +4382,7 @@ impl RoomScreen for TaskForm {
                 Outcome {
                     nav: super::screen::Nav::Pop,
                     status: Some(super::screen::Status {
-                        sentence: words::status_task_saved(EN),
+                        sentence,
                         undo: done.undo,
                         refused: false,
                         seq: 0,

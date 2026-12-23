@@ -1,5 +1,5 @@
 room app_place key="docs"
-  header title="Recents" subtitle="Changed lately · 5 documents in Docs"
+  header title="Docs" subtitle="5 documents"
     key add sym="Plus" "Add" #header/add
     filter clear=#filter/clear
       menu #docs-filter-menu

@@ -395,7 +395,7 @@ fn health_metric_is_a_pushed_page_without_the_root_band() {
             .as_ref()
             .expect("return")
             .label,
-        "Summary"
+        "Health"
     );
 }
 

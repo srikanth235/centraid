@@ -1497,7 +1497,7 @@ fn deleting_the_open_chat_leaves_for_a_new_one_and_offers_undo() {
     assert!(status_of(&gone).is_some_and(|line| !line.action_selector_id.is_empty()));
     assert_eq!(
         status_of(&gone).map(|line| line.sentence.clone()),
-        Some("Leave dates moved to trash".to_owned())
+        Some("“Leave dates” moved to trash".to_owned())
     );
     assert!(h.with_vault(|v| Ok(v.chat_threads(1)?)).unwrap().is_empty());
 }

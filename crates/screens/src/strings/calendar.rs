@@ -177,16 +177,12 @@ catalog! {
     plain cancel_event_title = ("Cancel event?", "Cancel event?");
     plain cancel_event_body = ("Cancel “{title}”? It will be marked canceled. You can bring it back from its menu.", "Cancel “{title}”? It will be marked canceled. You can bring it back from its menu.");
     plain cancel_series_body = ("Cancel the entire “{title}” series? Every occurrence will be marked canceled. You can bring it back from its menu.", "Cancel the entire “{title}” series? Every occurrence will be marked canceled. You can bring it back from its menu.");
-    plain status_event_saved = ("Event saved", "Event saved");
-    plain status_event_created = ("Event added", "Event added");
-    plain status_calendar_created = ("Calendar added", "Calendar added");
     plain status_snoozed = ("Snoozed 1 hour", "Snoozed 1 hour");
     counted status_ics_imported = ("Imported 1 event", "Imported {n} events");
     plain status_ics_import_summary = ("Imported {imported}; skipped {skipped}", "Imported {imported}; skipped {skipped}");
     plain error_title_required = ("Enter a title.", "Enter a title.");
     plain error_starts_required = ("Enter a start time.", "Enter a start time.");
     plain event_canceled = ("Canceled", "Canceled");
-    plain status_event_canceled = ("Event canceled", "Event canceled");
     plain error_ics_empty = ("No events found in that file.", "No events found in that file.");
     plain error_ics_invalid = ("Some events in that file can’t be read, so nothing was imported.", "Some events in that file can’t be read, so nothing was imported.");
     plain error_not_found = ("This event is no longer here.", "This event is no longer here.");

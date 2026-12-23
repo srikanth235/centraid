@@ -167,11 +167,6 @@ catalog! {
     plain date_anniversary = ("Anniversary", "Anniversary");
     plain date_other = ("Date", "Date");
 
-    plain person_added = ("Person added", "Person added");
-    plain person_saved = ("Person saved", "Person saved");
-    plain list_saved = ("List created", "List created");
-    plain list_renamed = ("List renamed", "List renamed");
-    plain member_added = ("Added to list", "Added to list");
     plain member_removed = ("Removed from list", "Removed from list");
 
 

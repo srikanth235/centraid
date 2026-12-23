@@ -161,7 +161,7 @@ fn holder_name(kind: &str) -> Option<String> {
     })
 }
 
-fn noun(kind: &str) -> String {
+pub(super) fn noun(kind: &str) -> String {
     match kind {
         "account" => words::trash_noun_account(EN),
         "album" => words::trash_noun_album(EN),
@@ -185,18 +185,27 @@ fn noun(kind: &str) -> String {
     }
 }
 
-fn counted(held: &Held) -> String {
+pub(super) fn counted(held: &Held) -> String {
     let n = u64::try_from(held.count).unwrap_or_default();
     match held.kind.as_str() {
+        "account" => words::held_accounts(EN, n),
+        "album" => words::held_albums(EN, n),
+        "calendar" => words::held_calendars(EN, n),
         "document" => words::held_documents(EN, n),
         "event" => words::held_events(EN, n),
         "folder" => words::held_folders(EN, n),
+        "list" | "task_list" => words::held_lists(EN, n),
         "note" => words::held_notes(EN, n),
         "notebook" => words::held_notebooks(EN, n),
+        "person" => words::held_people(EN, n),
         "photo" => words::held_photos(EN, n),
+        "place" => words::held_places(EN, n),
+        "reading" => words::held_readings(EN, n),
         "task" => words::held_reminders(EN, n),
+        "thread" => words::held_chats(EN, n),
         "touch" => words::held_touches(EN, n),
         "txn" => words::held_transactions(EN, n),
+        "workout" => words::held_workouts(EN, n),
         _ => words::held_items(EN, n),
     }
 }

@@ -105,8 +105,6 @@ catalog! {
     plain action_snooze = ("Snooze", "Snooze");
     plain task_shared = ("Ready to share", "Ready to share");
     plain status_task_created = ("Reminder added", "Reminder added");
-    plain status_task_saved = ("Reminder saved", "Reminder saved");
-    plain status_list_created = ("List added", "List added");
     plain status_completed = ("Completed", "Completed");
     plain status_reopened = ("Reopened", "Reopened");
     plain status_next_kept = ("Reopened. The next one stays, because you changed it.", "Reopened. The next one stays, because you changed it.");
@@ -150,7 +148,6 @@ catalog! {
     plain section_none = ("No section", "No section");
     plain field_section_name = ("Heading", "Heading");
     plain field_section_hint = ("Section name", "Section name");
-    plain status_section_added = ("Section added", "Section added");
     plain error_heading_required = ("Enter a heading.", "Enter a heading.");
     plain field_all_day = ("All day", "All day");
     plain field_date = ("Date", "Date");

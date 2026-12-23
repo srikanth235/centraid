@@ -659,12 +659,16 @@ impl Circle {
     }
 
     /// "12 people · 3 to reconnect · 2 starred".
-    fn footer(&self, people: usize) -> String {
+    fn counts(&self, people: usize) -> String {
+        let (overdue, starred) = (self.overdue().len() as u64, self.starred() as u64);
         [
-            words::people_count(EN, people as u64),
-            words::to_reconnect(EN, self.overdue().len() as u64),
-            words::starred_count(EN, self.starred() as u64),
+            Some(words::people_count(EN, people as u64)),
+            (overdue > 0).then(|| words::to_reconnect(EN, overdue)),
+            (starred > 0).then(|| words::starred_count(EN, starred)),
         ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
         .join(" · ")
     }
 }
@@ -936,7 +940,7 @@ impl RoomScreen for TouchPage {
             return found;
         }
         let mut frame = room(wire::RoomKind::AppPlace, TOUCH)
-            .title(&words::title(EN))
+            .title(&words::tab_touch(EN))
             .key(
                 &mut b.sel,
                 "key/add",
@@ -1589,7 +1593,7 @@ impl RoomScreen for PeopleList {
             }
             let counted = counted_people(b, &circle);
             if counted > 0 {
-                out.push(blocks::footer(&circle.footer(counted)));
+                frame = frame.subtitle(&circle.counts(counted));
             }
             out
         };
@@ -3736,11 +3740,7 @@ impl RoomScreen for PersonForm {
                 return Outcome {
                     nav: super::screen::Nav::Pop,
                     status: Some(Status {
-                        sentence: if self.editing.is_none() {
-                            words::person_added(EN)
-                        } else {
-                            words::person_saved(EN)
-                        },
+                        sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
                         seq: 0,
@@ -4301,7 +4301,7 @@ impl RoomScreen for NewListForm {
                     Ok(done) => Outcome {
                         nav: super::screen::Nav::Pop,
                         status: Some(super::screen::Status {
-                            sentence: words::list_renamed(EN),
+                            sentence: done.sentence,
                             undo: done.undo,
                             refused: false,
                             seq: 0,
@@ -4326,7 +4326,7 @@ impl RoomScreen for NewListForm {
                     Outcome {
                         nav: super::screen::Nav::Pop,
                         status: Some(super::screen::Status {
-                            sentence: words::list_saved(EN),
+                            sentence: done.sentence,
                             undo: done.undo,
                             refused: false,
                             seq: 0,
@@ -4449,15 +4449,25 @@ impl RoomScreen for ListDetail {
                     row.into_block()
                 })
                 .collect();
-            let mut sec = blocks::section(&mut b.sel, "section/members", &list.title).blocks(rows);
+            let mut sec = blocks::section(&mut b.sel, "section/members", "").blocks(rows);
             if members.next.is_some() {
                 sec = sec.next_page(&mut b.sel, "section/members/next");
             }
             vec![sec.into_block()]
         };
 
+        let count = b
+            .run(
+                &reads::LIST_MEMBER_COUNT,
+                &Args::new().text("list", &self.id),
+            )
+            .ok()
+            .and_then(|count| u64::try_from(count.rows.first()?.0).ok())
+            .filter(|count| *count > 0)
+            .map(|count| words::people_count(EN, count));
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&list.title)
+            .subtitle(&count.unwrap_or_default())
             .back(&mut b.sel, &words::lists_title(EN))
             .menu_key(&mut b.sel, "key/more", &shared::menu_more(EN), overflow)
             .ready(blocks_out)
@@ -4552,7 +4562,7 @@ impl RoomScreen for AddToList {
             );
             return match e.door.act(&act) {
                 Ok(done) if done.supersedes_undo => {
-                    let mut outcome = Outcome::done(&words::member_added(EN), done.undo);
+                    let mut outcome = Outcome::done(&done.sentence, done.undo);
                     outcome.nav = super::screen::Nav::Pop;
                     outcome
                 }

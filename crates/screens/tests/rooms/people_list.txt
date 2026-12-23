@@ -1,5 +1,5 @@
 room app_place key="people"
-  header title="People"
+  header title="People" subtitle="3 people · 1 to reconnect · 1 starred"
     key add sym="Plus" "Add person" #key/add
     filter clear=#filter/clear
       menu #filter
@@ -81,5 +81,4 @@ room app_place key="people"
             item "Select" sym="CheckCircle" #row/01900000-0000-7000-8000-000000000030/menu/select
           section
             item "Move to trash" sym="Trash" destructive #row/01900000-0000-7000-8000-000000000030/menu/trash
-    prose "3 people · 1 to reconnect · 1 starred"
   search placeholder="Search people" #search

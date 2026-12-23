@@ -71,7 +71,6 @@ catalog! {
 
     plain item_add = ("Add item", "Add item");
     plain item_edit = ("Edit item", "Edit item");
-    plain item_saved = ("Item saved", "Item saved");
     plain item_type_label = ("Type", "Type");
     plain item_title_label = ("Title", "Title");
     plain item_title_required = ("Enter a title.", "Enter a title.");
@@ -102,11 +101,9 @@ catalog! {
     plain match_mode_regex = ("Regular expression", "Regular expression");
     plain match_mode_never = ("Never", "Never");
     plain item_url_match_label = ("{label} · {mode}", "{label} · {mode}");
-    plain item_field_saved = ("Field saved", "Field saved");
     plain item_field_remove = ("Remove field", "Remove field");
     plain item_field_removed = ("Field removed", "Field removed");
     plain item_change_type = ("Change type", "Change type");
-    plain item_type_changed = ("Item type updated", "Item type updated");
     plain item_duplicate = ("Duplicate", "Duplicate");
     plain item_duplicated = ("Item duplicated", "Item duplicated");
     plain item_menu_edit = ("Edit", "Edit");

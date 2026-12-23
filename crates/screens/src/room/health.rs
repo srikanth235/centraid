@@ -579,7 +579,7 @@ fn store_name(door: &dyn Door) -> String {
 
 fn summary_failed(b: &mut Build<'_>, refused: &str) -> wire::Room {
     room(wire::RoomKind::AppPlace, HEALTH)
-        .title(&words::tab_summary(EN))
+        .title(&words::title(EN))
         .band(health_band(b, HEALTH))
         .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
         .failed(&mut b.sel, refused, &shared::kit_retry(EN))
@@ -598,7 +598,7 @@ fn summary_search(b: &mut Build<'_>, query: &str) -> wire::Room {
         rows
     };
     room(wire::RoomKind::AppPlace, HEALTH)
-        .title(&words::tab_summary(EN))
+        .title(&words::title(EN))
         .band(health_band(b, HEALTH))
         .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
         .ready(content)
@@ -734,13 +734,8 @@ impl RoomScreen for SummaryRoom {
         } else {
             crate::kit::civil::long(EN, &day, &b.door.today())
         };
-        let title = if first_open {
-            home_words::app_health(EN)
-        } else {
-            words::tab_summary(EN)
-        };
         let frame = room(wire::RoomKind::AppPlace, HEALTH)
-            .title(&title)
+            .title(&words::title(EN))
             .subtitle(&subtitle)
             .band(health_band(b, HEALTH))
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
@@ -1565,7 +1560,7 @@ impl RoomScreen for MetricRoom {
             .build();
         let frame = room(wire::RoomKind::PushedPage, &self.key())
             .title(&label_words)
-            .back(&mut b.sel, &words::tab_summary(EN))
+            .back(&mut b.sel, &words::title(EN))
             .menu_key(
                 &mut b.sel,
                 "key/menu",

@@ -74,6 +74,7 @@ catalog! {
     plain menu_categorize = ("Categorize", "Categorize");
     plain menu_link_transfer = ("Link transfer", "Link transfer");
     plain menu_unlink_transfer = ("Unlink transfer", "Unlink transfer");
+    plain transfer_unlinked = ("Transfer unlinked", "Transfer unlinked");
     plain menu_archive = ("Archive", "Archive");
     plain menu_unarchive = ("Unarchive", "Unarchive");
     plain menu_currency = ("Change currency", "Change currency");
@@ -89,7 +90,6 @@ catalog! {
     plain menu_merge = ("Merge", "Merge");
 
     plain shared = ("Ready to share", "Ready to share");
-    plain txn_saved = ("Transaction saved", "Transaction saved");
     plain transfer_linked = ("Transfer linked", "Transfer linked");
     plain transfer_title = ("Link to which transaction?", "Link to which transaction?");
     plain transfer_none = ("No matching transaction in another account.", "No matching transaction in another account.");
@@ -256,7 +256,6 @@ catalog! {
     plain new_account_title = ("New account", "New account");
     plain edit_account_title = ("Edit account", "Edit account");
     plain account_not_found = ("This account isn’t here.", "This account isn’t here.");
-    plain account_saved = ("Account saved", "Account saved");
     plain account_balance_label = ("Balance", "Balance");
     plain account_opening_label = ("Opening balance", "Opening balance");
     plain account_recent_heading = ("Transactions", "Transactions");
@@ -326,8 +325,6 @@ catalog! {
     plain category_add_heading = ("New category", "New category");
     plain category_edit_title = ("Edit category", "Edit category");
     plain field_category_name = ("Category name", "Category name");
-    plain category_saved = ("Category added", "Category added");
-    plain category_renamed = ("Category renamed", "Category renamed");
     plain category_merge_title = ("Merge category", "Merge category");
     plain category_merge_pick = ("Merge {name} into", "Merge {name} into");
     plain category_merge_confirm_title = ("Merge {from} into {into}?", "Merge {from} into {into}?");

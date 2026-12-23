@@ -4,7 +4,6 @@ catalog! {
     plain new_folder_title = ("New folder", "New folder");
     plain new_text_title = ("New text document", "New text document");
 
-    plain recents_title = ("Recents", "Recents");
     plain browse_title = ("Browse", "Browse");
     plain starred_title = ("Starred", "Starred");
     plain tab_recents = ("Recents", "Recents");
@@ -13,7 +12,6 @@ catalog! {
     plain breadcrumb = ("{parent} › {child}", "{parent} › {child}");
     plain library_meta = ("{file} · {date}", "{file} · {date}");
     plain folder_subtitle = ("{path} · {count}", "{path} · {count}");
-    counted recents_count = ("Changed lately · 1 document in Docs", "Changed lately · {n} documents in Docs");
 
     plain more_followed = ("Connected folders", "Connected folders");
     plain more_followed_meta = ("Folders read from Files", "Folders read from Files");
@@ -100,9 +98,6 @@ catalog! {
     plain field_body = ("Text", "Text");
     plain field_folder_name = ("Folder name", "Folder name");
 
-    plain folder_created = ("Folder created", "Folder created");
-    plain doc_created = ("Document saved", "Document saved");
-    plain doc_saved = ("Document saved", "Document saved");
     plain shared = ("Ready to share", "Ready to share");
     plain followed_stop_row = ("Disconnect {name}", "Disconnect {name}");
     counted followed_stays = ("1 document stays in Docs", "{n} documents stay in Docs");

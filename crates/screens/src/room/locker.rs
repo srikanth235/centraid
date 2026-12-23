@@ -29,11 +29,11 @@ pub const EXPORT: &str = "locker/export";
 const EN: Locale = Locale::En;
 const MAX_TEXT: usize = 200;
 
-fn committed_pop(done: super::door::Done, sentence: &str) -> Outcome {
+fn committed_pop(done: super::door::Done) -> Outcome {
     if !done.supersedes_undo {
         return Outcome::pop();
     }
-    let mut outcome = Outcome::done(sentence, done.undo);
+    let mut outcome = Outcome::done(&done.sentence, done.undo);
     outcome.nav = super::screen::Nav::Pop;
     outcome
 }
@@ -2245,7 +2245,7 @@ impl RoomScreen for LockerItemForm {
                 return Outcome::refuse(&refused.0);
             }
         }
-        committed_pop(done, &words::item_saved(EN))
+        committed_pop(done)
     }
 }
 
@@ -2312,7 +2312,7 @@ impl RoomScreen for ChangeTypeRoom {
             "locker.edit_item",
             json!({ "item_id": self.id, "type": new_type }),
         )) {
-            Ok(done) => committed_pop(done, &words::item_type_changed(EN)),
+            Ok(done) => committed_pop(done),
             Err(refused) => Outcome::refuse(&refused.0),
         }
     }
@@ -2721,7 +2721,7 @@ impl RoomScreen for AddFieldForm {
                 return Outcome::refuse(&sentence);
             }
         }
-        committed_pop(done, &words::item_field_saved(EN))
+        committed_pop(done)
     }
 }
 

@@ -346,11 +346,11 @@ pub fn registry() -> Registry {
         }))
 }
 
-fn committed_pop(done: super::door::Done, sentence: &str) -> Outcome {
+fn committed_pop(done: super::door::Done) -> Outcome {
     if !done.supersedes_undo {
         return Outcome::pop();
     }
-    let mut outcome = Outcome::done(sentence, done.undo);
+    let mut outcome = Outcome::done(&done.sentence, done.undo);
     outcome.nav = super::screen::Nav::Pop;
     outcome
 }
@@ -2436,12 +2436,13 @@ impl RoomScreen for PickAlbumForPhoto {
             }
         }
         match last {
-            Some(done) if self.ids.len() == 1 => committed_pop(done, &words::added_to_album(EN)),
-            _ => {
-                let mut out = Outcome::say(&words::added_to_album(EN));
+            Some(done) if self.ids.len() == 1 => committed_pop(done),
+            Some(done) => {
+                let mut out = Outcome::say(&done.sentence);
                 out.nav = super::screen::Nav::Pop;
                 out
             }
+            None => Outcome::pop(),
         }
     }
 }
@@ -2821,17 +2822,19 @@ impl RoomScreen for AddPhotosToAlbum {
         }
         let ids: Vec<String> = e.ui.picked().map(str::to_owned).collect();
         // There is no one command for many members, so each is its own write and none is undone.
+        let mut last = None;
         for id in &ids {
             let act = Act::new(
                 "edge.add",
                 json!({ "from": self.album_id, "rel": "contains", "to": id }),
             );
-            if let Err(refused) = e.door.act(&act) {
-                return Outcome::refuse(&refused.0);
+            match e.door.act(&act) {
+                Ok(done) => last = Some(done.sentence),
+                Err(refused) => return Outcome::refuse(&refused.0),
             }
         }
         e.ui.select_mode(false);
-        let mut out = Outcome::say(&words::added_to_album(EN));
+        let mut out = last.map_or_else(Outcome::default, |sentence| Outcome::say(&sentence));
         out.nav = super::screen::Nav::Pop;
         out
     }
@@ -2941,7 +2944,7 @@ impl RoomScreen for NewAlbumForm {
                     if let Some(key) = draft_key(e.door, "album") {
                         let _ = e.door.device_delete(&key);
                     }
-                    committed_pop(done, &words::album_created(EN))
+                    committed_pop(done)
                 }
                 Err(refused) => Outcome::refuse(&refused.0),
             };
@@ -3747,7 +3750,7 @@ impl RoomScreen for NewPlaceForm {
             return match e.door.act(&Act::new("place.add", input)) {
                 Ok(done) => {
                     self.clear_draft(e.door);
-                    committed_pop(done, &words::place_created(EN))
+                    committed_pop(done)
                 }
                 Err(refused) => Outcome::refuse(&refused.0),
             };
@@ -3833,7 +3836,7 @@ impl RoomScreen for RenamePlaceForm {
             }
             let act = Act::new("entity.retitle", json!({ "id": self.id, "title": name }));
             return match e.door.act(&act) {
-                Ok(done) => committed_pop(done, &words::place_renamed(EN)),
+                Ok(done) => committed_pop(done),
                 Err(refused) => Outcome::refuse(&refused.0),
             };
         }
@@ -4377,8 +4380,11 @@ impl RoomScreen for DeleteChoice {
                             .act(&Act::new("entity.trash", json!({ "ids": self.ids })))
                         {
                             Ok(done) => {
-                                let mut out =
-                                    Outcome::done(&words::delete_phone_done(EN), done.undo);
+                                let sentence = fill(
+                                    &words::delete_phone_done(EN),
+                                    &[("moved", &done.sentence)],
+                                );
+                                let mut out = Outcome::done(&sentence, done.undo);
                                 out.nav = super::screen::Nav::Pop;
                                 out
                             }
@@ -4513,7 +4519,7 @@ impl RoomScreen for RollGoneReview {
         }
         if delete {
             match e.door.act(&Act::new("entity.trash", json!({ "ids": ids }))) {
-                Ok(done) => Outcome::done(&words::roll_gone_deleted(EN), done.undo),
+                Ok(done) => Outcome::done(&done.sentence, done.undo),
                 Err(refused) => Outcome::refuse(&refused.0),
             }
         } else {
