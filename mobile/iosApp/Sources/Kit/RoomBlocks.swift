@@ -500,7 +500,7 @@ struct RoomHeroBlock: View {
             heroText
         }
         .frame(maxWidth: .infinity, alignment: hero.leading ? .leading : .center)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.horizontal, hero.carded ? 14 : CentraidGeometry.pageMargin)
         .padding(.vertical, 16)
     }
 
