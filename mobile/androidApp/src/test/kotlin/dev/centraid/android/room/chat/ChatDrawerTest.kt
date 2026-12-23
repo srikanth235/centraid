@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performTextInput
 import centraid.core.v1.Room
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomFailed
+import centraid.core.v1.RoomHeader
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSearch
@@ -61,15 +62,13 @@ class ChatDrawerTest {
                     term = "Lis",
                     accepted_seq = 4,
                     recent = emptyList(),
-                    corrected = "Including Lisbon",
-                    feedback = "Searching",
                     ask = RoomRow(selector_id = "ask", title = "Ask about Lis"),
                 ),
+                header_ = RoomHeader(subtitle = "Including Lisbon"),
                 ready = RoomReady(),
             )
         }
-        rule.onNodeWithTag("search-corrected").assertIsDisplayed()
-        rule.onNodeWithTag("search-feedback").assertIsDisplayed()
+        rule.onNodeWithTag("search-state").assertIsDisplayed()
         rule.onNodeWithTag("ask").performClick()
         rule.runOnIdle {
             assertEquals("ask", taps.last())

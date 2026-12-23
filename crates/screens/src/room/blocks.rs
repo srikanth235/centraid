@@ -19,7 +19,6 @@ pub fn glyph(icon: &str, hue_key: &str) -> wire::RoomGlyph {
         icon: icon.to_owned(),
         hue_key: hue_key.to_owned(),
         tinted: false,
-        filled: false,
         mark: None,
     }
 }
@@ -79,23 +78,12 @@ pub fn glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
     }
 }
 
-/// A glyph as a tinted round mark: the hue's wash behind a glyph in the hue.
+/// A glyph in its hue on that hue's wash.
 #[must_use]
 pub fn tinted_glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
     wire::RoomMark {
         kind: Some(wire::room_mark::Kind::Glyph(wire::RoomGlyph {
             tinted: true,
-            ..glyph(icon, hue_key)
-        })),
-    }
-}
-
-#[must_use]
-pub fn round_glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
-    wire::RoomMark {
-        kind: Some(wire::room_mark::Kind::Glyph(wire::RoomGlyph {
-            tinted: true,
-            filled: true,
             ..glyph(icon, hue_key)
         })),
     }
@@ -1480,16 +1468,10 @@ pub fn confirm(sel: &mut Sel, spec: Confirm<'_>) -> wire::RoomBlock {
 
 #[must_use]
 pub fn attachments(items: Vec<wire::RoomRow>, add: Option<wire::RoomMenu>) -> wire::RoomBlock {
-    let empty = if items.is_empty() {
-        shared::attachments_none(EN)
-    } else {
-        String::new()
-    };
     block(B::Attachments(wire::RoomAttachments {
         heading: shared::footer_attachments(EN),
         items,
         add,
-        empty,
     }))
 }
 

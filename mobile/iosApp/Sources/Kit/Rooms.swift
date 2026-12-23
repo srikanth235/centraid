@@ -57,15 +57,17 @@ extension EnvironmentValues {
 /// glass plate behind it.
 struct RootBarTitle: ToolbarContent {
     let title: String
-    var accessibilityHidden = false
+    /// A selection's count shares its row with a menu and Done; the bar folds those away once the title grows.
+    var steady = false
     @Environment(\.overMedia) private var overMedia
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some ToolbarContent {
         if #available(iOS 26, *) {
-            ToolbarItem(placement: .topBarLeading) { label.accessibilityHidden(accessibilityHidden) }
+            ToolbarItem(placement: .topBarLeading) { label }
                 .sharedBackgroundVisibility(.hidden)
         } else {
-            ToolbarItem(placement: .topBarLeading) { label.accessibilityHidden(accessibilityHidden) }
+            ToolbarItem(placement: .topBarLeading) { label }
         }
     }
 
@@ -75,6 +77,7 @@ struct RootBarTitle: ToolbarContent {
             .foregroundStyle(overMedia == nil ? Surface.ink : Color.white)
             .lineLimit(1)
             .fixedSize()
+            .dynamicTypeSize(steady ? min(typeSize, .large) : typeSize)
             .accessibilityAddTraits(.isHeader)
             // A BAR ITEM STOPS GROWING AT THE BAR'S OWN CAP (UIKit sizes a bar's items itself: "Recents" grows
             // 1.1x from the default to the largest size while the page's text grows 1.7x), so a long press shows

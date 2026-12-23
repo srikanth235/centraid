@@ -10,6 +10,8 @@ enum PhotoCellsKey {
 
 struct RoomCallbacks {
     let tap: (String) -> Void
+    /// The key, the field it sends, and the count of that field's emptying.
+    let send: (String, String, UInt64) -> Void
     let change: (String, UInt64, Centraid_Core_V1_RoomChange.OneOf_Value) -> Void
     let canvas: (Centraid_Core_V1_RoomCanvasEvent) -> Void
     let photoPaths: (@MainActor ([String]) async -> [String: PhotoContentLocation])?
@@ -237,7 +239,7 @@ private struct RoomInitialsMark: View {
         .frame(width: side, height: side)
         .overlay {
             Text(initials.text)
-                .font(.system(size: side * (initials.text.count > 2 ? 0.3 : 0.42), weight: .bold))
+                .font(.centraid(side * (initials.text.count > 2 ? 0.3 : 0.42), weight: .bold))
                 .foregroundStyle(letter)
                 .lineLimit(1)
                 .minimumScaleFactor(initials.text.count > 2 ? 0.5 : 0.6)
@@ -271,7 +273,7 @@ struct RoomMarkView: View {
                 let side = size * min(scaleBase, 2)
                 CentraidIconView(iconKey: glyph.icon, tint: fill, size: (side * 0.5).rounded())
                     .frame(width: side, height: side)
-                    .background(fill.opacity(0.16), in: Circle())
+                    .background(fill.opacity(0.16), in: RoundedRectangle(cornerRadius: side * CentraidGeometry.iconChipRadiusRatio, style: .continuous))
                     .accessibilityHidden(true)
             } else {
                 KitTile(iconKey: glyph.icon, size: size, fill: fill)
@@ -1050,7 +1052,7 @@ struct RoomRowBlock: View {
         }
         .padding(
             .trailing,
-            row.removeSelectorID.isEmpty && row.infoSelectorID.isEmpty && row.linkSelectorID.isEmpty
+            row.removeSelectorID.isEmpty && row.infoSelectorID.isEmpty && row.linkSelectorID.isEmpty && !(row.menuKey && row.hasMenu)
                 ? 0 : CentraidGeometry.targetMinCoarse
         )
         .modifier(RoomRowBox(hueKey: row.boxHue))
@@ -1062,14 +1064,17 @@ struct RoomRowBlock: View {
             swipes: row.swipeBefore + (row.hasSwipe ? [row.swipe] : []),
             onTap: onTap
         ))
+        .overlay(alignment: dynamicTypeSize.isAccessibilitySize ? .bottomLeading : .trailing) {
+            // `rowBody` holds this key's room, so a long title wraps beside it and never runs under it.
+            if !row.trailingSelectorID.isEmpty {
+                trailingKey
+                    .padding(.horizontal, inCard == .no ? CentraidGeometry.pageMargin : 14)
+                    .padding(.bottom, dynamicTypeSize.isAccessibilitySize ? 8 : 0)
+            }
+        }
         .overlay(alignment: .trailing) {
             // A TRAILING ✕ THAT TAKES THE ROW OFF ITS LIST (a hand-made link, a mention): visible, so no
             // verb lives only on a long-press, and its own element, so it is read as "Remove link to X".
-            if !row.trailingSelectorID.isEmpty {
-                // Its own control beside the row's: a version row's Restore.
-                KitLink(label: row.trailing, identifier: row.trailingSelectorID, action: { onTap(row.trailingSelectorID) })
-                    .padding(.trailing, inCard == .no ? CentraidGeometry.pageMargin : 14)
-            }
             if !row.removeSelectorID.isEmpty {
                 quietKey("X", size: 14, label: row.removeLabel, selector: row.removeSelectorID)
             }
@@ -1115,6 +1120,10 @@ struct RoomRowBlock: View {
                 }
             }
         }
+    }
+
+    private var trailingKey: some View {
+        KitLink(label: row.trailing, identifier: row.trailingSelectorID, action: { onTap(row.trailingSelectorID) })
     }
 
     private func quietKey(_ icon: String, size: CGFloat, label: String, selector: String) -> some View {
@@ -1247,8 +1256,7 @@ struct RoomRowBlock: View {
                         .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-name")))
                         .alignFirstLineCenter()
                     if row.starred {
-                        CentraidIconView(iconKey: "Star", tint: accent.text, size: 14, solid: true)
-                            .accessibilityHidden(true)
+                        CentraidIconView(iconKey: "Star", tint: accent.text, size: 14, solid: true, grows: true)
                     }
                     if trailingOnTitle {
                         Spacer(minLength: 8)
@@ -1271,7 +1279,7 @@ struct RoomRowBlock: View {
                         : row.meta
                     HStack(spacing: 6) {
                         if row.repeats {
-                            CentraidIconView(iconKey: "Repeat", tint: Surface.meta, size: 12)
+                            CentraidIconView(iconKey: "Repeat", tint: Surface.meta, size: 12, grows: true)
                         }
                         if !row.metaHighlights.isEmpty {
                             Text(metaRuns(metaText))
@@ -1294,7 +1302,9 @@ struct RoomRowBlock: View {
             if !stacked, !trailingOnTitle { Spacer(minLength: 8) }
             if !trailingOnTitle, !row.trailing.isEmpty || (!row.chips.isEmpty && !row.chipsInline) {
                 VStack(alignment: stacked ? .leading : .trailing, spacing: 4) {
-                    if !row.trailing.isEmpty, row.trailingSelectorID.isEmpty {
+                    if !row.trailingSelectorID.isEmpty {
+                        trailingKey.hidden().frame(height: stacked ? nil : 1)
+                    } else if !row.trailing.isEmpty {
                         trailingWords
                     }
                     if !row.chips.isEmpty && !row.chipsInline {
@@ -1318,10 +1328,9 @@ struct RoomRowBlock: View {
                 .accessibilityIdentifier("\(row.selectorID)-toggle")
             }
             if row.selected, !row.picking {
-                CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
+                CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16, grows: true)
             } else if row.current {
-                CentraidIconView(iconKey: "Check", tint: accent.text, size: 16)
-                    .accessibilityHidden(true)
+                CentraidIconView(iconKey: "Check", tint: accent.text, size: 16, grows: true)
             }
             if opens, !stacked {
                 CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
@@ -1371,19 +1380,22 @@ private struct RoomPickBox: View {
 
     @Environment(\.appAccent) private var accent
 
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
+
     /// Health's picked rows are crimson on the board; every other app's are ink.
     private var tone: AppAccent { accent.appId == "health" ? accent : AppAccent.shell }
 
     var body: some View {
+        let side = 28 * min(max(textScale, 1), 2)
         ZStack {
             if on {
                 Circle().fill(tone.fill)
-                CentraidIconView(iconKey: "Check", tint: tone.onFill, size: 14)
+                CentraidIconView(iconKey: "Check", tint: tone.onFill, size: 14, grows: true)
             } else {
-                Circle().strokeBorder(Surface.border, lineWidth: 1.5)
+                Circle().strokeBorder(Surface.stroke, lineWidth: 1.6)
             }
         }
-        .frame(width: 28, height: 28)
+        .frame(width: side, height: side)
         .accessibilityHidden(true)
     }
 }
@@ -3074,9 +3086,8 @@ private struct RoomDocCardView: View {
                         }
                     }
                     .overlay(alignment: .topTrailing) {
-                        if card.selected {
-                            CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
-                                .padding(8)
+                        if card.picking {
+                            RoomPickBox(on: card.selected).background(Surface.card, in: Circle()).padding(8)
                         }
                     }
                     .frame(maxWidth: typeSize >= Theme.reflowSize ? 120 : .infinity)

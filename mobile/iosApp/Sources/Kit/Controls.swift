@@ -42,7 +42,9 @@ struct KitIconKey: View {
     /// stayed their small size beside text at the largest setting.
     @ScaledMetric(relativeTo: .body) private var scaleBase: CGFloat = 1
 
-    private var factor: CGFloat { min(scaleBase, 1.75) }
+    static let mostGrowth: CGFloat = 1.75
+
+    private var factor: CGFloat { min(scaleBase, Self.mostGrowth) }
 
     var body: some View {
         Button(action: action) {
@@ -52,7 +54,6 @@ struct KitIconKey: View {
                         Circle()
                             .fill(Surface.card)
                             .overlay(Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
-                            .frame(width: 40 * factor, height: 40 * factor)
                     } else {
                         Color.clear
                             .frame(width: 40 * factor, height: 40 * factor)
@@ -326,6 +327,7 @@ struct KitCheckBox: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
 
     init(
         state: KitCheckState,
@@ -348,7 +350,10 @@ struct KitCheckBox: View {
     }
 
     var body: some View {
-        let radius: CGFloat = round ? 10 : Theme.radius("sm", scheme)
+        let growth = min(max(textScale, 1), 2)
+        let side = 20 * growth
+        let target = max(CentraidGeometry.targetMinCoarse, side)
+        let radius: CGFloat = round ? side / 2 : Theme.radius("sm", scheme) * growth
         let fill = enabled ? (tint ?? Theme.color("accent", scheme)) : Theme.color("textDisabled", scheme)
         let outline = enabled ? (tint ?? Theme.color("textSoft", scheme)) : Theme.color("textDisabled", scheme)
         let mark = Theme.color(enabled ? "onAccent" : "bg", scheme)
@@ -357,21 +362,21 @@ struct KitCheckBox: View {
                 switch state {
                 case .on:
                     RoundedRectangle(cornerRadius: radius).fill(fill)
-                    CentraidIconView(iconKey: "Check", tint: mark, size: 14)
+                    CentraidIconView(iconKey: "Check", tint: mark, size: 14, grows: true)
                 case .mixed:
                     RoundedRectangle(cornerRadius: radius).fill(fill)
-                    Rectangle().fill(mark).frame(width: 10, height: 1.5)
+                    Rectangle().fill(mark).frame(width: side / 2, height: 1.5 * growth)
                 case .partial:
                     RoundedRectangle(cornerRadius: radius)
                         .fill(fill)
-                        .mask(alignment: .leading) { Rectangle().frame(width: 10) }
+                        .mask(alignment: .leading) { Rectangle().frame(width: side / 2) }
                     RoundedRectangle(cornerRadius: radius).strokeBorder(outline, lineWidth: 1.5)
                 case .off:
                     RoundedRectangle(cornerRadius: radius).strokeBorder(outline, lineWidth: 1.5)
                 }
             }
-            .frame(width: 20, height: 20)
-            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+            .frame(width: side, height: side)
+            .frame(width: target, height: target)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -463,8 +468,10 @@ struct ToolbarVerb: View {
                 .headerKeyPlate(words: true)
                 // The bar offers a custom item one key's width; a word takes its own, or "Today" reads "T…".
                 .fixedSize()
+                .dynamicTypeSize(...DynamicTypeSize.large)
         }
         .buttonStyle(.plain)
+        .accessibilityShowsLargeContentViewer { Text(label) }
         .accessibilityIdentifier(identifier)
     }
 }
@@ -522,12 +529,12 @@ extension View {
     /// For a key that draws its own face (the ink circles): the band's plate only over a photograph.
     func mediaKeyPlateWhenOver() -> some View { modifier(MediaPlateWhenOver()) }
 
-    /// A KEY OVER A PHOTOGRAPH WEARS THE BAND'S PLATE (#1284), light on a light page and dark on a dark
-    /// one, so it reads on any photo. The one place that plate is drawn.
+    /// A key over a photograph: the band's plate, light on a light page and dark on a dark one.
     func mediaKeyPlate(_ page: ColorScheme, words: Bool = false) -> some View {
         padding(.horizontal, words ? 8 : 0)
             .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
-            .bandGround(Capsule(), interactive: true)
+            .bandGround(Capsule())
+            .environment(\.platesOverPhotos, true)
             .environment(\.colorScheme, page)
     }
 

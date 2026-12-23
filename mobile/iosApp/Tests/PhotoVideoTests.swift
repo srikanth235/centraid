@@ -25,9 +25,9 @@ final class PhotoVideoTests: XCTestCase {
     }
 
     func testAPickerTileIsFadedChosenOrOpen() {
-        XCTAssertEqual(PhotoGridMath.pickerMark(picker: true, selected: true, existing: true), .existing)
-        XCTAssertEqual(PhotoGridMath.pickerMark(picker: true, selected: true, existing: false), .chosen)
-        XCTAssertEqual(PhotoGridMath.pickerMark(picker: true, selected: false, existing: false), .open)
-        XCTAssertEqual(PhotoGridMath.pickerMark(picker: false, selected: true, existing: false), .none)
+        XCTAssertEqual(PhotoGridMath.pickMark(selecting: true, selected: true, existing: true), .existing)
+        XCTAssertEqual(PhotoGridMath.pickMark(selecting: true, selected: true, existing: false), .chosen)
+        XCTAssertEqual(PhotoGridMath.pickMark(selecting: true, selected: false, existing: false), .open)
+        XCTAssertEqual(PhotoGridMath.pickMark(selecting: false, selected: true, existing: false), .none)
     }
 }

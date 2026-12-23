@@ -31,13 +31,21 @@ struct RoomTextSync: Equatable, Sendable {
         sent = remote
     }
 
-    /// What a field drawn on screen (again) takes from the core: nil while its own edits are unanswered, when
-    /// the core's value is an older one and would overwrite, then be sent back over, the newer typing.
-    mutating func appear(remoteValue: String, acceptedSeq: UInt64) -> String? {
-        guard acceptedSeq >= lastSentSeq else { return nil }
+    /// What a field drawn on screen (again) shows. While its own edits are unanswered the core's value is an
+    /// older one, so the typing stays and is said `again`: the page may have dropped it.
+    mutating func appear(remoteValue: String, acceptedSeq: UInt64) -> (text: String, again: UInt64?) {
+        if let sent, acceptedSeq < lastSentSeq { return (sent, send(sent)) }
         resume(after: acceptedSeq)
         sent = remoteValue
-        return remoteValue
+        return (remoteValue, nil)
+    }
+
+    mutating func take(_ remote: String, acceptedSeq: UInt64, shown: String) -> String? {
+        guard acceptedSeq >= lastSentSeq else { return nil }
+        resume(after: acceptedSeq)
+        guard remote != shown else { return nil }
+        sent = remote
+        return remote
     }
 
     /// A field drawn again (a new view, the same field) carries on after the edits the core took,
@@ -68,6 +76,7 @@ struct RoomTextSync: Equatable, Sendable {
 /// Each field's typing, held by the room so a view drawn anew carries on from what the member typed.
 final class RoomTyping {
     var fields: [String: RoomTextSync] = [:]
+    var search: RoomSearchDraft?
 }
 
 private struct RoomTypingKey: EnvironmentKey {
@@ -98,6 +107,7 @@ struct RoomTextField: View {
     var bare = false
     var quiet = false
     let onTap: (String) -> Void
+    let onSend: (UInt64) -> Void
 
     @State private var typed = ""
     @State private var sync = RoomTextSync()
@@ -243,12 +253,10 @@ struct RoomTextField: View {
         }
         .onAppear {
             if let held = typing?.fields[selectorID] { sync = held }
-            if let next = sync.appear(remoteValue: text.value, acceptedSeq: text.acceptedSeq) {
-                typed = next
-            } else if typed.isEmpty, let sent = sync.sent {
-                typed = sent
-            }
+            let shown = sync.appear(remoteValue: text.value, acceptedSeq: text.acceptedSeq)
+            typed = shown.text
             typing?.fields[selectorID] = sync
+            if let again = shown.again { onEdit(again, shown.text) }
             if focusedOnAppear && !initialFocusConsumed {
                 initialFocusConsumed = true
                 isFocused = true
@@ -271,7 +279,10 @@ struct RoomTextField: View {
     /// Return adds what was typed and keeps the keyboard up for the next one.
     private func submit() {
         guard !text.submitSelectorID.isEmpty else { return }
-        onTap(text.submitSelectorID)
+        let seq = sync.send("")
+        typing?.fields[selectorID] = sync
+        typed = ""
+        onSend(seq)
         DispatchQueue.main.async { isFocused = true }
     }
 
@@ -286,10 +297,9 @@ struct RoomTextField: View {
     }
 
     private func take(_ remote: String) {
-        guard sync.shouldAdopt(remoteValue: remote, acceptedSeq: text.acceptedSeq, localText: typed) else { return }
-        sync.adopted(remote)
+        let taken = sync.take(remote, acceptedSeq: text.acceptedSeq, shown: typed)
         typing?.fields[selectorID] = sync
-        typed = remote
+        if let taken { typed = taken }
     }
 
     @ViewBuilder
@@ -298,7 +308,7 @@ struct RoomTextField: View {
         switch text.kind {
         case .paragraph:
             TextField("", text: entry, prompt: accessiblePrompt, axis: .vertical)
-                .lineLimit(text.row || quiet || text.compact ? 1... : 3...)
+                .lineLimit(text.lines > 0 ? Int(text.lines)...Int(text.lines) : text.row || quiet || text.compact ? 1...Int.max : 3...Int.max)
         case .source:
             TextField("", text: entry, prompt: accessiblePrompt, axis: .vertical)
                 .lineLimit(6...)

@@ -103,6 +103,47 @@ fn a_form_whose_read_failed_has_a_way_out() {
 }
 
 #[test]
+fn a_sheet_with_a_list_has_a_close_key_and_a_short_choice_has_none() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "guard-close");
+    let note = command(
+        &handle,
+        "note.create",
+        json!({ "title": "Lisbon", "body": "Tram 28" }),
+        "note",
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    open(&handle, "notes");
+    for list in [
+        format!("notes/note/{note}/attachments"),
+        "settings/details".to_owned(),
+        "docs/followed".to_owned(),
+        "money/account/new/currency/USD".to_owned(),
+    ] {
+        let sheet = push(&handle, &list);
+        let drawn = rendered(&sheet);
+        let close = sheet
+            .room
+            .as_ref()
+            .and_then(|room| room.header.as_ref()?.back.clone())
+            .unwrap_or_else(|| panic!("no way out: {drawn}"));
+        assert_eq!(close.label, "Dismiss", "{drawn}");
+        let left = last(send(&handle, &sheet, tap(&close.selector_id)));
+        assert_eq!(key(&left), "notes", "{}", rendered(&left));
+    }
+    for choice in ["docs/add", "home/add/health", "notes/trash/empty"] {
+        let sheet = push(&handle, choice);
+        let drawn = rendered(&sheet);
+        assert!(!drawn.contains("back \""), "{drawn}");
+        send(&handle, &sheet, dismissed());
+    }
+    let form = rendered(&push(&handle, "docs/folders/new"));
+    assert!(!form.contains("system/back"), "{form}");
+}
+
+#[test]
 fn saving_a_new_folder_from_add_closes_the_add_sheet_too() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "guard-add-folder");

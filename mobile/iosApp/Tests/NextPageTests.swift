@@ -80,6 +80,7 @@ final class NextPageTests: XCTestCase {
     private var callbacks: RoomCallbacks {
         RoomCallbacks(
             tap: { [weak self] in self?.asked.append($0) },
+            send: { _, _, _ in },
             change: { _, _, _ in }, canvas: { _ in },
             photoPaths: nil, photoTilePaths: nil, videoSource: nil, documentFile: nil, photoScope: ""
         )

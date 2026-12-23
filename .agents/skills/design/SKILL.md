@@ -14,7 +14,7 @@ Let the platform own navigation chrome and sheet presentation. Use the shared ki
 - Follow the [interaction rules](behaviour.md) for navigation, editing, confirmation, feedback and exceptions. Write [member language](wording.md).
 - Give one action visual priority. Use ink for controls, app identity for orientation, state colours only for real outcomes and the member’s colours for their content (2026-12-02). Keep the [courtyard](../product/rulings/courtyard.md) colours in the mark. Pair every meaningful colour with another cue.
 - Every app, root and pushed page, stands on the page colour with white cards. Only Chat stands on the plain page (2026-12-21). Photos' full-bleed grid is the exception.
-- Let content lead. Use neutral, still placeholders for unloaded photos. Put document tiles directly on the page (#1284). Use the shared [tokens](../../../design/tokens.toml) for all values. Keep badges in sentence case and bank figures and original bank text in monospace.
+- Let content lead. Use neutral, still placeholders for unloaded photos. Put document tiles directly on the page (#1284). Use the shared [tokens](../../../design/tokens.toml) for all values. Keep badges in sentence case and bank figures and original bank text in monospace. Everything else, Chat included, is in Centraid’s own typeface (2026-12-23).
 - Motion can explain a change once, without adding a wait. Use a tick for selection, success for completion and warning for risk. No haptics on scroll or typing.
 
 ## What would make this unusable?

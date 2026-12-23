@@ -48,6 +48,10 @@ private struct PhotoHeaderInsetKey: EnvironmentKey {
     static let defaultValue = PhotoGridMath.headerInset
 }
 
+private struct PlatesOverPhotosKey: EnvironmentKey {
+    static var defaultValue: Bool { false }
+}
+
 private struct OverMediaKey: EnvironmentKey {
     static var defaultValue: ColorScheme? { nil }
 }
@@ -61,6 +65,12 @@ extension EnvironmentValues {
     var photoScroll: PhotoScrollState? {
         get { self[PhotoScrollStateKey.self] }
         set { self[PhotoScrollStateKey.self] = newValue }
+    }
+
+    /// The page is photographs, so every plate over it is solid and its words read on any of them.
+    var platesOverPhotos: Bool {
+        get { self[PlatesOverPhotosKey.self] }
+        set { self[PlatesOverPhotosKey.self] = newValue }
     }
 
     /// The page's own scheme while photographs are under its header. The bar is dark then and hands its
@@ -87,12 +97,12 @@ struct PhotoFootKey: PreferenceKey {
     }
 }
 
-enum PickerMark { case none, open, chosen, existing }
+enum PickMark { case none, open, chosen, existing }
 
 enum PhotoGridMath {
-    static func pickerMark(picker: Bool, selected: Bool, existing: Bool) -> PickerMark {
+    static func pickMark(selecting: Bool, selected: Bool, existing: Bool) -> PickMark {
         if existing { return .existing }
-        if !picker { return .none }
+        if !selecting { return .none }
         return selected ? .chosen : .open
     }
 
@@ -339,7 +349,7 @@ struct PhotoGridCanvasView: View {
                                 item: item,
                                 imageLocation: imageLocation(for: item.tile.thumb.ref),
                                 places: nil,
-                                picker: false,
+                                selecting: false,
                                 onTap: callbacks.tap
                             )
                         }
@@ -443,7 +453,7 @@ struct PhotoGridCanvasView: View {
                                                     item: item,
                                                     imageLocation: imageLocation(for: item.tile.thumb.ref),
                                                     places: grid.selecting ? places : nil,
-                                                    picker: grid.selecting && !grid.library,
+                                                    selecting: grid.selecting,
                                                     onTap: callbacks.tap
                                                 )
                                             }
@@ -689,7 +699,7 @@ private struct PhotoTileView: View {
     let item: PhotoSquareItem
     let imageLocation: PhotoContentLocation?
     let places: PhotoTilePlaces?
-    let picker: Bool
+    let selecting: Bool
     let onTap: (String) -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -698,7 +708,7 @@ private struct PhotoTileView: View {
 
     private var tile: Centraid_Core_V1_RoomPhotoTile { item.tile }
 
-    private var mark: PickerMark { PhotoGridMath.pickerMark(picker: picker, selected: tile.selected, existing: tile.existing) }
+    private var mark: PickMark { PhotoGridMath.pickMark(selecting: selecting, selected: tile.selected, existing: tile.existing) }
 
     var body: some View {
         ZStack {
@@ -748,12 +758,6 @@ private struct PhotoTileView: View {
                     CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 12)
                         .frame(width: 22, height: 22)
                         .background(Surface.card.opacity(0.8), in: Circle())
-                }
-                if tile.selected, !picker {
-                    CentraidIconView(iconKey: "Check", tint: accent.onFill, size: 12)
-                        .frame(width: 22, height: 22)
-                        .background(accent.fill, in: Circle())
-                        .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
                 }
             }
             .padding(6)

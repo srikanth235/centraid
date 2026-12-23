@@ -856,7 +856,6 @@ fn latest_workout(b: &mut Build<'_>, units: Units) -> Option<wire::RoomBlock> {
         &workout,
         Handler::Open(format!("health/workout/{}", workout.id)),
     )
-    .chevron()
     .into_block();
     Some(
         blocks::section(&mut b.sel, "section/workouts", &words::workouts_title(EN))
@@ -2086,14 +2085,11 @@ fn workout_selection_actions(
     ids: &[String],
     unstar: Option<bool>,
 ) -> Vec<wire::RoomMenuItem> {
-    if ids.is_empty() {
-        return Vec::new();
-    }
     let mut trash = blocks::menu_item(
         sel,
         "selection/trash",
         &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": ids }))),
+        super::selecting::act(ids, Act::new("entity.trash", json!({ "ids": ids }))),
     );
     trash.destructive = true;
     let mut actions = Vec::new();
@@ -2106,14 +2102,17 @@ fn workout_selection_actions(
             } else {
                 words::workout_menu_star(EN)
             },
-            Handler::Act(Act::new(
-                if unstar {
-                    "flag.clear/starred"
-                } else {
-                    "flag.set/starred"
-                },
-                json!({ "flag": "starred", "ids": ids }),
-            )),
+            super::selecting::act(
+                ids,
+                Act::new(
+                    if unstar {
+                        "flag.clear/starred"
+                    } else {
+                        "flag.set/starred"
+                    },
+                    json!({ "flag": "starred", "ids": ids }),
+                ),
+            ),
         ));
     }
     actions.push(trash);
@@ -2258,11 +2257,6 @@ impl RoomScreen for WorkoutsRoom {
                     let mut row =
                         workout_look(b.door, &mut b.sel, &format!("row/{id}"), units, w, tap);
                     if !selecting {
-                        row = row.chevron();
-                    }
-                    if selecting {
-                        row = row.picking(b.ui.is_picked(id));
-                    } else {
                         row = row.menu(menu).swipe(
                             &mut b.sel,
                             &format!("row/{id}/swipe"),
@@ -2340,27 +2334,21 @@ impl RoomScreen for WorkoutsRoom {
 }
 
 fn kind_badge(kind: &str) -> wire::RoomMark {
-    let lower = kind.to_lowercase();
-    let hue = if ["walk", "hike", "swim"]
-        .iter()
-        .any(|word| lower.contains(word))
-    {
-        "blue"
-    } else {
-        "health"
-    };
-    blocks::initials_mark(&kind.to_uppercase(), hue, false)
+    blocks::tinted_glyph_mark(kind_mark(kind), "app.health")
 }
 
 fn kind_mark(kind: &str) -> &'static str {
+    const MARKS: [(&str, &[&str]); 4] = [
+        ("Run", &["run", "jog"]),
+        ("Footprints", &["walk", "hik"]),
+        ("Water", &["swim", "pool"]),
+        ("Gym", &["gym", "strength", "weight", "lift"]),
+    ];
     let lower = kind.to_lowercase();
-    if lower.contains("run") || lower.contains("jog") {
-        "Gym"
-    } else if lower.contains("walk") || lower.contains("hike") {
-        "Footprints"
-    } else {
-        "Activity"
-    }
+    MARKS
+        .iter()
+        .find(|(_, words)| words.iter().any(|word| lower.contains(word)))
+        .map_or("Activity", |(icon, _)| icon)
 }
 
 /// A workout's name: the member's title, or the kind named by the time of day where it was done
@@ -4011,9 +3999,12 @@ impl RoomScreen for ReadingForm {
             Act::new("reading.add", Value::Object(obj))
         };
         match e.door.act(&act) {
-            Ok(_) => {
+            Ok(done) => {
                 self.clear_draft(e.door);
-                Outcome::pop()
+                Outcome {
+                    nav: super::screen::Nav::Pop,
+                    ..Outcome::done(&done.sentence, done.undo)
+                }
             }
             Err(refused) => Outcome::refuse(&refused.0),
         }

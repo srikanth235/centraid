@@ -153,6 +153,7 @@ final class PhotoGridTests: XCTestCase {
         let capture = PhotoPageEventCapture()
         let callbacks = RoomCallbacks(
             tap: { _ in },
+            send: { _, _, _ in },
             change: { _, _, _ in },
             canvas: { event in
                 guard case .photoPage(let page)? = event.kind else { return }
@@ -515,7 +516,7 @@ final class PhotosLibraryTests: XCTestCase {
 
     private func library(photos: Int, state: PhotoScrollState) throws -> (UIWindow, UIScrollView) {
         let callbacks = RoomCallbacks(
-            tap: { _ in }, change: { _, _, _ in }, canvas: { _ in },
+            tap: { _ in }, send: { _, _, _ in }, change: { _, _, _ in }, canvas: { _ in },
             photoPaths: nil, photoTilePaths: nil, videoSource: nil, documentFile: nil, photoScope: ""
         )
         return try host(

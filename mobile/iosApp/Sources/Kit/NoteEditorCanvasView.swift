@@ -881,6 +881,7 @@ struct NoteEditorCanvasView: View {
             .readableColumn()
             .keepsPlace()
         }
+        .pageFades()
         .scrollDismissesKeyboard(.interactively)
         .onTapGesture(coordinateSpace: .global) { point in
             if !editor.readOnly, point.y > places.frame.maxY { write(at: (localBody as NSString).length) }

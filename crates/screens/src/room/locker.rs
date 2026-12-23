@@ -413,8 +413,7 @@ pub(super) fn item_look(
     };
     let mut row = blocks::row(sel, key, &item.title, tap)
         .mark(blocks::initials_mark(&initial_of(&item.title), "", false))
-        .meta(&meta)
-        .chevron();
+        .meta(&meta);
     if item.has_code {
         row = row.chip(blocks::chip(&words::chip_code(EN), wire::RoomTone::Neutral));
     }
@@ -422,14 +421,11 @@ pub(super) fn item_look(
 }
 
 fn selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wire::RoomMenuItem> {
-    if ids.is_empty() {
-        return Vec::new();
-    }
     let mut trash = blocks::menu_item(
         sel,
         "selection/trash",
         &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": ids }))),
+        super::selecting::act(ids, Act::new("entity.trash", json!({ "ids": ids }))),
     );
     trash.destructive = true;
     vec![
@@ -437,7 +433,7 @@ fn selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wire::R
             sel,
             "selection/organize",
             &shared::organize(EN),
-            Handler::Open(super::organize::route(ids)),
+            super::selecting::page(ids, super::organize::route),
         ),
         blocks::menu_item(
             sel,
@@ -447,14 +443,17 @@ fn selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wire::R
             } else {
                 words::item_menu_star(EN)
             },
-            Handler::Act(Act::new(
-                if unstar {
-                    "flag.clear/starred"
-                } else {
-                    "flag.set/starred"
-                },
-                json!({ "flag": "starred", "ids": ids }),
-            )),
+            super::selecting::act(
+                ids,
+                Act::new(
+                    if unstar {
+                        "flag.clear/starred"
+                    } else {
+                        "flag.set/starred"
+                    },
+                    json!({ "flag": "starred", "ids": ids }),
+                ),
+            ),
         ),
         trash,
     ]
@@ -640,7 +639,12 @@ impl RoomScreen for LockerItemsRoom {
                 .filter_type
                 .as_deref()
                 .is_none_or(|filter| filter == "all");
-        b.ui.list(filtered.iter().map(|item| item.id.clone()));
+        b.ui.list(
+            filtered
+                .iter()
+                .filter(|item| self.filter_type.is_some() || item.starred_at.is_some())
+                .map(|item| item.id.clone()),
+        );
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let blocks_out = if searching {

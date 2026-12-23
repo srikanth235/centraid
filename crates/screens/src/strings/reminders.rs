@@ -36,6 +36,7 @@ catalog! {
     plain capture_details = ("Details", "Details");
     plain add_list = ("New list", "New list");
     plain edit_task = ("Edit reminder", "Edit reminder");
+    plain new_task = ("New reminder", "New reminder");
     plain more_export = ("Export", "Export");
     plain more_export_meta = ("Reminders as a calendar file", "Reminders as a calendar file");
     plain empty_body = ("Nothing here yet.", "Nothing here yet.");

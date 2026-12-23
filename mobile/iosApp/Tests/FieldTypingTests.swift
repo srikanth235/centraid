@@ -8,6 +8,7 @@ final class FieldTypingTests: XCTestCase {
     private final class Core: ObservableObject {
         @Published var text = Centraid_Core_V1_RoomText.with { $0.kind = .line }
         var heard: [String] = []
+        var sent: [UInt64] = []
     }
 
     private struct Field: View {
@@ -23,7 +24,8 @@ final class FieldTypingTests: XCTestCase {
                         core.text.acceptedSeq = seq
                     }
                 },
-                onTap: { _ in }
+                onTap: { _ in },
+                onSend: { core.sent.append($0) }
             )
         }
     }
@@ -51,6 +53,13 @@ final class FieldTypingTests: XCTestCase {
         return nil
     }
 
+    private func tap(_ identifier: String, in window: UIWindow) throws {
+        AccessibilityTree.turnOn()
+        turn()
+        let key = try drawn { AccessibilityTree.element(identifier, in: window) }
+        XCTAssertTrue(key.accessibilityActivate(), identifier)
+    }
+
     func testEveryLetterTypedReachesTheCoreAtOnce() throws {
         let core = Core()
         let window = try host(Field(core: core))
@@ -66,6 +75,89 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertEqual(input.text, typed)
         input.setMarkedText("ka", selectedRange: NSRange(location: 2, length: 0))
         XCTAssertEqual(core.heard.last, typed + "ka")
+    }
+
+    func testASearchDrawnAgainKeepsTheLettersOnTheirWay() throws {
+        let page = SearchPage()
+        let window = try host(SearchHost(page: page))
+        let input = try drawn { find(UITextField.self, in: window) }
+        for letter in "cof" { input.insertText(String(letter)) }
+        page.answer(page.heard[2])
+        turn()
+        for letter in "ee" { input.insertText(String(letter)) }
+        XCTAssertEqual(page.heard.map(\.text), ["c", "co", "cof", "cofe", "cofee"])
+
+        page.drawing += 1
+        let again = try drawn { find(UITextField.self, in: window).flatMap { $0 === input ? nil : $0 } }
+        turn()
+        XCTAssertEqual(again.text, "cofee")
+        XCTAssertEqual(page.heard.count, 6)
+        XCTAssertEqual(page.heard.last, SearchPage.Edit(seq: 6, text: "cofee"), "the page may have dropped it")
+        for edit in page.heard[3...] {
+            page.answer(edit)
+            turn(0.02)
+            XCTAssertEqual(again.text, "cofee")
+        }
+        XCTAssertEqual(page.heard.count, 6)
+    }
+
+    func testAPlateThatChangesItsGroundKeepsItsField() throws {
+        let page = SearchPage()
+        let window = try host(SearchHost(page: page))
+        let input = try drawn { find(UITextField.self, in: window) }
+        input.becomeFirstResponder()
+        input.insertText("b")
+        page.overPhotos = true
+        turn()
+        XCTAssertTrue(find(UITextField.self, in: window) === input)
+        XCTAssertTrue(input.isFirstResponder)
+        input.insertText("e")
+        XCTAssertEqual(page.heard.last?.text, "be")
+    }
+
+    func testASentQuestionLeavesTheFieldAndStaysOut() throws {
+        let page = ChatPage()
+        let window = try host(ChatHost(page: page))
+        let input = try drawn { find(UITextView.self, in: window) }
+        input.becomeFirstResponder()
+        for letter in "Lunch?" { input.insertText(String(letter)) }
+        XCTAssertEqual(page.heard.last, SearchPage.Edit(seq: 6, text: "Lunch?"))
+        try tap("chat-send", in: window)
+        turn()
+        XCTAssertEqual(page.sent, [7])
+        XCTAssertEqual(input.text, "")
+
+        page.answer("Lunch?", seq: 6)
+        turn()
+        XCTAssertEqual(input.text, "", "an answer to its letters does not bring a sent question back")
+        input.insertText("A")
+        page.answer("", seq: 7)
+        page.ask("Lunch?")
+        turn()
+        XCTAssertTrue(find(UITextView.self, in: window) === input, "the first question keeps the field")
+        XCTAssertTrue(input.isFirstResponder)
+        XCTAssertEqual(input.text, "A")
+        XCTAssertEqual(page.heard.map(\.seq), [1, 2, 3, 4, 5, 6, 8])
+
+        page.answer("A", seq: 8)
+        try tap("chat-send", in: window)
+        page.answer("A", seq: 9)
+        turn()
+        XCTAssertEqual(page.sent, [7, 9])
+        XCTAssertEqual(input.text, "A", "a question the core did not take comes back")
+    }
+
+    func testAnEntryAddedWithReturnLeavesTheField() throws {
+        let core = Core()
+        core.text.submitSelectorID = "add"
+        let window = try host(Field(core: core))
+        let input = try drawn { find(UITextField.self, in: window) }
+        for letter in "Milk" { input.insertText(String(letter)) }
+        input.sendActions(for: .editingDidEndOnExit)
+        turn()
+        XCTAssertEqual(core.sent, [5])
+        XCTAssertEqual(input.text, "")
+        XCTAssertEqual(core.heard.count, 4)
     }
 
     func testANoteKeepsWhatIsTypedWhileOlderAnswersArrive() throws {
@@ -196,5 +288,84 @@ private struct NoteHost: View {
         NoteEditorCanvasView(editor: page.editor, onTap: { _ in }, onCanvas: { event in
             if case .noteEdit(let edit)? = event.kind { page.heard.append(edit) }
         })
+    }
+}
+
+@MainActor
+private final class SearchPage: ObservableObject {
+    struct Edit: Equatable {
+        let seq: UInt64
+        let text: String
+    }
+
+    @Published var search = Centraid_Core_V1_RoomSearch.with {
+        $0.open = true
+        $0.selectorID = "search/input/1"
+    }
+    @Published var drawing = 0
+    @Published var overPhotos = false
+    var heard: [Edit] = []
+
+    func answer(_ edit: Edit) {
+        search.term = edit.text
+        search.acceptedSeq = edit.seq
+    }
+}
+
+private struct SearchHost: View {
+    @ObservedObject var page: SearchPage
+    @State private var typing = RoomTyping()
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack {
+            RoomSearchInput(search: page.search, callbacks: .typing { page.heard.append(.init(seq: $0, text: $1)) }, focused: $focused)
+                .id(page.drawing)
+        }
+        .bandGround(Capsule())
+        .environment(\.platesOverPhotos, page.overPhotos)
+        .environment(\.roomTyping, typing)
+    }
+}
+
+@MainActor
+private final class ChatPage: ObservableObject {
+    @Published var thread = Centraid_Core_V1_RoomChatThread.with {
+        $0.composer.enabled = true
+        $0.composer.textSelectorID = "chat/text"
+        $0.composer.sendSelectorID = "chat/send"
+    }
+    var heard: [SearchPage.Edit] = []
+    var sent: [UInt64] = []
+
+    func answer(_ text: String, seq: UInt64) {
+        thread.composer.draft.value = text
+        thread.composer.draft.acceptedSeq = seq
+        thread.composer.draft.rev += 1
+    }
+
+    func ask(_ words: String) {
+        thread.messages = [.with { $0.key = "q/1"; $0.mine = true; $0.text = words }]
+    }
+}
+
+private struct ChatHost: View {
+    @ObservedObject var page: ChatPage
+
+    var body: some View {
+        RoomChatThreadBlock(
+            thread: page.thread,
+            callbacks: .typing({ page.heard.append(.init(seq: $0, text: $1)) }, send: { page.sent.append($0) })
+        )
+    }
+}
+
+private extension RoomCallbacks {
+    static func typing(_ change: @escaping (UInt64, String) -> Void, send: @escaping (UInt64) -> Void = { _ in }) -> RoomCallbacks {
+        RoomCallbacks(
+            tap: { _ in }, send: { _, _, seq in send(seq) },
+            change: { _, seq, value in if case .text(let text) = value { change(seq, text) } }, canvas: { _ in },
+            photoPaths: nil, photoTilePaths: nil, videoSource: nil, documentFile: nil, photoScope: ""
+        )
     }
 }

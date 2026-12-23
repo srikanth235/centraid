@@ -216,6 +216,15 @@ impl Sel {
         });
     }
 
+    /// What a tap on `id` picks, while the room is selecting.
+    #[must_use]
+    pub fn picks(&self, id: &str) -> Option<&str> {
+        match self.handlers.get(id) {
+            Some(Handler::Pick(target)) => Some(target),
+            _ => None,
+        }
+    }
+
     #[must_use]
     pub fn handles(&self, id: &str) -> bool {
         self.handlers.contains_key(id)

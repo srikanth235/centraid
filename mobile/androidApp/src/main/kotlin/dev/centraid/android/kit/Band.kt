@@ -245,6 +245,7 @@ internal fun Modifier.navigationFootPadding(): Modifier = windowInsetsPadding(Wi
 @Composable
 internal fun Modifier.bandFloor(): Modifier {
     val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    if (WindowInsets.ime.asPaddingValues().calculateBottomPadding() > navigation) return this
     val floor = BandPolicy.BAND_FLOOR.dp
     val buttons = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding() > 0.dp
     return if (buttons) {

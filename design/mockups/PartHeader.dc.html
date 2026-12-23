@@ -92,6 +92,12 @@ button{font:inherit;color:inherit}
     <div style="display: flex; align-items: center; justify-content: space-between; min-height: 44px;"><div style="min-width: 76px; display: flex;"><button aria-label="Cancel" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div style="text-align: center; line-height: 1.2;"><div style="font-size: 17px; font-weight: 600;" data-slot="t0">New event</div></div><div style="min-width: 76px; display: flex; justify-content: flex-end;"><button style="height: 44px; padding: 0 18px; border-radius: 22px; border: none; background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 600; flex-shrink: 0; white-space: nowrap;" data-slot="t1">Save</button></div></div>
     <!-- /variant -->
   </div>
+  <div style="padding: 24px 16px 8px; font-size: 13px; font-weight: 600; color: var(--text-meta);">Sheet with a list: X and title. A menu or a question has no X</div>
+  <div style="padding: 0 16px;">
+    <!-- variant:sheet-list -->
+    <div style="display: flex; align-items: center; justify-content: space-between; min-height: 44px;"><div style="min-width: 76px; display: flex;"><button aria-label="Dismiss" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div style="text-align: center; line-height: 1.2;"><div style="font-size: 17px; font-weight: 600;" data-slot="t0">Notifications</div></div><div style="min-width: 76px;"></div></div>
+    <!-- /variant -->
+  </div>
   <div style="padding: 24px 16px 8px; font-size: 13px; font-weight: 600; color: var(--text-meta);">Sheet at largest text: title above the keys</div>
   <div style="padding: 0 16px;">
     <!-- variant:sheet-large -->
@@ -130,7 +136,7 @@ button{font:inherit;color:inherit}
   </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":1360}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":1440}}'>
 class Component extends DCLogic {
 renderVals() { return {}; }
 }

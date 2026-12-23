@@ -115,3 +115,36 @@ fn a_title_typed_into_quick_add_outlives_back_and_is_cleared_once_saved() {
     let emptied = open(&handle, "calendar/quick/2026-11-27", false);
     assert!(!text(&emptied).contains("Call"), "{}", text(&emptied));
 }
+
+#[test]
+fn more_options_keeps_the_words_through_a_kill_and_untyped_opens_the_half_written_event() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "calendar-quick-kill");
+    let quick = open(&handle, "calendar/quick/2026-11-27", false);
+    change_text_seq(
+        &handle,
+        quick.instance,
+        "field/quick",
+        1,
+        "Call the bank 2026-12-31 23:30",
+    );
+    tap(&handle, quick.instance, "quick/more");
+
+    let again = open(&handle, "calendar/new", false);
+    for kept in ["Call the bank", "2026-12-31T23:30", "2027-01-01T00:30"] {
+        assert!(text(&again).contains(kept), "{kept}:\n{}", text(&again));
+    }
+
+    let quick = open(&handle, "calendar/quick/2026-11-27", false);
+    let more = tap(&handle, quick.instance, "quick/more");
+    let page = text(more.shown.last().expect("the editor"));
+    assert!(page.contains("Call the bank"), "{page}");
+    assert!(page.contains("2026-12-31T23:30"), "{page}");
+
+    let quick = open(&handle, "calendar/quick/2026-11-27", false);
+    change_text_seq(&handle, quick.instance, "field/quick", 1, "Dentist");
+    let more = tap(&handle, quick.instance, "quick/more");
+    let page = text(more.shown.last().expect("the editor"));
+    assert!(page.contains("Dentist"), "{page}");
+    assert!(!page.contains("2026-12-31"), "{page}");
+}

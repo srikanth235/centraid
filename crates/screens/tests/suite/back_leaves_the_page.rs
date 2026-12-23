@@ -101,3 +101,18 @@ fn back_is_named_for_the_page_it_returns_to() {
     assert_eq!(back.label, title);
     assert_ne!(back.label, "Reminders");
 }
+
+#[test]
+fn back_over_welcome_names_centraid() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "back-welcome");
+    let welcome = open(&handle, "home");
+    assert_eq!(left(&welcome), "welcome");
+    let page = push(&handle, "notes/trash");
+    let back = page
+        .room
+        .and_then(|room| room.header)
+        .and_then(|header| header.back)
+        .expect("a back key");
+    assert_eq!(back.label, "Centraid");
+}

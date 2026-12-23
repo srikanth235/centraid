@@ -5,19 +5,16 @@ import SwiftUI
 struct ChatHeaderItems: ToolbarContent {
     let header: Centraid_Core_V1_RoomHeader
     let onTap: (String) -> Void
-    var hidden = false
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             if let leading = header.keys.first(where: { $0.role == .leading }) {
                 RoomHeaderKeyView(key: leading, onTap: onTap)
-                    .accessibilityHidden(hidden)
             }
         }
         .withoutSharedGlass()
         ToolbarItem(placement: .principal) {
             ChatTitle(title: header.title, menu: header.hasTitleMenu ? header.titleMenu : nil, onTap: onTap)
-                .accessibilityHidden(hidden)
         }
     }
 }
@@ -131,7 +128,14 @@ struct ChatDrawerPanel<Fallback: View>: View {
             if room.hasSearch {
                 ChatDrawerSearch(search: room.search, callbacks: callbacks)
                     .accessibilityFocused($focused)
-                if room.search.open { RoomSearchHints(search: room.search) }
+                if room.search.open, !room.header.subtitle.isEmpty {
+                    Text(room.header.subtitle)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, CentraidGeometry.pageMargin)
+                        .accessibilityIdentifier("search-state")
+                }
             }
             if room.hasStatusLine, !room.statusLine.sentence.isEmpty {
                 if room.statusLine.refused, room.statusLine.actionLabel.isEmpty {

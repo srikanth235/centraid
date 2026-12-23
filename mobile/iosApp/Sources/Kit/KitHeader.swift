@@ -46,14 +46,18 @@ struct KitAccentKey: View {
     let label: String
     var identifier: String = "room-action"
     var enabled: Bool = true
+    var grows: Bool = false
     let action: () -> Void
 
     private let accent = AppAccent.shell
+    @ScaledMetric(relativeTo: .body) private var scaleBase: CGFloat = 1
+
+    private var factor: CGFloat { grows ? min(scaleBase, KitIconKey.mostGrowth) : 1 }
 
     var body: some View {
         Button(action: action) {
-            CentraidIconView(iconKey: iconKey, tint: accent.onFill, size: 18)
-                .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+            CentraidIconView(iconKey: iconKey, tint: accent.onFill, size: 18 * factor)
+                .frame(width: CentraidGeometry.targetMinCoarse * factor, height: CentraidGeometry.targetMinCoarse * factor)
                 .background(Circle().fill(accent.fill))
                 .contentShape(Circle())
                 .mediaKeyPlateWhenOver()

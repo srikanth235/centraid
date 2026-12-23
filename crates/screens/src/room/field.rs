@@ -235,6 +235,13 @@ impl Fields {
         taken
     }
 
+    /// The shell emptied field `name` to send it and counted that as `seq`: what is answered next is
+    /// newer than any answer to the letters before it.
+    pub fn sent(&mut self, name: &str, seq: u64) {
+        let field = self.by_name.entry(name.to_owned()).or_default();
+        field.seq = field.seq.max(seq);
+    }
+
     /// What is wrong with field `name`, drawn at the field until its value changes.
     pub fn refuse(&mut self, name: &str, sentence: &str) {
         self.errors.insert(name.to_owned(), sentence.to_owned());

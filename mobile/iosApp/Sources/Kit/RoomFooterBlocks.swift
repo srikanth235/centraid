@@ -6,53 +6,36 @@ struct RoomAttachmentsBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(attachments.heading)
-                    .kitType(.key)
-                    .foregroundStyle(Surface.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
+            Text(attachments.heading)
+                .kitType(.key)
+                .foregroundStyle(Surface.ink)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.top, 16)
+                .padding(.bottom, 6)
+            VStack(spacing: 0) {
+                ForEach(Array(attachments.items.enumerated()), id: \.offset) { index, row in
+                    RoomRowBlock(row: row, onTap: onTap)
+                        .environment(\.rowInCard, index < attachments.items.count - 1 || attachments.hasAdd ? .middle : .last)
+                }
                 if attachments.hasAdd {
                     RoomMenuKey(menu: attachments.add, onTap: onTap) {
-                        CentraidIconView(iconKey: "Plus", tint: Surface.ink, size: 20)
-                            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                            .contentShape(Rectangle())
+                        RoomRowBlock(row: addRow, onTap: onTap).environment(\.rowInCard, .last)
                     }
-                    .padding(.trailing, -(CentraidGeometry.targetMinCoarse - 20) / 2 - 5)
-                    .accessibilityLabel(KitWords.ADD_ATTACHMENT)
-                    .accessibilityIdentifier(attachments.add.selectorID.isEmpty ? "attachments-add" : attachments.add.selectorID)
+                    .accessibilityIdentifier(attachments.add.selectorID)
                 }
             }
+            .background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
             .padding(.horizontal, CentraidGeometry.pageMargin)
-            .padding(.top, 16)
-            .padding(.bottom, 2)
-            if attachments.items.isEmpty {
-                Text(attachments.empty)
-                    .kitType(.row)
-                    .foregroundStyle(Surface.meta)
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
-                    .padding(.vertical, 8)
-            } else {
-                FooterCard(rows: attachments.items, onTap: onTap)
-            }
         }
     }
-}
 
-private struct FooterCard: View {
-    let rows: [Centraid_Core_V1_RoomRow]
-    let onTap: (String) -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                RoomRowBlock(row: row, onTap: onTap)
-                    .environment(\.rowInCard, index < rows.count - 1 ? .middle : .last)
-            }
+    private var addRow: Centraid_Core_V1_RoomRow {
+        .with {
+            $0.title = KitWords.ADD_ATTACHMENT
+            $0.mark.glyph.icon = "Plus"
         }
-        .background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
-        .padding(.horizontal, CentraidGeometry.pageMargin)
     }
 }
 

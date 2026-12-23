@@ -47,16 +47,19 @@ extension View {
 private struct PlaceKeeper: UIViewRepresentable {
     let part: String
     @Environment(\.pagePlace) private var place
+    @Environment(\.pageTop) private var top
 
     func makeUIView(context: Context) -> Host { Host() }
 
     func updateUIView(_ view: Host, context: Context) {
         view.place = place
+        view.top = top
         view.part = part
     }
 
     final class Host: UIView {
         var place: PagePlace?
+        var top: PageTop?
         var part = ""
         private weak var scroll: UIScrollView?
         private var watches: [NSKeyValueObservation] = []
@@ -76,8 +79,17 @@ private struct PlaceKeeper: UIViewRepresentable {
             settle()
         }
 
+        private func mark(_ scroll: UIScrollView) {
+            guard let top else { return }
+            let under = scroll.contentOffset.y + scroll.adjustedContentInset.top > 1
+            guard top.under != under else { return }
+            DispatchQueue.main.async { top.under = under }
+        }
+
         private func settle() {
-            guard let scroll, let place else { return }
+            guard let scroll else { return }
+            defer { mark(scroll) }
+            guard let place else { return }
             let top = scroll.adjustedContentInset.top
             guard let returning, !scroll.isTracking else {
                 self.returning = nil

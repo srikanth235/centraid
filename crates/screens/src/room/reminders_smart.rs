@@ -55,7 +55,6 @@ fn tile(
             icon: icon.to_owned(),
             hue_key: hue.to_owned(),
             tinted: false,
-            filled: false,
             mark: None,
         }),
         a11y_label,
@@ -84,7 +83,10 @@ pub fn smart_lists(sel: &mut Sel, locale: Locale, counts: SmartCounts) -> wire::
     ];
     wire::RoomBlock {
         kind: Some(wire::room_block::Kind::CategoryGrid(
-            wire::RoomCategoryGrid { tiles: lists },
+            wire::RoomCategoryGrid {
+                tiles: lists,
+                choices: false,
+            },
         )),
     }
 }
@@ -97,7 +99,7 @@ pub fn completed_row(sel: &mut Sel, locale: Locale) -> wire::RoomBlock {
         &label(locale, "completed"),
         Handler::Open(format!("{SMART_PREFIX}completed")),
     )
-    .mark(blocks::round_glyph_mark("Check", "graphite"))
+    .mark(blocks::glyph_mark("Check", "graphite"))
     .chevron()
     .into_block();
     blocks::section(sel, "section/completed", "")

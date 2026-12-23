@@ -184,7 +184,6 @@ pub fn render(room: &wire::Room) -> String {
                 ("open", flag(search.open)),
                 ("term", q(&search.term)),
                 ("placeholder", q(&search.placeholder)),
-                ("corrected", q(&search.corrected)),
                 ("", sel(&search.selector_id)),
                 ("close", sel(&search.close_selector_id)),
             ],
@@ -202,20 +201,12 @@ pub fn render(room: &wire::Room) -> String {
             "selection",
             &[
                 ("on", flag(selection.on)),
-                ("", q(&selection.label)),
                 ("count", num(selection.count)),
                 ("done", sel(&selection.done_selector_id)),
             ],
         );
         for item in &selection.actions {
             menu_item_of(&mut out, 2, item);
-        }
-        if let Some(more) = &selection.more {
-            for section in &more.sections {
-                for item in &section.items {
-                    menu_item_of(&mut out, 2, item);
-                }
-            }
         }
     }
     if let Some(bar) = &room.action_bar {
@@ -1533,7 +1524,8 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::CategoryGrid(smart) => {
-            out.line(depth, "category_grid", &[]);
+            let form = if smart.choices { " choices" } else { "" };
+            out.line(depth, &format!("category_grid{form}"), &[]);
             for list in smart.tiles.iter() {
                 let glyph = list.glyph.clone().unwrap_or_default();
                 out.line(

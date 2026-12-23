@@ -226,7 +226,7 @@ final class PairScannerController: UIViewController, AVCaptureMetadataOutputObje
     private static func key(_ title: String, background: UIColor, foreground: UIColor, identifier: String) -> UIButton {
         var look = UIButton.Configuration.filled()
         var attributed = AttributedString(title)
-        attributed.font = .systemFont(ofSize: 17, weight: .semibold)
+        attributed.font = UIFont.centraid(17, weight: .semibold)
         look.attributedTitle = attributed
         look.baseBackgroundColor = background
         look.baseForegroundColor = foreground

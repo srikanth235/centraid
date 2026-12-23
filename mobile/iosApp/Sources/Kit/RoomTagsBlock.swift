@@ -261,7 +261,8 @@ private struct RoomInlineTagField: View {
             text: text,
             onEdit: { nextSeq, value in callbacks.change(field.selectorID, nextSeq, .text(value)) },
             bare: true,
-            onTap: callbacks.tap
+            onTap: callbacks.tap,
+            onSend: { callbacks.send(text.submitSelectorID, field.selectorID, $0) }
         )
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled(true)

@@ -86,7 +86,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 
 internal class RoomTextState(initial: String, initialRev: Long = 0L) {
-    var value: String = initial
+    var value: String by mutableStateOf(initial)
         private set
 
     var seq: Long = initialRev
@@ -107,6 +107,22 @@ internal class RoomTextState(initial: String, initialRev: Long = 0L) {
     fun onIncoming(value: TextFieldValue, maxChars: Int = 0): Pair<String, Long>? =
         onEdit(value.text, maxChars)
 
+    /** The field empties to send what it held. Counted like an edit, so no answer to its letters fills it again. */
+    fun onSent(): Long {
+        value = ""
+        seq += 1L
+        lastSentSeq = seq
+        return seq
+    }
+
+    /** What a field drawn again says once more, when the page never answered it and may have dropped it. */
+    fun unanswered(acceptedSeq: Long): Pair<String, Long>? {
+        if (acceptedSeq >= lastSentSeq) return null
+        seq += 1L
+        lastSentSeq = seq
+        return value to seq
+    }
+
     // Adopt Rust's value only when it differs and no local edit above Rust's rev is unsent.
     fun onRustUpdate(remoteValue: String, acceptedSeq: Long): Boolean {
         if (acceptedSeq < lastSentSeq) return false
@@ -122,7 +138,7 @@ internal class RoomTextState(initial: String, initialRev: Long = 0L) {
  * Each field's typing, held by the room. A field scrolled away and back is composed anew, and one rebuilt
  * from the room it last drew would take an older value and count its edits from before the ones in flight.
  */
-internal class RoomTyping {
+internal class RoomTyping(val send: (selector: String, field: String, seq: Long) -> Unit) {
     private val fields = mutableMapOf<String, RoomTextState>()
 
     fun field(selectorId: String, value: String, acceptedSeq: Long): RoomTextState =
@@ -131,6 +147,17 @@ internal class RoomTyping {
 }
 
 internal val LocalRoomTyping = compositionLocalOf<RoomTyping?> { null }
+
+@Composable
+internal fun rememberRoomText(selectorId: String, value: String, acceptedSeq: Long, onChange: (RoomChange) -> Unit): RoomTextState {
+    val typing = LocalRoomTyping.current
+    val state = remember(selectorId) { typing?.field(selectorId, value, acceptedSeq) ?: RoomTextState(value, acceptedSeq) }
+    LaunchedEffect(state) {
+        state.unanswered(acceptedSeq)?.let { (text, seq) -> onChange(RoomChange(selector_id = selectorId, seq = seq, text = text)) }
+    }
+    LaunchedEffect(state, value, acceptedSeq) { state.onRustUpdate(value, acceptedSeq) }
+    return state
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -143,16 +170,19 @@ internal fun RoomTextField(
     bringIntoViewBottomInset: Dp = 0.dp,
 ) {
     val typing = LocalRoomTyping.current
-    val controller = remember(field.selector_id) {
-        typing?.field(field.selector_id, text.value_, text.accepted_seq) ?: RoomTextState(text.value_, text.accepted_seq)
-    }
+    val controller = rememberRoomText(field.selector_id, text.value_, text.accepted_seq, onChange)
     var fieldValue by remember(field.selector_id) {
         mutableStateOf(TextFieldValue(text = controller.value, selection = TextRange(controller.value.length)))
     }
-    LaunchedEffect(text.value_, text.accepted_seq) {
-        if (controller.onRustUpdate(text.value_, text.accepted_seq)) {
-            fieldValue = TextFieldValue(text = text.value_, selection = TextRange(text.value_.length))
+    LaunchedEffect(controller.value) {
+        if (fieldValue.text != controller.value) {
+            fieldValue = TextFieldValue(text = controller.value, selection = TextRange(controller.value.length))
         }
+    }
+    val submit = {
+        val seq = controller.onSent()
+        fieldValue = TextFieldValue()
+        typing?.send(text.submit_selector_id, field.selector_id, seq) ?: onTap(text.submit_selector_id)
     }
     val focusRequester = remember(field.selector_id) { FocusRequester() }
     val reveal = remember(field.selector_id) { BringIntoViewRequester() }
@@ -277,7 +307,7 @@ internal fun RoomTextField(
                         rowMode -> KitGeometry.ROW_MIN
                         plain && field.label.isNotEmpty() -> 32.dp
                         quietNote -> 0.dp
-                        multiline && text.compact -> KitGeometry.ROW_MIN
+                        multiline && (text.compact || text.lines > 0) -> KitGeometry.ROW_MIN
                         multiline -> 96.dp
                         else -> KitGeometry.ROW_MIN
                     },
@@ -340,14 +370,16 @@ internal fun RoomTextField(
                     }
                 },
                 singleLine = !multiline,
+                minLines = text.lines.coerceAtLeast(1),
+                maxLines = if (text.lines > 0) text.lines else if (multiline) Int.MAX_VALUE else 1,
                 visualTransformation = if (text.suggest == null) VisualTransformation.None else mentionTint(appAccent("people").text, appAccent("people").tint ?: appAccent("people").wash(centraidDark())),
                 textStyle = kitTextStyle(textRung).copy(color = if (quietNote) Surface.meta else Surface.ink, textAlign = if (rowMode) TextAlign.End else if (unit) TextAlign.Center else TextAlign.Unspecified),
                 cursorBrush = SolidColor(Surface.ink),
                 keyboardOptions = keyboardOptions,
                 keyboardActions = KeyboardActions(
-                    onDone = if (text.submit_selector_id.isEmpty()) null else ({ onTap(text.submit_selector_id) }),
+                    onDone = if (text.submit_selector_id.isEmpty()) null else ({ submit() }),
                     onNext = if (!inlineCapture) null else ({
-                        onTap(text.submit_selector_id)
+                        submit()
                         focusRequester.requestFocus()
                     }),
                 ),

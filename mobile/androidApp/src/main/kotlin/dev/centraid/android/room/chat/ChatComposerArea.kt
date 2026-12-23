@@ -54,7 +54,7 @@ internal fun ChatComposerArea(
 ) {
     val onTap = env.onTap
     val reader = env.reader
-    val draft = rememberChatDraft(composer, env.onChange)
+    val draft = rememberChatDraft(composer, env.onTap, env.onChange)
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val canDictate = remember(context) { dictation.available }
@@ -91,7 +91,7 @@ internal fun ChatComposerArea(
                 } else {
                     waiting = true
                     draft.set(spoken)
-                    onTap(composer.send_selector_id)
+                    draft.send()
                 }
             }
         })

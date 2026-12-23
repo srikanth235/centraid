@@ -93,12 +93,6 @@ pub fn registry() -> Registry {
             super::reminders::calendar_today,
         )
         .with(Box::new(|key| {
-            if let Some(rest) = key.strip_prefix(FROM_QUICK) {
-                let (starts, title) = rest.split_once('/')?;
-                let mut form = EventForm::new_event(None);
-                form.prefill = Some((title.to_owned(), starts.to_owned()));
-                return Some(Box::new(form));
-            }
             if let Some(rest) = key.strip_prefix("calendar/new/") {
                 let (day, slot) = rest.split_once('/').unwrap_or((rest, ""));
                 parse_ymd(day)?;
@@ -333,6 +327,18 @@ fn save_hidden(door: &dyn Door, hidden: &std::collections::BTreeSet<String>) {
 fn draft_key(door: &dyn Door) -> Option<String> {
     let vault = door.vault_id();
     (!vault.is_empty()).then(|| format!("draft.{vault}.event"))
+}
+
+fn put_event_draft(door: &dyn Door, fields: &Value) {
+    if let Some(key) = draft_key(door) {
+        let payload = json!({
+            "v": 1,
+            "kind": "event",
+            "fields": fields,
+            "saved_at": door.now_ms(),
+        });
+        let _ = door.device_put(&key, &payload.to_string());
+    }
 }
 
 fn quick_draft_key(door: &dyn Door) -> Option<String> {
@@ -1186,9 +1192,7 @@ fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire:
             })),
         });
     }
-    if selecting {
-        row = row.picking(selected);
-    } else {
+    if !selecting {
         row = row.menu(menu).swipe(
             sel,
             &format!("row/{id}/swipe"),
@@ -1916,7 +1920,7 @@ impl RoomScreen for CalendarRoot {
         b.ui.list(list_ids);
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let selection = if list_view && !picked.is_empty() {
+        let selection = if list_view {
             let mut trash = blocks::menu_item(
                 &mut b.sel,
                 "selection/trash",
@@ -1924,7 +1928,10 @@ impl RoomScreen for CalendarRoot {
                 if picked.iter().any(|pick| pick.contains('/')) {
                     Handler::Open(format!("{TRASH_DAYS}{}", picked.join(",")))
                 } else {
-                    Handler::Act(Act::new("entity.trash", json!({ "ids": &picked })))
+                    super::selecting::act(
+                        &picked,
+                        Act::new("entity.trash", json!({ "ids": &picked })),
+                    )
                 },
             );
             trash.destructive = true;
@@ -3955,15 +3962,11 @@ struct EventForm {
     ends_error: Option<String>,
     loaded_values: Vec<String>,
     /// The saved title, which heads an edit as the board draws it.
-    /// What quick add had read: the title, and a start that is a day, a wall time or empty.
-    prefill: Option<(String, String)>,
     /// A quick add never touches the half-written draft of the full editor.
     keeps_draft: bool,
     /// More details is open.
     more: bool,
 }
-
-const FROM_QUICK: &str = "calendar/new-from/";
 
 /// An hour after a `YYYY-MM-DDTHH:MM` start, on the next day when it passes midnight.
 fn hour_after(starts: &str) -> String {
@@ -4238,9 +4241,24 @@ impl RoomScreen for QuickAddRoom {
                 }
             }
             "quick:more" => {
-                let quick = self.read(e.door, &self.typed(e.ui));
-                clear_quick_draft(e.door);
-                Outcome::swap(&format!("{FROM_QUICK}{}/{}", quick.starts, quick.title))
+                let typed = self.typed(e.ui);
+                if !typed.trim().is_empty() {
+                    let quick = self.read(e.door, &typed);
+                    let mut fields = json!({ "route": NEW_EVENT, "title": quick.title });
+                    if !quick.starts.is_empty() {
+                        let all_day = quick.starts.len() == 10;
+                        fields["all_day"] = json!(all_day);
+                        fields["ends"] = json!(if all_day {
+                            quick.starts.clone()
+                        } else {
+                            hour_after(&quick.starts)
+                        });
+                        fields["starts"] = json!(quick.starts);
+                    }
+                    put_event_draft(e.door, &fields);
+                    clear_quick_draft(e.door);
+                }
+                Outcome::swap(NEW_EVENT)
             }
             _ => Outcome::default(),
         }
@@ -5088,7 +5106,6 @@ impl EventForm {
             starts_error: None,
             ends_error: None,
             loaded_values: Vec::new(),
-            prefill: None,
             keeps_draft: false,
             more: false,
         }
@@ -5142,9 +5159,6 @@ impl EventForm {
         if self.editing_id.is_some() {
             return;
         }
-        let Some(key) = draft_key(e.door) else {
-            return;
-        };
         let route = self
             .initial_day
             .as_deref()
@@ -5171,13 +5185,7 @@ impl EventForm {
             "travel": self.travel,
             "zone": self.zone,
         });
-        let payload = json!({
-            "v": 1,
-            "kind": "event",
-            "fields": fields,
-            "saved_at": e.door.now_ms(),
-        });
-        let _ = e.door.device_put(&key, &payload.to_string());
+        put_event_draft(e.door, &fields);
     }
 
     fn values(&self, fields: &super::field::Fields) -> Vec<String> {
@@ -5403,21 +5411,7 @@ impl RoomScreen for EventForm {
             } else {
                 let default_day = self.initial_day.clone().unwrap_or_else(|| b.door.today());
                 let explicit_slot = self.all_day || self.initial_minute.is_some();
-                if let Some((title, starts)) = &self.prefill {
-                    b.ui.fields.get_or("title", title);
-                    if starts.len() == 10 {
-                        self.all_day = true;
-                    }
-                    if !starts.is_empty() {
-                        b.ui.fields.get_or("starts", starts);
-                        let ends = if self.all_day {
-                            starts.clone()
-                        } else {
-                            hour_after(starts)
-                        };
-                        b.ui.fields.get_or("ends", &ends);
-                    }
-                } else if let Some(key) = draft_key(b.door)
+                if let Some(key) = draft_key(b.door)
                     && let Some(raw) = b.door.device_get(&key)
                     && let Ok(parsed) = serde_json::from_str::<Value>(&raw)
                     && let Some(fields) = parsed.get("fields").and_then(Value::as_object)
@@ -5504,10 +5498,6 @@ impl RoomScreen for EventForm {
                     self.calendar_id.clone_from(&first.id);
                 }
                 self.loaded_values = self.values(&b.ui.fields);
-                if self.prefill.is_some() {
-                    // What quick add typed is unsaved: closing asks before dropping it.
-                    self.loaded_values.clear();
-                }
                 self.loaded = true;
             }
         }
@@ -5877,6 +5867,12 @@ impl RoomScreen for EventForm {
             .title(&title_str)
             .ready(additional_blocks)
             .build()
+    }
+
+    fn take_words(&mut self, e: &mut Event<'_>, words: &str) {
+        let line = super::home_add::one_line(words);
+        e.ui.fields.reset("title", line.clone());
+        self.on(e, "title", &Input::Text(line));
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {

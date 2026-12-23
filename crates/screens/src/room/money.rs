@@ -417,7 +417,7 @@ pub(super) fn txn_look(
     } else if txn.title.trim().is_empty() {
         blocks::tinted_glyph_mark("Coin", "app.money")
     } else {
-        blocks::initials_mark(&merchant_initial(&txn.title), "", true)
+        blocks::initials_mark(&merchant_initial(&txn.title), "", false)
     };
     let mut row = blocks::row(sel, key, &payee(&txn.title), tap)
         .meta(&txn_words(txn))
@@ -672,7 +672,7 @@ fn month_overview(
             .mark(blocks::initials_mark(
                 &count.to_string(),
                 "state.amber",
-                true,
+                false,
             ))
             .a11y(&fill(
                 &words::review_banner(EN),
@@ -1445,37 +1445,34 @@ impl RoomScreen for ActivityRoom {
 
         if selecting {
             let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-            let mut categorize = blocks::menu_item(
-                &mut b.sel,
-                "selection/categorize",
-                &words::menu_categorize(EN),
-                Handler::Tag("bulk:categorize".to_owned()),
-            );
-            categorize.enabled = !picked.is_empty();
-            let mut actions = vec![categorize];
-            if !picked.is_empty() {
-                actions.push(blocks::menu_item(
+            let mut actions = vec![
+                blocks::menu_item(
+                    &mut b.sel,
+                    "selection/categorize",
+                    &words::menu_categorize(EN),
+                    Handler::Tag("bulk:categorize".to_owned()),
+                ),
+                blocks::menu_item(
                     &mut b.sel,
                     "selection/organize",
                     &shared::organize(EN),
-                    Handler::Open(super::organize::route(&picked)),
-                ));
-                actions.extend(super::organize::move_item(
-                    &mut b.sel,
-                    "selection/move",
-                    "txn",
-                    &picked,
-                ));
-            }
-            let mut trash_item = blocks::menu_item(
+                    super::selecting::page(&picked, super::organize::route),
+                ),
+            ];
+            actions.extend(super::organize::move_item(
+                &mut b.sel,
+                "selection/move",
+                "txn",
+                &picked,
+            ));
+            let mut trash = blocks::menu_item(
                 &mut b.sel,
                 "selection/trash",
                 &shared::trash_move(EN),
                 Handler::Tag("bulk:trash".to_owned()),
             );
-            trash_item.destructive = true;
-            trash_item.enabled = !picked.is_empty();
-            actions.push(trash_item);
+            trash.destructive = true;
+            actions.push(trash);
             let label = words::selected_count(EN, b.ui.picked_count() as u64);
             frame = frame.selection(&mut b.sel, b.ui, &label, actions);
         } else {
@@ -1556,7 +1553,6 @@ impl RoomScreen for ActivityRoom {
                     &crate::kit::civil::heading(EN, &day, &today),
                 )
                 .style(wire::RoomSectionStyle::Day)
-                .tone(wire::RoomTone::Accent)
                 .count_label(&total)
                 .blocks(rows);
                 if index == last && answer.next.is_some() {
@@ -4234,6 +4230,10 @@ impl RoomScreen for TxnForm {
         }
         self.dirty = true;
         self.persist_draft(door);
+    }
+
+    fn take_words(&mut self, e: &mut Event<'_>, words: &str) {
+        self.on(e, "title", &Input::Text(super::home_add::one_line(words)));
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
@@ -7518,7 +7518,6 @@ impl RoomScreen for RulesRoom {
                     )
                     .title_mono()
                     .meta(&meta)
-                    .chevron()
                     .menu(menu)
                     .swipe(
                         &mut b.sel,

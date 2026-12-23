@@ -194,7 +194,7 @@ internal fun RoomFormBlock(
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = inset),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = if (field.text?.kind == RoomTextKind.ROOM_TEXT_KIND_PARAGRAPH) Alignment.Top else Alignment.CenterVertically,
                         ) {
                             field.icon?.let {
                                 RoomMarkView(RoomMark(glyph = it), onTap, size = 32.dp)

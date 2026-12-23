@@ -21,6 +21,11 @@ struct CentraidIconView: View {
     var strokeWidth: CGFloat = CentraidGeometry.appMarkStroke
     /// A toggle that is on: the outline is filled in the same ink.
     var solid: Bool = false
+    /// A symbol beside words grows with them, up to twice its size.
+    var grows: Bool = false
+
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
+    private var growth: CGFloat { grows ? min(max(textScale, 1), 2) : 1 }
 
     var body: some View {
         Canvas { context, canvasSize in
@@ -42,7 +47,7 @@ struct CentraidIconView: View {
                         // default: a mitred corner at 1.6 on a 16pt mark reads
                         // as a spike.
                         style: StrokeStyle(
-                            lineWidth: strokeWidth,
+                            lineWidth: strokeWidth * growth,
                             lineCap: .round,
                             lineJoin: .round
                         )
@@ -50,7 +55,7 @@ struct CentraidIconView: View {
                 }
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: size * growth, height: size * growth)
         .accessibilityHidden(true)
     }
 }

@@ -211,38 +211,33 @@ message RoomStatusLine {
   reserved 7;
 }
 
+// What a search is doing ("Searching…", "Including results for …") is the header's subtitle.
 message RoomSearch {
+  reserved 5, 10;
+  reserved "corrected", "feedback";
   bool open = 1;
   string selector_id = 2;
   string term = 3;
   string placeholder = 4;
-  string corrected = 5;
   string close_selector_id = 6;
   repeated RoomRow containers = 7;
   RoomRow ask = 8;
   // Highest shell text-change seq Rust has accepted for this search input.
   uint64 accepted_seq = 9;
-  string feedback = 10;
   string scope_label = 11;
   repeated RoomRow recent = 12;
   // Keep the text as typed: no automatic capital on its first letter.
   bool verbatim = 13;
 }
 
+// While the member selects, the header holds the count ("Select items", then "3 selected"), "…" and Done.
 message RoomSelection {
-  reserved 4;
-  reserved "select_all_selector_id";
+  reserved 2, 4, 7, 8;
+  reserved "label", "select_all_selector_id", "more", "icon_bar";
   bool on = 1;
-  string label = 2;
   uint32 count = 3;
   string done_selector_id = 5;
   repeated RoomMenuItem actions = 6;
-  // The "…" beside Done: Select all.
-  RoomMenu more = 7;
-  // An icon toolbar at the foot (Photos): the first action in a circle at the leading edge, `label`
-  // centred, the last action in a circle at the trailing edge. `more` ("…") and Done stay in the
-  // header.
-  bool icon_bar = 8;
 }
 
 message RoomPlace {
@@ -772,10 +767,10 @@ message RoomFilterMenu {
 message RoomGlyph {
   string icon = 1;
   string hue_key = 2;
-  // A tinted round mark: the hue's wash behind a glyph in the hue (Money's categories).
+  // The hue's wash behind a glyph in the hue (Money's categories).
   bool tinted = 60;
-  // A solid hue tile with the glyph in white (a trashed row's mark).
-  bool filled = 61;
+  reserved 61;
+  reserved "filled";
   // The brand mark with some rooms lit, drawn in place of `icon` (Welcome's rows, the setup card).
   CourtyardMark mark = 62;
 }
@@ -1130,6 +1125,8 @@ message RoomText {
   bool row = 9;
   // A paragraph that starts as one line and grows (a photo's caption), not the three-line box.
   bool compact = 10;
+  // The paragraph's box keeps this many lines and its text scrolls inside, so nothing under it moves.
+  uint32 lines = 11;
 }
 
 message RoomMoney {
@@ -1659,13 +1656,12 @@ message RoomConfirm {
 }
 
 message RoomAttachments {
-  reserved 4;
-  reserved "next_page_selector_id";
+  reserved 4, 5;
+  reserved "next_page_selector_id", "empty";
   string heading = 1;
   repeated RoomRow items = 2;
+  // The card's last row, "Add attachment", opens this.
   RoomMenu add = 3;
-  // The one quiet line when nothing is attached.
-  string empty = 5;
 }
 
 enum RoomSaysSource {
@@ -1707,6 +1703,9 @@ message RoomCategoryGrid {
   reserved 2, 20;
   reserved "bar", "card";
   repeated RoomCategoryTile tiles = 1;
+  // An app's mark over one word, four to a row, with no counts (Home's Add). At the largest text the
+  // tiles are the rows of one list.
+  bool choices = 3;
 }
 
 message RoomCategoryTile {
@@ -1965,6 +1964,8 @@ message RoomDocCard {
   // The document itself, small (a PDF's first page, an image), named by the document's id for the
   // shell to resolve; absent draws `glyph`.
   RoomThumb thumb = 9;
+  // While the room is selecting: a round box at the card's top right, filled with a tick when `selected`.
+  bool picking = 10;
 }
 
 message RoomPhotoShelf {
@@ -2184,6 +2185,9 @@ message RoomDismissed {}
 
 message RoomTap {
   string selector_id = 1;
+  // A tap that sends what a field holds. The shell empties the field at once and counts that as `seq`.
+  string field_selector_id = 2;
+  uint64 seq = 3;
 }
 
 message RoomChange {

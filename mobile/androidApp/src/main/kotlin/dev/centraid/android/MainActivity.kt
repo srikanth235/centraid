@@ -304,7 +304,7 @@ public class MainActivity : FragmentActivity() {
         val incoming = intent ?: return
         val failed = incoming.getIntExtra(dev.centraid.android.share.ShareInReceiverActivity.EXTRA_FAILED_ITEMS, 0)
         if (failed > 0) {
-            open.rooms.appendNotice(KitWords.shareInFailed(failed))
+            open.rooms.tell(KitWords.shareInFailed(failed))
             incoming.removeExtra(dev.centraid.android.share.ShareInReceiverActivity.EXTRA_FAILED_ITEMS)
             setIntent(incoming)
         }

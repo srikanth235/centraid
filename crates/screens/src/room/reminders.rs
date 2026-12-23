@@ -20,6 +20,7 @@ use crate::strings::{Locale, fill, home as home_words, reminders as words, share
 
 pub const REMINDERS: &str = "reminders";
 pub const NEW_LIST: &str = "reminders/lists/new";
+pub(super) const NEW_TASK: &str = "reminders/new";
 pub const TRASH: &str = "reminders/trash";
 pub const CATCH_UP: &str = "reminders/catch-up";
 const TODAY_VIEW: &str = view::TODAY;
@@ -142,6 +143,7 @@ pub fn registry() -> Registry {
                     })
                 })
         }))
+        .exact(NEW_TASK, || Box::new(TaskForm::new_task()))
         .exact(NEW_LIST, || Box::new(ListStyleForm::default()))
         .exact(CATCH_UP, || Box::new(CatchUp::default()))
         .with(Box::new(|key| {
@@ -626,15 +628,26 @@ pub(super) fn task_look(
     row
 }
 
-fn task_selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wire::RoomMenuItem> {
-    if ids.is_empty() {
-        return Vec::new();
+/// While a reminder is being typed the funnel offers no Select, which would take the typed words away.
+fn funnel_key(
+    page: frame::Frame,
+    b: &mut Build<'_>,
+    menu: wire::RoomMenu,
+    capturing: bool,
+) -> frame::Frame {
+    if capturing {
+        page.filter(&mut b.sel, menu, Vec::new(), b.ui)
+    } else {
+        page.filter_select(&mut b.sel, menu, Vec::new(), b.ui)
     }
+}
+
+fn task_selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wire::RoomMenuItem> {
     let mut trash = blocks::menu_item(
         sel,
         "selection/trash",
         &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": ids }))),
+        super::selecting::act(ids, Act::new("entity.trash", json!({ "ids": ids }))),
     );
     trash.destructive = true;
     let mut actions = vec![
@@ -642,7 +655,7 @@ fn task_selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wi
             sel,
             "selection/organize",
             &shared::organize(EN),
-            Handler::Open(super::organize::route(ids)),
+            super::selecting::page(ids, super::organize::route),
         ),
         blocks::menu_item(
             sel,
@@ -652,14 +665,17 @@ fn task_selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wi
             } else {
                 words::action_star(EN)
             },
-            Handler::Act(Act::new(
-                if unstar {
-                    "flag.clear/starred"
-                } else {
-                    "flag.set/starred"
-                },
-                json!({ "flag": "starred", "ids": ids }),
-            )),
+            super::selecting::act(
+                ids,
+                Act::new(
+                    if unstar {
+                        "flag.clear/starred"
+                    } else {
+                        "flag.set/starred"
+                    },
+                    json!({ "flag": "starred", "ids": ids }),
+                ),
+            ),
         ),
         trash,
     ];
@@ -786,12 +802,11 @@ impl RoomScreen for RemindersRoot {
                     &l.title,
                     Handler::Open(format!("reminders/list/{}", l.id)),
                 )
-                .mark(blocks::round_glyph_mark(
+                .mark(blocks::glyph_mark(
                     l.icon.as_deref().unwrap_or("List"),
                     centraid_design::list_color_key(&l.id, l.color.as_deref()),
                 ))
                 .trailing(&open.to_string(), wire::RoomTone::Neutral)
-                .chevron()
                 .menu(menu)
                 .swipe(
                     &mut b.sel,
@@ -810,9 +825,8 @@ impl RoomScreen for RemindersRoot {
                 &words::inbox_title(EN),
                 Handler::Open("reminders/inbox".to_owned()),
             )
-            .mark(blocks::round_glyph_mark("Inbox", "graphite"))
+            .mark(blocks::glyph_mark("Inbox", "graphite"))
             .trailing(&counts.inbox.to_string(), wire::RoomTone::Neutral)
-            .chevron()
             .into_block(),
         );
         if holds || !lists.is_empty() || counts.inbox > 0 {
@@ -823,7 +837,7 @@ impl RoomScreen for RemindersRoot {
                     &words::add_list(EN),
                     Handler::Open(NEW_LIST.to_owned()),
                 )
-                .mark(blocks::round_glyph_mark("Plus", "app.reminders"))
+                .mark(blocks::glyph_mark("Plus", "app.reminders"))
                 .add()
                 .into_block(),
             );
@@ -1174,11 +1188,11 @@ impl RoomScreen for SmartListPage {
             return page.ready(content).build();
         }
         if let Some(funnel) = funnel {
-            page = page.filter_select(&mut b.sel, funnel, Vec::new(), b.ui);
+            page = funnel_key(page, b, funnel, self.capturing);
             if let Some(shown) = today_shown {
                 page = view_chip(page, &mut b.sel, shown, true);
             }
-        } else if !filtered.is_empty() {
+        } else if !filtered.is_empty() && !self.capturing {
             let only = view::select_only(&mut b.sel);
             page = page.filter_select(&mut b.sel, only, Vec::new(), b.ui);
         }
@@ -1305,7 +1319,7 @@ impl RoomScreen for InboxList {
         let mut page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&words::inbox_title(EN))
             .back(&mut b.sel, &words::app_title(EN));
-        if !answer.rows.is_empty() {
+        if !answer.rows.is_empty() && !self.capturing {
             let only = view::select_only(&mut b.sel);
             page = page.filter_select(&mut b.sel, only, Vec::new(), b.ui);
         }
@@ -1411,10 +1425,29 @@ fn capture_row(b: &mut Build<'_>, home: &str) -> [wire::RoomBlock; 2] {
     [row, staged::keys(b, read.is_some(), home)]
 }
 
+/// Selecting would take the words being typed off the page.
+fn drop_select(blocks: &mut [wire::RoomBlock]) {
+    use wire::room_block::Kind;
+    for block in blocks {
+        match block.kind.as_mut() {
+            Some(Kind::Section(section)) => drop_select(&mut section.blocks),
+            Some(Kind::Row(row)) => {
+                for section in row.menu.iter_mut().flat_map(|menu| &mut menu.sections) {
+                    section
+                        .items
+                        .retain(|item| !item.selector_id.ends_with("/menu/select"));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The row joins the list's own card as its last row when the page ends in one; else it stands in a
 /// card of its own.
 fn place_capture(b: &mut Build<'_>, content: &mut Vec<wire::RoomBlock>, row: wire::RoomBlock) {
     use wire::room_block::Kind;
+    drop_select(content);
     if let Some(Kind::Section(section)) = content.last_mut().and_then(|block| block.kind.as_mut())
         && !section.blocks.is_empty()
         && section
@@ -1861,8 +1894,8 @@ impl RoomScreen for TaskListDetail {
         let mut page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&list.title)
             .subtitle(&open.unwrap_or_default())
-            .back(&mut b.sel, &words::app_title(EN))
-            .filter_select(&mut b.sel, funnel, Vec::new(), b.ui);
+            .back(&mut b.sel, &words::app_title(EN));
+        page = funnel_key(page, b, funnel, self.capturing);
         page = view_chip(page, &mut b.sel, shown, false);
         page = if self.capturing {
             capture_key(page, &mut b.sel, true)
@@ -3398,8 +3431,23 @@ fn alert_options(selected: &str, day_only: bool, cycle: civil::HourCycle) -> Vec
     options
 }
 
+/// The new reminder's text fields, as the form and its draft name them.
+const TASK_TEXTS: [&str; 8] = [
+    "title",
+    "due",
+    "url",
+    "notes",
+    "location_name",
+    "location_lat",
+    "location_lon",
+    "location_radius_m",
+];
+const TASK_DRAFT: &str = "task";
+
 struct TaskForm {
+    /// Empty for a new reminder.
     editing_id: String,
+    drafted: bool,
     expected_rev: Option<i64>,
     parent_id: Option<String>,
     loaded_parent: Option<String>,
@@ -3435,6 +3483,7 @@ impl TaskForm {
     fn edit_task(id: String) -> Self {
         Self {
             editing_id: id,
+            drafted: false,
             expected_rev: None,
             parent_id: None,
             loaded_parent: None,
@@ -3467,17 +3516,93 @@ impl TaskForm {
         }
     }
 
+    fn new_task() -> Self {
+        Self {
+            all_day: true,
+            ..Self::edit_task(String::new())
+        }
+    }
+
+    fn is_new(&self) -> bool {
+        self.editing_id.is_empty()
+    }
+
+    fn heading(&self) -> String {
+        if self.is_new() {
+            words::new_task(EN)
+        } else {
+            words::edit_task(EN)
+        }
+    }
+
+    fn keep_draft(&mut self, e: &Event<'_>) {
+        let mut held = Map::new();
+        for name in TASK_TEXTS {
+            held.insert(
+                name.to_owned(),
+                json!(e.ui.fields.value(name).unwrap_or("")),
+            );
+        }
+        for (name, value) in [
+            ("priority", &self.priority),
+            ("repeat", &self.repeat),
+            ("alert", &self.alert),
+            ("alert2", &self.alert2),
+            ("location_proximity", &self.location_proximity),
+        ] {
+            held.insert(name.to_owned(), json!(value));
+        }
+        held.insert("parent_id".to_owned(), json!(self.parent_id));
+        held.insert("all_day".to_owned(), json!(self.all_day));
+        self.drafted = super::draft::write(e.door, TASK_DRAFT, &Value::Object(held));
+    }
+
+    fn restore_draft(&mut self, b: &mut Build<'_>) {
+        let Some(held) = super::draft::read(b.door, TASK_DRAFT) else {
+            return;
+        };
+        let text = |name: &str| held.get(name).and_then(Value::as_str);
+        for name in TASK_TEXTS {
+            b.ui.fields.get_or(name, text(name).unwrap_or(""));
+        }
+        for (name, value) in [
+            ("priority", &mut self.priority),
+            ("repeat", &mut self.repeat),
+            ("alert", &mut self.alert),
+            ("alert2", &mut self.alert2),
+            ("location_proximity", &mut self.location_proximity),
+        ] {
+            if let Some(held) = text(name) {
+                held.clone_into(value);
+            }
+        }
+        self.parent_id = text("parent_id").map(str::to_owned);
+        self.all_day = held.get("all_day").and_then(Value::as_bool).unwrap_or(true);
+        self.drafted = true;
+    }
+
+    fn add(&mut self, e: &mut Event<'_>) -> Outcome {
+        let Some(mut payload) = self.payload(e) else {
+            return Outcome::default();
+        };
+        payload.insert("parent_id".to_owned(), json!(self.parent_id));
+        if !e.ui.fields.value("due").unwrap_or("").is_empty() {
+            e.door.want_alerts();
+        }
+        match e.door.act(&Act::new("task.add", Value::Object(payload))) {
+            Ok(done) => {
+                super::draft::clear(e.door, TASK_DRAFT);
+                Outcome {
+                    nav: super::screen::Nav::Pop,
+                    ..Outcome::done(&words::status_task_created(EN), done.undo)
+                }
+            }
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+
     fn values(&self, fields: &super::field::Fields) -> Vec<String> {
-        let mut values = fields.values(&[
-            "title",
-            "due",
-            "url",
-            "notes",
-            "location_name",
-            "location_lat",
-            "location_lon",
-            "location_radius_m",
-        ]);
+        let mut values = fields.values(&TASK_TEXTS);
         values.extend([
             self.priority.clone(),
             self.starred.to_string(),
@@ -3593,7 +3718,7 @@ impl TaskForm {
 
     fn failed(&self, b: &mut Build<'_>, sentence: &str) -> wire::Room {
         room(wire::RoomKind::Editor, &self.key())
-            .title(&words::edit_task(EN))
+            .title(&self.heading())
             .failed(&mut b.sel, sentence, &shared::kit_retry(EN))
             .build()
     }
@@ -4010,16 +4135,25 @@ impl TaskForm {
 
 impl RoomScreen for TaskForm {
     fn key(&self) -> String {
-        format!("reminders/task/{}/edit", self.editing_id)
+        if self.is_new() {
+            NEW_TASK.to_owned()
+        } else {
+            format!("reminders/task/{}/edit", self.editing_id)
+        }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         if !self.loaded {
-            let id = self.editing_id.clone();
-            if let Err(sentence) = self.load_task(b, &id) {
-                return self.failed(b, &sentence);
+            if self.is_new() {
+                self.loaded_values = self.values(&b.ui.fields);
+                self.restore_draft(b);
+            } else {
+                let id = self.editing_id.clone();
+                if let Err(sentence) = self.load_task(b, &id) {
+                    return self.failed(b, &sentence);
+                }
+                self.loaded_values = self.values(&b.ui.fields);
             }
-            self.loaded_values = self.values(&b.ui.fields);
             self.loaded = true;
         }
         if std::mem::take(&mut self.stale_rev) {
@@ -4131,7 +4265,10 @@ impl RoomScreen for TaskForm {
         if !self.is_subtask {
             fields.push(self.list_field(b, &lists));
         }
-        fields.push(form::toggle(&mut b.sel, "star", &words::row_star(EN), self.starred).build());
+        if !self.is_new() {
+            fields
+                .push(form::toggle(&mut b.sel, "star", &words::row_star(EN), self.starred).build());
+        }
         fields.push(self.priority_field(b));
         fields
             .push(form::disclosure(&mut b.sel, "more", &words::field_more(EN), self.more).build());
@@ -4154,33 +4291,49 @@ impl RoomScreen for TaskForm {
                 cancel: Handler::Tag("form:cancel".to_owned()),
                 save_enabled: !self.date_needs_review,
                 dirty,
-                drafted: false,
+                drafted: self.drafted,
             },
         );
         let organise = if self.is_subtask { "star" } else { "parent_id" };
         form::cards(&mut fields, &["due", organise, "more"]);
         let form_block = form::form(fields, Vec::new(), Save::Explicit(save_spec));
         let mut room_blocks = vec![form_block];
-        if self.more {
+        if self.more && !self.is_new() {
             match self.more_blocks(b) {
                 Ok(blocks) => room_blocks.extend(blocks),
                 Err(sentence) => return self.failed(b, &sentence),
             }
         }
         room(wire::RoomKind::Editor, &self.key())
-            .title(&words::edit_task(EN))
+            .title(&self.heading())
             .ready(room_blocks)
             .build()
     }
 
+    fn take_words(&mut self, e: &mut Event<'_>, words: &str) {
+        e.ui.fields.reset("title", super::home_add::one_line(words));
+        self.keep_draft(e);
+    }
+
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        let outcome = self.handle(e, tag, input);
+        if self.is_new() && outcome.nav == super::screen::Nav::Stay && tag != "form:save" {
+            self.keep_draft(e);
+        }
+        outcome
+    }
+}
+
+impl TaskForm {
+    fn handle(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if super::mention::pick(&mut e.ui.fields, "notes", tag).is_some() {
             return Outcome::default();
         }
         let id = self.editing_id.clone();
-        if let Some(outcome) = super::attachments::on(e, tag, input, &id)
-            .or_else(|| super::organize::tag_on(e, std::slice::from_ref(&id), tag))
-            .or_else(|| capture_on(&mut self.capturing, e, tag, input, Landing::Under(&id)))
+        if !self.is_new()
+            && let Some(outcome) = super::attachments::on(e, tag, input, &id)
+                .or_else(|| super::organize::tag_on(e, std::slice::from_ref(&id), tag))
+                .or_else(|| capture_on(&mut self.capturing, e, tag, input, Landing::Under(&id)))
         {
             self.stale_rev = true;
             return outcome;
@@ -4189,6 +4342,7 @@ impl RoomScreen for TaskForm {
             return outcome;
         }
         match tag {
+            "title" if self.is_new() => Outcome::default(),
             "title" => {
                 if let Input::Text(text) = input {
                     let read = extract_typed_date(
@@ -4305,6 +4459,9 @@ impl RoomScreen for TaskForm {
                 } else {
                     self.date_error = Some(words::date_invalid(EN));
                 }
+                if self.is_new() {
+                    return Outcome::default();
+                }
                 let title = e.ui.fields.value("title").unwrap_or("").to_owned();
                 if contains_date_word(&title) {
                     self.preview_confirm = valid_quick_date(text);
@@ -4318,7 +4475,13 @@ impl RoomScreen for TaskForm {
                 }
                 Outcome::default()
             }
-            "form:cancel" => Outcome::pop(),
+            "form:cancel" => {
+                if self.is_new() {
+                    super::draft::clear(e.door, TASK_DRAFT);
+                }
+                Outcome::pop()
+            }
+            "form:save" if self.is_new() => self.add(e),
             "form:save" => {
                 if self.date_needs_review {
                     return Outcome::refuse(&words::ambiguous_date_review(EN));

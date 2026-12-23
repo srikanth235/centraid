@@ -57,9 +57,9 @@ struct CoreTransferView: View {
                         .padding(.top, 4)
                     }
                 }
-                StatusLineView(status: state.status, identifier: "transfer-status-action")
             }
         }
+        .overlay(alignment: .bottom) { StatusLineView(status: state.status, identifier: "transfer-status-action") }
         .environment(\.appAccent, AppAccent(state.appID))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("\(state.appID)-transfer")

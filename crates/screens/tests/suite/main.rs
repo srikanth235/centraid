@@ -32,6 +32,7 @@ mod golden_notes_docs;
 mod health_edit_form;
 mod health_vitals_period;
 mod history_rows;
+mod home_add;
 mod home_search;
 mod hour_cycle;
 mod icon_keys;

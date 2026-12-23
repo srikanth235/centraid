@@ -244,15 +244,6 @@ final class ChatShellTests: XCTestCase {
         XCTAssertFalse(dictation.listening)
     }
 
-    func testAFieldDrawnAgainResumesAfterTheCoresCountAndOnlyATakenSendEmptiesIt() {
-        var sync = RoomTextSync()
-        XCTAssertEqual(ChatDraft.appear(remote: "half a thought", acceptedSeq: 9, sync: &sync), "half a thought")
-        XCTAssertEqual(sync.nextSeq(), 10)
-
-        XCTAssertEqual(ChatDraft.afterSend(draft: "half a thought", streaming: false), "")
-        XCTAssertEqual(ChatDraft.afterSend(draft: "half a thought", streaming: true), "half a thought")
-    }
-
     func testASetupCardDrawsAChoiceSideBySideAndLowStorageAsOneOutlinedKey() {
         XCTAssertEqual(ChatSetupKeys.of(phase: .askMobileData, actions: 2), .choice)
         XCTAssertEqual(ChatSetupKeys.of(phase: .askMobileData, actions: 1), .stacked)

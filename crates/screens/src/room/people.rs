@@ -1484,29 +1484,28 @@ impl RoomScreen for PeopleList {
         if b.ui.selecting() {
             let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
             let count = u64::try_from(picked.len()).unwrap_or(u64::MAX);
-            let mut bulk_actions = Vec::new();
-            if !picked.is_empty() {
-                bulk_actions.push(blocks::menu_item(
+            let mut bulk_trash = blocks::menu_item(
+                &mut b.sel,
+                "selection/trash",
+                &shared::trash_move(EN),
+                Handler::Tag("bulk:trash".to_owned()),
+            );
+            bulk_trash.destructive = true;
+            let bulk_actions = vec![
+                blocks::menu_item(
                     &mut b.sel,
                     "selection/organize",
                     &shared::organize(EN),
-                    Handler::Open(super::organize::route(&picked)),
-                ));
-                bulk_actions.push(blocks::menu_item(
+                    super::selecting::page(&picked, super::organize::route),
+                ),
+                blocks::menu_item(
                     &mut b.sel,
                     "selection/star",
                     &words::menu_star(EN),
                     Handler::Tag("bulk:star".to_owned()),
-                ));
-                let mut bulk_trash = blocks::menu_item(
-                    &mut b.sel,
-                    "selection/trash",
-                    &shared::trash_move(EN),
-                    Handler::Tag("bulk:trash".to_owned()),
-                );
-                bulk_trash.destructive = true;
-                bulk_actions.push(bulk_trash);
-            }
+                ),
+                bulk_trash,
+            ];
             frame = frame.selection(
                 &mut b.sel,
                 b.ui,
@@ -2555,7 +2554,6 @@ impl RoomScreen for TouchKindSheet {
                     &kind.title,
                     Handler::Tag(format!("touch-kind:{}", kind.id)),
                 )
-                .chevron()
                 .into_block()
             })
             .collect();
@@ -3689,6 +3687,12 @@ impl RoomScreen for PersonForm {
             .build()
     }
 
+    fn take_words(&mut self, e: &mut Event<'_>, words: &str) {
+        let line = super::home_add::one_line(words);
+        e.ui.fields.reset("name", line.clone());
+        self.on(e, "name", &Input::Text(line));
+    }
+
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if super::mention::pick_any(&mut e.ui.fields, &PROSE, tag).is_some() {
             self.persist_draft(e);
@@ -4075,7 +4079,6 @@ impl RoomScreen for ListsPage {
                 )
                 .meta(&words::people_count(EN, n))
                 .mark(blocks::glyph_mark("List", "people"))
-                .chevron()
                 .menu(menu)
                 .swipe(
                     &mut b.sel,

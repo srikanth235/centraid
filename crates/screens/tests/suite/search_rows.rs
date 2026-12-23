@@ -303,3 +303,24 @@ fn a_workout_is_found_by_the_name_on_screen_its_kind_and_its_own_title() {
         assert!(!found.contains(other), "{term}: {found}");
     }
 }
+
+#[test]
+fn a_corrected_search_says_so_under_the_title_and_nowhere_else() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "corrected-search");
+    made(
+        &handle,
+        "note.create",
+        json!({ "title": "Dentist on Tuesday", "body": "Ask about the crown", "format": "plain" }),
+    );
+    for key in ["notes", "home"] {
+        let found = searched(&handle, key, "dentsit");
+        assert!(
+            found.contains("subtitle=\"Including results for “dentist”\""),
+            "{key}: {found}"
+        );
+        assert_eq!(found.matches("Including results").count(), 1, "{key}");
+        let exact = searched(&handle, key, "crown");
+        assert!(!exact.contains("Including results"), "{key}: {exact}");
+    }
+}

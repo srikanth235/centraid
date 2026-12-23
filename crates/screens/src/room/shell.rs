@@ -80,6 +80,7 @@ pub fn registry_with(secrets: &VaultSecrets) -> Registry {
         .merge(super::chat::registry())
         .merge(super::trash::registry())
         .merge(super::home::registry())
+        .merge(super::home_add::registry())
         .merge(super::setup::registry())
 }
 
