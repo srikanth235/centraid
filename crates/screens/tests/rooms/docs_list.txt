@@ -38,7 +38,7 @@ room app_place key="docs"
     tab "Starred" sym="Star" #tab/starred
     menu title="Docs" sheet #band/more/menu
       section
-        item "Connect a folder" secondary="Changes on your phone come in. Nothing is sent back." sym="Refresh" chevron #more/follow-files
+        item "Choose a folder" secondary="Brings in files. Nothing is sent back." sym="Refresh" chevron #more/follow-files
         item "Connected folders" secondary="Folders read from Files" sym="Folder" chevron #more/followed
         item "Export" secondary="Your files as one archive" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
@@ -59,7 +59,7 @@ room app_place key="docs"
               item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002043/menu/select
             section
               item "Move to trash" sym="Trash" destructive #doc/01900000-0000-7000-8000-000000002043/menu/trash
-        card #doc/01900000-0000-7000-8000-000000002042 "Budget.xlsx" meta="Today · 2\u{a0}KB" badge="XLSX" sym="Table"
+        card #doc/01900000-0000-7000-8000-000000002042 "Budget" meta="Today · 2\u{a0}KB" badge="XLSX" sym="Table"
           menu #doc/01900000-0000-7000-8000-000000002042/menu
             section
               item "Share" sym="Share" #doc/01900000-0000-7000-8000-000000002042/menu/share
@@ -87,7 +87,7 @@ room app_place key="docs"
               item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002041/menu/select
             section
               item "Move to trash" sym="Trash" destructive #doc/01900000-0000-7000-8000-000000002041/menu/trash
-        card #doc/01900000-0000-7000-8000-000000002040 "W-2 Form.pdf" meta="Today · 1\u{a0}KB" badge="PDF" sym="FileText"
+        card #doc/01900000-0000-7000-8000-000000002040 "W-2 Form" meta="Today · 1\u{a0}KB" badge="PDF" sym="FileText"
           menu #doc/01900000-0000-7000-8000-000000002040/menu
             section
               item "Share" sym="Share" #doc/01900000-0000-7000-8000-000000002040/menu/share

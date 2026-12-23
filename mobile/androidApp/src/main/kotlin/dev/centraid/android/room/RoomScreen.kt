@@ -634,6 +634,7 @@ private fun RoomStandardLayout(
                     .fillMaxWidth()
                     .readableColumn()
                     .bandStrip()
+                    .then(if (room.action_bar != null) Modifier.background(roomGround(room)) else Modifier)
                     .onSizeChanged { footerHeightPx = it.height }
                     .navigationFootPadding()
                     .testTag("room-glass-footer"),
@@ -1116,10 +1117,11 @@ private fun RoomFilterChipBar(chip: RoomChip, onTap: (String) -> Unit) {
 
 @Composable
 private fun RoomActionBarSlot(bar: RoomActionBar, onTap: (String) -> Unit) {
-    Box(Modifier.fillMaxWidth().bandFloor(), contentAlignment = Alignment.Center) {
+    Column(Modifier.fillMaxWidth()) {
+        RoomHairline()
         Row(
-            Modifier.bandGround(CircleShape).padding(horizontal = 8.dp, vertical = 4.dp).testTag("room-action-bar"),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("room-action-bar"),
+            horizontalArrangement = Arrangement.SpaceAround,
         ) {
             bar.keys.forEach { key ->
                 IconKey(
@@ -1132,6 +1134,7 @@ private fun RoomActionBarSlot(bar: RoomActionBar, onTap: (String) -> Unit) {
                         key.on -> appAccent("").fill
                         else -> Surface.ink
                     },
+                    solid = key.on,
                     onPress = { onTap(key.selector_id) },
                 )
             }

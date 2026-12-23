@@ -77,7 +77,7 @@ struct RoomBlockView: View {
         case .figure(let figure)?:
             RoomFigureBlock(figure: figure, onTap: callbacks.tap)
         case .prose(let prose)?:
-            RoomProseBlock(prose: prose, onTap: callbacks.tap)
+            RoomProseBlock(prose: prose, onTap: callbacks.tap, onCanvas: callbacks.canvas)
         case .media(let media)?:
             RoomMediaBlock(media: media, onTap: callbacks.tap)
         case .progress(let progress)?:
@@ -326,11 +326,12 @@ struct RoomThumbMark: View {
                 if let location {
                     ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, targetEdge: size)
                 } else {
-                    CentraidIconView(iconKey: thumb.contentHash.isEmpty ? "Image" : "File", tint: Surface.meta, size: size * 0.5)
+                    CentraidIconView(iconKey: "Image", tint: Surface.meta, size: size * 0.5)
                 }
                 if !thumb.contentHash.isEmpty { DocPreviewView(thumb: thumb, picturesOnly: true) }
             }
             .clipShape(shape)
+            .overlay { shape.strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline) }
             .accessibilityLabel(thumb.alt)
             .task(id: thumb.ref) {
                 guard let resolve = photoPaths, RoomStore.isOpaquePhotoReference(thumb.ref) else { return }
@@ -2372,9 +2373,13 @@ extension EnvironmentValues {
 struct RoomProseBlock: View {
     let prose: Centraid_Core_V1_RoomProse
     let onTap: (String) -> Void
+    var onCanvas: (Centraid_Core_V1_RoomCanvasEvent) -> Void = { _ in }
 
     @Environment(\.proseCard) private var card
     @Environment(\.rowInCard) private var inCard
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var places = ProsePlaces()
 
     private var inset: CGFloat { inCard == .no ? CentraidGeometry.pageMargin : 14 }
 
@@ -2450,24 +2455,49 @@ struct RoomProseBlock: View {
         }
     }
 
+    /// The words a tap can land in: the formatted lines, or plain words as one line.
+    private var tapLines: [Centraid_Core_V1_RoomRichLine] {
+        if !prose.rich.isEmpty { return prose.rich }
+        var line = Centraid_Core_V1_RoomRichLine()
+        var words = Centraid_Core_V1_RoomRichSpan()
+        words.text = prose.text
+        line.spans = [words]
+        return [line]
+    }
+
+    private func edit(at tap: ProseTap?, in lines: [Centraid_Core_V1_RoomRichLine]) {
+        guard let tap else { return onTap(prose.editSelectorID) }
+        let line = lines[tap.line]
+        let role: KitType = line.kind == .heading && line.level <= 2 ? .section : .row
+        var event = Centraid_Core_V1_RoomCanvasEvent()
+        event.selectorID = prose.editSelectorID
+        event.proseTap.line = UInt32(tap.line)
+        event.proseTap.within = UInt32(tap.offset(
+            in: line.spans.map(\.text).joined(), font: Theme.uiFont(role.role, scheme, typeSize)
+        ))
+        onCanvas(event)
+    }
+
     private var editableWords: some View {
-        Group {
+        let lines = tapLines
+        return Group {
             if !prose.rich.isEmpty {
-                KitRichText(lines: prose.rich, onTap: onTap)
+                KitRichText(lines: prose.rich, places: places, onTap: onTap)
             } else {
                 Text(prose.text)
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
                     .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ProsePlaces.space)) } action: {
+                        places.frames[0] = $0
+                    }
             }
         }
         .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
         .padding(.horizontal, 22)
         .padding(.vertical, 20)
         .background(Surface.card, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .modifier(KitEditProse(lines: prose.rich, label: KitWords.DOC_EDITOR_BODY) { _ in
-            onTap(prose.editSelectorID)
-        })
+        .modifier(KitEditProse(lines: lines, label: KitWords.DOC_EDITOR_BODY, places: places) { edit(at: $0, in: lines) })
         .modifier(RoomOptionalA11y(label: prose.text.isEmpty ? KitWords.DOC_EDITOR_BODY : ""))
         .accessibilityIdentifier(prose.editSelectorID)
         .padding(.horizontal, CentraidGeometry.pageMargin)

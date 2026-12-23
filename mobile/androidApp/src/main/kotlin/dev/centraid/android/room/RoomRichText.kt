@@ -64,6 +64,9 @@ import dev.centraid.design.CentraidCatalog
 
 internal class ProseTap(val offset: Int, val lead: Int, val top: Float)
 
+/** A place in the drawn words: the line, and how far into its words. */
+internal class ProsePlace(val line: Int, val within: Int, val top: Float)
+
 /** The drawn lines and the text the member edits are two views of the same text; this carries a place from one to the other. */
 internal class ProsePlaces {
     private val layouts = HashMap<Int, TextLayoutResult>()
@@ -80,15 +83,19 @@ internal class ProsePlaces {
 
     fun isBelow(point: Offset): Boolean = prose?.takeIf { it.isAttached }?.let { point.y > it.positionInRoot().y + it.size.height } == true
 
-    fun hit(point: Offset, lines: List<RoomRichLine>, source: String): ProseTap? {
-        val drawn = lines.indices.mapNotNull { line ->
+    fun drawnAt(point: Offset, lines: Int): ProsePlace? {
+        val drawn = (0 until lines).mapNotNull { line ->
             places[line]?.takeIf { it.isAttached }?.let { line to Rect(it.positionInRoot(), it.size.toSize()) }
         }
         if (drawn.isEmpty() || point.y > drawn.maxOf { it.second.bottom }) return null
         val (line, bounds) = drawn.minBy { (_, bounds) -> maxOf(bounds.top - point.y, point.y - bounds.bottom, 0f) }
-        val within = layouts[line]?.getOffsetForPosition(point - bounds.topLeft) ?: 0
-        val words = lines[line].spans.firstOrNull()?.text.orEmpty()
-        return ProseTap(noteOffsetAt(source, line, words, within), noteOffsetAt(source, line, words, 0), bounds.top)
+        return ProsePlace(line, layouts[line]?.getOffsetForPosition(point - bounds.topLeft) ?: 0, bounds.top)
+    }
+
+    fun hit(point: Offset, lines: List<RoomRichLine>, source: String): ProseTap? {
+        val at = drawnAt(point, lines.size) ?: return null
+        val words = lines[at.line].spans.firstOrNull()?.text.orEmpty()
+        return ProseTap(noteOffsetAt(source, at.line, words, at.within), noteOffsetAt(source, at.line, words, 0), at.top)
     }
 }
 

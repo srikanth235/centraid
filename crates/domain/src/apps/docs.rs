@@ -189,7 +189,7 @@ pub const STARRED: Read<DocRow> = read(
     ReadDecl {
         name: "docs.starred",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, e.parent_id, e.starred_at AS at, \
+        sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, e.starred_at AS sort_key, \
                      1 AS starred, d.blob, d.media_type, d.file_created_at, b.size,\
    (SELECT substr(text, 1, 400) FROM derivative WHERE blob = d.blob AND variant = 'text') AS lead_text \
               FROM entity e JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
@@ -201,7 +201,7 @@ pub const STARRED: Read<DocRow> = read(
         reads: &["entity", "document", "blob", "derivative"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+        cursor: &[desc_int("sort_key", "a"), desc_id("id", "b")],
     },
     DocRow::of,
 );

@@ -2,6 +2,7 @@ package dev.centraid.android.room
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -95,7 +96,8 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
                 .fillMaxWidth()
                 .aspectRatio(0.94f)
                 .clip(shape)
-                .background(Surface.card),
+                .background(Surface.card)
+                .border(KitGeometry.HAIRLINE, Surface.border, shape),
             contentAlignment = Alignment.Center,
         ) {
             if (docPreview is DocPreview.Lines && card.badge.isNotEmpty()) {

@@ -8,6 +8,7 @@ use centraid_domain::read::{Args, Read};
 use serde_json::json;
 
 use super::blocks::{self, Confirm, glyph};
+use super::doc_kind::shown_name;
 use super::door::{Door, Refused};
 use super::frame::{Frame, room};
 use super::screen::{Build, Event, Input, LastPage, Nav, Outcome, Registry, RoomScreen};
@@ -249,9 +250,12 @@ fn named(
     Ok(rows
         .iter()
         .map(|row| {
-            let (title, icon) = health
-                .remove(&row.id)
-                .unwrap_or_else(|| (row.title.clone(), icon(&row.kind)));
+            let (title, icon) = health.remove(&row.id).unwrap_or_else(|| {
+                (
+                    shown_name(&row.kind, &row.title).to_owned(),
+                    icon(&row.kind),
+                )
+            });
             Named {
                 title: if title.trim().is_empty() {
                     bare_name(&row.kind)
@@ -279,7 +283,12 @@ fn one(b: &mut Build<'_>, app: &App, id: &str) -> Result<Option<(Trashed, Named)
     } else {
         None
     };
-    let (title, icon) = named.unwrap_or_else(|| (row.title.clone(), icon(&row.kind)));
+    let (title, icon) = named.unwrap_or_else(|| {
+        (
+            shown_name(&row.kind, &row.title).to_owned(),
+            icon(&row.kind),
+        )
+    });
     let title = if title.trim().is_empty() {
         bare_name(&row.kind)
     } else {
@@ -567,7 +576,7 @@ fn went_with(b: &mut Build<'_>, row: &Trashed, loaded: usize) -> Result<wire::Ro
             let title = if member.title.trim().is_empty() {
                 bare_name(&member.kind)
             } else {
-                member.title.clone()
+                shown_name(&member.kind, &member.title).to_owned()
             };
             blocks::still_row(&mut b.sel, &format!("with/{}", member.n), &title)
                 .mark(blocks::glyph_mark(icon(&member.kind), ""))
@@ -853,7 +862,10 @@ impl RoomScreen for MoveQuestion {
         let title = if meta.title.trim().is_empty() {
             fill(&words::trash_move_title(EN), &[("noun", &noun(&meta.kind))])
         } else {
-            fill(&words::trash_move_question(EN), &[("title", &meta.title)])
+            fill(
+                &words::trash_move_question(EN),
+                &[("title", shown_name(&meta.kind, &meta.title))],
+            )
         };
         let goes = goes_too(
             &meta.kind,

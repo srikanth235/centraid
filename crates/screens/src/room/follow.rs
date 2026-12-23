@@ -364,9 +364,9 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
             },
         );
         row.secondary = if system == "health" && !b.door.reminders_source() {
-            words::follow_meta_health_connect(EN)
+            words::connect_meta_health_connect(EN)
         } else {
-            words::follow_meta(EN)
+            fill(&words::connect_meta(EN), &[("items", &items_word(system))])
         };
         rows.push(row);
     }
@@ -458,6 +458,11 @@ impl RoomScreen for StorePage {
         let system = self.system.as_str();
         let status = status(b.door, system).unwrap_or_default();
         let name = store(b.door, system);
+        let title = if system == "files" {
+            words::following_files_row(EN)
+        } else {
+            name.clone()
+        };
         let mut content = Vec::new();
         let access_off = super::first::access_off(b, system);
         if status.enrolled {
@@ -465,7 +470,7 @@ impl RoomScreen for StorePage {
                 Ok(facts) => content.push(blocks::inline_facts(facts)),
                 Err(error) => {
                     return room(wire::RoomKind::PushedPage, &self.key())
-                        .title(&name)
+                        .title(&title)
                         .back_from(b, &parent(system))
                         .failed(&mut b.sel, &error, &shared::kit_retry(EN))
                         .build();
@@ -500,7 +505,7 @@ impl RoomScreen for StorePage {
             content.push(access_off.unwrap_or_else(|| bring_in(b, system)));
         }
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&name)
+            .title(&title)
             .back_from(b, &parent(system))
             .ready(content)
             .build()
@@ -524,10 +529,15 @@ fn mark(system: &str) -> (&'static str, &'static str) {
 
 /// A store not connected yet: what comes in, and one key.
 fn bring_in(b: &mut Build<'_>, system: &str) -> wire::RoomBlock {
+    let files = system == "files";
     let connect = blocks::action(
         &mut b.sel,
         "store/enrol",
-        &words::connect(EN),
+        &if files {
+            words::follow_files_row(EN)
+        } else {
+            words::connect(EN)
+        },
         "",
         if system == "health" {
             Handler::Open(super::health::CONNECT.to_owned())
@@ -535,21 +545,29 @@ fn bring_in(b: &mut Build<'_>, system: &str) -> wire::RoomBlock {
             Handler::Tag(format!("follow:enrol:{system}"))
         },
     );
-    let items = match system {
+    let title = if files {
+        words::bring_in_folder(EN)
+    } else {
+        fill(&words::bring_in(EN), &[("source", &source(system))])
+    };
+    let (icon, hue) = mark(system);
+    blocks::explained(
+        blocks::glyph(icon, hue),
+        &title,
+        &fill(&words::bring_in_body(EN), &[("items", &items_word(system))]),
+        Some(connect),
+    )
+}
+
+fn items_word(system: &str) -> String {
+    match system {
         "contacts" => words::items_contacts(EN),
         "calendar" => words::items_calendar(EN),
         "reminders" => words::items_reminders(EN),
         "health" => words::items_health(EN),
         "files" => words::items_files(EN),
         _ => words::items_camera_roll(EN),
-    };
-    let (icon, hue) = mark(system);
-    blocks::explained(
-        blocks::glyph(icon, hue),
-        &fill(&words::bring_in(EN), &[("source", &source(system))]),
-        &fill(&words::bring_in_body(EN), &[("items", &items)]),
-        Some(connect),
-    )
+    }
 }
 
 /// The vault's own `origin.system` for a store.
@@ -672,12 +690,13 @@ fn photo_facts(forms: &[(String, i64)]) -> Vec<wire::RoomFact> {
 }
 
 fn parent(system: &str) -> String {
-    use crate::strings::{calendar, health, people, photos, reminders};
+    use crate::strings::{calendar, docs, health, people, photos, reminders};
     match system {
         "contacts" => people::title(EN),
         "calendar" => calendar::app_title(EN),
         "reminders" => reminders::app_title(EN),
         "health" => health::title(EN),
+        "files" => docs::title(EN),
         _ => photos::collections_title(EN),
     }
 }

@@ -144,23 +144,21 @@ fn badge(media_type: &str, title: &str) -> String {
         )
 }
 
-fn file_name(title: &str, media_type: &str) -> String {
-    if super::doc_kind::extension_of(title).is_some() {
-        return title.to_owned();
-    }
-    match super::doc_kind::extension_for(media_type) {
-        Some(ext) => format!("{title}.{ext}"),
-        None => title.to_owned(),
-    }
+/// A size worth saying: nothing under a kilobyte.
+pub(super) fn said_size(bytes: i64) -> Option<String> {
+    (bytes >= 1_000).then(|| format_bytes(bytes))
 }
 
-fn kind_size(media_type: &str, title: &str, size: i64) -> String {
-    fill(
-        &shared::footer_kind_size(EN),
-        &[
-            ("kind", &badge(media_type, title)),
-            ("size", &format_bytes(size)),
-        ],
+/// "PDF · 2.1 MB", or the kind alone when the size says nothing.
+pub(super) fn sized(kind: &str, bytes: i64) -> String {
+    said_size(bytes).map_or_else(
+        || kind.to_owned(),
+        |size| {
+            fill(
+                &shared::footer_kind_size(EN),
+                &[("kind", kind), ("size", &size)],
+            )
+        },
     )
 }
 
@@ -394,6 +392,10 @@ fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomM
         .build()
 }
 
+fn name_of(title: &str) -> &str {
+    super::doc_kind::name_of(title)
+}
+
 fn is_text(media_type: &str) -> bool {
     media_type.to_ascii_lowercase().starts_with("text/")
 }
@@ -451,11 +453,11 @@ fn doc_look(
     style: RowStyle,
     tap: Handler,
 ) -> blocks::Row {
-    let row = blocks::row(sel, key, &doc.title, tap);
+    let row = blocks::row(sel, key, name_of(&doc.title), tap);
+    let kind_and_size = sized(&badge(&doc.media_type, &doc.title), doc.size);
     match style {
         RowStyle::Library => {
             let glyph = kind_icon(super::doc_kind::kind_of(&doc.media_type, &doc.title));
-            let kind_and_size = kind_size(&doc.media_type, &doc.title, doc.size);
             row.meta(&fill(
                 &words::library_meta(EN),
                 &[
@@ -465,15 +467,13 @@ fn doc_look(
             ))
             .mark(preview_mark(doc, glyph))
         }
-        RowStyle::InFolder => row
-            .trailing(
-                &kind_size(&doc.media_type, &doc.title, doc.size),
-                wire::RoomTone::Neutral,
-            )
-            .mark(blocks::glyph_mark(
-                kind_icon(super::doc_kind::kind_of(&doc.media_type, &doc.title)),
-                "docs",
-            )),
+        RowStyle::InFolder => {
+            row.trailing(&kind_and_size, wire::RoomTone::Neutral)
+                .mark(blocks::glyph_mark(
+                    kind_icon(super::doc_kind::kind_of(&doc.media_type, &doc.title)),
+                    "docs",
+                ))
+        }
     }
 }
 
@@ -492,19 +492,21 @@ fn build_doc_card(
         Handler::Open(format!("docs/doc/{id}"))
     };
     let badge = badge(&doc.media_type, &doc.title);
-    let meta = fill(
-        &shared::footer_date_size(EN),
-        &[
-            ("date", &super::said::day(EN, door, &doc.at)),
-            ("size", &format_bytes(doc.size).replace(' ', "\u{a0}")),
-        ],
-    );
+    let day = super::said::day(EN, door, &doc.at);
+    let meta = match said_size(doc.size) {
+        Some(size) => fill(
+            &shared::footer_date_size(EN),
+            &[("date", &day), ("size", &size.replace(' ', "\u{a0}"))],
+        ),
+        None => day,
+    };
+    let name = name_of(&doc.title);
     let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);
     let mark = kind_icon(kind);
     wire::RoomDocCard {
         selector_id: sel.on(format!("{prefix}/{id}"), tap),
-        title: doc.title.clone(),
-        a11y_label: format!("{}, {meta}", doc.title),
+        title: name.to_owned(),
+        a11y_label: format!("{name}, {meta}"),
         meta,
         badge,
         glyph: Some(blocks::glyph(mark, "docs")),
@@ -544,7 +546,7 @@ fn preview(doc: &reads::DocRow) -> Option<wire::RoomThumb> {
     ((kind.drawn_whole() || text) && doc.size <= PREVIEW_MAX_BYTES && !doc.blob.is_empty()).then(
         || wire::RoomThumb {
             r#ref: doc.id.clone(),
-            alt: doc.title.clone(),
+            alt: name_of(&doc.title).to_owned(),
             hue_key: "docs".to_owned(),
             content_hash: doc.blob.clone(),
             media_type: doc.media_type.clone(),
@@ -561,8 +563,11 @@ fn preview_lines(lead: &str) -> String {
     lead.lines().take(8).collect::<Vec<_>>().join("\n")
 }
 
+/// A row's picture is small: an image can be told at that size, a page of words cannot.
 fn preview_mark(doc: &reads::DocRow, fallback: &str) -> wire::RoomMark {
-    match preview(doc) {
+    let image =
+        super::doc_kind::kind_of(&doc.media_type, &doc.title) == super::doc_kind::Kind::Image;
+    match image.then(|| preview(doc)).flatten() {
         Some(thumb) => wire::RoomMark {
             kind: Some(wire::room_mark::Kind::Thumb(thumb)),
         },
@@ -1060,32 +1065,36 @@ impl RoomScreen for AddDocSheet {
             Some(id) => format!("docs/new-text/in/{id}"),
             None => NEW_TEXT.to_owned(),
         };
+        let camera = b.door.has_camera();
+        let mut item = |id: &str, label: String, icon: &str, handler: Handler| {
+            blocks::iconed_item(blocks::menu_item(&mut b.sel, id, &label, handler), icon)
+        };
         let mut items = Vec::new();
-        if b.door.has_camera() {
-            items.push(blocks::menu_item(
-                &mut b.sel,
+        if camera {
+            items.push(item(
                 "add/scan",
-                &words::add_scan(EN),
+                words::add_scan(EN),
+                "Camera",
                 Handler::Tag("scan".to_owned()),
             ));
         }
         items.extend([
-            blocks::menu_item(
-                &mut b.sel,
+            item(
                 "add/file",
-                &words::add_choose_file(EN),
+                words::add_choose_file(EN),
+                "FileText",
                 Handler::Tag("file".to_owned()),
             ),
-            blocks::menu_item(
-                &mut b.sel,
+            item(
                 "add/text",
-                &words::add_text_doc(EN),
+                words::add_text_doc(EN),
+                "FileEdit",
                 Handler::Open(text_route),
             ),
-            blocks::menu_item(
-                &mut b.sel,
+            item(
                 "add/folder",
-                &words::add_folder(EN),
+                words::add_folder(EN),
+                "FolderPlus",
                 Handler::Tag("folder".to_owned()),
             ),
         ]);
@@ -1126,6 +1135,12 @@ impl RoomScreen for AddDocSheet {
 fn folder_menu<'a>(sel: &'a mut Sel, at: &str, id: &str) -> ItemMenu<'a> {
     ItemMenu::new(sel, at, id)
         .moves()
+        .own(
+            "rename",
+            &crate::strings::naming::rename(EN),
+            "Pencil",
+            Handler::Open(super::naming::rename_route(id)),
+        )
         .trash(super::trash::move_question("docs", id))
 }
 
@@ -1280,6 +1295,27 @@ struct FolderDetail {
     folders_loaded: usize,
 }
 
+impl FolderDetail {
+    fn crumbs(&self, sel: &mut Sel, path: &[(String, String)]) -> Vec<wire::RoomCrumb> {
+        let mut crumbs = vec![wire::RoomCrumb {
+            label: words::title(EN),
+            selector_id: sel.on("crumb/docs", Handler::Open(DOCS.to_owned())),
+        }];
+        crumbs.extend(path.iter().map(|(id, name)| wire::RoomCrumb {
+            label: name.clone(),
+            selector_id: if *id == self.id {
+                String::new()
+            } else {
+                sel.on(
+                    format!("crumb/{id}"),
+                    Handler::Open(format!("docs/folder/{id}")),
+                )
+            },
+        }));
+        crumbs
+    }
+}
+
 impl RoomScreen for FolderDetail {
     fn key(&self) -> String {
         format!("docs/folder/{}", self.id)
@@ -1375,38 +1411,29 @@ impl RoomScreen for FolderDetail {
             }
         }
 
-        let count = docs_in(b, &self.id);
-        let trail = breadcrumb(path.iter().map(|(_, name)| name.as_str()));
-        let mut crumbs = vec![wire::RoomCrumb {
-            label: words::title(EN),
-            selector_id: b.sel.on("crumb/docs", Handler::Open(DOCS.to_owned())),
-        }];
-        for (index, (id, name)) in path.iter().enumerate() {
-            let selector_id = if index + 1 == path.len() {
-                String::new()
-            } else {
-                b.sel.on(
-                    format!("crumb/{id}"),
-                    Handler::Open(format!("docs/folder/{id}")),
-                )
-            };
-            crumbs.push(wire::RoomCrumb {
-                label: name.clone(),
-                selector_id,
-            });
-        }
         let caption = if subfolders.rows.is_empty() && docs.rows.is_empty() {
             String::new()
         } else {
-            words::docs_count(EN, count)
+            words::docs_count(EN, docs_in(b, &self.id))
         };
-        let subtitle = if subfolders.rows.is_empty() && docs.rows.is_empty() {
-            trail
+        let nested = path.len() > 1;
+        let crumbs = if nested {
+            self.crumbs(&mut b.sel, &path)
         } else {
-            fill(
-                &words::folder_subtitle(EN),
-                &[("path", &trail), ("count", &words::docs_count(EN, count))],
-            )
+            Vec::new()
+        };
+        let subtitle = if nested {
+            let trail = breadcrumb(path.iter().map(|(_, name)| name.as_str()));
+            if caption.is_empty() {
+                trail
+            } else {
+                fill(
+                    &words::folder_subtitle(EN),
+                    &[("path", &trail), ("count", &caption)],
+                )
+            }
+        } else {
+            caption.clone()
         };
         let sel_actions = selection_actions(&mut b.sel, &picked);
         let sel_label = words::selected_count(EN, picked.len() as u64);
@@ -1811,6 +1838,7 @@ struct TextEdit {
     trigger: Option<(String, String)>,
     pins: Vec<(String, String)>,
     asking: bool,
+    caret: Option<u32>,
 }
 
 /// A document whose text is Markdown, read as such; any other text is drawn as written.
@@ -1830,7 +1858,7 @@ pub(super) fn still(
             &mut b.sel,
             wire::RoomThumb {
                 r#ref: id.to_owned(),
-                alt: title.to_owned(),
+                alt: name_of(title).to_owned(),
                 hue_key: "docs".to_owned(),
                 content_hash: file.blob.clone(),
                 media_type: file.media_type.clone(),
@@ -1848,7 +1876,7 @@ pub(super) fn still(
     }
     content.push(blocks::inline_facts(vec![blocks::fact(
         &kind.name(EN),
-        &format_bytes(file.size),
+        &said_size(file.size).unwrap_or_default(),
         wire::RoomFactKind::Text,
     )]));
     content
@@ -1920,8 +1948,13 @@ impl DocDetail {
         }
     }
 
-    /// The tap on the words: the page becomes their editor, from the words and version it holds.
-    fn start_editing(&mut self, door: &dyn Door) -> Outcome {
+    /// The page becomes its words' editor, from the words and version it holds, at the place `tapped`
+    /// in them.
+    fn start_editing(
+        &mut self,
+        door: &dyn Door,
+        tapped: Option<&wire::RoomProseTapped>,
+    ) -> Outcome {
         let Ok(reader) = door.reader() else {
             return Outcome::refuse(&shared::read_failed(EN));
         };
@@ -1939,8 +1972,18 @@ impl DocDetail {
         let Some(doc) = doc.filter(|doc| is_text(&doc.media_type)) else {
             return Outcome::refuse(&words::not_found(EN));
         };
+        let body = doc.body_text.unwrap_or_default();
+        let caret = tapped.map(|tap| {
+            if is_markdown(&doc.media_type, &doc.title) {
+                rich_text::place(&body, tap.line, tap.within)
+            } else {
+                tap.within
+                    .min(u32::try_from(body.encode_utf16().count()).unwrap_or(u32::MAX))
+            }
+        });
         self.editing = Some(TextEdit {
-            body: doc.body_text.unwrap_or_default(),
+            caret,
+            body,
             accepted_seq: 0,
             expected_rev: rev,
             autosave_phase: wire::RoomAutosavePhase::Clean,
@@ -2036,13 +2079,14 @@ impl DocDetail {
         if self.editing.as_ref()?.asking {
             return Some(text_editor::ask_before_dropping(b, &key));
         }
-        let (body, accepted_seq, phase, trigger) = {
+        let (body, accepted_seq, phase, trigger, caret) = {
             let edit = self.editing.as_ref()?;
             (
                 edit.body.clone(),
                 edit.accepted_seq,
                 edit.autosave_phase,
                 edit.trigger.clone(),
+                edit.caret,
             )
         };
         let suggest = trigger.map(|(trig, query)| super::mention::sheet(b, "suggest", trig, query));
@@ -2070,6 +2114,7 @@ impl DocDetail {
             missing_start: 0,
             missing_end: 0,
             tags: None,
+            caret,
         });
         Some(
             text_editor::bar(
@@ -2150,14 +2195,14 @@ impl RoomScreen for DocDetail {
         };
 
         if self.only_editing && self.editing.is_none() {
-            self.start_editing(b.door);
+            self.start_editing(b.door, None);
         }
         if self.editing.is_some() {
             let menu = doc_menu(&mut b.sel, "header/menu", &self.id, doc.starred, None)
                 .share()
                 .trash(Handler::Tag("trash".to_owned()))
                 .build();
-            if let Some(editing) = self.editing_room(b, &doc.title, menu) {
+            if let Some(editing) = self.editing_room(b, name_of(&doc.title), menu) {
                 return editing;
             }
         }
@@ -2171,7 +2216,7 @@ impl RoomScreen for DocDetail {
         } else if kind.drawn_whole() {
             let thumb = wire::RoomThumb {
                 r#ref: self.id.clone(),
-                alt: doc.title.clone(),
+                alt: name_of(&doc.title).to_owned(),
                 hue_key: "docs".to_owned(),
                 content_hash: doc.blob.clone(),
                 media_type: doc.media_type.clone(),
@@ -2224,7 +2269,7 @@ impl RoomScreen for DocDetail {
                 blocks::prose(body)
             };
             if text_doc && let Some(wire::room_block::Kind::Prose(words)) = prose.kind.as_mut() {
-                words.edit_selector_id = b.sel.on("body/open", Handler::Tag("preview".to_owned()));
+                words.edit_selector_id = blocks::canvas(&mut b.sel, "body/open", "edit");
             }
             content.push(prose);
         }
@@ -2233,10 +2278,7 @@ impl RoomScreen for DocDetail {
         let changed = fill(&words::fact_changed(EN), &[("day", &day)]);
         let kind = kind.name(EN);
         let mut facts = vec![blocks::fact(
-            &fill(
-                &shared::footer_kind_size(EN),
-                &[("kind", &kind), ("size", &format_bytes(doc.size))],
-            ),
+            &sized(&kind, doc.size),
             &changed,
             wire::RoomFactKind::Text,
         )];
@@ -2398,7 +2440,7 @@ impl RoomScreen for DocDetail {
             })
             .collect();
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&file_name(&doc.title, &doc.media_type))
+            .title(name_of(&doc.title))
             .subtitle(&breadcrumb(path.iter().map(|(_, name)| name.as_str())))
             .back_from(b, &words::title(EN))
             .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
@@ -2421,7 +2463,11 @@ impl RoomScreen for DocDetail {
             return out;
         }
         if tag == "edit" {
-            return self.start_editing(e.door);
+            let tapped = match input {
+                Input::Canvas(wire::room_canvas_event::Kind::ProseTap(tap)) => Some(tap),
+                _ => None,
+            };
+            return self.start_editing(e.door, tapped);
         }
         if tag == text_editor::LEAVE {
             let mut saved = self.autosave(e);

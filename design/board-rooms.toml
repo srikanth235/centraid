@@ -464,6 +464,11 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[DocsAdd]
+room = "docs/add"
+world = "demo"
+platforms = ["ios", "android"]
+
 [DocsFolder]
 room = "docs/folder/{folder:Receipts}"
 world = "demo"

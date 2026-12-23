@@ -553,9 +553,246 @@ fn a_document_can_be_tagged_from_its_menu_and_its_tile_says_date_and_size() {
     let tiles = rendered(&open(&handle, "docs"));
     let tile = tiles
         .lines()
-        .find(|line| line.contains("Packing list.txt"))
+        .find(|line| line.contains("Packing list"))
         .unwrap_or_else(|| panic!("{tiles}"));
-    assert!(tile.contains("meta=\"Today · 17\\u{a0}bytes\""), "{tile}");
+    assert!(tile.contains("meta=\"Today\""), "{tile}");
+}
+
+#[test]
+fn a_document_is_named_without_its_ending_and_a_size_under_a_kilobyte_is_left_out() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "docs-names");
+    let small = doc_with_bytes(&handle, "Packing list.txt", "doc-small");
+    let pdf = stage_bytes(&handle, "application/pdf", &[b' '; 13_120]);
+    command(
+        &handle,
+        "document.add",
+        json!({ "title": "Ticket v1.2.pdf", "blob": pdf.content_hash, "size": pdf.byte_size, "media_type": "application/pdf" }),
+        "doc-pdf",
+    );
+    command(
+        &handle,
+        "flag.set",
+        json!({ "flag": "starred", "ids": [small] }),
+        "star-small",
+    );
+
+    let tiles = rendered(&open(&handle, "docs"));
+    let starred = rendered(&open(&handle, "docs/starred"));
+    let page = rendered(&open(&handle, &format!("docs/doc/{small}")));
+    let editor = rendered(&open(&handle, &format!("docs/doc/{small}/edit")));
+    let asked = rendered(&open(&handle, &format!("docs/trash/move/{small}")));
+    for drawn in [&tiles, &starred, &page, &editor, &asked] {
+        assert!(drawn.contains("Packing list"), "{drawn}");
+        assert!(!drawn.contains("Packing list.txt"), "{drawn}");
+        assert!(!drawn.contains("bytes"), "{drawn}");
+    }
+    assert!(tiles.contains("\"Ticket v1.2\""), "{tiles}");
+    assert!(tiles.contains("13\\u{a0}KB"), "{tiles}");
+    assert!(starred.contains("TXT · Today"), "{starred}");
+}
+
+#[test]
+fn starred_says_the_same_date_as_recents() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "docs-star-date");
+    let id = doc_with_bytes(&handle, "Lease.txt", "doc-lease");
+    let changed = read(
+        &handle,
+        &centraid_domain::apps::docs::TOP_LEVEL,
+        &Args::new(),
+    )
+    .remove(0)
+    .at;
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    command(
+        &handle,
+        "flag.set",
+        json!({ "flag": "starred", "ids": [id] }),
+        "star-lease",
+    );
+    let starred = read(&handle, &centraid_domain::apps::docs::STARRED, &Args::new());
+    let library = read(
+        &handle,
+        &centraid_domain::apps::docs::TOP_LEVEL,
+        &Args::new(),
+    );
+    assert_eq!(starred[0].at, library[0].at);
+    assert_eq!(
+        starred[0].at, changed,
+        "a star is no change to the document"
+    );
+
+    let note = command(
+        &handle,
+        "note.create",
+        json!({ "title": "Lisbon trip", "body": "Flights" }),
+        "note-star-date",
+    );
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    command(
+        &handle,
+        "flag.set",
+        json!({ "flag": "starred", "ids": [note["id"]] }),
+        "star-note",
+    );
+    let listed = read(&handle, &centraid_domain::apps::notes::LIST, &Args::new());
+    let starred = read(
+        &handle,
+        &centraid_domain::apps::notes::STARRED,
+        &Args::new(),
+    );
+    let by_title = read(
+        &handle,
+        &centraid_domain::apps::notes::STARRED_BY_TITLE,
+        &Args::new(),
+    );
+    assert_eq!(starred[0].at, listed[0].at);
+    assert_eq!(by_title[0].at, listed[0].at);
+}
+
+#[test]
+fn a_row_shows_a_small_picture_for_an_image_alone() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "docs-marks");
+    for (title, media_type) in [
+        ("Boarding pass.png", "image/png"),
+        ("Ticket.pdf", "application/pdf"),
+        ("Packing.txt", "text/plain"),
+    ] {
+        let staged = stage_bytes(&handle, media_type, title.as_bytes());
+        let id = command(
+            &handle,
+            "document.add",
+            json!({ "title": title, "blob": staged.content_hash, "size": staged.byte_size, "media_type": media_type }),
+            title,
+        )["id"]
+            .as_str()
+            .expect("id")
+            .to_owned();
+        command(
+            &handle,
+            "flag.set",
+            json!({ "flag": "starred", "ids": [id] }),
+            &format!("star {title}"),
+        );
+    }
+    let starred = rendered(&open(&handle, "docs/starred"));
+    let row = |name: &str| {
+        starred
+            .lines()
+            .find(|line| line.contains(name))
+            .unwrap_or_else(|| panic!("{starred}"))
+            .to_owned()
+    };
+    assert!(row("Boarding pass").contains("thumb:"), "{starred}");
+    assert!(row("Ticket").contains("FileText"), "{starred}");
+    assert!(row("Packing").contains("FileText"), "{starred}");
+}
+
+fn crumbs(shown: &wire::RoomShown) -> Vec<&str> {
+    let header = shown.room.as_ref().and_then(|room| room.header.as_ref());
+    header
+        .expect("header")
+        .crumbs
+        .iter()
+        .map(|crumb| crumb.label.as_str())
+        .collect()
+}
+
+#[test]
+fn a_folder_is_renamed_from_its_page_and_its_row_and_names_its_path_only_when_nested() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "docs-folder-menu");
+    let folder = |title: &str, parent: Option<&str>, key: &str| {
+        let mut input = json!({ "kind": "folder", "title": title });
+        if let Some(parent) = parent {
+            input["parent"] = json!(parent);
+        }
+        command(&handle, "container.create", input, key)["id"]
+            .as_str()
+            .expect("folder id")
+            .to_owned()
+    };
+    let taxes = folder("Taxes", None, "folder-taxes");
+    let year = folder("2025", Some(&taxes), "folder-year");
+
+    let browse = rendered(&open(&handle, "docs/folders"));
+    assert!(
+        browse.contains(&format!("folder/{taxes}/menu/rename")),
+        "{browse}"
+    );
+    let first = open(&handle, &format!("docs/folder/{taxes}"));
+    let page = rendered(&first);
+    assert!(
+        page.contains("item \"Rename\" sym=\"Pencil\" #header/menu/rename"),
+        "{page}"
+    );
+    assert!(!page.contains("Docs ›"), "{page}");
+    assert!(crumbs(&first).is_empty(), "{page}");
+    let sheet = last(send(&handle, &first, tap("header/menu/rename")));
+    assert!(
+        rendered(&sheet).contains("Rename folder"),
+        "{}",
+        rendered(&sheet)
+    );
+
+    let nested = open(&handle, &format!("docs/folder/{year}"));
+    assert_eq!(crumbs(&nested), ["Docs", "Taxes", "2025"]);
+}
+
+#[test]
+fn every_way_to_add_a_document_has_an_icon() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "docs-add-icons");
+    let sheet = rendered(&open(&handle, "docs/add"));
+    let items: Vec<&str> = sheet
+        .lines()
+        .filter(|line| line.contains("#add/"))
+        .filter(|line| line.trim_start().starts_with("item "))
+        .collect();
+    assert!(items.len() >= 3, "{sheet}");
+    assert!(items.iter().all(|line| line.contains("sym=")), "{sheet}");
+}
+
+#[test]
+fn a_tap_on_the_words_opens_the_editor_at_that_place() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "docs-tapped-place");
+    let id = "01900000-0000-7000-8000-000000000405";
+    let body = "# Trip\n\n- [ ] Pack **the** 👋 charger\nLast words";
+    command(
+        &handle,
+        "document.create_text",
+        json!({ "id": id, "title": "Trip.md", "body_text": body, "media_type": "text/markdown" }),
+        "doc-trip",
+    );
+    let at = |line: u32, within: u32| {
+        let page = open(&handle, &format!("docs/doc/{id}"));
+        let shown = last(send(
+            &handle,
+            &page,
+            wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+                selector_id: "body/open".to_owned(),
+                kind: Some(wire::room_canvas_event::Kind::ProseTap(
+                    wire::RoomProseTapped { line, within },
+                )),
+            }),
+        ));
+        let editor = note_editor(&shown);
+        assert!(editor.focused && !editor.read_only);
+        let units: Vec<u16> = editor.body.encode_utf16().collect();
+        let caret = editor.caret.expect("a place") as usize;
+        String::from_utf16(&units[caret..]).expect("whole characters")
+    };
+    assert_eq!(at(0, 2), "ip\n\n- [ ] Pack **the** 👋 charger\nLast words");
+    assert_eq!(at(2, 6), "he** 👋 charger\nLast words");
+    assert_eq!(at(2, 11), " charger\nLast words");
+    assert_eq!(at(3, 400), "");
+
+    let page = open(&handle, &format!("docs/doc/{id}"));
+    let shown = last(send(&handle, &page, tap("body/open")));
+    assert_eq!(note_editor(&shown).caret, None, "no place was given");
 }
 
 fn byline_of(page: &str) -> Option<String> {
@@ -627,7 +864,7 @@ fn notes_after_starred_are_headed_notes_and_alone_they_have_no_heading() {
 }
 
 #[test]
-fn a_long_text_document_shows_a_short_card_that_opens_the_viewer() {
+fn a_long_text_document_shows_a_short_card_that_opens_its_editor() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "docs-card");
     let long_line = "word ".repeat(2000);

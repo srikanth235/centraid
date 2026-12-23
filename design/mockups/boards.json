@@ -210,6 +210,7 @@
           "title": "Docs, after Apple Files",
           "boards": [
             {"name": "Docs", "title": "1 · Docs home"},
+            {"name": "DocsAdd", "title": "1 · Docs, Add"},
             {"name": "DocsFolder", "title": "2 · A folder"},
             {"name": "DocViewer", "title": "2 · A document"},
             {"name": "DocPreview", "title": "2 · A document, full screen"},

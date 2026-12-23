@@ -253,6 +253,7 @@ struct RoomView: View {
                         .kitType(.meta)
                         .foregroundStyle(Surface.meta)
                         .padding(.horizontal, CentraidGeometry.pageMargin)
+                        .padding(.bottom, 6)
                 } else if !shownHeader.subtitle.isEmpty {
                     RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
                 }
@@ -1777,7 +1778,7 @@ extension Centraid_Core_V1_Room {
               (1...3).contains(ready.blocks.count) else { return false }
         return ready.blocks.allSatisfy { block in
             switch block.kind {
-            case .prose?, .row?, .facts?, .empty?: true
+            case .prose?, .row?, .facts?, .empty?, .menu?: true
             case .categoryGrid(let grid)?: grid.choices
             case .form(let form)?: form.fields.count == 1 && form.fields[0].text.lines > 0
             default: false
@@ -1898,13 +1899,13 @@ private struct IndexRail: View {
     }
 }
 
-/// A detail page's floating row of verbs at the foot: a glass pill of glyph keys, the destructive
-/// one in red.
+/// A detail page's verbs, fixed at the foot: the page ends above them.
 private struct RoomActionBarView: View {
     let bar: Centraid_Core_V1_RoomActionBar
     let onTap: (String) -> Void
 
     @Environment(\.appAccent) private var accent
+    @Environment(\.pageGround) private var ground
 
     var body: some View {
         HStack(spacing: 0) {
@@ -1913,22 +1914,22 @@ private struct RoomActionBarView: View {
                     CentraidIconView(
                         iconKey: key.icon,
                         tint: key.destructive ? StateColor.red.text : (key.on ? accent.text : Surface.ink),
-                        size: 22
+                        size: 22,
+                        solid: key.on
                     )
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(key.label)
+                .accessibilityAddTraits(key.on ? .isSelected : [])
                 .accessibilityIdentifier(key.selectorID)
             }
         }
-        .frame(height: 56)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
-        .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
         .padding(.horizontal, 16)
-        .padding(.bottom, 12)
+        .padding(.vertical, 4)
+        .background { ground.ignoresSafeArea(edges: .bottom) }
+        .overlay(alignment: .top) { KitHairline(inset: 0) }
     }
 }
 

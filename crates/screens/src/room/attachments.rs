@@ -10,7 +10,7 @@ use super::screen::{Build, Event, Input, Nav, Outcome};
 use super::selector::{Act, Handler, Sel};
 use crate::effect_reason;
 use crate::kit::permission;
-use crate::strings::{Locale, fill, shared};
+use crate::strings::{Locale, shared};
 
 const EN: Locale = Locale::En;
 const PREFIX: &str = "attachment:pick:";
@@ -203,19 +203,18 @@ pub fn item(sel: &mut Sel, att: &AttachmentRow, handler: Handler, hue: &str) -> 
     } else {
         super::doc_kind::kind_of(&att.media_type, &att.title).name(EN)
     };
-    let meta = match att.size {
-        Some(size) => fill(
-            &shared::footer_kind_size(EN),
-            &[("kind", &kind), ("size", &super::docs::format_bytes(size))],
-        ),
-        None => kind,
+    let meta = super::docs::sized(&kind, att.size.unwrap_or_default());
+    let name = if photo {
+        att.title.as_str()
+    } else {
+        super::doc_kind::name_of(&att.title)
     };
     let mark = if photo {
         blocks::thumb_mark(&att.id, &att.title, hue)
     } else {
         blocks::glyph_mark("FileText", hue)
     };
-    blocks::row(sel, &format!("att/{}", att.id), &att.title, handler)
+    blocks::row(sel, &format!("att/{}", att.id), name, handler)
         .meta(&meta)
         .mark(mark)
         .build()

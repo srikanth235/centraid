@@ -234,7 +234,7 @@ internal fun NoteEditorCanvas(
         mutableStateOf(TextFieldValue(text = editor.title, selection = TextRange(editor.title.length)))
     }
     var bodyValue by remember(selectorId) {
-        mutableStateOf(TextFieldValue(text = editor.body, selection = TextRange(editor.body.length)))
+        mutableStateOf(TextFieldValue(text = editor.body, selection = TextRange((editor.caret ?: editor.body.length).coerceIn(0, editor.body.length))))
     }
     var bodyEditing by remember(selectorId) { mutableStateOf(editor.focused || bodyOnly || editor.body.isEmpty()) }
     var bodyHadFocus by remember(selectorId) { mutableStateOf(false) }

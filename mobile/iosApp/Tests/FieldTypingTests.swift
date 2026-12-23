@@ -219,6 +219,48 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertNil(places.hit(CGPoint(x: 0, y: row.maxY + 1), page.editor.rich))
     }
 
+    func testATapFindsThePlaceInTheWordsAlsoOnTheirSecondLine() {
+        let font = UIFont.systemFont(ofSize: 16)
+        let width = { (words: String) in (words as NSString).size(withAttributes: [.font: font]).width }
+        let line = font.lineHeight
+        func place(_ words: String, _ x: CGFloat, _ y: CGFloat, in size: CGSize) -> Int {
+            ProseTap(line: 0, words: words, point: CGPoint(x: x, y: y), top: 0, size: size).offset(in: words, font: font)
+        }
+        let one = "Plant six melons"
+        let wide = CGSize(width: 300, height: line)
+        XCTAssertEqual(place(one, 0, line / 2, in: wide), 0)
+        XCTAssertEqual(place(one, width("Plant ") + 1, line / 2, in: wide), 6)
+        XCTAssertEqual(place(one, 290, line / 2, in: wide), one.utf16.count)
+        let two = CGSize(width: width("Plant six ") + 2, height: line * 2 + 12)
+        XCTAssertEqual(place(one, 1, two.height - 4, in: two), 10)
+        XCTAssertEqual(place("", 0, 0, in: wide), 0)
+    }
+
+    func testASheetOfChoicesIsAsTallAsItsContent() {
+        var room = Centraid_Core_V1_Room()
+        room.kind = .sheet
+        var item = Centraid_Core_V1_RoomMenuItem()
+        item.label = "Choose file"
+        var section = Centraid_Core_V1_RoomMenuSection()
+        section.items = [item]
+        var block = Centraid_Core_V1_RoomBlock()
+        block.menu.sections = [section]
+        room.ready.blocks = [block]
+        XCTAssertTrue(room.isCompactSheet)
+    }
+
+    func testTheEditorOpensAtTheTappedPlace() throws {
+        let page = NotePage()
+        page.editor.body = "Rake the bed\nPlant six melons"
+        page.editor.bodyOnly = true
+        page.editor.focused = true
+        page.editor.caret = 19
+        let window = try host(NoteEditorCanvasView(editor: page.editor, onTap: { _ in }, onCanvas: { _ in }))
+        defer { window.isHidden = true }
+        let input = try drawn { find(UITextView.self, in: window).flatMap { $0.isFirstResponder ? $0 : nil } }
+        XCTAssertEqual(input.selectedRange, NSRange(location: 19, length: 0))
+    }
+
     func testTheCursorGoesToTheTappedLineAndThatLineStaysWhereItWas() throws {
         let places = ProsePlaces()
         let focus = Focus()

@@ -100,7 +100,7 @@ private fun firstPdfPage(source: File, target: File): String? {
 @Composable
 internal fun DocPreviewFill(preview: DocPreview, fit: Boolean = false) {
     when (preview) {
-        is DocPreview.Picture -> ContentImage(path = preview.path, fit = fit)
+        is DocPreview.Picture -> ContentImage(path = preview.path, fit = fit, edged = fit)
         is DocPreview.Lines -> Box(Modifier.fillMaxSize().padding(10.dp)) {
             KitText(preview.text, KitType.Badge, Surface.body, maxLines = 8)
         }

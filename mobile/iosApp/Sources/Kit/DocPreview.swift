@@ -31,7 +31,7 @@ struct DocPreviewView: View {
         let preview = source.text.isEmpty ? current : Preview.lines(source.text)
         Group {
             if case let .picture(path) = preview {
-                ContentImage(path: path, fit: fitPicture)
+                ContentImage(path: path, fit: fitPicture, edged: fitPicture)
                     .padding(fitPicture ? 10 : 0)
                     .background(fitPicture ? Surface.card : Color.clear)
             } else if typeSize < Theme.reflowSize, !picturesOnly, case let .lines(text) = preview {

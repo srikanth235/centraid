@@ -52,7 +52,7 @@ impl Shown {
         let title = if self.title.trim().is_empty() {
             kind_word(&self.kind)
         } else {
-            self.title.clone()
+            super::doc_kind::shown_name(&self.kind, &self.title).to_owned()
         };
         match &self.who {
             Some(name) => fill(&shared::touch_with(EN), &[("kind", &title), ("name", name)]),

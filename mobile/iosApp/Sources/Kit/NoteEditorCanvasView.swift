@@ -811,7 +811,8 @@ struct NoteEditorCanvasView: View {
         self.callbacks = callbacks
         _localTitle = State(initialValue: editor.title)
         _localBody = State(initialValue: editor.body)
-        _bodySelection = State(initialValue: NSRange(location: editor.body.utf16.count, length: 0))
+        let end = editor.body.utf16.count
+        _bodySelection = State(initialValue: NSRange(location: editor.hasCaret ? min(Int(editor.caret), end) : end, length: 0))
         _sync = State(initialValue: NoteEditorSync(editor))
     }
 

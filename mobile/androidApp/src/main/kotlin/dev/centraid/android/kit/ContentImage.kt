@@ -1,5 +1,8 @@
 package dev.centraid.android.kit
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -37,6 +40,8 @@ public fun ContentImage(
     path: String,
     modifier: Modifier = Modifier,
     fit: Boolean = false,
+    /** A hairline around a white page, which nothing else sets off from a white card. */
+    edged: Boolean = false,
     maxDimension: Int = 2048,
     revision: Any? = null,
 ) {
@@ -64,14 +69,23 @@ public fun ContentImage(
             image?.let { value = it }
         }
     }
-    if (bitmap.value != null) {
+    bitmap.value?.let { image ->
+        val frame = if (edged) {
+            Modifier
+                .fillMaxSize()
+                .wrapContentSize()
+                .aspectRatio(image.width.toFloat() / image.height)
+                .border(KitGeometry.HAIRLINE, Surface.border)
+        } else {
+            Modifier.fillMaxSize()
+        }
         Image(
-            bitmap = checkNotNull(bitmap.value),
+            bitmap = image,
             // The mosaic is decoration over a count a screen reader already
             // reads ("19 photographs"); four unlabelled images announced one by
             // one would be four rows of nothing.
             contentDescription = null, // decorative
-            modifier = modifier.fillMaxSize(),
+            modifier = modifier.then(frame),
             // CROP AND FILL, never fit. A mosaic cell is a fixed rectangle and
             // a fitted photograph would letterbox inside it — four cells with
             // four different grounds read as a broken grid.

@@ -1201,7 +1201,7 @@ fn the_more_of_each_owning_app_or_photos_collections_offers_its_store() {
         ("people", "Connect Contacts"),
         ("calendar", "Connect Calendar"),
         ("reminders", "Connect Reminders"),
-        ("docs", "Connect a folder"),
+        ("docs", "Choose a folder"),
         ("health", "Connect Apple Health"),
         ("photos/collections", "Connect Photos"),
     ] {
@@ -1221,7 +1221,7 @@ fn a_followed_folder_is_stopped_from_its_page_and_its_grant_is_released() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("docs");
-    shell.tap("Connect a folder");
+    shell.tap("Choose a folder");
     let ask = shell.pump().remove(0);
     assert!(
         read_of(&ask).ask_permission,
@@ -1639,13 +1639,59 @@ fn a_store_not_connected_says_what_comes_in_and_offers_one_key() {
     let drawn = shell.rendered();
     assert!(
         drawn.contains("Bring in your phone’s calendars.")
-            && drawn.contains("New and changed events keep coming in. Nothing is sent back."),
+            && drawn
+                .contains("Once connected, new and changed events come in. Nothing is sent back."),
         "{drawn}"
     );
     assert_eq!(drawn.matches("Connect").count(), 1, "{drawn}");
     assert!(!drawn.contains("Not connected"), "{drawn}");
     shell.tap_id("store/enrol");
     assert_eq!(shell.pump().len(), 1, "the one key asks the phone");
+}
+
+#[test]
+fn nothing_claims_to_come_in_before_a_store_is_connected() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    for key in [
+        "people",
+        "calendar",
+        "reminders",
+        "docs",
+        "health",
+        "photos/collections",
+        "follow/store/contacts",
+        "follow/store/calendar",
+        "follow/store/reminders",
+        "follow/store/files",
+        "follow/store/health",
+        "follow/store/camera_roll",
+    ] {
+        shell.open(key);
+        let drawn = shell.rendered();
+        assert!(
+            !drawn.contains("Changes on your phone come in") && !drawn.contains("keep coming in"),
+            "{key}: {drawn}"
+        );
+    }
+}
+
+#[test]
+fn the_folders_page_asks_for_a_folder_and_goes_back_to_docs() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("follow/store/files");
+    let drawn = shell.rendered();
+    assert!(drawn.contains("\"Connected folders\""), "{drawn}");
+    assert!(drawn.contains("\"Choose a folder\""), "{drawn}");
+    assert!(
+        drawn.contains("back") && drawn.contains("\"Docs\"") && !drawn.contains("Collections"),
+        "{drawn}"
+    );
+    shell.tap_id("store/enrol");
+    assert_eq!(shell.pump().len(), 1, "the one key asks for the folder");
 }
 
 #[test]

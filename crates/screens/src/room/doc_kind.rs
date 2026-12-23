@@ -88,6 +88,25 @@ pub fn extension_of(name: &str) -> Option<&str> {
 
 pub use centraid_vault::blob::extension_for;
 
+/// A document's name as a member reads it: its kind is said beside it, never as an ending.
+#[must_use]
+pub fn name_of(title: &str) -> &str {
+    extension_of(title)
+        .map(|ext| title[..title.len() - ext.len() - 1].trim_end())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(title)
+}
+
+/// The title of a thing of `kind` as a member reads it: a document's without its ending.
+#[must_use]
+pub fn shown_name<'a>(kind: &str, title: &'a str) -> &'a str {
+    if kind == "document" {
+        name_of(title)
+    } else {
+        title
+    }
+}
+
 fn kind_from_name(name: &str) -> Option<Kind> {
     kind_from_extension(extension_of(name)?)
 }
@@ -117,6 +136,16 @@ pub fn kind_of(media_type: &str, title: &str) -> Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_loses_only_an_ending_that_says_a_kind() {
+        assert_eq!(name_of("Packing list.txt"), "Packing list");
+        assert_eq!(name_of("Ticket v1.2.PDF"), "Ticket v1.2");
+        assert_eq!(name_of("Rent.Oct"), "Rent.Oct");
+        assert_eq!(name_of("Dr. Rao"), "Dr. Rao");
+        assert_eq!(name_of(".md"), ".md");
+        assert_eq!(name_of("Trip plan"), "Trip plan");
+    }
 
     #[test]
     fn media_type_wins_then_the_title_then_file() {

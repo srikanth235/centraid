@@ -114,6 +114,38 @@ pub fn toggle(body: &str, index: usize) -> Option<String> {
     Some(out)
 }
 
+/// Where a tap `within` the words drawn on line `line` lands in the body, both in UTF-16 units. A tap
+/// past the words lands after them, and one in a link's title, which can be drawn in other words, at
+/// the link's start.
+#[must_use]
+pub fn place(body: &str, line: u32, within: u32) -> u32 {
+    let units = |text: &str| text.encode_utf16().count();
+    let lines = parse(body);
+    let mut at = lines
+        .iter()
+        .take(line as usize)
+        .map(|line| units(&line.source()) + 1)
+        .sum::<usize>();
+    let Some(line) = lines.get(line as usize) else {
+        return u32::try_from(units(body)).unwrap_or(u32::MAX);
+    };
+    at += units(&line.marker);
+    let mut left = within as usize;
+    for span in &line.spans {
+        let words = units(&span.text);
+        if left < words || (left == words && span.source == span.text) {
+            if !matches!(span.kind, SpanKind::Link(_)) {
+                let lead = span.source.find(span.text.as_str()).unwrap_or_default();
+                at += units(&span.source[..lead]) + left;
+            }
+            return u32::try_from(at).unwrap_or(u32::MAX);
+        }
+        left -= words;
+        at += units(&span.source);
+    }
+    u32::try_from(at).unwrap_or(u32::MAX)
+}
+
 /// The body after a Return typed in a list: `after` is `before` with one `\n` inserted just
 /// before `caret` (a byte offset in `after`). A Return after an item starts the next one (a
 /// checklist item unticked, a number one higher); a Return on an empty item ends the list, taking

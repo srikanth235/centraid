@@ -228,7 +228,7 @@ pub const STARRED_BY_TITLE: Read<NoteRow> = read(
         name: "notes.starred_by_title",
         shape: Shape::PagedList,
         sql: "SELECT n.id, n.sort_title AS title, n.sort_title AS title_key, \
-                     e.parent_id, e.starred_at AS at, 1 AS starred, n.journal_on, n.mood, \
+                     e.parent_id, e.updated_at AS at, 1 AS starred, n.journal_on, n.mood, \
                      substr(n.body, 1, 600) AS head, \
                      (SELECT t.title FROM edge x JOIN entity t ON t.id = x.to_id \
                       WHERE x.from_id = e.id AND x.rel = 'about' AND t.deleted_at IS NULL \
@@ -273,7 +273,7 @@ pub const STARRED: Read<NoteRow> = read(
     ReadDecl {
         name: "notes.starred",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, COALESCE(NULLIF(e.title, ''), COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled')) AS title, e.parent_id, e.starred_at AS at, \
+        sql: "SELECT e.id, COALESCE(NULLIF(e.title, ''), COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled')) AS title, e.parent_id, e.updated_at AS at, e.starred_at AS sort_key, \
                      1 AS starred, n.journal_on, n.mood, \
                      substr(n.body, 1, 600) AS head, \
                      (SELECT t.title FROM edge x JOIN entity t ON t.id = x.to_id \
@@ -287,7 +287,7 @@ pub const STARRED: Read<NoteRow> = read(
         reads: &["entity", "note", "edge"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+        cursor: &[desc_int("sort_key", "a"), desc_id("id", "b")],
     },
     NoteRow::of,
 );

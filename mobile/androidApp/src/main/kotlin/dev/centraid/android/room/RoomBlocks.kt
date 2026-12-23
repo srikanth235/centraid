@@ -1,5 +1,13 @@
 package dev.centraid.android.room
 
+import centraid.core.v1.RoomProseTapped
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
 import dev.centraid.android.kit.KitMenu
 import dev.centraid.android.kit.MetaLine
 import dev.centraid.android.kit.KitMenuItem
@@ -199,7 +207,7 @@ internal fun RoomBlockView(
             )
         }
         block.figure != null -> RoomFigureBlock(block.figure!!, onTap, modifier)
-        block.prose != null -> RoomProseBlock(block.prose!!, onTap, modifier)
+        block.prose != null -> RoomProseBlock(block.prose!!, onTap, modifier, onCanvas = onCanvas)
         block.media != null -> RoomMediaBlock(block.media!!, onTap, modifier)
         block.progress != null -> RoomProgressBlock(block.progress!!, onTap, modifier)
         block.empty != null -> RoomEmptyBlock(block.empty!!, onTap, modifier)
@@ -292,15 +300,20 @@ internal fun RoomMarkView(
         }
         mark.thumb != null -> {
             val thumb = mark.thumb!!
+            val edge = Surface.border
             Box(
                 modifier
                     .size(side)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Surface.fill)
+                    .drawWithContent {
+                        drawContent()
+                        drawRoundRect(edge, style = Stroke(KitGeometry.HAIRLINE.toPx()), cornerRadius = CornerRadius(8.dp.toPx()))
+                    }
                     .semantics { if (thumb.alt.isNotEmpty()) contentDescription = thumb.alt },
                 contentAlignment = Alignment.Center,
             ) {
-                CentraidIcon(iconKey = if (thumb.content_hash.isNotEmpty()) "FileText" else "Image", tint = Surface.meta, size = (side.value * 0.5f).dp)
+                CentraidIcon(iconKey = "Image", tint = Surface.meta, size = (side.value * 0.5f).dp)
                 val docPreview = rememberDocPreview(thumb)
                 if (docPreview is DocPreview.Picture) {
                     ContentImage(docPreview.path, maxDimension = with(LocalDensity.current) { side.roundToPx() })
@@ -1846,7 +1859,12 @@ internal fun RoomProseBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
     card: Boolean = false,
+    onCanvas: (RoomCanvasEvent) -> Unit = {},
 ) {
+    if (prose.edit_selector_id.isNotEmpty()) {
+        EditableWords(prose, onTap, onCanvas, modifier)
+        return
+    }
     val linkColor = Surface.ink
     val annotated = remember(prose.text, prose.spans, linkColor) {
         buildAnnotatedString {
@@ -1874,16 +1892,8 @@ internal fun RoomProseBlock(
             }
         }
     }
-    val editSelector = prose.edit_selector_id
-    val tag = editSelector.ifEmpty { "block-prose" }
+    val tag = "block-prose"
     val gutter = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER
-    val editTap = if (editSelector.isEmpty()) {
-        Modifier
-    } else {
-        Modifier
-            .heightIn(min = if (prose.text.isEmpty()) 120.dp else 0.dp)
-            .clickable(onClickLabel = KitWords.OPEN, role = Role.Button) { onTap(editSelector) }
-    }
     if (prose.lead.isNotEmpty()) {
         Row(
             modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp).testTag(tag),
@@ -1930,8 +1940,8 @@ internal fun RoomProseBlock(
         )
         return
     }
-    if (prose.mark == null && prose.rich.isNotEmpty() && editSelector.isEmpty()) {
-        RoomMarkedLines(prose.rich, modifier.then(editTap), tag)
+    if (prose.mark == null && prose.rich.isNotEmpty()) {
+        RoomMarkedLines(prose.rich, modifier, tag)
         return
     }
     prose.mark?.let { mark ->
@@ -1950,7 +1960,6 @@ internal fun RoomProseBlock(
                 .padding(horizontal = gutter, vertical = 4.dp)
                 .clip(RoundedCornerShape(if (LocalOnPlainPage.current) 24.dp else 16.dp))
                 .background(if (LocalOnPlainPage.current) Surface.fill else Surface.card)
-                .then(editTap)
                 .padding(if (LocalOnPlainPage.current) 16.dp else 14.dp)
                 .testTag(tag),
             verticalAlignment = Alignment.CenterVertically,
@@ -1965,8 +1974,7 @@ internal fun RoomProseBlock(
         }
         return
     }
-    // A text document's words are read on a sheet of paper.
-    if (card || editSelector.isNotEmpty()) {
+    if (card) {
         Text(
             text = annotated,
             style = kitTextStyle(KitType.Row),
@@ -1976,7 +1984,6 @@ internal fun RoomProseBlock(
                 .padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(Surface.card)
-                .then(editTap)
                 .padding(16.dp)
                 .testTag(tag),
         )
@@ -1988,10 +1995,57 @@ internal fun RoomProseBlock(
         color = Surface.body,
         modifier = modifier
             .fillMaxWidth()
-            .then(editTap)
             .padding(horizontal = gutter, vertical = 4.dp)
             .testTag(tag),
     )
+}
+
+/** A text document's words, read on a sheet of paper; a tap opens them for editing at that place. */
+@Composable
+private fun EditableWords(prose: RoomProse, onTap: (String) -> Unit, onCanvas: (RoomCanvasEvent) -> Unit, modifier: Modifier) {
+    val selector = prose.edit_selector_id
+    val places = remember(selector) { ProsePlaces() }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Surface.card)
+            .heightIn(min = 120.dp)
+            .onGloballyPositioned { places.prose = it }
+            .pointerInput(selector, prose) {
+                detectTapGestures { point ->
+                    val at = places.point(places.prose, point)?.let { places.drawnAt(it, maxOf(prose.rich.size, 1)) }
+                    if (at == null) {
+                        onTap(selector)
+                    } else {
+                        onCanvas(RoomCanvasEvent(selector_id = selector, prose_tap = RoomProseTapped(line = at.line, within = at.within)))
+                    }
+                }
+            }
+            .semantics {
+                role = Role.Button
+                if (prose.text.isEmpty()) contentDescription = KitWords.DOC_EDITOR_BODY
+                onClick {
+                    onTap(selector)
+                    true
+                }
+            }
+            .padding(16.dp)
+            .testTag(selector),
+    ) {
+        if (prose.rich.isNotEmpty()) {
+            RoomRichText(prose.rich, onTap, places = places)
+        } else {
+            Text(
+                prose.text,
+                style = kitTextStyle(KitType.Row),
+                color = Surface.ink,
+                onTextLayout = { places.laidOut(0, it) },
+                modifier = Modifier.fillMaxWidth().onGloballyPositioned { places.placed(0, it) },
+            )
+        }
+    }
 }
 
 @Composable

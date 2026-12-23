@@ -7,6 +7,29 @@ struct ProseTap: Equatable {
     let words: String
     let point: CGPoint
     let top: CGFloat
+    var size = CGSize.zero
+
+    /// The tapped place in `text`, drawn in `font` over `size`, in UTF-16 units.
+    @MainActor
+    func offset(in text: String, font: UIFont) -> Int {
+        let storage = NSTextStorage(string: text, attributes: [.font: font])
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: size.width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        let drawn = layout.usedRect(for: container).height
+        let y = size.height > 0 ? point.y * drawn / size.height : point.y
+        var past: CGFloat = 0
+        let at = layout.characterIndex(
+            for: CGPoint(x: point.x, y: min(y, max(drawn - 1, 0))), in: container,
+            fractionOfDistanceBetweenInsertionPoints: &past
+        )
+        let words = text as NSString
+        guard past > 0.5, at < words.length else { return at }
+        return NSMaxRange(words.rangeOfComposedCharacterSequence(at: at))
+    }
 }
 
 @MainActor
@@ -27,7 +50,8 @@ final class ProsePlaces {
             line: line,
             words: lines[line].spans.first?.text ?? "",
             point: CGPoint(x: point.x - frame.minX, y: min(max(point.y, frame.minY), frame.maxY) - frame.minY),
-            top: self.frame.minY + frame.minY
+            top: self.frame.minY + frame.minY,
+            size: frame.size
         )
     }
 }

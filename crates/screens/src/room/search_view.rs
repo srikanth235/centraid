@@ -425,7 +425,8 @@ pub(super) fn plain_row(
     } else {
         blocks::glyph_mark(kind_icon(&target.entity), app)
     };
-    blocks::row(sel, key, &target.title, action)
+    let name = super::doc_kind::shown_name(&target.entity, &target.title);
+    blocks::row(sel, key, name, action)
         .meta(&meta)
         .mark(mark)
         .build()
@@ -458,16 +459,19 @@ fn explained(mut row: wire::RoomRow, target: &centraid_search::Target) -> wire::
 
 /// The words found in the title, moved along when the row's own title starts with a mark.
 fn title_highlights(shown: &str, target: &centraid_search::Target) -> Vec<wire::RoomHighlight> {
-    let Some(lead) = shown.strip_suffix(target.title.as_str()) else {
+    let name = super::doc_kind::shown_name(&target.entity, &target.title);
+    let Some(lead) = shown.strip_suffix(name) else {
         return Vec::new();
     };
-    let lead = u32::try_from(lead.encode_utf16().count()).unwrap_or_default();
+    let units = |text: &str| u32::try_from(text.encode_utf16().count()).unwrap_or_default();
+    let (lead, end) = (units(lead), units(name));
     target
         .title_highlights
         .iter()
+        .filter(|found| found.start < end)
         .map(|found| wire::RoomHighlight {
             start: found.start + lead,
-            length: found.length,
+            length: found.length.min(end - found.start),
         })
         .collect()
 }

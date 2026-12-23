@@ -1348,7 +1348,8 @@ message RoomProse {
   repeated RoomRichLine rich = 3;
   // A mark leading the text in a card of its own (Health's Highlights); `rich` carries a bold span.
   RoomMark mark = 5;
-  // A tap on the words opens them for editing in place (a text document's page). Empty: read only.
+  // A tap on the words opens them for editing in place (a text document's page), sent as
+  // `RoomProseTapped`, or as a plain tap when the place is not known. Empty: read only.
   string edit_selector_id = 6;
   // A footer count, centred under its list.
   bool centred = 7;
@@ -2112,6 +2113,9 @@ message RoomNoteEditor {
   string byline = 21;
   // The newest edit the core has taken. The words above answer that edit and no later one.
   uint64 accepted_seq = 22;
+  // Where the caret starts, in UTF-16 units of `body`: the place the member tapped in the drawn words.
+  // Absent: after the last word.
+  optional uint32 caret = 23;
 }
 
 enum RoomChartMark {
@@ -2272,7 +2276,15 @@ message RoomCanvasEvent {
     RoomPhotoCropped photo_crop = 60;
     RoomPhotoScrubbed photo_scrub = 61;
     RoomPhotoRunPicked photo_run = 62;
+    RoomProseTapped prose_tap = 63;
   }
+}
+
+// The member tapped drawn words that open for editing (`RoomProse.edit_selector_id`): the line of `rich`,
+// or 0 for plain words, and the place in the words drawn on it, in UTF-16 units.
+message RoomProseTapped {
+  uint32 line = 1;
+  uint32 within = 2;
 }
 
 // The member moved or resized the crop, or moved the straighten slider (sent when the gesture ends).

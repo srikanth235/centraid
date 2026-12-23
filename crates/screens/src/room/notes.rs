@@ -2060,6 +2060,7 @@ impl RoomScreen for NoteEditor {
             missing_action,
             missing_start,
             missing_end,
+            caret: None,
         });
 
         let mut blocks_out = vec![editor_block];

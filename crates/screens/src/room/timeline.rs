@@ -412,31 +412,31 @@ fn note_summary(newer: &Entry, older: Option<&Entry>) -> String {
     }
 }
 
-fn size_words(size: Option<i64>) -> String {
-    super::docs::format_bytes(size.unwrap_or_default())
+fn size_words(size: Option<i64>) -> Option<String> {
+    super::docs::said_size(size.unwrap_or_default())
 }
 
 fn doc_summary(newer: &Entry, older: Option<&Entry>) -> String {
     let Some(older) = older else {
-        return fill(
-            &doc_words::history_added(EN),
-            &[("size", &size_words(newer.size))],
+        return size_words(newer.size).map_or_else(
+            || doc_words::history_added(EN),
+            |size| fill(&doc_words::history_added_size(EN), &[("size", &size)]),
         );
     };
     if newer.blob != older.blob {
-        return fill(
-            &doc_words::history_replaced(EN),
-            &[
-                ("from", &size_words(older.size)),
-                ("to", &size_words(newer.size)),
-            ],
-        );
+        return match (size_words(older.size), size_words(newer.size)) {
+            (Some(from), Some(to)) => fill(
+                &doc_words::history_replaced_sizes(EN),
+                &[("from", &from), ("to", &to)],
+            ),
+            _ => doc_words::history_replaced(EN),
+        };
     }
     if newer.title.trim() != older.title.trim() && !older.title.trim().is_empty() {
-        return fill(
-            &doc_words::history_renamed(EN),
-            &[("title", &quote(&older.title))],
-        );
+        let was = super::doc_kind::name_of(&older.title);
+        let ending_only = was == super::doc_kind::name_of(&newer.title);
+        let was = if ending_only { &older.title } else { was };
+        return fill(&doc_words::history_renamed(EN), &[("title", &quote(was))]);
     }
     doc_words::history_edited(EN)
 }
@@ -775,7 +775,7 @@ impl RoomScreen for VersionPage {
                 let blob = entry.blob.clone().filter(|_| drawn).unwrap_or_default();
                 let thumb = wire::RoomThumb {
                     r#ref: String::new(),
-                    alt: entry.title.clone(),
+                    alt: super::doc_kind::name_of(&entry.title).to_owned(),
                     hue_key: "docs".to_owned(),
                     media_type: if blob.is_empty() {
                         String::new()
@@ -792,19 +792,23 @@ impl RoomScreen for VersionPage {
                     thumb,
                     Handler::Tag("file".to_owned()),
                 );
-                card.caption.clone_from(&entry.title);
+                super::doc_kind::name_of(&entry.title).clone_into(&mut card.caption);
                 let mut file = blocks::section(&mut b.sel, "section/version-file", "")
                     .style(wire::RoomSectionStyle::Card)
-                    .block(blocks::media_block(card))
-                    .block(blocks::footer(&size_words(entry.size)));
+                    .block(blocks::media_block(card));
+                if let Some(size) = size_words(entry.size) {
+                    file = file.block(blocks::footer(&size));
+                }
                 if let Some(newer) = newer.filter(|newer| newer.blob != entry.blob) {
-                    file = file.block(blocks::footer(&fill(
-                        &doc_words::version_replaced_by(EN),
-                        &[
-                            ("next", &size_words(newer.size)),
-                            ("day", &super::said::day_in_line(EN, b.door, &newer.ended)),
-                        ],
-                    )));
+                    let day = super::said::day_in_line(EN, b.door, &newer.ended);
+                    let line = match size_words(newer.size) {
+                        Some(next) => fill(
+                            &doc_words::version_replaced_by(EN),
+                            &[("next", &next), ("day", &day)],
+                        ),
+                        None => fill(&doc_words::version_replaced_on(EN), &[("day", &day)]),
+                    };
+                    file = file.block(blocks::footer(&line));
                 }
                 content.push(file.into_block());
             }
@@ -983,7 +987,14 @@ mod tests {
         assert_eq!(doc_summary(&first, None), "Added the file · 1.9 MB");
         assert_eq!(
             doc_summary(&renamed, Some(&first)),
-            "Renamed from “Passport.pdf”"
+            "Renamed from “Passport”"
+        );
+        assert_eq!(
+            doc_summary(
+                &doc("Trip.md", "a", 2_000),
+                Some(&doc("Trip.txt", "a", 2_000))
+            ),
+            "Renamed from “Trip.txt”"
         );
         assert_eq!(
             doc_summary(&replaced, Some(&renamed)),

@@ -60,7 +60,7 @@ catalog! {
     plain empty_folder_title = ("This folder is empty.", "This folder is empty.");
     plain empty_starred_body = ("Star a document to keep it here.", "Star a document to keep it here.");
     plain empty_filtered_body = ("No document matches these filters.", "No document matches these filters.");
-    plain empty_followed_body = ("Connect a folder on this phone to keep its files here.", "Connect a folder on this phone to keep its files here.");
+    plain empty_followed_body = ("Choose a folder on this phone to keep its files here.", "Choose a folder on this phone to keep its files here.");
 
     plain not_found = ("This document isn’t here.", "This document isn’t here.");
     plain missing = ("This document isn’t on this phone yet.", "This document isn’t on this phone yet.");
@@ -105,10 +105,13 @@ catalog! {
 
     plain history_subtitle = ("One version for each time the file changes", "One version for each time the file changes");
     plain versions_empty_body = ("Earlier versions appear after replacements or edits.", "Earlier versions appear after replacements or edits.");
-    plain history_added = ("Added the file · {size}", "Added the file · {size}");
-    plain history_replaced = ("Replaced the file · {from} → {to}", "Replaced the file · {from} → {to}");
+    plain history_added = ("Added the file", "Added the file");
+    plain history_added_size = ("Added the file · {size}", "Added the file · {size}");
+    plain history_replaced = ("Replaced the file", "Replaced the file");
+    plain history_replaced_sizes = ("Replaced the file · {from} → {to}", "Replaced the file · {from} → {to}");
     plain history_renamed = ("Renamed from “{title}”", "Renamed from “{title}”");
     plain history_edited = ("Edited the file", "Edited the file");
     plain version_note = ("A file can’t show changes. This is the file as it was.", "A file can’t show changes. This is the file as it was.");
+    plain version_replaced_on = ("Replaced on {day}", "Replaced on {day}");
     plain version_replaced_by = ("Replaced by a {next} file on {day}", "Replaced by a {next} file on {day}");
 }

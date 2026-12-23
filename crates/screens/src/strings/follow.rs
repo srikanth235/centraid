@@ -10,12 +10,14 @@ catalog! {
         "Changes on your phone come in. Nothing is sent back.",
         "Changes on your phone come in. Nothing is sent back."
     );
-    plain follow_meta_health_connect = (
-        "From Health Connect. Changes on your phone come in. Nothing is sent back.",
-        "From Health Connect. Changes on your phone come in. Nothing is sent back."
+    plain connect_meta = ("Brings in {items}. Nothing is sent back.", "Brings in {items}. Nothing is sent back.");
+    plain connect_meta_health_connect = (
+        "Brings in readings from Health Connect. Nothing is sent back.",
+        "Brings in readings from Health Connect. Nothing is sent back."
     );
     plain bring_in = ("Bring in {source}.", "Bring in {source}.");
-    plain bring_in_body = ("New and changed {items} keep coming in. Nothing is sent back.", "New and changed {items} keep coming in. Nothing is sent back.");
+    plain bring_in_folder = ("Bring in a folder.", "Bring in a folder.");
+    plain bring_in_body = ("Once connected, new and changed {items} come in. Nothing is sent back.", "Once connected, new and changed {items} come in. Nothing is sent back.");
     plain connect = ("Connect", "Connect");
     plain connected = ("Connected", "Connected");
     plain last_read = ("Last read", "Last read");
@@ -42,7 +44,7 @@ catalog! {
     plain open_settings_row = ("Open Settings", "Open Settings");
     plain unavailable_row = ("{store} isn’t on this phone", "{store} isn’t on this phone");
     plain restricted_row = ("Your phone doesn’t allow {store}", "Your phone doesn’t allow {store}");
-    plain follow_files_row = ("Connect a folder", "Connect a folder");
+    plain follow_files_row = ("Choose a folder", "Choose a folder");
     plain following_files_row = ("Connected folders", "Connected folders");
     plain asking_status = ("Waiting for your phone.", "Waiting for your phone.");
 

@@ -16,6 +16,8 @@ struct ContentImage: View {
     var targetEdge: CGFloat = 768
     /// Fitted whole, for a document's page at the head of its page; filled and clipped otherwise.
     var fit = false
+    /// A hairline around a white page, which nothing else sets off from a white card.
+    var edged = false
 
     private struct Source: Equatable {
         let path: String?
@@ -38,6 +40,7 @@ struct ContentImage: View {
                 Image(uiImage: loaded.image)
                     .resizable()
                     .aspectRatio(contentMode: fit ? .fit : .fill)
+                    .overlay { if edged { Rectangle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline) } }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             } else {

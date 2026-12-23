@@ -914,6 +914,7 @@ public fun IconKey(
     tint: Color? = null,
     /** The key grows with the text, as iOS's does: Home's vault gear. */
     grows: Boolean = false,
+    solid: Boolean = false,
     onPress: () -> Unit,
 ) {
     val factor = if (grows) textGrowth() else 1f
@@ -947,7 +948,7 @@ public fun IconKey(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            CentraidIcon(iconKey = iconKey, tint = ink, size = 18.dp * factor)
+            CentraidIcon(iconKey = iconKey, tint = ink, size = 18.dp * factor, solid = solid)
         }
     }
 }
