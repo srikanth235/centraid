@@ -57,12 +57,13 @@ pub fn connected(b: &mut super::screen::Build<'_>, id: &str) -> Result<Connected
             continue;
         };
         let label = fill(&shared::link_remove_named(EN), &[("title", &target.title)]);
+        let route = route_from(b, id, &target.kind, &target.id);
         rows.push(
             blocks::row(
                 &mut b.sel,
                 &format!("linked/{}", target.id),
                 &target.title,
-                Handler::Open(super::home::route_for_entity(&target.kind, &target.id)),
+                Handler::Open(route),
             )
             .meta(&kind_word(&target.kind))
             .mark(blocks::glyph_mark(
@@ -91,19 +92,25 @@ pub fn connected(b: &mut super::screen::Build<'_>, id: &str) -> Result<Connected
         let rows = mentions
             .rows
             .iter()
-            .map(|note| {
-                let label = fill(&shared::mention_remove_named(EN), &[("title", &note.title)]);
+            .map(|source| {
+                let title = if source.title.is_empty() {
+                    kind_word(&source.kind)
+                } else {
+                    source.title.clone()
+                };
+                let label = fill(&shared::mention_remove_named(EN), &[("title", &title)]);
+                let route = route_from(b, id, &source.kind, &source.id);
                 blocks::row(
                     &mut b.sel,
-                    &format!("backlink/{}", note.id),
-                    &note.title,
-                    Handler::Open(format!("notes/note/{}", note.id)),
+                    &format!("backlink/{}", source.id),
+                    &title,
+                    Handler::Open(route),
                 )
                 .remove_key(
                     &mut b.sel,
-                    &format!("backlink/{}/remove", note.id),
+                    &format!("backlink/{}/remove", source.id),
                     &label,
-                    Handler::Tag(format!("mention:remove:{}", note.id)),
+                    Handler::Tag(format!("mention:remove:{}", source.id)),
                 )
                 .build()
             })
@@ -230,12 +237,13 @@ fn around(b: &mut Build<'_>, id: &str) -> Result<Option<wire::RoomBlock>, String
         else {
             continue;
         };
+        let route = route_from(b, id, &target.kind, &target.id);
         rows.push(
             blocks::row(
                 &mut b.sel,
                 &format!("around/{}", target.id),
                 &target.title,
-                Handler::Open(super::home::route_for_entity(&target.kind, &target.id)),
+                Handler::Open(route),
             )
             .trailing(&kind_word(&target.kind), wire::RoomTone::Neutral)
             .build(),
@@ -266,6 +274,15 @@ fn around(b: &mut Build<'_>, id: &str) -> Result<Option<wire::RoomBlock>, String
             ..Default::default()
         },
     ))))
+}
+
+/// Where `target` opens from the page of `page_id`.
+fn route_from(b: &mut super::screen::Build<'_>, page_id: &str, kind: &str, target: &str) -> String {
+    if kind == "touch" {
+        super::people::touch_route(b, target, page_id)
+    } else {
+        super::home::route_for_entity(kind, target)
+    }
 }
 
 struct Day {

@@ -50,6 +50,7 @@ pub fn registry() -> Registry {
 pub(super) fn route_for_entity(kind: &str, id: &str) -> String {
     match kind {
         "person" => format!("person/{id}"),
+        "touch" => format!("people/touch/{id}/person"),
         "event" => format!("calendar/event/{id}"),
         "task" => format!("reminders/task/{id}"),
         "txn" => format!("money/txn/{id}"),
@@ -58,6 +59,7 @@ pub(super) fn route_for_entity(kind: &str, id: &str) -> String {
         "document" => format!("docs/doc/{id}"),
         "photo" => format!("photos/photo/{id}"),
         "workout" => format!("health/workout/{id}"),
+        "reading" => format!("health/reading/{id}/edit"),
         "thread" => format!("chat/{id}"),
         "place" => format!("photos/place/{id}"),
         "locker_item" => format!("locker/item/{id}"),

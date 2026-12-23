@@ -974,11 +974,18 @@ pub const AROUND_DOCUMENT: Read<SameDay> = around!(
     ""
 );
 
-pub const MENTIONED_IN: Read<Titled> = read(
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mentioning {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+}
+
+pub const MENTIONED_IN: Read<Mentioning> = read(
     ReadDecl {
         name: "entity.mentioned_in",
         shape: Shape::PagedList,
-        sql: "SELECT m.source_id AS id, e.title AS title \
+        sql: "SELECT m.source_id AS id, e.kind AS kind, e.title AS title \
               FROM mention_match m INDEXED BY match_by_target CROSS JOIN mention t ON t.token_id=m.token_id CROSS JOIN entity e ON e.id = m.source_id \
               WHERE m.target_id = :id AND t.token_index IS NOT NULL AND e.deleted_at IS NULL \
                 AND m.source_id < :before_id \
@@ -989,7 +996,13 @@ pub const MENTIONED_IN: Read<Titled> = read(
         bound: 20,
         cursor: &[desc_id("id", "before_id")],
     },
-    Titled::of,
+    |row| {
+        Ok(Mentioning {
+            id: id(row, "id")?,
+            kind: row.get("kind")?,
+            title: row.get("title")?,
+        })
+    },
 );
 
 /// The one live item `id` when its own words write `title` out plain, in a text that takes

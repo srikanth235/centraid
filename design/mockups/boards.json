@@ -192,6 +192,7 @@
             {"name": "PersonFromSearch", "title": "2 · A person from search"},
             {"name": "PersonMenu", "title": "2 · A person, its menu"},
             {"name": "PersonTouchKind", "title": "2 · Choose touch type"},
+            {"name": "PersonTouchEdit", "title": "2 · Edit a touch"},
             {"name": "MoneyAccountNew", "title": "2 · New account"},
             {"name": "RecoveryKeyPrompt", "title": "1 · Save your recovery key, after the first backup (#1188)"},
             {"name": "RestorePhotoOpen", "title": "Photos viewer, original still coming back (#1209)"}

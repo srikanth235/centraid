@@ -405,6 +405,9 @@ reach = "manual: needs an item id, typed text or a staged state"
 [PersonTouchKind]
 reach = "manual: needs an item id, typed text or a staged state"
 
+[PersonTouchEdit]
+reach = "manual: needs an item id, typed text or a staged state"
+
 [MoneyAccountNew]
 room = "money/account/new"
 world = "demo"

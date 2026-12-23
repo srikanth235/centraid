@@ -537,6 +537,31 @@ pub const RECENT_TOUCHES: Read<RecentTouch> = read(
     RecentTouch::of,
 );
 
+/// One touch, once for each live person it was with.
+pub const TOUCH_BY_ID: Read<RecentTouch> = read(
+    ReadDecl {
+        name: "people.touch_by_id",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id AS id, t.starts AS starts, t.notes AS notes, k.title AS kind_title, \
+                     x.to_id AS person_id, pe.title AS person_name \
+              FROM activity t \
+              CROSS JOIN edge x ON x.from_id = t.id AND x.rel = 'with' \
+              CROSS JOIN entity te ON te.id = t.id \
+              CROSS JOIN entity pe ON pe.id = x.to_id \
+              LEFT JOIN entity k ON k.id = t.type_id \
+              WHERE t.id = :id AND t.kind = 'touch' AND te.deleted_at IS NULL \
+                AND pe.kind = 'person' AND pe.deleted_at IS NULL \
+                AND x.to_id > :after_person \
+              ORDER BY x.to_id LIMIT :n",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["activity", "edge"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("person_id", "after_person")],
+    },
+    RecentTouch::of,
+);
+
 pub const LIST: Read<PersonSummary> = read(
     ReadDecl {
         name: "people.list",
@@ -941,6 +966,7 @@ pub const READS: &[ReadDecl] = &[
     RECONNECT_COUNT.decl,
     UPCOMING_DATES.decl,
     RECENT_TOUCHES.decl,
+    TOUCH_BY_ID.decl,
     LIST.decl,
     BY_ID.decl,
     CONTACT_POINTS.decl,

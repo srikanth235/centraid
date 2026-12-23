@@ -32,6 +32,7 @@ mod health_edit_form;
 mod health_vitals_period;
 mod hour_cycle;
 mod icon_keys;
+mod linked_rows;
 mod locale_tags;
 mod locker_journey;
 mod locker_lock_delay;

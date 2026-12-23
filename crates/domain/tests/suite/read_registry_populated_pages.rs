@@ -304,6 +304,21 @@ fn parameter_value(
                         })
                         .expect("a seeded overflow note tag"),
                 )
+            } else if decl.name == "people.touch_by_id" {
+                Bound::Text(
+                    world
+                        .vault
+                        .read(|connection| {
+                            Ok(connection.query_row(
+                                "SELECT x.from_id FROM edge x JOIN entity e ON e.id = x.from_id
+                                  WHERE x.rel = 'with' AND e.kind = 'touch' AND e.deleted_at IS NULL
+                                  GROUP BY x.from_id ORDER BY COUNT(*) DESC LIMIT 1",
+                                [],
+                                |row| centraid_vault::id::get_id(row, 0),
+                            )?)
+                        })
+                        .expect("a touch with more people than a page"),
+                )
             } else if name == "series_id" {
                 Bound::Text(
                     world
@@ -992,7 +1007,10 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "docs.library_by_size",
                 "docs.in_folder",
                 "docs.starred",
+                "docs.subfolders",
                 "entity.in_home",
+                "entity.linked",
+                "entity.mentioned_in",
                 "entity.around_after_photo",
                 "entity.around_before_photo",
                 "entity.around_after_workout",
@@ -1006,6 +1024,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "entity.around_note",
                 "entity.around_document",
                 "entity.by_kind_recent",
+                "entity.containers_by_kind",
                 "entity.titles_by_kind_page",
                 "health.workouts",
                 "health.workouts_in_range",
@@ -1023,10 +1042,12 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "people.roster",
                 "people.derived_contacts",
                 "people.recent_touches",
+                "people.touch_by_id",
                 "people.list",
                 "people.contact_points",
                 "people.list_members",
                 "people.list_candidates",
+                "people.with_notes",
                 "photos.library",
                 "photos.library_grid",
                 "photos.by_taken",
@@ -1037,6 +1058,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "reminders.open_undated",
                 "reminders.inbox",
                 "reminders.in_list",
+                "reminders.sections",
             ],
         "expected the known high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
     );

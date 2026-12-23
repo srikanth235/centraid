@@ -101,6 +101,7 @@ const TIMELINE_PER_SOURCE: usize = 4;
 const TIMELINE_SHOWN: usize = 12;
 const MAX_NAME_CHARS: usize = 200;
 const MAX_META_CHARS: usize = 200;
+const MAX_TOUCH_NOTE_CHARS: usize = 4_000;
 const MAX_VALUE_CHARS: usize = 300;
 const FILTER_STARRED: &str = "filter/starred";
 const FILTER_OVERDUE: &str = "filter/overdue";
@@ -181,6 +182,21 @@ pub fn registry() -> Registry {
             if let Some(id) = key.strip_prefix("people/trash/purge/") {
                 return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
             }
+            if let Some(rest) = key
+                .strip_prefix(TOUCH)
+                .and_then(|rest| rest.strip_prefix('/'))
+            {
+                if let Some(id) = rest.strip_suffix("/person") {
+                    return Some(Box::new(PersonDetail {
+                        id: String::new(),
+                        touch: Some(id.to_owned()),
+                    }));
+                }
+                return Some(Box::new(TouchForm {
+                    id: rest.to_owned(),
+                    ..TouchForm::default()
+                }));
+            }
             if let Some(rest) = key.strip_prefix("people/list/") {
                 if let Some(id) = rest.strip_suffix("/rename") {
                     return Some(Box::new(NewListForm {
@@ -237,6 +253,7 @@ pub fn registry() -> Registry {
                 }
                 return Some(Box::new(PersonDetail {
                     id: rest.to_owned(),
+                    touch: None,
                 }));
             }
             None
@@ -1719,8 +1736,23 @@ fn date_kind_label(kind: &str) -> String {
     }
 }
 
+/// Where a touch on the page of `page_id` opens: its own sheet on the page of someone it was with,
+/// that person's page anywhere else.
+pub(super) fn touch_route(b: &mut Build<'_>, touch_id: &str, page_id: &str) -> String {
+    let with_them = b
+        .run(&reads::TOUCH_BY_ID, &Args::new().text("id", touch_id))
+        .is_ok_and(|touch| touch.rows.iter().any(|row| row.person_id == page_id));
+    if with_them {
+        format!("{TOUCH}/{touch_id}")
+    } else {
+        super::home::route_for_entity("touch", touch_id)
+    }
+}
+
+/// `touch` names the page's person until the first build has read who that is.
 struct PersonDetail {
     id: String,
+    touch: Option<String>,
 }
 
 impl PersonDetail {
@@ -1772,10 +1804,30 @@ impl PersonDetail {
 
 impl RoomScreen for PersonDetail {
     fn key(&self) -> String {
-        format!("person/{}", self.id)
+        match &self.touch {
+            Some(touch) => super::home::route_for_entity("touch", touch),
+            None => format!("person/{}", self.id),
+        }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if let Some(touch) = &self.touch {
+            match b.run(&reads::TOUCH_BY_ID, &Args::new().text("id", touch)) {
+                Ok(answer) => {
+                    if let Some(row) = answer.rows.into_iter().next() {
+                        self.id = row.person_id;
+                        self.touch = None;
+                    }
+                }
+                Err(refused) => {
+                    return room(wire::RoomKind::PushedPage, &self.key())
+                        .title(&words::title(EN))
+                        .back_from(b, &words::title(EN))
+                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                        .build();
+                }
+            }
+        }
         let person_arg = Args::new().text("person", &self.id);
         let id_arg = Args::new().text("id", &self.id);
 
@@ -2690,6 +2742,218 @@ impl RoomScreen for TouchKindSheet {
             }
             Err(refused) => Outcome::refuse(&refused.0),
         }
+    }
+}
+
+#[derive(Default)]
+struct TouchForm {
+    id: String,
+    loaded: bool,
+    dirty: bool,
+    expected_rev: i64,
+    kinds: Vec<chat_reads::ConceptRow>,
+    kind: String,
+    was_kind: String,
+    was_when: String,
+    was_note: String,
+}
+
+impl TouchForm {
+    /// What the touch holds now, read once. The sentence of the read that failed otherwise.
+    fn load(&mut self, b: &mut Build<'_>) -> Result<(), String> {
+        let by_id = Args::new().text("id", &self.id);
+        let touch = b
+            .run(&reads::TOUCH_BY_ID, &by_id)
+            .map_err(|refused| refused.0)?
+            .rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| words::touch_gone(EN))?;
+        self.expected_rev = b
+            .run(&entity_reads::REVISION_HEAD, &by_id)
+            .map_err(|refused| refused.0)?
+            .rows
+            .first()
+            .map_or(0, |head| head.seq);
+        self.was_kind = touch.kind_title.unwrap_or_default();
+        self.kind.clone_from(&self.was_kind);
+        self.was_when =
+            crate::kit::civil::editor_wall(&touch.starts, "zoned", None, b.door.time_zone())
+                .unwrap_or(touch.starts);
+        self.was_note = touch.notes.unwrap_or_default();
+        b.ui.fields.get_or("when", &self.was_when);
+        b.ui.fields.get_or("note", &self.was_note);
+        self.loaded = true;
+        Ok(())
+    }
+
+    fn save(&self, e: &mut Event<'_>) -> Outcome {
+        let value = |name: &str| {
+            e.ui.fields
+                .value(name)
+                .unwrap_or_default()
+                .trim()
+                .to_owned()
+        };
+        let mut input = Map::new();
+        if self.kind != self.was_kind {
+            input.insert("kind".to_owned(), json!(self.kind));
+        }
+        let when = value("when");
+        if when != self.was_when {
+            let instant = crate::kit::civil::editor_instant(&when, None, e.door.time_zone());
+            input.insert("starts".to_owned(), json!(instant.unwrap_or(when)));
+        }
+        let note = value("note");
+        if note != self.was_note.trim() {
+            input.insert("notes".to_owned(), json!(note));
+            input.insert("mentions".to_owned(), e.ui.fields.pins("note"));
+        }
+        if input.is_empty() {
+            return Outcome::pop();
+        }
+        input.insert("id".to_owned(), json!(self.id));
+        input.insert("expected_rev".to_owned(), json!(self.expected_rev));
+        match e.door.act(&Act::new("touch.edit", Value::Object(input))) {
+            Ok(done) => Outcome {
+                nav: super::screen::Nav::Pop,
+                ..Outcome::done(&done.sentence, done.undo)
+            },
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
+impl RoomScreen for TouchForm {
+    fn key(&self) -> String {
+        format!("{TOUCH}/{}", self.id)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if !self.loaded
+            && let Err(sentence) = self.load(b)
+        {
+            return room(wire::RoomKind::Sheet, &self.key())
+                .title(&words::touch_edit(EN))
+                .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
+                .build();
+        }
+        match b.all(
+            &chat_reads::CONCEPTS_BY_KIND,
+            &Args::new().text("kind", "touch_kind"),
+        ) {
+            Ok(kinds) => self.kinds = kinds,
+            Err(refused) => {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&words::touch_edit(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        }
+        let options = self
+            .kinds
+            .iter()
+            .map(|kind| blocks::option(&kind.id, &kind.title, kind.title == self.kind))
+            .collect();
+        let kind = blocks::choice_block(blocks::choice(
+            &mut b.sel,
+            "choice/kind",
+            &words::touch_type(EN),
+            wire::RoomChoiceStyle::Menu,
+            false,
+            options,
+            "touch:kind",
+        ));
+        let when = b.ui.fields.value("when").unwrap_or_default().to_owned();
+        let display = crate::kit::civil::editor_instant(&when, None, b.door.time_zone())
+            .map_or_else(|| when.clone(), |at| super::said::moment(EN, b.door, &at));
+        b.ui.fields.takes_mentions("note");
+        let people = super::mention::field_sheet(b, "note");
+        let fields = vec![
+            form::moment(
+                &mut b.sel,
+                b.door.hour_cycle(),
+                "when",
+                &words::touch_when(EN),
+                wire::RoomMoment {
+                    kind: wire::RoomMomentKind::DayTime as i32,
+                    value: when,
+                    display,
+                    ..wire::RoomMoment::default()
+                },
+            )
+            .build(),
+            form::text(
+                &mut b.sel,
+                &mut b.ui.fields,
+                "note",
+                &words::touch_note(EN),
+                wire::RoomTextKind::Paragraph,
+                "",
+                MAX_TOUCH_NOTE_CHARS,
+            )
+            .mentions(people)
+            .build(),
+        ];
+        let save = form::explicit(
+            &mut b.sel,
+            Explicit {
+                save_label: &shared::kit_save(EN),
+                save: Handler::Tag("touch:save".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Back,
+                save_enabled: true,
+                dirty: self.dirty,
+                drafted: false,
+            },
+        );
+        let remove = blocks::row(
+            &mut b.sel,
+            "touch/remove",
+            &words::touch_remove(EN),
+            Handler::Tag("touch:remove".to_owned()),
+        )
+        .mark(blocks::glyph_mark("Trash", ""))
+        .into_block();
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&words::touch_edit(EN))
+            .ready(vec![
+                kind,
+                form::form(fields, Vec::new(), Save::Explicit(save)),
+                remove,
+            ])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(picked) = super::mention::pick(&mut e.ui.fields, "note", tag) {
+            self.dirty |= picked;
+            return Outcome::default();
+        }
+        match (tag, input) {
+            ("touch:save", _) => return self.save(e),
+            ("touch:remove", _) => {
+                return match e
+                    .door
+                    .act(&Act::new("entity.trash", json!({ "ids": [&self.id] })))
+                {
+                    Ok(done) => Outcome {
+                        nav: super::screen::Nav::Pop,
+                        ..Outcome::done(&done.sentence, done.undo)
+                    },
+                    Err(refused) => Outcome::refuse(&refused.0),
+                };
+            }
+            ("touch:kind", Input::Option(id)) => {
+                if let Some(kind) = self.kinds.iter().find(|kind| kind.id == *id) {
+                    self.kind.clone_from(&kind.title);
+                    self.dirty = true;
+                }
+            }
+            (_, Input::Text(_)) => self.dirty = true,
+            _ => {}
+        }
+        Outcome::default()
     }
 }
 
@@ -4590,12 +4854,12 @@ fn short_day(iso: &str) -> &str {
 }
 
 fn item_row(sel: &mut Sel, id: &str, title: &str, kind: &str, item_id: &str) -> blocks::Row {
-    let route = super::home::route_for_entity(kind, item_id);
-    if route == super::shell::HOME {
-        blocks::still_row(sel, id, title)
+    let route = if kind == "touch" {
+        format!("{TOUCH}/{item_id}")
     } else {
-        blocks::row(sel, id, title, Handler::Open(route))
-    }
+        super::home::route_for_entity(kind, item_id)
+    };
+    blocks::row(sel, id, title, Handler::Open(route))
 }
 
 /// A person's avatar: their initials on the identity hue of their id, so a person keeps one colour.
