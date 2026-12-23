@@ -364,9 +364,6 @@ fn build_note_row(
             wire::RoomTone::Accent,
         );
     }
-    if selecting {
-        row = row.picking(selected);
-    }
     if !selecting {
         let menu = note_row_menu(sel, prefix, note);
         row = row.menu(menu).swipe(
@@ -689,35 +686,29 @@ fn note_display_title(title: &str, body: &str) -> String {
 }
 
 fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
-    if ids.is_empty() {
-        return Vec::new();
-    }
     let mut trash = blocks::menu_item(
         sel,
         "selection/trash",
         &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": ids }))),
+        super::selecting::act(ids, Act::new("entity.trash", json!({ "ids": ids }))),
     );
     trash.destructive = true;
-    trash.icon = "Trash".to_owned();
-    let mut organize = blocks::menu_item(
+    let organize = blocks::menu_item(
         sel,
         "selection/organize",
         &shared::organize(EN),
-        Handler::Open(super::organize::route(ids)),
+        super::selecting::page(ids, super::organize::route),
     );
-    organize.icon = "Tag".to_owned();
     let move_to = super::organize::move_item(sel, "selection/move", "note", ids);
-    let mut star = blocks::menu_item(
+    let star = blocks::menu_item(
         sel,
         "selection/star",
         &words::menu_star(EN),
-        Handler::Act(Act::new(
-            "flag.set/starred",
-            json!({ "flag": "starred", "ids": ids }),
-        )),
+        super::selecting::act(
+            ids,
+            Act::new("flag.set/starred", json!({ "flag": "starred", "ids": ids })),
+        ),
     );
-    star.icon = "Star".to_owned();
     let mut actions = vec![organize];
     actions.extend(move_to);
     actions.extend([star, trash]);

@@ -613,15 +613,26 @@ pub(super) fn task_row_full(
     row.into_block()
 }
 
-fn task_selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wire::RoomMenuItem> {
-    if ids.is_empty() {
-        return Vec::new();
+/// While a reminder is being typed the funnel offers no Select, which would take the typed words away.
+fn funnel_key(
+    page: frame::Frame,
+    b: &mut Build<'_>,
+    menu: wire::RoomMenu,
+    capturing: bool,
+) -> frame::Frame {
+    if capturing {
+        page.filter(&mut b.sel, menu, Vec::new(), b.ui)
+    } else {
+        page.filter_select(&mut b.sel, menu, Vec::new(), b.ui)
     }
+}
+
+fn task_selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wire::RoomMenuItem> {
     let mut trash = blocks::menu_item(
         sel,
         "selection/trash",
         &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": ids }))),
+        super::selecting::act(ids, Act::new("entity.trash", json!({ "ids": ids }))),
     );
     trash.destructive = true;
     let mut actions = vec![
@@ -629,7 +640,7 @@ fn task_selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wi
             sel,
             "selection/organize",
             &shared::organize(EN),
-            Handler::Open(super::organize::route(ids)),
+            super::selecting::page(ids, super::organize::route),
         ),
         blocks::menu_item(
             sel,
@@ -639,14 +650,17 @@ fn task_selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wi
             } else {
                 words::action_star(EN)
             },
-            Handler::Act(Act::new(
-                if unstar {
-                    "flag.clear/starred"
-                } else {
-                    "flag.set/starred"
-                },
-                json!({ "flag": "starred", "ids": ids }),
-            )),
+            super::selecting::act(
+                ids,
+                Act::new(
+                    if unstar {
+                        "flag.clear/starred"
+                    } else {
+                        "flag.set/starred"
+                    },
+                    json!({ "flag": "starred", "ids": ids }),
+                ),
+            ),
         ),
         trash,
     ];
@@ -1190,11 +1204,11 @@ impl RoomScreen for SmartListPage {
             return page.ready(content).build();
         }
         if let Some(funnel) = funnel {
-            page = page.filter_select(&mut b.sel, funnel, Vec::new(), b.ui);
+            page = funnel_key(page, b, funnel, self.capturing);
             if let Some(shown) = today_shown {
                 page = view_chip(page, &mut b.sel, shown, true);
             }
-        } else if !filtered.is_empty() {
+        } else if !filtered.is_empty() && !self.capturing {
             let only = view::select_only(&mut b.sel);
             page = page.filter_select(&mut b.sel, only, Vec::new(), b.ui);
         }
@@ -1325,7 +1339,7 @@ impl RoomScreen for InboxList {
         let mut page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&words::inbox_title(EN))
             .back(&mut b.sel, &words::app_title(EN));
-        if !answer.rows.is_empty() {
+        if !answer.rows.is_empty() && !self.capturing {
             let only = view::select_only(&mut b.sel);
             page = page.filter_select(&mut b.sel, only, Vec::new(), b.ui);
         }
@@ -1453,10 +1467,29 @@ fn capture_row(b: &mut Build<'_>, home: &str) -> [wire::RoomBlock; 2] {
     [row, staged::keys(b, read.is_some(), home)]
 }
 
+/// Selecting would take the words being typed off the page.
+fn drop_select(blocks: &mut [wire::RoomBlock]) {
+    use wire::room_block::Kind;
+    for block in blocks {
+        match block.kind.as_mut() {
+            Some(Kind::Section(section)) => drop_select(&mut section.blocks),
+            Some(Kind::Row(row)) => {
+                for section in row.menu.iter_mut().flat_map(|menu| &mut menu.sections) {
+                    section
+                        .items
+                        .retain(|item| !item.selector_id.ends_with("/menu/select"));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The row joins the list's own card as its last row when the page ends in one; else it stands in a
 /// card of its own.
 fn place_capture(b: &mut Build<'_>, content: &mut Vec<wire::RoomBlock>, row: wire::RoomBlock) {
     use wire::room_block::Kind;
+    drop_select(content);
     if let Some(Kind::Section(section)) = content.last_mut().and_then(|block| block.kind.as_mut())
         && !section.blocks.is_empty()
         && section
@@ -1939,8 +1972,8 @@ impl RoomScreen for TaskListDetail {
         let selected_count = shared::selected_count(EN, picked.len() as u64);
         let mut page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&list.title)
-            .back(&mut b.sel, &words::app_title(EN))
-            .filter_select(&mut b.sel, funnel, Vec::new(), b.ui);
+            .back(&mut b.sel, &words::app_title(EN));
+        page = funnel_key(page, b, funnel, self.capturing);
         page = view_chip(page, &mut b.sel, shown, false);
         page = if self.capturing {
             capture_key(page, &mut b.sel, true)

@@ -1015,7 +1015,7 @@ internal fun RoomRowBlock(
 
 /** The round box that leads a row while its room is selecting: the app's colour with a tick when picked. */
 @Composable
-private fun RoomPickBox(on: Boolean, modifier: Modifier = Modifier) {
+internal fun RoomPickBox(on: Boolean, modifier: Modifier = Modifier) {
     Box(
         modifier
             .size(28.dp)
@@ -1024,7 +1024,7 @@ private fun RoomPickBox(on: Boolean, modifier: Modifier = Modifier) {
                 if (on) {
                     Modifier.background(appAccent().fill)
                 } else {
-                    Modifier.border(1.5.dp, Surface.border, CircleShape)
+                    Modifier.border(1.6.dp, Surface.stroke, CircleShape)
                 },
             )
             .clearAndSetSemantics { },

@@ -95,7 +95,6 @@ catalog! {
     plain scan_chip = ("Scan", "Scan");
     counted photos_count = ("1 photo", "{n} photos");
     counted selected_count = ("1 selected", "{n} selected");
-    plain selection_none = ("Select items", "Select items");
 
     plain menu_star = ("Star", "Star");
     plain menu_unstar = ("Unstar", "Unstar");

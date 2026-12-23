@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,12 +28,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.material3.Text
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomDocCard
-import dev.centraid.android.kit.ContentImage
 import centraid.core.v1.RoomDocCards
 import dev.centraid.android.kit.CentraidIcon
+import dev.centraid.android.kit.ContentImage
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.Surface
@@ -117,10 +118,8 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
             if (card.badge.isNotEmpty() && docPreview !is DocPreview.Lines) {
                 FileBadge(card.badge, Modifier.align(Alignment.BottomStart))
             }
-            if (card.selected) {
-                Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-                    CentraidIcon("Check", tint = Surface.ink, size = 16.dp)
-                }
+            if (card.picking) {
+                RoomPickBox(card.selected, Modifier.align(Alignment.TopEnd).padding(8.dp).background(Surface.card, CircleShape))
             }
         }
         Text(

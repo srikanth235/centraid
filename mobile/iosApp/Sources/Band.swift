@@ -179,7 +179,7 @@ private struct BandKeyGround: ViewModifier {
 /// plate it sits in, eased on the state-change curve. A ground and not a
 /// scale, a dim or an opacity — design/behaviour.md § Controls refuses all three — so the tab stays
 /// exactly where it was and only its floor answers.
-private struct BandPress: ButtonStyle {
+struct BandPress: ButtonStyle {
     /// How far the pressed ground stands in from the tab's top and bottom, so
     /// it sits inside the plate rather than touching its edges.
     let inset: CGFloat

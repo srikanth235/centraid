@@ -2094,14 +2094,11 @@ fn workout_selection_actions(
     ids: &[String],
     unstar: Option<bool>,
 ) -> Vec<wire::RoomMenuItem> {
-    if ids.is_empty() {
-        return Vec::new();
-    }
     let mut trash = blocks::menu_item(
         sel,
         "selection/trash",
         &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": ids }))),
+        super::selecting::act(ids, Act::new("entity.trash", json!({ "ids": ids }))),
     );
     trash.destructive = true;
     let mut actions = Vec::new();
@@ -2114,14 +2111,17 @@ fn workout_selection_actions(
             } else {
                 words::workout_menu_star(EN)
             },
-            Handler::Act(Act::new(
-                if unstar {
-                    "flag.clear/starred"
-                } else {
-                    "flag.set/starred"
-                },
-                json!({ "flag": "starred", "ids": ids }),
-            )),
+            super::selecting::act(
+                ids,
+                Act::new(
+                    if unstar {
+                        "flag.clear/starred"
+                    } else {
+                        "flag.set/starred"
+                    },
+                    json!({ "flag": "starred", "ids": ids }),
+                ),
+            ),
         ));
     }
     actions.push(trash);
@@ -2337,12 +2337,7 @@ impl RoomScreen for WorkoutsRoom {
                     .meta(&workout_meta(b.door, units, w))
                     .mark(kind_badge(&w.type_title));
                     if !selecting {
-                        row = row.chevron();
-                    }
-                    if selecting {
-                        row = row.picking(b.ui.is_picked(id));
-                    } else {
-                        row = row.menu(menu).swipe(
+                        row = row.chevron().menu(menu).swipe(
                             &mut b.sel,
                             &format!("row/{id}/swipe"),
                             &shared::trash_move(EN),

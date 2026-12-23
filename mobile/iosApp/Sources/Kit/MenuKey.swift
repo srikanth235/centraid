@@ -28,6 +28,8 @@ struct RoomMenuKey<Face: View>: View {
             } label: {
                 face()
             }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
         }
     }
 }

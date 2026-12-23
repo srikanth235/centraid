@@ -2123,6 +2123,7 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         room.hue_key.clone_from(&entry.hue_key);
     }
     let (mut sel, reads, mut watched, read_failed) = build.into_parts();
+    super::selecting::dress(&mut room, &sel, &entry.ui);
     // No vault is in front yet, so a read that failed has not been answered: the room loads until the
     // shelf says one is, and is then built again.
     let opening = door.opening();

@@ -238,6 +238,36 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 [BackupCheckRepair]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
+[HomeAdd]
+room = "home"
+events = ["#home/add"]
+world = "demo"
+platforms = ["ios"]
+reach = "launch"
+
+[HomeAddTyped]
+reach = "manual: needs typed text"
+
+[HomeAddSaved]
+reach = "manual: needs typed text"
+
+[AndroidHomeAdd]
+room = "home"
+events = ["#home/add"]
+world = "demo"
+platforms = ["android"]
+reach = "launch"
+
+[LargeTextHomeAdd]
+reach = "manual: needs a system text-size setting, not a launch"
+
+[ReminderNew]
+room = "home"
+events = ["#home/add", "#add/reminder"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
 [HomeBackupPhotosWaiting]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
@@ -633,12 +663,15 @@ reach = "manual: needs typed text"
 [NotesSearch]
 reach = "manual: needs typed text"
 
-[NotesSelection]
+[NotesSelectNone]
 room = "notes"
 events = ["#filter/select"]
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
+
+[NotesSelection]
+reach = "manual: needs an item id, typed text or a staged state"
 
 [NotesNotebooks]
 snapshot = "notes_list"

@@ -424,33 +424,10 @@ impl Frame {
         label: &str,
         actions: Vec<wire::RoomMenuItem>,
     ) -> Self {
-        let on = ui.selecting();
-        self.0.selection = Some(wire::RoomSelection {
-            on,
-            label: if on { label.to_owned() } else { String::new() },
-            count: u32::try_from(ui.picked_count()).unwrap_or(u32::MAX),
-            done_selector_id: if on {
-                sel.on("selection/done", Handler::SelectMode(false))
-            } else {
-                String::new()
-            },
-            actions: if on { actions } else { Vec::new() },
-            more: on.then(|| {
-                let all = super::blocks::menu_item(
-                    sel,
-                    "selection/all",
-                    &super::super::strings::shared::selection_select_all(
-                        super::super::strings::Locale::En,
-                    ),
-                    Handler::SelectAll,
-                );
-                super::blocks::menu(
-                    "selection/more",
-                    vec![super::blocks::menu_section("", vec![all])],
-                    sel,
-                )
-            }),
-            icon_bar: false,
+        self.0.selection = Some(if ui.selecting() {
+            super::selecting::header(self.header(), sel, ui, label, actions)
+        } else {
+            wire::RoomSelection::default()
         });
         self
     }

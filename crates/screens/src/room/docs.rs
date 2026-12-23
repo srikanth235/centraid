@@ -530,6 +530,7 @@ fn build_doc_card(
         selected,
         menu: (!selecting).then(|| doc_row_menu(sel, prefix, doc)),
         thumb: preview(doc),
+        picking: false,
     }
 }
 
@@ -589,14 +590,11 @@ fn preview_mark(doc: &reads::DocRow, fallback: &str) -> wire::RoomMark {
 }
 
 fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
-    if ids.is_empty() {
-        return Vec::new();
-    }
     let mut trash = blocks::menu_item(
         sel,
         "selection/trash",
         &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": ids }))),
+        super::selecting::act(ids, Act::new("entity.trash", json!({ "ids": ids }))),
     );
     trash.destructive = true;
     let mut actions = vec![
@@ -604,16 +602,16 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
             sel,
             "selection/organize",
             &shared::organize(EN),
-            Handler::Open(super::organize::route(ids)),
+            super::selecting::page(ids, super::organize::route),
         ),
         blocks::menu_item(
             sel,
             "selection/star",
             &words::menu_star(EN),
-            Handler::Act(Act::new(
-                "flag.set/starred",
-                json!({ "flag": "starred", "ids": ids }),
-            )),
+            super::selecting::act(
+                ids,
+                Act::new("flag.set/starred", json!({ "flag": "starred", "ids": ids })),
+            ),
         ),
         trash,
     ];

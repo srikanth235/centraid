@@ -1322,37 +1322,34 @@ impl RoomScreen for ActivityRoom {
 
         if selecting {
             let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-            let mut categorize = blocks::menu_item(
-                &mut b.sel,
-                "selection/categorize",
-                &words::menu_categorize(EN),
-                Handler::Tag("bulk:categorize".to_owned()),
-            );
-            categorize.enabled = !picked.is_empty();
-            let mut actions = vec![categorize];
-            if !picked.is_empty() {
-                actions.push(blocks::menu_item(
+            let mut actions = vec![
+                blocks::menu_item(
+                    &mut b.sel,
+                    "selection/categorize",
+                    &words::menu_categorize(EN),
+                    Handler::Tag("bulk:categorize".to_owned()),
+                ),
+                blocks::menu_item(
                     &mut b.sel,
                     "selection/organize",
                     &shared::organize(EN),
-                    Handler::Open(super::organize::route(&picked)),
-                ));
-                actions.extend(super::organize::move_item(
-                    &mut b.sel,
-                    "selection/move",
-                    "txn",
-                    &picked,
-                ));
-            }
-            let mut trash_item = blocks::menu_item(
+                    super::selecting::page(&picked, super::organize::route),
+                ),
+            ];
+            actions.extend(super::organize::move_item(
+                &mut b.sel,
+                "selection/move",
+                "txn",
+                &picked,
+            ));
+            let mut trash = blocks::menu_item(
                 &mut b.sel,
                 "selection/trash",
                 &shared::trash_move(EN),
                 Handler::Tag("bulk:trash".to_owned()),
             );
-            trash_item.destructive = true;
-            trash_item.enabled = !picked.is_empty();
-            actions.push(trash_item);
+            trash.destructive = true;
+            actions.push(trash);
             let label = words::selected_count(EN, b.ui.picked_count() as u64);
             frame = frame.selection(&mut b.sel, b.ui, &label, actions);
         } else {

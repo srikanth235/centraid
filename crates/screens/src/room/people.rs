@@ -1493,29 +1493,28 @@ impl RoomScreen for PeopleList {
         if b.ui.selecting() {
             let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
             let count = u64::try_from(picked.len()).unwrap_or(u64::MAX);
-            let mut bulk_actions = Vec::new();
-            if !picked.is_empty() {
-                bulk_actions.push(blocks::menu_item(
+            let mut bulk_trash = blocks::menu_item(
+                &mut b.sel,
+                "selection/trash",
+                &shared::trash_move(EN),
+                Handler::Tag("bulk:trash".to_owned()),
+            );
+            bulk_trash.destructive = true;
+            let bulk_actions = vec![
+                blocks::menu_item(
                     &mut b.sel,
                     "selection/organize",
                     &shared::organize(EN),
-                    Handler::Open(super::organize::route(&picked)),
-                ));
-                bulk_actions.push(blocks::menu_item(
+                    super::selecting::page(&picked, super::organize::route),
+                ),
+                blocks::menu_item(
                     &mut b.sel,
                     "selection/star",
                     &words::menu_star(EN),
                     Handler::Tag("bulk:star".to_owned()),
-                ));
-                let mut bulk_trash = blocks::menu_item(
-                    &mut b.sel,
-                    "selection/trash",
-                    &shared::trash_move(EN),
-                    Handler::Tag("bulk:trash".to_owned()),
-                );
-                bulk_trash.destructive = true;
-                bulk_actions.push(bulk_trash);
-            }
+                ),
+                bulk_trash,
+            ];
             frame = frame.selection(
                 &mut b.sel,
                 b.ui,

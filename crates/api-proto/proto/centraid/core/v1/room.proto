@@ -229,20 +229,14 @@ message RoomSearch {
   bool verbatim = 13;
 }
 
+// While the member selects, the header holds the count ("Select items", then "3 selected"), "…" and Done.
 message RoomSelection {
-  reserved 4;
-  reserved "select_all_selector_id";
+  reserved 2, 4, 7, 8;
+  reserved "label", "select_all_selector_id", "more", "icon_bar";
   bool on = 1;
-  string label = 2;
   uint32 count = 3;
   string done_selector_id = 5;
   repeated RoomMenuItem actions = 6;
-  // The "…" beside Done: Select all.
-  RoomMenu more = 7;
-  // An icon toolbar at the foot (Photos): the first action in a circle at the leading edge, `label`
-  // centred, the last action in a circle at the trailing edge. `more` ("…") and Done stay in the
-  // header.
-  bool icon_bar = 8;
 }
 
 message RoomPlace {
@@ -1974,6 +1968,8 @@ message RoomDocCard {
   // The document itself, small (a PDF's first page, an image), named by the document's id for the
   // shell to resolve; absent draws `glyph`.
   RoomThumb thumb = 9;
+  // While the room is selecting: a round box at the card's top right, filled with a tick when `selected`.
+  bool picking = 10;
 }
 
 message RoomPhotoShelf {

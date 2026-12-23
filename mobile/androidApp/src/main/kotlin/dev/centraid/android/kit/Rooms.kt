@@ -1149,7 +1149,7 @@ internal const val TITLE_MAX_LINES = 3
 private const val KEY_GLASS_ALPHA = 0.8f
 
 /** A disabled create key fades as iOS's does (`KitAccentKey`). */
-private const val DISABLED_KEY_ALPHA = 0.4f
+internal const val DISABLED_KEY_ALPHA = 0.4f
 
 /** How much a glyph grows beside its text: with the font scale, to at most 1.75 times. */
 @Composable

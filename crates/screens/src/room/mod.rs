@@ -51,6 +51,7 @@ pub mod said;
 pub(crate) mod schedule_words;
 pub mod screen;
 pub(crate) mod search_view;
+mod selecting;
 pub mod selector;
 pub mod setup;
 pub mod shell;

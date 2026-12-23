@@ -464,8 +464,10 @@ struct ToolbarVerb: View {
                 .headerKeyPlate(words: true)
                 // The bar offers a custom item one key's width; a word takes its own, or "Today" reads "T…".
                 .fixedSize()
+                .dynamicTypeSize(...DynamicTypeSize.large)
         }
         .buttonStyle(.plain)
+        .accessibilityShowsLargeContentViewer { Text(label) }
         .accessibilityIdentifier(identifier)
     }
 }

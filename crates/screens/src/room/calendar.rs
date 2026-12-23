@@ -1138,9 +1138,7 @@ fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire:
             })),
         });
     }
-    if selecting {
-        row = row.picking(selected);
-    } else {
+    if !selecting {
         row = row.menu(menu).swipe(
             sel,
             &format!("row/{id}/swipe"),
@@ -1859,7 +1857,7 @@ impl RoomScreen for CalendarRoot {
         b.ui.list(list_ids);
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let selection = if list_view && !picked.is_empty() {
+        let selection = if list_view {
             let mut trash = blocks::menu_item(
                 &mut b.sel,
                 "selection/trash",
@@ -1867,7 +1865,10 @@ impl RoomScreen for CalendarRoot {
                 if picked.iter().any(|pick| pick.contains('/')) {
                     Handler::Open(format!("{TRASH_DAYS}{}", picked.join(",")))
                 } else {
-                    Handler::Act(Act::new("entity.trash", json!({ "ids": &picked })))
+                    super::selecting::act(
+                        &picked,
+                        Act::new("entity.trash", json!({ "ids": &picked })),
+                    )
                 },
             );
             trash.destructive = true;

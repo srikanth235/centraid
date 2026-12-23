@@ -113,6 +113,7 @@ catalog! {
     plain kit_search = ("Search", "Search");
     plain kit_unflag = ("Unflag", "Unflag");
     plain kit_select = ("Select", "Select");
+    plain selection_none = ("Select items", "Select items");
     plain selection_select_all = ("Select all", "Select all");
     plain month_01 = ("January", "January");
     plain month_02 = ("February", "February");

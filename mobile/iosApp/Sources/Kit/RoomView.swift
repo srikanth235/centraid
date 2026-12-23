@@ -213,16 +213,8 @@ struct RoomView: View {
 
     /// What scrolls at the head of the content: Home's lockup, or a pushed page's title and scope
     /// line. In the scroll so a large text size never pins it over the page.
-    private var selecting: Bool {
-        room.hasSelection && room.selection.on && !room.selection.doneSelectorID.isEmpty
-    }
-
-    /// The header as drawn: while selecting, the count takes the subtitle's place under the title.
     private var shownHeader: Centraid_Core_V1_RoomHeader {
         var header = room.header
-        if selecting, !room.selection.label.isEmpty, room.selection.label != room.header.title {
-            header.subtitle = room.selection.label
-        }
         if photoLibrary, photoScroll.away || photoScroll.dragging, !photoScroll.date.isEmpty {
             header.subtitle = photoScroll.date
         }
@@ -672,7 +664,7 @@ struct RoomView: View {
         }
         if largeLeadingTitle && !header.hasBack && !header.title.isEmpty
             && !largeRootTitleInContent {
-            RootBarTitle(title: header.title, accessibilityHidden: moreMenuPresented)
+            RootBarTitle(title: header.title, accessibilityHidden: moreMenuPresented, steady: room.selection.on)
         }
     }
 
@@ -693,33 +685,12 @@ struct RoomView: View {
     }
 
     private var trailingKeys: [RoomTrailingKey] {
-        if selecting {
-            var keys: [RoomTrailingKey] = []
-            if room.selection.hasMore {
-                keys.append(.key(Centraid_Core_V1_RoomKey.with {
-                    $0.selectorID = room.selection.more.selectorID
-                    $0.role = .menu
-                    $0.icon = "MoreHoriz"
-                    $0.label = KitWords.BAND_MORE
-                    $0.enabled = true
-                    $0.menu = room.selection.more
-                }))
-            }
-            keys.append(.key(Centraid_Core_V1_RoomKey.with {
-                $0.selectorID = room.selection.doneSelectorID
-                $0.role = room.selection.iconBar ? .tool : .verb
-                if room.selection.iconBar { $0.icon = "X" }
-                $0.label = KitWords.DONE
-                $0.enabled = true
-            }))
-            return keys
-        }
         var keys: [RoomTrailingKey] = []
         if room.hasHeader, room.header.hasFilter { keys.append(.filter(room.header.filter)) }
         if room.hasHeader {
             keys += room.header.keys.filter { room.kind != .chat || $0.role != .leading }.map(RoomTrailingKey.key)
         }
-        if room.hasSearch, !room.search.open, !room.hasBand, !room.search.selectorID.isEmpty {
+        if room.hasSearch, !room.search.open, !room.hasBand, !room.selection.on, !room.search.selectorID.isEmpty {
             keys.append(.key(Centraid_Core_V1_RoomKey.with {
                 $0.selectorID = room.search.selectorID
                 $0.role = .tool
@@ -1225,31 +1196,15 @@ struct RoomTrailingKeys: ToolbarContent {
     var roomScheme: ColorScheme = .light
 
     var body: some ToolbarContent {
-        if keys.count > 2 {
-            // Three separate items beside a large title do not fit, and the bar folds them into its own "…".
+        if !keys.isEmpty {
+            // One item: beside a large title the bar folds separate ones into its own "…", and it spaces them itself.
             ToolbarItem(placement: .primaryAction) {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     ForEach(keys, id: \.id) { face($0) }
                 }
                 .fixedSize()
             }
             .withoutSharedGlass()
-        } else {
-            slot(0)
-            gap(1)
-            slot(1)
-            gap(2)
-            slot(2)
-            gap(3)
-            slot(3)
-        }
-    }
-
-    @ToolbarContentBuilder
-    private func slot(_ index: Int) -> some ToolbarContent {
-        if keys.indices.contains(index) {
-            ToolbarItem(placement: .primaryAction) { face(keys[index]) }
-                .withoutSharedGlass()
         }
     }
 
@@ -1262,15 +1217,6 @@ struct RoomTrailingKeys: ToolbarContent {
         }
         .environment(\.colorScheme, roomScheme)
         .accessibilityHidden(accessibilityHidden)
-    }
-
-    @ToolbarContentBuilder
-    private func gap(_ index: Int) -> some ToolbarContent {
-        if keys.indices.contains(index) {
-            if #available(iOS 26.0, *) {
-                ToolbarSpacer(.fixed, placement: .primaryAction)
-            }
-        }
     }
 }
 
@@ -1584,53 +1530,9 @@ private struct RoomSelectionBar: View {
     let selection: Centraid_Core_V1_RoomSelection
     let onTap: (String) -> Void
 
-    private func circle(_ action: Centraid_Core_V1_RoomMenuItem) -> some View {
-        Button { onTap(action.selectorID) } label: {
-            CentraidIconView(
-                iconKey: action.icon,
-                tint: action.enabled ? Surface.ink : Surface.meta,
-                size: 20
-            )
-            .frame(width: 48, height: 48)
-        }
-        .buttonStyle(.plain)
-        .disabled(!action.enabled)
-        .bandGround(Circle(), solid: "bgElev")
-        .accessibilityLabel(action.label)
-        .accessibilityIdentifier(action.selectorID)
-    }
-
-    @ViewBuilder
-    private var iconBar: some View {
-        HStack {
-            if let first = selection.actions.first { circle(first) }
-            Text(selection.label)
-                .kitType(.meta)
-                .kitStrong()
-                .foregroundStyle(Surface.ink)
-                .lineLimit(1)
-                .padding(.horizontal, 18)
-                .frame(minHeight: 48)
-                .bandGround(Capsule(), solid: "bgElev")
-                .frame(maxWidth: .infinity)
-            if selection.actions.count > 1, let last = selection.actions.last { circle(last) }
-        }
-        .padding(.horizontal, BandMetrics.inset)
-        .padding(.bottom, BandMetrics.floorPadding)
-    }
-
-    var body: some View {
-        if selection.iconBar {
-            iconBar
-        } else {
-            barBody
-        }
-    }
-
-    /// One verb: its glyph over its word, a 44pt target. The count is the header's scope line, so
-    /// the bar holds verbs only; Move to trash stands apart at the trailing edge.
+    /// One verb: its glyph over its word, a 44pt target; every key takes an equal share.
     private func verb(_ action: Centraid_Core_V1_RoomMenuItem) -> some View {
-        let ink = !action.enabled ? Surface.meta : (action.destructive ? StateColor.red.text : Surface.ink)
+        let ink = action.destructive && action.enabled ? StateColor.red.text : Surface.ink
         return Button { onTap(action.selectorID) } label: {
             VStack(spacing: BandMetrics.labelGap) {
                 if !action.icon.isEmpty {
@@ -1643,23 +1545,19 @@ private struct RoomSelectionBar: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            .padding(.horizontal, 8)
-            .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+            .opacity(action.enabled ? 1 : 0.4)
+            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BandPress(inset: 2))
         .disabled(!action.enabled)
         .accessibilityLabel(action.label)
         .accessibilityIdentifier(action.selectorID)
     }
 
-    private var barBody: some View {
-        let keep = selection.actions.filter { !$0.destructive }
-        let away = selection.actions.filter { $0.destructive }
-        return HStack(spacing: 4) {
-            ForEach(keep, id: \.selectorID) { verb($0) }
-            Spacer(minLength: 16)
-            ForEach(away, id: \.selectorID) { verb($0) }
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(selection.actions, id: \.selectorID) { verb($0) }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)

@@ -67,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -86,8 +87,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.Room
@@ -130,6 +129,7 @@ import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.InkButton
 import centraid.core.v1.RoomPhotoZoom
 import centraid.core.v1.RoomPhotoZoomed
+import dev.centraid.android.kit.DISABLED_KEY_ALPHA
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitLink
 import dev.centraid.android.kit.SearchClearKey
@@ -422,9 +422,7 @@ private fun RoomStandardLayout(
                     RoomSheetHeader(header.title, headerSave, header.back?.selector_id.orEmpty(), onTap)
                 } else {
                     val writing = readyBlocks.firstNotNullOfOrNull { it.note_editor }?.takeIf { !it.read_only && !it.body_only }
-                    val shown = room.selection?.takeIf { it.on && it.done_selector_id.isNotEmpty() }
-                        ?.let { selectingHeader(header, it) }
-                        ?: writing?.let { header.copy(title = "", subtitle = it.autosave?.label.orEmpty()) }
+                    val shown = writing?.let { header.copy(title = "", subtitle = it.autosave?.label.orEmpty()) }
                         ?: header
                     RoomHeaderSlot(
                         kind = room.kind,
@@ -1477,73 +1475,12 @@ internal fun RoomSearchSlot(
     }
 }
 
-/** While selecting, the keys are "…" and Done; an icon bar's count is said in the bar alone. */
-private fun selectingHeader(header: RoomHeader, selection: RoomSelection): RoomHeader = header.copy(
-    subtitle = selection.label.takeIf { !selection.icon_bar && it.isNotEmpty() && it != header.title } ?: header.subtitle,
-    filter = null,
-    keys = listOfNotNull(
-        selection.more?.let { more ->
-            RoomKey(
-                selector_id = more.selector_id,
-                role = RoomKeyRole.ROOM_KEY_ROLE_MENU,
-                icon = "MoreHoriz",
-                label = KitWords.BAND_MORE,
-                enabled = true,
-                menu = more,
-            )
-        },
-        RoomKey(
-            selector_id = selection.done_selector_id,
-            role = if (selection.icon_bar) RoomKeyRole.ROOM_KEY_ROLE_TOOL else RoomKeyRole.ROOM_KEY_ROLE_VERB,
-            icon = if (selection.icon_bar) "X" else "",
-            label = KitWords.DONE,
-            enabled = true,
-        ),
-    ),
-)
-
 @Composable
 internal fun RoomSelectionSlot(
     selection: RoomSelection,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (selection.icon_bar) {
-        Row(
-            modifier
-                .fillMaxWidth()
-                .padding(horizontal = BandPolicy.BAND_INSET.dp, vertical = 6.dp)
-                .bandFloor()
-                .bandGround(RoundedCornerShape(BandPolicy.BAND_RADIUS.dp))
-                .padding(horizontal = 8.dp)
-                .testTag("room-selection"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            val first = selection.actions.firstOrNull()
-            if (first != null) {
-                IconKey(first.icon, first.label, first.selector_id, enabled = first.enabled) { onTap(first.selector_id) }
-            } else {
-                Spacer(Modifier.size(KitGeometry.ROW_MIN))
-            }
-            Text(
-                selection.label,
-                style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
-                color = Surface.ink,
-                maxLines = 1,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f),
-            )
-            val last = selection.actions.takeIf { it.size > 1 }?.last()
-            if (last != null) {
-                IconKey(last.icon, last.label, last.selector_id, enabled = last.enabled) { onTap(last.selector_id) }
-            } else {
-                Spacer(Modifier.size(KitGeometry.ROW_MIN))
-            }
-        }
-        return
-    }
-    // The count leads, then each verb's glyph over its word, with Move to trash at the trailing edge.
     Row(
         modifier
             .fillMaxWidth()
@@ -1553,37 +1490,22 @@ internal fun RoomSelectionSlot(
             .padding(horizontal = 8.dp, vertical = 6.dp)
             .testTag("room-selection"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        val (away, keep) = selection.actions.partition { it.destructive }
-        Text(
-            selection.label,
-            style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
-            color = Surface.ink,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 6.dp),
-        )
-        keep.forEach { SelectionVerb(it, onTap) }
-        Spacer(Modifier.weight(1f))
-        away.forEach { SelectionVerb(it, onTap) }
+        selection.actions.forEach { SelectionVerb(it, onTap, Modifier.weight(1f)) }
     }
 }
 
 @Composable
-private fun SelectionVerb(action: RoomMenuItem, onTap: (String) -> Unit) {
-    val tint = when {
-        !action.enabled -> Surface.meta
-        action.destructive -> StateColor.Red.text
-        else -> Surface.ink
-    }
+private fun SelectionVerb(action: RoomMenuItem, onTap: (String) -> Unit, modifier: Modifier) {
+    val tint = if (action.destructive && action.enabled) StateColor.Red.text else Surface.ink
     Column(
-        Modifier
+        modifier
+            .alpha(if (action.enabled) 1f else DISABLED_KEY_ALPHA)
             .heightIn(min = KitGeometry.ROW_MIN)
-            .widthIn(min = KitGeometry.ROW_MIN)
             .clip(RoundedCornerShape(12.dp))
             .clickable(enabled = action.enabled) { onTap(action.selector_id) }
             .semantics { role = Role.Button }
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .padding(vertical = 4.dp)
             .testTag(action.selector_id),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,

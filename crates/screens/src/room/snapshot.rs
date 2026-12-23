@@ -194,20 +194,12 @@ pub fn render(room: &wire::Room) -> String {
             "selection",
             &[
                 ("on", flag(selection.on)),
-                ("", q(&selection.label)),
                 ("count", num(selection.count)),
                 ("done", sel(&selection.done_selector_id)),
             ],
         );
         for item in &selection.actions {
             menu_item_of(&mut out, 2, item);
-        }
-        if let Some(more) = &selection.more {
-            for section in &more.sections {
-                for item in &section.items {
-                    menu_item_of(&mut out, 2, item);
-                }
-            }
         }
     }
     if let Some(bar) = &room.action_bar {

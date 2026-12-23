@@ -22,7 +22,7 @@ A long list, grid, chooser or set of results loads its next rows as the member n
 
 ## What needs confirmation?
 
-Long press offers shortcuts also available on detail. Swipe to trash an ordinary item. Selection replaces the band and offers only shared actions and one Undo (2026-11-25). Star marks importance. Archive hides without deleting.
+Long press offers shortcuts also available on detail. Swipe to trash an ordinary item. Selecting looks the same in every app (2026-12-23): every item that can be picked shows an empty circle at once, at the left of a row and at the top right of a tile. The title says “Select items”, then “3 selected”. “…” with Select all and Done stand at the top right. Tiles, filters and the quick add hide. The bar replaces the band and keeps its keys, grey until something is picked. It offers only actions valid for every picked item, with one Undo. Star marks importance. Archive hides without deleting.
 
 Use an outlined destructive confirmation sheet for irreversible actions. Show counts for non-empty holders and preserve [deletion boundaries](../product/rulings/change-safely.md). Every app supports restore, permanent deletion and emptying trash (#1185). Photos keeps a grid. Warn about unconfirmed originals on individual, selection and empty-trash decisions (#1209, 2026-11-23). [Chat writes](../assistant/SKILL.md) always require preview and a tap.
 

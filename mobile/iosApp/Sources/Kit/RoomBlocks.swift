@@ -1362,7 +1362,7 @@ private struct RoomPickBox: View {
                 Circle().fill(tone.fill)
                 CentraidIconView(iconKey: "Check", tint: tone.onFill, size: 14)
             } else {
-                Circle().strokeBorder(Surface.border, lineWidth: 1.5)
+                Circle().strokeBorder(Surface.stroke, lineWidth: 1.6)
             }
         }
         .frame(width: 28, height: 28)
@@ -3045,9 +3045,8 @@ private struct RoomDocCardView: View {
                         }
                     }
                     .overlay(alignment: .topTrailing) {
-                        if card.selected {
-                            CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
-                                .padding(8)
+                        if card.picking {
+                            RoomPickBox(on: card.selected).background(Surface.card, in: Circle()).padding(8)
                         }
                     }
                     .frame(maxWidth: typeSize >= Theme.reflowSize ? 120 : .infinity)
