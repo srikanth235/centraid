@@ -263,6 +263,30 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertFalse(room.isCompactSheet, "a paragraph grows as it is written")
     }
 
+    func testASheetWithAFieldAndKeysKeepsItsShapeWhileTyping() {
+        var room = Centraid_Core_V1_Room()
+        room.kind = .sheet
+        var keys = Centraid_Core_V1_RoomBlock()
+        keys.actions.stacked = true
+        var question = Centraid_Core_V1_RoomBlock()
+        question.hero.title = "Move which days to trash?"
+        room.ready.blocks = [question, keys]
+        XCTAssertTrue(room.isCompactSheet)
+
+        var field = Centraid_Core_V1_RoomField()
+        field.text.kind = .line
+        var form = Centraid_Core_V1_RoomBlock()
+        form.form.fields = [field]
+        var preview = Centraid_Core_V1_RoomBlock()
+        preview.row.title = "Tea with Zoe"
+        let empty = [form, keys]
+        let typed = [form, preview, form, keys]
+        for blocks in [empty, typed] {
+            room.ready.blocks = blocks
+            XCTAssertFalse(room.isCompactSheet, "a change of shape rebuilds the field and drops letters")
+        }
+    }
+
     func testTheEditorOpensAtTheTappedPlace() throws {
         let page = NotePage()
         page.editor.body = "Rake the bed\nPlant six melons"

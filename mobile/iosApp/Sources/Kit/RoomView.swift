@@ -1801,10 +1801,11 @@ extension Centraid_Core_V1_Room {
     var isCompactSheet: Bool {
         guard kind == .sheet, case .ready(let ready)? = state,
               (1...3).contains(ready.blocks.count) else { return false }
+        let typed = ready.blocks.contains { if case .form? = $0.kind { true } else { false } }
         return ready.blocks.allSatisfy { block in
             switch block.kind {
             case .prose?, .row?, .facts?, .empty?, .menu?, .hero?: true
-            case .actions(let pills)?: pills.stacked
+            case .actions(let pills)?: pills.stacked && !typed
             case .categoryGrid(let grid)?: grid.choices
             case .section(let section)?: section.isAFewRows
             case .form(let form)?: form.fields.count == 1 && form.fields[0].keepsItsHeight
