@@ -134,6 +134,7 @@ pub mod health;
 pub mod home;
 pub mod locker;
 pub mod money;
+pub mod naming;
 pub mod notes;
 pub mod pairing;
 pub mod passes;

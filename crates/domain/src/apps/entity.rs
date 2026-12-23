@@ -441,6 +441,41 @@ pub const META_BY_ID: Read<EntityMeta> = read(
     EntityMeta::of,
 );
 
+/// An item by its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub id: String,
+    pub title: String,
+}
+
+/// The live item of a kind with the asked name, in any case, where `own` sits (at the top when
+/// `own` is empty).
+pub const SAME_NAME: Read<Named> = read(
+    ReadDecl {
+        name: "entity.same_name",
+        shape: Shape::BoundedChild,
+        sql: "SELECT id, title FROM entity INDEXED BY entity_by_title_nocase \
+              WHERE kind = :kind AND title = :title COLLATE NOCASE AND deleted_at IS NULL \
+                AND id <> :own AND parent_id IS (SELECT parent_id FROM entity WHERE id = :own) \
+              LIMIT 2",
+        params: &[
+            param("kind", ParamTy::Text),
+            param("title", ParamTy::Text),
+            param("own", ParamTy::OptId),
+        ],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(Named {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+        })
+    },
+);
+
 pub const ATTACHMENTS: Read<AttachmentRow> = read(
     ReadDecl {
         name: "entity.attachments",
@@ -1000,6 +1035,7 @@ pub const READS: &[ReadDecl] = &[
     NAMEABLE.decl,
     SOURCE_ENTITY.decl,
     META_BY_ID.decl,
+    SAME_NAME.decl,
     ATTACHMENTS.decl,
     LINKED.decl,
     PEOPLE_ON.decl,

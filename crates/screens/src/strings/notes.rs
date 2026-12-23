@@ -8,8 +8,6 @@ catalog! {
     plain tags_title = ("Tags", "Tags");
     plain new_note_title = ("New note", "New note");
     plain new_notebook_title = ("New notebook", "New notebook");
-    plain rename_tag_title = ("Rename tag", "Rename tag");
-    plain rename_notebook_title = ("Rename notebook", "Rename notebook");
 
     plain tab_notes = ("Notes", "Notes");
     plain tab_notebooks = ("Notebooks", "Notebooks");
@@ -131,12 +129,9 @@ catalog! {
     plain field_entry = ("Entry (required)", "Entry (required)");
     plain entry_saved = ("Entry saved", "Entry saved");
     plain field_notebook_name = ("Notebook name", "Notebook name");
-    plain field_tag_name = ("Tag name", "Tag name");
 
     plain note_created = ("Note created", "Note created");
     plain notebook_created = ("Notebook created", "Notebook created");
-    plain tag_renamed = ("Tag renamed", "Tag renamed");
-    plain notebook_renamed = ("Notebook renamed", "Notebook renamed");
     plain shared = ("Ready to share", "Ready to share");
     plain import_note = ("Choose Markdown files to import.", "Choose Markdown files to import.");
     counted import_done = ("Imported 1 note.", "Imported {n} notes.");

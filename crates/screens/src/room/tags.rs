@@ -82,7 +82,7 @@ pub(super) fn menu(sel: &mut Sel, key: &str, id: &str) -> wire::RoomMenu {
             sel,
             &format!("{key}/rename"),
             &words::menu_rename(EN),
-            Handler::Open(format!("{PREFIX}{id}/rename")),
+            Handler::Open(super::naming::rename_route(id)),
         ),
         "Pencil",
     );

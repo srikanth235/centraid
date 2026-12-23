@@ -348,13 +348,18 @@ fn renaming_a_tag_onto_an_existing_one_offers_the_merge() {
         .find(|(_, title)| title == "trip")
         .expect("trip")
         .0;
-    let shown = open(&handle, &format!("notes/tag/{trip}/rename"));
+    let shown = open(&handle, &format!("rename/{trip}"));
     let shown = last(send(
         &handle,
         &shown,
         text_change("field/name", 1, "Travel"),
     ));
-    let shown = last(send(&handle, &shown, tap("form/save")));
+    assert!(
+        rendered(&shown).contains("“travel” already exists."),
+        "{}",
+        rendered(&shown)
+    );
+    let shown = last(send(&handle, &shown, tap("name/exists")));
     let text = rendered(&shown);
     assert!(text.contains("#travel already exists"), "{text}");
     assert!(text.contains("Merge 1 item into #travel"), "{text}");

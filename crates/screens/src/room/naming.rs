@@ -1,0 +1,277 @@
+//! A NAME THAT EXISTS. The line at the name field when another item of the kind has the name, the
+//! one Rename sheet for what a member picks by name, and the one question before two become one.
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_domain::apps::entity;
+use centraid_domain::read::Args;
+use serde_json::json;
+
+use super::blocks;
+use super::form::{self, Explicit, Field, Save};
+use super::frame::room;
+use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen};
+use super::selector::{Act, Handler};
+use crate::strings::{Locale::En as EN, fill, naming as words, shared};
+
+const MAX_NAME_CHARS: usize = 200;
+const NAME: &str = "name";
+
+/// The live item of `kind` called `typed` where `own` sits (or at the top, for a new one).
+pub fn taken(
+    b: &mut Build<'_>,
+    kind: &str,
+    typed: &str,
+    own: Option<&str>,
+) -> Option<entity::Named> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return None;
+    }
+    let args = Args::new()
+        .text("kind", kind)
+        .text("title", typed)
+        .text("own", own.unwrap_or_default());
+    b.run(&entity::SAME_NAME, &args)
+        .ok()?
+        .rows
+        .into_iter()
+        .next()
+}
+
+/// The name field, and whether its name is free. One that is taken says so and offers the item that
+/// has it: "Merge" while renaming, else "Use it", which sends `use:{id}`.
+pub fn judged(
+    b: &mut Build<'_>,
+    kind: &str,
+    typed: &str,
+    own: Option<&str>,
+    field: Field,
+) -> (Field, bool) {
+    let Some(other) = taken(b, kind, typed, own) else {
+        return (field, true);
+    };
+    let (label, handler) = match own {
+        Some(own) => (
+            words::merge(EN),
+            Handler::Open(merge_route(kind, own, &other.id)),
+        ),
+        None => (words::use_it(EN), Handler::Tag(format!("use:{}", other.id))),
+    };
+    let field = field
+        .note(&fill(&words::exists(EN), &[("name", &other.title)]))
+        .accessory(blocks::action(
+            &mut b.sel,
+            "name/exists",
+            &label,
+            "",
+            handler,
+        ));
+    (field, false)
+}
+
+#[must_use]
+pub fn rename_route(id: &str) -> String {
+    format!("rename/{id}")
+}
+
+/// The question before `from` becomes part of `into`.
+#[must_use]
+pub fn merge_route(kind: &str, from: &str, into: &str) -> String {
+    match kind {
+        "tag" => format!("notes/tag/{from}/merge/{into}"),
+        "category" => format!("money/category/{from}/merge/{into}"),
+        _ => format!("merge/{from}/{into}"),
+    }
+}
+
+#[must_use]
+pub fn registry() -> Registry {
+    Registry::new().with(Box::new(|key| {
+        if let Some(id) = key.strip_prefix("rename/") {
+            return Some(Box::new(Rename {
+                id: id.to_owned(),
+                was: None,
+            }));
+        }
+        let (from, into) = key.strip_prefix("merge/")?.split_once('/')?;
+        Some(Box::new(Merge {
+            from: from.to_owned(),
+            into: into.to_owned(),
+        }))
+    }))
+}
+
+struct Rename {
+    id: String,
+    was: Option<entity::EntityMeta>,
+}
+
+fn meta(b: &mut Build<'_>, id: &str) -> Result<entity::EntityMeta, String> {
+    b.run(&entity::META_BY_ID, &Args::new().text("id", id))
+        .map_err(|error| error.0)?
+        .rows
+        .into_iter()
+        .next()
+        .ok_or_else(|| shared::read_failed(EN))
+}
+
+fn rename_title(kind: &str) -> String {
+    match kind {
+        "tag" => words::rename_tag(EN),
+        "notebook" => words::rename_notebook(EN),
+        "place" => words::rename_place(EN),
+        "workout_kind" => words::rename_workout_kind(EN),
+        "touch_kind" => words::rename_touch_kind(EN),
+        _ => words::rename_relation(EN),
+    }
+}
+
+impl RoomScreen for Rename {
+    fn key(&self) -> String {
+        rename_route(&self.id)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let was = match self.was.clone().map_or_else(|| meta(b, &self.id), Ok) {
+            Ok(was) => was,
+            Err(sentence) => {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&words::rename(EN))
+                    .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let field = form::text(
+            &mut b.sel,
+            &mut b.ui.fields,
+            NAME,
+            &words::field_name(EN),
+            wire::RoomTextKind::Line,
+            &was.title,
+            MAX_NAME_CHARS,
+        )
+        .required();
+        let typed = b.ui.fields.value(NAME).unwrap_or_default().to_owned();
+        let (field, free) = judged(b, &was.kind, &typed, Some(&self.id), field);
+        let save = form::explicit(
+            &mut b.sel,
+            Explicit {
+                save_label: &shared::kit_save(EN),
+                save: Handler::Tag("save".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Back,
+                save_enabled: !typed.trim().is_empty() && free,
+                dirty: typed != was.title,
+                drafted: false,
+            },
+        );
+        let title = rename_title(&was.kind);
+        self.was = Some(was);
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&title)
+            .ready(vec![form::form(
+                vec![field.build()],
+                Vec::new(),
+                Save::Explicit(save),
+            )])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag != "save" {
+            return Outcome::default();
+        }
+        let name =
+            e.ui.fields
+                .value(NAME)
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+        if name.is_empty() {
+            e.ui.fields.refuse(NAME, &words::name_required(EN));
+            return Outcome::default();
+        }
+        let retitle = Act::new("entity.retitle", json!({ "id": self.id, "title": name }));
+        match e.door.act(&retitle) {
+            Ok(done) if done.supersedes_undo => Outcome {
+                nav: Nav::Pop,
+                ..Outcome::done(&fill(&words::renamed(EN), &[("name", &name)]), done.undo)
+            },
+            Ok(_) => Outcome::pop(),
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
+struct Merge {
+    from: String,
+    into: String,
+}
+
+impl RoomScreen for Merge {
+    fn key(&self) -> String {
+        merge_route("", &self.from, &self.into)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let read = meta(b, &self.from).and_then(|from| Ok((from, meta(b, &self.into)?)));
+        let (from, into) = match read {
+            Ok(both) => both,
+            Err(sentence) => {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&words::merge(EN))
+                    .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let names = [("from", from.title.as_str()), ("into", into.title.as_str())];
+        let title = fill(&words::merge_title(EN), &names);
+        let confirm = blocks::confirm(
+            &mut b.sel,
+            blocks::Confirm {
+                class: wire::RoomConfirmClass::Outlined,
+                title: &title,
+                body: &fill(&words::merge_body(EN), &names),
+                warning: "",
+                confirm_label: &words::merge(EN),
+                confirm: Handler::Tag(format!("merge:{}", from.kind)),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Back,
+            },
+        );
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&title)
+            .ready(vec![confirm])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        let Some(kind) = tag.strip_prefix("merge:") else {
+            return Outcome::default();
+        };
+        let command = if kind == "place" {
+            "place.merge"
+        } else {
+            "concept.merge"
+        };
+        let into = e
+            .door
+            .reader()
+            .ok()
+            .and_then(|reader| {
+                reader
+                    .run(&entity::META_BY_ID, &Args::new().text("id", &self.into))
+                    .ok()
+            })
+            .and_then(|answer| answer.rows.into_iter().next())
+            .map_or_else(String::new, |meta| meta.title);
+        let merge = Act::new(command, json!({ "from": self.from, "into": self.into }));
+        match e.door.act(&merge) {
+            Ok(_) => Outcome {
+                nav: Nav::Leave(self.from.clone()),
+                ..Outcome::done(&fill(&words::merged(EN), &[("into", &into)]), false)
+            },
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}

@@ -14,6 +14,7 @@ use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use super::shell::UNITS_KEY;
+use super::values;
 use crate::strings::{
     Locale, fill, health as words, home as home_words, quantity as quantity_words,
     reminders as reminder_words, shared,
@@ -104,19 +105,11 @@ pub fn registry() -> Registry {
             {
                 return Some(Box::new(ReadingForm::edit_reading(id.to_owned())));
             }
-            if let Some(rest) = key.strip_prefix("health/kind/") {
-                if let Some(id) = rest.strip_suffix("/rename") {
-                    return Some(Box::new(WorkoutKindRenameForm::new(id.to_owned())));
-                }
-                if let Some((from, into)) = rest.split_once("/merge/") {
-                    return Some(Box::new(WorkoutKindMergeConfirm {
-                        from: from.to_owned(),
-                        into: into.to_owned(),
-                    }));
-                }
-                if let Some(id) = rest.strip_suffix("/merge") {
-                    return Some(Box::new(WorkoutKindMergePick { id: id.to_owned() }));
-                }
+            if let Some(id) = key
+                .strip_prefix("health/kind/")
+                .and_then(|rest| rest.strip_suffix("/merge"))
+            {
+                return Some(Box::new(WorkoutKindMergePick { id: id.to_owned() }));
             }
             None
         }))
@@ -1972,6 +1965,33 @@ fn day_field_label(metric: &str) -> String {
     }
 }
 
+fn day_unit(metric: &str) -> &'static str {
+    match metric {
+        "steps" => "count",
+        "active_energy_kcal" => "kcal",
+        "resting_hr_bpm" => "bpm",
+        _ => "min",
+    }
+}
+
+/// The figure typed in field `name`, read as `metric` in its stored unit. `None` when it is empty;
+/// `Err` when the field now says what is wrong with it.
+fn figure(fields: &mut super::field::Fields, name: &str, metric: &str) -> Result<Option<f64>, ()> {
+    let typed = fields.value(name).unwrap_or_default().trim();
+    if typed.is_empty() {
+        return Ok(None);
+    }
+    let sentence = match crate::kit::typed::number(typed) {
+        Some(value) => match values::impossible(metric, value) {
+            Some(sentence) => sentence,
+            None => return Ok(Some(value)),
+        },
+        None => shared::value_not_a_number(EN),
+    };
+    fields.refuse(name, &sentence);
+    Err(())
+}
+
 struct DayFiguresForm {
     day: String,
     loaded: bool,
@@ -2049,18 +2069,16 @@ impl RoomScreen for DayFiguresForm {
             self.touched.insert(tag.to_owned());
             return Outcome::default();
         }
-        if tag != "day:save" {
+        if !matches!(tag, "day:save" | "day:anyway") {
             return Outcome::default();
         }
         // S5/N3: submit ONLY metrics whose field changed so untouched figures never become overrides.
-        let mut submitted = 0usize;
+        let units = member_units(e.door);
+        let mut acts = Vec::new();
+        let mut odd = Vec::new();
+        let mut refused = false;
         for code in SUMMARY_METRICS {
-            let current =
-                e.ui.fields
-                    .value(code)
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned();
+            let current = e.ui.fields.value(code).unwrap_or_default().trim();
             let initial = self
                 .initial
                 .get(code)
@@ -2069,34 +2087,44 @@ impl RoomScreen for DayFiguresForm {
             if current == initial {
                 continue;
             }
-            if current.is_empty() {
-                if let Err(refused) = e.door.act(&Act::new(
+            let Ok(value) = figure(&mut e.ui.fields, code, code) else {
+                refused = true;
+                continue;
+            };
+            let Some(value) = value else {
+                acts.push(Act::new(
                     "measurement.clear",
                     json!({ "day": self.day, "metric": code }),
-                )) {
-                    return Outcome::refuse(&refused.0);
-                }
-                submitted += 1;
+                ));
                 continue;
-            }
-            let Ok(value) = current.parse::<f64>() else {
-                return Outcome::refuse(&words::invalid_number(EN));
             };
-            if value < 0.0 || !value.is_finite() {
-                return Outcome::refuse(&words::invalid_number(EN));
+            if values::odd(code, value, None) {
+                odd.push(values::Odd {
+                    name: metric_label(code),
+                    value: fmt_metric_value(units, code, day_unit(code), value, None),
+                    last: None,
+                });
             }
-            if let Err(refused) = e.door.act(&Act::new(
+            acts.push(Act::new(
                 "measurement.log",
                 json!({ "day": self.day, "metric": code, "value": value }),
-            )) {
-                return Outcome::refuse(&refused.0);
-            }
-            submitted += 1;
+            ));
         }
-        if submitted == 0 {
+        if refused {
+            return Outcome::default();
+        }
+        if tag == "day:save"
+            && let Some(asked) = values::ask(&odd, "day:anyway")
+        {
+            return asked;
+        }
+        if acts.is_empty() {
             return Outcome::say(&words::day_figures_nothing(EN));
         }
-        Outcome::pop()
+        match e.door.act_together(&acts) {
+            Ok(_) => Outcome::pop(),
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
     }
 }
 
@@ -2900,6 +2928,15 @@ impl WorkoutDetailRoom {
     }
 }
 
+fn workout_figure_label(name: &str) -> String {
+    match name {
+        "duration" => words::workout_figure_duration(EN),
+        "distance" => words::workout_distance_label(EN),
+        "energy" => words::metric_energy(EN),
+        _ => words::workout_figure_heart(EN),
+    }
+}
+
 struct WorkoutForm {
     id: Option<String>,
     loaded: bool,
@@ -3244,7 +3281,7 @@ impl RoomScreen for WorkoutForm {
             self.clear_draft(e.door);
             return Outcome::pop();
         }
-        if tag != "workout:save" {
+        if !matches!(tag, "workout:save" | "workout:anyway") {
             return Outcome::default();
         }
         let units = member_units(e.door);
@@ -3285,89 +3322,68 @@ impl RoomScreen for WorkoutForm {
         if !title.is_empty() && changed("title", &title) {
             obj.insert("title".to_owned(), Value::String(title));
         }
-        let dur_str =
-            e.ui.fields
-                .value("duration")
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
-        if changed("duration", &dur_str) {
-            if !dur_str.is_empty() {
-                let Ok(mins) = dur_str.parse::<i64>() else {
-                    return Outcome::refuse(&words::invalid_number(EN));
-                };
-                if mins > 0 {
-                    let Some(seconds) = mins.checked_mul(60) else {
-                        return Outcome::refuse(&words::invalid_number(EN));
+        let mut odd = Vec::new();
+        let mut refused = false;
+        for (name, metric, key) in [
+            ("duration", "moving_min", "moving_s"),
+            ("distance", "distance_m", "distance_m"),
+            ("energy", "energy_kcal", "energy_kcal"),
+            ("heart", "heart_bpm", "heart_bpm"),
+        ] {
+            let typed = e.ui.fields.value(name).unwrap_or_default().trim();
+            if !changed(name, typed) {
+                continue;
+            }
+            let Ok(value) = figure(&mut e.ui.fields, name, metric) else {
+                refused = true;
+                continue;
+            };
+            let Some(value) = value.filter(|value| metric != "moving_min" || *value > 0.0) else {
+                if self.id.is_some() {
+                    obj.insert(key.to_owned(), Value::Null);
+                }
+                continue;
+            };
+            let (stored, saved, said) = match (metric, units) {
+                ("moving_min", _) => {
+                    let seconds = crate::kit::quantity::round(value * 60.0);
+                    let said = fmt_metric_value(units, "sleep_min", "min", value, None);
+                    (value, json!(seconds), said)
+                }
+                ("distance_m", _) => {
+                    let metres = match units {
+                        Units::Metric => value * 1_000.0,
+                        Units::Imperial => value * 1_609.344,
                     };
-                    obj.insert("moving_s".to_owned(), json!(seconds));
-                } else if self.id.is_some() {
-                    obj.insert("moving_s".to_owned(), Value::Null);
+                    (metres, json!(metres), fmt_distance(units, metres))
                 }
-            } else if self.id.is_some() {
-                obj.insert("moving_s".to_owned(), Value::Null);
+                ("heart_bpm", _) => (
+                    value,
+                    json!(crate::kit::quantity::round(value)),
+                    fmt_metric_value(units, metric, "bpm", value, None),
+                ),
+                _ => (
+                    value,
+                    json!(value),
+                    fmt_metric_value(units, metric, "kcal", value, None),
+                ),
+            };
+            if values::odd(metric, stored, None) {
+                odd.push(values::Odd {
+                    name: workout_figure_label(name),
+                    value: said,
+                    last: None,
+                });
             }
+            obj.insert(key.to_owned(), saved);
         }
-        let dist_str =
-            e.ui.fields
-                .value("distance")
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
-        if changed("distance", &dist_str) {
-            if !dist_str.is_empty() {
-                let Ok(v) = dist_str.parse::<f64>() else {
-                    return Outcome::refuse(&words::invalid_number(EN));
-                };
-                if !v.is_finite() {
-                    return Outcome::refuse(&words::invalid_number(EN));
-                }
-                let metres = match units {
-                    Units::Metric => v * 1_000.0,
-                    Units::Imperial => v * 1_609.344,
-                };
-                if !metres.is_finite() {
-                    return Outcome::refuse(&words::invalid_number(EN));
-                }
-                obj.insert("distance_m".to_owned(), json!(metres));
-            } else if self.id.is_some() {
-                obj.insert("distance_m".to_owned(), Value::Null);
-            }
+        if refused {
+            return Outcome::default();
         }
-        let energy_str =
-            e.ui.fields
-                .value("energy")
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
-        if changed("energy", &energy_str) {
-            if !energy_str.is_empty() {
-                let Ok(v) = energy_str.parse::<f64>() else {
-                    return Outcome::refuse(&words::invalid_number(EN));
-                };
-                if !v.is_finite() {
-                    return Outcome::refuse(&words::invalid_number(EN));
-                }
-                obj.insert("energy_kcal".to_owned(), json!(v));
-            } else if self.id.is_some() {
-                obj.insert("energy_kcal".to_owned(), Value::Null);
-            }
-        }
-        let hr_str =
-            e.ui.fields
-                .value("heart")
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
-        if changed("heart", &hr_str) {
-            if !hr_str.is_empty() {
-                let Ok(v) = hr_str.parse::<i64>() else {
-                    return Outcome::refuse(&words::invalid_number(EN));
-                };
-                obj.insert("heart_bpm".to_owned(), json!(v));
-            } else if self.id.is_some() {
-                obj.insert("heart_bpm".to_owned(), Value::Null);
-            }
+        if tag == "workout:save"
+            && let Some(asked) = values::ask(&odd, "workout:anyway")
+        {
+            return asked;
         }
         let notes =
             e.ui.fields
@@ -3689,7 +3705,57 @@ struct ReadingForm {
     drafted: bool,
 }
 
+fn reading_unit(metric: &str) -> &'static str {
+    match metric {
+        "weight_kg" => "kg",
+        "body_temp_c" => "degC",
+        "glucose_mmol" => "mmol/L",
+        _ => "mmHg",
+    }
+}
+
+/// The newest reading of `metric`, when it is not `editing` itself.
+fn last_reading(door: &dyn Door, metric: &str, editing: Option<&str>) -> Option<reads::ReadingRow> {
+    let reader = door.reader().ok()?;
+    let owner = reader
+        .run(&entity_reads::VAULT_INFO, &Args::new())
+        .ok()?
+        .rows
+        .into_iter()
+        .next()?
+        .self_id;
+    let args = Args::new().text("person", &owner).text("metric", metric);
+    let last = reader
+        .run(&reads::LATEST_READING, &args)
+        .ok()?
+        .rows
+        .into_iter()
+        .next()?;
+    (editing != Some(last.id.as_str())).then_some(last)
+}
+
 impl ReadingForm {
+    /// The typed value in the metric's stored unit, or `None` when its field now says what is wrong.
+    fn reading_value(&self, fields: &mut super::field::Fields, units: Units) -> Option<f64> {
+        let typed = fields.value("value").unwrap_or_default().trim();
+        let sentence = match crate::kit::typed::number(typed) {
+            Some(value) => {
+                let stored = match (units, self.metric.as_str()) {
+                    (Units::Imperial, "weight_kg") => value / 2.204_622_621_8,
+                    (Units::Imperial, "body_temp_c") => (value - 32.0) * 5.0 / 9.0,
+                    _ => value,
+                };
+                match values::impossible(&self.metric, stored) {
+                    Some(sentence) => sentence,
+                    None => return Some(stored),
+                }
+            }
+            None => shared::value_not_a_number(EN),
+        };
+        fields.refuse("value", &sentence);
+        None
+    }
+
     fn new_reading() -> Self {
         Self {
             id: None,
@@ -3978,7 +4044,7 @@ impl RoomScreen for ReadingForm {
             self.save_draft(e);
             return Outcome::default();
         }
-        if tag != "reading:save" {
+        if !matches!(tag, "reading:save" | "reading:anyway") {
             return Outcome::default();
         }
         let units = member_units(e.door);
@@ -3990,24 +4056,42 @@ impl RoomScreen for ReadingForm {
                 .to_owned();
         let value_changed =
             self.id.is_none() || self.original_value.as_deref() != Some(raw_val.as_str());
-        let mut stored_val = None;
-        if value_changed {
-            let Ok(parsed_val) = raw_val.parse::<f64>() else {
-                return Outcome::refuse(&words::invalid_number(EN));
-            };
-            if !parsed_val.is_finite() {
-                return Outcome::refuse(&words::invalid_number(EN));
+        let Some(value) = self.reading_value(&mut e.ui.fields, units) else {
+            return Outcome::default();
+        };
+        let mut value2 = None;
+        if self.metric == "blood_pressure" {
+            match figure(&mut e.ui.fields, "value2", &self.metric) {
+                Ok(Some(second)) if second < value => value2 = Some(second),
+                Ok(Some(_)) => {
+                    e.ui.fields.refuse("value2", &words::reading_bp_order(EN));
+                    return Outcome::default();
+                }
+                Ok(None) => {
+                    e.ui.fields
+                        .refuse("value2", &words::reading_bp_needs_both(EN));
+                    return Outcome::default();
+                }
+                Err(()) => return Outcome::default(),
             }
-            let converted = match (units, self.metric.as_str()) {
-                (Units::Imperial, "weight_kg") => parsed_val / 2.204_622_621_8,
-                (Units::Imperial, "body_temp_c") => (parsed_val - 32.0) * 5.0 / 9.0,
-                _ => parsed_val,
-            };
-            if !converted.is_finite() {
-                return Outcome::refuse(&words::invalid_number(EN));
-            }
-            stored_val = Some(converted);
         }
+        if tag == "reading:save" && value_changed {
+            let last = last_reading(e.door, &self.metric, self.id.as_deref());
+            let odd = values::odd(&self.metric, value, last.as_ref().map(|row| row.value))
+                || value2.is_some_and(|second| values::odd("diastolic", second, None));
+            let said = |unit: &str, value, value2| {
+                fmt_metric_value(units, &self.metric, unit, value, value2)
+            };
+            let asked = odd.then(|| values::Odd {
+                name: metric_label(&self.metric),
+                value: said(reading_unit(&self.metric), value, value2),
+                last: last.map(|row| said(&row.unit, row.value, row.value2)),
+            });
+            if let Some(asked) = values::ask(asked.as_slice(), "reading:anyway") {
+                return asked;
+            }
+        }
+        let stored_val = value_changed.then_some(value);
         let at =
             e.ui.fields
                 .value("at")
@@ -4024,20 +4108,8 @@ impl RoomScreen for ReadingForm {
         if let Some(value) = stored_val {
             obj.insert("value".to_owned(), json!(value));
         }
-        if self.metric == "blood_pressure" {
-            let raw_v2 =
-                e.ui.fields
-                    .value("value2")
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned();
-            let Ok(v2) = raw_v2.parse::<f64>() else {
-                return Outcome::refuse(&words::reading_bp_needs_both(EN));
-            };
-            if !v2.is_finite() {
-                return Outcome::refuse(&words::invalid_number(EN));
-            }
-            obj.insert("value2".to_owned(), json!(v2));
+        if let Some(second) = value2 {
+            obj.insert("value2".to_owned(), json!(second));
         }
         let ctx =
             e.ui.fields
@@ -4119,7 +4191,7 @@ impl RoomScreen for WorkoutKindsRoom {
                                     &mut b.sel,
                                     &format!("kind/{}/rename", k.id),
                                     &words::kind_rename(EN),
-                                    Handler::Open(format!("health/kind/{}/rename", k.id)),
+                                    Handler::Open(super::naming::rename_route(&k.id)),
                                 ),
                                 blocks::menu_item(
                                     &mut b.sel,
@@ -4135,7 +4207,7 @@ impl RoomScreen for WorkoutKindsRoom {
                         &mut b.sel,
                         &format!("kind/{}", k.id),
                         &k.title,
-                        Handler::Open(format!("health/kind/{}/rename", k.id)),
+                        Handler::Open(super::naming::rename_route(&k.id)),
                     )
                     .meta(&meta)
                     .menu(menu)
@@ -4154,90 +4226,6 @@ impl RoomScreen for WorkoutKindsRoom {
             .back(&mut b.sel, &words::title(EN))
             .ready(blocks_out)
             .build()
-    }
-}
-
-struct WorkoutKindRenameForm {
-    id: String,
-    loaded: bool,
-    original: String,
-}
-
-impl WorkoutKindRenameForm {
-    fn new(id: String) -> Self {
-        Self {
-            id,
-            loaded: false,
-            original: String::new(),
-        }
-    }
-}
-
-impl RoomScreen for WorkoutKindRenameForm {
-    fn key(&self) -> String {
-        format!("health/kind/{}/rename", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if !self.loaded {
-            if let Ok(ans) = b.run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
-                && let Some(meta) = ans.rows.into_iter().next()
-            {
-                b.ui.fields.get_or("name", &meta.title);
-                self.original = meta.title;
-            }
-            self.loaded = true;
-        }
-        let field = form::text(
-            &mut b.sel,
-            &mut b.ui.fields,
-            "name",
-            &words::kind_name_label(EN),
-            wire::RoomTextKind::Line,
-            "",
-            40,
-        )
-        .build();
-        let dirty = b.ui.fields.value("name").unwrap_or("") != self.original;
-        let save = form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &shared::kit_save(EN),
-                save: Handler::Tag("kind:rename".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-                save_enabled: true,
-                dirty,
-                drafted: false,
-            },
-        );
-        let form_block = form::form(vec![field], Vec::new(), Save::Explicit(save));
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::kind_rename_title(EN))
-            .ready(vec![form_block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "kind:rename" {
-            return Outcome::default();
-        }
-        let name =
-            e.ui.fields
-                .value("name")
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
-        if name.is_empty() {
-            return Outcome::refuse(&shared::write_refused(EN));
-        }
-        match e.door.act(&Act::new(
-            "entity.retitle",
-            json!({ "id": self.id, "title": name }),
-        )) {
-            Ok(_) => Outcome::pop(),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
     }
 }
 
@@ -4263,7 +4251,7 @@ impl RoomScreen for WorkoutKindMergePick {
                     &mut b.sel,
                     &format!("target/{}", k.id),
                     &k.title,
-                    Handler::Open(format!("health/kind/{}/merge/{}", self.id, k.id)),
+                    Handler::Open(super::naming::merge_route("workout_kind", &self.id, &k.id)),
                 )
                 .into_block()
             })
@@ -4281,72 +4269,6 @@ impl RoomScreen for WorkoutKindMergePick {
                 .into_block(),
             ])
             .build()
-    }
-}
-
-struct WorkoutKindMergeConfirm {
-    from: String,
-    into: String,
-}
-
-impl RoomScreen for WorkoutKindMergeConfirm {
-    fn key(&self) -> String {
-        format!("health/kind/{}/merge/{}", self.from, self.into)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let from_title = b
-            .run(
-                &entity_reads::META_BY_ID,
-                &Args::new().text("id", &self.from),
-            )
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|m| m.title)
-            .unwrap_or_else(|| self.from.clone());
-        let into_title = b
-            .run(
-                &entity_reads::META_BY_ID,
-                &Args::new().text("id", &self.into),
-            )
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|m| m.title)
-            .unwrap_or_else(|| self.into.clone());
-        let body = fill(
-            &words::kind_merge_body(EN),
-            &[("from", &from_title), ("into", &into_title)],
-        );
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &words::kind_merge_title(EN),
-                body: &body,
-                warning: "",
-                confirm_label: &words::kind_merge_confirm(EN),
-                confirm: Handler::Tag("kind:merge".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::kind_merge_title(EN))
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "kind:merge" {
-            return Outcome::default();
-        }
-        match e.door.act(&Act::new(
-            "concept.merge",
-            json!({ "from": self.from, "into": self.into }),
-        )) {
-            Ok(_) => Outcome::replace(KINDS),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
     }
 }
 

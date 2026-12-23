@@ -1076,6 +1076,52 @@ const BY_ID: &str = r#"{
   "properties": { "id": { "type": "string", "minLength": 1 } }
 }"#;
 
+/// The kinds a member picks by name, so two of one name in one place could not be told apart.
+/// A category has its own rule, by its group.
+const fn is_told_by_name(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Place
+            | Kind::List
+            | Kind::TaskList
+            | Kind::Notebook
+            | Kind::WorkoutKind
+            | Kind::TouchKind
+            | Kind::Relation
+    )
+}
+
+/// The refusal when another live item of `kind` in the same home is called `title`, whatever its
+/// case. `own` is the item being renamed; `parent` the home of one being made.
+///
+/// # Errors
+/// SQLite's refusal.
+pub(crate) fn name_refusal(
+    connection: &Connection,
+    kind: Kind,
+    title: &str,
+    own: Option<&str>,
+    parent: Option<&str>,
+) -> Result<Option<String>> {
+    if !is_told_by_name(kind) {
+        return Ok(None);
+    }
+    let own = crate::id::parse_opt_id_bytes(own)?;
+    let parent = crate::id::parse_opt_id_bytes(parent)?;
+    let other: Option<String> = connection
+        .query_row(
+            "SELECT title FROM entity INDEXED BY entity_by_title_nocase
+              WHERE kind = ?1 AND title = ?2 COLLATE NOCASE AND deleted_at IS NULL
+                AND id IS NOT ?3
+                AND parent_id IS COALESCE((SELECT parent_id FROM entity WHERE id = ?3), ?4)
+              LIMIT 1",
+            rusqlite::params![kind.as_str(), title.trim(), own, parent],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(other.map(|title| format!("“{title}” already exists.")))
+}
+
 fn pre_retitle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let found = match lookup_live(ctx.connection(), ctx.required_str("id")?)? {
         Ok(found) => found,
@@ -1109,11 +1155,9 @@ fn pre_retitle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             crate::commands::tag::find_concept(ctx.connection(), Kind::Tag, &title)?
         && other != found.id
     {
-        return Ok(Some(format!(
-            "There’s already a tag called “{title}”. Merge the two instead."
-        )));
+        return Ok(Some(format!("“{title}” already exists.")));
     }
-    Ok(None)
+    name_refusal(ctx.connection(), found.kind, &title, Some(&found.id), None)
 }
 
 #[derive(serde::Deserialize)]

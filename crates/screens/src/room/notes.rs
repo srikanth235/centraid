@@ -110,9 +110,6 @@ pub fn registry() -> Registry {
                         leaves_page: false,
                     }));
                 }
-                if let Some(id) = rest.strip_suffix("/rename") {
-                    return Some(Box::new(RenameForm::new(id.to_owned(), Renamed::Notebook)));
-                }
                 if let Some(id) = rest.strip_suffix("/trash-leave") {
                     return Some(Box::new(TrashNotebookConfirm {
                         id: id.to_owned(),
@@ -125,9 +122,6 @@ pub fn registry() -> Registry {
                 }));
             }
             if let Some(rest) = key.strip_prefix("notes/tag/") {
-                if let Some(id) = rest.strip_suffix("/rename") {
-                    return Some(Box::new(RenameForm::new(id.to_owned(), Renamed::Tag)));
-                }
                 if let Some((from, into)) = rest.split_once("/merge/") {
                     return Some(Box::new(MergeTagConfirm {
                         from: from.to_owned(),
@@ -1236,7 +1230,7 @@ impl RoomScreen for NotebooksList {
                                         &mut b.sel,
                                         &format!("book/{id}/menu/rename"),
                                         &words::menu_rename(EN),
-                                        Handler::Open(format!("notes/notebook/{id}/rename")),
+                                        Handler::Open(super::naming::rename_route(id)),
                                     ),
                                     trash,
                                 ],
@@ -1420,7 +1414,7 @@ impl RoomScreen for NotebookDetail {
                             &mut b.sel,
                             "header/menu/rename",
                             &words::menu_rename(EN),
-                            Handler::Open(format!("notes/notebook/{}/rename", self.id)),
+                            Handler::Open(super::naming::rename_route(&self.id)),
                         ),
                         trash,
                     ],
@@ -1494,15 +1488,16 @@ impl RoomScreen for NewNotebookForm {
         if let Some(err) = &self.error {
             name_field = name_field.error(err);
         }
+        let name_val = b.ui.fields.value("name").unwrap_or("").to_owned();
+        let (name_field, free) = super::naming::judged(b, "notebook", &name_val, None, name_field);
         let save_label = shared::kit_save(EN);
         let cancel_label = shared::kit_cancel(EN);
-        let name_val = b.ui.fields.value("name").unwrap_or("");
         let save = form::explicit(
             &mut b.sel,
             Explicit {
                 save_label: &save_label,
                 cancel_label: &cancel_label,
-                save_enabled: !name_val.trim().is_empty(),
+                save_enabled: free && !name_val.trim().is_empty(),
                 dirty: self.dirty,
                 drafted: self.drafted,
                 save: Handler::Tag("save".to_owned()),
@@ -1522,6 +1517,12 @@ impl RoomScreen for NewNotebookForm {
                 let _ = e.door.device_delete(&key);
             }
             return Outcome::pop();
+        }
+        if let Some(id) = tag.strip_prefix("use:") {
+            if let Some(key) = draft_key(e.door, "notebook") {
+                let _ = e.door.device_delete(&key);
+            }
+            return Outcome::swap(&format!("notes/notebook/{id}"));
         }
         if tag == "name" && matches!(input, Input::Text(_)) {
             self.dirty = true;
@@ -2954,143 +2955,6 @@ impl RoomScreen for TagsList {
         }
         if let Some(outcome) = super::tags::remove(e, tag) {
             return outcome;
-        }
-        Outcome::default()
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Renamed {
-    Tag,
-    Notebook,
-}
-
-struct RenameForm {
-    id: String,
-    what: Renamed,
-    initialized: bool,
-    original: String,
-    error: Option<String>,
-}
-
-impl RenameForm {
-    fn new(id: String, what: Renamed) -> Self {
-        Self {
-            id,
-            what,
-            initialized: false,
-            original: String::new(),
-            error: None,
-        }
-    }
-}
-
-impl RoomScreen for RenameForm {
-    fn key(&self) -> String {
-        match self.what {
-            Renamed::Tag => format!("notes/tag/{}/rename", self.id),
-            Renamed::Notebook => format!("notes/notebook/{}/rename", self.id),
-        }
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if !self.initialized {
-            self.initialized = true;
-            let current = match self.what {
-                Renamed::Tag => b
-                    .run(&reads::TAG_BY_ID, &Args::new().text("id", &self.id))
-                    .ok()
-                    .and_then(|answer| answer.rows.into_iter().next())
-                    .map(|tag| tag.title),
-                Renamed::Notebook => b
-                    .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
-                    .ok()
-                    .and_then(|answer| answer.rows.into_iter().next())
-                    .map(|meta| meta.title),
-            };
-            if let Some(title) = current {
-                b.ui.fields.get_or("name", &title);
-                self.original = title;
-            }
-        }
-        let (label, title) = match self.what {
-            Renamed::Tag => (words::field_tag_name(EN), words::rename_tag_title(EN)),
-            Renamed::Notebook => (
-                words::field_notebook_name(EN),
-                words::rename_notebook_title(EN),
-            ),
-        };
-        let mut field = form::text(
-            &mut b.sel,
-            &mut b.ui.fields,
-            "name",
-            &label,
-            wire::RoomTextKind::Line,
-            "",
-            MAX_NAME_CHARS,
-        )
-        .required();
-        if let Some(err) = &self.error {
-            field = field.error(err);
-        }
-        let save_label = shared::kit_save(EN);
-        let cancel_label = shared::kit_cancel(EN);
-        let name_val = b.ui.fields.value("name").unwrap_or("");
-        let save = form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &save_label,
-                cancel_label: &cancel_label,
-                save_enabled: !name_val.trim().is_empty(),
-                dirty: name_val != self.original,
-                drafted: false,
-                save: Handler::Tag("save".to_owned()),
-                cancel: Handler::Back,
-            },
-        );
-        let block = form::form(vec![field.build()], Vec::new(), Save::Explicit(save));
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "save" {
-            let name = e.ui.fields.value("name").unwrap_or("").trim().to_owned();
-            if name.is_empty() {
-                self.error = Some(words::field_title_required(EN));
-                return Outcome::default();
-            }
-            if matches!(self.what, Renamed::Tag)
-                && let Some(other) = e.door.reader().ok().and_then(|reader| {
-                    reader
-                        .all(&reads::TAGS, &Args::new())
-                        .ok()
-                        .and_then(|tags| {
-                            tags.into_iter().find(|tag| {
-                                tag.id != self.id
-                                    && centraid_vault::model::fold_label(&tag.title)
-                                        == centraid_vault::model::fold_label(&name)
-                            })
-                        })
-                })
-            {
-                return Outcome::push(&format!("notes/tag/{}/merge/{}", self.id, other.id));
-            }
-            let act = Act::new("entity.retitle", json!({ "id": self.id, "title": name }));
-            return match e.door.act(&act) {
-                Ok(done) => {
-                    let sentence = match self.what {
-                        Renamed::Tag => words::tag_renamed(EN),
-                        Renamed::Notebook => words::notebook_renamed(EN),
-                    };
-                    let mut out = Outcome::done(&sentence, done.undo);
-                    out.nav = super::screen::Nav::Pop;
-                    out
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
         }
         Outcome::default()
     }

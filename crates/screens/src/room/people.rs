@@ -5,6 +5,7 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::people as reads;
 use centraid_domain::apps::{chat as chat_reads, entity as entity_reads};
 use centraid_domain::read::{Args, Read};
+use centraid_vault::commands::contact_point::{invalid_value, reach_key};
 use serde_json::{Map, Value, json};
 
 use super::blocks::{self, Confirm, glyph};
@@ -146,10 +147,10 @@ fn contact_kind_of(value: &str) -> &'static str {
         "url"
     } else if value.contains('@') && !value.starts_with('@') && !value.contains(' ') {
         "email"
-    } else if value.chars().filter(char::is_ascii_digit).count() >= 3
+    } else if value.chars().any(|c| c.is_ascii_digit())
         && value
             .chars()
-            .all(|c| c.is_ascii_digit() || " +-().".contains(c))
+            .all(|c| c.is_ascii_digit() || " +-()./".contains(c))
     {
         "phone"
     } else if value.contains(' ') && value.chars().any(|c| c.is_ascii_digit()) {
@@ -3357,14 +3358,16 @@ impl PersonForm {
                     .map_or(cp.label.as_str(), |f| f.value())
                     .trim()
                     .to_owned();
+            let kind = contact_kind_of(&val);
+            if let Some(sentence) = invalid_value(kind, &reach_key(kind, &val)) {
+                self.contact_errors.insert(cp.slot, sentence.to_owned());
+                return Err(Box::default());
+            }
             let mut item = Map::new();
             if let Some(id) = &cp.point_id {
                 item.insert("point_id".to_owned(), Value::String(id.clone()));
             }
-            item.insert(
-                "kind".to_owned(),
-                Value::String(contact_kind_of(&val).to_owned()),
-            );
+            item.insert("kind".to_owned(), Value::String(kind.to_owned()));
             item.insert("value".to_owned(), Value::String(val));
             if !label.is_empty() {
                 item.insert("label".to_owned(), Value::String(label));
@@ -4414,10 +4417,10 @@ impl RoomScreen for NewListForm {
         if !self.error.is_empty() {
             field = field.error(&self.error);
         }
-        let save_enabled = b.ui.fields.get("title").is_some_and(|f| {
-            let title = f.value().trim();
-            !title.is_empty() && title != self.was_title
-        });
+        let typed = b.ui.fields.value("title").unwrap_or("").trim().to_owned();
+        let (field, free) =
+            super::naming::judged(b, "list", &typed, self.renaming.as_deref(), field);
+        let save_enabled = free && !typed.is_empty() && typed != self.was_title;
         let explicit = form::explicit(
             &mut b.sel,
             Explicit {
@@ -4476,6 +4479,12 @@ impl RoomScreen for NewListForm {
                 let _ = e.door.device_delete(&key);
             }
             return Outcome::pop();
+        }
+        if let Some(id) = tag.strip_prefix("use:") {
+            if let Some(key) = draft_key_for(e.door, "list") {
+                let _ = e.door.device_delete(&key);
+            }
+            return Outcome::swap(&format!("people/list/{id}"));
         }
         if tag == "title" && self.renaming.is_some() {
             self.dirty = true;

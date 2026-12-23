@@ -2013,6 +2013,9 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
             ("focused", flag(field.focused)),
         ],
     );
+    if let Some(action) = &field.accessory {
+        action_of(out, depth + 1, "action", action);
+    }
     match &field.input {
         Some(I::Choice(choice)) => {
             for option in &choice.options {

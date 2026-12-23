@@ -2390,6 +2390,9 @@ impl RoomScreen for ListStyleForm {
         if let Some(err) = &self.error {
             title = title.error(err);
         }
+        let typed = b.ui.fields.value("title").unwrap_or("").to_owned();
+        let (title, free) =
+            super::naming::judged(b, "task_list", &typed, self.editing.as_deref(), title);
         let color = form::choice(
             &mut b.sel,
             "color",
@@ -2422,11 +2425,7 @@ impl RoomScreen for ListStyleForm {
                 save: Handler::Tag("form:save".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Tag("form:cancel".to_owned()),
-                save_enabled: b
-                    .ui
-                    .fields
-                    .value("title")
-                    .is_some_and(|title| !title.trim().is_empty()),
+                save_enabled: free && !typed.trim().is_empty(),
                 dirty: self.dirty(&b.ui.fields),
                 drafted: self.drafted,
             },
@@ -2462,6 +2461,10 @@ impl RoomScreen for ListStyleForm {
             "form:cancel" => {
                 self.clear_draft(e.door);
                 Outcome::pop()
+            }
+            _ if tag.starts_with("use:") => {
+                self.clear_draft(e.door);
+                Outcome::swap(&format!("reminders/list/{}", &tag["use:".len()..]))
             }
             "form:save" => {
                 let title = e.ui.fields.value("title").unwrap_or("").trim().to_owned();
@@ -4041,7 +4044,7 @@ impl TaskForm {
             }
             let lat = if loc_lat_s.is_empty() {
                 None
-            } else if let Some(v) = loc_lat_s.parse::<f64>().ok().filter(|v| v.is_finite()) {
+            } else if let Some(v) = crate::kit::typed::number(&loc_lat_s) {
                 Some(v)
             } else {
                 self.location_error = Some(words::location_invalid_number(EN));
@@ -4049,7 +4052,7 @@ impl TaskForm {
             };
             let lon = if loc_lon_s.is_empty() {
                 None
-            } else if let Some(v) = loc_lon_s.parse::<f64>().ok().filter(|v| v.is_finite()) {
+            } else if let Some(v) = crate::kit::typed::number(&loc_lon_s) {
                 Some(v)
             } else {
                 self.location_error = Some(words::location_invalid_number(EN));
@@ -4057,7 +4060,7 @@ impl TaskForm {
             };
             let radius = if loc_radius_s.is_empty() {
                 None
-            } else if let Some(v) = loc_radius_s.parse::<f64>().ok().filter(|v| v.is_finite()) {
+            } else if let Some(v) = crate::kit::typed::number(&loc_radius_s) {
                 if v <= 0.0 {
                     self.location_error = Some(words::location_radius_positive(EN));
                     return None;

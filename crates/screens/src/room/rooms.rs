@@ -253,7 +253,7 @@ struct Entry {
     deferred_effect_results: Vec<wire::ShellEffectResult>,
     outbox: Vec<wire::ShellEffect>,
     asked: u64,
-    discard: Option<Handler>,
+    asking: Option<Asking>,
     /// The next page being asked for, and the one whose read failed: a tap on that one reads it again.
     turning: Option<String>,
     unread: Option<String>,
@@ -270,6 +270,12 @@ pub struct Rooms {
     /// When Centraid went to the background with Locker's lock delay running (the core clock's
     /// milliseconds); the lock is decided when the member returns.
     locker_left_ms: Option<i64>,
+}
+
+/// A question asked in place of the room until it is answered.
+enum Asking {
+    Discard(Handler),
+    Sure(super::screen::Sure),
 }
 
 /// What the rest of an event leaves to do after a handler ran.
@@ -428,7 +434,7 @@ impl Rooms {
             deferred_effect_results: Vec::new(),
             outbox: Vec::new(),
             asked: 0,
-            discard: None,
+            asking: None,
             turning: None,
             unread: None,
         };
@@ -754,7 +760,7 @@ impl Rooms {
                 let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
                 // A sheet swiped away has already left the shell's screen: only a push puts
                 // the question back up.
-                let asking_over_sheet = entry.discard.is_some()
+                let asking_over_sheet = entry.asking.is_some()
                     && entry
                         .last
                         .as_ref()
@@ -870,7 +876,7 @@ impl Rooms {
                 self.pop(door, tab)?
             }
             Nav::Leave(id) => self.leave(door, tab, &id)?,
-            Nav::Stay => self
+            Nav::Stay | Nav::Sure(_) => self
                 .top(tab)
                 .ok_or_else(|| Refusal::NoRoom("the active tab has no room".to_owned()))?,
         };
@@ -1221,7 +1227,7 @@ impl Rooms {
             entry.watched.clear();
             entry.status = None;
             entry.last = None;
-            entry.discard = None;
+            entry.asking = None;
             stack.push(entry);
             stack.extend(preserved);
         }
@@ -1531,13 +1537,17 @@ fn leaves_edits(entry: &Entry, selector: &str, door: &dyn Door) -> bool {
 }
 
 fn ask_to_discard(entry: &mut Entry) -> Then {
-    entry.discard = form_save(entry)
+    entry.asking = form_save(entry)
         .and_then(|save| entry.handlers.get(&save.cancel_selector_id))
-        .cloned();
+        .cloned()
+        .map(Asking::Discard);
     Then::Rebuild
 }
 
 fn dismiss(entry: &mut Entry, door: &dyn Door) -> Then {
+    if entry.asking.take().is_some() {
+        return Then::Rebuild;
+    }
     if let Some(cancel) = entry.last.as_ref().and_then(confirm_cancel) {
         return dispatch(entry, &cancel, &Input::Tap, door);
     }
@@ -1568,24 +1578,43 @@ fn draft_held(door: &dyn Door, key: &str) -> bool {
     })
 }
 
-fn discard_question(key: &str) -> Result<(wire::Room, HandlerMap), RoomError> {
+fn question(key: &str, asking: &Asking) -> Result<(wire::Room, HandlerMap), RoomError> {
+    use crate::strings::shared;
     let locale = crate::strings::Locale::En;
     let mut sel = super::selector::Sel::new();
-    let title = crate::strings::shared::discard_title(locale);
-    let confirm = super::blocks::confirm(
-        &mut sel,
-        super::blocks::Confirm {
-            class: wire::RoomConfirmClass::Outlined,
-            title: &title,
-            body: &crate::strings::shared::discard_body(locale),
-            warning: "",
-            confirm_label: &crate::strings::shared::discard_confirm(locale),
-            confirm: Handler::Tag("system:discard".to_owned()),
-            cancel_label: &crate::strings::shared::discard_keep(locale),
-            cancel: Handler::Tag("system:keep".to_owned()),
-        },
-    );
-    let room = super::frame::room(wire::RoomKind::Sheet, &format!("{key}/discard"))
+    let keep = Handler::Tag("system:keep".to_owned());
+    let (name, title, confirm) = match asking {
+        Asking::Discard(_) => (
+            "discard",
+            shared::discard_title(locale),
+            super::blocks::Confirm {
+                class: wire::RoomConfirmClass::Outlined,
+                title: &shared::discard_title(locale),
+                body: &shared::discard_body(locale),
+                warning: "",
+                confirm_label: &shared::discard_confirm(locale),
+                confirm: Handler::Tag("system:discard".to_owned()),
+                cancel_label: &shared::discard_keep(locale),
+                cancel: keep,
+            },
+        ),
+        Asking::Sure(sure) => (
+            "sure",
+            sure.title.clone(),
+            super::blocks::Confirm {
+                class: wire::RoomConfirmClass::Unspecified,
+                title: &sure.title,
+                body: &sure.body,
+                warning: "",
+                confirm_label: &shared::odd_change(locale),
+                confirm: keep,
+                cancel_label: &shared::odd_anyway(locale),
+                cancel: Handler::Tag("system:anyway".to_owned()),
+            },
+        ),
+    };
+    let confirm = super::blocks::confirm(&mut sel, confirm);
+    let room = super::frame::room(wire::RoomKind::Sheet, &format!("{key}/{name}"))
         .title(&title)
         .ready(vec![confirm])
         .build();
@@ -1633,7 +1662,7 @@ fn clear_locker_entry(entry: &mut Entry, door: Option<&dyn Door>) {
         }
     }
     cancel_owner_prompts_into_outbox(entry);
-    entry.discard = None;
+    entry.asking = None;
     entry.screen.clear_ephemeral();
     scrub_locker_snapshot(entry);
     entry.deferred_effect_results.clear();
@@ -1930,12 +1959,16 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
         }
         Handler::Tag(tag) if tag == "system:read-retry" => Then::Rebuild,
         Handler::Tag(tag) if tag == "system:keep" => {
-            entry.discard = None;
+            entry.asking = None;
             Then::Rebuild
         }
-        Handler::Tag(tag) if tag == "system:discard" => match entry.discard.take() {
-            Some(Handler::Tag(cancel)) => own(entry, &cancel, input, door),
+        Handler::Tag(tag) if tag == "system:discard" => match entry.asking.take() {
+            Some(Asking::Discard(Handler::Tag(cancel))) => own(entry, &cancel, input, door),
             _ => Then::Go(Nav::Pop),
+        },
+        Handler::Tag(tag) if tag == "system:anyway" => match entry.asking.take() {
+            Some(Asking::Sure(sure)) => own(entry, &sure.anyway, input, door),
+            _ => Then::Rebuild,
         },
         Handler::Tag(tag) => own(entry, &tag, input, door),
         Handler::NextPage(section) => next_page(entry, selector, &section, input, door),
@@ -2000,6 +2033,10 @@ fn own(entry: &mut Entry, tag: &str, input: &Input, door: &dyn Door) -> Then {
     };
     match take_outcome(entry, outcome) {
         Nav::Stay => Then::Rebuild,
+        Nav::Sure(sure) => {
+            entry.asking = Some(Asking::Sure(sure));
+            Then::Rebuild
+        }
         other => Then::Go(other),
     }
 }
@@ -2030,8 +2067,8 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         }
         entry.status_undo_generation = None;
     }
-    if entry.discard.is_some() {
-        let (mut room, handlers) = discard_question(&entry.screen.key())?;
+    if let Some(asking) = &entry.asking {
+        let (mut room, handlers) = question(&entry.screen.key(), asking)?;
         room.hue_key.clone_from(&entry.hue_key);
         entry.handlers = handlers;
         entry.last = Some(room);

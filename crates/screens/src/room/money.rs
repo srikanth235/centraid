@@ -664,7 +664,7 @@ fn entered_minor(input: &Input, currency: &str) -> Option<i64> {
         Input::Integer(minor) => Some(*minor),
         Input::Text(text) if matches!(text.trim(), "" | "-") => Some(0),
         Input::Text(text) => fmt_money::parse_signed(
-            text,
+            &crate::kit::typed::plain(text)?,
             u32::from(fmt_money::minor_units(currency)),
             LOCALE_TAG,
         ),
@@ -7358,6 +7358,8 @@ impl CategoriesRoom {
             MAX_TEXT,
         )
         .required();
+        let typed = self.fields.value("name").unwrap_or("").to_owned();
+        let (name, free) = super::naming::judged(b, "category", &typed, None, name);
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
             Explicit {
@@ -7365,7 +7367,7 @@ impl CategoriesRoom {
                 save: Handler::Tag("category:add".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Tag("cancel".to_owned()),
-                save_enabled: !self.fields.get_or("name", "").value().trim().is_empty(),
+                save_enabled: free && !typed.trim().is_empty(),
                 dirty: self.dirty,
                 drafted: self.drafted,
             },
@@ -7509,7 +7511,7 @@ impl RoomScreen for CategoriesRoom {
                 }
                 Outcome::default()
             }
-            "cancel" => {
+            _ if tag == "cancel" || tag.starts_with("use:") => {
                 self.clear_draft(e.door);
                 Outcome::pop()
             }
@@ -7609,6 +7611,8 @@ impl RoomScreen for CategoryEditForm {
             MAX_TEXT,
         )
         .required();
+        let typed = self.fields.value("category-name").unwrap_or("").to_owned();
+        let (name, free) = super::naming::judged(b, "category", &typed, Some(&self.id), name);
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
             Explicit {
@@ -7616,13 +7620,7 @@ impl RoomScreen for CategoryEditForm {
                 save: Handler::Tag("category/save".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Tag("category/cancel".to_owned()),
-                save_enabled: self.loaded
-                    && !self
-                        .fields
-                        .get_or("category-name", "")
-                        .value()
-                        .trim()
-                        .is_empty(),
+                save_enabled: free && !typed.trim().is_empty(),
                 dirty: self.dirty,
                 drafted: false,
             },

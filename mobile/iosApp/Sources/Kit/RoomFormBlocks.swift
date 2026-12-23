@@ -64,6 +64,9 @@ struct RoomFormBlock: View {
                         }
                         .kitCard()
                         .padding(.horizontal, CentraidGeometry.pageMargin)
+                        ForEach(run.indices.filter { RoomFieldAnswer.stands(in: form.fields[$0]) }, id: \.self) { index in
+                            RoomFieldAnswer(field: form.fields[index], onTap: callbacks.tap)
+                        }
                     } else {
                         ForEach(run.indices, id: \.self) { index in line(index) }
                     }
@@ -232,6 +235,52 @@ extension EnvironmentValues {
     }
 }
 
+struct RoomFieldAnswer: View {
+    let field: Centraid_Core_V1_RoomField
+    let onTap: (String) -> Void
+
+    static func stands(in field: Centraid_Core_V1_RoomField) -> Bool {
+        guard case .text? = field.input else { return false }
+        return field.hasAccessory && !field.note.isEmpty
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                words
+                Spacer(minLength: 0)
+                action
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                words
+                action
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, CentraidGeometry.pageMargin + 16)
+    }
+
+    private var words: some View {
+        Text(field.note)
+            .kitType(.meta)
+            .foregroundStyle(Surface.body)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("\(field.selectorID)-note")
+    }
+
+    private var action: some View {
+        Button { onTap(field.accessory.selectorID) } label: {
+            Text(field.accessory.label)
+                .kitType(.action)
+                .foregroundStyle(Surface.ink)
+                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(field.accessory.selectorID)
+    }
+}
+
 struct RoomFieldView: View {
     let field: Centraid_Core_V1_RoomField
     let callbacks: RoomCallbacks
@@ -292,7 +341,7 @@ struct RoomFieldView: View {
             if isNotice { notice }
         }
             .overlay(alignment: .bottomTrailing) {
-                if field.hasAccessory && !isNotice {
+                if field.hasAccessory && !isNotice && !RoomFieldAnswer.stands(in: field) {
                     Button { callbacks.tap(field.accessory.selectorID) } label: {
                         Text(field.accessory.label)
                             .kitType(.meta)
@@ -317,7 +366,7 @@ struct RoomFieldView: View {
                     selectorID: field.selectorID,
                     label: field.label,
                     hint: field.hint,
-                    note: field.note,
+                    note: RoomFieldAnswer.stands(in: field) ? "" : field.note,
                     infoSelectorID: field.infoSelectorID,
                     infoLabel: field.infoLabel,
                     error: field.error,

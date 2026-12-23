@@ -80,15 +80,8 @@ catalog! {
     plain touch_kinds_heading = ("Catch-up kinds", "Catch-up kinds");
     plain relations_heading = ("Relations", "Relations");
     plain concept_rename = ("Rename", "Rename");
-    plain concept_rename_title = ("Rename", "Rename");
-    plain concept_name_label = ("Name", "Name");
-    plain concept_renamed = ("Renamed", "Renamed");
     plain concept_merge = ("Merge into…", "Merge into…");
     plain concept_merge_pick_title = ("Merge into", "Merge into");
-    plain concept_merge_title = ("Merge these?", "Merge these?");
-    plain concept_merge_body = ("Everything under {from} moves to {into}. This cannot be undone.", "Everything under {from} moves to {into}. This cannot be undone.");
-    plain concept_merge_confirm = ("Merge", "Merge");
-    plain concept_merged = ("Merged", "Merged");
     plain setup_check_again = ("Check again", "Check again");
     plain guide_open_meta = ("Open", "Open");
     plain latest = ("Jump to latest message", "Jump to latest message");

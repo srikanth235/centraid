@@ -1216,7 +1216,9 @@ message RoomField {
   RoomGlyph icon = 66;
   // The field opens a new card.
   bool starts_group = 67;
-  // A small action drawn inside the field at its trailing edge (Money's target "Use average").
+  // A small action drawn inside the field at its trailing edge (Money's target "Use average"). A text
+  // field that has a `note` too draws both as one line under its card, the note in body colour and
+  // the action in bold ("“Travel” already exists.", "Use it").
   RoomAction accessory = 68;
   // The record's own title (a task, an event): drawn larger and bold. Every other field is plain.
   bool title = 69;

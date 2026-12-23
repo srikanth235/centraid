@@ -37,6 +37,7 @@ pub mod mention;
 pub mod money;
 pub(crate) mod money_metrics;
 pub(crate) mod more;
+mod naming;
 pub mod notes;
 pub mod notify_words;
 pub(crate) mod organize;
@@ -59,6 +60,7 @@ pub mod snapshot;
 mod tags;
 pub(crate) mod timeline;
 pub mod ui;
+mod values;
 pub mod versions;
 pub mod widgets;
 

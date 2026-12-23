@@ -387,4 +387,14 @@ catalog! {
     plain discard_body = ("Your unsaved edits to this form will be lost.", "Your unsaved edits to this form will be lost.");
     plain discard_confirm = ("Discard", "Discard");
     plain discard_keep = ("Keep editing", "Keep editing");
+    plain odd_title = ("Is {value} right?", "Is {value} right?");
+    plain odd_titles = ("Are these right?", "Are these right?");
+    plain odd_unusual = ("That’s unusual for {name}.", "That’s unusual for {name}.");
+    plain odd_last = ("Your last {name} was {value}.", "Your last {name} was {value}.");
+    plain odd_change = ("Change it", "Change it");
+    plain odd_anyway = ("Save anyway", "Save anyway");
+    plain value_not_a_number = ("Enter a number.", "Enter a number.");
+    plain value_above_zero = ("Enter a number more than 0.", "Enter a number more than 0.");
+    plain value_not_negative = ("Enter 0 or more.", "Enter 0 or more.");
+    plain value_day_hours = ("A day has 24 hours.", "A day has 24 hours.");
 }

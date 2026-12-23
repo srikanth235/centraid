@@ -4,7 +4,6 @@ catalog! {
     plain places_title = ("Places", "Places");
     plain new_album_title = ("New album", "New album");
     plain new_place_title = ("New place", "New place");
-    plain rename_place_title = ("Rename place", "Rename place");
     plain places_name_this = ("Name this place", "Name this place");
     counted places_unplaced = ("1 photo has no place.", "{n} photos have no place.");
     plain places_open_them = ("Open them.", "Open them.");
@@ -146,8 +145,6 @@ catalog! {
 
     plain album_created = ("Album created", "Album created");
     plain place_created = ("Place created", "Place created");
-    plain place_renamed = ("Place renamed", "Place renamed");
-    plain place_merged = ("Places merged", "Places merged");
     plain added_to_album = ("Added to album", "Added to album");
     plain removed_from_album = ("Removed from album", "Removed from album");
     plain editor_title = ("Crop and rotate", "Crop and rotate");
@@ -209,9 +206,6 @@ catalog! {
     plain merge_pick_heading = ("Merge “{title}” into", "Merge “{title}” into");
     plain merge_empty_title = ("No other places", "No other places");
     plain merge_empty_body = ("Add another place before merging.", "Add another place before merging.");
-    plain merge_confirm_title = ("Merge places?", "Merge places?");
-    plain merge_confirm_body = ("Everything at “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.", "Everything at “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.");
-    plain merge_confirm_action = ("Merge places", "Merge places");
 
     plain trash_album_title = ("Move album to trash?", "Move album to trash?");
     plain trash_album_body = ("“{title}” moves to trash. Its photos stay in your library.", "“{title}” moves to trash. Its photos stay in your library.");

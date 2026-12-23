@@ -222,6 +222,7 @@
             {"name": "HealthExport", "title": "Export health data"},
             {"name": "HealthConnectUnavailable", "title": "Health Connect unavailable"},
             {"name": "HealthReading", "title": "Add a Health reading"},
+            {"name": "OddValue", "title": "A Health reading that looks wrong, asked about once"},
             {"name": "HealthVitals", "title": "Vitals with a full measurement label"},
             {"name": "RestoreNone", "title": "4 · Restore, no backup will open (#1188)"}
           ]
@@ -277,6 +278,7 @@
             {"name": "NotesSelection", "title": "1 · Notes, two selected"},
             {"name": "NotesNotebooks", "title": "3 · Notebooks, each with its count"},
             {"name": "NotebookMenu", "title": "3 · A notebook, its menu with Rename"},
+            {"name": "SameName", "title": "3 · New notebook, a name that already exists"},
             {"name": "NotesTags", "title": "4 · Tags with their counts, a row's menu"},
             {"name": "NotesTagsEmpty", "title": "4 · Tags, none yet, with the way to add one"},
             {"name": "TagPage", "title": "4 · A tag, everything that wears it by app"},

@@ -347,15 +347,6 @@ pub fn registry() -> Registry {
                 }));
             }
             if let Some(rest) = key.strip_prefix("photos/place/") {
-                if let Some(id) = rest.strip_suffix("/rename") {
-                    return Some(Box::new(RenamePlaceForm::new(id.to_owned())));
-                }
-                if let Some((from, into)) = rest.split_once("/merge/") {
-                    return Some(Box::new(MergePlaceConfirm {
-                        from: from.to_owned(),
-                        into: into.to_owned(),
-                    }));
-                }
                 if let Some(id) = rest.strip_suffix("/merge") {
                     return Some(Box::new(MergePlacePick { id: id.to_owned() }));
                 }
@@ -3542,7 +3533,7 @@ impl RoomScreen for PlacesList {
                         &format!("place/{id}/name"),
                         &words::places_name_this(EN),
                         "",
-                        Handler::Open(format!("photos/place/{id}/rename")),
+                        Handler::Open(super::naming::rename_route(id)),
                     ));
                     card
                 })
@@ -3784,7 +3775,7 @@ impl RoomScreen for PlaceDetail {
                         &mut b.sel,
                         "header/menu/rename",
                         &words::menu_rename(EN),
-                        Handler::Open(format!("photos/place/{}/rename", self.id)),
+                        Handler::Open(super::naming::rename_route(&self.id)),
                     ),
                     blocks::menu_item(
                         &mut b.sel,
@@ -3886,6 +3877,8 @@ impl RoomScreen for NewPlaceForm {
         if let Some(err) = &self.error {
             name_field = name_field.error(err);
         }
+        let name_val = b.ui.fields.value("name").unwrap_or("").to_owned();
+        let (name_field, free) = super::naming::judged(b, "place", &name_val, None, name_field);
         let addr_field = form::text(
             &mut b.sel,
             &mut b.ui.fields,
@@ -3897,13 +3890,12 @@ impl RoomScreen for NewPlaceForm {
         );
         let save_label = shared::kit_save(EN);
         let cancel_label = shared::kit_cancel(EN);
-        let name_val = b.ui.fields.value("name").unwrap_or("");
         let save = form::explicit(
             &mut b.sel,
             Explicit {
                 save_label: &save_label,
                 cancel_label: &cancel_label,
-                save_enabled: !name_val.trim().is_empty(),
+                save_enabled: free && !name_val.trim().is_empty(),
                 dirty: !name_val.is_empty(),
                 drafted: self.drafted,
                 save: Handler::Tag("save".to_owned()),
@@ -3930,6 +3922,10 @@ impl RoomScreen for NewPlaceForm {
             self.clear_draft(e.door);
             return Outcome::pop();
         }
+        if let Some(id) = tag.strip_prefix("use:") {
+            self.clear_draft(e.door);
+            return Outcome::swap(&format!("photos/place/{id}"));
+        }
         if tag == "save" {
             let name = e.ui.fields.value("name").unwrap_or("").trim().to_owned();
             if name.is_empty() {
@@ -3947,91 +3943,6 @@ impl RoomScreen for NewPlaceForm {
                     self.clear_draft(e.door);
                     committed_pop(done, &words::place_created(EN))
                 }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
-    }
-}
-
-struct RenamePlaceForm {
-    id: String,
-    initialized: bool,
-    original: String,
-    error: Option<String>,
-}
-
-impl RenamePlaceForm {
-    fn new(id: String) -> Self {
-        Self {
-            id,
-            initialized: false,
-            original: String::new(),
-            error: None,
-        }
-    }
-}
-
-impl RoomScreen for RenamePlaceForm {
-    fn key(&self) -> String {
-        format!("photos/place/{}/rename", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if !self.initialized {
-            self.initialized = true;
-            if let Ok(answer) = b.run(&reads::PLACE_BY_ID, &Args::new().text("id", &self.id))
-                && let Some(place) = answer.rows.into_iter().next()
-            {
-                b.ui.fields.get_or("name", &place.title);
-                self.original = place.title;
-            }
-        }
-        let mut field = form::text(
-            &mut b.sel,
-            &mut b.ui.fields,
-            "name",
-            &words::field_place_name(EN),
-            wire::RoomTextKind::Line,
-            "",
-            MAX_NAME_CHARS,
-        )
-        .required();
-        if let Some(err) = &self.error {
-            field = field.error(err);
-        }
-        let save_label = shared::kit_save(EN);
-        let cancel_label = shared::kit_cancel(EN);
-        let name_val = b.ui.fields.value("name").unwrap_or("");
-        let save = form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &save_label,
-                cancel_label: &cancel_label,
-                save_enabled: !name_val.trim().is_empty(),
-                dirty: name_val != self.original,
-                drafted: false,
-                save: Handler::Tag("save".to_owned()),
-                cancel: Handler::Back,
-            },
-        );
-        let block = form::form(vec![field.build()], Vec::new(), Save::Explicit(save));
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::rename_place_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "save" {
-            let name = e.ui.fields.value("name").unwrap_or("").trim().to_owned();
-            if name.is_empty() {
-                self.error = Some(words::field_name_required(EN));
-                return Outcome::default();
-            }
-            let act = Act::new("entity.retitle", json!({ "id": self.id, "title": name }));
-            return match e.door.act(&act) {
-                Ok(done) => committed_pop(done, &words::place_renamed(EN)),
                 Err(refused) => Outcome::refuse(&refused.0),
             };
         }
@@ -4077,7 +3988,7 @@ impl RoomScreen for MergePlacePick {
                         &mut b.sel,
                         &format!("target/{}", target.id),
                         &target.title,
-                        Handler::Open(format!("photos/place/{}/merge/{}", self.id, target.id)),
+                        Handler::Open(super::naming::merge_route("place", &self.id, &target.id)),
                     )
                     .mark(blocks::glyph_mark("MapPin", "photos"))
                     .into_block()
@@ -4094,71 +4005,6 @@ impl RoomScreen for MergePlacePick {
             .back(&mut b.sel, &words::places_title(EN))
             .ready(content)
             .build()
-    }
-}
-
-struct MergePlaceConfirm {
-    from: String,
-    into: String,
-}
-
-impl RoomScreen for MergePlaceConfirm {
-    fn key(&self) -> String {
-        format!("photos/place/{}/merge/{}", self.from, self.into)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let from_title = b
-            .run(&reads::PLACE_BY_ID, &Args::new().text("id", &self.from))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|p| p.title)
-            .unwrap_or_default();
-        let into_title = b
-            .run(&reads::PLACE_BY_ID, &Args::new().text("id", &self.into))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|p| p.title)
-            .unwrap_or_default();
-        let body = fill(
-            &words::merge_confirm_body(EN),
-            &[("from", &from_title), ("into", &into_title)],
-        );
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &words::merge_confirm_title(EN),
-                body: &body,
-                warning: "",
-                confirm_label: &words::merge_confirm_action(EN),
-                confirm: Handler::Tag("confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::merge_confirm_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "confirm" {
-            let act = Act::new(
-                "place.merge",
-                json!({ "from": self.from, "into": self.into }),
-            );
-            return match e.door.act(&act) {
-                Ok(_) => {
-                    let mut out = Outcome::done(&words::place_merged(EN), false);
-                    out.nav = super::screen::Nav::Replace(PLACES.to_owned());
-                    out
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
     }
 }
 
