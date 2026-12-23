@@ -244,8 +244,8 @@ pub struct StagedDerivative {
     pub variant_of: String,
 }
 
-/// How large a surface draws a picture, which decides the derivative that stands in for an absent
-/// original: a tile takes the thumbnail, anything larger the preview.
+/// How large a surface draws a picture, which decides the derivative that is answered for it: a
+/// tile takes the thumbnail, anything larger the preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PictureSize {
     Full,
@@ -277,6 +277,9 @@ pub struct BlobLocation {
     /// The derivative answered in place of the item's own bytes (`preview`,
     /// `poster` or `thumb`), only ever from [`Vault::picture_location`].
     pub stand_in: Option<String>,
+    /// The derivative kept here of a photograph the operating system's library holds, for a
+    /// surface to draw when the library does not answer.
+    pub kept: Option<std::path::PathBuf>,
 }
 
 /// Claim these bytes, if they are not claimed already. Returns whether a row
@@ -806,14 +809,14 @@ impl Vault {
         self.locate_item(id, None)
     }
 
-    /// [`Self::content_location`] for a surface that draws a picture: when a
-    /// photograph's own bytes are not on this device (a restore brings its
-    /// derivatives back before its original), a derivative is answered in their
-    /// place and named by [`BlobLocation::stand_in`]: for a [`PictureSize::Full`]
-    /// its preview, else its poster, else its thumbnail; for a
-    /// [`PictureSize::Tile`] its thumbnail first. A reader that hands the bytes
-    /// on (an export, a share) asks [`Self::content_location`], which never
-    /// answers a stand-in.
+    /// [`Self::content_location`] for a surface that draws a picture. A derivative is answered in
+    /// place of the item's own bytes and named by [`BlobLocation::stand_in`] when the surface is a
+    /// [`PictureSize::Tile`], when the bytes are a video, or when they are not on this device (a
+    /// restore brings the derivatives back before the original): for a tile the thumbnail first,
+    /// else the preview, else the poster, else the thumbnail. A photograph the operating system's
+    /// library holds is still answered there for a [`PictureSize::Full`], with the derivative in
+    /// [`BlobLocation::kept`]. A reader that hands the bytes on (an export, a share) asks
+    /// [`Self::content_location`], which never answers a derivative.
     pub fn picture_location(&self, id: &str, size: PictureSize) -> Result<BlobLocation> {
         self.locate_item(id, Some(size))
     }
@@ -893,20 +896,29 @@ impl Vault {
                 embeddable: false,
                 absent_reason: "Centraid does not have this item.".to_owned(),
                 stand_in: None,
+                kept: None,
             });
         };
-        let mut location = self.place(&encode_hash(&hash), &media_type, size);
-        if location.path.is_none()
-            && location.os_ref.is_none()
-            && let (Some(out), Some(out_type), Some(variant)) =
-                (stand_out, stand_type, stand_variant)
-        {
-            let stand = self.place(&encode_hash(&out), &out_type, stand_size);
-            if stand.path.is_some() {
-                location = BlobLocation {
+        let mut drawn = match (stand_out, stand_type, stand_variant) {
+            (Some(out), Some(out_type), Some(variant)) => {
+                let stand = self.place(&encode_hash(&out), &out_type, stand_size);
+                stand.path.is_some().then_some(BlobLocation {
                     stand_in: Some(variant),
                     ..stand
-                };
+                })
+            }
+            _ => None,
+        };
+        let small = picture == Some(PictureSize::Tile) || media_type.starts_with("video/");
+        let mut location = match drawn.take_if(|_| small) {
+            Some(drawn) => drawn,
+            None => self.place(&encode_hash(&hash), &media_type, size),
+        };
+        if let Some(drawn) = drawn {
+            if location.os_ref.is_some() {
+                location.kept = drawn.path;
+            } else if location.path.is_none() {
+                location = drawn;
             }
         }
         location.hash = id.to_owned();
@@ -950,6 +962,7 @@ impl Vault {
             embeddable,
             absent_reason: reason.to_owned(),
             stand_in: None,
+            kept: None,
         };
         let Some(byte_size) = size else {
             // "Not in this vault" rather than "not on this device": a phone
@@ -970,6 +983,7 @@ impl Vault {
             embeddable,
             absent_reason: String::new(),
             stand_in: None,
+            kept: None,
         };
         match blobs.locate(hash) {
             Ok(Located::Store(path)) => held(Some(path), None),

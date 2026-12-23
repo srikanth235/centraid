@@ -64,12 +64,16 @@ internal class RoomClient internal constructor(
     private val callCore: suspend (Envelope) -> CoreOutcome<Envelope>,
     private val scope: CoroutineScope,
     lastAppearance: String = APPEARANCE_SYSTEM,
+    private val libraryOpens: (String) -> Boolean = { true },
 ) {
-    constructor(core: CentraidCore, scope: CoroutineScope, lastAppearance: String) :
-        this(core.events, { core.call(it) }, scope, lastAppearance)
+    constructor(core: CentraidCore, scope: CoroutineScope, lastAppearance: String, libraryOpens: (String) -> Boolean) :
+        this(core.events, { core.call(it) }, scope, lastAppearance, libraryOpens)
 
-    internal constructor(callCore: suspend (Envelope) -> CoreOutcome<Envelope>, scope: CoroutineScope) :
-        this(null, callCore, scope)
+    internal constructor(
+        callCore: suspend (Envelope) -> CoreOutcome<Envelope>,
+        scope: CoroutineScope,
+        libraryOpens: (String) -> Boolean = { true },
+    ) : this(null, callCore, scope, libraryOpens = libraryOpens)
     private val sendLock = Mutex()
     private val secureCacheLock = Any()
     private val effectClaimLock = Any()
@@ -289,7 +293,12 @@ internal class RoomClient internal constructor(
                             libraryVideoUri(url.os_ref)
                         else -> null
                     }
-                    if (uri != null) paths[url.content_id] = uri
+                    val kept = url.kept_path.orEmpty()
+                    if (kept.isEmpty()) {
+                        if (uri != null) paths[url.content_id] = uri
+                    } else {
+                        paths[url.content_id] = withContext(Dispatchers.IO) { uri?.takeIf(libraryOpens) ?: kept }
+                    }
                     return@forEach
                 }
                 if (url.source != ContentSource.CONTENT_SOURCE_STORE || !accepts(url.media_type)) return@forEach

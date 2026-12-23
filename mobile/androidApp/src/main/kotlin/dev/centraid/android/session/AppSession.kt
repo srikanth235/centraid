@@ -431,7 +431,9 @@ internal object AppSession {
         core.startReader()
         val screens = Screens(core, scope)
         screens.attach()
-        val rooms = RoomClient(core, scope, LastAppearance.read(context))
+        val rooms = RoomClient(core, scope, LastAppearance.read(context)) { uri ->
+            dev.centraid.android.kit.mediaOpens(context.contentResolver, uri)
+        }
         scope.launch { rooms.appearance.collect { LastAppearance.keep(context, it) } }
         rooms.attach()
         val effects = ShellEffects(context, core, screens, scope)

@@ -187,6 +187,9 @@ private fun mediaStamp(resolver: ContentResolver, path: String): String? = media
     )?.use { if (it.moveToFirst()) "${it.getLong(0)}:${it.getLong(1)}" else null }
 }
 
+internal fun mediaOpens(resolver: ContentResolver, path: String): Boolean =
+    mediaRead { resolver.openFileDescriptor(Uri.parse(path), "r")?.use { true } } == true
+
 private fun <T> mediaRead(read: () -> T): T? = try {
     read()
 } catch (_: java.io.IOException) {

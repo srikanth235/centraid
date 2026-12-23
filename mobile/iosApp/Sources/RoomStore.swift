@@ -763,7 +763,7 @@ final class RoomStore: ObservableObject {
                     locations[url.contentID] = PhotoContentLocation(path: url.path, assetIdentifier: nil)
                 } else if url.source == .osLibrary, !url.osRef.isEmpty {
                     locations[url.contentID] = PhotoContentLocation(
-                        path: nil,
+                        path: url.hasKeptPath ? url.keptPath : nil,
                         assetIdentifier: LibraryRefs.identifier(of: url.osRef)
                     )
                 }

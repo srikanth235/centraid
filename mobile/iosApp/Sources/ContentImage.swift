@@ -49,11 +49,11 @@ struct ContentImage: View {
             loaded = nil
             guard let source else { return }
             var image: UIImage?
-            if let path = source.path {
-                image = await ImageCache.shared.image(at: path)
-            }
-            if image == nil, !Task.isCancelled, let asset = source.asset, !asset.isEmpty {
+            if let asset = source.asset, !asset.isEmpty {
                 image = await ImageCache.shared.image(forAsset: asset, targetEdge: source.edge)
+            }
+            if image == nil, !Task.isCancelled, let path = source.path {
+                image = await ImageCache.shared.image(at: path)
             }
             guard !Task.isCancelled, let image else { return }
             loaded = (source, image)

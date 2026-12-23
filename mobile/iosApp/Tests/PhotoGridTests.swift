@@ -274,6 +274,17 @@ final class PhotoGridTests: XCTestCase {
         let libraryOnly = await libraryOnlyStore.photoContentPaths(["photo:seeded-front"], instance: 45)
         XCTAssertEqual(libraryOnly["photo:seeded-front"], PhotoContentLocation(path: nil, assetIdentifier: "photo-library-id"))
 
+        let keptCore = PhotoContentPathTestCore(
+            path: "", source: .osLibrary, osRef: "photo-library-id#r1700000000000", keptPath: image.path
+        )
+        let keptStore = RoomStore(core: keptCore)
+        keptStore.apply(photoRoom(instance: 46))
+        let kept = await keptStore.photoContentPaths(["photo:seeded-front"], instance: 46)
+        XCTAssertEqual(
+            kept["photo:seeded-front"],
+            PhotoContentLocation(path: image.path, assetIdentifier: "photo-library-id")
+        )
+
         let delayedCore = PhotoContentPathTestCore(path: image.path, delayed: true)
         let delayedStore = RoomStore(core: delayedCore)
         delayedStore.apply(photoRoom(instance: 51))
@@ -392,6 +403,7 @@ private actor PhotoContentPathTestCore: ScreenCore {
     private let source: Centraid_Core_V1_ContentSource
     private let embeddable: Bool
     private let osRef: String
+    private let keptPath: String?
     private var lastRequest: Centraid_Core_V1_ContentUrlRequest?
     private var pending: CheckedContinuation<Centraid_Core_V1_Response, Never>?
 
@@ -400,12 +412,14 @@ private actor PhotoContentPathTestCore: ScreenCore {
         delayed: Bool = false,
         source: Centraid_Core_V1_ContentSource = .store,
         osRef: String = "",
+        keptPath: String? = nil,
         embeddable: Bool = true
     ) {
         self.path = path
         self.delayed = delayed
         self.source = source
         self.osRef = osRef
+        self.keptPath = keptPath
         self.embeddable = embeddable
         let stream = AsyncStream<Centraid_Core_V1_Request>.makeStream()
         requests = stream.stream
@@ -444,6 +458,7 @@ private actor PhotoContentPathTestCore: ScreenCore {
             url.contentID = ref.contentID
             url.path = path
             url.osRef = osRef
+            if let keptPath { url.keptPath = keptPath }
             url.mediaType = "image/png"
             url.embeddable = embeddable
             url.source = source

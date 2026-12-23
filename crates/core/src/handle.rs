@@ -5528,6 +5528,65 @@ mod tests {
             "the bytes are on this device"
         );
 
+        assert!(in_library.kept_path.is_none(), "no picture was kept of it");
+
+        for (variant, bytes) in [
+            ("preview", &b"its preview"[..]),
+            ("thumb", &b"its thumb"[..]),
+        ] {
+            let hash =
+                centraid_vault::bytes::BlobStore::put(&door, bytes).expect("the store takes it");
+            scratch
+                .handle
+                .with_vault(|vault| {
+                    Ok(
+                        vault.stage_derivative(&centraid_vault::blob::StagedDerivative {
+                            hash,
+                            byte_size: i64::try_from(bytes.len()).expect("a small picture"),
+                            media_type: "image/jpeg".to_owned(),
+                            variant: variant.to_owned(),
+                            variant_of: blob.clone(),
+                        })?,
+                    )
+                })
+                .expect("the picture is staged");
+        }
+        let draw = |tile: bool| {
+            let Some(wire::response::Kind::ContentUrls(urls)) = scratch
+                .handle
+                .call(&wire::Request {
+                    kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
+                        refs: vec![wire::ContentRef {
+                            picture: true,
+                            tile,
+                            ..reference.clone()
+                        }],
+                    })),
+                })
+                .expect("the lookup answers")
+                .kind
+            else {
+                panic!("a lookup answers with locations");
+            };
+            urls.urls.into_iter().next().expect("one answer per ref")
+        };
+        let whole = draw(false);
+        assert_eq!(whole.source, wire::ContentSource::OsLibrary as i32);
+        assert_eq!(whole.os_ref, "library-item-1");
+        assert!(whole.path.is_none() && whole.stand_in.is_empty());
+        assert_eq!(
+            std::fs::read(whole.kept_path.expect("the picture kept of it")).expect("reads"),
+            b"its preview",
+            "drawn when the phone's library does not answer"
+        );
+        let tile = draw(true);
+        assert_eq!(tile.source, wire::ContentSource::Store as i32);
+        assert_eq!(
+            tile.stand_in, "thumb",
+            "a grid never asks the phone's library"
+        );
+        assert!(tile.kept_path.is_none() && tile.os_ref.is_empty());
+
         ledger
             .lock()
             .expect("the ledger")
@@ -5538,38 +5597,7 @@ mod tests {
         assert!(nowhere.path.is_none() && nowhere.os_ref.is_empty());
         assert!(!nowhere.absent_reason.is_empty());
 
-        let preview = centraid_vault::bytes::BlobStore::put(&door, b"its preview")
-            .expect("the store takes it");
-        scratch
-            .handle
-            .with_vault(|vault| {
-                Ok(
-                    vault.stage_derivative(&centraid_vault::blob::StagedDerivative {
-                        hash: preview,
-                        byte_size: 11,
-                        media_type: "image/jpeg".to_owned(),
-                        variant: "preview".to_owned(),
-                        variant_of: blob.clone(),
-                    })?,
-                )
-            })
-            .expect("the preview is staged");
-        let Some(wire::response::Kind::ContentUrls(urls)) = scratch
-            .handle
-            .call(&wire::Request {
-                kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
-                    refs: vec![wire::ContentRef {
-                        picture: true,
-                        ..reference.clone()
-                    }],
-                })),
-            })
-            .expect("the lookup answers")
-            .kind
-        else {
-            panic!("a lookup answers with locations");
-        };
-        let picture = urls.urls.into_iter().next().expect("one answer per ref");
+        let picture = draw(false);
         assert_eq!(picture.source, wire::ContentSource::Store as i32);
         assert_eq!(picture.stand_in, "preview");
         assert_eq!(picture.byte_size, 11);

@@ -65,6 +65,40 @@ class RoomClientPhotoContentTest {
     }
 
     @Test
+    fun thePictureKeptInTheVaultIsDrawnWhenThePhonesLibraryDoesNotOpenThePhoto() = runTest {
+        var open = true
+        val client = RoomClient(
+            {
+                CoreOutcome.Answered(
+                    Envelope(
+                        response = Response(
+                            content_urls = ContentUrls(
+                                urls = listOf(
+                                    ContentUrl(
+                                        content_id = "photo",
+                                        source = ContentSource.CONTENT_SOURCE_OS_LIBRARY,
+                                        media_type = "image/jpeg",
+                                        embeddable = true,
+                                        os_ref = "image:11",
+                                        kept_path = "/kept/preview",
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+            },
+            this,
+            libraryOpens = { open },
+        )
+        client.activatePhotoResolutionScope("photos")
+        val library = mapOf("photo" to "content://media/external/images/media/11")
+        assertEquals(library, client.resolvePhotoPaths("photos", listOf("photo")))
+        open = false
+        assertEquals(mapOf("photo" to "/kept/preview"), client.resolvePhotoPaths("photos", listOf("photo")))
+    }
+
+    @Test
     fun aTileLookupThatWasNotAnsweredSaysSoAndAnAnsweredOneMayBeEmpty() = runTest {
         var failing = false
         val client = RoomClient({

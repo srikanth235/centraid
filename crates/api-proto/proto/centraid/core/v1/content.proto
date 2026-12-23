@@ -40,12 +40,12 @@ message ContentRef {
   string owner_type = 2;
   string owner_id = 3;
   // The caller DRAWS A PICTURE of a photograph (a grid tile, the viewer): when the photograph's own
-  // bytes are not on this phone, its preview (else its poster, else its thumbnail) is answered in
-  // their place and `ContentUrl.stand_in` names it. Unset for a caller that hands the bytes on (an
-  // export, a share), which is never answered a stand-in.
+  // bytes are not on this phone, or are a video, its preview (else its poster, else its thumbnail) is
+  // answered in their place and `ContentUrl.stand_in` names it. Unset for a caller that hands the
+  // bytes on (an export, a share, a player), which is never answered a stand-in.
   bool picture = 4;
-  // With `picture`: the picture is drawn small (a grid tile), so the thumbnail stands in first,
-  // then the preview, then the poster.
+  // With `picture`: the picture is drawn small (a grid tile), so the thumbnail kept at import is
+  // answered whenever there is one (else the preview, else the poster), wherever the original is.
   bool tile = 5;
 }
 
@@ -88,6 +88,9 @@ message ContentUrl {
   // `thumb`) when a picture stands in for them (`ContentRef.picture`, `ContentRef.tile`). A shell caches a stand-in as
   // provisional and asks again, so the original replaces it once it lands.
   string stand_in = 22;
+  // With `CONTENT_SOURCE_OS_LIBRARY` and `ContentRef.picture`: the picture this vault keeps of the
+  // item, drawn when the phone's library does not answer (its access is off, the item is gone).
+  optional string kept_path = 23;
 }
 
 // WHERE ONE CONTENT ITEM'S BYTES ARE ON THIS PHONE (#1080).
