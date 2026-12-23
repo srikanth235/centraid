@@ -1809,15 +1809,15 @@ internal fun RoomFigureBlock(
         if (figure.value_parts.isNotEmpty()) {
             FlowRow(
                 Modifier.clearAndSetSemantics { contentDescription = figure.value_ },
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 figure.value_parts.forEach { part ->
                     if (part.unit) {
-                        KitText(part.text, KitType.Meta, Surface.meta)
+                        KitText(part.text, KitType.Meta, Surface.meta, Modifier.alignByBaseline())
                     } else {
                         Text(
                             part.text,
+                            modifier = Modifier.alignByBaseline(),
                             style = kitTextStyle(KitType.Title).let {
                                 if (figure.mono) it.copy(fontFeatureSettings = "tnum") else it
                             },
@@ -1859,7 +1859,7 @@ internal fun RoomFigureBlock(
             if (headed && !labelledColumns) Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Surface.line))
             val oneColumn = rememberLargestText()
             figure.columns.chunked(if (oneColumn) 1 else if (figure.grid) 2 else figure.columns.size).forEach { line ->
-                Row(Modifier.fillMaxWidth().padding(top = if (headed) 4.dp else 0.dp)) {
+                Row(Modifier.fillMaxWidth().padding(top = if (headed) 4.dp else 0.dp), verticalAlignment = Alignment.Bottom) {
                     line.forEach { column ->
                         Column(Modifier.weight(1f)) {
                             KitText(column.label, KitType.Meta, Surface.meta)
