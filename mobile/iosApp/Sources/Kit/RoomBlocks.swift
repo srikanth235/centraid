@@ -1641,7 +1641,7 @@ private struct RoomTrailingSwipe: ViewModifier {
                                 .padding(.horizontal, 12)
                                     .frame(width: reach * (widths[swipe.selectorID] ?? RoomSwipeMath.minKeyWidth) / key)
                                     .frame(maxHeight: .infinity)
-                                    .background(fill(index))
+                                    .background { Rectangle().fill(fill(index)) }
                                     .clipped()
                                     .contentShape(Rectangle())
                             }
