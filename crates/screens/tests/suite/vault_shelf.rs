@@ -224,6 +224,20 @@ fn the_demo_seed_is_stored_where_a_real_one_lives_and_keys_the_demo_vault_at_zer
 }
 
 #[test]
+fn the_demo_vault_is_kept_where_a_restore_of_it_lands() {
+    let dir = scratch();
+    let seed = centraid_demo::demo_seed().unwrap();
+    let id = lay_down(&dir, &centraid_demo::demo_home().unwrap(), "Demo");
+    let hex: String = seed.iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut phone = Phone::on(&dir, Some(&hex));
+    phone.launch();
+    let index = phone.secrets.vault_index(&id).expect("the launch keyed it");
+    let keys = centraid_core::phone::Keyring::derive(&centraid_core::Seed::from_bytes(seed), index)
+        .unwrap();
+    assert!(dir.join(keys.home_name()).join("vault.db").exists());
+}
+
+#[test]
 fn the_demo_seed_never_overrides_an_index_already_recorded() {
     let dir = scratch();
     let id = lay_down(&dir, "a", "A");

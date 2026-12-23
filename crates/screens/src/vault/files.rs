@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use rand::RngCore;
 
 /// What every vault's directory starts with.
-pub use centraid_core::phone::HOME_PREFIX as PREFIX;
+pub use centraid_identity::derive::HOME_PREFIX as PREFIX;
 
 /// What every vault file is called, one per directory — founded here or laid
 /// down by a restore. A shell that PLACES a vault (`mobile/scripts/demo-vault.sh`,
@@ -115,22 +115,6 @@ pub fn delete_vault(root: &Path, file: &Path) -> bool {
         return false;
     }
     std::fs::remove_dir_all(home).is_ok()
-}
-
-/// Where damaged copies wait, one level below the vaults so none of them is a holding.
-const SET_ASIDE_DIR: &str = ".damaged";
-
-/// Move a vault's directory out of the shelf, whole. Nothing here deletes it.
-///
-/// # Errors
-/// When the directory cannot be moved.
-pub fn set_aside(root: &Path, file: &Path) -> std::io::Result<()> {
-    let Some(home) = file.parent().filter(|home| home.parent() == Some(root)) else {
-        return Err(std::io::ErrorKind::InvalidInput.into());
-    };
-    let aside = root.join(SET_ASIDE_DIR);
-    std::fs::create_dir_all(&aside)?;
-    std::fs::rename(home, aside.join(hex(&rand::random::<[u8; NAME_BYTES]>())))
 }
 
 /// A FOUND THAT HAS SPENT AN INDEX AND NOT YET HAD IT RECORDED.

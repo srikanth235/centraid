@@ -86,8 +86,9 @@ CENTRAID_SIMULATOR="$simulator" CENTRAID_DEMO_DIR="$staging" \
   bash "$root/mobile/scripts/demo-vault.sh" ios 2>&1 | tee "$seed_log"
 CENTRAID_DEV_SEED="$(sed -n 's/^CENTRAID_DEMO_SEED=//p' "$seed_log")"
 test -n "$CENTRAID_DEV_SEED"
+demo_home="$(sed -n 's/^CENTRAID_DEMO_HOME=//p' "$seed_log")"
 container="$(xcrun simctl get_app_container "$simulator" dev.centraid.Centraid data)"
-test -f "$container/Documents/demo-vault/vault.db" || { echo "error: demo vault was not placed in the app container" >&2; exit 1; }
+test -f "$container/Documents/$demo_home/vault.db" || { echo "error: demo vault was not placed in the app container" >&2; exit 1; }
 xcrun simctl terminate "$simulator" dev.centraid.Centraid || true
 documents_listing
 ui_status=0

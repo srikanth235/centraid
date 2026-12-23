@@ -102,16 +102,12 @@ impl Keyring {
         hex::encode(self.vault.identity.public().to_bytes())
     }
 
-    /// What the directory holding this vault is called. A found and a restore both ask here, so a
-    /// vault taken back lands on the copy this phone already holds and not beside it.
+    /// The directory this vault is kept in.
     #[must_use]
     pub fn home_name(&self) -> String {
-        format!("{HOME_PREFIX}{}", &self.vault_hex()[..16])
+        self.vault.identity.home_name()
     }
 }
-
-/// What every vault's directory starts with.
-pub const HOME_PREFIX: &str = "centraid-vault-";
 
 #[derive(Debug)]
 pub struct Plane {
