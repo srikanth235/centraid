@@ -2793,7 +2793,7 @@ impl RoomScreen for TaskDetailRoom {
         .trash(item_menu::to_trash(&self.id, true))
         .build();
 
-        let check = blocks::check_mark(
+        let check = blocks::round_hued_check_mark(
             &mut b.sel,
             "task/done",
             if is_done {
@@ -2801,6 +2801,7 @@ impl RoomScreen for TaskDetailRoom {
             } else {
                 wire::RoomCheckState::Off
             },
+            "app.reminders",
             Handler::Act(done_act),
         );
         let mut hero = blocks::hero(&task.title).leading().mark(check);

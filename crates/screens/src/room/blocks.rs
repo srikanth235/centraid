@@ -165,23 +165,6 @@ pub fn thumb_mark(reference: &str, alt: &str, hue_key: &str) -> wire::RoomMark {
     }
 }
 
-/// A check mark whose tap is `id`.
-pub fn check_mark(
-    sel: &mut Sel,
-    id: &str,
-    state: wire::RoomCheckState,
-    handler: Handler,
-) -> wire::RoomMark {
-    wire::RoomMark {
-        kind: Some(wire::room_mark::Kind::Check(wire::RoomCheck {
-            selector_id: sel.on(id, handler),
-            state: state as i32,
-            hue_key: String::new(),
-            square: false,
-        })),
-    }
-}
-
 /// A tick drawn in a colour of its own: a calendar shown or hidden on Calendars.
 pub fn hued_check_mark(
     sel: &mut Sel,
