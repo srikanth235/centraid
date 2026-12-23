@@ -27,19 +27,37 @@ class RoomRemoveKeyTest {
 
     @Test
     fun aLinkedRowDrawsItsRemoveKeyAndTapsItsOwnSelector() {
+        assertKeyTaps(
+            "linked/n1/remove",
+            RoomRow(
+                selector_id = "linked/n1",
+                title = "Packing list",
+                remove_selector_id = "linked/n1/remove",
+                remove_label = "Remove link to Packing list",
+            ),
+        )
+    }
+
+    @Test
+    fun aRowAroundAnItemDrawsItsLinkKeyAndTapsItsOwnSelector() {
+        assertKeyTaps(
+            "around/n1/link",
+            RoomRow(
+                selector_id = "around/n1",
+                title = "Packing list",
+                link_selector_id = "around/n1/link",
+                link_label = "Link Packing list",
+            ),
+        )
+    }
+
+    private fun assertKeyTaps(selector: String, row: RoomRow) {
         val room = Room(
             kind = RoomKind.ROOM_KIND_SYSTEM_PLACE,
             key = "links/example",
             ready = RoomReady(
                 blocks = listOf(
-                    RoomBlock(
-                        row = RoomRow(
-                            selector_id = "linked/n1",
-                            title = "Packing list",
-                            remove_selector_id = "linked/n1/remove",
-                            remove_label = "Remove link to Packing list",
-                        ),
-                    ),
+                    RoomBlock(row = row),
                 ),
             ),
         )
@@ -50,7 +68,7 @@ class RoomRemoveKeyTest {
             }
         }
 
-        rule.onNodeWithTag("linked/n1/remove").assertHasClickAction().performClick()
-        assertEquals(listOf("linked/n1/remove"), taps)
+        rule.onNodeWithTag(selector).assertHasClickAction().performClick()
+        assertEquals(listOf(selector), taps)
     }
 }

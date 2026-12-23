@@ -99,7 +99,7 @@ catalog! {
     plain menu_select = ("Select", "Select");
     plain menu_versions = ("History", "History");
     plain menu_attachments = ("Attachments", "Attachments");
-    plain menu_linked = ("Linked to", "Linked to");
+    plain menu_linked = ("Linked", "Linked");
     plain menu_tags = ("Tags", "Tags");
     plain menu_properties = ("Properties", "Properties");
     plain menu_delete_tag = ("Delete tag", "Delete tag");
@@ -115,7 +115,6 @@ catalog! {
     plain missing_create = ("Create note", "Create note");
 
     plain footer_add_link = ("Add link", "Add link");
-    plain footer_mentioned = ("Mentioned in", "Mentioned in");
 
     plain field_title = ("Title", "Title");
     plain field_title_required = ("Enter a title", "Enter a title");

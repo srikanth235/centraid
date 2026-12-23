@@ -254,8 +254,8 @@ message RoomPlace {
 }
 
 message RoomBlock {
-  reserved 14, 19;
-  reserved "glance";
+  reserved 14, 19, 21, 22;
+  reserved "glance", "linked", "mentioned_in";
   oneof kind {
     RoomHero hero = 1;
     RoomSection section = 2;
@@ -275,8 +275,6 @@ message RoomBlock {
     RoomConfirm confirm = 16;
     RoomMenu menu = 17;
     RoomAttachments attachments = 20;
-    RoomLinked linked = 21;
-    RoomMentionedIn mentioned_in = 22;
     RoomSays says = 23;
     RoomEarlierVersions earlier_versions = 24;
     RoomOrigin origin = 25;
@@ -953,6 +951,9 @@ message RoomRow {
   optional uint32 bar_bp = 90;
   // Words after `trailing`, drawn as meta on its line ("of ₹23,200").
   string trailing_rest = 91;
+  // A trailing Link key that joins the row's item to the page's own; the label is what a screen reader says.
+  string link_selector_id = 96;
+  string link_label = 97;
 }
 
 message RoomSection {
@@ -1656,20 +1657,6 @@ message RoomAttachments {
   RoomMenu add = 3;
   // The one quiet line when nothing is attached.
   string empty = 5;
-}
-
-message RoomLinked {
-  reserved 3, 4;
-  reserved "next_page_selector_id";
-  string heading = 1;
-  repeated RoomRow items = 2;
-}
-
-message RoomMentionedIn {
-  string heading = 1;
-  repeated RoomRow items = 2;
-  string next_page_selector_id = 3;
-  string next_page_failed = 4;
 }
 
 enum RoomSaysSource {

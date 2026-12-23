@@ -2598,6 +2598,7 @@ impl RoomScreen for TxnDetailRoom {
             ),
             "Tag",
         ));
+        menu_items.push(super::link_picker::menu_item(&mut b.sel, "menu", &self.id));
         menu_items.push(blocks::iconed_item(
             transfer_item(&mut b.sel, "menu/transfer", &self.id, !transfers.is_empty()),
             "Link",
@@ -2886,8 +2887,6 @@ impl RoomScreen for TxnDetailRoom {
         let mut around = None;
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
             blocks_out.extend(connected.linked);
-            blocks_out.extend(connected.mentioned);
-            blocks_out.extend(connected.unlinked);
             around = connected.around;
         }
 
@@ -2938,7 +2937,7 @@ impl RoomScreen for TxnDetailRoom {
         if let Some(outcome) = super::person_links::refuse_with(&mut self.not_them, tag) {
             return outcome;
         }
-        if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
+        if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }
         if let Some(outcome) = super::export::handle(e, tag, input) {

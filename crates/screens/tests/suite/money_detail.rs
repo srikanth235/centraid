@@ -62,7 +62,7 @@ fn a_transaction_wears_more_and_edit_with_its_verbs_inside() {
         .collect();
     assert_eq!(
         menu,
-        ["share", "star", "tag", "transfer", "trash"],
+        ["share", "star", "tag", "link-to", "transfer", "trash"],
         "{rendered}"
     );
 }

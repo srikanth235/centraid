@@ -3259,6 +3259,7 @@ impl RoomScreen for EventDetailRoom {
             &shared::organize(EN),
             Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
         ));
+        menu_items.push(super::link_picker::menu_item(&mut b.sel, "menu", &self.id));
         menu_items.extend(super::organize::move_item(
             &mut b.sel,
             "menu/move",
@@ -3607,8 +3608,6 @@ impl RoomScreen for EventDetailRoom {
         match super::link_picker::connected(b, &self.id) {
             Ok(connected) => {
                 content.extend(connected.linked);
-                content.extend(connected.mentioned);
-                content.extend(connected.unlinked);
                 content.extend(connected.around);
             }
             Err(sentence) => return event_detail_failed(b, &self.key(), &sentence),
@@ -3794,7 +3793,7 @@ impl RoomScreen for EventDetailRoom {
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
             return outcome;
         }
-        if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
+        if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }
         if let Some(att_id) = tag.strip_prefix("att_url:")

@@ -1,28 +1,111 @@
-//! "Around this" shows the three items closest in time, and "Show all" opens the rest.
+//! "Around this": what happened near an item, one row for each app, the closest reason first.
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::Handle;
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::promise_support::{command, last, open, phone, rendered, send, tap};
+use super::promise_support::{command, last, open, phone, rendered, send, stage_bytes, tap};
 
-fn event(handle: &Handle, title: &str, starts: &str, ends: &str) -> String {
-    command(
-        handle,
-        "event.propose",
-        json!({ "title": title, "starts": starts, "ends": ends, "timing": "floating" }),
-        &format!("event-{title}"),
-    )["id"]
+const DAY: &str = "2026-11-26";
+
+fn made(handle: &Handle, name: &str, input: Value) -> String {
+    let key = format!("{name}-{input}");
+    command(handle, name, input, &key)["id"]
         .as_str()
-        .expect("event id")
+        .expect("an id")
         .to_owned()
 }
 
-fn around(shown: &wire::RoomShown) -> Vec<String> {
+fn person(handle: &Handle, name: &str) -> String {
+    made(handle, "person.add", json!({ "title": name }))
+}
+
+fn event(handle: &Handle, title: &str, starts: &str, ends: &str) -> String {
+    made(
+        handle,
+        "event.propose",
+        json!({ "title": title, "starts": format!("{DAY}T{starts}"),
+                "ends": format!("{DAY}T{ends}"), "timing": "floating" }),
+    )
+}
+
+fn event_with(handle: &Handle, title: &str, starts: &str, guest: &str) -> String {
+    made(
+        handle,
+        "event.propose",
+        json!({ "title": title, "starts": format!("{DAY}T{starts}"),
+                "ends": format!("{DAY}T23:30"), "timing": "floating", "guests": [{ "person_id": guest }] }),
+    )
+}
+
+fn account(handle: &Handle) -> String {
+    made(
+        handle,
+        "account.add",
+        json!({ "title": "Checking", "type": "checking", "currency": "USD" }),
+    )
+}
+
+fn payment(handle: &Handle, account: &str, title: &str) -> String {
+    made(
+        handle,
+        "txn.add",
+        json!({ "account_id": account, "posted_on": DAY, "amount_minor": -500, "title": title }),
+    )
+}
+
+fn workout(handle: &Handle, title: &str, at: &str) -> String {
+    made(
+        handle,
+        "workout.log",
+        json!({ "type": "run", "title": title, "starts": format!("{DAY}T{at}:00.000Z") }),
+    )
+}
+
+fn call(handle: &Handle, person: &str, at: &str) -> String {
+    made(
+        handle,
+        "touch.log",
+        json!({ "people": [person], "kind": "call", "starts": format!("{DAY}T{at}:00.000Z") }),
+    )
+}
+
+fn photo(handle: &Handle, index: usize, at: &str) -> String {
+    let bytes = format!("photo {index}");
+    let staged = stage_bytes(handle, "image/png", bytes.as_bytes());
+    made(
+        handle,
+        "photo.add",
+        json!({ "blob": staged.content_hash, "size": staged.byte_size, "media_type": "image/png",
+                "title": format!("Photo {index}"), "taken_at": format!("{DAY}T{at}:00.000Z") }),
+    )
+}
+
+/// Each row under "Around this" as its title and its reason.
+fn around(shown: &wire::RoomShown) -> Vec<(String, String)> {
+    rows(shown, "row #around/")
+}
+
+fn rows(shown: &wire::RoomShown, prefix: &str) -> Vec<(String, String)> {
     rendered(shown)
         .lines()
-        .filter(|line| line.trim_start().starts_with("row #around/"))
-        .map(|line| line.split('"').nth(1).unwrap_or_default().to_owned())
+        .filter(|line| line.trim_start().starts_with(prefix))
+        .map(|line| {
+            let reason = line
+                .split_once(" meta=\"")
+                .and_then(|(_, rest)| rest.split('"').next())
+                .unwrap_or_default();
+            (
+                line.split('"').nth(1).unwrap_or_default().to_owned(),
+                reason.to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn said(rows: &[(String, String)]) -> Vec<(&str, &str)> {
+    rows.iter()
+        .map(|(title, reason)| (title.as_str(), reason.as_str()))
         .collect()
 }
 
@@ -31,194 +114,223 @@ fn page(handle: &Handle, id: &str) -> wire::RoomShown {
 }
 
 #[test]
-fn the_three_closest_in_time_show_in_the_sections_order_and_a_spanning_event_is_closest() {
+fn a_shared_person_leads_then_a_name_then_the_closest_in_time_and_each_app_has_one_row() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let handle = phone(dir.path(), "around-closest");
-    let here = event(&handle, "Here", "2026-11-26T10:00", "2026-11-26T10:30");
-    for (title, starts, ends) in [
-        ("Early", "2026-11-26T06:00", "2026-11-26T06:10"),
-        ("Morning", "2026-11-26T08:00", "2026-11-26T08:10"),
-        ("Soon", "2026-11-26T10:45", "2026-11-26T10:55"),
-        ("Late", "2026-11-26T23:00", "2026-11-26T23:10"),
-    ] {
-        event(&handle, title, starts, ends);
-    }
-    event(&handle, "Overnight", "2026-11-25T22:00", "2026-11-26T11:00");
+    let handle = phone(dir.path(), "around-order");
+    let ana = person(&handle, "Ana Lima");
+    let ben = person(&handle, "Ben Okafor");
+    let money = account(&handle);
+    workout(&handle, "Evening run", "10:35");
+    payment(&handle, &money, "Coffee");
+    made(
+        &handle,
+        "note.create",
+        json!({ "title": "Plans", "body": "After Board review we eat." }),
+    );
+    call(&handle, &ana, "20:00");
+    call(&handle, &ben, "10:40");
+    let here = event_with(&handle, "Board review", "10:30", &ana);
 
     let shown = page(&handle, &here);
     assert_eq!(
-        around(&shown),
-        ["Morning", "Soon", "Overnight"],
+        said(&around(&shown)),
+        [
+            ("2 touches", "1 with Ana Lima"),
+            ("Plans", "Names this"),
+            ("Evening run", "10:35"),
+        ],
         "{}",
         rendered(&shown)
     );
     assert!(
-        rendered(&shown).contains("Show all"),
+        rendered(&shown).contains("Thu 26 Nov"),
+        "the section says its day: {}",
+        rendered(&shown)
+    );
+    let all = last(send(&handle, &shown, tap("around:all")));
+    assert_eq!(
+        said(&around(&all))[3],
+        ("Coffee · $5.00", "Same day"),
         "{}",
+        rendered(&all)
+    );
+}
+
+#[test]
+fn several_of_a_kind_are_one_row_that_opens_them_and_a_link_from_it_joins_them_all_at_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "around-fold");
+    for index in 0..12 {
+        photo(&handle, index, &format!("10:{:02}", index * 4));
+    }
+    let here = event(&handle, "Here", "10:00", "10:30");
+
+    let shown = page(&handle, &here);
+    assert_eq!(
+        said(&around(&shown)),
+        [("12 photos", "10:00 – 10:44")],
+        "{}",
+        rendered(&shown)
+    );
+    let folded = last(send(&handle, &shown, tap("around/photos")));
+    assert_eq!(
+        rendered(&folded).matches("tile/").count(),
+        12,
+        "{}",
+        rendered(&folded)
+    );
+
+    let linked = last(send(
+        &handle,
+        &page(&handle, &here),
+        tap("around/photos/link"),
+    ));
+    assert!(around(&linked).is_empty(), "{}", rendered(&linked));
+    assert_eq!(
+        said(&rows(&linked, "row #linked/")),
+        [("12 photos", "")],
+        "{}",
+        rendered(&linked)
+    );
+    let undo = rendered(&linked)
+        .split_whitespace()
+        .find(|word| word.contains("status/undo"))
+        .expect("an Undo")
+        .trim_start_matches('#')
+        .to_owned();
+    let undone = last(send(&handle, &linked, tap(&undo)));
+    assert_eq!(
+        said(&around(&undone)),
+        [("12 photos", "10:00 – 10:44")],
+        "one Undo takes the whole row back: {}",
+        rendered(&undone)
+    );
+}
+
+#[test]
+fn a_thing_without_a_moment_of_its_own_never_counts_by_the_day_it_was_made() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "around-timeless");
+    made(
+        &handle,
+        "note.create",
+        json!({ "title": "Groceries", "body": "milk" }),
+    );
+    made(&handle, "document.create_text", json!({ "title": "Lease" }));
+    made(&handle, "task.add", json!({ "title": "Someday" }));
+    let here = event(&handle, "Here", "10:00", "10:30");
+    let shown = page(&handle, &here);
+    assert!(around(&shown).is_empty(), "{}", rendered(&shown));
+
+    let note = made(
+        &handle,
+        "note.create",
+        json!({ "title": "Packing", "body": "boots" }),
+    );
+    let shown = open(&handle, &format!("notes/note/{note}/linked"));
+    assert!(
+        !rendered(&shown).contains("Around this"),
+        "an undated note has no day: {}",
         rendered(&shown)
     );
 }
 
 #[test]
-fn show_all_is_there_from_four_items_and_not_at_three() {
+fn an_undated_note_shows_what_shares_its_person() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let handle = phone(dir.path(), "around-count");
-    let here = event(&handle, "Here", "2026-11-26T10:00", "2026-11-26T10:30");
-    for hour in 11..14 {
-        event(
-            &handle,
-            &format!("At {hour}"),
-            &format!("2026-11-26T{hour}:00"),
-            &format!("2026-11-26T{hour}:30"),
-        );
-    }
-    let three = rendered(&page(&handle, &here));
-    assert!(!three.contains("Show all"), "{three}");
-    event(&handle, "At 14", "2026-11-26T14:00", "2026-11-26T14:30");
-    let four = rendered(&page(&handle, &here));
-    assert!(four.contains("Show all"), "{four}");
+    let handle = phone(dir.path(), "around-shared");
+    let ana = person(&handle, "Ana Lima");
+    let dinner = event_with(&handle, "Dinner", "19:00", &ana);
+    let note = made(
+        &handle,
+        "note.create",
+        json!({ "title": "Gift ideas", "body": "For [[Ana Lima]]: a lamp" }),
+    );
+    let shown = open(&handle, &format!("notes/note/{note}/linked"));
+    assert_eq!(
+        said(&around(&shown)),
+        [("Dinner", "With Ana Lima")],
+        "{}",
+        rendered(&shown)
+    );
+    assert!(rendered(&shown).contains(&format!("around/{dinner}")));
 }
 
 #[test]
-fn show_all_lists_every_item_in_place_and_goes_away_and_a_new_visit_shows_three() {
+fn three_rows_show_and_the_rest_wait_behind_show_all_until_the_next_visit() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let handle = phone(dir.path(), "around-all");
-    let here = event(&handle, "Here", "2026-11-26T10:00", "2026-11-26T10:30");
-    for index in 0..60 {
-        let hour = index % 12 + 8;
-        event(
-            &handle,
-            &format!("Item {index:02}"),
-            &format!("2026-11-26T{hour:02}:{:02}", index % 5 * 10),
-            &format!("2026-11-26T{hour:02}:{:02}", index % 5 * 10 + 5),
-        );
-    }
-    let shown = page(&handle, &here);
-    assert_eq!(around(&shown).len(), 3);
-    let mut opened = last(send(&handle, &shown, tap("around:all")));
-    assert_eq!(around(&opened).len(), 25, "{}", rendered(&opened));
+    let handle = phone(dir.path(), "around-count");
+    let here = event(&handle, "Here", "10:00", "10:30");
+    let ana = person(&handle, "Ana Lima");
+    let money = account(&handle);
+    workout(&handle, "Run", "09:00");
+    photo(&handle, 1, "09:30");
+    call(&handle, &ana, "08:00");
+    let three = page(&handle, &here);
+    assert_eq!(around(&three).len(), 3);
+    assert!(!rendered(&three).contains("Show all"));
+
+    payment(&handle, &money, "Coffee");
+    let four = page(&handle, &here);
+    assert_eq!(around(&four).len(), 3);
+    assert!(rendered(&four).contains("Show all"));
+    let opened = last(send(&handle, &four, tap("around:all")));
+    assert_eq!(around(&opened).len(), 4, "{}", rendered(&opened));
     assert!(!rendered(&opened).contains("Show all"));
-    while let Some(next) = super::paging::next_page(&opened) {
-        opened = last(send(&handle, &opened, tap(&next)));
-    }
-    let all = around(&opened);
-    assert_eq!(all.len(), 60, "{}", rendered(&opened));
-    let mut unique = all.clone();
-    unique.sort();
-    unique.dedup();
-    assert_eq!(unique.len(), 60, "no item twice");
     assert_eq!(around(&page(&handle, &here)).len(), 3);
 }
 
 #[test]
-fn a_record_with_only_a_date_shows_the_first_three_in_the_existing_order() {
+fn a_person_a_place_and_locker_have_no_around_and_locker_is_in_no_one_elses() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let handle = phone(dir.path(), "around-dated");
-    let account = command(
+    let handle = phone(dir.path(), "around-never");
+    let here = event(&handle, "Here", "10:00", "10:30");
+    let ana = person(&handle, "Ana Lima");
+    let item = "018f0000-0000-7000-8000-000000000001";
+    command(
         &handle,
-        "account.add",
-        json!({ "title": "Checking", "type": "checking", "currency": "USD" }),
-        "account",
-    )["id"]
-        .as_str()
-        .expect("account")
-        .to_owned();
-    let txn = command(
-        &handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -500, "title": "Coffee" }),
-        "txn",
-    )["id"]
-        .as_str()
-        .expect("txn")
-        .to_owned();
-    for (title, starts) in [
-        ("Late", "2026-11-26T20:00"),
-        ("Early", "2026-11-26T07:00"),
-        ("Noon", "2026-11-26T12:00"),
-        ("Dusk", "2026-11-26T18:00"),
-    ] {
-        event(&handle, title, starts, &starts.replace(":00", ":30"));
-    }
-    let shown = open(&handle, &format!("money/txn/{txn}"));
-    assert_eq!(
-        around(&shown),
-        ["Early", "Noon", "Dusk"],
-        "{}",
-        rendered(&shown)
+        "locker.add_item",
+        json!({ "item_id": item, "title": "Here", "type": "login" }),
+        "item",
     );
+    command(
+        &handle,
+        "link.add",
+        json!({ "a": item, "b": ana }),
+        "locker-link",
+    );
+    workout(&handle, "Run", "09:00");
+    let shown = page(&handle, &here);
+    assert_eq!(said(&around(&shown)), [("Run", "09:00")]);
+    let shown = open(&handle, &format!("person/{ana}"));
+    let drawn = rendered(&shown);
+    assert!(!drawn.contains("Around this"), "{drawn}");
+    assert!(!drawn.contains(item), "Locker stays in Locker: {drawn}");
 }
 
 #[test]
-fn five_hundred_notes_in_a_day_show_the_true_closest_and_page_in_order_without_gaps() {
+fn an_event_across_midnight_is_as_close_as_the_hours_it_spans() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let day_start = centraid_vault::clock::parse_iso_ms("2026-11-26T00:00:00.000Z").expect("day");
-    let clock = std::sync::Arc::new(centraid_vault::clock::FixedClock::at(day_start));
-    let handle = super::room_support::phone_at(dir.path(), "around-notes", clock.clone());
-    for index in 0..500 {
-        command(
-            &handle,
-            "note.create",
-            json!({ "title": format!("Note {index:03}"), "body": "a day of notes" }),
-            &format!("note-{index}"),
-        );
-        clock.advance_ms(2 * 60_000);
-    }
-    let here = event(&handle, "Here", "2026-11-26T10:00", "2026-11-26T10:30");
-
+    let handle = phone(dir.path(), "around-span");
+    let money = account(&handle);
+    payment(&handle, &money, "Coffee");
+    workout(&handle, "Run", "09:50");
+    made(
+        &handle,
+        "event.propose",
+        json!({ "title": "Overnight", "starts": "2026-11-25T22:00", "ends": "2026-11-26T11:00",
+                "timing": "floating" }),
+    );
+    let here = event(&handle, "Here", "10:00", "10:30");
     let shown = page(&handle, &here);
     assert_eq!(
-        around(&shown),
-        ["Note 299", "Note 300", "Note 301"],
+        said(&around(&shown)),
+        [
+            ("Overnight", "22:00"),
+            ("Run", "09:50"),
+            ("Coffee · $5.00", "Same day")
+        ],
         "{}",
         rendered(&shown)
     );
-
-    let mut opened = last(send(&handle, &shown, tap("around:all")));
-    assert_eq!(around(&opened).len(), 25, "one page, not the day");
-    while let Some(next) = super::paging::next_page(&opened) {
-        opened = last(send(&handle, &opened, tap(&next)));
-    }
-    let titles = around(&opened);
-    let expected: Vec<String> = (0..500).map(|index| format!("Note {index:03}")).collect();
-    assert_eq!(titles, expected, "every note once, in order");
-}
-
-#[test]
-fn a_day_with_more_reminders_and_transactions_than_one_read_takes_still_opens() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let handle = phone(dir.path(), "around-busy");
-    let account = command(
-        &handle,
-        "account.add",
-        json!({ "title": "Checking", "type": "checking", "currency": "USD" }),
-        "account",
-    )["id"]
-        .as_str()
-        .expect("account")
-        .to_owned();
-    for index in 0..6 {
-        command(
-            &handle,
-            "txn.add",
-            json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -500,
-                    "title": format!("Coffee {index}") }),
-            &format!("txn-{index}"),
-        );
-        command(
-            &handle,
-            "task.add",
-            json!({ "title": format!("Errand {index}"), "scheduled_on": "2026-11-26" }),
-            &format!("task-{index}"),
-        );
-    }
-    let here = event(&handle, "Here", "2026-11-26T10:00", "2026-11-26T10:30");
-
-    let shown = page(&handle, &here);
-    assert_eq!(around(&shown).len(), 3, "{}", rendered(&shown));
-    let mut opened = last(send(&handle, &shown, tap("around:all")));
-    while let Some(next) = super::paging::next_page(&opened) {
-        opened = last(send(&handle, &opened, tap(&next)));
-    }
-    assert_eq!(around(&opened).len(), 12, "{}", rendered(&opened));
 }

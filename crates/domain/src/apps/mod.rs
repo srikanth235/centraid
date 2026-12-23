@@ -8,6 +8,7 @@ use crate::read::ReadDecl;
 
 pub mod calendar;
 pub mod chat;
+pub mod connected;
 pub mod docs;
 pub mod entity;
 pub mod health;
@@ -171,6 +172,7 @@ pub const READS: &[ReadDecl] = crate::concat_slices!(
     ReadDecl, entity::STARRED_DECL;
     calendar::READS,
     chat::READS,
+    connected::READS,
     docs::READS,
     entity::READS,
     health::READS,

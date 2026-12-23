@@ -141,7 +141,7 @@ fn a_locker_item_is_linked_by_hand_to_an_account_a_place_or_a_person() {
     let detail = open(&handle, &format!("locker/item/{ITEM}"), false);
     let drawn = text(&detail);
     assert!(
-        drawn.contains("Linked to") && drawn.contains("Add link"),
+        drawn.contains("section #section/linked \"Linked\"") && drawn.contains("Link to…"),
         "{drawn}"
     );
 
@@ -299,4 +299,60 @@ fn a_documents_tag_is_drawn_once() {
     let page = open(&handle, &format!("docs/doc/{DOC}"), false);
     let drawn = text(&page);
     assert_eq!(drawn.matches("Household").count(), 1, "{drawn}");
+}
+
+#[test]
+fn any_item_links_to_any_other_from_its_page_or_menu_and_locker_is_not_offered() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "link-anything");
+    let id = |made: serde_json::Value| made["id"].as_str().expect("id").to_owned();
+    let dinner = id(command(
+        &handle,
+        "event.propose",
+        json!({ "title": "Dinner", "starts": "2026-11-26T19:00", "ends": "2026-11-26T20:00",
+                "timing": "floating" }),
+        "dinner",
+    ));
+    let note = id(command(
+        &handle,
+        "note.create",
+        json!({ "title": "Menu ideas", "body": "Soup" }),
+        "note",
+    ));
+    command(
+        &handle,
+        "locker.add_item",
+        json!({ "item_id": ITEM, "title": "Menu login", "type": "login" }),
+        "locker",
+    );
+    let page = open(&handle, &format!("calendar/event/{dinner}"), false);
+    let drawn = text(&page);
+    assert!(
+        drawn.contains("#menu/link-to") && drawn.contains("#link/add"),
+        "{drawn}"
+    );
+
+    let picker = open(&handle, &format!("person-link/linked/{dinner}"), false);
+    let drawn = text(&picker);
+    assert!(drawn.contains("Menu ideas"), "{drawn}");
+    assert!(!drawn.contains("Menu login"), "Locker stays out: {drawn}");
+    assert!(!drawn.contains(&format!("pick/{dinner}")), "{drawn}");
+    tap(&handle, picker.instance, &format!("pick/{note}"));
+    let drawn = text(&open(&handle, &format!("calendar/event/{dinner}"), false));
+    assert!(drawn.contains(&format!("#linked/{note}")), "{drawn}");
+    let shown = open(&handle, &format!("notes/note/{note}"), false);
+    let counts: Vec<String> = shown
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .expect("header")
+        .keys
+        .iter()
+        .filter_map(|key| key.menu.as_ref())
+        .flat_map(|menu| &menu.sections)
+        .flat_map(|section| &section.items)
+        .filter(|item| item.selector_id == "header/menu/linked")
+        .map(|item| item.value.clone())
+        .collect();
+    assert_eq!(counts, ["1"], "the note counts its one link");
 }

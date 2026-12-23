@@ -1742,17 +1742,9 @@ fn date_kind_label(kind: &str) -> String {
     }
 }
 
-/// Where a touch on the page of `page_id` opens: its own sheet on the page of someone it was with,
-/// that person's page anywhere else.
-pub(super) fn touch_route(b: &mut Build<'_>, touch_id: &str, page_id: &str) -> String {
-    let with_them = b
-        .run(&reads::TOUCH_BY_ID, &Args::new().text("id", touch_id))
-        .is_ok_and(|touch| touch.rows.iter().any(|row| row.person_id == page_id));
-    if with_them {
-        format!("{TOUCH}/{touch_id}")
-    } else {
-        super::home::route_for_entity("touch", touch_id)
-    }
+/// A touch's own sheet, for the page of someone it was with.
+pub(super) fn touch_sheet_route(touch_id: &str) -> String {
+    format!("{TOUCH}/{touch_id}")
 }
 
 /// `touch` names the page's person until the first build has read who that is.
@@ -1780,18 +1772,18 @@ impl PersonDetail {
     /// has one, else when it was made.
     fn dated(b: &mut Build<'_>, id: &str) -> Option<String> {
         let anchor = b
-            .run(&entity_reads::AROUND_ANCHOR, &Args::new().text("id", id))
+            .run(&entity_reads::MOMENT, &Args::new().text("id", id))
             .ok()
             .and_then(|answer| answer.rows.into_iter().next());
         let wall = |b: &Build<'_>, iso: &str| b.door.wall_time(iso);
         match anchor {
-            Some(entity_reads::AroundAnchor {
+            Some(entity_reads::Moment {
                 text: Some(text), ..
             }) => Some(match text.get(..16) {
                 Some(minute) => minute.to_owned(),
                 None => format!("{}T00:00", text.get(..10)?),
             }),
-            Some(entity_reads::AroundAnchor { ms: Some(ms), .. }) => {
+            Some(entity_reads::Moment { ms: Some(ms), .. }) => {
                 wall(b, &centraid_vault::clock::format_iso_ms(ms))
             }
             _ => {
@@ -1909,6 +1901,7 @@ impl RoomScreen for PersonDetail {
                         ),
                         "Star",
                     ),
+                    super::link_picker::menu_item(&mut b.sel, "menu", &self.id),
                     icon(
                         blocks::menu_item(
                             &mut b.sel,
@@ -2375,8 +2368,6 @@ impl RoomScreen for PersonDetail {
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
             blocks_out.extend(connected.linked);
-            blocks_out.extend(connected.mentioned);
-            blocks_out.extend(connected.unlinked);
             blocks_out.extend(connected.around);
         }
 
@@ -2539,7 +2530,7 @@ impl RoomScreen for PersonDetail {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
+        if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }
         if let Some(outcome) = super::export::handle(e, tag, input) {

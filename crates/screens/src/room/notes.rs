@@ -1,7 +1,7 @@
 use super::mint_uuid_v7;
 use super::screen::LastPage;
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::{entity as entity_reads, notes as reads};
+use centraid_domain::apps::{connected as connected_reads, entity as entity_reads, notes as reads};
 use centraid_domain::read::Args;
 use centraid_vault::model::fold_label;
 use serde_json::json;
@@ -470,18 +470,6 @@ fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::Room
         },
         Some(&mut check),
     )
-}
-
-/// What the saved words link to: `(id, kind, title)`, each item once.
-fn outgoing_links(b: &mut Build<'_>, id: &str) -> Vec<(String, String, String)> {
-    let mut seen = std::collections::BTreeSet::new();
-    b.run(&reads::MENTIONS, &Args::new().text("id", id))
-        .map(|answer| answer.rows)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|row| Some((row.to_id?, row.target_kind?, row.target_title?)))
-        .filter(|(to_id, ..)| seen.insert(to_id.clone()))
-        .collect()
 }
 
 fn first_missing_link(b: &mut Build<'_>, id: Option<&str>) -> Option<String> {
@@ -2277,9 +2265,10 @@ impl RoomScreen for NoteEditor {
                 .map_or(0, |att| att.rows.len() as u64)
                 + assets_blocks.len() as u64;
             counts.linked = b
-                .all(&entity_reads::LINKED, &Args::new().text("id", &id))
-                .map_or(0, |links| links.len() as u64)
-                + outgoing_links(b, &id).len() as u64;
+                .run(&connected_reads::COUNT, &Args::new().text("id", &id))
+                .ok()
+                .and_then(|answer| answer.rows.into_iter().next())
+                .unwrap_or_default();
             counts.tags = b
                 .run(&reads::NOTE_TAGS, &Args::new().text("id", &id))
                 .map_or(0, |tags| {
@@ -2488,6 +2477,7 @@ impl RoomScreen for NoteEditor {
                                 "Link",
                                 counts.linked,
                             ),
+                            super::link_picker::menu_item(&mut b.sel, "header/menu", id),
                             counted(
                                 blocks::menu_item(
                                     &mut b.sel,
@@ -2896,41 +2886,7 @@ impl RoomScreen for NoteLinkedSheet {
         let title = stored_title(b, &self.id);
         let mut content = Vec::new();
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
-            let mut outgoing: Vec<wire::RoomRow> = outgoing_links(b, &self.id)
-                .into_iter()
-                .map(|(to_id, kind, label)| {
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("linked/{to_id}"),
-                        &label,
-                        Handler::Open(super::home::route_for_entity(&kind, &to_id)),
-                    )
-                    .meta(&super::link_picker::kind_word(&kind))
-                    .mark(blocks::glyph_mark(
-                        super::search_view::kind_icon(&kind),
-                        super::search_view::app_of(&kind),
-                    ))
-                    .remove_key(
-                        &mut b.sel,
-                        &format!("linked/{to_id}/remove"),
-                        &fill(&shared::mention_remove_named(EN), &[("title", &label)]),
-                        Handler::Tag(format!("outgoing:remove:{to_id}")),
-                    )
-                    .build()
-                })
-                .collect();
-            let mut linked = connected.linked;
-            if let Some(wire::room_block::Kind::Linked(block)) =
-                linked.as_mut().and_then(|block| block.kind.as_mut())
-            {
-                block.items.append(&mut outgoing);
-            }
-            if !outgoing.is_empty() {
-                content.push(blocks::linked(outgoing));
-            }
-            content.extend(linked);
-            content.extend(connected.mentioned);
-            content.extend(connected.unlinked);
+            content.extend(connected.linked);
             content.extend(connected.around);
         }
         room(wire::RoomKind::Sheet, &self.key())
@@ -2940,17 +2896,7 @@ impl RoomScreen for NoteLinkedSheet {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if let Some(target) = tag.strip_prefix("outgoing:remove:") {
-            let act = Act::new(
-                "link.remove_mention",
-                json!({ "source": self.id, "target": target }),
-            );
-            return match e.door.act(&act) {
-                Ok(done) => Outcome::done(&done.sentence, done.undo),
-                Err(_) => Outcome::refuse(&shared::link_unavailable(EN)),
-            };
-        }
-        super::link_picker::handle_unlink(e, tag, &self.id).unwrap_or_default()
+        super::link_picker::handle(e, tag, &self.id).unwrap_or_default()
     }
 }
 

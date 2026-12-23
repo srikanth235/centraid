@@ -6,6 +6,7 @@
 //! The shells draw the room and send `RoomEvent`s; the runtime routes each through the
 //! handler map the build made.
 
+mod around;
 pub(crate) mod attachments;
 pub mod blocks;
 pub mod calendar;

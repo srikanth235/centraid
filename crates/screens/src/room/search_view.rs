@@ -253,7 +253,14 @@ pub(crate) fn app_of(kind: &str) -> &'static str {
     }
 }
 
-fn app_label(app: &str) -> String {
+pub(super) fn app_place(app: &str) -> usize {
+    APP_ORDER
+        .iter()
+        .position(|known| *known == app)
+        .unwrap_or(APP_ORDER.len())
+}
+
+pub(super) fn app_label(app: &str) -> String {
     use crate::strings::{home as home_words, room as room_words};
     match app {
         "photos" => home_words::app_photos(EN),

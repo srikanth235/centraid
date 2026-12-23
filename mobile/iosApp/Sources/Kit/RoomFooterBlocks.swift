@@ -39,75 +39,20 @@ struct RoomAttachmentsBlock: View {
     }
 }
 
-private struct FooterCard<Trailing: View>: View {
+private struct FooterCard: View {
     let rows: [Centraid_Core_V1_RoomRow]
     let onTap: (String) -> Void
-    var hasTrailing = false
-    @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                 RoomRowBlock(row: row, onTap: onTap)
-                    .environment(\.rowInCard, index < rows.count - 1 || hasTrailing ? .middle : .last)
+                    .environment(\.rowInCard, index < rows.count - 1 ? .middle : .last)
             }
-            trailing()
         }
         .background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
         .padding(.horizontal, CentraidGeometry.pageMargin)
-    }
-}
-
-extension FooterCard where Trailing == EmptyView {
-    init(rows: [Centraid_Core_V1_RoomRow], onTap: @escaping (String) -> Void) {
-        self.init(rows: rows, onTap: onTap, hasTrailing: false) { EmptyView() }
-    }
-}
-
-struct RoomLinkedBlock: View {
-    let linked: Centraid_Core_V1_RoomLinked
-    let onTap: (String) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !linked.heading.isEmpty {
-                Text(linked.heading)
-                    .kitType(.key)
-                    .foregroundStyle(Surface.ink)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
-                    .padding(.top, 16)
-                    .padding(.bottom, 6)
-            }
-            if !linked.items.isEmpty {
-                FooterCard(rows: linked.items, onTap: onTap)
-                    .padding(.top, linked.heading.isEmpty ? 16 : 0)
-            }
-        }
-    }
-}
-
-struct RoomMentionedInBlock: View {
-    let mentioned: Centraid_Core_V1_RoomMentionedIn
-    let onTap: (String) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !mentioned.heading.isEmpty {
-                Text(mentioned.heading)
-                    .kitType(.key)
-                    .foregroundStyle(Surface.ink)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
-                    .padding(.top, 16)
-                    .padding(.bottom, 6)
-            }
-            if !mentioned.items.isEmpty {
-                FooterCard(rows: mentioned.items, onTap: onTap)
-            }
-            NextPageFoot(selectorID: mentioned.nextPageSelectorID, failed: mentioned.nextPageFailed, onTap: onTap)
-        }
     }
 }
 

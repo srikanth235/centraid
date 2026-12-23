@@ -660,6 +660,14 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
                     format!("{} {}", q(&row.remove_label), sel(&row.remove_selector_id))
                 },
             ),
+            (
+                "link",
+                if row.link_selector_id.is_empty() {
+                    String::new()
+                } else {
+                    format!("{} {}", q(&row.link_label), sel(&row.link_selector_id))
+                },
+            ),
             ("pending", flag(row.pending)),
             ("selected", flag(row.selected)),
             (
@@ -1182,26 +1190,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
             if let Some(add) = &attachments.add {
                 menu_of(out, depth + 1, add);
-            }
-        }
-        B::Linked(linked) => {
-            out.line(depth, "linked", &[("", q(&linked.heading))]);
-            for row in &linked.items {
-                row_of(out, depth + 1, row, "row");
-            }
-        }
-        B::MentionedIn(mentioned) => {
-            out.line(
-                depth,
-                "mentioned_in",
-                &[
-                    ("", q(&mentioned.heading)),
-                    ("next", sel(&mentioned.next_page_selector_id)),
-                    ("next_failed", q(&mentioned.next_page_failed)),
-                ],
-            );
-            for row in &mentioned.items {
-                row_of(out, depth + 1, row, "row");
             }
         }
         B::Says(says) => {

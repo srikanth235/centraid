@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rusqlite::types::ValueRef;
@@ -139,6 +140,7 @@ pub struct Reader {
     connection: Connection,
     active: Arc<Mutex<Option<Mode>>>,
     verified: Mutex<VerifiedCache>,
+    answered: AtomicU64,
 }
 
 /// Ends a read's policy when it drops, so a failure cannot leave one installed.
@@ -191,7 +193,14 @@ impl Reader {
             connection,
             active,
             verified: Mutex::default(),
+            answered: AtomicU64::new(0),
         })
+    }
+
+    /// How many statements this reader has run, for the checks that bound what a page costs.
+    #[must_use]
+    pub fn answered(&self) -> u64 {
+        self.answered.load(Ordering::Relaxed)
     }
 
     /// The connection, for the registry's own checks.
@@ -366,6 +375,7 @@ impl Reader {
         n: usize,
     ) -> Result<Answer<R>> {
         let decl = &read.decl;
+        self.answered.fetch_add(1, Ordering::Relaxed);
         let keys = cursor_keys(decl, after)?;
         let key = VerifiedKey::of(decl);
         let (already_verified, sql_cached) = {

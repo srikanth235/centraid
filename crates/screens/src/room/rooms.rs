@@ -1977,7 +1977,6 @@ fn say_unread(blocks: &mut [wire::RoomBlock], asked: &impl Fn(&str) -> bool) {
             }
             Some(B::Trash(trash)) => (&trash.next_page_selector_id, &mut trash.next_page_failed),
             Some(B::PhotoGrid(grid)) => (&grid.next_page_selector_id, &mut grid.next_page_failed),
-            Some(B::MentionedIn(rows)) => (&rows.next_page_selector_id, &mut rows.next_page_failed),
             _ => continue,
         };
         if asked(selector) {

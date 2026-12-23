@@ -187,7 +187,6 @@ catalog! {
     plain alert_1_hour = ("1 hour before", "1 hour before");
     plain alert_1_day = ("1 day before", "1 day before");
     plain row_tags = ("Tags", "Tags");
-    plain section_linked = ("Linked in your vault", "Linked in your vault");
     plain row_star = ("Star", "Star");
     plain field_color = ("Color", "Color");
     plain field_icon = ("Icon", "Icon");

@@ -18,7 +18,7 @@ A long list, grid, chooser or set of results loads its next rows as the member n
 - Structured forms have Cancel and Save. Enable Save only after a change. Ask once before throwing edits away. A sheet’s Done can simply finish a choice. Preserve [draft and interruption rules](../product/rulings/change-safely.md).
 - Autosave prose. Edit text documents in place (2026-12-04). Render Markdown while editing Notes. Keep checklists interactive, continue a list on Return and end it on an empty item. Show session history as a timeline with changes and Restore.
 - A tag is a word. Edit chips inline with suggestions. Keep Notes chips and written tags in agreement. Headings and code are exempt. Removing a tag everywhere leaves items intact and offers Undo. No nesting, colour or trash for tags (#1284).
-- Use mentions in prose, outside titles and structured inputs. Separate manual links, mentions and unlinked suggestions. Removing a manual link offers Undo. Around this shows same-day context, including events spanning that day, without making links. Show the three closest in time, with Show all for the rest (#1301, 2026-12-18). Exclude existing links and Locker (#1219, 2026-12-03).
+- Use mentions in prose, outside titles and structured inputs. An item shows what is Linked and what is Around this, as the [links ruling](../product/rulings/connect-find.md) orders them (#1301, 2026-12-23). Linking and removing both offer one Undo, also for a row of several. Around this makes no link by itself.
 
 ## What needs confirmation?
 

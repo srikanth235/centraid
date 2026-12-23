@@ -51,9 +51,8 @@
             {"name": "PartForm", "title": "Part · Form"},
             {"name": "PartGlance", "title": "Part · Glance"},
             {"name": "PartHero", "title": "Part · Hero"},
-            {"name": "PartLinked", "title": "Part · Linked"},
+            {"name": "PartLinked", "title": "Part · Linked and Around this"},
             {"name": "PartMedia", "title": "Part · Media"},
-            {"name": "PartMentionedIn", "title": "Part · MentionedIn"},
             {"name": "PartMenu", "title": "Part · Menu"},
             {"name": "PartOrigin", "title": "Part · Origin"},
             {"name": "PartProgress", "title": "Part · Progress"},
@@ -173,7 +172,6 @@
             {"name": "EventInvite", "title": "14 · Event invite, Reply in Calendar"},
             {"name": "BackupCheck", "title": "4 · Check my backup, result (#1188)"},
             {"name": "RestoreRecords", "title": "Restore, records first (#1209)"},
-            {"name": "UnlinkedMentions", "title": "Part · Unlinked mentions"},
             {"name": "ListQuickStaged", "title": "4 · A list, quick add with a link and a photo staged"}
           ]
         },

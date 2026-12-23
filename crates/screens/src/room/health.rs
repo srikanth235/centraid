@@ -2718,8 +2718,6 @@ impl RoomScreen for WorkoutDetailRoom {
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
             blocks_out.extend(connected.linked);
-            blocks_out.extend(connected.mentioned);
-            blocks_out.extend(connected.unlinked);
             blocks_out.extend(connected.around);
         }
 
@@ -2790,6 +2788,7 @@ impl RoomScreen for WorkoutDetailRoom {
                         ),
                         "Star",
                     ),
+                    super::link_picker::menu_item(&mut b.sel, "menu", &self.id),
                     trash,
                 ],
             )],
@@ -2812,7 +2811,7 @@ impl RoomScreen for WorkoutDetailRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
+        if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }
         if let Some(outcome) = super::export::handle(e, tag, input) {

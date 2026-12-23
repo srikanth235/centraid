@@ -114,10 +114,6 @@ struct RoomBlockView: View {
             RoomMenuBlock(menu: menu, onTap: callbacks.tap)
         case .attachments(let attachments)?:
             RoomAttachmentsBlock(attachments: attachments, onTap: callbacks.tap)
-        case .linked(let linked)?:
-            RoomLinkedBlock(linked: linked, onTap: callbacks.tap)
-        case .mentionedIn(let mentioned)?:
-            RoomMentionedInBlock(mentioned: mentioned, onTap: callbacks.tap)
         case .says(let says)?:
             RoomSaysBlock(says: says, onTap: callbacks.tap)
         case .earlierVersions(let earlier)?:
@@ -1054,7 +1050,8 @@ struct RoomRowBlock: View {
         }
         .padding(
             .trailing,
-            row.removeSelectorID.isEmpty && row.infoSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse
+            row.removeSelectorID.isEmpty && row.infoSelectorID.isEmpty && row.linkSelectorID.isEmpty
+                ? 0 : CentraidGeometry.targetMinCoarse
         )
         .modifier(RoomRowBox(hueKey: row.boxHue))
         .accessibilityElement(children: row.toggleSelectorID.isEmpty ? .combine : .contain)
@@ -1074,15 +1071,10 @@ struct RoomRowBlock: View {
                     .padding(.trailing, inCard == .no ? CentraidGeometry.pageMargin : 14)
             }
             if !row.removeSelectorID.isEmpty {
-                Button { onTap(row.removeSelectorID) } label: {
-                    CentraidIconView(iconKey: "X", tint: Surface.meta, size: 14)
-                        .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(row.removeLabel)
-                .accessibilityIdentifier(row.removeSelectorID)
-                .padding(.trailing, inCard == .no ? CentraidGeometry.pageMargin - 12 : 2)
+                quietKey("X", size: 14, label: row.removeLabel, selector: row.removeSelectorID)
+            }
+            if !row.linkSelectorID.isEmpty {
+                quietKey("Link", size: 18, label: row.linkLabel, selector: row.linkSelectorID)
             }
         }
         .overlay(alignment: .trailing) {
@@ -1123,6 +1115,18 @@ struct RoomRowBlock: View {
                 }
             }
         }
+    }
+
+    private func quietKey(_ icon: String, size: CGFloat, label: String, selector: String) -> some View {
+        Button { onTap(selector) } label: {
+            CentraidIconView(iconKey: icon, tint: Surface.meta, size: size)
+                .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(selector)
+        .padding(.trailing, inCard == .no ? CentraidGeometry.pageMargin - 12 : 2)
     }
 
     private func metaRuns(_ text: String) -> AttributedString {

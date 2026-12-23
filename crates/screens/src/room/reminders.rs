@@ -2700,6 +2700,7 @@ impl RoomScreen for TaskDetailRoom {
                 blocks::menu_item(&mut b.sel, "menu/star", &star_label, Handler::Act(star_act)),
                 "Star",
             ),
+            super::link_picker::menu_item(&mut b.sel, "menu", &self.id),
         ];
         if !is_done && task.due.is_some() {
             menu_items.push(blocks::menu_item(
@@ -2902,14 +2903,7 @@ impl RoomScreen for TaskDetailRoom {
         }
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
-            if let Some(mut linked) = connected.linked {
-                if let Some(wire::room_block::Kind::Linked(held)) = linked.kind.as_mut() {
-                    held.heading = words::section_linked(EN);
-                }
-                content.push(linked);
-            }
-            content.extend(connected.mentioned);
-            content.extend(connected.unlinked);
+            content.extend(connected.linked);
             content.extend(connected.around);
         }
 
@@ -3076,7 +3070,7 @@ impl RoomScreen for TaskDetailRoom {
         if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&id), tag) {
             return outcome;
         }
-        if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
+        if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }
         if tag == "task:trash" {

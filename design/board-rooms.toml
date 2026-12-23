@@ -75,9 +75,6 @@ reach = "manual: no screen: a design sheet, part or system surface"
 [PartMedia]
 reach = "manual: no screen: a design sheet, part or system surface"
 
-[PartMentionedIn]
-reach = "manual: no screen: a design sheet, part or system surface"
-
 [PartMenu]
 reach = "manual: no screen: a design sheet, part or system surface"
 
@@ -369,9 +366,6 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 
 [RestoreRecords]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
-
-[UnlinkedMentions]
-reach = "manual: needs an item id, typed text or a staged state"
 
 [ListQuickStaged]
 reach = "manual: needs an item id, typed text or a staged state"

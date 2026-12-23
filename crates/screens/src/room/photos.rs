@@ -862,6 +862,39 @@ fn build_photo_sections(
     sections
 }
 
+/// A grid of photos known by id and name alone.
+pub(super) fn plain_grid(
+    b: &mut Build<'_>,
+    photos: &[(String, String)],
+    next_page_selector_id: String,
+) -> wire::RoomBlock {
+    let tiles = photos
+        .iter()
+        .map(|(id, title)| wire::RoomPhotoTile {
+            selector_id: b.sel.on(
+                format!("tile/{id}"),
+                Handler::Open(format!("photos/photo/{id}")),
+            ),
+            kind: wire::RoomPhotoTileKind::Photo as i32,
+            thumb: Some(wire::RoomThumb {
+                r#ref: id.clone(),
+                alt: title.clone(),
+                ..Default::default()
+            }),
+            a11y_label: title.clone(),
+            ..Default::default()
+        })
+        .collect();
+    blocks::photo_grid(wire::RoomPhotoGrid {
+        sections: vec![wire::RoomPhotoSection {
+            tiles,
+            ..Default::default()
+        }],
+        next_page_selector_id,
+        ..Default::default()
+    })
+}
+
 /// One grid tile for a photo read by id.
 fn detail_tile(
     sel: &mut Sel,
@@ -1864,8 +1897,6 @@ impl RoomScreen for PhotoViewer {
             ));
             if let Ok(connected) = super::link_picker::connected(b, &self.id) {
                 details_blocks.extend(connected.linked);
-                details_blocks.extend(connected.mentioned);
-                details_blocks.extend(connected.unlinked);
                 details_blocks.extend(connected.around);
             }
 
@@ -1923,6 +1954,7 @@ impl RoomScreen for PhotoViewer {
                 &shared::organize(EN),
                 Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
             ),
+            super::link_picker::menu_item(&mut b.sel, "viewer/menu", &self.id),
         ];
         if photo.form == "photo" {
             menu_items.push(blocks::menu_item(
@@ -2148,7 +2180,7 @@ impl RoomScreen for PhotoViewer {
         if let Some(outcome) = super::export::handle(e, tag, input) {
             return outcome;
         }
-        if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
+        if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }
         if tag == "edited-copy" {

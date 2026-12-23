@@ -2143,30 +2143,6 @@ impl DocDetail {
 }
 
 /// The document page's ••• menu, the same while its words are being edited.
-/// The items that link to a document and the ones that mention it are one "Mentioned in" list.
-fn mentioned_in(
-    linked: Option<wire::RoomBlock>,
-    mentioned: Option<wire::RoomBlock>,
-) -> Option<wire::RoomBlock> {
-    use wire::room_block::Kind;
-    let mut rows = match linked.and_then(|block| block.kind) {
-        Some(Kind::Linked(held)) => held.items,
-        _ => Vec::new(),
-    };
-    let mut held = match mentioned.and_then(|block| block.kind) {
-        Some(Kind::MentionedIn(held)) => held,
-        _ => wire::RoomMentionedIn::default(),
-    };
-    rows.append(&mut held.items);
-    (!rows.is_empty()).then(|| {
-        blocks::block(Kind::MentionedIn(wire::RoomMentionedIn {
-            heading: shared::footer_mentioned(EN),
-            items: rows,
-            ..held
-        }))
-    })
-}
-
 fn doc_menu(
     sel: &mut Sel,
     id: &str,
@@ -2199,6 +2175,7 @@ fn doc_menu(
             &shared::organize(EN),
             Handler::Open(super::organize::route(&[id])),
         ),
+        super::link_picker::menu_item(sel, "header/menu", id),
         blocks::menu_item(
             sel,
             "header/menu/download",
@@ -2444,8 +2421,7 @@ impl RoomScreen for DocDetail {
             super::person_links::Tie::About,
         ));
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
-            content.extend(mentioned_in(connected.linked, connected.mentioned));
-            content.extend(connected.unlinked);
+            content.extend(connected.linked);
             content.extend(connected.around);
         }
 
@@ -2562,7 +2538,7 @@ impl RoomScreen for DocDetail {
         if let Some(outcome) = self.on_editor(e, tag, input) {
             return outcome;
         }
-        if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
+        if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }
         if let Some(out) = super::export::handle(e, tag, input) {

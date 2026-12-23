@@ -138,7 +138,6 @@ catalog! {
     plain fact_locality = ("Area", "Area");
 
     plain footer_add_link = ("Add link", "Add link");
-    plain footer_mentioned = ("Mentioned in", "Mentioned in");
 
     plain field_album_name = ("Album name", "Album name");
     plain field_place_name = ("Place name", "Place name");

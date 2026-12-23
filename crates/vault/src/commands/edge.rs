@@ -406,11 +406,12 @@ fn move_edge(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 }
 
 fn pre_link(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    if ctx.required_str("a")? == ctx.required_str("b")? {
+    let input: LinkInput = ctx.parse_input()?;
+    if input.ends().any(|end| *end == input.a) {
         return Ok(Some("Choose a different item to link.".to_owned()));
     }
-    for key in ["a", "b"] {
-        let found = match lookup_live(ctx.connection(), ctx.required_str(key)?)? {
+    for id in std::iter::once(&input.a).chain(input.ends()) {
+        let found = match lookup_live(ctx.connection(), id)? {
             Ok(found) => found,
             Err(sentence) => return Ok(Some(sentence)),
         };
@@ -425,17 +426,29 @@ fn pre_link(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 struct LinkInput {
     a: String,
     b: String,
+    #[serde(default)]
+    more: Vec<String>,
+}
+
+impl LinkInput {
+    fn ends(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.b).chain(&self.more)
+    }
 }
 
 fn link_add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: LinkInput = ctx.parse_input()?;
-    let added = links::add(ctx.connection(), &input.a, &input.b, &ctx.now)?;
+    let mut added = false;
+    for end in input.ends() {
+        added |= links::add(ctx.connection(), &input.a, end, &ctx.now)?;
+    }
     Ok(serde_json::json!({ "added": added }))
 }
 
 fn pre_unlink(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    for key in ["a", "b"] {
-        if let Err(sentence) = lookup(ctx.connection(), ctx.required_str(key)?)? {
+    let input: LinkInput = ctx.parse_input()?;
+    for id in std::iter::once(&input.a).chain(input.ends()) {
+        if let Err(sentence) = lookup(ctx.connection(), id)? {
             return Ok(Some(sentence));
         }
     }
@@ -444,7 +457,10 @@ fn pre_unlink(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 
 fn link_remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: LinkInput = ctx.parse_input()?;
-    let removed = links::remove(ctx.connection(), &input.a, &input.b)?;
+    let mut removed = false;
+    for end in input.ends() {
+        removed |= links::remove(ctx.connection(), &input.a, end)?;
+    }
     Ok(serde_json::json!({ "removed": removed }))
 }
 
@@ -454,7 +470,8 @@ const LINK_SCHEMA: &str = r#"{
   "additionalProperties": false,
   "properties": {
     "a": { "type": "string", "minLength": 1 },
-    "b": { "type": "string", "minLength": 1 }
+    "b": { "type": "string", "minLength": 1 },
+    "more": { "type": "array", "maxItems": 499, "items": { "type": "string", "minLength": 1 } }
   }
 }"#;
 

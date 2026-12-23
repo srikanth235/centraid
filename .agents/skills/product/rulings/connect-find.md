@@ -2,10 +2,17 @@
 
 ## Which relationships are intentional?
 
-Use one picker for linkable records (#1214, 2026-11-26). Show both ends of links, guests, places and people in photos. A guest need not have an email address. Keep Chat threads out of the picker. A capture filed with its parent has a different lifetime from a link.
+Use one picker for linkable records (#1214, 2026-11-26), opened by "Link to…" in every item's menu and at the end of its Linked section. Show both ends of links, guests, places and people in photos. A guest need not have an email address. Keep Chat threads out of the picker. A capture filed with its parent has a different lifetime from a link.
+
+An item's page has two sections and no more (#1301, 2026-12-23).
+
+- **Linked** is what the member joined, by hand or by naming it in a text, each with a quiet reason and a remove key.
+- **Around this** is what the vault noticed. A shared person comes first, then a shared place, then this item's exact name in a text, then the closest in time. One row for each app; several of a kind fold into one that opens them. Three rows, then Show all. A Link key moves the row up into Linked.
+- Time counts only for what happened at a moment: an event, a photo with its capture time, a payment, a workout, a touch, a journal entry and a reminder with a date. The day something was added or imported is never a reason.
+- A person has "In your vault" and a place has its own list, so neither has Around this. Locker is in no one's Around this or Linked, and has only its own Linked on its own page.
 
 - A person link is deliberate. Money alone can propose a payee match. Wait for confirmation and respect a dismissal for that visit.
-- A picked mention follows the item through renames and duplicate titles. Handwritten `[[title]]` can resolve to all live matches. Export readable titles. Purge leaves plain text. Suggest unlinked mentions only for exact, case-sensitive whole names. Require a tap to connect.
+- A picked mention follows the item through renames and duplicate titles. Handwritten `[[title]]` can resolve to all live matches. Export readable titles. Purge leaves plain text. An exact, case-sensitive whole name that is not linked counts as Around this ("Names this"). Require a tap to connect.
 - Use `@` for items only. The mention sheet omits Locker. Manual links and typed titles can point to plain Locker titles. Manage Locker’s own links behind its wall. No secret in a label or mention. See [link cases](../../../../crates/vault/tests/suite/links.rs).
 - Merge equivalent tags and named categories without dangling references. Tag edits update written tags too. Keep one name across differences in case, accents, spacing and hyphens.
 

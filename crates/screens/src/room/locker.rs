@@ -1295,10 +1295,7 @@ impl RoomScreen for LockerDetailRoom {
         }
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
-            blocks_out.push(linked_with_add(b, &self.id, connected.linked));
-            blocks_out.extend(connected.mentioned);
-            blocks_out.extend(connected.unlinked);
-            blocks_out.extend(connected.around);
+            blocks_out.extend(connected.linked);
         }
 
         if let Some(head) = revisions.first().filter(|head| head.count > 0) {
@@ -1392,6 +1389,7 @@ impl RoomScreen for LockerDetailRoom {
                         },
                         Handler::Act(star_act),
                     ),
+                    super::link_picker::menu_item(&mut b.sel, "menu", &self.id),
                     blocks::menu_item(
                         &mut b.sel,
                         "menu/lock",
@@ -1425,7 +1423,7 @@ impl RoomScreen for LockerDetailRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
+        if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }
         if let Some((kind, id)) = tag
@@ -3633,33 +3631,6 @@ fn dated_with_year(door: &dyn super::door::Door, instant: &str) -> String {
         ),
         _ => instant.to_owned(),
     }
-}
-
-/// "Linked to" always carries its Add link row: a Locker item is linked by hand to an account, a
-/// place or a person, and only here.
-fn linked_with_add(
-    b: &mut Build<'_>,
-    id: &str,
-    linked: Option<wire::RoomBlock>,
-) -> wire::RoomBlock {
-    let mut items = match linked.and_then(|block| block.kind) {
-        Some(wire::room_block::Kind::Linked(linked)) => linked.items,
-        _ => Vec::new(),
-    };
-    items.push(
-        blocks::row(
-            &mut b.sel,
-            "linked/add",
-            &shared::link_add_row(EN),
-            Handler::Open(super::person_links::picker_route(
-                super::person_links::Tie::LinkedTo,
-                id,
-            )),
-        )
-        .mark(blocks::glyph_mark("Plus", ""))
-        .build(),
-    );
-    blocks::linked(items)
 }
 
 fn initial_of(title: &str) -> String {
