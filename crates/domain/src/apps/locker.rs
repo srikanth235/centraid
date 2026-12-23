@@ -139,7 +139,8 @@ pub struct LockerExpiryAlert {
     pub item_id: String,
     pub field_id: String,
     pub offset_min: i64,
-    pub expires_on: Option<String>,
+    pub title: String,
+    pub expires_on: String,
     pub snoozed_until: Option<String>,
 }
 
@@ -150,6 +151,7 @@ impl LockerExpiryAlert {
             item_id: id(row, "item_id")?,
             field_id: id(row, "field_id")?,
             offset_min: row.get("offset_min")?,
+            title: row.get("title")?,
             expires_on: row.get("expires_on")?,
             snoozed_until: opt_instant(row, "snoozed_until")?,
         })
@@ -305,14 +307,16 @@ pub const EXPIRY_ALERTS: Read<LockerExpiryAlert> = read(
     ReadDecl {
         name: "locker.expiry_alerts",
         shape: Shape::BoundedChild,
-        sql: "SELECT r.id, r.entity_id AS item_id, r.field_id, r.offset_min, \
+        sql: "SELECT r.id, r.entity_id AS item_id, r.field_id, r.offset_min, e.title AS title, \
                      f.value_text AS expires_on, r.snoozed_until AS snoozed_until \
               FROM reminder r INDEXED BY reminder_by_kind \
               JOIN entity e ON e.id = r.entity_id \
               JOIN locker_item_field f ON f.id = r.field_id \
               WHERE r.entity_kind = 'locker_item' AND e.deleted_at IS NULL \
+                AND f.value_text IS NOT NULL \
+                AND (r.offset_min > 0 OR f.value_text <= :today) \
               ORDER BY r.entity_id ASC LIMIT 101",
-        params: &[],
+        params: &[param("today", ParamTy::Day)],
         reads: &["locker_item_field"],
         across: &["reminder", "entity"],
         bound: 100,

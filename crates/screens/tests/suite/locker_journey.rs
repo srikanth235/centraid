@@ -364,7 +364,7 @@ fn a_card_expiry_is_worded_as_the_card_shows_it_and_can_be_reminded() {
     assert_eq!(reminded(&handle), [(field.clone(), 0)]);
     let alerts = open(&handle, "locker/alerts", false);
     assert!(
-        text(&alerts).contains("An item in Locker expires soon"),
+        text(&alerts).contains("No expiry alerts"),
         "{}",
         text(&alerts)
     );
@@ -412,11 +412,71 @@ fn reminded(handle: &centraid_core::Handle) -> Vec<(String, i64)> {
     reader(handle)
         .run(
             &centraid_domain::apps::locker::EXPIRY_ALERTS,
-            &centraid_domain::read::Args::new(),
+            &centraid_domain::read::Args::new().text("today", "9999-12-31"),
         )
         .expect("expiry alerts")
         .rows
         .into_iter()
         .map(|row| (row.field_id, row.offset_min))
         .collect()
+}
+
+#[test]
+fn expiry_alerts_name_what_is_due_soonest_first_and_a_tap_opens_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-expiry");
+    let card = |digit: char, title: &str, expiry: &str, leads: &[i64]| {
+        let id = format!("{}{digit}", &ITEM[..ITEM.len() - 1]);
+        command(
+            &handle,
+            "locker.add_item",
+            json!({ "item_id": id, "type": "card", "title": title,
+                    "fields": [{ "field_key": "expiry", "value": expiry }] }),
+            title,
+        );
+        for lead in leads {
+            command(
+                &handle,
+                "reminder.add",
+                json!({ "entity_id": id, "field_id": field_id_of(&id, "expiry"), "offset_min": lead }),
+                &format!("{title}-{lead}"),
+            );
+        }
+        id
+    };
+    handle.locker_unlock().expect("unlock to seed");
+    let travel = card('2', "Travel card", "2026-11", &[0, 10_080]);
+    card('3', "Old card", "2025-10", &[0]);
+    card('4', "Far card", "2028-08", &[0, 10_080]);
+    handle.locker_lock().expect("lock");
+    let wall = open(&handle, "locker", true);
+    unlock_wall(&handle, &wall, passed());
+
+    let alerts = open(&handle, "locker/alerts", false);
+    let rendered = text(&alerts);
+    let rows: Vec<&str> = rendered
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("row "))
+        .collect();
+    assert_eq!(rows.len(), 2, "{rendered}");
+    assert!(
+        rows[0].contains("Old card") && rows[0].contains("Expired 31 October 2025"),
+        "{rendered}"
+    );
+    assert!(
+        rows[1].contains("Travel card") && rows[1].contains("Expires 30 November\""),
+        "{rendered}"
+    );
+    let row = rows[1]
+        .split_whitespace()
+        .find_map(|word| word.strip_prefix('#'))
+        .expect("a selector");
+    let snoozed = first(tap(&handle, alerts.instance, &format!("{row}/snooze")));
+    assert!(text(&snoozed).contains("Snoozed"), "{}", text(&snoozed));
+    let opened = first(tap(&handle, alerts.instance, row));
+    assert_eq!(
+        super::room_support::key_of(&opened),
+        format!("locker/item/{travel}")
+    );
 }

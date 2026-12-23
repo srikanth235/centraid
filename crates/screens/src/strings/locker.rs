@@ -145,12 +145,12 @@ catalog! {
     plain code_said = ("{label} {digits}, {seconds} seconds left", "{label} {digits}, {seconds} seconds left");
 
     plain card_expires = ("Expires {date}", "Expires {date}");
+    plain card_expired = ("Expired {date}", "Expired {date}");
     plain month_year_hint = ("MM/YY", "MM/YY");
 
     plain alerts_title = ("Expiry alerts", "Expiry alerts");
     plain alerts_empty_title = ("No expiry alerts", "No expiry alerts");
-    plain alerts_empty_body = ("Add a date field with a reminder to track expiry.", "Add a date field with a reminder to track expiry.");
-    plain alert_masked_title = ("An item in Locker expires soon", "An item in Locker expires soon");
+    plain alerts_empty_body = ("An item shows here once its reminder is due.", "An item shows here once its reminder is due.");
     plain alert_snooze = ("Snooze 1 hour", "Snooze 1 hour");
     plain alert_snoozed = ("Alert snoozed for 1 hour", "Alert snoozed for 1 hour");
     plain alert_snoozed_meta = ("Snoozed", "Snoozed");

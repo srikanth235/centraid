@@ -2811,6 +2811,21 @@ impl RoomScreen for AddFieldForm {
     }
 }
 
+/// The alert with its expiry day (a month runs out on its last day), once the day its reminder
+/// fires, at 09:00 less the lead, has come.
+fn due_expiry(
+    mut alert: reads::LockerExpiryAlert,
+    today: &str,
+) -> Option<reads::LockerExpiryAlert> {
+    if let Some((year, month, day)) =
+        centraid_vault::commands::locker::schema::month_last_day(&alert.expires_on)
+    {
+        alert.expires_on = format!("{year:04}-{month:02}-{day:02}");
+    }
+    let begins = (9 * 60 - alert.offset_min).div_euclid(24 * 60);
+    (crate::kit::civil::plus_days(&alert.expires_on, begins)?.as_str() <= today).then_some(alert)
+}
+
 struct ExpiryAlertsRoom;
 
 impl RoomScreen for ExpiryAlertsRoom {
@@ -2819,8 +2834,13 @@ impl RoomScreen for ExpiryAlertsRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let alerts = match b.run(&reads::EXPIRY_ALERTS, &Args::new()) {
-            Ok(ans) => ans.rows,
+        let today = b.door.today();
+        let mut alerts = match b.run(&reads::EXPIRY_ALERTS, &Args::new().text("today", &today)) {
+            Ok(ans) => ans
+                .rows
+                .into_iter()
+                .filter_map(|alert| due_expiry(alert, &today))
+                .collect::<Vec<_>>(),
             Err(refused) => {
                 return room(wire::RoomKind::PushedPage, ALERTS)
                     .title(&words::alerts_title(EN))
@@ -2838,11 +2858,13 @@ impl RoomScreen for ExpiryAlertsRoom {
                 None,
             )]
         } else {
-            let until = centraid_vault::clock::format_iso_ms(b.door.now_ms() + 3_600_000);
+            let now = centraid_vault::clock::format_iso_ms(b.door.now_ms());
+            alerts.sort_by(|a, b| (&a.expires_on, &a.title).cmp(&(&b.expires_on, &b.title)));
+            let mut shown = std::collections::BTreeSet::new();
+            alerts.retain(|alert| shown.insert(alert.field_id.clone()));
             let rows: Vec<wire::RoomBlock> = alerts
                 .iter()
                 .map(|a| {
-                    // The alert stays masked and can only be snoozed.
                     let snooze_menu = blocks::menu(
                         &format!("alert/{}/menu", a.id),
                         vec![blocks::menu_section(
@@ -2851,36 +2873,30 @@ impl RoomScreen for ExpiryAlertsRoom {
                                 &mut b.sel,
                                 &format!("alert/{}/snooze", a.id),
                                 &words::alert_snooze(EN),
-                                Handler::Act(Act::new(
-                                    "alert.snooze",
-                                    json!({
-                                        "entity_id": a.item_id,
-                                        "field_id": a.field_id,
-                                        "until": until,
-                                    }),
-                                )),
+                                Handler::Tag(format!("snooze:{}:{}", a.item_id, a.field_id)),
                             )],
                         )],
                         &mut b.sel,
                     );
-                    let mut row = blocks::row(
+                    let date = crate::kit::civil::plain_date(EN, &a.expires_on, &today);
+                    let said = if a.expires_on < today {
+                        words::card_expired(EN)
+                    } else {
+                        words::card_expires(EN)
+                    };
+                    let mut meta = fill(&said, &[("date", &date)]);
+                    if a.snoozed_until.as_ref().is_some_and(|until| *until > now) {
+                        meta = format!("{meta} · {}", words::alert_snoozed_meta(EN));
+                    }
+                    blocks::row(
                         &mut b.sel,
                         &format!("alert/{}", a.id),
-                        &words::alert_masked_title(EN),
-                        Handler::Act(Act::new(
-                            "alert.snooze",
-                            json!({
-                                "entity_id": a.item_id,
-                                "field_id": a.field_id,
-                                "until": until,
-                            }),
-                        )),
+                        &a.title,
+                        Handler::Open(format!("locker/item/{}", a.item_id)),
                     )
-                    .menu(snooze_menu);
-                    if a.snoozed_until.is_some() {
-                        row = row.meta(&words::alert_snoozed_meta(EN));
-                    }
-                    row.into_block()
+                    .meta(&meta)
+                    .menu(snooze_menu)
+                    .into_block()
                 })
                 .collect();
             vec![
@@ -2896,6 +2912,23 @@ impl RoomScreen for ExpiryAlertsRoom {
             .back(&mut b.sel, &words::title(EN))
             .ready(blocks_out)
             .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        let Some((item, field)) = tag
+            .strip_prefix("snooze:")
+            .and_then(|rest| rest.split_once(':'))
+        else {
+            return Outcome::default();
+        };
+        let until = centraid_vault::clock::format_iso_ms(e.door.now_ms() + 3_600_000);
+        match e.door.act(&Act::new(
+            "alert.snooze",
+            json!({ "entity_id": item, "field_id": field, "until": until }),
+        )) {
+            Ok(done) => Outcome::done(&words::alert_snoozed(EN), done.undo),
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
     }
 }
 

@@ -172,6 +172,22 @@ pub fn dated(locale: Locale, day: &str) -> String {
     }
 }
 
+/// `11 March`, with its year when that is not `today`'s; the input when it is not a day.
+#[must_use]
+pub fn plain_date(locale: Locale, day: &str, today: &str) -> String {
+    let Some(dom) = day_of_month_of(day) else {
+        return day.to_owned();
+    };
+    let date = crate::strings::fill(
+        &shared::short_date(locale),
+        &[("day", &dom.to_string()), ("month", &month_of(locale, day))],
+    );
+    match day.get(..4) {
+        Some(year) if today.get(..4) != Some(year) => format!("{date} {year}"),
+        _ => date,
+    }
+}
+
 /// `Wed 11 March`, or the input when it is not a day.
 #[must_use]
 pub fn day_month(locale: Locale, day: &str) -> String {
