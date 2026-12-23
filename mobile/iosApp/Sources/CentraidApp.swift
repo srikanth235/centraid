@@ -81,7 +81,7 @@ struct CentraidApp: App {
             // screen at that moment, and the mask is what it captures.
             .overlay { if shell.masked { Color.black.ignoresSafeArea() } }
             // THE MEMBER'S APPEARANCE (R-CHROME-7): nil follows the phone.
-            .preferredColorScheme(shell.preferredScheme ?? ShellModel.uiTestScheme)
+            .background(WindowAppearance(scheme: shell.preferredScheme ?? ShellModel.uiTestScheme))
             // THE SYSTEM TEXT SIZE, CAPPED ONCE (design/behaviour.md § Accessibility): every
             // role but `band` follows it up to `xxxLarge`, here and nowhere else.
             .dynamicTypeSize(...Theme.textSizeCap)
@@ -179,3 +179,23 @@ private struct ShellPlaces: View {
     }
 }
 #endif
+
+/// `preferredColorScheme` holds the clock and battery to its scheme too, and left them black over photographs.
+private struct WindowAppearance: UIViewRepresentable {
+    let scheme: ColorScheme?
+
+    func makeUIView(context: Context) -> Holder { Holder() }
+
+    func updateUIView(_ holder: Holder, context: Context) { holder.style = UIUserInterfaceStyle(scheme) }
+
+    final class Holder: UIView {
+        var style = UIUserInterfaceStyle.unspecified { didSet { apply() } }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            apply()
+        }
+
+        private func apply() { window?.overrideUserInterfaceStyle = style }
+    }
+}

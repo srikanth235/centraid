@@ -43,6 +43,10 @@ final class PhotosHeaderContrastTests: XCTestCase {
                     "\(mode): photographs under the bar lie below a dark ground, to the top of the screen"
                 )
             }
+            XCTAssertGreaterThan(
+                try Self.contrast(image, screenWidth: app.frame.width, in: CGRect(x: 50, y: 22, width: 50, height: 24)), 4.5,
+                "\(mode): the clock reads over photographs"
+            )
             try expectPageKey(select, in: image, app: app, mode: mode)
             let attachment = XCTAttachment(screenshot: image)
             attachment.name = "photos-header-\(mode)"
@@ -92,6 +96,31 @@ final class PhotosHeaderContrastTests: XCTestCase {
             mode == "dark",
             "\(mode): the plate and the word on it are of one appearance"
         )
+        XCTAssertGreaterThan(
+            try Self.contrast(
+                image, screenWidth: app.frame.width, in: key.frame.insetBy(dx: 12, dy: key.frame.height * 0.3)
+            ), 4.5,
+            "\(mode): the word reads on its plate"
+        )
+    }
+
+    private static func contrast(_ screenshot: XCUIScreenshot, screenWidth: CGFloat, in area: CGRect) throws -> Double {
+        let image = try XCTUnwrap(screenshot.image.cgImage)
+        let scale = CGFloat(image.width) / max(screenWidth, 1)
+        let region = try XCTUnwrap(image.cropping(to: area.applying(.init(scaleX: scale, y: scale))))
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: region.width, height: region.height, bitsPerComponent: 8, bytesPerRow: region.width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(region, in: CGRect(x: 0, y: 0, width: region.width, height: region.height))
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let luminances = stride(from: 0, to: region.width * region.height * 4, by: 4).map { pixel in
+            zip([0.2126, 0.7152, 0.0722], 0..<3).reduce(0.0) { sum, channel in
+                let value = Double(bytes[pixel + channel.1]) / 255
+                return sum + channel.0 * (value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4))
+            }
+        }
+        return (try XCTUnwrap(luminances.max()) + 0.05) / (try XCTUnwrap(luminances.min()) + 0.05)
     }
 
     private static func sampleLuminance(_ screenshot: XCUIScreenshot, screenWidth: CGFloat, x: CGFloat, y: CGFloat) throws -> Double {
