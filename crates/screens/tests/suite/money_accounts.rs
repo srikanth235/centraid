@@ -258,6 +258,7 @@ fn every_currency_has_its_own_line_and_the_one_used_most_is_first() {
         .unwrap_or_else(|| panic!("{money}"));
     assert!(first < second, "{money}");
     assert!(money.contains("Planned €200.00 · Left €12.00"), "{money}");
+    assert!(money.contains("-₹188 · -€188.00"), "{money}");
     assert!(!money.contains('$'), "{money}");
 
     let home = text(&open(&handle, "home", true));
@@ -367,4 +368,18 @@ fn two_sides_of_a_transfer_are_linked_by_hand_and_leave_spending() {
         "{}",
         text(&none)
     );
+}
+
+#[test]
+fn an_account_without_a_number_is_renamed() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-rename-account");
+    let wallet = account(&handle, "Wallet");
+    let page = format!("money/account/{wallet}");
+    let detail = open(&handle, &page, false);
+    let form = first(tap(&handle, detail.instance, "menu/edit"));
+    change_text(&handle, form.instance, "field/title", "Wallet two");
+    let answer = tap(&handle, form.instance, "form/save");
+    let saved = shown_at(&answer, &page);
+    assert!(text(&saved).contains("Wallet two"), "{}", text(&saved));
 }

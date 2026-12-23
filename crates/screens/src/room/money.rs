@@ -1421,6 +1421,7 @@ impl RoomScreen for ActivityRoom {
                     _ => days.push((txn.posted_on.clone(), vec![txn])),
                 }
             }
+            let order = currencies(b).unwrap_or_default();
             let last = days.len().saturating_sub(1);
             let mut sections = Vec::with_capacity(days.len());
             for (index, (day, txns)) in days.into_iter().enumerate() {
@@ -1429,20 +1430,19 @@ impl RoomScreen for ActivityRoom {
                     .map(|txn| activity_row(&mut b.sel, b.ui, txn, selecting))
                     .collect();
                 let complete = index < last || answer.next.is_none();
-                let counted: Vec<&&reads::TxnSummary> =
-                    txns.iter().filter(|txn| !txn.transfer).collect();
-                let total = counted
-                    .first()
-                    .filter(|first| {
-                        complete && counted.iter().all(|txn| txn.currency == first.currency)
-                    })
-                    .map(|first| {
-                        fmt_minor_signed(
-                            counted.iter().map(|txn| txn.amount_minor).sum::<i64>(),
-                            &first.currency,
-                        )
-                    })
-                    .unwrap_or_default();
+                let mut sums: BTreeMap<String, i64> = BTreeMap::new();
+                for txn in txns.iter().filter(|txn| complete && !txn.transfer) {
+                    *sums.entry(txn.currency.clone()).or_default() += txn.amount_minor;
+                }
+                let total = if sums.is_empty() {
+                    String::new()
+                } else {
+                    by_use(sums, &order)
+                        .iter()
+                        .map(|(currency, minor)| fmt_minor_signed(*minor, currency))
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                };
                 let mut section = blocks::section(
                     &mut b.sel,
                     &format!("section/activity/{day}"),
@@ -3028,7 +3028,9 @@ impl RoomScreen for TransferSheet {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let sheet = room(wire::RoomKind::Sheet, &self.key()).title(&words::transfer_title(EN));
+        let sheet = room(wire::RoomKind::Sheet, &self.key())
+            .title(&words::transfer_title(EN))
+            .back_from(b, &words::title(EN));
         let sides = match self.sides(b) {
             Ok(sides) => sides,
             Err(refused) => {
@@ -5765,7 +5767,7 @@ impl RoomScreen for AccountForm {
                             "id": id,
                             "title": title,
                             "type": self.account_type,
-                            "external_ref": number,
+                            "external_ref": Some(number).filter(|number| !number.is_empty()),
                         }),
                     );
                     return match e.door.act(&edit) {
@@ -6098,7 +6100,9 @@ impl RoomScreen for CurrencyRoom {
         } else {
             words::currency_title(EN)
         };
-        let sheet = room(wire::RoomKind::Sheet, &self.key()).title(&title);
+        let sheet = room(wire::RoomKind::Sheet, &self.key())
+            .title(&title)
+            .back_from(b, &words::title(EN));
         if self.id != ADDED_ACCOUNT {
             match b.run(&reads::ACCOUNT_BY_ID, &Args::new().text("id", &self.id)) {
                 Ok(answer) => match answer.rows.into_iter().next() {

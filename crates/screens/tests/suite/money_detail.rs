@@ -257,7 +257,7 @@ fn categorize_asks_first_and_files_the_whole_selection_with_one_undo() {
         "nothing is written before a choice"
     );
     let back = first(tap(&handle, sheet.instance, &format!("pick/{records}")));
-    assert_eq!(filed(&first_txn), [records.clone()]);
+    assert_eq!(filed(&first_txn), std::slice::from_ref(&records));
     assert_eq!(filed(&second_txn), [records]);
     let said = status_of(&back).expect("it says what it did");
     assert_eq!(said.sentence, "Filed under Records");
