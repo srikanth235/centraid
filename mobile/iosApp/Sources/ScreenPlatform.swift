@@ -195,7 +195,7 @@ enum FilePerformer {
                 for source in urls {
                     let scoped = source.startAccessingSecurityScopedResource()
                     defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-                    items.append(try copyPickedFile(source))
+                    items.append(try pick.temporary ? copyForReading(source) : copyPickedFile(source))
                 }
                 done(.success(items))
             } catch {
@@ -230,6 +230,7 @@ enum FilePerformer {
     }
 
     private static let exportPrefix = "centraid-export-"
+    private static let importPrefix = "centraid-import-"
 
     static func temporaryExportURL(name: String, fileManager: FileManager = .default) throws -> URL {
         let directory = fileManager.temporaryDirectory
@@ -244,12 +245,12 @@ enum FilePerformer {
         try? fileManager.removeItem(at: file.deletingLastPathComponent())
     }
 
-    /// An app killed while the save sheet is up leaves its copy behind, and that copy may hold the
-    /// recovery key or a Locker export.
-    static func removeAbandonedExports(fileManager: FileManager = .default) {
+    /// An app killed while the save sheet is up, or before the core has read a chosen file, leaves
+    /// its copy behind, and that copy may hold the recovery key or a Locker's passwords.
+    static func removeAbandonedCopies(fileManager: FileManager = .default) {
         let temporary = fileManager.temporaryDirectory
         let names = (try? fileManager.contentsOfDirectory(atPath: temporary.path)) ?? []
-        for name in names where name.hasPrefix(exportPrefix) {
+        for name in names where name.hasPrefix(exportPrefix) || name.hasPrefix(importPrefix) {
             try? fileManager.removeItem(at: temporary.appendingPathComponent(name))
         }
     }
@@ -319,13 +320,27 @@ enum FilePerformer {
         let destination = source.pathExtension.isEmpty
             ? directory.appendingPathComponent(UUID().uuidString)
             : directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(source.pathExtension)
+        return try copyPicked(source, to: destination, protection: .completeUntilFirstUserAuthentication)
+    }
+
+    /// For `ShellPickFile.temporary`: the core deletes this copy as soon as it has read it.
+    static func copyForReading(_ source: URL) throws -> Centraid_Core_V1_ShellPickedItem {
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent("\(importPrefix)\(UUID().uuidString)")
+        return try copyPicked(source, to: destination, protection: .complete)
+    }
+
+    private static func copyPicked(
+        _ source: URL,
+        to destination: URL,
+        protection: FileProtectionType
+    ) throws -> Centraid_Core_V1_ShellPickedItem {
         var coordinationError: NSError?
         var copyError: Error?
         NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { readable in
             do {
                 try FileManager.default.copyItem(at: readable, to: destination)
                 try FileManager.default.setAttributes(
-                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    [.protectionKey: protection],
                     ofItemAtPath: destination.path
                 )
             } catch {

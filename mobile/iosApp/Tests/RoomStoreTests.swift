@@ -1283,9 +1283,27 @@ final class RoomStoreTests: XCTestCase {
         let other = manager.temporaryDirectory.appendingPathComponent("other-\(UUID().uuidString)")
         try Data("b".utf8).write(to: other)
         defer { try? manager.removeItem(at: other) }
-        FilePerformer.removeAbandonedExports()
+        FilePerformer.removeAbandonedCopies()
         XCTAssertFalse(manager.fileExists(atPath: export.deletingLastPathComponent().path))
         XCTAssertTrue(manager.fileExists(atPath: other.path))
+    }
+
+    func testAFileToReadIsCopiedOnceUnderFullProtectionAndNotLeftBehind() throws {
+        let manager = FileManager.default
+        let source = manager.temporaryDirectory.appendingPathComponent("made-up-\(UUID().uuidString).csv")
+        try Data("name,url\n".utf8).write(to: source)
+        defer { try? manager.removeItem(at: source) }
+
+        let picked = try FilePerformer.copyForReading(source)
+
+        let copy = URL(fileURLWithPath: picked.path)
+        XCTAssertEqual(try Data(contentsOf: copy), Data("name,url\n".utf8))
+        XCTAssertEqual(picked.name, source.lastPathComponent)
+        XCTAssertFalse(picked.hasStageHandle)
+        XCTAssertFalse(copy.lastPathComponent.contains("made-up"))
+        FilePerformer.removeAbandonedCopies()
+        XCTAssertFalse(manager.fileExists(atPath: picked.path))
+        XCTAssertTrue(manager.fileExists(atPath: source.path))
     }
 
     func testTemporaryExportNamesAreSanitizedAndIsolated() throws {

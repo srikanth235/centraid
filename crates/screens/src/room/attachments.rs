@@ -41,6 +41,7 @@ pub fn ask(kind: &str, home: &str) -> Outcome {
             wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
                 types: Vec::new(),
                 multiple: false,
+                temporary: false,
             }),
         ),
     }

@@ -137,6 +137,7 @@ measurement.clear,measurement,clear,,measurement.clear,one,,pair:measurement.log
 health.export_csv,health,export_csv,,health.export_csv,one,,none,owner,handoff:owner_check
 health.import_apple_xml,health,import_apple_xml,,health.import_apple_xml,one,,pair:entity.trash,none,handoff:pick_file
 locker.add_item,locker,add_item,,locker.add_item,one,,pair:entity.trash,none,direct:create
+locker.import,locker,import,,locker.import,one,,pair:entity.trash,none,handoff:pick_file
 locker.edit_item,locker,edit_item,,locker.edit_item,one,,restore,owner,direct:edit
 locker.duplicate_item,locker,duplicate_item,,locker.duplicate_item,one,,pair:entity.trash,none,handoff:open
 locker.set_field,locker,set_field,,locker.set_field,one,,restore,owner,direct:edit:field

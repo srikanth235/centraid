@@ -2594,6 +2594,9 @@ message ShellSaveFile {
 message ShellPickFile {
   repeated string types = 1;
   bool multiple = 2;
+  // Answer with the path of a private temporary copy that the core deletes once it has read it.
+  // The bytes never enter the vault's store and no `stage_handle` is made.
+  bool temporary = 3;
 }
 
 // The system photo picker. Answered with `ShellPicked`.

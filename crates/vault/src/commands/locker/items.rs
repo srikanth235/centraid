@@ -1,5 +1,5 @@
-//! Item commands: `locker.add_item`, `locker.edit_item`, `locker.duplicate_item`,
-//! `locker.counts` and `locker.export`.
+//! Item commands: `locker.add_item`, `locker.import`, `locker.edit_item`,
+//! `locker.duplicate_item`, `locker.counts` and `locker.export`.
 //!
 //! An item is an entity of its own kind like every other: its title, home, trash, star, archive,
 //! tags, links, `[[title]]` and attachments are the vault's shared verbs (`entity.*`, `tag.*`,
@@ -32,7 +32,10 @@ fn fields_of(ctx: &CommandCtx<'_, '_>, key: &str) -> Result<Vec<FieldIn>> {
 }
 
 fn item_id_refusal(ctx: &CommandCtx<'_, '_>, key: &str) -> Result<Option<String>> {
-    let id = ctx.required_str(key)?;
+    fresh_id_refusal(ctx, key, ctx.required_str(key)?)
+}
+
+fn fresh_id_refusal(ctx: &CommandCtx<'_, '_>, key: &str, id: &str) -> Result<Option<String>> {
     if !crate::model::is_minted_id(id) {
         return Ok(Some("an item's id is a lowercase UUIDv7".to_owned()));
     }
@@ -55,18 +58,22 @@ struct AddItemInput {
     compromised: Option<bool>,
     reprompt: Option<bool>,
     #[serde(default)]
-    password_history: Option<Vec<PasswordHistoryIn>>,
+    fields: Vec<FieldIn>,
+    #[serde(default)]
+    password_history: Vec<PasswordHistoryIn>,
+    #[serde(default)]
+    starred: bool,
 }
 
-fn password_history_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    let input: AddItemInput = ctx.parse_input()?;
-    let Some(history) = input.password_history.as_deref() else {
-        return Ok(None);
-    };
+fn password_history_refusal(
+    ctx: &CommandCtx<'_, '_>,
+    item_type: &str,
+    history: &[PasswordHistoryIn],
+) -> Result<Option<String>> {
     if history.is_empty() {
         return Ok(None);
     }
-    if built_in(&input.item_type, "password").is_none() {
+    if built_in(item_type, "password").is_none() {
         return Ok(Some(
             "only an item with a password field can carry password history".to_owned(),
         ));
@@ -238,38 +245,43 @@ fn record_password_history(
     Ok(())
 }
 
-pub(super) fn add_item() -> CommandDefinition {
-    static PRE: &[CommandCondition] = &[
-        CommandCondition {
-            predicate: "item_id_is_fresh",
-            check: |ctx| item_id_refusal(ctx, "item_id"),
-        },
-        CommandCondition {
-            predicate: "fields_are_well_formed_and_secrets_are_sealed",
-            check: |ctx| {
-                let fields = fields_of(ctx, "fields")?;
-                refusal_of(
-                    ctx,
-                    ctx.required_str("item_id")?,
-                    ctx.required_str("type")?,
-                    &fields,
-                )
-            },
-        },
-        CommandCondition {
-            predicate: "password_history_is_well_formed_and_sealed",
-            check: password_history_refusal,
-        },
-    ];
-    let mut definition = definition(
-        "locker.add_item",
+fn new_item_refusal(ctx: &CommandCtx<'_, '_>, item: &AddItemInput) -> Result<Option<String>> {
+    if let Some(sentence) = refusal_of(ctx, &item.item_id, &item.item_type, &item.fields)? {
+        return Ok(Some(sentence));
+    }
+    password_history_refusal(ctx, &item.item_type, &item.password_history)
+}
+
+fn write_new_item(ctx: &CommandCtx<'_, '_>, item: &AddItemInput) -> Result<Vec<String>> {
+    ctx.insert_entity_as(&item.item_id, Kind::LockerItem, item.title.trim())?;
+    let id = crate::id::parse_id_bytes(&item.item_id)?;
+    ctx.connection()
+        .prepare_cached(
+            "INSERT INTO locker_item (id, type, compromised, reprompt) VALUES (?1, ?2, ?3, ?4)",
+        )?
+        .execute(rusqlite::params![
+            id.as_slice(),
+            item.item_type,
+            i64::from(item.compromised.unwrap_or(false)),
+            i64::from(item.reprompt.unwrap_or(false))
+        ])?;
+    let written = write_all(ctx, &item.item_id, &item.item_type, &item.fields)?;
+    arrival::record(ctx, &item.item_id, Kind::LockerItem)?;
+    if item.starred {
+        ctx.connection()
+            .prepare_cached("UPDATE entity SET starred_at = ?2 WHERE id = ?1")?
+            .execute(rusqlite::params![id.as_slice(), ctx.now_ms])?;
+    }
+    if !item.password_history.is_empty() {
+        record_password_history(ctx, &item.item_id, &item.item_type, &item.password_history)?;
+    }
+    Ok(written)
+}
+
+macro_rules! new_item_properties {
+    () => {
         concat!(
-            r#"{
-          "type": "object",
-          "required": ["item_id", "type", "title"],
-          "additionalProperties": false,
-          "properties": {
-            "item_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            r#""item_id": { "type": "string", "minLength": 1, "maxLength": 64 },
             "type": { "type": "string", "enum": "#,
             crate::lookups::vocab_json!(locker_type),
             r#" },
@@ -292,7 +304,33 @@ pub(super) fn add_item() -> CommandDefinition {
                   "last_used_at": { "type": ["string", "null"], "minLength": 1 }
                 }
               }
-            },
+            }"#
+        )
+    };
+}
+
+pub(super) fn add_item() -> CommandDefinition {
+    static PRE: &[CommandCondition] = &[
+        CommandCondition {
+            predicate: "item_id_is_fresh",
+            check: |ctx| item_id_refusal(ctx, "item_id"),
+        },
+        CommandCondition {
+            predicate: "fields_and_history_are_well_formed_and_secrets_are_sealed",
+            check: |ctx| new_item_refusal(ctx, &ctx.parse_input()?),
+        },
+    ];
+    let mut definition = definition(
+        "locker.add_item",
+        concat!(
+            r#"{
+          "type": "object",
+          "required": ["item_id", "type", "title"],
+          "additionalProperties": false,
+          "properties": {
+            "#,
+            new_item_properties!(),
+            r#",
             "#,
             arrival::arrived_property!(),
             r#"
@@ -304,33 +342,90 @@ pub(super) fn add_item() -> CommandDefinition {
         NONE,
         |ctx| {
             let input: AddItemInput = ctx.parse_input()?;
-            let fields = fields_of(ctx, "fields")?;
-            ctx.insert_entity_as(&input.item_id, Kind::LockerItem, input.title.trim())?;
-            let item_id_bytes = crate::id::parse_id_bytes(&input.item_id)?;
-            ctx.connection().execute(
-                "INSERT INTO locker_item (id, type, compromised, reprompt) VALUES (?1, ?2, ?3, ?4)",
-                rusqlite::params![
-                    item_id_bytes.as_slice(),
-                    input.item_type,
-                    i64::from(input.compromised.unwrap_or(false)),
-                    i64::from(input.reprompt.unwrap_or(false))
-                ],
-            )?;
-            let written = write_all(ctx, &input.item_id, &input.item_type, &fields)?;
-            arrival::record(ctx, &input.item_id, Kind::LockerItem)?;
-            if let Some(history) = input.password_history.as_deref()
-                && !history.is_empty()
-            {
-                record_password_history(ctx, &input.item_id, &input.item_type, history)?;
-            }
+            let written = write_new_item(ctx, &input)?;
             Ok(serde_json::json!({
-                "item_id": input.item_id.clone(),
                 "created_ids": [input.item_id.clone()],
+                "item_id": input.item_id,
                 "fields": written
             }))
         },
     );
     definition.sealed_input = &["fields[].value", "password_history[].value"];
+    definition
+}
+
+#[derive(serde::Deserialize)]
+struct ImportItemsInput {
+    items: Vec<AddItemInput>,
+}
+
+pub(super) fn import() -> CommandDefinition {
+    static PRE: &[CommandCondition] = &[CommandCondition {
+        predicate: "every_item_id_is_fresh",
+        check: |ctx| {
+            let input: ImportItemsInput = ctx.parse_input()?;
+            let mut seen = std::collections::BTreeSet::new();
+            for item in &input.items {
+                if !seen.insert(item.item_id.as_str()) {
+                    return Ok(Some("two items cannot have one id".to_owned()));
+                }
+                if let Some(sentence) = fresh_id_refusal(ctx, "items", &item.item_id)? {
+                    return Ok(Some(sentence));
+                }
+            }
+            Ok(None)
+        },
+    }];
+    let mut definition = definition(
+        "locker.import",
+        concat!(
+            r#"{
+          "type": "object",
+          "description": "Adds a file's items in one commit. An item whose fields the vault refuses is left out and named in `left_out` by its place in the list.",
+          "required": ["items"],
+          "additionalProperties": false,
+          "properties": {
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10000,
+              "items": {
+                "type": "object",
+                "required": ["item_id", "type", "title"],
+                "additionalProperties": false,
+                "properties": {
+                  "#,
+            new_item_properties!(),
+            r#",
+                  "starred": { "type": "boolean" }
+                }
+              }
+            },
+            "#,
+            arrival::arrived_property!(),
+            r#"
+          }
+        }"#
+        ),
+        Idempotency::Once,
+        PRE,
+        NONE,
+        |ctx| {
+            let input: ImportItemsInput = ctx.parse_input()?;
+            let mut created = Vec::with_capacity(input.items.len());
+            let mut left_out = Vec::new();
+            for (at, item) in input.items.iter().enumerate() {
+                if new_item_refusal(ctx, item)?.is_some() {
+                    left_out.push(at);
+                    continue;
+                }
+                write_new_item(ctx, item)?;
+                created.push(item.item_id.as_str());
+            }
+            Ok(serde_json::json!({ "created_ids": created, "left_out": left_out }))
+        },
+    );
+    definition.sealed_input = &["items"];
     definition
 }
 

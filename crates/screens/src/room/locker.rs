@@ -13,6 +13,7 @@ use super::first;
 use super::form::{self, Explicit, Given, Save};
 use super::frame::{self, room};
 use super::item_menu::{self, ItemMenu};
+use super::locker_import as import;
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler, Sel};
 use crate::strings::{
@@ -151,6 +152,10 @@ pub fn registry() -> Registry {
         })
         .exact(ALERTS, || Box::new(ExpiryAlertsRoom))
         .exact(EXPORT, || Box::new(LockerExport))
+        .exact(import::CHOOSE, || Box::new(import::ChooseFile::default()))
+        .exact(import::REVIEW, || Box::new(import::ReviewImport))
+        .exact(import::ALL, || Box::new(import::ImportList::items()))
+        .exact(import::CHANGES, || Box::new(import::ImportList::changes()))
         .with(Box::new(|key| {
             if let Some(code) = key.strip_prefix("locker/type/") {
                 return Some(Box::new(LockerKindRoom::of(code)?));
@@ -202,7 +207,7 @@ pub fn registry() -> Registry {
         }))
 }
 
-fn type_label(code: &str) -> String {
+pub(super) fn type_label(code: &str) -> String {
     match LockerType::parse(code) {
         Some(LockerType::Login) => words::type_login(EN),
         Some(LockerType::Card) => words::type_card(EN),
@@ -358,6 +363,14 @@ fn locker_band(sel: &mut Sel, active_tab: &str, unlocked: bool) -> wire::RoomBan
         more_items.push(lock);
         more_items.push(super::more::row(
             sel,
+            "more/import",
+            &words::import_entry(EN),
+            &words::import_entry_meta(EN),
+            "Download",
+            Handler::Open(import::CHOOSE.to_owned()),
+        ));
+        more_items.push(super::more::row(
+            sel,
             "more/export",
             &shared::export_entry(EN),
             &words::more_export_meta(EN),
@@ -379,8 +392,12 @@ fn locker_band(sel: &mut Sel, active_tab: &str, unlocked: bool) -> wire::RoomBan
 }
 
 fn ask_to_unlock() -> Outcome {
+    ask_to_unlock_as("locker:unlock")
+}
+
+pub(super) fn ask_to_unlock_as(tag: &str) -> Outcome {
     Outcome::effect(
-        "locker:unlock",
+        tag,
         wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
             reason: words::wall_reason(EN),
             ..wire::ShellOwnerCheck::default()
@@ -887,16 +904,25 @@ impl RoomScreen for LockerItemsRoom {
                 found
             }
         } else if page.rows.is_empty() {
-            vec![blocks::empty(
+            let add = blocks::action(
+                &mut b.sel,
+                "empty/add",
+                &words::item_add(EN),
+                "Plus",
+                Handler::Open(NEW_ITEM.to_owned()),
+            );
+            let bring = blocks::action(
+                &mut b.sel,
+                "empty/import",
+                &words::import_entry(EN),
+                "",
+                Handler::Open(import::CHOOSE.to_owned()),
+            );
+            vec![blocks::empty_or(
                 glyph("Lock", "app.locker"),
                 &words::items_empty_body(EN),
-                Some(blocks::action(
-                    &mut b.sel,
-                    "empty/add",
-                    &words::item_add(EN),
-                    "Plus",
-                    Handler::Open(NEW_ITEM.to_owned()),
-                )),
+                Some(add),
+                Some(bring),
             )]
         } else {
             let mut out = Vec::new();

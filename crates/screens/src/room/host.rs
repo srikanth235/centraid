@@ -577,6 +577,32 @@ impl Door for CtxDoor<'_> {
         self.ctx.locker_lock().map_err(|error| Refused::of(&error))
     }
 
+    fn locker_import_read(
+        &self,
+        path: &std::path::Path,
+        name: &str,
+    ) -> std::result::Result<(), Refused> {
+        self.ctx
+            .locker_import_read(path, name)
+            .map_err(|error| Refused::of(&error))
+    }
+
+    fn locker_import_preview(
+        &self,
+    ) -> Option<std::sync::Arc<centraid_core::locker_import::ImportPreview>> {
+        self.ctx.locker_import_preview()
+    }
+
+    fn locker_import_add(&self) -> std::result::Result<Done, Refused> {
+        let input = self
+            .ctx
+            .locker_import_sealed()
+            .map_err(|error| Refused::of(&error))?;
+        let done = self.act(&Act::new("locker.import", input))?;
+        self.ctx.locker_import_forget();
+        Ok(done)
+    }
+
     fn locker_reveal_field(
         &self,
         item_id: &str,
@@ -859,6 +885,13 @@ impl Door for CtxDoor<'_> {
                     let created_report = output
                         .get("created_items")
                         .and_then(serde_json::Value::as_array);
+                    let untouched = |id: &str| {
+                        let settled = settled_by_id.get(id).filter(|settled| settled.created)?;
+                        Some(serde_json::json!({
+                            "id": id,
+                            "expected_rev": settled.edit_version,
+                        }))
+                    };
                     let created_items =
                         if !matches!(inverse.command, "entity.trash" | "entity.purge") {
                             Vec::new()
@@ -867,10 +900,7 @@ impl Door for CtxDoor<'_> {
                                 .iter()
                                 .filter_map(|item| {
                                     let id = item.get("id")?.as_str()?;
-                                    settled_by_id
-                                        .get(id)
-                                        .is_some_and(|settled| settled.created)
-                                        .then(|| serde_json::json!({"id": id, "expected_rev": 0}))
+                                    untouched(id)
                                 })
                                 .collect::<Vec<_>>()
                         } else {
@@ -888,12 +918,7 @@ impl Door for CtxDoor<'_> {
                                     serde_json::Value::String(id) => vec![id.clone()],
                                     _ => Vec::new(),
                                 })
-                                .filter(|id| {
-                                    settled_by_id
-                                        .get(id.as_str())
-                                        .is_some_and(|settled| settled.created)
-                                })
-                                .map(|id| serde_json::json!({"id": id, "expected_rev": 0}))
+                                .filter_map(|id| untouched(&id))
                                 .collect::<Vec<_>>()
                         };
                     let statement_layouts = output
@@ -1341,6 +1366,7 @@ impl RoomHost for RoomRuntime {
             Some(K::Lifecycle(lifecycle)) => {
                 match wire::room_lifecycle::Phase::try_from(lifecycle.phase).ok() {
                     Some(wire::room_lifecycle::Phase::Background) => {
+                        ctx.locker_import_forget();
                         rooms.background(&door, || ctx.locker_lock())
                     }
                     Some(wire::room_lifecycle::Phase::Foreground) => {
@@ -1360,6 +1386,9 @@ impl RoomHost for RoomRuntime {
         };
         if locked_itself && matches!(&request.kind, Some(K::Facts(_) | K::Progress(_))) {
             shown.extend(rooms.lock_locker(&door));
+        }
+        if !rooms.reviews_an_import() {
+            ctx.locker_import_forget();
         }
         let effects = rooms.take_effects();
         if effects.iter().any(|effect| {

@@ -2208,6 +2208,18 @@ pub const ACTIONS: &[ActionDecl] = &[
     .names(&[("title", &["name"]), ("type", &["type"])]),
     act(
         "locker",
+        "import",
+        "locker.import",
+        &[
+            opt("arrived_label", Ty::Text),
+            opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
+            req("items", Ty::List),
+        ],
+    )
+    .pair("entity.trash")
+    .hand(Handoff::PickFile),
+    act(
+        "locker",
         "edit_item",
         "locker.edit_item",
         &[

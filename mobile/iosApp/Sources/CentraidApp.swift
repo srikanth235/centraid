@@ -34,7 +34,7 @@ struct CentraidApp: App {
     init() {
         BackgroundPasses.register()
         #if os(iOS)
-        FilePerformer.removeAbandonedExports()
+        FilePerformer.removeAbandonedCopies()
         #endif
     }
 

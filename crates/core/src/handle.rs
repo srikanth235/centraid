@@ -430,6 +430,7 @@ pub(crate) struct LockerSession {
     pub(crate) key_id: String,
     pub(crate) epoch: u64,
     pub(crate) touched_ms: i64,
+    pub(crate) import: Option<Arc<crate::locker_import::StagedImport>>,
 }
 
 /// An unlocked Locker that sits idle this long locks itself. The clock is checked on every call,

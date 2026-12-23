@@ -196,6 +196,21 @@ pub trait Door {
     fn locker_lock(&self) -> Result<(), Refused> {
         Err(Refused::no_locker())
     }
+    /// Read another app's export at `path`, a copy the door deletes at once; what it adds waits in
+    /// the open session.
+    fn locker_import_read(&self, path: &std::path::Path, name: &str) -> Result<(), Refused> {
+        let _ = (path, name);
+        Err(Refused::no_locker())
+    }
+    fn locker_import_preview(
+        &self,
+    ) -> Option<std::sync::Arc<centraid_core::locker_import::ImportPreview>> {
+        None
+    }
+    /// Add what waits, in one commit with one Undo.
+    fn locker_import_add(&self) -> Result<Done, Refused> {
+        Err(Refused::no_locker())
+    }
     fn locker_reveal_field(
         &self,
         item_id: &str,

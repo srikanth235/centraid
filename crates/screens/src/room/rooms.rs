@@ -1378,6 +1378,14 @@ impl Rooms {
         }
     }
 
+    /// Whether a page that shows what an import file holds is still open.
+    pub fn reviews_an_import(&self) -> bool {
+        self.stacks
+            .values()
+            .flatten()
+            .any(|entry| entry.screen.key().starts_with(super::locker_import::REVIEW))
+    }
+
     pub fn lock_locker(&mut self, door: &dyn Door) -> Vec<Shown> {
         self.clear_chat_ephemeral(door);
         let tabs = self.wipe_locker_rooms(door);
@@ -1736,6 +1744,7 @@ fn confirm_cancel(room: &wire::Room) -> Option<String> {
 
 fn is_owner_prompt(tag: &str) -> bool {
     tag == "locker:unlock"
+        || tag == super::locker_import::UNLOCK
         || tag.starts_with("locker:history-reveal:")
         || tag.starts_with("chat:reveal:")
 }

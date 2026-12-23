@@ -331,6 +331,7 @@ fn handle_more_or_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
                     "text/csv".to_owned(),
                 ],
                 multiple: false,
+                temporary: false,
             }),
         )),
         "more:export" => Some(super::export::ask(

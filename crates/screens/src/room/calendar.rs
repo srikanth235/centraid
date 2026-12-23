@@ -6596,6 +6596,7 @@ impl RoomScreen for ImportIcsRoom {
                 wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
                     types: vec!["text/calendar".to_owned(), "ics".to_owned()],
                     multiple: false,
+                    temporary: false,
                 }),
             ),
             "import:ics:file-result" => {

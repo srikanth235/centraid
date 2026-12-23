@@ -205,6 +205,7 @@ fn handle_more_or_nav(tag: &str) -> Option<Outcome> {
             wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
                 types: vec!["text/markdown".to_owned(), "text/plain".to_owned()],
                 multiple: true,
+                temporary: false,
             }),
         )),
         "more:export" => Some(super::export::ask(
