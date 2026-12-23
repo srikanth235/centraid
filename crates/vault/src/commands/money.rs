@@ -30,7 +30,7 @@ use crate::commands::entity::{STALE_GUARD, with_rev};
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::Result;
 use crate::model::{Kind, fold_label};
-use centraid_ontology::money::minor_units;
+use centraid_ontology::money::{currency_name, minor_units};
 
 // ---------------------------------------------------------------------------
 // Small helpers. SQL lives in `crates/vault` by construction.
@@ -212,9 +212,7 @@ fn pre_new_account(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(currency) = ctx.optional_str("currency")
         && !is_currency(currency)
     {
-        return Ok(Some(
-            "Enter a three-letter currency code, like USD.".to_owned(),
-        ));
+        return Ok(Some(NOT_A_CURRENCY.to_owned()));
     }
     if let Some(number) = ctx.optional_str("external_ref")
         && !number.trim().is_empty()
@@ -227,10 +225,10 @@ fn pre_new_account(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     opening_sentence(ctx)
 }
 
-/// A currency code: three letters. It is kept upper-case.
+pub(super) const NOT_A_CURRENCY: &str = "Choose a real currency, like USD.";
+
 fn is_currency(text: &str) -> bool {
-    let text = text.trim();
-    text.len() == 3 && text.chars().all(|c| c.is_ascii_alphabetic())
+    currency_name(&text.trim().to_uppercase()).is_some()
 }
 
 /// An opening balance is as of a real day; one that is not nothing needs its day, or no
@@ -336,7 +334,11 @@ fn scale(connection: &Connection, id: &str, currency: &str) -> Result<Option<(bo
 
 /// A sentence when changing the account to `currency` would lose a fraction of a figure or
 /// overflow one.
-fn rescale_sentence(connection: &Connection, id: &str, currency: &str) -> Result<Option<String>> {
+pub(crate) fn rescale_sentence(
+    connection: &Connection,
+    id: &str,
+    currency: &str,
+) -> Result<Option<String>> {
     let Some((up, factor)) = scale(connection, id, currency)? else {
         return Ok(None);
     };
@@ -375,7 +377,7 @@ fn rescale_sentence(connection: &Connection, id: &str, currency: &str) -> Result
 
 /// Give the account `currency`, keeping every figure in the account's currency worth what it was:
 /// the digits scale by the change of the currencies' minor units. Whether anything changed.
-fn relabel(connection: &Connection, id: &str, currency: &str) -> Result<bool> {
+pub(crate) fn relabel(connection: &Connection, id: &str, currency: &str) -> Result<bool> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let scaled = scale(connection, id, currency)?;
     let (up, factor) = scaled.unwrap_or((true, 1));
@@ -437,9 +439,7 @@ fn pre_edit_account(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     if let Some(currency) = ctx.optional_str("currency") {
         if !is_currency(currency) {
-            return Ok(Some(
-                "Enter a three-letter currency code, like USD.".to_owned(),
-            ));
+            return Ok(Some(NOT_A_CURRENCY.to_owned()));
         }
         if let Some(sentence) = rescale_sentence(connection, id, &currency.trim().to_uppercase())? {
             return Ok(Some(sentence));
@@ -809,10 +809,6 @@ pub fn budgets_of_month(connection: &Connection, month: &str) -> Result<Vec<Budg
 // Budgets and checkpoints
 // ---------------------------------------------------------------------------
 
-fn is_iso_currency(code: &str) -> bool {
-    code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase())
-}
-
 fn resolve_budget_currency(connection: &Connection, explicit: Option<&str>) -> Result<String> {
     if let Some(code) = explicit {
         return Ok(code.to_owned());
@@ -834,11 +830,9 @@ fn pre_plan(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some("That category is no longer here.".to_owned()));
     }
     if let Some(currency) = ctx.optional_str("currency")
-        && !is_iso_currency(currency)
+        && currency_name(currency).is_none()
     {
-        return Ok(Some(
-            "Enter a three-letter currency code, like USD.".to_owned(),
-        ));
+        return Ok(Some(NOT_A_CURRENCY.to_owned()));
     }
     Ok(None)
 }
@@ -939,11 +933,9 @@ fn pre_carry(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some("Enter a real month.".to_owned()));
     }
     if let Some(currency) = ctx.optional_str("currency")
-        && !is_iso_currency(currency)
+        && currency_name(currency).is_none()
     {
-        return Ok(Some(
-            "Enter a three-letter currency code, like USD.".to_owned(),
-        ));
+        return Ok(Some(NOT_A_CURRENCY.to_owned()));
     }
     let currency = resolve_budget_currency(connection, ctx.optional_str("currency"))?;
     let found: bool = match crate::id::try_parse_id_bytes(ctx.required_str("category_id")?) {

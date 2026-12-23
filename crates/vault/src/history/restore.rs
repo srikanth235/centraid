@@ -128,6 +128,13 @@ fn put_back(shape: &super::shape::Shape, state: &mut Json, change: &super::read:
     }
 }
 
+/// The currency an account had in `wanted`, when it is not the one it has `now`.
+pub(crate) fn other_currency<'a>(wanted: &'a Json, now: &Json) -> Option<&'a str> {
+    let was = wanted.pointer("/account/currency")?.as_str()?;
+    let is = now.pointer("/account/currency")?.as_str()?;
+    (was != is).then_some(was)
+}
+
 /// Write `wanted` over `now` for entity `id` (see [`restore_version`]).
 fn restore_state(
     ctx: &CommandCtx<'_, '_>,
@@ -154,6 +161,11 @@ fn restore_state(
         {
             // The one rename path: what waits for the old title is resolved like any rename.
             crate::commands::entity::rename(ctx, id, was)?;
+            writer.changed = true;
+        }
+        if let Some(was) = other_currency(wanted, now) {
+            // The one currency change: every figure kept in the account scales with it.
+            crate::commands::money::relabel(connection, id, was)?;
             writer.changed = true;
         }
         // A version from before the home was kept names none: it says nothing about it.

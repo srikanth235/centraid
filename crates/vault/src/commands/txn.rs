@@ -33,6 +33,7 @@ use crate::commands::{
 };
 use crate::error::{Result, VaultError};
 use crate::model::Kind;
+use centraid_ontology::money::currency_name;
 
 /// The most lines one `txn.categorize` names.
 pub const CATEGORIZE_MAX: usize = 2_000;
@@ -278,16 +279,12 @@ pub(crate) fn refile_parts_into(ctx: &CommandCtx<'_, '_>, from: &str, into: &str
 // A line by hand
 // ---------------------------------------------------------------------------
 
-fn is_currency_code(text: &str) -> bool {
-    text.len() == 3 && text.chars().all(|c| c.is_ascii_uppercase())
-}
-
 /// The sentence for an `original_*` pair that is half stated or not a currency.
 fn original_sentence(amount: Option<i64>, currency: Option<&str>) -> Option<String> {
     match (amount, currency) {
         (None, None) => None,
-        (Some(_), Some(code)) if is_currency_code(code) => None,
-        (Some(_), Some(_)) => Some("Enter a three-letter currency code, like USD.".to_owned()),
+        (Some(_), Some(code)) if currency_name(code).is_some() => None,
+        (Some(_), Some(_)) => Some(super::money::NOT_A_CURRENCY.to_owned()),
         _ => Some("What was charged needs both its amount and its currency.".to_owned()),
     }
 }

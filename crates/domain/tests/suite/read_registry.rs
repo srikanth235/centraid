@@ -1989,18 +1989,16 @@ fn currency_catalogue_pages_every_live_account_currency_once() {
         serde_json::json!({"title":"Paged currency category"}),
     );
     let mut accounts = vec![(euro, "EUR".to_owned()), (dollar, "USD".to_owned())];
-    for ordinal in 0..101 {
-        let letters = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-        let currency = format!(
-            "X{}{}",
-            char::from(letters[ordinal / 26]),
-            char::from(letters[ordinal % 26])
-        );
+    for (currency, name) in centraid_domain::money::CURRENCIES
+        .iter()
+        .filter(|(code, _)| !matches!(*code, "EUR" | "USD"))
+        .take(101)
+    {
         let account = world.made(
             "account.add",
-            serde_json::json!({"title": format!("Currency {ordinal}"), "type":"checking", "currency":currency}),
+            serde_json::json!({"title": name, "type":"checking", "currency":currency}),
         );
-        accounts.push((account, currency));
+        accounts.push((account, (*currency).to_owned()));
     }
     for (account, _) in &accounts {
         world.ok(

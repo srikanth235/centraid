@@ -4,7 +4,7 @@ use super::mint_uuid_v7;
 use super::screen::LastPage;
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, money as reads};
-use centraid_domain::money as fmt_money;
+use centraid_domain::money::{self as fmt_money, CURRENCIES as CURRENCY_CODES, currency_name};
 use centraid_domain::read::{Args, Read};
 use centraid_vault::commands::txn_import::{
     self as statement_import, ImportRow, SignChoice, csv as statement_csv, date::DateOrder,
@@ -100,7 +100,7 @@ pub const CASHFLOW: &str = "money/cashflow";
 pub const NEW_TXN: &str = "money/new";
 pub const IMPORT_CSV: &str = "money/import-csv";
 pub const ACCOUNTS: &str = "money/accounts";
-const CSV_NEW_ACCOUNT: &str = "new";
+const ADDED_ACCOUNT: &str = "new";
 pub const NEW_ACCOUNT: &str = "money/account/new";
 pub const BUDGETS: &str = "money/budgets";
 pub const RULES: &str = "money/rules";
@@ -201,8 +201,11 @@ pub fn registry() -> Registry {
                 }));
             }
             if let Some(rest) = key.strip_prefix("money/account/") {
+                if let Some(held) = rest.strip_prefix("new/currency/") {
+                    return Some(Box::new(CurrencyRoom::new(ADDED_ACCOUNT, held)));
+                }
                 if let Some(id) = rest.strip_suffix("/currency") {
-                    return Some(Box::new(CurrencyRoom::new(id.to_owned())));
+                    return Some(Box::new(CurrencyRoom::new(id, "")));
                 }
                 if let Some(id) = rest.strip_suffix("/checkpoint") {
                     return Some(Box::new(CheckpointForm::new(id.to_owned())));
@@ -785,6 +788,10 @@ fn try_vault_currency(b: &mut Build<'_>) -> Result<String, super::door::Refused>
         .next()
         .map(|row| row.currency)
         .ok_or_else(|| super::door::Refused(shared::read_failed(EN)))
+}
+
+fn currency_label(code: &str) -> String {
+    currency_name(code).map_or_else(|| code.to_owned(), |name| format!("{code} · {name}"))
 }
 
 fn account_type_word(kind: AccountType) -> Option<String> {
@@ -4078,7 +4085,6 @@ struct CsvImportRoom {
     loaded: bool,
     account_id: String,
     account_picked: bool,
-    adding_account: Option<Option<String>>,
     profile_account_id: String,
     saved_profile: Option<statement_csv::SavedProfile>,
     remember_layout: bool,
@@ -4102,7 +4108,6 @@ impl Default for CsvImportRoom {
             loaded: false,
             account_id: String::new(),
             account_picked: false,
-            adding_account: None,
             profile_account_id: String::new(),
             saved_profile: None,
             remember_layout: false,
@@ -4303,16 +4308,6 @@ impl RoomScreen for CsvImportRoom {
                 .or_else(|| accounts.first().map(|account| account.id.clone()))
                 .unwrap_or_default();
         }
-        if let Some(before) = self.adding_account.clone() {
-            let added = last_used_account(b.door)
-                .filter(|id| Some(id) != before.as_ref())
-                .filter(|id| accounts.iter().any(|account| &account.id == id));
-            if let Some(added) = added {
-                self.account_id = added;
-                self.account_picked = true;
-                self.adding_account = None;
-            }
-        }
         if self.profile_account_id != self.account_id {
             self.saved_profile = if self.account_id.is_empty() {
                 None
@@ -4482,7 +4477,7 @@ impl RoomScreen for CsvImportRoom {
                 })
                 .collect();
             options.push(blocks::option(
-                CSV_NEW_ACCOUNT,
+                ADDED_ACCOUNT,
                 &words::new_account_title(EN),
                 false,
             ));
@@ -4753,6 +4748,11 @@ impl RoomScreen for CsvImportRoom {
         frame.ready(blocks_out).build()
     }
 
+    fn on_answer(&mut self, _: &dyn Door, answer: &str) {
+        answer.clone_into(&mut self.account_id);
+        self.account_picked = true;
+    }
+
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         match tag {
             "csv:done" => Outcome::pop(),
@@ -4852,14 +4852,10 @@ impl RoomScreen for CsvImportRoom {
                     _ => Outcome::refuse(&shared::attachment_unavailable(EN)),
                 }
             }
-            "csv:new_account" => {
-                self.adding_account = Some(last_used_account(e.door));
-                Outcome::push(NEW_ACCOUNT)
-            }
+            "csv:new_account" => Outcome::push(NEW_ACCOUNT),
             "csv:account" => {
                 if let Input::Option(option) = input {
-                    if option == CSV_NEW_ACCOUNT {
-                        self.adding_account = Some(last_used_account(e.door));
+                    if option == ADDED_ACCOUNT {
                         return Outcome::push(NEW_ACCOUNT);
                     }
                     self.import_result = None;
@@ -5294,8 +5290,7 @@ impl NewAccountForm {
             .fields
             .get_or("currency", &self.default_currency)
             .value()
-            .trim()
-            .to_uppercase();
+            .to_owned();
         let meaningful = !title.is_empty()
             || self.account_type != AccountType::Checking.as_str()
             || currency != self.default_currency;
@@ -5332,7 +5327,9 @@ impl RoomScreen for NewAccountForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let phone = b.door.currency();
         let default_currency = match try_vault_currency(b) {
+            Ok(_) if !phone.is_empty() => phone,
             Ok(currency) => currency,
             Err(refused) => {
                 return room(wire::RoomKind::Editor, &self.key())
@@ -5397,14 +5394,12 @@ impl RoomScreen for NewAccountForm {
                 })
                 .collect(),
         );
-        let currency = form::text(
+        let currency = form::item_pick(
             &mut b.sel,
-            &mut self.fields,
             "currency",
             &words::field_currency(EN),
-            wire::RoomTextKind::Line,
-            &default_currency,
-            3,
+            &currency_label(self.fields.get_or("currency", &default_currency).value()),
+            "currency",
         );
         let number = form::text(
             &mut b.sel,
@@ -5437,9 +5432,21 @@ impl RoomScreen for NewAccountForm {
             .build()
     }
 
+    fn on_answer(&mut self, door: &dyn Door, answer: &str) {
+        self.fields.set_str("currency", answer);
+        self.dirty = true;
+        self.persist_draft(door);
+    }
+
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         match tag {
-            "title" | "currency" | "number" => {
+            "currency" => Outcome::push(&format!(
+                "{NEW_ACCOUNT}/currency/{}",
+                self.fields
+                    .get_or("currency", &self.default_currency)
+                    .value()
+            )),
+            "title" | "number" => {
                 if let Input::Text(text) = input {
                     self.fields.set_str(tag, text);
                     self.dirty = true;
@@ -5463,10 +5470,9 @@ impl RoomScreen for NewAccountForm {
                 let title = self.fields.get_or("title", "").value().trim().to_owned();
                 let currency = self
                     .fields
-                    .get_or("currency", "USD")
+                    .get_or("currency", &self.default_currency)
                     .value()
-                    .trim()
-                    .to_uppercase();
+                    .to_owned();
                 let id = mint_uuid_v7(e.door.now_ms());
                 let mut input = json!({
                     "id": id,
@@ -5483,14 +5489,8 @@ impl RoomScreen for NewAccountForm {
                         save_last_used_account(e.door, &id);
                         self.clear_draft(e.door);
                         Outcome {
-                            nav: super::screen::Nav::Pop,
-                            status: Some(super::screen::Status {
-                                sentence: words::account_saved(EN),
-                                undo: done.undo,
-                                refused: false,
-                                seq: 0,
-                            }),
-                            ..Outcome::default()
+                            nav: super::screen::Nav::Answer(id),
+                            ..Outcome::done(&words::account_saved(EN), done.undo)
                         }
                     }
                     Err(refused) => Outcome::refuse(&refused.0),
@@ -5744,149 +5744,182 @@ impl RoomScreen for AccountDetailRoom {
 
 struct CurrencyRoom {
     id: String,
-    fields: Fields,
-    confirming: bool,
+    held: String,
+    wanted: Option<String>,
 }
 
 impl CurrencyRoom {
-    fn new(id: String) -> Self {
+    fn new(id: &str, held: &str) -> Self {
         Self {
-            id,
-            fields: Fields::default(),
-            confirming: false,
+            id: id.to_owned(),
+            held: held.to_owned(),
+            wanted: None,
         }
+    }
+
+    fn row(sel: &mut Sel, code: &str, name: &str, held: bool) -> wire::RoomBlock {
+        blocks::row(
+            sel,
+            &format!("currency/{code}"),
+            name,
+            Handler::Tag(format!("currency:pick:{code}")),
+        )
+        .trailing(code, wire::RoomTone::Neutral)
+        .selected(held)
+        .into_block()
     }
 }
 
 impl RoomScreen for CurrencyRoom {
     fn key(&self) -> String {
-        format!("money/account/{}/currency", self.id)
+        if self.id == ADDED_ACCOUNT {
+            format!("{NEW_ACCOUNT}/currency/{}", self.held)
+        } else {
+            format!("money/account/{}/currency", self.id)
+        }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let acc = match b.run(&reads::ACCOUNT_BY_ID, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer.rows.into_iter().next(),
-            Err(refused) => {
-                return room(wire::RoomKind::Sheet, &self.key())
-                    .title(&words::currency_title(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
+        let title = if self.id == ADDED_ACCOUNT {
+            words::field_currency(EN)
+        } else {
+            words::currency_title(EN)
+        };
+        let sheet = room(wire::RoomKind::Sheet, &self.key()).title(&title);
+        if self.id != ADDED_ACCOUNT {
+            match b.run(&reads::ACCOUNT_BY_ID, &Args::new().text("id", &self.id)) {
+                Ok(answer) => match answer.rows.into_iter().next() {
+                    Some(account) => self.held = account.currency,
+                    None => {
+                        return sheet
+                            .ready(vec![blocks::empty(
+                                glyph("Coin", "app.money"),
+                                &words::account_not_found(EN),
+                                "",
+                                None,
+                            )])
+                            .build();
+                    }
+                },
+                Err(refused) => {
+                    return sheet
+                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                        .build();
+                }
             }
-        };
-        let Some(acc) = acc else {
-            return room(wire::RoomKind::Sheet, &self.key())
-                .title(&words::currency_title(EN))
-                .ready(vec![blocks::empty(
-                    glyph("Coin", "app.money"),
-                    &words::account_not_found(EN),
-                    "",
-                    None,
-                )])
-                .build();
-        };
-        let acc_name = acc.title.clone();
-        let current = acc.currency.clone();
-
-        let target = self
-            .fields
-            .get_or("currency", &current)
-            .value()
-            .trim()
-            .to_uppercase();
-
-        if self.confirming {
+        }
+        if let Some(wanted) = &self.wanted {
             let confirm = blocks::confirm(
                 &mut b.sel,
                 Confirm {
                     class: wire::RoomConfirmClass::Outlined,
-                    title: &fill(&words::currency_confirm_title(EN), &[("currency", &target)]),
-                    body: &fill(&words::currency_confirm_body(EN), &[("currency", &target)]),
-                    warning: &fill(
-                        &words::currency_confirm_warning(EN),
-                        &[("account", &acc_name)],
-                    ),
+                    title: &fill(&words::currency_confirm_title(EN), &[("currency", wanted)]),
+                    body: &fill(&words::currency_confirm_body(EN), &[("currency", wanted)]),
+                    warning: "",
                     confirm_label: &words::currency_confirm_action(EN),
                     confirm: Handler::Tag("currency:apply".to_owned()),
                     cancel_label: &shared::kit_cancel(EN),
                     cancel: Handler::Tag("currency:back".to_owned()),
                 },
             );
-            return room(wire::RoomKind::Sheet, &self.key())
-                .title(&words::currency_title(EN))
-                .ready(vec![confirm])
-                .build();
+            return sheet.ready(vec![confirm]).build();
         }
 
-        let field = form::text(
+        let used = match read_all_app_pages(b, &reads::CURRENCIES) {
+            Ok(rows) => rows.into_iter().map(|row| row.currency),
+            Err(refused) => {
+                return sheet
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let mut first: Vec<String> = Vec::new();
+        for code in used.chain([b.door.currency()]) {
+            if !first.contains(&code) {
+                first.push(code);
+            }
+        }
+        let term =
+            b.ui.fields
+                .value("search")
+                .unwrap_or("")
+                .trim()
+                .to_lowercase();
+        let search = form::text(
             &mut b.sel,
-            &mut self.fields,
-            "currency",
-            &words::field_currency(EN),
-            wire::RoomTextKind::Line,
-            &current,
-            3,
+            &mut b.ui.fields,
+            "search",
+            "",
+            wire::RoomTextKind::Search,
+            "",
+            60,
         )
-        .required();
-        let save = Save::Explicit(form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &words::currency_confirm_action(EN),
-                save: Handler::Tag("currency:confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Tag("currency:cancel".to_owned()),
-                save_enabled: target.len() == 3 && target != current,
-                dirty: target != current,
-                drafted: false,
-            },
-        ));
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::currency_title(EN))
-            .ready(vec![form::form(vec![field.build()], Vec::new(), save)])
-            .build()
+        .hint(&words::currency_search(EN))
+        .build();
+        let mut content = vec![form::form(vec![search], Vec::new(), Save::None)];
+        let found = |code: &str, name: &str| {
+            code.to_lowercase().starts_with(&term) || name.to_lowercase().contains(&term)
+        };
+        let sel = &mut b.sel;
+        let firsts: Vec<wire::RoomBlock> = first
+            .iter()
+            .filter_map(|code| Some((code.as_str(), currency_name(code)?)))
+            .filter(|(code, name)| found(code, name))
+            .map(|(code, name)| Self::row(sel, code, name, code == self.held))
+            .collect();
+        let rest: Vec<wire::RoomBlock> = CURRENCY_CODES
+            .iter()
+            .filter(|(code, name)| !first.iter().any(|held| held == code) && found(code, name))
+            .map(|(code, name)| Self::row(sel, code, name, *code == self.held))
+            .collect();
+        if firsts.is_empty() && rest.is_empty() {
+            content.push(blocks::empty(
+                glyph("Search", "app.money"),
+                &words::empty_search_title(EN),
+                &fill(
+                    &words::currency_no_match(EN),
+                    &[("term", b.ui.fields.value("search").unwrap_or("").trim())],
+                ),
+                None,
+            ));
+        }
+        for (id, heading, rows) in [
+            ("section/first", String::new(), firsts),
+            ("section/rest", words::currency_all(EN), rest),
+        ] {
+            if !rows.is_empty() {
+                content.push(
+                    blocks::section(&mut b.sel, id, &heading)
+                        .blocks(rows)
+                        .into_block(),
+                );
+            }
+        }
+        sheet.ready(content).build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        match tag {
-            "currency" => {
-                if let Input::Text(text) = input {
-                    self.fields.set_str("currency", &text.to_uppercase());
-                }
-                Outcome::default()
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if let Some(code) = tag.strip_prefix("currency:pick:") {
+            if self.id == ADDED_ACCOUNT {
+                return Outcome::answer(code);
             }
-            "currency:confirm" => {
-                self.confirming = true;
-                Outcome::default()
+            if code == self.held {
+                return Outcome::pop();
             }
-            "currency:back" => {
-                self.confirming = false;
-                Outcome::default()
-            }
-            "currency:cancel" => Outcome::pop(),
-            "currency:apply" => {
-                let target = self
-                    .fields
-                    .get_or("currency", "")
-                    .value()
-                    .trim()
-                    .to_uppercase();
+            self.wanted = Some(code.to_owned());
+            return Outcome::default();
+        }
+        match (tag, self.wanted.take()) {
+            ("currency:apply", Some(wanted)) => {
                 match e.door.act(&Act::new(
                     "account.edit/currency",
-                    json!({ "id": self.id, "currency": target }),
+                    json!({ "id": self.id, "currency": wanted }),
                 )) {
                     Ok(done) => Outcome {
                         nav: super::screen::Nav::Pop,
-                        status: Some(super::screen::Status {
-                            sentence: words::currency_changed(EN),
-                            undo: done.undo,
-                            refused: false,
-                            seq: 0,
-                        }),
-                        ..Outcome::default()
+                        ..Outcome::done(&words::currency_changed(EN), done.undo)
                     },
-                    Err(refused) => {
-                        self.confirming = false;
-                        Outcome::refuse(&refused.0)
-                    }
+                    Err(refused) => Outcome::refuse(&refused.0),
                 }
             }
             _ => Outcome::default(),

@@ -42,6 +42,7 @@ pub struct RoomRuntime {
     platform: Mutex<String>,
     biometry: Mutex<String>,
     first_weekday: AtomicU32,
+    currency: Mutex<String>,
     photo_delete_supported: AtomicBool,
     time_zone: Mutex<Option<String>>,
     facts: Mutex<Option<wire::RoomDeviceFacts>>,
@@ -67,6 +68,7 @@ impl RoomRuntime {
             platform: Mutex::new(String::new()),
             biometry: Mutex::new(String::new()),
             first_weekday: AtomicU32::new(1),
+            currency: Mutex::new(String::new()),
             photo_delete_supported: AtomicBool::new(false),
             time_zone: Mutex::new(None),
             facts: Mutex::new(None),
@@ -433,6 +435,14 @@ impl Door for CtxDoor<'_> {
             && super::follow::status(self, "camera_roll").is_none_or(|status| {
                 status.blocked == wire::FollowGrant::Unspecified as i32 && !status.incomplete
             })
+    }
+
+    fn currency(&self) -> String {
+        self.runtime
+            .currency
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn first_weekday(&self) -> u32 {
@@ -1253,6 +1263,11 @@ impl RoomHost for RoomRuntime {
                 if (1..=7).contains(&open.first_weekday) {
                     self.first_weekday
                         .store(open.first_weekday, Ordering::Release);
+                }
+                if centraid_domain::money::currency_name(&open.currency).is_some() {
+                    open.currency.clone_into(
+                        &mut self.currency.lock().unwrap_or_else(PoisonError::into_inner),
+                    );
                 }
                 if !open.biometry.is_empty() {
                     open.biometry.clone_into(

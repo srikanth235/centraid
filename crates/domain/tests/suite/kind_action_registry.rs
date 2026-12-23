@@ -1084,21 +1084,26 @@ fn a_currency_change_is_its_own_inverse_and_an_earlier_version_rescales_too() {
         "account.add",
         json!({ "title": "Everyday", "type": "checking", "currency": "USD", "opening_minor": 12_300, "opening_on": "2026-01-01" }),
     );
-    let figure = || -> (String, i64) {
+    world.made(
+        "txn.add",
+        json!({ "account_id": account, "posted_on": "2026-01-02", "amount_minor": -1_200, "title": "Tea" }),
+    );
+    let figure = || -> (String, i64, i64) {
         let connection =
             Connection::open_with_flags(world.vault.path(), OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .expect("a file");
         connection
             .query_row(
-                "SELECT currency, opening_minor FROM account WHERE id = ?1",
+                "SELECT a.currency, a.opening_minor, t.amount_minor
+                   FROM account a JOIN txn t ON t.account_id = a.id WHERE a.id = ?1",
                 [centraid_vault::id::parse_id_bytes(&account)
                     .expect("id")
                     .as_slice()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .expect("a row")
     };
-    assert_eq!(figure(), ("USD".to_owned(), 12_300));
+    assert_eq!(figure(), ("USD".to_owned(), 12_300, -1_200));
     let change = ACTIONS
         .iter()
         .find(|row| row.name() == "account.edit/currency")
@@ -1106,28 +1111,19 @@ fn a_currency_change_is_its_own_inverse_and_an_earlier_version_rescales_too() {
     world.ok(change.command, json!({ "id": account, "currency": "JPY" }));
     assert_eq!(
         figure(),
-        ("JPY".to_owned(), 123),
+        ("JPY".to_owned(), 123, -12),
         "every figure kept in the account is rescaled"
     );
     // Undo: the inverse account.edit, carrying the old currency.
     let back = inverse_of("account.edit/currency");
     assert_eq!(back.command, "account.edit");
-    world.ok(back.command, json!({ "id": account, "currency": "USD" }));
-    assert_eq!(figure(), ("USD".to_owned(), 12_300));
-    // Restoring an earlier version that changes the currency goes through the same rescale.
-    world.ok(change.command, json!({ "id": account, "currency": "JPY" }));
-    assert_eq!(figure().0, "JPY");
-    let restore = ACTIONS
-        .iter()
-        .find(|row| row.name() == "history.restore_version")
-        .expect("a restore");
-    let earliest = {
+    let revision = |end: &str| {
         let connection =
             Connection::open_with_flags(world.vault.path(), OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .expect("a file");
         connection
             .query_row(
-                "SELECT min(seq) FROM revision WHERE entity_id = ?1",
+                &format!("SELECT {end}(seq) FROM revision WHERE entity_id = ?1"),
                 [centraid_vault::id::parse_id_bytes(&account)
                     .expect("id")
                     .as_slice()],
@@ -1135,10 +1131,23 @@ fn a_currency_change_is_its_own_inverse_and_an_earlier_version_rescales_too() {
             )
             .expect("a revision")
     };
-    world.ok(restore.command, json!({ "id": account, "seq": earliest }));
+    world.ok(back.command, json!({ "id": account, "currency": "USD" }));
+    let in_yen = revision("max");
+    assert_eq!(figure(), ("USD".to_owned(), 12_300, -1_200));
+    // Restoring an earlier version that changes the currency goes through the same rescale.
+    world.ok(change.command, json!({ "id": account, "currency": "JPY" }));
+    assert_eq!(figure().0, "JPY");
+    let restore = ACTIONS
+        .iter()
+        .find(|row| row.name() == "history.restore_version")
+        .expect("a restore");
+    world.ok(
+        restore.command,
+        json!({ "id": account, "seq": revision("min") }),
+    );
     assert_eq!(
         figure(),
-        ("USD".to_owned(), 12_300),
+        ("USD".to_owned(), 12_300, -1_200),
         "never a bare column write"
     );
     // A relabel that would lose a fraction is refused, and writes nothing.
@@ -1148,5 +1157,8 @@ fn a_currency_change_is_its_own_inverse_and_an_earlier_version_rescales_too() {
     );
     let refused = world.run(change.command, json!({ "id": account, "currency": "JPY" }));
     assert_ne!(refused.status, centraid_vault::CommandStatus::Executed);
-    assert_eq!(figure(), ("USD".to_owned(), 12_345));
+    assert_eq!(figure(), ("USD".to_owned(), 12_345, -1_200));
+    let refused = world.run(restore.command, json!({ "id": account, "seq": in_yen }));
+    assert_ne!(refused.status, centraid_vault::CommandStatus::Executed);
+    assert_eq!(figure(), ("USD".to_owned(), 12_345, -1_200));
 }

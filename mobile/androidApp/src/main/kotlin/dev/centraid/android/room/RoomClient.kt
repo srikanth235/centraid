@@ -144,6 +144,7 @@ internal class RoomClient internal constructor(
                                 photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                                 biometry = biometry,
                                 first_weekday = firstWeekday(),
+                                currency = regionCurrency(),
                             ),
                         ),
                     ),
@@ -415,6 +416,7 @@ internal class RoomClient internal constructor(
                 photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                 biometry = biometry,
                 first_weekday = firstWeekday(),
+                currency = regionCurrency(),
                 owner_vault_id = ownerVaultId,
             ),
         )
@@ -782,6 +784,10 @@ internal fun appearanceValue(found: Boolean, json: String): String {
 
 /** The region's first day of the week as the ISO weekday the core counts in (1 Monday … 7 Sunday). */
 internal fun firstWeekday(): Int = (java.util.Calendar.getInstance().firstDayOfWeek + 5) % 7 + 1
+
+/** The ISO 4217 code of the region's currency; empty where the region has none. */
+internal fun regionCurrency(): String =
+    runCatching { java.util.Currency.getInstance(java.util.Locale.getDefault())?.currencyCode }.getOrNull().orEmpty()
 
 /** What a room draws from its bytes: a photograph, and a document's PDF page. */
 internal fun drawsWhole(mediaType: String): Boolean =

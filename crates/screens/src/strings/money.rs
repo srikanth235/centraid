@@ -281,8 +281,10 @@ catalog! {
     plain currency_title = ("Change currency", "Change currency");
     plain currency_confirm_title = ("Change currency to {currency}?", "Change currency to {currency}?");
     plain currency_confirm_body = ("Amounts keep their numbers and change to {currency}. If any amount would lose its decimals, nothing changes.", "Amounts keep their numbers and change to {currency}. If any amount would lose its decimals, nothing changes.");
-    plain currency_confirm_warning = ("This rescales every line in {account}.", "This rescales every line in {account}.");
     plain currency_confirm_action = ("Change currency", "Change currency");
+    plain currency_search = ("Search currencies", "Search currencies");
+    plain currency_all = ("All currencies", "All currencies");
+    plain currency_no_match = ("No currency matches “{term}”.", "No currency matches “{term}”.");
     plain currency_changed = ("Currency changed", "Currency changed");
 
     plain checkpoint_title = ("Record checkpoint", "Record checkpoint");

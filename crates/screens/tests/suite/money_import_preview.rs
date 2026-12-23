@@ -543,17 +543,17 @@ fn an_import_with_no_account_makes_one_and_goes_on_with_the_same_file() {
             "{}",
             rendered(&form)
         );
-        for (field, value) in [("title", name), ("currency", currency)] {
-            send_all(
-                &handle,
-                form.instance,
-                wire::room_event::Kind::Change(wire::RoomChange {
-                    selector_id: format!("field/{field}"),
-                    seq: 1,
-                    value: Some(wire::room_change::Value::Text(value.to_owned())),
-                }),
-            );
-        }
+        send_all(
+            &handle,
+            form.instance,
+            wire::room_event::Kind::Change(wire::RoomChange {
+                selector_id: "field/title".to_owned(),
+                seq: 1,
+                value: Some(wire::room_change::Value::Text(name.to_owned())),
+            }),
+        );
+        let list = last(send_all(&handle, form.instance, tap("field/currency")));
+        send_all(&handle, list.instance, tap(&format!("currency/{currency}")));
         let shown = send_all(&handle, form.instance, tap("form/save"));
         let back = shown
             .shown

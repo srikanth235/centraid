@@ -2320,6 +2320,8 @@ message RoomOpen {
   string biometry = 9;
   // The region's first day of the week as an ISO weekday (1 Monday … 7 Sunday). 0 keeps the last one told.
   uint32 first_weekday = 10;
+  // The currency the phone's region uses, as an ISO 4217 code. Empty keeps the last one told.
+  string currency = 11;
 }
 
 message RoomSend {

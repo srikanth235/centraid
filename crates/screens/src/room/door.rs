@@ -275,6 +275,11 @@ pub trait Door {
         None
     }
 
+    /// The currency the phone's region uses, as an ISO 4217 code; empty until the phone says it.
+    fn currency(&self) -> String {
+        String::new()
+    }
+
     /// The ISO weekday (1 Monday … 7 Sunday) the phone's region starts its weeks on.
     fn first_weekday(&self) -> u32 {
         1

@@ -33,6 +33,8 @@ pub enum Nav {
     Push(String),
     Ask(String),
     Pop,
+    /// Pop, and tell the room under it what the member chose here (`RoomScreen::on_answer`).
+    Answer(String),
     /// Pop, and close the rooms under it that belong to the record with this id.
     Leave(String),
     Replace(String),
@@ -108,6 +110,14 @@ impl Outcome {
             nav: Nav::Pop,
             status: None,
             effect: None,
+        }
+    }
+
+    #[must_use]
+    pub fn answer(answer: &str) -> Self {
+        Self {
+            nav: Nav::Answer(answer.to_owned()),
+            ..Self::default()
         }
     }
 
@@ -376,6 +386,11 @@ pub trait RoomScreen: Send {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         let _ = (e, tag, input);
         Outcome::default()
+    }
+
+    /// A room opened from this one closed with an answer ([`Nav::Answer`]); it is drawn again next.
+    fn on_answer(&mut self, door: &dyn Door, answer: &str) {
+        let _ = (door, answer);
     }
 
     /// The assistant's stream (`Event.assist`). `Some` draws the room again, with the outcome's

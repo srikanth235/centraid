@@ -90,6 +90,11 @@ fn pre_restore_pair(ctx: &CommandCtx<'_, '_>, id: &str, seq: i64) -> Result<Opti
     if fixed && is_statement_line(connection, id)? {
         return Ok(Some(STATEMENT_LINE_SAYS.to_owned()));
     }
+    if let Some(was) = history::other_currency(&wanted, &now)
+        && let Some(sentence) = crate::commands::money::rescale_sentence(connection, id, was)?
+    {
+        return Ok(Some(sentence));
+    }
     let category: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM entity WHERE id = ?1 AND kind = 'category')",
         [id_bytes],
@@ -792,6 +797,11 @@ fn pre_undo(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let Some(now) = history::current_state(ctx.connection(), id)? else {
         return Ok(None);
     };
+    if let Some(was) = history::other_currency(&wanted, &now)
+        && let Some(sentence) = crate::commands::money::rescale_sentence(ctx.connection(), id, was)?
+    {
+        return Ok(Some(sentence));
+    }
     if category
         && wanted.pointer("/entity/title") != now.pointer("/entity/title")
         && let Some(title) = wanted

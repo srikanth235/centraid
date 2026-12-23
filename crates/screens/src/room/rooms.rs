@@ -854,6 +854,17 @@ impl Rooms {
                 }
             }
             Nav::Pop => self.pop(door, tab)?,
+            Nav::Answer(answer) => {
+                if let Some(under) = from.checked_sub(1)
+                    && let Some(entry) = self
+                        .stacks
+                        .get_mut(tab)
+                        .and_then(|stack| stack.get_mut(under))
+                {
+                    entry.screen.on_answer(door, &answer);
+                }
+                self.pop(door, tab)?
+            }
             Nav::Leave(id) => self.leave(door, tab, &id)?,
             Nav::Stay => self
                 .top(tab)

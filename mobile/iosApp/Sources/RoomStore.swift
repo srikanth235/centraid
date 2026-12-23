@@ -371,6 +371,7 @@ final class RoomStore: ObservableObject {
         open.photoDeleteSupported = Self.photoDeleteSupported
         open.biometry = Self.biometry
         open.firstWeekday = Self.firstWeekday
+        open.currency = Locale.current.currency?.identifier ?? ""
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .open(open)
         await sendRoomRequest(roomReq)
@@ -389,6 +390,7 @@ final class RoomStore: ObservableObject {
         open.photoDeleteSupported = Self.photoDeleteSupported
         open.biometry = Self.biometry
         open.firstWeekday = Self.firstWeekday
+        open.currency = Locale.current.currency?.identifier ?? ""
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .open(open)
         await sendRoomRequest(roomReq)

@@ -198,6 +198,10 @@ fn an_account_has_a_type_from_the_lookup_and_an_origin_only_when_a_statement_nee
         w.one::<String>("SELECT ref FROM origin WHERE fills = ?1", &[&plain]),
         plain
     );
+    assert_eq!(
+        w.refused("account.edit", json!({ "id": plain, "currency": "ZZZ" })),
+        "Choose a real currency, like USD."
+    );
     // A type is a label: any row of the lookup, and a rename keeps the origin's label in step.
     w.ok(
         "account.edit",
