@@ -522,6 +522,7 @@ catalog! {
     plain odd_titles = ("Are these right?", "Are these right?");
     plain odd_unusual = ("That’s unusual for {name}.", "That’s unusual for {name}.");
     plain odd_last = ("Your last {name} was {value}.", "Your last {name} was {value}.");
+    plain odd_ahead = ("It hasn’t come yet.", "It hasn’t come yet.");
     plain odd_change = ("Change it", "Change it");
     plain odd_anyway = ("Save anyway", "Save anyway");
     plain value_not_a_number = ("Enter a number.", "Enter a number.");

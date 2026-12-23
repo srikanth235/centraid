@@ -30,6 +30,7 @@ mod forms_ready;
 mod golden_apps;
 mod golden_notes_docs;
 mod health_edit_form;
+mod health_everyday;
 mod health_vitals_period;
 mod history_rows;
 mod home_add;

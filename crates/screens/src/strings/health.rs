@@ -21,6 +21,7 @@ catalog! {
     plain typical_above = ("Above your typical {range}", "Above your typical {range}");
     plain typical_below = ("Below your typical {range}", "Below your typical {range}");
     plain typical_within = ("Within your typical {range}", "Within your typical {range}");
+    plain typical_range = ("Your typical {range}", "Your typical {range}");
     plain typical_one = ("Typical {value}", "Typical {value}");
     plain highlights = ("Highlights", "Highlights");
     plain highlight_steps_more = ("Over the last 30 days you walked {pct} more than the 30 days before.", "Over the last 30 days you walked {pct} more than the 30 days before.");
@@ -40,9 +41,10 @@ catalog! {
     plain trends_compare_year = ("Last year, against the year before", "Last year, against the year before");
     plain trends_delta_90 = ("{delta} against the 90 days before", "{delta} against the 90 days before");
     plain trends_delta_year = ("{delta} against the year before", "{delta} against the year before");
+    plain trends_thin_90 = ("Not enough data for 90 days yet.", "Not enough data for 90 days yet.");
+    plain trends_thin_year = ("Not enough data for a year yet.", "Not enough data for a year yet.");
     plain range_30_days = ("30 days", "30 days");
     plain range_90_days = ("90 days", "90 days");
-    plain trends_weight_latest = ("Latest {value}", "Latest {value}");
     plain range_week = ("Week", "Week");
     plain range_month = ("Month", "Month");
     plain range_six_months = ("6 months", "6 months");
@@ -115,19 +117,23 @@ catalog! {
     plain store_says = ("{store} says", "{store} says");
     plain take_store_value = ("Use {store}’s", "Use {store}’s");
     plain override_cleared = ("Restored phone figure", "Restored phone figure");
-    plain day_figures_title = ("Edit day figures", "Edit day figures");
-    plain day_figures_saved = ("Figures saved", "Figures saved");
+    plain day_figures_title = ("Figures for {day}", "Figures for {day}");
     plain day_figures_nothing = ("No figures changed.", "No figures changed.");
 
     plain workouts_title = ("Workouts", "Workouts");
     plain workouts_empty_body = ("Log a workout or connect your phone’s health data.", "Log a workout or connect your phone’s health data.");
+    plain workouts_empty_filtered = ("No workouts match these filters.", "No workouts match these filters.");
+    plain filter_section_show = ("Show", "Show");
+    plain filter_section_kind = ("Kind", "Kind");
+    plain filter_starred = ("Starred", "Starred");
     plain workout_new = ("New workout", "New workout");
     plain workout_edit = ("Edit workout", "Edit workout");
-    plain workout_saved = ("Workout saved", "Workout saved");
     plain workout_type_label = ("Type", "Type");
     plain workout_title_label = ("Title", "Title");
     plain workout_starts_label = ("Starts", "Starts");
-    plain day_field_sleep = ("Sleep (minutes)", "Sleep (minutes)");
+    plain day_field_day = ("Day", "Day");
+    plain day_field_sleep_hours = ("Sleep (hours)", "Sleep (hours)");
+    plain day_field_sleep_minutes = ("Sleep (minutes)", "Sleep (minutes)");
     plain day_field_energy = ("Active energy (kcal)", "Active energy (kcal)");
     plain day_field_exercise = ("Exercise (minutes)", "Exercise (minutes)");
     plain day_field_resting_hr = ("Resting heart rate (bpm)", "Resting heart rate (bpm)");
@@ -155,13 +161,13 @@ catalog! {
     plain workout_starts_required = ("Enter when the workout started.", "Enter when the workout started.");
 
     plain vitals_title = ("Vitals", "Vitals");
-    plain vitals_empty_body = ("Add a weight, blood pressure, glucose or temperature reading.", "Add a weight, blood pressure, glucose or temperature reading.");
+    plain vitals_latest = ("Latest", "Latest");
     plain vitals_chart_summary = ("{metric} readings", "{metric} readings");
     plain vitals_chart_empty = ("No {metric} readings yet.", "No {metric} readings yet.");
     plain reading_add = ("Add reading", "Add reading");
     plain reading_add_first = ("Add a reading", "Add a reading");
     plain reading_edit = ("Edit reading", "Edit reading");
-    plain reading_saved = ("Reading saved", "Reading saved");
+    plain reading_added = ("{metric} added", "{metric} added");
     plain reading_metric_label = ("Measurement", "Measurement");
     plain reading_value_label = ("Value", "Value");
     plain reading_weight_kg = ("Weight (kg)", "Weight (kg)");
@@ -181,7 +187,12 @@ catalog! {
     counted kind_workouts = ("{n} workout", "{n} workouts");
     plain kind_rename = ("Rename", "Rename");
     plain kind_merge = ("Merge into…", "Merge into…");
-    plain kind_merge_pick_title = ("Merge into", "Merge into");
+    plain kind_merge_pick_title = ("Merge “{name}” into", "Merge “{name}” into");
+    plain kind_new = ("New workout kind", "New workout kind");
+    plain kind_added = ("“{name}” added", "“{name}” added");
+    plain kind_delete_title = ("Delete “{name}”?", "Delete “{name}”?");
+    plain kind_delete_body = ("No workout uses it.", "No workout uses it.");
+    plain kind_deleted = ("“{name}” deleted", "“{name}” deleted");
 
     plain mentioned_heading = ("Mentioned in", "Mentioned in");
 }

@@ -23,10 +23,10 @@ use serde_json::{Map, Value as Json};
 use crate::commands::edge::{self, Extras};
 use crate::commands::entity::{self, STALE_GUARD, lookup_live, require, with_rev};
 use crate::commands::follow::{Gone, Match, OriginRow, SystemMap, canonical_instants};
-use crate::commands::tag::ensure_concept;
+use crate::commands::tag::{ensure_concept, find_concept};
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::{Result, VaultError};
-use crate::model::{Kind, Rel};
+use crate::model::{Kind, Rel, fold_label};
 
 /// The most a workout's own words may weigh: a size budget, the command's on purpose (a column's
 /// CHECK would have to be migrated to tune it).
@@ -778,8 +778,26 @@ pub fn followed_by(connection: &rusqlite::Connection, id: &str) -> Result<Option
         .optional()?)
 }
 
+fn pre_new_kind(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let title = ctx.required_str("title")?;
+    if fold_label(title).is_empty() {
+        return Ok(Some("A workout kind needs a name.".to_owned()));
+    }
+    Ok(find_concept(ctx.connection(), Kind::WorkoutKind, title)?
+        .map(|_| "There’s already a workout kind with that name.".to_owned()))
+}
+
+fn add_kind(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let id = ensure_concept(ctx, Kind::WorkoutKind, ctx.required_str("title")?)?;
+    Ok(serde_json::json!({ "id": id }))
+}
+
 #[must_use]
 pub fn definitions() -> Vec<CommandDefinition> {
+    const NEW_KIND: &[CommandCondition] = &[CommandCondition {
+        predicate: "workout_kind_is_new_and_named",
+        check: pre_new_kind,
+    }];
     const LOG: &[CommandCondition] = &[CommandCondition {
         predicate: "a_workout_starts_on_a_day_and_does_not_end_before_in_a_place_with_people",
         check: pre_log,
@@ -861,6 +879,21 @@ pub fn definitions() -> Vec<CommandDefinition> {
             Idempotency::Idempotent,
             EDIT,
             edit,
+        ),
+        CommandDefinition::plain(
+            "workout_kind.add",
+            "workout_kind",
+            r#"{
+              "type": "object",
+              "required": ["title"],
+              "additionalProperties": false,
+              "properties": {
+                "title": { "type": "string", "minLength": 1, "maxLength": 40 }
+              }
+            }"#,
+            Idempotency::Once,
+            NEW_KIND,
+            add_kind,
         ),
     ]
 }

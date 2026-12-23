@@ -2086,6 +2086,14 @@ pub const ACTIONS: &[ActionDecl] = &[
         ("type", &["type"]),
     ]),
     act(
+        "workout_kind",
+        "add",
+        "workout_kind.add",
+        &[req("title", Ty::Text)],
+    )
+    .pair("entity.purge")
+    .hand(Handoff::Open),
+    act(
         "reading",
         "add",
         "reading.add",

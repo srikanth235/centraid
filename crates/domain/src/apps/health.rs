@@ -244,6 +244,25 @@ impl WorkoutKindRow {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkoutKindUse {
+    pub id: String,
+    pub title: String,
+    pub workouts: i64,
+    pub used: i64,
+}
+
+impl WorkoutKindUse {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            workouts: row.get("workouts")?,
+            used: row.get("used")?,
+        })
+    }
+}
+
 pub const DAY_TOTALS: Read<DayTotalRow> = read(
     ReadDecl {
         name: "health.day_totals",
@@ -333,6 +352,35 @@ pub const WORKOUTS: Read<WorkoutSummary> = read(
         params: &[],
         reads: &["activity"],
         across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_int("starts", "a"), desc_id("id", "b")],
+    },
+    WorkoutSummary::of,
+);
+
+/// [`WORKOUTS`] of the kinds in `kinds` (their keys, a line break around each; empty for every
+/// kind), only the starred ones when `starred_only` is 1.
+pub const WORKOUTS_FILTERED: Read<WorkoutSummary> = read(
+    ReadDecl {
+        name: "health.workouts_filtered",
+        shape: Shape::PagedList,
+        sql: "SELECT w.id, e.title, w.type_id, te.title AS type_title, w.starts, w.ends, w.offset_min, \
+                     w.moving_s, w.distance_m, w.energy_kcal, w.heart_bpm, w.climb_m, e.starred_at \
+              FROM activity w INDEXED BY activity_by_start \
+              JOIN entity e ON e.id = w.id \
+              JOIN entity te ON te.id = w.type_id \
+              JOIN grouping k ON k.id = w.type_id \
+              WHERE w.kind = 'workout' AND e.deleted_at IS NULL \
+                AND (:kinds = '' OR instr(:kinds, char(10) || k.key || char(10)) > 0) \
+                AND (:starred_only = 0 OR e.starred_at IS NOT NULL) \
+                AND (w.starts, w.id) < (:a, :b) \
+              ORDER BY w.starts DESC, w.id DESC LIMIT :n",
+        params: &[
+            param("kinds", ParamTy::Text),
+            param("starred_only", ParamTy::Int),
+        ],
+        reads: &["activity"],
+        across: &["entity", "grouping"],
         bound: DEFAULT_PAGE,
         cursor: &[desc_int("starts", "a"), desc_id("id", "b")],
     },
@@ -593,19 +641,25 @@ pub const WORKOUT_KINDS: Read<WorkoutKindRow> = read(
     WorkoutKindRow::of,
 );
 
-pub const WORKOUT_COUNT_BY_TYPE: Read<i64> = read(
+/// Every workout kind with the workouts it names; `used` counts the ones in the trash too.
+pub const WORKOUT_KIND_USE: Read<WorkoutKindUse> = read(
     ReadDecl {
-        name: "health.workout_count_by_type",
-        shape: Shape::Aggregate,
-        sql: "SELECT count(*) AS count FROM activity w JOIN entity e ON e.id = w.id \
-              WHERE w.kind = 'workout' AND w.type_id = :type_id AND e.deleted_at IS NULL",
-        params: &[param("type_id", ParamTy::Id)],
-        reads: &["activity"],
+        name: "health.workout_kind_use",
+        shape: Shape::BoundedChild,
+        sql: "SELECT c.id, e.title, \
+                     (SELECT count(*) FROM activity w JOIN entity we ON we.id = w.id \
+                       WHERE w.type_id = c.id AND w.kind = 'workout' AND we.deleted_at IS NULL) AS workouts, \
+                     (SELECT count(*) FROM activity w WHERE w.type_id = c.id) AS used \
+              FROM grouping c JOIN entity e ON e.id = c.id \
+              WHERE c.kind = 'workout_kind' AND e.deleted_at IS NULL \
+              ORDER BY c.key ASC LIMIT 101",
+        params: &[],
+        reads: &["grouping", "activity"],
         across: &["entity"],
-        bound: 1,
+        bound: 100,
         cursor: &[],
     },
-    |row| row.get("count"),
+    WorkoutKindUse::of,
 );
 
 pub const TRASH: Read<Trashed> = trash!("health.trash", "'workout', 'reading'");
@@ -692,6 +746,7 @@ pub const READS: &[ReadDecl] = &[
     METRIC_TREND.decl,
     METRIC_SPAN.decl,
     WORKOUTS.decl,
+    WORKOUTS_FILTERED.decl,
     WORKOUTS_IN_RANGE.decl,
     WORKOUT_BY_ID.decl,
     WORKOUT_NAMING.decl,
@@ -702,7 +757,7 @@ pub const READS: &[ReadDecl] = &[
     TRASH_NAMES.decl,
     TRASHED_NAME.decl,
     WORKOUT_KINDS.decl,
-    WORKOUT_COUNT_BY_TYPE.decl,
+    WORKOUT_KIND_USE.decl,
     TRASH.decl,
 ];
 

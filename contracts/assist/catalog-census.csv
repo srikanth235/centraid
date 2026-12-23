@@ -129,6 +129,7 @@ touch.log,touch,log,,touch.log,one,person day,pair:entity.trash,none,direct:log
 touch.edit,touch,edit,,touch.edit,one,,restore,none,handoff:open
 workout.log,workout,log,,workout.log,one,person day,pair:entity.trash,none,direct:create
 workout.edit,workout,edit,,workout.edit,one,,restore,none,direct:edit
+workout_kind.add,workout_kind,add,,workout_kind.add,one,,pair:entity.purge,none,handoff:open
 reading.add,reading,add,,reading.add,one,day,pair:entity.trash,none,handoff:open
 reading.edit,reading,edit,,reading.edit,one,,restore,none,handoff:open
 measurement.log,measurement,log,,measurement.log,one,day,pair:measurement.clear,none,direct:create

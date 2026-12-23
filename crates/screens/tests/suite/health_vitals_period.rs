@@ -140,13 +140,8 @@ fn vitals_show_one_period_at_a_time_and_say_when_it_holds_nothing() {
     let handle = phone(dir.path(), "vitals-period");
 
     let none = rendered(&open(&handle, "health/vitals"));
-    assert_eq!(
-        none.matches("Add a weight, blood pressure").count(),
-        1,
-        "{none}"
-    );
+    assert_eq!(none.matches("No weight readings yet.").count(), 1, "{none}");
     assert!(!none.contains("Nothing in this period"), "{none}");
-    assert!(!none.contains("readings yet."), "{none}");
     assert!(!none.contains("choice/period"), "{none}");
 
     weigh(&handle, "2026-11-10T07:00:00Z", 72.4, "recent");

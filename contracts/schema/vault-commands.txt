@@ -162,3 +162,4 @@ vault.export_all
 vault.rename
 workout.edit
 workout.log
+workout_kind.add

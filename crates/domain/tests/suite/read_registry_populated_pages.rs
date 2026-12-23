@@ -244,7 +244,8 @@ fn parameter_value(
             "year" => 2026,
             "now" => centraid_vault::clock::parse_iso_ms("2026-06-15T12:00:00.000Z").expect("now"),
             "days" => 90,
-            "pending_only" | "uncategorized_only" | "transfers_only" | "offset_min" => 0,
+            "pending_only" | "uncategorized_only" | "transfers_only" | "starred_only"
+            | "offset_min" => 0,
             "from_iso" | "from" => {
                 centraid_vault::clock::parse_iso_ms("2025-01-01T00:00:00.000Z").expect("from_iso")
             }
@@ -1088,6 +1089,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "entity.containers_by_kind",
                 "entity.titles_by_kind_page",
                 "health.workouts",
+                "health.workouts_filtered",
                 "health.workouts_in_range",
                 "health.readings_by_metric",
                 "health.latest_reading",

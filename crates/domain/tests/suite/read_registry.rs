@@ -7,7 +7,9 @@ use crate::common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_domain::READS;
-use centraid_domain::apps::{self, calendar, connected, entity, money, notes, people, shared};
+use centraid_domain::apps::{
+    self, calendar, connected, entity, health, money, notes, people, shared,
+};
 use centraid_domain::read::door::run_on;
 use centraid_domain::read::plan::{Allowlist, Finding};
 use centraid_domain::read::{
@@ -103,7 +105,7 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
     let world = World::new("app-read-plans");
     let reader = world.reader();
 
-    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 13] = [
+    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 14] = [
         (
             "people.reconnect_count",
             &people::RECONNECT_COUNT.decl,
@@ -144,6 +146,12 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
                 "origin_one_per_home",
                 "source_key (origin_id=? AND external_id=?)",
             ],
+            &["SCAN ", "USE TEMP B-TREE"],
+        ),
+        (
+            "health.workouts_filtered",
+            &health::WORKOUTS_FILTERED.decl,
+            &["activity_by_start (kind=? AND (starts,id)<(?,?))"],
             &["SCAN ", "USE TEMP B-TREE"],
         ),
         (
