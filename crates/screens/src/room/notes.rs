@@ -66,10 +66,7 @@ pub fn registry() -> Registry {
                 return Some(Box::new(NoteEditor::new_note(Some(id.to_owned()), None)));
             }
             if let Some(day) = key.strip_prefix("notes/new/journal/") {
-                return Some(Box::new(JournalEntryForm {
-                    day: day.to_owned(),
-                    error: None,
-                }));
+                return Some(Box::new(JournalEntryForm::new(day)));
             }
             if let Some(id) = key.strip_prefix("notes/trash/purge/") {
                 return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
@@ -1802,10 +1799,56 @@ impl RoomScreen for JournalList {
     }
 }
 
+const JOURNAL_DRAFT: &str = "journal";
+
 /// A journal entry: the day's mood and a few lines, both required.
 struct JournalEntryForm {
     day: String,
+    /// The day the entry is for: the page's, or the day the words kept unsaved were written for.
+    entry_day: String,
+    loaded: bool,
+    drafted: bool,
     error: Option<String>,
+}
+
+impl JournalEntryForm {
+    fn new(day: &str) -> Self {
+        Self {
+            day: day.to_owned(),
+            entry_day: day.to_owned(),
+            loaded: false,
+            drafted: false,
+            error: None,
+        }
+    }
+
+    fn load_draft(&mut self, b: &mut Build<'_>) {
+        let Some(held) = super::draft::read(b.door, JOURNAL_DRAFT) else {
+            return;
+        };
+        let text = |name: &str| held.get(name).and_then(serde_json::Value::as_str);
+        for name in ["mood", "entry"] {
+            b.ui.fields.get_or(name, text(name).unwrap_or_default());
+        }
+        if let Some(day) = text("day") {
+            day.clone_into(&mut self.entry_day);
+        }
+        self.drafted = true;
+    }
+
+    fn keep_draft(&mut self, e: &Event<'_>) {
+        let [mood, entry] = ["mood", "entry"].map(|name| e.ui.fields.value(name).unwrap_or(""));
+        if mood.trim().is_empty() && entry.trim().is_empty() {
+            super::draft::clear(e.door, JOURNAL_DRAFT);
+            self.drafted = false;
+            return;
+        }
+        self.drafted = super::draft::write(
+            e.door,
+            JOURNAL_DRAFT,
+            &json!({ "route": self.key(), "day": self.entry_day, "mood": mood, "entry": entry }),
+        );
+    }
 }
 
 impl RoomScreen for JournalEntryForm {
@@ -1814,6 +1857,9 @@ impl RoomScreen for JournalEntryForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if !std::mem::replace(&mut self.loaded, true) {
+            self.load_draft(b);
+        }
         let mood_sheet = super::mention::take(b, "mood");
         let entry_sheet = super::mention::take(b, "entry");
         let mood = form::text(
@@ -1857,7 +1903,7 @@ impl RoomScreen for JournalEntryForm {
                 cancel_label: &cancel_label,
                 save_enabled,
                 dirty: typed,
-                drafted: false,
+                drafted: self.drafted,
                 save: Handler::Tag("save".to_owned()),
                 cancel: Handler::Back,
             },
@@ -1867,16 +1913,23 @@ impl RoomScreen for JournalEntryForm {
             Vec::new(),
             Save::Explicit(save),
         );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::add_entry(EN))
-            .back(&mut b.sel, &words::title(EN))
+        let mut page = room(wire::RoomKind::Sheet, &self.key()).title(&words::add_entry(EN));
+        if self.entry_day != self.day {
+            page = page.subtitle(&crate::kit::civil::long_day(EN, &self.entry_day));
+        }
+        page.back(&mut b.sel, &words::title(EN))
             .ready(vec![block])
             .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag == "cancel" {
+            super::draft::clear(e.door, JOURNAL_DRAFT);
+            return Outcome::pop();
+        }
         if tag != "save" {
             super::mention::pick_any(&mut e.ui.fields, &["mood", "entry"], tag);
+            self.keep_draft(e);
             return Outcome::default();
         }
         let mood = e.ui.fields.value("mood").unwrap_or("").trim().to_owned();
@@ -1890,13 +1943,14 @@ impl RoomScreen for JournalEntryForm {
                 "id": mint_uuid_v7(e.door.now_ms()),
                 "title": "",
                 "body": entry,
-                "journal_on": self.day,
+                "journal_on": self.entry_day,
                 "mood": mood,
                 "mentions": e.ui.fields.pins_of(&["mood", "entry"]),
             }),
         );
         match e.door.act(&act) {
             Ok(done) => {
+                super::draft::clear(e.door, JOURNAL_DRAFT);
                 let mut out = Outcome::done(&words::entry_saved(EN), done.undo);
                 out.nav = super::screen::Nav::Pop;
                 out

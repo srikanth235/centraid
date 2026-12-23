@@ -91,6 +91,7 @@ const SEARCH_FIELD: &str = "search";
 /// intentionally absent: its values are never kept in a draft.
 const RESUMABLE_DRAFTS: &[(&str, &str)] = &[
     ("notebook", "notes/notebooks/new"),
+    ("journal", "notes/new/journal"),
     ("folder", "docs/folders/new"),
     ("document", "docs/new-text"),
     ("person", "people/new"),
@@ -165,6 +166,9 @@ fn draft_route(kind: &str, fields: &serde_json::Map<String, serde_json::Value>) 
                         .strip_prefix("calendar/new/")
                         .is_some_and(valid_iso_day)
             }
+            "journal" => route
+                .strip_prefix("notes/new/journal/")
+                .is_some_and(valid_iso_day),
             "checkpoint" => route
                 .strip_prefix("money/account/")
                 .and_then(|tail| tail.strip_suffix("/checkpoint"))
@@ -183,6 +187,7 @@ fn draft_route(kind: &str, fields: &serde_json::Map<String, serde_json::Value>) 
             .and_then(serde_json::Value::as_str)
             .filter(|id| one_route_segment(id))
             .map(|id| format!("money/account/{id}/checkpoint")),
+        "journal" => None,
         _ => Some((*base).to_owned()),
     }
 }
@@ -324,6 +329,10 @@ impl Rooms {
             }
         }
         self.active_tab = Some(tab.to_owned());
+        let asked_in = (root && key == super::chat::CHAT)
+            .then(|| super::chat_draft::thread(door))
+            .flatten();
+        let key = asked_in.as_deref().unwrap_or(key);
         let shown = self.open_with_term(door, key, tab, root, None, source_tab.as_deref())?;
         // Home may initially render the welcome stage. Do not consume the cold-start check until
         // the actual Home room is shown (the welcome action replaces the same stack entry).
@@ -1435,7 +1444,7 @@ fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
             None => Then::Nothing,
         },
         Some(E::Tap(tap)) => {
-            if leaves_edits(entry, &tap.selector_id) {
+            if leaves_edits(entry, &tap.selector_id, door) {
                 ask_to_discard(entry)
             } else {
                 dispatch(entry, &tap.selector_id, &Input::Tap, door)
@@ -1494,11 +1503,14 @@ fn form_save(entry: &Entry) -> Option<&wire::RoomExplicitSave> {
     }
 }
 
-fn leaves_edits(entry: &Entry, selector: &str) -> bool {
+/// Whether a tap on `selector` would lose edits. Back from a new item leaves its draft, so only
+/// Cancel, which throws that away, asks.
+fn leaves_edits(entry: &Entry, selector: &str, door: &dyn Door) -> bool {
     form_save(entry).is_some_and(|save| {
         save.dirty
             && (save.cancel_selector_id == selector
-                || entry.handlers.get(selector) == Some(&Handler::Back))
+                || (entry.handlers.get(selector) == Some(&Handler::Back)
+                    && !draft_held(door, &entry.screen.key())))
     })
 }
 

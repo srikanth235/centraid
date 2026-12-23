@@ -1555,7 +1555,7 @@ fn the_empty_drawer_says_so_and_empty_chat_settings_keep_the_trash_row() {
 }
 
 #[test]
-fn unsent_draft_stays_in_the_open_room() {
+fn an_unsent_question_waits_in_its_chat() {
     let mut phone = phone(true);
     let _ = phone.open();
     let shown = phone.facts(wire::AssistNetwork::Wifi).unwrap();
@@ -1583,7 +1583,46 @@ fn unsent_draft_stays_in_the_open_room() {
         .unwrap()
         .draft
         .unwrap();
-    assert!(draft.value.is_empty());
+    assert_eq!(draft.value, "Unsent question");
+}
+
+#[test]
+fn chat_opens_on_the_chat_with_unsent_words() {
+    use crate::room_support::{command, open};
+    let phone = phone(true);
+    let id = command(
+        &phone.handle,
+        "thread.save_turn",
+        serde_json::json!({"turn":{"question":{"text":"Hello"},"answer":{"outcome":"answered","text":"Hi"}}}),
+        "saved",
+    )["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let _ = phone.facts(wire::AssistNetwork::Wifi);
+    let key = format!("chat/{id}");
+    let type_in = |shown: &wire::RoomShown, seq: u64, text: &str| {
+        let composer = thread(shown.room.as_ref().unwrap()).composer.unwrap();
+        phone.event(
+            shown.instance,
+            wire::room_event::Kind::Change(wire::RoomChange {
+                selector_id: composer.text_selector_id,
+                seq,
+                value: Some(wire::room_change::Value::Text(text.to_owned())),
+            }),
+        );
+    };
+    let shown = open(&phone.handle, &key, true);
+    type_in(&shown, 1, "And then");
+
+    let shown = open(&phone.handle, "chat", true);
+    assert_eq!(shown.room.as_ref().unwrap().key, key);
+    let composer = thread(shown.room.as_ref().unwrap()).composer.unwrap();
+    assert_eq!(composer.draft.unwrap().value, "And then");
+
+    type_in(&shown, 2, "");
+    let shown = open(&phone.handle, "chat", true);
+    assert_eq!(shown.room.as_ref().unwrap().key, "chat", "nothing waits");
 }
 
 #[test]

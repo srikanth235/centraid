@@ -117,6 +117,8 @@ pub(super) struct AssistChatState {
     next_turn_id: u64,
     live_turns: Vec<LiveTurn>,
     editing: Option<Last>,
+    /// What this phone keeps of the box: the chat it is kept for, and the words.
+    kept: Option<(Option<String>, String)>,
     in_place: bool,
     too_long: bool,
     pub(super) picked: Vec<wire::AssistAttachment>,
@@ -1270,6 +1272,12 @@ impl AssistChatState {
         e: &mut Event<'_>,
         event: &wire::AssistEvent,
     ) -> Option<Outcome> {
+        let answered = self.answer_assist(e, event);
+        self.keep_draft(e);
+        answered
+    }
+
+    fn answer_assist(&mut self, e: &mut Event<'_>, event: &wire::AssistEvent) -> Option<Outcome> {
         use wire::assist_event::Kind as K;
         if let Some(K::Loaded(status)) = &event.kind {
             if self.load != Some(Page::Loading) {
@@ -1726,10 +1734,50 @@ impl AssistChatState {
         }
     }
 
+    /// Put back what was typed here and not sent.
+    pub(super) fn restore_draft(&mut self, b: &mut super::screen::Build<'_>) {
+        if self.kept.is_some() {
+            return;
+        }
+        let typed = super::chat_draft::text(b.door, self.thread_id.as_deref());
+        if !typed.is_empty() && b.ui.fields.value(DRAFT).unwrap_or_default().is_empty() {
+            set_draft(&mut b.ui.fields, &typed);
+        }
+        self.kept = Some((self.thread_id.clone(), typed));
+    }
+
+    fn keep_draft(&mut self, e: &Event<'_>) {
+        let typed = e.ui.fields.value(DRAFT).unwrap_or_default();
+        let Some((thread, words)) = &self.kept else {
+            return;
+        };
+        if words == typed && *thread == self.thread_id {
+            return;
+        }
+        if *thread != self.thread_id {
+            super::chat_draft::keep(e.door, thread.as_deref(), "");
+        }
+        super::chat_draft::keep(e.door, self.thread_id.as_deref(), typed);
+        self.kept = Some((self.thread_id.clone(), typed.to_owned()));
+    }
+
     /// An event of the chat's own. `vault_last` is the newest stored question, for a reopened
     /// thread whose last turn an Edit or a Try again replaces.
-    #[allow(clippy::too_many_lines)]
     pub(super) fn handle_event(
+        &mut self,
+        e: &mut Event<'_>,
+        thread: Option<&str>,
+        vault_last: Option<&str>,
+        tag: &str,
+        input: &Input,
+    ) -> Option<Outcome> {
+        let answered = self.answer_event(e, thread, vault_last, tag, input);
+        self.keep_draft(e);
+        answered
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn answer_event(
         &mut self,
         e: &mut Event<'_>,
         thread: Option<&str>,

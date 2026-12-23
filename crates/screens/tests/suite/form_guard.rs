@@ -4,7 +4,9 @@
 use centraid_api_proto::core_v1 as wire;
 use serde_json::json;
 
-use super::promise_support::{command, last, open, phone, push, rendered, send, tap, text_change};
+use super::promise_support::{
+    bare_phone, command, last, open, phone, push, rendered, send, tap, text_change,
+};
 
 fn dismissed() -> wire::room_event::Kind {
     wire::room_event::Kind::Dismissed(wire::RoomDismissed {})
@@ -111,4 +113,116 @@ fn saving_a_new_folder_from_add_closes_the_add_sheet_too() {
     send(&handle, &form, text_change("field/name", 1, "Papers"));
     let after = last(send(&handle, &form, tap("form/save")));
     assert_eq!(key(&after), "docs", "{}", rendered(&after));
+}
+
+/// The app closed and opened again over the same files.
+fn closed_and_opened(
+    handle: centraid_core::Handle,
+    dir: &std::path::Path,
+) -> centraid_core::Handle {
+    handle.close();
+    let handle = bare_phone(dir, "guard-again");
+    centraid_screens::attach(&handle);
+    handle
+}
+
+#[test]
+fn a_new_reminder_and_a_journal_entry_outlive_back_and_closing_the_app() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "guard-new");
+
+    let inbox = open(&handle, "reminders/inbox");
+    let row = last(send(&handle, &inbox, tap("key/add")));
+    send(&handle, &row, text_change("field/quick", 1, "Buy stamps"));
+
+    let entry = "notes/new/journal/2026-11-04";
+    open(&handle, "notes/journal");
+    let form = push(&handle, entry);
+    send(&handle, &form, text_change("field/entry", 1, "A long walk"));
+    let left = last(send(&handle, &form, tap("back")));
+    assert_eq!(key(&left), "notes/journal", "{}", rendered(&left));
+
+    let handle = closed_and_opened(handle, dir.path());
+    let inbox = open(&handle, "reminders/inbox");
+    let row = last(send(&handle, &inbox, tap("key/add")));
+    assert!(rendered(&row).contains("Buy stamps"), "{}", rendered(&row));
+    send(&handle, &row, tap("capture/return"));
+    let inbox = open(&handle, "reminders/inbox");
+    let row = last(send(&handle, &inbox, tap("key/add")));
+    assert_eq!(
+        rendered(&row).matches("Buy stamps").count(),
+        1,
+        "added, and no longer waiting: {}",
+        rendered(&row)
+    );
+
+    open(&handle, "notes/journal");
+    let form = push(&handle, "notes/new/journal/2026-11-05");
+    let drawn = rendered(&form);
+    assert!(drawn.contains("A long walk"), "{drawn}");
+    assert!(drawn.contains("4 November"), "it names its day: {drawn}");
+    let form = last(send(&handle, &form, text_change("field/mood", 2, "calm")));
+    send(&handle, &form, tap("form/save"));
+    let form = rendered(&push(&handle, "notes/new/journal/2026-11-05"));
+    assert!(!form.contains("A long walk"), "{form}");
+}
+
+#[test]
+fn every_small_edit_form_asks_once_before_it_throws_words_away() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "guard-small");
+    let id = |name: &str, input: serde_json::Value| {
+        command(&handle, name, input, name)["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned()
+    };
+    let task = id("task.add", json!({ "title": "Errand" }));
+    let list = id(
+        "container.create",
+        json!({ "kind": "task_list", "title": "Home" }),
+    );
+    let category = id("category.add", json!({ "title": "Books" }));
+    let rule = id(
+        "rule.add",
+        json!({ "match": "contains", "text": "BOOK", "category_id": category }),
+    );
+    let thread = command(
+        &handle,
+        "thread.save_turn",
+        json!({"turn":{"question":{"text":"Hello"},"answer":{"outcome":"answered","text":"Hi"}}}),
+        "chat",
+    )["thread_id"]
+        .as_str()
+        .expect("a chat")
+        .to_owned();
+    for (page, field) in [
+        (format!("reminders/task/{task}/edit"), "field/title"),
+        (format!("reminders/list/{list}/sections/new"), "field/title"),
+        (
+            format!("money/category/{category}/edit"),
+            "field/category-name",
+        ),
+        (format!("money/rule/{rule}/edit"), "field/rule-text"),
+        ("health/day/2026-01-05/edit".to_owned(), "field/steps"),
+        (format!("chat/{thread}/rename"), "field/title"),
+    ] {
+        open(&handle, "home");
+        let form = push(&handle, &page);
+        assert!(
+            rendered(&form).contains(&format!("#{field}")),
+            "{page}: {}",
+            rendered(&form)
+        );
+        send(&handle, &form, text_change(field, 1, "4321"));
+        for leave in [tap("form/cancel"), dismissed()] {
+            let asked = last(send(&handle, &form, leave));
+            assert!(
+                rendered(&asked).contains(QUESTION),
+                "{page}: {}",
+                rendered(&asked)
+            );
+            send(&handle, &asked, tap("confirm/no"));
+        }
+    }
 }

@@ -486,6 +486,7 @@ fn thread_block(
 ) -> wire::RoomBlock {
     let earlier = history.is_some_and(|history| history.earlier);
     assist.prepare(b.door);
+    assist.restore_draft(b);
     messages.extend(assist.messages(b));
     assist.decorate(
         &mut b.sel,

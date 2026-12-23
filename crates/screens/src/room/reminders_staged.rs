@@ -25,6 +25,7 @@ const NOTES: &str = "capture_notes";
 const TIMES: [&str; 3] = ["09:00", "13:00", "18:00"];
 const LIST_ROWS: usize = 4;
 const INBOX: &str = "inbox";
+const DRAFT: &str = "quick_task";
 
 #[derive(Default)]
 struct Staged {
@@ -96,6 +97,47 @@ fn save(fields: &mut super::field::Fields, staged: &Staged) {
                        "list": staged.list, "list_name": staged.list_name, "star": staged.star,
                        "linking": staged.linking, "links": links, "photo": photo });
     fields.reset(STATE, held.to_string());
+}
+
+/// Whether `tag` is typing in the row.
+pub(super) fn writes(tag: &str) -> bool {
+    [QUICK, NOTES].contains(&tag)
+}
+
+/// Keep the row's words and choices on this phone until they are added. A photo is not kept: its
+/// bytes are not the vault's yet.
+pub(super) fn keep(e: &mut Event<'_>) {
+    let [typed, note] = [QUICK, NOTES].map(|name| e.ui.fields.value(name).unwrap_or("").to_owned());
+    if typed.trim().is_empty() && note.trim().is_empty() {
+        super::draft::clear(e.door, DRAFT);
+        return;
+    }
+    let mut state: Value =
+        serde_json::from_str(e.ui.fields.value(STATE).unwrap_or("")).unwrap_or_default();
+    if let Some(state) = state.as_object_mut() {
+        for part in ["photo", "panel", "linking"] {
+            state.remove(part);
+        }
+    }
+    super::draft::write(
+        e.door,
+        DRAFT,
+        &json!({ "typed": typed, "note": note, "state": state.to_string() }),
+    );
+}
+
+/// Put back what an earlier row was left holding.
+pub(super) fn restore(e: &mut Event<'_>) {
+    if !e.ui.fields.value(QUICK).unwrap_or("").is_empty() {
+        return;
+    }
+    let Some(held) = super::draft::read(e.door, DRAFT) else {
+        return;
+    };
+    for (name, part) in [(QUICK, "typed"), (NOTES, "note"), (STATE, "state")] {
+        let text = held.get(part).and_then(Value::as_str).unwrap_or_default();
+        e.ui.fields.reset(name, text);
+    }
 }
 
 /// The title with its `#tags` taken out, and the tags: a `#` opening a word, then letters, digits,

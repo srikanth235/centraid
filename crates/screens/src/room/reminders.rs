@@ -1504,6 +1504,24 @@ fn capture_on(
     input: &Input,
     landing: Landing<'_>,
 ) -> Option<Outcome> {
+    if tag == CAPTURE_OPEN {
+        staged::restore(e);
+    }
+    let answered = capture_answer(open, e, tag, input, landing);
+    if answered.is_some() || staged::writes(tag) {
+        staged::keep(e);
+    }
+    answered
+}
+
+/// Answers the inline row's own tags; `None` for any other tag.
+fn capture_answer(
+    open: &mut bool,
+    e: &mut Event<'_>,
+    tag: &str,
+    input: &Input,
+    landing: Landing<'_>,
+) -> Option<Outcome> {
     if let Some(outcome) = staged::on(e, tag)
         .or_else(|| staged::pick_hash(e, tag))
         .or_else(|| staged::photo_picked(e, tag, input))
