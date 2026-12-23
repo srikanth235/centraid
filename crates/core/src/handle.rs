@@ -4276,15 +4276,13 @@ fn refuse_a_damaged_shelf(dir: &std::path::Path) -> Result<()> {
         let mut sibling_probes = 0usize;
         for file in &files {
             match centraid_vault::Vault::probe_shelf_entry(file) {
-                Ok(Some(id)) if id == active_id => {
-                    return match centraid_vault::Vault::open(file) {
-                        Ok(_) => Ok(()),
-                        Err(error @ centraid_vault::VaultError::Damaged { .. }) => {
-                            Err(CoreError::Vault(error))
-                        }
-                        Err(_) => Ok(()),
-                    };
-                }
+                // A restore can stand beside the damaged copy it replaced: keep looking for it.
+                Ok(Some(id)) if id == active_id => match centraid_vault::Vault::open(file) {
+                    Err(error @ centraid_vault::VaultError::Damaged { .. }) => {
+                        damaged.get_or_insert(error);
+                    }
+                    _ => return Ok(()),
+                },
                 Ok(_) => {
                     sibling_probes = sibling_probes.saturating_add(1);
                 }

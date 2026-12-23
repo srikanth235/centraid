@@ -16,7 +16,7 @@ A superseded phone may take the vault back only by the ordinary restore, started
 
 Open the vault as soon as records are restored, even if media is unreachable. Resume interrupted work. Fetch thumbnails, then originals newest first or on demand (2026-11-23, #1209). Consult the [phone implementation](../../../crates/core/src/phone) and [restore tests](../../../crates/core/tests/suite/restore_edges.rs).
 
-When the vault or its key cannot be read, the member may restore a separate copy after confirming. The unreadable store and vault stay on the phone and the restore never deletes them. A device secret store that cannot be read is set aside for a new empty one, only for that confirmed restore, so a later launch still says Vault locked (#1301, 2026-12-22).
+When the vault or its key cannot be read, the member may restore a separate copy after confirming. The unreadable store and vault stay on the phone and the restore never deletes them. A device secret store that cannot be read is set aside for a new empty one, only for that confirmed restore, so a later launch still says Vault locked (#1301, 2026-12-22). A damaged copy standing beside a restored vault of the same identity moves to `.damaged` once the restored one opens, ends its warning, and is kept.
 
 ## Keeping or removing originals
 

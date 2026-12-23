@@ -378,6 +378,79 @@ fn a_missing_foreground_reports_damage_and_keeps_the_healthy_sibling_open() {
     assert_eq!(std::fs::metadata(file).unwrap().len(), 16384);
 }
 
+/// One row page of the vault in `home` overwritten: it does not open, and still says which it is.
+fn damage(home: &std::path::Path) -> Vec<u8> {
+    let file = home.join("vault.db");
+    let (size, root) = {
+        let pinned = centraid_vault::pagesource::PinnedPages::begin(&file).unwrap();
+        let at = (
+            pinned.page_size(),
+            pinned.root_page("person").unwrap().unwrap(),
+        );
+        pinned.end().unwrap();
+        at
+    };
+    let mut bytes = std::fs::read(&file).unwrap();
+    let page = usize::try_from(root - 1).unwrap() * usize::try_from(size).unwrap();
+    bytes[page + 3..page + 11].fill(0xff);
+    std::fs::write(&file, &bytes).unwrap();
+    bytes
+}
+
+fn launch_problems(phone: &Phone) -> usize {
+    phone
+        .driver
+        .effects
+        .iter()
+        .filter(|req| {
+            matches!(
+                req.effect.as_ref().and_then(|e| e.kind.as_ref()),
+                Some(wire::effect::Kind::Announce(note)) if note.topic.starts_with("vault.")
+            )
+        })
+        .count()
+}
+
+#[test]
+fn a_damaged_copy_is_kept_out_of_the_way_once_its_restored_vault_opens() {
+    for (damaged, restored) in [("a", "b"), ("b", "a")] {
+        let dir = scratch();
+        let id = lay_down(&dir, damaged, "Mine");
+        std::fs::create_dir_all(dir.join(restored)).unwrap();
+        std::fs::copy(
+            dir.join(damaged).join("vault.db"),
+            dir.join(restored).join("vault.db"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("shelf.foreground"), &id).unwrap();
+        let bad = damage(&dir.join(damaged));
+        for _ in 0..2 {
+            let mut phone = Phone::on(&dir, None);
+            phone.launch();
+            assert_eq!(phone.ids().as_slice(), std::slice::from_ref(&id));
+            assert_eq!(launch_problems(&phone), 0);
+        }
+        let kept: Vec<_> = std::fs::read_dir(dir.join(".damaged"))
+            .unwrap()
+            .map(|entry| std::fs::read(entry.unwrap().path().join("vault.db")).unwrap())
+            .collect();
+        assert!(kept == [bad], "the damaged copy is kept as it was");
+    }
+}
+
+#[test]
+fn a_damaged_vault_with_no_restored_copy_stays_where_it_is_and_is_said() {
+    let dir = scratch();
+    lay_down(&dir, "mine", "Mine");
+    let other = lay_down(&dir, "other", "Other");
+    damage(&dir.join("mine"));
+    let mut phone = Phone::on(&dir, None);
+    phone.launch();
+    answer_launch_prompt(&mut phone, "vault.partial-damage");
+    assert_eq!(phone.ids(), [other]);
+    assert!(dir.join("mine/vault.db").exists() && !dir.join(".damaged").exists());
+}
+
 #[test]
 fn sample_files_added_after_encryption_open_and_stay_encrypted() {
     let dir = scratch();

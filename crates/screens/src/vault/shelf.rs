@@ -337,6 +337,7 @@ impl Shelf {
         inner.damaged = false;
         inner.unavailable = false;
         let mut writes = Vec::new();
+        let mut damaged = Vec::new();
         for home in files::homes(front.dir()) {
             let file = home.join(files::VAULT_FILE);
             if let Err(error) = Core::recover_replacement(&file) {
@@ -358,7 +359,7 @@ impl Shelf {
             let probe = match Core::open(CoreConfig::new(&file).opening_existing()) {
                 Ok(probe) => probe,
                 Err(CoreError::Vault(VaultError::Damaged { .. })) => {
-                    inner.damaged = true;
+                    damaged.push(file);
                     continue;
                 }
                 Err(CoreError::Vault(
@@ -400,6 +401,19 @@ impl Shelf {
                 name,
                 marker,
             });
+        }
+        // A DAMAGED COPY OF A VAULT THAT OPENED HERE was restored beside: the restored one just
+        // passed the whole check of an open, so this one is moved out of the shelf and kept.
+        for file in damaged {
+            let restored = centraid_vault::Vault::probe_shelf_entry(&file)
+                .ok()
+                .flatten()
+                .is_some_and(|id| inner.surveyed.iter().any(|seen| seen.vault_id == id));
+            if !restored {
+                inner.damaged = true;
+            } else if let Err(error) = files::set_aside(front.dir(), &file) {
+                tracing::warn!(%error, "a damaged copy of a restored vault could not be moved");
+            }
         }
         // THE DEMO SEED'S INDEX for a vault no marker or cache speaks for.
         if front.dev_seed.is_some() {
