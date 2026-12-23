@@ -69,9 +69,9 @@ const NAMED_KIND_PROB: f32 = 0.6;
 const NO_OPEN_TASK: &str = "I couldn't find an open reminder for that, so nothing changed.";
 const UNASKED_RESTORE: &str =
     "I only take something out of Trash when you ask me to restore it, so nothing changed.";
-const LOW_MARGIN_WRITE_PROB: f32 = 0.65;
+const LOW_MARGIN_WRITE_PROB: f32 = 0.80;
 const LOW_MARGIN_DESTRUCTIVE_PROB: f32 = 0.80;
-const LOW_MARGIN_READ_PROB: f32 = 0.55;
+const LOW_MARGIN_READ_PROB: f32 = 0.80;
 const LOW_MARGIN_SCALAR_PROB: f32 = 0.70;
 const MAX_OR_BRANCHES: usize = 4;
 const MAX_COMBINED_DAYS: usize = 14;
@@ -589,7 +589,7 @@ impl TurnEngine {
             return Ok(outcome);
         }
 
-        if matches!(stmt, Statement::Do(_))
+        if matches!(stmt, Statement::Do(_) | Statement::Clarify)
             && !is_compose_request(user_text)
             && is_external_send_request(user_text)
         {
@@ -779,7 +779,9 @@ impl TurnEngine {
             return Ok(outcome);
         }
 
-        state.prev_stmt = Some(stmt.to_string());
+        if !matches!(stmt, Statement::Clarify) {
+            state.prev_stmt = Some(stmt.to_string());
+        }
         trace.selected_ir = Some(stmt.to_string());
 
         let mut guard_status = Some("passed".to_owned());
@@ -908,7 +910,6 @@ impl TurnEngine {
                         door,
                         state,
                         tz,
-                        None,
                         &mut guard_status,
                         &mut executed_query,
                         on_event,
@@ -945,6 +946,16 @@ impl TurnEngine {
                         &mut guard_status,
                         on_event,
                     )?
+                }
+            }
+            Statement::Clarify => {
+                guard_status = Some("model_clarify".to_owned());
+                TurnOutcome::Answered {
+                    text: "Could you clarify what you'd like me to look up or change? Name the app (such as Money, Calendar, Reminders, Notes, Documents, People, Photos, or Health) and any specific item or date.".to_owned(),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
                 }
             }
             Statement::Select(SelectStmt::FreeAt(t)) => Self::run_free_at(
@@ -1015,15 +1026,30 @@ impl TurnEngine {
                 let low_margin = prob.is_some_and(|p| p < LOW_MARGIN_READ_PROB);
                 if low_margin {
                     guard_status = Some("low_margin_read".to_owned());
-                }
-                if low_margin && leaves_out_a_number(user_text, &table_sel.to_string()) {
-                    let other = match alternate()? {
-                        Some(Statement::Select(SelectStmt::Table(other)))
+                    let other = match alternate() {
+                        Ok(Some(Statement::Select(SelectStmt::Table(other))))
                             if other.table == table_sel.table =>
                         {
-                            Some(other)
+                            let alt_stmt =
+                                Statement::Select(SelectStmt::Table(Box::new((*other).clone())));
+                            if unused_month(&alt_stmt, &lexed.months, now.date()).is_none()
+                                && ungrounded_temporal(
+                                    &alt_stmt,
+                                    user_text,
+                                    ocr_lines,
+                                    prev_stmt_before.as_deref(),
+                                    &now,
+                                )
+                                .is_none()
+                            {
+                                Some(other)
+                            } else {
+                                None
+                            }
                         }
-                        _ => None,
+                        Ok(_) => None,
+                        Err(ModelError::Cancelled) => return Err(ModelError::Cancelled),
+                        Err(_) => None,
                     };
                     self.clarify_low_margin_read(
                         &table_sel,
@@ -1043,7 +1069,6 @@ impl TurnEngine {
                         door,
                         state,
                         tz,
-                        (low_margin && !replaced).then_some(&mut alternate),
                         &mut guard_status,
                         &mut executed_query,
                         on_event,
@@ -1846,7 +1871,6 @@ impl TurnEngine {
         door: &dyn VaultDoor,
         state: &mut SessionState,
         tz: &str,
-        alternate: Option<&mut Alternate<'_>>,
         guard_status: &mut Option<String>,
         executed_query: &mut Option<String>,
         on_event: &mut dyn FnMut(TurnEvent),
@@ -1935,43 +1959,6 @@ impl TurnEngine {
                     } else {
                         with_header(&header, &detail)
                     };
-                }
-                if let Some(alternate) = alternate
-                    && let TurnOutcome::Answered {
-                        ref text,
-                        ref mut chips,
-                        ..
-                    } = outcome
-                {
-                    on_event(TurnEvent::Token(text.clone()));
-                    let other = match alternate() {
-                        Ok(other) => other,
-                        Err(ModelError::Cancelled) => return Err(ModelError::Cancelled),
-                        Err(_) => None,
-                    };
-                    if let Some(Statement::Select(SelectStmt::Table(other))) = other
-                        && other.table == sel.table
-                        && let CompiledSelect::Single(alt_query, alt_header) =
-                            compile_table_select(&other, table, user_text, now, door, state)
-                        && alt_query != query
-                        && let Some(chip_label) = alt_read_chip_label(
-                            kind_label(&table.kind_id, 2),
-                            &query,
-                            &alt_query,
-                            &header,
-                            &alt_header,
-                        )
-                        && let Ok(payload) = serde_json::to_string(&alt_query)
-                    {
-                        let chip = Chip {
-                            id: "alt_read".to_owned(),
-                            label: chip_label,
-                            kind: ChipKind::ResolveSlot,
-                            payload: format!("run_query={payload}"),
-                        };
-                        offer_query_chips(state, std::slice::from_ref(&chip));
-                        chips.push(chip);
-                    }
                 }
                 outcome
             }
@@ -4018,24 +4005,6 @@ fn offer_query_chips(state: &mut SessionState, chips: &[Chip]) {
     state.proposal_choices.extend_from_slice(chips);
 }
 
-fn leaves_out_a_number(user_text: &str, statement: &str) -> bool {
-    let numbers = |text: &str| -> BTreeSet<String> {
-        LexedTurn::extract(text, &[], None)
-            .numbers
-            .into_iter()
-            .map(|n| {
-                let n = if n.contains('.') {
-                    n.trim_end_matches('0').trim_end_matches('.')
-                } else {
-                    n.as_str()
-                };
-                n.trim_start_matches('0').to_owned()
-            })
-            .collect()
-    };
-    !numbers(user_text).is_subset(&numbers(statement))
-}
-
 fn restores_unasked(steps: &[DoStep], user_text: &str) -> bool {
     steps.iter().any(|s| s.op == "entity.restore") && !asks_to_restore(user_text)
 }
@@ -4048,6 +4017,18 @@ pub(crate) fn plain_answer(text: &str) -> TurnOutcome {
         guide: None,
         pending: None,
     }
+}
+
+fn dedupe_do_steps(steps: Vec<DoStep>) -> Vec<DoStep> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::with_capacity(steps.len());
+    for step in steps {
+        let key = step.to_string();
+        if seen.insert(key) {
+            out.push(step);
+        }
+    }
+    out
 }
 
 fn diff_do_choice_labels(

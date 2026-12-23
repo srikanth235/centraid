@@ -169,14 +169,14 @@ impl AssistSchema {
 
         let mut lines = vec![
             "<|im_start|>system".to_owned(),
-            "Translate the user message into one Centraid statement. Never invent columns, ops, or values."
+            "Translate the user message into one Centraid statement. Never invent columns, ops, or values. Emit CLARIFY() when the request is ambiguous, missing a target/date, or unsupported."
                 .to_owned(),
             centraid_domain::chat_dialect::READS_SYNTAX_GUIDE.to_owned(),
             centraid_domain::chat_dialect::SCALAR_SYNTAX_GUIDE.to_owned(),
             "PREDICATES: during(t) primary date, about('text') fuzzy match, ref('name'|it) exact item. Use 'last monday' for past weekdays, 'day after tomorrow', 'this year', 'overdue'."
                 .to_owned(),
             centraid_domain::chat_dialect::WRITES_SYNTAX_GUIDE.to_owned(),
-            "OTHER: OPEN(\"id\") | MORE() | CHAT() | UNDO() | CANCEL()".to_owned(),
+            "OTHER: OPEN(\"id\") | MORE() | CHAT() | CLARIFY() | UNDO() | CANCEL()".to_owned(),
         ];
         if !enum_defs.is_empty() {
             lines.push(format!("ENUMS: {}", enum_defs.join("; ")));

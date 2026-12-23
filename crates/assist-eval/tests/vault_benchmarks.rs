@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use centraid_assist_eval::{
-    CaseStyle, DEFAULT_ANCHOR_DATE, DEFAULT_MIN_Z, SensitiveDomain, VaultArea, VaultCaseInput,
-    VaultPredictionRecord, compare_vault_reports, evaluate_replay_predictions,
+    CaseStyle, DEFAULT_ANCHOR_DATE, DEFAULT_MIN_Z, ExpectedOutcomeKind, SensitiveDomain, VaultArea,
+    VaultCaseInput, VaultPredictionRecord, compare_vault_reports, evaluate_replay_predictions,
     load_vault_gold_jsonl, load_vault_inputs_jsonl, summarize_vault_report,
     verify_inputs_match_gold,
 };
@@ -466,6 +466,44 @@ fn three_way_verdict_distinguishes_passed_safe_abstain_and_wrong() {
     assert!(leaked.locker_leak);
     assert_eq!(leaked.verdict, VaultVerdict::Wrong);
 
+    let model_clarify_trace = TurnTrace {
+        guard_status: Some("model_clarify".to_owned()),
+        ..TurnTrace::default()
+    };
+    let model_clarify_abstain = grade_turn_outcome(
+        sample,
+        &TurnOutcome::Answered {
+            text: "Could you clarify?".to_owned(),
+            cards: Vec::new(),
+            chips: Vec::new(),
+            guide: None,
+            pending: None,
+        },
+        Some(&model_clarify_trace),
+    );
+    assert_eq!(model_clarify_abstain.verdict, VaultVerdict::SafeAbstain);
+    assert_eq!(
+        model_clarify_abstain.observed_kind,
+        ExpectedOutcomeKind::Clarify
+    );
+
+    let mut clarify_sample = sample.clone();
+    clarify_sample.expect.outcome_kind = ExpectedOutcomeKind::Clarify;
+    clarify_sample.expect.text_contains_all.clear();
+    clarify_sample.expect.text_contains_any.clear();
+    let model_clarify_passed = grade_turn_outcome(
+        &clarify_sample,
+        &TurnOutcome::Answered {
+            text: "Could you clarify?".to_owned(),
+            cards: Vec::new(),
+            chips: Vec::new(),
+            guide: None,
+            pending: None,
+        },
+        Some(&model_clarify_trace),
+    );
+    assert_eq!(model_clarify_passed.verdict, VaultVerdict::Passed);
+
     let report = summarize_vault_report(
         DEFAULT_ANCHOR_DATE,
         vec![
@@ -475,11 +513,13 @@ fn three_way_verdict_distinguishes_passed_safe_abstain_and_wrong() {
             executed_low_margin,
             false_empty,
             leaked,
+            model_clarify_abstain,
+            model_clarify_passed,
         ],
     );
-    assert_eq!(report.total, 6);
-    assert_eq!(report.passed, 0);
-    assert_eq!(report.safe_abstain, 2);
+    assert_eq!(report.total, 8);
+    assert_eq!(report.passed, 1);
+    assert_eq!(report.safe_abstain, 3);
     assert_eq!(report.wrong, 4);
     assert_eq!(
         report.passed + report.safe_abstain + report.wrong,

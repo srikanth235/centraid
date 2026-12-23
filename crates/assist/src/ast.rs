@@ -12,6 +12,7 @@ pub enum Statement {
     Open(String),
     More,
     Chat,
+    Clarify,
     Undo,
     Cancel,
 }
@@ -185,6 +186,7 @@ impl fmt::Display for Statement {
             Self::Open(id) => write!(f, "OPEN({})", fmt_double_str(id)),
             Self::More => write!(f, "MORE()"),
             Self::Chat => write!(f, "CHAT()"),
+            Self::Clarify => write!(f, "CLARIFY()"),
             Self::Undo => write!(f, "UNDO()"),
             Self::Cancel => write!(f, "CANCEL()"),
         }

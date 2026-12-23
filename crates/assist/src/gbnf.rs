@@ -262,6 +262,7 @@ pub fn compile_gbnf(
 
     root_alts.push(r#""MORE()""#);
     root_alts.push(r#""CHAT()""#);
+    root_alts.push(r#""CLARIFY()""#);
     root_alts.push(r#""UNDO()""#);
     root_alts.push(r#""CANCEL()""#);
 

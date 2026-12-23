@@ -425,7 +425,11 @@ pub fn validate_statement(stmt: &Statement, schema: &AssistSchema) -> Result<(),
                 Err(ParseError::Schema(format!("unknown guide `{id}`")))
             }
         }
-        Statement::More | Statement::Chat | Statement::Undo | Statement::Cancel => Ok(()),
+        Statement::More
+        | Statement::Chat
+        | Statement::Clarify
+        | Statement::Undo
+        | Statement::Cancel => Ok(()),
     }
 }
 
@@ -875,6 +879,11 @@ impl<'a> Parser<'a> {
             self.expect_char('(')?;
             self.expect_char(')')?;
             Ok(Statement::Chat)
+        } else if self.starts_with_ci_kw("CLARIFY") {
+            self.eat_kw("CLARIFY");
+            self.expect_char('(')?;
+            self.expect_char(')')?;
+            Ok(Statement::Clarify)
         } else if self.starts_with_ci_kw("UNDO") {
             self.eat_kw("UNDO");
             self.expect_char('(')?;
@@ -887,7 +896,7 @@ impl<'a> Parser<'a> {
             Ok(Statement::Cancel)
         } else {
             Err(self.err(&format!(
-                "{SELECT_KW}, {EVAL_KW}, do, OPEN, MORE, CHAT, UNDO, or CANCEL"
+                "{SELECT_KW}, {EVAL_KW}, do, OPEN, MORE, CHAT, CLARIFY, UNDO, or CANCEL"
             )))
         }
     }

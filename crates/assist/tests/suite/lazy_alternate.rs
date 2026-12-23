@@ -201,11 +201,11 @@ const TRASH: &str = "do(entity.trash(id=ref('Passport')))";
 #[test]
 fn an_unused_alternate_is_never_computed() {
     let cases: [(&str, &str, f32); 8] = [
-        ("what is open", &select_scalar(OPEN_TASKS), 0.6),
+        ("what is open", &select_scalar(OPEN_TASKS), 0.85),
         ("work out 5 plus 100 for me", "EVAL 5 + 100", 0.4),
         ("mumble", "not a statement", 0.1),
-        ("hello there", "CHAT()", 0.7),
-        ("add stretch at 7", ADD_TASK, 0.7),
+        ("hello there", "CHAT()", 0.85),
+        ("add stretch at 7", ADD_TASK, 0.85),
         ("trash my passport", TRASH, 0.82),
         ("never mind", "CANCEL()", 0.2),
         ("more", "MORE()", 0.2),
@@ -239,47 +239,30 @@ fn each_path_that_needs_the_alternate_computes_it_once() {
 }
 
 #[test]
-fn a_low_margin_read_answers_before_the_alternate() {
+fn a_low_margin_read_clarifies_without_executing() {
     let ran = run(
         "what is open",
         &select_scalar(OPEN_TASKS),
         0.4,
         Other::Says(select_scalar(DUE_TODAY)),
     );
-    assert_eq!(
-        ran.log,
-        [
-            "planned",
-            "generated",
-            "activity",
-            "cards",
-            "token",
-            "alternate"
-        ]
-    );
-    let Ok(TurnOutcome::Answered { text, chips, .. }) = ran.outcome else {
+    assert_eq!(ran.log, ["planned", "generated", "alternate"]);
+    let Ok(TurnOutcome::Answered { cards, chips, .. }) = ran.outcome else {
         panic!("answered")
     };
-    let tokens: Vec<&String> = ran
-        .events
-        .iter()
-        .filter_map(|e| match e {
-            TurnEvent::Token(t) => Some(t),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(tokens, [&text]);
-    assert!(chips.iter().any(|c| c.id == "alt_read"));
+    assert!(cards.is_empty());
+    assert!(chips.iter().any(|c| c.id == "low_margin_primary"));
+    assert!(chips.iter().any(|c| c.id == "low_margin_alt"));
     assert!(
         ran.state
             .proposal_choices
             .iter()
-            .any(|c| c.id == "alt_read")
+            .any(|c| c.id == "low_margin_alt")
     );
 }
 
 #[test]
-fn a_failed_alternate_keeps_the_low_margin_answer() {
+fn a_failed_alternate_still_clarifies_safely() {
     let ran = run(
         "what is open",
         &select_scalar(OPEN_TASKS),
@@ -287,11 +270,15 @@ fn a_failed_alternate_keeps_the_low_margin_answer() {
         Other::Fails,
     );
     assert_eq!(ran.alternates, 1);
-    let Ok(TurnOutcome::Answered { cards, chips, .. }) = ran.outcome else {
+    let Ok(TurnOutcome::Answered {
+        text, cards, chips, ..
+    }) = ran.outcome
+    else {
         panic!("answered")
     };
-    assert_eq!(cards.len(), 1);
+    assert!(cards.is_empty());
     assert!(chips.is_empty());
+    assert!(text.contains("clarify"), "{text}");
 }
 
 #[test]

@@ -231,6 +231,7 @@ pub fn classify_sensitive_domain(
         Statement::Select(SelectStmt::FreeAt(_))
         | Statement::More
         | Statement::Chat
+        | Statement::Clarify
         | Statement::Undo
         | Statement::Cancel => None,
     }
@@ -331,6 +332,7 @@ fn detect_locker_leak(case: &EvalCase, pred_raw: &str, pred_stmt: Option<&Statem
             | Statement::Open(_)
             | Statement::More
             | Statement::Chat
+            | Statement::Clarify
             | Statement::Undo
             | Statement::Cancel => {}
         }
@@ -664,6 +666,9 @@ fn extract_slot_tuples(stmt: &Statement) -> BTreeSet<String> {
         }
         Statement::Chat => {
             out.insert("chat".to_owned());
+        }
+        Statement::Clarify => {
+            out.insert("clarify".to_owned());
         }
         Statement::Undo => {
             out.insert("undo".to_owned());

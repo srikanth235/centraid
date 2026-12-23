@@ -369,6 +369,7 @@ mod tests {
             ("show more", "MORE()".to_owned(), false),
             ("undo that", "UNDO()".to_owned(), false),
             ("hey there", "CHAT()".to_owned(), false),
+            ("delete it", "CLARIFY()".to_owned(), false),
             (
                 "mark it done",
                 "do(task.complete(id=ref(it)))".to_owned(),

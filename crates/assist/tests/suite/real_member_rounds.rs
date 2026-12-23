@@ -607,9 +607,9 @@ fn round5_vault_cross_kind_free_at_and_low_margin_guard() {
         other => panic!("{other:?}"),
     }
 
-    for (prompt, clarifies) in [
-        ("what was my resting heart rate in 2019", true),
-        ("how is my resting heart rate looking", false),
+    for prompt in [
+        "what was my resting heart rate in 2019",
+        "how is my resting heart rate looking",
     ] {
         let m38 = ScriptedModel::low_margin(
             select_where("*", "daily_figures", "metric = 'resting_hr_bpm'"),
@@ -633,12 +633,8 @@ fn round5_vault_cross_kind_free_at_and_low_margin_guard() {
             .unwrap();
         match out_low {
             TurnOutcome::Answered { text, .. } => {
-                assert_eq!(text.contains("clarify"), clarifies, "{prompt}: {text}");
-                assert_eq!(
-                    door.queries.lock().unwrap().len() == before,
-                    clarifies,
-                    "{prompt}"
-                );
+                assert!(text.contains("clarify"), "{prompt}: {text}");
+                assert_eq!(door.queries.lock().unwrap().len(), before, "{prompt}");
                 assert_eq!(
                     state
                         .last_trace
@@ -3205,11 +3201,24 @@ fn typed_months_are_read_locked_and_used() {
     let evaluated = run_stmt("how many days are left in June", eval_expr("days('july')"));
     assert_eq!(evaluated.status, "month_unused", "{}", evaluated.text);
 
-    let offered = run_on(
+    let blocked_low = run_on(
         &Round5Door::new(),
         &ScriptedModel::low_margin(
             select_where("*", "events", "during('november')"),
             0.3,
+            Some(select_where("*", "events", "during('december')")),
+        ),
+        &mut SessionState::default(),
+        "meetings in november",
+    );
+    assert!(blocked_low.chips.is_empty(), "{:?}", blocked_low.chips);
+    assert!(blocked_low.queries.is_empty());
+
+    let offered = run_on(
+        &Round5Door::new(),
+        &ScriptedModel::low_margin(
+            select_where("*", "events", "during('november')"),
+            0.85,
             Some(select_where("*", "events", "during('december')")),
         ),
         &mut SessionState::default(),
@@ -3480,23 +3489,29 @@ fn date_spans_run_forward_from_the_earlier_date() {
 }
 
 #[test]
-fn a_sound_read_runs_despite_low_confidence() {
+fn low_margin_reads_clarify_instead_of_guessing() {
     let events = |when: &str| select_where("*", "events", &format!("during('{when}')"));
     let door = Round5Door::new();
-    let model = ScriptedModel::low_margin(events("tomorrow"), 0.3, Some(events("today")));
+    let confident = ScriptedModel::low_margin(events("tomorrow"), 0.85, Some(events("today")));
     let mut state = SessionState::default();
-    let ran = run_on(&door, &model, &mut state, "anything on the calendar");
-    assert_eq!(ran.status, "low_margin_read");
+    let ran = run_on(&door, &confident, &mut state, "anything on the calendar");
+    assert_eq!(ran.status, "passed");
     assert_eq!(text_filter(&ran.queries[0], "start"), "2026-12-18");
-    let chip = ran
-        .chips
-        .iter()
-        .find(|c| c.id == "alt_read")
-        .expect("the other reading is offered")
-        .clone();
-    door.queries.lock().unwrap().clear();
-    let tapped =
-        TurnEngine::compiled().handle_chip_tap(&chip, &door, &mut state, "UTC", &mut |_| {});
+
+    let low_model = ScriptedModel::low_margin(events("tomorrow"), 0.75, Some(events("today")));
+    let door = Round5Door::new();
+    let mut state = SessionState::default();
+    let clarified = run_on(&door, &low_model, &mut state, "anything on the calendar");
+    assert!(clarified.queries.is_empty(), "{}", clarified.text);
+    assert_eq!(clarified.status, "low_margin_read");
+    assert_eq!(clarified.chips.len(), 2, "{:?}", clarified.chips);
+    let tapped = TurnEngine::compiled().handle_chip_tap(
+        &clarified.chips[1],
+        &door,
+        &mut state,
+        "UTC",
+        &mut |_| {},
+    );
     assert!(matches!(tapped, TurnOutcome::Answered { .. }), "{tapped:?}");
     assert_eq!(
         text_filter(&door.queries.lock().unwrap()[0], "start"),
@@ -3505,7 +3520,11 @@ fn a_sound_read_runs_despite_low_confidence() {
 
     let grounded = run_on(
         &Round5Door::new(),
-        &ScriptedModel::low_margin(select_where("*", "transactions", "amount > 250"), 0.3, None),
+        &ScriptedModel::low_margin(
+            select_where("*", "transactions", "amount > 250"),
+            0.85,
+            None,
+        ),
         &mut SessionState::default(),
         "anything above 250",
     );
@@ -3515,7 +3534,7 @@ fn a_sound_read_runs_despite_low_confidence() {
     let mut state = SessionState::default();
     let unsure = run_on(
         &door,
-        &model,
+        &ScriptedModel::low_margin(events("tomorrow"), 0.3, Some(events("today"))),
         &mut state,
         "who headlined the festival in 1994",
     );
@@ -3972,4 +3991,82 @@ fn phase1_fail_closed_semantic_guards() {
 
     let ok_explain = run_stmt("explain compound interest simply", "CHAT()".to_owned());
     assert_eq!(ok_explain.status, "passed");
+}
+
+#[test]
+fn clarify_statement_parses_validates_and_abstains_without_clobbering_context() {
+    let engine = TurnEngine::compiled();
+    let parsed = parse_statement("CLARIFY()").expect("parse CLARIFY()");
+    assert_eq!(parsed, centraid_assist::ast::Statement::Clarify);
+    assert_eq!(parsed.to_string(), "CLARIFY()");
+    validate_statement(&parsed, engine.schema()).expect("validate CLARIFY()");
+
+    let lexed = LexedTurn::extract("delete it", &[], None);
+    let grammar = compile_gbnf(engine.schema(), &lexed, &[], false);
+    assert!(grammar.contains(r#""CLARIFY()""#), "{grammar}");
+
+    let door = Round5Door::new();
+    let mut state = SessionState {
+        prev_stmt: Some(select_where("*", "tasks", "status = 'open'")),
+        ..SessionState::default()
+    };
+    let out = engine
+        .run_turn(
+            &ScriptedModel::stmt("CLARIFY()"),
+            &door,
+            &mut state,
+            "delete it",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out {
+        TurnOutcome::Answered {
+            text,
+            cards,
+            chips,
+            guide,
+            pending,
+        } => {
+            assert!(text.contains("clarify"), "{text}");
+            assert!(cards.is_empty());
+            assert!(chips.is_empty());
+            assert!(guide.is_none());
+            assert!(pending.is_none());
+        }
+        other => panic!("{other:?}"),
+    }
+    let trace = state.last_trace.as_ref().expect("trace recorded");
+    assert_eq!(trace.guard_status.as_deref(), Some("model_clarify"));
+    assert!(trace.executed_query.is_none());
+    assert_eq!(
+        state.prev_stmt.as_deref(),
+        Some(select_where("*", "tasks", "status = 'open'").as_str())
+    );
+
+    let mut ext_state = SessionState::default();
+    let ext = engine
+        .run_turn(
+            &ScriptedModel::stmt("CLARIFY()"),
+            &door,
+            &mut ext_state,
+            "text Ada I'm running late",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(matches!(ext, TurnOutcome::Answered { .. }));
+    assert_eq!(
+        ext_state
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("external_send_boundary")
+    );
 }
