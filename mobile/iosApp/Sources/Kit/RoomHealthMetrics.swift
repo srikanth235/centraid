@@ -24,7 +24,7 @@ struct RoomHealthMetricsBlock: View {
                         if smallCardColumns == 2, index + 1 < small.count {
                             RoomHealthMetricCard(metric: small[index + 1], onTap: onTap)
                         } else if smallCardColumns == 2 {
-                            Spacer(minLength: 0)
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
                         }
                     }
                 }
