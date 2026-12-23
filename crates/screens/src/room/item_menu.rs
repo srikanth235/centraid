@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::screen::{Event, Outcome};
 use super::selector::{Act, Handler, Sel};
-use super::{blocks, organize, person_links};
+use super::{blocks, link_picker, organize};
 use crate::strings::{Locale, shared as words};
 
 const EN: Locale = Locale::En;
@@ -185,19 +185,14 @@ impl<'a> ItemMenu<'a> {
 
     #[must_use]
     pub fn link(mut self) -> Self {
-        let handler = Handler::Open(person_links::picker_route(
-            person_links::Tie::LinkedTo,
-            &self.id,
-        ));
-        self.link = vec![self.item("link-to", &words::link_add_row(EN), "Link", handler)];
+        self.link = vec![link_picker::menu_item(self.sel, &self.at, &self.id)];
         self
     }
 
     #[must_use]
-    pub fn moves(mut self, kind: &str) -> Self {
-        let id = format!("{}/move", self.at);
+    pub fn moves(mut self) -> Self {
         self.own
-            .extend(organize::move_item(self.sel, &id, kind, &[&self.id]));
+            .push(organize::move_one(self.sel, &self.at, &self.id));
         self
     }
 

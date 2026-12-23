@@ -20,7 +20,6 @@ pub fn next_page(shown: &wire::RoomShown) -> Option<String> {
             B::Section(section) => &section.next_page_selector_id,
             B::Trash(trash) => &trash.next_page_selector_id,
             B::PhotoGrid(grid) => &grid.next_page_selector_id,
-            B::MentionedIn(rows) => &rows.next_page_selector_id,
             _ => return None,
         };
         (!selector.is_empty()).then(|| selector.clone())
@@ -142,29 +141,20 @@ fn trash_pages_the_same_way() {
 }
 
 #[test]
-fn show_all_on_the_move_sheet_reaches_every_place() {
+fn the_move_sheet_pages_to_every_place() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "paging-move");
     containers(&handle, "notebook", 120);
     let note = notes(&handle, 1).remove(0);
-    let folded = open(&handle, &format!("move-to/{note}"));
     let places = "row #organize/move/";
-    let top = usize::from(rendered(&folded).contains("#organize/move/top"));
-    assert_eq!(count(&folded, places) - top, 2, "{}", rendered(&folded));
-    assert_eq!(
-        next_page(&folded),
-        None,
-        "nothing loads behind a folded list"
-    );
-
-    let mut shown = last(send(&handle, &folded, tap("organize/show-all")));
-    assert!(!rendered(&shown).contains("Show all"));
+    let mut shown = open(&handle, &format!("move-to/{note}"));
+    assert_eq!(count(&shown, places), 51, "{}", rendered(&shown));
     let mut asked = 0;
     while let Some(next) = next_page(&shown) {
         shown = last(send(&handle, &shown, tap(&next)));
         asked += 1;
     }
-    assert_eq!(count(&shown, places) - top, 120);
+    assert_eq!(count(&shown, places), 121);
     assert_eq!(asked, 2);
 }
 
@@ -321,11 +311,19 @@ fn every_tag_and_everything_tied_to_a_note_is_reached() {
     assert_eq!(count(&tags, "row #tag/"), 59, "{}", rendered(&tags));
     assert_eq!(asked, 1);
 
-    let details = open(&handle, &format!("notes/note/{}/linked", ids[0]));
+    let first = open(&handle, &format!("notes/note/{}/linked", ids[0]));
+    assert_eq!(count(&first, "row #linked/"), 50, "{}", rendered(&first));
+    let (details, asked) = to_the_end(&handle, first);
     assert_eq!(
         count(&details, "row #linked/"),
         59,
         "{}",
         rendered(&details)
+    );
+    assert_eq!(asked, 1);
+    let drawn = rendered(&details);
+    assert!(
+        drawn.find("#link/add") > drawn.rfind("row #linked/"),
+        "Link to… is the last row: {drawn}"
     );
 }

@@ -132,6 +132,17 @@ pub fn banner(title: &str, body: &str) -> wire::RoomBlock {
     }))
 }
 
+/// One sentence about what the phone keeps from this page, and the key that changes it.
+#[must_use]
+pub fn line(sentence: &str, action: Option<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Banner(wire::RoomBanner {
+        title: sentence.to_owned(),
+        tone: wire::RoomTone::Neutral as i32,
+        action,
+        ..Default::default()
+    }))
+}
+
 /// An amber band with `icon` before its words: what a member must know before going on.
 #[must_use]
 pub fn warning(icon: &str, text: &str) -> wire::RoomBlock {
@@ -797,6 +808,15 @@ impl Row {
         self
     }
 
+    /// A trailing Link key that joins the row's item to the page's own; `label` is what a screen
+    /// reader says.
+    #[must_use]
+    pub fn link_key(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
+        self.0.link_selector_id = sel.on(id, handler);
+        self.0.link_label = label.to_owned();
+        self
+    }
+
     /// A trailing (i) that opens the row's details; `label` is what a screen reader says.
     #[must_use]
     pub fn info_key(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
@@ -1453,25 +1473,6 @@ pub fn attachments(items: Vec<wire::RoomRow>, add: Option<wire::RoomMenu>) -> wi
         items,
         add,
         empty,
-    }))
-}
-
-#[must_use]
-pub fn linked(items: Vec<wire::RoomRow>) -> wire::RoomBlock {
-    let heading = if items.is_empty() {
-        String::new()
-    } else {
-        shared::footer_linked_to(EN)
-    };
-    block(B::Linked(wire::RoomLinked { heading, items }))
-}
-
-#[must_use]
-pub fn mentioned_in(heading: &str, items: Vec<wire::RoomRow>) -> wire::RoomBlock {
-    block(B::MentionedIn(wire::RoomMentionedIn {
-        heading: heading.to_owned(),
-        items,
-        ..Default::default()
     }))
 }
 

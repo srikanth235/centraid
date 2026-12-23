@@ -419,8 +419,40 @@ fn build_doc_row(
     } else {
         Handler::Open(format!("docs/doc/{id}"))
     };
-    let mut row = blocks::row(sel, &format!("{prefix}/{id}"), &doc.title, tap).selected(selected);
-    row = match style {
+    let mut row =
+        doc_look(door, sel, &format!("{prefix}/{id}"), doc, style, tap).selected(selected);
+    if !selecting {
+        let menu = doc_row_menu(sel, prefix, doc);
+        row = row.menu(menu).swipe(
+            sel,
+            &format!("{prefix}/{id}/swipe"),
+            &shared::trash_move(EN),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
+        );
+    }
+    row.into_block()
+}
+
+pub(super) fn library_look(
+    door: &dyn Door,
+    sel: &mut Sel,
+    key: &str,
+    doc: &reads::DocRow,
+    tap: Handler,
+) -> blocks::Row {
+    doc_look(door, sel, key, doc, RowStyle::Library, tap)
+}
+
+fn doc_look(
+    door: &dyn Door,
+    sel: &mut Sel,
+    key: &str,
+    doc: &reads::DocRow,
+    style: RowStyle,
+    tap: Handler,
+) -> blocks::Row {
+    let row = blocks::row(sel, key, &doc.title, tap);
+    match style {
         RowStyle::Library => {
             let glyph = kind_icon(super::doc_kind::kind_of(&doc.media_type, &doc.title));
             let kind_and_size = kind_size(&doc.media_type, &doc.title, doc.size);
@@ -442,17 +474,7 @@ fn build_doc_row(
                 kind_icon(super::doc_kind::kind_of(&doc.media_type, &doc.title)),
                 "docs",
             )),
-    };
-    if !selecting {
-        let menu = doc_row_menu(sel, prefix, doc);
-        row = row.menu(menu).swipe(
-            sel,
-            &format!("{prefix}/{id}/swipe"),
-            &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-        );
     }
-    row.into_block()
 }
 
 fn build_doc_card(
@@ -831,7 +853,7 @@ impl RoomScreen for DocsList {
 
         let mut content = Vec::new();
         if !term.is_empty() {
-            content = search_view::rows(&mut b.sel, b.ui, selecting);
+            content = search_view::rows(b, selecting);
             if content.is_empty() {
                 content.push(blocks::no_match("docs", &term));
             }
@@ -851,7 +873,6 @@ impl RoomScreen for DocsList {
                     hue: "docs",
                     sentence: home_words::first_open_docs(EN),
                     action: (Handler::Open(ADD_SHEET.to_owned()), add_label, "Plus"),
-                    refused: None,
                 },
             ));
         } else {
@@ -940,7 +961,7 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
             hue: "docs",
         },
         docs_band,
-        |b, _| search_view::rows(&mut b.sel, b.ui, false),
+        |b, _| search_view::rows(b, false),
     )
 }
 
@@ -1106,7 +1127,7 @@ impl RoomScreen for AddDocSheet {
 
 fn folder_menu<'a>(sel: &'a mut Sel, at: &str, id: &str) -> ItemMenu<'a> {
     ItemMenu::new(sel, at, id)
-        .moves("folder")
+        .moves()
         .trash(super::trash::move_question("docs", id))
 }
 
@@ -2067,30 +2088,6 @@ impl DocDetail {
     }
 }
 
-/// The items that link to a document and the ones that mention it are one "Mentioned in" list.
-fn mentioned_in(
-    linked: Option<wire::RoomBlock>,
-    mentioned: Option<wire::RoomBlock>,
-) -> Option<wire::RoomBlock> {
-    use wire::room_block::Kind;
-    let mut rows = match linked.and_then(|block| block.kind) {
-        Some(Kind::Linked(held)) => held.items,
-        _ => Vec::new(),
-    };
-    let mut held = match mentioned.and_then(|block| block.kind) {
-        Some(Kind::MentionedIn(held)) => held,
-        _ => wire::RoomMentionedIn::default(),
-    };
-    rows.append(&mut held.items);
-    (!rows.is_empty()).then(|| {
-        blocks::block(Kind::MentionedIn(wire::RoomMentionedIn {
-            heading: shared::footer_mentioned(EN),
-            items: rows,
-            ..held
-        }))
-    })
-}
-
 fn doc_menu<'a>(
     sel: &'a mut Sel,
     at: &str,
@@ -2102,7 +2099,7 @@ fn doc_menu<'a>(
     if let Some(edit) = edit {
         menu = menu.own("edit", &words::menu_edit(EN), "Pencil", edit);
     }
-    menu.moves("document")
+    menu.moves()
         .own(
             "about",
             &shared::people_about_menu(EN),
@@ -2309,8 +2306,7 @@ impl RoomScreen for DocDetail {
             super::person_links::Tie::About,
         ));
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
-            content.extend(mentioned_in(connected.linked, connected.mentioned));
-            content.extend(connected.unlinked);
+            content.extend(connected.linked);
             content.extend(connected.around);
         }
 
@@ -2420,7 +2416,7 @@ impl RoomScreen for DocDetail {
         if let Some(outcome) = self.on_editor(e, tag, input) {
             return outcome;
         }
-        if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
+        if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }
         if let Some(out) = super::attachments::on(e, tag, input, &self.id) {

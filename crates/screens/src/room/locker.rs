@@ -369,6 +369,32 @@ fn item_row(
     } else {
         Handler::Open(format!("locker/item/{id}"))
     };
+    let mut row = item_look(sel, &format!("row/{id}"), item, tap, today).selected(selected);
+    if !selecting {
+        row = row.menu(menu).swipe(
+            sel,
+            &format!("row/{id}/swipe"),
+            &shared::trash_move(EN),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
+        );
+    }
+    if item.compromised {
+        row = row.chip(blocks::chip(
+            &words::chip_compromised(EN),
+            wire::RoomTone::Warning,
+        ));
+    }
+    row.into_block()
+}
+
+/// What a Locker row says, without its menu and swipe. Only Locker's own pages draw it.
+pub(super) fn item_look(
+    sel: &mut Sel,
+    key: &str,
+    item: &reads::LockerItemSummary,
+    tap: Handler,
+    today: &str,
+) -> blocks::Row {
     let expires = item.card_expiry.as_deref().map(|date| {
         fill(
             &words::card_expires(EN),
@@ -385,29 +411,14 @@ fn item_row(
         Some(detail) => format!("{} · {detail}", type_label(&item.item_type)),
         None => type_label(&item.item_type),
     };
-    let mut row = blocks::row(sel, &format!("row/{id}"), &item.title, tap)
+    let mut row = blocks::row(sel, key, &item.title, tap)
         .mark(blocks::initials_mark(&initial_of(&item.title), "", false))
         .meta(&meta)
-        .selected(selected)
         .chevron();
     if item.has_code {
         row = row.chip(blocks::chip(&words::chip_code(EN), wire::RoomTone::Neutral));
     }
-    if !selecting {
-        row = row.menu(menu).swipe(
-            sel,
-            &format!("row/{id}/swipe"),
-            &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-        );
-    }
-    if item.compromised {
-        row = row.chip(blocks::chip(
-            &words::chip_compromised(EN),
-            wire::RoomTone::Warning,
-        ));
-    }
-    row.into_block()
+    row
 }
 
 fn selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wire::RoomMenuItem> {
@@ -633,7 +644,7 @@ impl RoomScreen for LockerItemsRoom {
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let blocks_out = if searching {
-            let found = super::search_view::rows(&mut b.sel, b.ui, selecting);
+            let found = super::search_view::rows(b, selecting);
             if found.is_empty() && !b.ui.search_pending && !b.ui.search_indexing {
                 vec![blocks::no_match("app.locker", &term)]
             } else {
@@ -1255,10 +1266,7 @@ impl RoomScreen for LockerDetailRoom {
         }
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
-            blocks_out.push(linked_with_add(b, &self.id, connected.linked));
-            blocks_out.extend(connected.mentioned);
-            blocks_out.extend(connected.unlinked);
-            blocks_out.extend(connected.around);
+            blocks_out.extend(connected.linked);
         }
 
         if let Some(head) = revisions.first().filter(|head| head.count > 0) {
@@ -1332,7 +1340,7 @@ impl RoomScreen for LockerDetailRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
+        if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }
         if let Some((kind, id)) = tag
@@ -3358,33 +3366,6 @@ fn code_block(
             Handler::Tag("code:refresh".to_owned()),
         ),
     }))
-}
-
-/// "Linked to" always carries its Add link row: a Locker item is linked by hand to an account, a
-/// place or a person, and only here.
-fn linked_with_add(
-    b: &mut Build<'_>,
-    id: &str,
-    linked: Option<wire::RoomBlock>,
-) -> wire::RoomBlock {
-    let mut items = match linked.and_then(|block| block.kind) {
-        Some(wire::room_block::Kind::Linked(linked)) => linked.items,
-        _ => Vec::new(),
-    };
-    items.push(
-        blocks::row(
-            &mut b.sel,
-            "linked/add",
-            &shared::link_add_row(EN),
-            Handler::Open(super::person_links::picker_route(
-                super::person_links::Tie::LinkedTo,
-                id,
-            )),
-        )
-        .mark(blocks::glyph_mark("Plus", ""))
-        .build(),
-    );
-    blocks::linked(items)
 }
 
 fn initial_of(title: &str) -> String {

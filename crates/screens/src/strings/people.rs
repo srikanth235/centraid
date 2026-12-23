@@ -178,7 +178,6 @@ catalog! {
     plain merge_confirm_action = ("Merge", "Merge");
     plain merge_done = ("People merged", "People merged");
 
-    plain purged = ("Deleted forever", "Deleted forever");
 
     plain add_member_title = ("Add to {list}", "Add to {list}");
     plain add_member_empty = ("Everyone is already in this list.", "Everyone is already in this list.");

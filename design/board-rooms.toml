@@ -75,9 +75,6 @@ reach = "manual: no screen: a design sheet, part or system surface"
 [PartMedia]
 reach = "manual: no screen: a design sheet, part or system surface"
 
-[PartMentionedIn]
-reach = "manual: no screen: a design sheet, part or system surface"
-
 [PartMenu]
 reach = "manual: no screen: a design sheet, part or system surface"
 
@@ -376,9 +373,6 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 [RestoreRecords]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
-[UnlinkedMentions]
-reach = "manual: needs an item id, typed text or a staged state"
-
 [ListQuickStaged]
 reach = "manual: needs an item id, typed text or a staged state"
 
@@ -496,6 +490,9 @@ reach = "launch"
 reach = "manual: needs an item id, typed text or a staged state"
 
 [HealthReading]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[OddValue]
 reach = "manual: needs an item id, typed text or a staged state"
 
 [HealthVitals]
@@ -646,6 +643,9 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[MoveTo]
+reach = "manual: needs an item id, typed text or a staged state"
+
 [NotesNotebooks]
 snapshot = "notes_list"
 room = "notes"
@@ -657,6 +657,9 @@ reach = "launch"
 [NotebookMenu]
 reach = "manual: needs an item id, typed text or a staged state"
 
+[SameName]
+reach = "manual: needs an item id, typed text or a staged state"
+
 [NotesTags]
 reach = "manual: needs tags created first"
 
@@ -665,6 +668,9 @@ room = "notes/tags"
 world = "empty"
 platforms = ["ios", "android"]
 reach = "launch"
+
+[TagPage]
+reach = "manual: needs an item id, typed text or a staged state"
 
 [NotesTagMenu]
 reach = "manual: needs an item id, typed text or a staged state"
@@ -1437,6 +1443,12 @@ reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 [NotifyRefusedRow]
 reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
 
+[NotifyOffReminder]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NotifyOffSettings]
+reach = "manual: needs an item id, typed text or a staged state"
+
 [NotifyDateOnly]
 reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
 
@@ -1586,6 +1598,9 @@ reach = "launch"
 reach = "manual: needs an item id, typed text or a staged state"
 
 [PeopleRefused]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[AccessOff]
 reach = "manual: needs an item id, typed text or a staged state"
 
 [FirstOpenHealthTrends]

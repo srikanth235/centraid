@@ -5,6 +5,7 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::people as reads;
 use centraid_domain::apps::{chat as chat_reads, entity as entity_reads};
 use centraid_domain::read::{Args, Read};
+use centraid_vault::commands::contact_point::{invalid_value, reach_key};
 use serde_json::{Map, Value, json};
 
 use super::blocks::{self, Confirm, glyph};
@@ -37,15 +38,6 @@ fn people_card(b: &mut Build<'_>, sentence: String) -> wire::RoomBlock {
             &words::connected_empty(EN),
         );
     }
-    let refused = status
-        .as_ref()
-        .is_some_and(first::permission_refused)
-        .then(|| {
-            (
-                home_words::refused_contacts_title(EN),
-                home_words::refused_contacts_body(EN),
-            )
-        });
     first::first_open(
         b,
         first::FirstOpen {
@@ -58,7 +50,6 @@ fn people_card(b: &mut Build<'_>, sentence: String) -> wire::RoomBlock {
                 home_words::first_open_import_contacts(EN),
                 "Download",
             ),
-            refused,
         },
     )
 }
@@ -145,10 +136,10 @@ fn contact_kind_of(value: &str) -> &'static str {
         "url"
     } else if value.contains('@') && !value.starts_with('@') && !value.contains(' ') {
         "email"
-    } else if value.chars().filter(char::is_ascii_digit).count() >= 3
+    } else if value.chars().any(|c| c.is_ascii_digit())
         && value
             .chars()
-            .all(|c| c.is_ascii_digit() || " +-().".contains(c))
+            .all(|c| c.is_ascii_digit() || " +-()./".contains(c))
     {
         "phone"
     } else if value.contains(' ') && value.chars().any(|c| c.is_ascii_digit()) {
@@ -935,7 +926,7 @@ impl RoomScreen for TouchPage {
                 hue: "",
             },
             people_band,
-            |b, _| search_view::rows(&mut b.sel, b.ui, false),
+            |b, _| search_view::rows(b, false),
         ) {
             return found;
         }
@@ -977,8 +968,9 @@ impl RoomScreen for TouchPage {
         let (funnel, filters) = super::frame::split_filters(funnel, usize::MAX);
         frame = frame.filter(&mut b.sel, funnel, filters, b.ui);
         if window.is_empty() || !first::holds(b, "person") {
-            let card = people_card(b, home_words::first_open_touch(EN));
-            return frame.ready(vec![card]).build();
+            let mut content = Vec::from_iter(first::access_off(b, "people"));
+            content.push(people_card(b, home_words::first_open_touch(EN)));
+            return frame.ready(content).build();
         }
         window.retain(|person| !starred_only || person.starred_at.is_some());
         with_derived_contacts(b, &mut window);
@@ -1523,7 +1515,10 @@ impl RoomScreen for PeopleList {
         }
 
         let blocks_out = if !term.is_empty() {
-            let results = search_view::rows(&mut b.sel, b.ui, b.ui.selecting());
+            let results = {
+                let selecting = b.ui.selecting();
+                search_view::rows(b, selecting)
+            };
             if results.is_empty()
                 && b.ui.search_hits().is_empty()
                 && !b.ui.search_pending
@@ -1601,6 +1596,9 @@ impl RoomScreen for PeopleList {
         let mut blocks_out = blocks_out;
         if !visible.is_empty() && term.is_empty() && !first::holds(b, "person") {
             blocks_out = vec![people_first_card(b)];
+        }
+        if term.is_empty() {
+            blocks_out.splice(0..0, first::access_off(b, "people"));
         }
         frame.ready(blocks_out).build()
     }
@@ -1728,17 +1726,9 @@ fn date_kind_label(kind: &str) -> String {
     }
 }
 
-/// Where a touch on the page of `page_id` opens: its own sheet on the page of someone it was with,
-/// that person's page anywhere else.
-pub(super) fn touch_route(b: &mut Build<'_>, touch_id: &str, page_id: &str) -> String {
-    let with_them = b
-        .run(&reads::TOUCH_BY_ID, &Args::new().text("id", touch_id))
-        .is_ok_and(|touch| touch.rows.iter().any(|row| row.person_id == page_id));
-    if with_them {
-        format!("{TOUCH}/{touch_id}")
-    } else {
-        super::home::route_for_entity("touch", touch_id)
-    }
+/// A touch's own sheet, for the page of someone it was with.
+pub(super) fn touch_sheet_route(touch_id: &str) -> String {
+    format!("{TOUCH}/{touch_id}")
 }
 
 /// `touch` names the page's person until the first build has read who that is.
@@ -1766,18 +1756,18 @@ impl PersonDetail {
     /// has one, else when it was made.
     fn dated(b: &mut Build<'_>, id: &str) -> Option<String> {
         let anchor = b
-            .run(&entity_reads::AROUND_ANCHOR, &Args::new().text("id", id))
+            .run(&entity_reads::MOMENT, &Args::new().text("id", id))
             .ok()
             .and_then(|answer| answer.rows.into_iter().next());
         let wall = |b: &Build<'_>, iso: &str| b.door.wall_time(iso);
         match anchor {
-            Some(entity_reads::AroundAnchor {
+            Some(entity_reads::Moment {
                 text: Some(text), ..
             }) => Some(match text.get(..16) {
                 Some(minute) => minute.to_owned(),
                 None => format!("{}T00:00", text.get(..10)?),
             }),
-            Some(entity_reads::AroundAnchor { ms: Some(ms), .. }) => {
+            Some(entity_reads::Moment { ms: Some(ms), .. }) => {
                 wall(b, &centraid_vault::clock::format_iso_ms(ms))
             }
             _ => {
@@ -2288,8 +2278,6 @@ impl RoomScreen for PersonDetail {
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
             blocks_out.extend(connected.linked);
-            blocks_out.extend(connected.mentioned);
-            blocks_out.extend(connected.unlinked);
             blocks_out.extend(connected.around);
         }
 
@@ -2452,7 +2440,7 @@ impl RoomScreen for PersonDetail {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
+        if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
@@ -3224,14 +3212,16 @@ impl PersonForm {
                     .map_or(cp.label.as_str(), |f| f.value())
                     .trim()
                     .to_owned();
+            let kind = contact_kind_of(&val);
+            if let Some(sentence) = invalid_value(kind, &reach_key(kind, &val)) {
+                self.contact_errors.insert(cp.slot, sentence.to_owned());
+                return Err(Box::default());
+            }
             let mut item = Map::new();
             if let Some(id) = &cp.point_id {
                 item.insert("point_id".to_owned(), Value::String(id.clone()));
             }
-            item.insert(
-                "kind".to_owned(),
-                Value::String(contact_kind_of(&val).to_owned()),
-            );
+            item.insert("kind".to_owned(), Value::String(kind.to_owned()));
             item.insert("value".to_owned(), Value::String(val));
             if !label.is_empty() {
                 item.insert("label".to_owned(), Value::String(label));
@@ -4190,10 +4180,10 @@ impl RoomScreen for NewListForm {
         if !self.error.is_empty() {
             field = field.error(&self.error);
         }
-        let save_enabled = b.ui.fields.get("title").is_some_and(|f| {
-            let title = f.value().trim();
-            !title.is_empty() && title != self.was_title
-        });
+        let typed = b.ui.fields.value("title").unwrap_or("").trim().to_owned();
+        let (field, free) =
+            super::naming::judged(b, "list", &typed, self.renaming.as_deref(), field);
+        let save_enabled = free && !typed.is_empty() && typed != self.was_title;
         let explicit = form::explicit(
             &mut b.sel,
             Explicit {
@@ -4255,6 +4245,12 @@ impl RoomScreen for NewListForm {
                 let _ = e.door.device_delete(&key);
             }
             return Outcome::pop();
+        }
+        if let Some(id) = tag.strip_prefix("use:") {
+            if let Some(key) = draft_key_for(e.door, "list") {
+                let _ = e.door.device_delete(&key);
+            }
+            return Outcome::swap(&format!("people/list/{id}"));
         }
         if tag == "title" && self.renaming.is_some() {
             self.dirty = true;

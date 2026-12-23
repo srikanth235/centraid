@@ -527,6 +527,11 @@ struct PhotoGridCanvasView: View {
                     proxy.scrollTo(PhotoGridMath.foot, anchor: .bottom)
                 }
             }
+            .onChange(of: headerInset) { old, new in
+                if grid.library, let foot = indicator.foot, foot <= geo.size.height + abs(new - old) + 1 {
+                    proxy.scrollTo(PhotoGridMath.foot, anchor: .bottom)
+                }
+            }
             .onChange(of: sectionLayouts) { old, new in
                 if let target = pendingIndex, let id = sectionID(forLibraryIndex: target, in: new) {
                     pendingIndex = nil

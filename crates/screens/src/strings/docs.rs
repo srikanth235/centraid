@@ -91,7 +91,6 @@ catalog! {
     plain kind_other = ("File", "File");
 
     plain footer_add_link = ("Add link", "Add link");
-    plain footer_mentioned = ("Mentioned in", "Mentioned in");
 
     plain field_name = ("Name", "Name");
     plain field_name_required = ("Enter a name", "Enter a name");

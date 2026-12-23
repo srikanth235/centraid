@@ -21,6 +21,14 @@ const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon aba
 const NOW: i64 = 1_795_687_200_000;
 
 fn phone(dir: &std::path::Path) -> Handle {
+    let handle = opened(dir);
+    handle
+        .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
+        .expect("it founds");
+    handle
+}
+
+fn opened(dir: &std::path::Path) -> Handle {
     let seed = centraid_identity::RecoveryPhrase::parse(WORDS)
         .expect("the vector parses")
         .seed();
@@ -34,9 +42,6 @@ fn phone(dir: &std::path::Path) -> Handle {
             ),
     )
     .expect("the core opens");
-    handle
-        .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
-        .expect("it founds");
     centraid_screens::attach(&handle);
     handle
 }
@@ -428,10 +433,11 @@ fn current_phone_access_restores_settings_without_enrolling_or_prompting() {
     ] {
         assert_eq!(observe(&shell, system, wire::FollowGrant::Refused).asked, 0);
         let page = open_text(&handle, app);
-        assert!(page.contains(&format!("#first/{app}/settings")), "{page}");
+        assert!(page.contains("#access/settings"), "{page}");
+        assert!(!page.contains(&format!("#first/{app}/action")), "{page}");
         assert_eq!(observe(&shell, system, wire::FollowGrant::Granted).asked, 0);
         let page = open_text(&handle, app);
-        assert!(!page.contains(&format!("#first/{app}/settings")), "{page}");
+        assert!(!page.contains("#access/settings"), "{page}");
         assert!(
             !shell
                 .verb(wire::FollowVerb::Status, system)
@@ -506,7 +512,7 @@ fn access_allowed_in_settings_connects_when_the_member_returns() {
         wire::FollowGrant::Refused,
         serde_json::Value::Null,
     );
-    assert!(open_text(&handle, "people").contains("#first/people/settings"));
+    assert!(open_text(&handle, "people").contains("#access/settings"));
 
     assert_eq!(
         observe(&shell, "contacts", wire::FollowGrant::Granted).asked,
@@ -525,6 +531,136 @@ fn access_allowed_in_settings_connects_when_the_member_returns() {
         observe(&shell, "contacts", wire::FollowGrant::Granted).asked,
         0
     );
+}
+
+#[test]
+fn a_refusal_outlives_the_app_and_access_allowed_later_connects_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(phone(dir.path()));
+    let refused = |system: &str| {
+        let handle = opened(dir.path());
+        let mut shell = Shell::new(&handle);
+        shell.verb(wire::FollowVerb::Enrol, system);
+        let ask = shell.pump();
+        shell.answer(&ask[0], wire::FollowGrant::Refused, serde_json::Value::Null);
+    };
+    for system in ["contacts", "health"] {
+        refused(system);
+        let handle = opened(dir.path());
+        let mut shell = Shell::new(&handle);
+        let status = shell.verb(wire::FollowVerb::Status, system).status.unwrap();
+        assert_eq!(status.blocked(), wire::FollowGrant::Refused, "{system}");
+        assert!(!status.enrolled, "{system}");
+        assert_eq!(shell.verb(wire::FollowVerb::Trigger, "").asked, 0);
+        assert_eq!(
+            observe(&shell, system, wire::FollowGrant::Granted).asked,
+            1,
+            "{system}"
+        );
+        let read = shell.pump();
+        assert!(!read_of(&read[0]).ask_permission, "{system}");
+        assert_eq!(
+            observe(&shell, system, wire::FollowGrant::Granted).asked,
+            0,
+            "{system}: one read is enough"
+        );
+        shell.verb(wire::FollowVerb::Stop, system);
+    }
+}
+
+#[test]
+fn a_permission_the_phone_forgot_can_be_asked_for_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.verb(wire::FollowVerb::Enrol, "contacts");
+    let ask = shell.pump();
+    shell.answer(&ask[0], wire::FollowGrant::Refused, serde_json::Value::Null);
+    assert!(open_text(&handle, "people").contains("#access/settings"));
+    observe(&shell, "contacts", wire::FollowGrant::Unspecified);
+    let page = open_text(&handle, "people");
+    assert!(!page.contains("#access/settings"), "{page}");
+    assert!(page.contains("#first/people/action"), "{page}");
+}
+
+#[test]
+fn allowing_notifications_takes_the_line_off_a_page_that_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    let said = |permission: wire::NotificationPermission| {
+        handle
+            .call(&wire::Request {
+                kind: Some(wire::request::Kind::Notify(wire::NotifyRequest {
+                    kind: Some(wire::notify_request::Kind::Scheduled(
+                        wire::NotificationsScheduled {
+                            permission: permission as i32,
+                            ..Default::default()
+                        },
+                    )),
+                })),
+            })
+            .expect("the phone says where alerts stand");
+    };
+    shell.open("settings");
+    assert!(!shell.rendered().contains("Notifications are off"));
+    said(wire::NotificationPermission::Denied);
+    shell.pump();
+    assert!(shell.rendered().contains("Notifications are off"));
+    said(wire::NotificationPermission::Granted);
+    shell.pump();
+    let page = shell.rendered();
+    assert!(!page.contains("Notifications are off"), "{page}");
+}
+
+#[test]
+fn every_page_with_the_invitation_says_why_it_has_no_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    for system in ["contacts", "health"] {
+        shell.verb(wire::FollowVerb::Enrol, system);
+        let ask = shell.pump();
+        shell.answer(&ask[0], wire::FollowGrant::Refused, serde_json::Value::Null);
+    }
+    for page in [
+        "people",
+        "people/touch",
+        "health",
+        "health/trends",
+        "health/workouts",
+    ] {
+        let page = open_text(&handle, page);
+        assert!(page.contains("Centraid can’t see your"), "{page}");
+        assert_eq!(page.matches("#access/settings").count(), 1, "{page}");
+        assert!(!page.contains("#first/"), "{page}");
+    }
+}
+
+#[test]
+fn the_line_stays_above_what_the_app_already_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    people_enrolled(&mut shell);
+    handle
+        .command("person.add", &json!({ "title": "Ada Lindell" }), "ada")
+        .expect("added");
+    observe(&shell, "contacts", wire::FollowGrant::Refused);
+    let page = open_text(&handle, "people");
+    let (line, ada) = (
+        page.find("Centraid can’t see your contacts.")
+            .expect("the line"),
+        page.find("Ada Lindell").expect("the person"),
+    );
+    assert!(line < ada, "{page}");
+    observe(&shell, "contacts", wire::FollowGrant::Restricted);
+    let page = open_text(&handle, "people");
+    assert!(
+        page.contains("This phone does not allow contacts access."),
+        "{page}"
+    );
+    assert!(!page.contains("Open Settings"), "{page}");
 }
 
 #[test]
@@ -574,7 +710,7 @@ fn an_empty_followed_reminders_list_offers_writing_and_recovers_revoked_access()
     assert!(page.contains("Add the first thing"), "{page}");
     observe(&shell, "reminders", wire::FollowGrant::Refused);
     let page = open_text(&handle, "reminders");
-    assert!(page.contains("#first/reminders/settings"), "{page}");
+    assert!(page.contains("#access/settings"), "{page}");
 }
 
 #[test]
@@ -1486,25 +1622,25 @@ fn a_refused_store_reads_access_off_on_the_connect_pages_too() {
             "photos/collections",
             "Connect Photos",
             "photos",
-            "Photo access is off",
+            "Centraid can’t see your photos.",
         ),
         (
             "people",
             "Connect Contacts",
             "follow/store/contacts",
-            "Contacts access is off",
+            "Centraid can’t see your contacts.",
         ),
         (
             "calendar",
             "Connect Calendar",
             "follow/store/calendar",
-            "Calendar access is off",
+            "Centraid can’t see your calendar.",
         ),
         (
             "health",
             "Connect Apple Health",
             "health/connect",
-            "Health access is off",
+            "Centraid can’t see your health data.",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();

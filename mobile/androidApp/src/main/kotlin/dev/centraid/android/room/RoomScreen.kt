@@ -305,7 +305,10 @@ private fun RoomStandardLayout(
     val photoDate = remember(room.key) { mutableStateOf("") }
     var photoHeaderInset by remember { mutableStateOf(PHOTO_HEADER_INSET) }
     val photoLibrary = room.ready?.blocks?.firstOrNull()?.photo_grid?.let { it.library && it.viewer == null } == true
-    val readyBlocks = room.ready?.blocks.orEmpty()
+    val libraryLine = if (photoLibrary) room.ready?.blocks?.firstNotNullOfOrNull { it.banner } else null
+    val readyBlocks = room.ready?.blocks.orEmpty().let { blocks ->
+        if (libraryLine == null) blocks else blocks.filter { it.banner == null }
+    }
     val capturing = readyBlocks.any { top ->
         top.section?.blocks?.any { it.form?.fields?.firstOrNull()?.info_selector_id == "capture/info" } == true ||
             top.form?.fields?.firstOrNull()?.info_selector_id == "capture/info"
@@ -600,7 +603,17 @@ private fun RoomStandardLayout(
                         Modifier
                             .onSizeChanged { photoHeaderInset = with(density) { it.height.toDp() } }
                             .statusBarsPadding(),
-                    ) { headerContent() }
+                    ) {
+                        headerContent()
+                        libraryLine?.let { line ->
+                            var height by remember { mutableStateOf(0.dp) }
+                            if (photoAway.value) {
+                                Spacer(Modifier.height(height))
+                            } else {
+                                RoomBannerBlock(line, Modifier.onSizeChanged { height = with(density) { it.height.toDp() } }, onTap)
+                            }
+                        }
+                    }
                 }
             }
             Column(

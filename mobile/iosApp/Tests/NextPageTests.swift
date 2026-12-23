@@ -123,7 +123,7 @@ final class NextPageTests: XCTestCase {
                 }
             },
             .with { $0.prose.text = "Copies stay until they expire." },
-            .with { $0.linked.heading = "Linked to"; $0.linked.items = [row("link/add").row] },
+            .with { $0.section.heading = "Linked"; $0.section.blocks = [row("link/add")] },
             .with { $0.prose.text = "Created today" },
         ]
         XCTAssertEqual(try heights(of: page(blocks)).count, 1)

@@ -77,9 +77,8 @@ pub struct Ui {
     lens: Option<String>,
     scroll: Option<Scroll>,
     pub fields: Fields,
-    pub around_loaded: usize,
-    /// The notes shown under "Mentioned in" past the first page.
-    pub mentions_loaded: usize,
+    pub around_all: bool,
+    pub linked_loaded: usize,
     pub(super) page_turns: BTreeMap<String, u32>,
 }
 

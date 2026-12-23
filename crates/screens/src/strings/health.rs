@@ -118,7 +118,6 @@ catalog! {
     plain day_figures_title = ("Edit day figures", "Edit day figures");
     plain day_figures_saved = ("Figures saved", "Figures saved");
     plain day_figures_nothing = ("No figures changed.", "No figures changed.");
-    plain invalid_number = ("Enter a valid number.", "Enter a valid number.");
 
     plain workouts_title = ("Workouts", "Workouts");
     plain workouts_empty_body = ("Log a workout or connect your phone’s health data.", "Log a workout or connect your phone’s health data.");
@@ -133,6 +132,8 @@ catalog! {
     plain day_field_exercise = ("Exercise (minutes)", "Exercise (minutes)");
     plain day_field_resting_hr = ("Resting heart rate (bpm)", "Resting heart rate (bpm)");
     plain workout_duration_label = ("Duration (minutes)", "Duration (minutes)");
+    plain workout_figure_duration = ("Duration", "Duration");
+    plain workout_figure_heart = ("Heart rate", "Heart rate");
     plain workout_distance_label = ("Distance", "Distance");
     plain workout_energy_label = ("Active energy (kcal)", "Active energy (kcal)");
     plain workout_heart_label = ("Heart rate (bpm)", "Heart rate (bpm)");
@@ -171,21 +172,15 @@ catalog! {
     plain reading_diastolic = ("Diastolic (mmHg)", "Diastolic (mmHg)");
     plain reading_at_label = ("Taken at", "Taken at");
     plain reading_context_label = ("Context", "Context");
+    plain reading_bp_order = ("The lower number is less than the upper one.", "The lower number is less than the upper one.");
     plain reading_bp_needs_both = ("Blood pressure needs both systolic and diastolic values.", "Blood pressure needs both systolic and diastolic values.");
 
     plain kinds_title = ("Workout kinds", "Workout kinds");
     plain kinds_empty_body = ("Workout kinds appear as you log workouts.", "Workout kinds appear as you log workouts.");
     counted kind_workouts = ("{n} workout", "{n} workouts");
     plain kind_rename = ("Rename", "Rename");
-    plain kind_rename_title = ("Rename workout kind", "Rename workout kind");
-    plain kind_name_label = ("Name", "Name");
-    plain kind_renamed = ("Workout kind renamed", "Workout kind renamed");
     plain kind_merge = ("Merge into…", "Merge into…");
     plain kind_merge_pick_title = ("Merge into", "Merge into");
-    plain kind_merge_title = ("Merge workout kinds?", "Merge workout kinds?");
-    plain kind_merge_body = ("Every workout under {from} moves to {into}. This cannot be undone.", "Every workout under {from} moves to {into}. This cannot be undone.");
-    plain kind_merge_confirm = ("Merge", "Merge");
-    plain kind_merged = ("Workout kinds merged", "Workout kinds merged");
 
     plain mentioned_heading = ("Mentioned in", "Mentioned in");
 }

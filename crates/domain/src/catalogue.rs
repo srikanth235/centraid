@@ -750,7 +750,11 @@ pub const ACTIONS: &[ActionDecl] = &[
         "link",
         "add",
         "link.add",
-        &[req("a", Ty::Text), req("b", Ty::Text)],
+        &[
+            req("a", Ty::Text),
+            req("b", Ty::Text),
+            opt("more", Ty::List),
+        ],
     )
     .pair("link.remove")
     .say(
@@ -771,7 +775,11 @@ pub const ACTIONS: &[ActionDecl] = &[
         "link",
         "remove",
         "link.remove",
-        &[req("a", Ty::Text), req("b", Ty::Text)],
+        &[
+            req("a", Ty::Text),
+            req("b", Ty::Text),
+            opt("more", Ty::List),
+        ],
     )
     .pair("link.add")
     .say(

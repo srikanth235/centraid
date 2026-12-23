@@ -11,6 +11,7 @@ use super::frame::room;
 use super::screen::Build;
 use super::screen::Outcome;
 use super::selector::Handler;
+use crate::kit::permission::State;
 use crate::strings::{Locale, home as words};
 
 const EN: Locale = Locale::En;
@@ -156,32 +157,30 @@ pub fn welcome(b: &mut Build<'_>) -> wire::Room {
         .build()
 }
 
-/// One app's first-open card. `action` is the app's one add or import, and
-/// `refused` the title and body said instead when the member refused the OS permission.
+/// One app's first-open card. `action` is the app's one add or import. It is left out while the
+/// phone refuses the store: the page's access line has the only key that helps.
 pub struct FirstOpen<'a> {
     pub app: &'a str,
     pub icon: &'a str,
     pub hue: &'a str,
     pub sentence: String,
     pub action: (Handler, String, &'a str),
-    pub refused: Option<(String, String)>,
 }
 
 #[must_use]
 pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
     b.watch(&[super::follow::WATCH]);
-    if let Some((title, body)) = card.refused {
-        return access_off(b, card.app, glyph(card.icon, card.hue), &title, &body);
-    }
     let (handler, label, icon) = card.action;
-    let action = blocks::action(
-        &mut b.sel,
-        &format!("first/{}/action", card.app),
-        &label,
-        icon,
-        handler,
-    );
-    blocks::empty(glyph(card.icon, card.hue), &card.sentence, Some(action))
+    let action = (!refused(b.door, card.app)).then(|| {
+        blocks::action(
+            &mut b.sel,
+            &format!("first/{}/action", card.app),
+            &label,
+            icon,
+            handler,
+        )
+    });
+    blocks::empty(glyph(card.icon, card.hue), &card.sentence, action)
 }
 
 /// The core's system for one of the stores a day-one widget or card names.
@@ -215,71 +214,24 @@ pub fn following(door: &dyn Door, store: &str) -> bool {
 #[must_use]
 pub fn refused(door: &dyn Door, store: &str) -> bool {
     super::follow::status(door, system(store))
-        .as_ref()
-        .is_some_and(permission_refused)
+        .is_some_and(|status| super::follow::blocked(&status).is_some())
 }
 
-pub(super) fn permission_refused(status: &wire::FollowStatus) -> bool {
-    matches!(
-        wire::FollowGrant::try_from(status.blocked),
-        Ok(wire::FollowGrant::Refused | wire::FollowGrant::Restricted)
-    )
-}
-
-pub(super) fn access_off(
-    b: &mut Build<'_>,
-    app: &str,
-    icon: wire::RoomGlyph,
-    title: &str,
-    body: &str,
-) -> wire::RoomBlock {
-    let action = blocks::action(
-        &mut b.sel,
-        &format!("first/{app}/settings"),
-        &words::refused_open_settings(EN),
-        "",
-        settings(app),
-    );
-    blocks::explained(icon, title, body, Some(action))
-}
-
-/// The app a store feeds, with the icon and hue its pages draw it in.
-pub(super) fn store_mark(system: &str) -> (&'static str, &'static str, &'static str) {
-    match system {
-        "contacts" => ("people", "User", "people"),
-        "calendar" => ("calendar", "Calendar", ""),
-        "reminders" => ("reminders", "Bell", "reminders"),
-        "health" => ("health", "Activity", "app.health"),
-        "files" => ("docs", "Folder", "docs"),
-        _ => ("photos", "Image", "photos"),
-    }
-}
-
-pub(super) fn store_access_off(b: &mut Build<'_>, system: &str) -> Option<wire::RoomBlock> {
-    if !refused(b.door, system) {
-        return None;
-    }
-    let (title, body) = match system {
-        "contacts" => (
-            words::refused_contacts_title(EN),
-            words::refused_contacts_body(EN),
-        ),
-        "calendar" => (
-            words::refused_calendar_title(EN),
-            words::refused_calendar_body(EN),
-        ),
-        "reminders" => (
-            words::refused_reminders_title(EN),
-            words::refused_reminders_body(EN),
-        ),
-        "health" => (
-            words::refused_health_title(EN),
-            words::refused_health_body(EN),
-        ),
-        _ => return None,
-    };
-    let (app, icon, hue) = store_mark(system);
-    Some(access_off(b, app, glyph(icon, hue), &title, &body))
+/// The line on an app's own page while the phone keeps its store from Centraid. It goes when access
+/// is back, and the store connects again by itself.
+pub(super) fn access_off(b: &mut Build<'_>, store: &str) -> Option<wire::RoomBlock> {
+    b.watch(&[super::follow::WATCH]);
+    let (sentence, state) = super::follow::unseen(b.door, system(store))?;
+    let open = (state == State::Refused).then(|| {
+        blocks::action(
+            &mut b.sel,
+            "access/settings",
+            &words::refused_open_settings(EN),
+            "",
+            settings(store),
+        )
+    });
+    Some(blocks::line(&sentence, open))
 }
 
 pub(super) fn connected_empty(

@@ -248,12 +248,6 @@ fn parameter_value(
             "from_iso" | "from" => {
                 centraid_vault::clock::parse_iso_ms("2025-01-01T00:00:00.000Z").expect("from_iso")
             }
-            "at" if decl.name.starts_with("entity.around_before") => {
-                centraid_vault::clock::parse_iso_ms("2035-01-01T00:00:00.000Z").expect("at")
-            }
-            "at" if decl.name.starts_with("entity.around_after") => {
-                centraid_vault::clock::parse_iso_ms("2020-01-01T00:00:00.000Z").expect("at")
-            }
             "from_ms" => {
                 centraid_vault::clock::parse_iso_ms("2020-01-01T00:00:00.000Z").expect("from_ms")
             }
@@ -292,7 +286,7 @@ fn parameter_value(
                 )
             {
                 Bound::Text(ids.reading_person.clone())
-            } else if name == "tag" && decl.name == "notes.by_tag" {
+            } else if name == "tag" && decl.name == "tags.wearers" {
                 Bound::Text(
                     world
                         .vault
@@ -367,7 +361,9 @@ fn parameter_value(
                 "now_text" => "2026-06-15T12:00:00.000Z".to_owned(),
                 "kind" if decl.name.contains("container_matches") => "folder".to_owned(),
                 "kind" if decl.name == "entity.in_home" => "document".to_owned(),
+                "kind" if decl.name == "tags.wearers" => "note".to_owned(),
                 "kind" if decl.name.contains("containers_by_kind") => "folder".to_owned(),
+                "member" => "document".to_owned(),
                 "kind" if decl.name == "chat.concepts_by_kind" => "touch_kind".to_owned(),
                 "kind" if decl.name.starts_with("locker.") => "login".to_owned(),
                 "kind" => "person".to_owned(),
@@ -820,6 +816,12 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         .expect("the person's name");
     let shelf = id_for(&world, "folder");
     let list = id_for(&world, "task_list");
+    for offset in 3..5 {
+        world.ok(
+            "link.add",
+            json!({ "a": someone, "b": id_at(&world, "photo", offset) }),
+        );
+    }
     for index in 0..55 {
         let note = world.made(
             "note.create",
@@ -1043,6 +1045,8 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "chat.messages",
                 "chat.message_cards",
                 "chat.message_attachments",
+                "connected.linked",
+                "connected.named_in",
                 "docs.top_level",
                 "docs.library",
                 "docs.library_oldest",
@@ -1055,19 +1059,6 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "docs.subfolders",
                 "entity.in_home",
                 "entity.linked",
-                "entity.mentioned_in",
-                "entity.around_after_photo",
-                "entity.around_before_photo",
-                "entity.around_after_workout",
-                "entity.around_before_workout",
-                "entity.around_after_note",
-                "entity.around_before_note",
-                "entity.around_after_document",
-                "entity.around_before_document",
-                "entity.around_photo",
-                "entity.around_workout",
-                "entity.around_note",
-                "entity.around_document",
                 "entity.by_kind_recent",
                 "entity.containers_by_kind",
                 "entity.titles_by_kind_page",
@@ -1082,7 +1073,6 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "notes.list",
                 "notes.list_by_title",
                 "notes.in_notebook",
-                "notes.by_tag",
                 "notes.about_kind",
                 "people.roster",
                 "people.derived_contacts",

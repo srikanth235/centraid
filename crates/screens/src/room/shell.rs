@@ -68,12 +68,15 @@ pub fn registry_with(secrets: &VaultSecrets) -> Registry {
         .merge(super::calendar::registry())
         .merge(super::reminders::registry())
         .merge(super::notes::registry())
+        .merge(super::tags::registry())
         .merge(super::docs::registry())
         .merge(super::photos::registry())
         .merge(super::health::registry())
         .merge(super::locker::registry())
         .merge(super::organize::registry())
+        .merge(super::naming::registry())
         .merge(super::person_links::registry())
+        .merge(super::around::registry())
         .merge(super::chat::registry())
         .merge(super::trash::registry())
         .merge(super::home::registry())
@@ -317,6 +320,7 @@ impl RoomScreen for Settings {
         .trailing(env!("CARGO_PKG_VERSION"), wire::RoomTone::Unspecified)
         .into_block();
 
+        let alerts_off = super::notify_words::alert_off(b);
         let mut sections = vec![
             blocks::section(
                 &mut b.sel,
@@ -353,6 +357,7 @@ impl RoomScreen for Settings {
                 &settings_words::settings_notifications(EN),
             )
             .style(wire::RoomSectionStyle::Eyebrow)
+            .blocks(alerts_off)
             .block(details_row)
             .into_block(),
             blocks::section(
@@ -398,6 +403,9 @@ impl RoomScreen for Settings {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::notify_words::alert_settings(tag) {
+            return outcome;
+        }
         if tag == OPEN_BACKUP {
             return open_backup();
         }
@@ -540,22 +548,27 @@ impl RoomScreen for ShowDetails {
                 ),
             ],
         );
+        let mut content = Vec::from_iter(super::notify_words::alert_off(b));
+        content.extend([
+            form::form(
+                vec![switch],
+                Vec::new(),
+                form::Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
+            ),
+            blocks::quiet(&settings_words::settings_details_note(EN)),
+            on,
+            off,
+        ]);
         room(wire::RoomKind::Sheet, SETTINGS_DETAILS)
             .title(&settings_words::settings_notifications(EN))
-            .ready(vec![
-                form::form(
-                    vec![switch],
-                    Vec::new(),
-                    form::Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
-                ),
-                blocks::quiet(&settings_words::settings_details_note(EN)),
-                on,
-                off,
-            ])
+            .ready(content)
             .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::notify_words::alert_settings(tag) {
+            return outcome;
+        }
         let ("details", Input::Flag(on)) = (tag, input) else {
             return Outcome::default();
         };

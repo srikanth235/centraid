@@ -32,6 +32,8 @@ pub enum Nav {
     Stay,
     Push(String),
     Ask(String),
+    /// Ask whether an odd value is right, over this room; "Save anyway" runs the tag.
+    Sure(Sure),
     Pop,
     /// Pop, and tell the room under it what the member chose here (`RoomScreen::on_answer`).
     Answer(String),
@@ -40,6 +42,14 @@ pub enum Nav {
     Replace(String),
     /// The room on top is replaced by this one and nothing else changes: the rooms under it stay.
     Swap(String),
+}
+
+/// The question asked of an odd value, and the tag "Save anyway" sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sure {
+    pub title: String,
+    pub body: String,
+    pub anyway: String,
 }
 
 /// What the status line says after an event.

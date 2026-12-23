@@ -706,58 +706,6 @@ fn back_from_a_note_whose_save_was_refused_asks_before_the_words_are_dropped() {
 }
 
 #[test]
-fn a_tag_page_shares_its_notes_and_deletes_its_tag() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let handle = phone(dir.path(), "tag-page");
-    let note = command(
-        &handle,
-        "note.create",
-        json!({ "title": "Packing", "body": "Boots" }),
-        "note",
-    )["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
-    command(
-        &handle,
-        "tag.add",
-        json!({ "ids": [note], "label": "trip" }),
-        "tag",
-    );
-    open(&handle, "notes");
-    let tags = push(&handle, "notes/tags");
-    let drawn = rendered(&tags);
-    let row = drawn
-        .lines()
-        .find(|line| line.contains("trip"))
-        .and_then(|line| line.split('#').nth(1))
-        .and_then(|id| id.split_whitespace().next())
-        .unwrap_or_else(|| panic!("{drawn}"));
-    let page = last(send(&handle, &tags, tap(row)));
-    let shared = send(&handle, &page, tap(&format!("note/{note}/menu/share")));
-    assert!(!shared.effects.is_empty(), "{}", rendered(&page));
-    let id = page.room.as_ref().expect("a room").key.rsplit('/').next();
-    let id = id.expect("a tag id").to_owned();
-    let drawn = rendered(&page);
-    assert!(drawn.contains("Delete tag"), "{drawn}");
-    let delete = drawn
-        .lines()
-        .find(|line| line.contains("Delete tag"))
-        .and_then(|line| line.split('#').nth(1))
-        .and_then(|id| id.split_whitespace().next())
-        .expect("a selector");
-    let after = last(send(&handle, &page, tap(delete)));
-    let drawn = rendered(&after);
-    assert_eq!(
-        after.room.as_ref().expect("a room").key,
-        "notes/tags",
-        "{id}"
-    );
-    assert!(!drawn.contains("trip"), "{drawn}");
-    assert!(drawn.contains("#status/undo"), "{drawn}");
-}
-
-#[test]
 fn an_answer_names_the_edit_it_answers_and_counts_only_changes_from_outside() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "notes-typing");

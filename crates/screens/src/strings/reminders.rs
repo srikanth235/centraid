@@ -22,7 +22,6 @@ catalog! {
     plain section_details = ("Details", "Details");
     plain section_notes = ("Notes", "Notes");
     plain section_alerts = ("Alerts", "Alerts");
-    plain task_noun = ("Task", "Task");
     plain alert_at_due_time = ("At due time", "At due time");
     plain alert_on_the_day = ("On the day, {time}", "On the day, {time}");
     plain day_alert_hint = ("A reminder for a day with no time sounds at {time} that day.", "A reminder for a day with no time sounds at {time} that day.");
@@ -172,8 +171,6 @@ catalog! {
     plain alert_none = ("None", "None");
     plain alert_1_hour = ("1 hour before", "1 hour before");
     plain alert_1_day = ("1 day before", "1 day before");
-    plain row_tags = ("Tags", "Tags");
-    plain section_linked = ("Linked in your vault", "Linked in your vault");
     plain row_star = ("Star", "Star");
     plain field_color = ("Color", "Color");
     plain field_icon = ("Icon", "Icon");

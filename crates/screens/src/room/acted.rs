@@ -95,17 +95,31 @@ impl Subject {
         subject
     }
 
-    fn what(&self) -> String {
-        if self.ids.len() > 1 {
-            trash::counted(&Held {
-                kind: self.kind.clone(),
-                count: i64::try_from(self.ids.len()).unwrap_or(i64::MAX),
-            })
-        } else if self.title.trim().is_empty() {
-            capital(&trash::noun(&self.kind))
+    /// Where something went: a plain name, since only the thing itself is quoted.
+    fn place(&self) -> String {
+        if self.title.trim().is_empty() {
+            trash::noun(&self.kind)
         } else {
-            quoted(&self.title)
+            shortened(&self.title)
         }
+    }
+
+    fn what(&self) -> String {
+        named(&self.title, &self.kind, self.ids.len())
+    }
+}
+
+/// “Rent”, "3 reminders", or what an untitled thing is.
+pub(super) fn named(title: &str, kind: &str, count: usize) -> String {
+    if count > 1 {
+        trash::counted(&Held {
+            kind: kind.to_owned(),
+            count: i64::try_from(count).unwrap_or(i64::MAX),
+        })
+    } else if title.trim().is_empty() {
+        capital(&trash::noun(kind))
+    } else {
+        quoted(title)
     }
 }
 
@@ -117,9 +131,9 @@ fn capital(word: &str) -> String {
 }
 
 /// A long title gives way so that what happened stays in view.
-pub(super) fn quoted(title: &str) -> String {
+pub(super) fn shortened(title: &str) -> String {
     let title = title.trim();
-    let short = if title.chars().count() > LONGEST {
+    if title.chars().count() > LONGEST {
         let head: String = title.chars().take(LONGEST).collect();
         let whole = head
             .rsplit_once(' ')
@@ -127,8 +141,11 @@ pub(super) fn quoted(title: &str) -> String {
         format!("{}…", whole.trim_end())
     } else {
         title.to_owned()
-    };
-    fill(&words::acted_title(EN), &[("title", &short)])
+    }
+}
+
+fn quoted(title: &str) -> String {
+    fill(&words::acted_title(EN), &[("title", &shortened(title))])
 }
 
 pub(super) fn sentence(
@@ -173,5 +190,8 @@ pub(super) fn sentence(
         (_, "add" | "create" | "create_text" | "log" | "propose") => words::acted_added(EN),
         _ => words::acted_saved(EN),
     };
-    fill(&template, &[("what", &subject.what())])
+    fill(
+        &template,
+        &[("what", &subject.what()), ("place", &subject.place())],
+    )
 }

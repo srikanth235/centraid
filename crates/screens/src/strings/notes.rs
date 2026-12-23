@@ -4,8 +4,6 @@ catalog! {
     plain tags_title = ("Tags", "Tags");
     plain new_note_title = ("New note", "New note");
     plain new_notebook_title = ("New notebook", "New notebook");
-    plain rename_tag_title = ("Rename tag", "Rename tag");
-    plain rename_notebook_title = ("Rename notebook", "Rename notebook");
 
     plain tab_notes = ("Notes", "Notes");
     plain tab_notebooks = ("Notebooks", "Notebooks");
@@ -48,11 +46,9 @@ catalog! {
     plain empty_journal_body = ("Write a mood and a few lines about your day.", "Write a mood and a few lines about your day.");
     plain empty_tags_body = ("Tags gather notes on the same subject.", "Tags gather notes on the same subject.");
     plain empty_tags_action = ("Select notes to tag", "Select notes to tag");
-    plain empty_tag_notes_body = ("Tag a note to see it here.", "Tag a note to see it here.");
 
     plain not_found = ("This note isn’t here.", "This note isn’t here.");
     plain notebook_not_found = ("This notebook isn’t here.", "This notebook isn’t here.");
-    plain tag_not_found = ("This tag isn’t here.", "This tag isn’t here.");
 
     plain row_edited = ("Edited {day}", "Edited {day}");
 
@@ -81,11 +77,9 @@ catalog! {
 
     plain menu_star = ("Star", "Star");
     plain menu_rename = ("Rename", "Rename");
-    plain menu_merge = ("Merge", "Merge");
     plain menu_attachments = ("Attachments", "Attachments");
-    plain menu_linked = ("Linked to", "Linked to");
+    plain menu_linked = ("Linked", "Linked");
     plain menu_properties = ("Properties", "Properties");
-    plain menu_delete_tag = ("Delete tag", "Delete tag");
     plain properties_empty_body = ("Add properties to keep details with this note.", "Add properties to keep details with this note.");
     plain field_property_key = ("Name", "Name");
     plain field_property_value = ("Value", "Value");
@@ -96,7 +90,6 @@ catalog! {
     plain missing_create = ("Create note", "Create note");
 
     plain footer_add_link = ("Add link", "Add link");
-    plain footer_mentioned = ("Mentioned in", "Mentioned in");
 
     plain field_title = ("Title", "Title");
     plain field_title_required = ("Enter a title", "Enter a title");
@@ -114,18 +107,10 @@ catalog! {
     plain format_hide_keyboard = ("Hide keyboard", "Hide keyboard");
     plain format_mention = ("Mention", "Mention");
     plain field_journal_on = ("Journal date", "Journal date");
-    plain search_edited = ("Edited {date}", "Edited {date}");
-    plain search_tagged = ("Tagged {tag}", "Tagged {tag}");
-    plain search_in_book = ("In {title}", "In {title}");
     plain field_mood = ("Mood (required)", "Mood (required)");
     plain field_entry = ("Entry (required)", "Entry (required)");
     plain field_notebook_name = ("Notebook name", "Notebook name");
-    plain field_tag_name = ("Tag name", "Tag name");
 
-    plain tag_renamed = ("Tag renamed", "Tag renamed");
-    plain tag_deleted = ("Tag deleted", "Tag deleted");
-    plain notebook_renamed = ("Notebook renamed", "Notebook renamed");
-    plain tag_merged = ("Tags merged", "Tags merged");
     plain shared = ("Ready to share", "Ready to share");
     plain import_note = ("Choose Markdown files to import.", "Choose Markdown files to import.");
     counted import_done = ("Imported 1 note.", "Imported {n} notes.");
@@ -149,8 +134,7 @@ catalog! {
     plain merge_pick_heading = ("Merge “{title}” into", "Merge “{title}” into");
     plain merge_empty_body = ("Add another tag before merging.", "Add another tag before merging.");
     plain merge_confirm_title = ("Merge tags?", "Merge tags?");
-    plain merge_confirm_body = ("#{into} already exists. Merge {notes} into #{into}?", "#{into} already exists. Merge {notes} into #{into}?");
-    plain tag_too_widely_worn = ("This tag is on too many things to delete at once.", "This tag is on too many things to delete at once.");
+    plain merge_confirm_body = ("#{into} already exists. Merge {items} into #{into}?", "#{into} already exists. Merge {items} into #{into}?");
     plain merge_confirm_action = ("Merge tags", "Merge tags");
 
 }

@@ -179,9 +179,13 @@ impl HandleState {
                 self.widget_refresh(service);
             }
             Some(K::Scheduled(scheduled)) => {
+                let before = service.scheduler.facts();
                 service
                     .scheduler
                     .scheduled(scheduled, &self.device_vault_id());
+                if service.scheduler.facts() != before {
+                    self.events().invalidate("alerts");
+                }
                 // The shell's zone accompanies launch/schedule state. Today and Health are
                 // derived from that zone too, so a zone change must refresh the same snapshots.
                 self.widget_refresh(service);

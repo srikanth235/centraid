@@ -7,7 +7,9 @@ use crate::kind::KindDecl;
 use crate::read::ReadDecl;
 
 pub mod calendar;
+pub mod cards;
 pub mod chat;
+pub mod connected;
 pub mod docs;
 pub mod entity;
 pub mod health;
@@ -18,6 +20,7 @@ pub mod people;
 pub mod photos;
 pub mod reminders;
 pub mod shared;
+pub mod tags;
 
 pub(crate) fn instant(row: &Row<'_>, col: &str) -> rusqlite::Result<String> {
     let ms: i64 = row.get(col)?;
@@ -214,7 +217,9 @@ pub(crate) use trash;
 pub const READS: &[ReadDecl] = crate::concat_slices!(
     ReadDecl, entity::STARRED_DECL;
     calendar::READS,
+    cards::READS,
     chat::READS,
+    connected::READS,
     docs::READS,
     entity::READS,
     health::READS,
@@ -225,6 +230,7 @@ pub const READS: &[ReadDecl] = crate::concat_slices!(
     photos::READS,
     reminders::READS,
     shared::READS,
+    tags::READS,
 );
 
 /// Every kind the apps declare.

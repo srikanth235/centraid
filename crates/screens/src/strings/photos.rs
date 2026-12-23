@@ -4,7 +4,6 @@ catalog! {
     plain places_title = ("Places", "Places");
     plain new_album_title = ("New album", "New album");
     plain new_place_title = ("New place", "New place");
-    plain rename_place_title = ("Rename place", "Rename place");
     plain places_name_this = ("Name this place", "Name this place");
     counted places_unplaced = ("1 photo has no place.", "{n} photos have no place.");
     plain places_open_them = ("Open them.", "Open them.");
@@ -129,14 +128,12 @@ catalog! {
     plain fact_locality = ("Area", "Area");
 
     plain footer_add_link = ("Add link", "Add link");
-    plain footer_mentioned = ("Mentioned in", "Mentioned in");
 
     plain field_album_name = ("Album name", "Album name");
     plain field_place_name = ("Place name", "Place name");
     plain field_place_address = ("Address", "Address");
     plain field_name_required = ("Enter a name", "Enter a name");
 
-    plain place_merged = ("Places merged", "Places merged");
     plain removed_from_album = ("Removed from album", "Removed from album");
     plain editor_title = ("Crop and rotate", "Crop and rotate");
     plain edit_save = ("Save new photo", "Save new photo");
@@ -194,8 +191,5 @@ catalog! {
     plain merge_place_title = ("Merge place", "Merge place");
     plain merge_pick_heading = ("Merge “{title}” into", "Merge “{title}” into");
     plain merge_empty_body = ("Add another place before merging.", "Add another place before merging.");
-    plain merge_confirm_title = ("Merge places?", "Merge places?");
-    plain merge_confirm_body = ("Everything at “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.", "Everything at “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.");
-    plain merge_confirm_action = ("Merge places", "Merge places");
 
 }

@@ -95,6 +95,11 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if input.title.trim().is_empty() {
         return Ok(Some("Enter a name for the place.".to_owned()));
     }
+    if let Some(sentence) =
+        entity::name_refusal(ctx.connection(), Kind::Place, &input.title, None, None)?
+    {
+        return Ok(Some(sentence));
+    }
     Ok((input.lat.is_some() != input.lon.is_some())
         .then(|| "a place's coordinates are a latitude and a longitude together".to_owned()))
 }
@@ -141,6 +146,17 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .is_some_and(|title| title.trim().is_empty())
     {
         return Ok(Some("Enter a name for the place.".to_owned()));
+    }
+    if let Some(title) = ctx.optional_str("title")
+        && let Some(sentence) = entity::name_refusal(
+            ctx.connection(),
+            Kind::Place,
+            title,
+            Some(ctx.required_str("id")?),
+            None,
+        )?
+    {
+        return Ok(Some(sentence));
     }
     let given = |key: &str| ctx.input.get(key).is_some_and(|value| !value.is_null());
     Ok((given("lat") != given("lon"))

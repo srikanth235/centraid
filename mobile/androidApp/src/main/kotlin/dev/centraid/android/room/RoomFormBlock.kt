@@ -180,6 +180,7 @@ internal fun RoomFormBlock(
                             }
                         }
                     }
+                    run.indices.map { form.fields[it] }.filter { it.isAnswered() }.forEach { RoomFieldAnswer(it, onTap) }
                 } else {
                     run.indices.forEach { shown(it) }
                 }
@@ -232,6 +233,28 @@ internal fun RoomFormBlock(
     }
 }
 
+internal fun RoomField.isAnswered(): Boolean = text != null && accessory != null && note.isNotEmpty()
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun RoomFieldAnswer(field: RoomField, onTap: (String) -> Unit) {
+    val action = field.accessory ?: return
+    androidx.compose.foundation.layout.FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        KitText(field.note, KitType.Meta, Surface.body, modifier = Modifier.testTag("${field.selector_id}-note"))
+        Box(
+            Modifier
+                .heightIn(min = KitGeometry.ROW_MIN)
+                .clickable { onTap(action.selector_id) }
+                .testTag(action.selector_id),
+            contentAlignment = Alignment.Center,
+        ) { KitText(action.label, KitType.Action, Surface.ink) }
+    }
+}
+
 @Composable
 internal fun RoomFieldView(
     field: RoomField,
@@ -241,8 +264,9 @@ internal fun RoomFieldView(
     bringIntoViewBottomInset: Dp = 0.dp,
 ) {
     val accessory = field.accessory
-    if (accessory == null) {
-        RoomFieldBody(field, onTap, onChange, modifier, bringIntoViewBottomInset)
+    if (accessory == null || field.isAnswered()) {
+        val body = if (accessory == null) field else field.copy(note = "")
+        RoomFieldBody(body, onTap, onChange, modifier, bringIntoViewBottomInset)
         return
     }
     if (field.text == null && field.note.isNotEmpty()) {

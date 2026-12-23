@@ -7,6 +7,7 @@
 //! handler map the build made.
 
 mod acted;
+mod around;
 pub(crate) mod attachments;
 pub mod blocks;
 pub mod calendar;
@@ -31,6 +32,7 @@ pub mod health;
 pub mod home;
 pub mod host;
 pub mod item_menu;
+mod item_row;
 pub(crate) mod link_picker;
 pub mod locker;
 pub mod locker_tiles;
@@ -38,6 +40,8 @@ pub mod mention;
 pub mod money;
 pub(crate) mod money_metrics;
 pub(crate) mod more;
+mod moving;
+mod naming;
 pub mod notes;
 pub mod notify_words;
 pub(crate) mod organize;
@@ -57,11 +61,13 @@ pub mod selector;
 pub mod setup;
 pub mod shell;
 pub mod snapshot;
+mod tags;
 mod text_editor;
 pub(crate) mod timeline;
 pub mod trash;
 pub mod ui;
 mod unread;
+mod values;
 pub mod versions;
 pub mod widgets;
 

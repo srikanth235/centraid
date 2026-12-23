@@ -301,6 +301,49 @@ fn activity_row(
     } else {
         Handler::Open(format!("money/txn/{}", txn.id))
     };
+    let menu = txn_row_menu(sel, txn);
+    txn_look(sel, &format!("row/{}", txn.id), txn, tap)
+        .selected(ui.is_picked(&txn.id))
+        .menu(menu)
+        .swipe(
+            sel,
+            &format!("row/{}/trash", txn.id),
+            &shared::trash_move(EN),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [txn.id] }))),
+        )
+        .into_block()
+}
+
+fn txn_words(txn: &reads::TxnSummary) -> String {
+    if txn.transfer {
+        return words::transfer_meta(EN);
+    }
+    match txn.category_title.as_deref() {
+        Some(category) => format!("{category} · {}", txn.account_title),
+        None => txn.account_title.clone(),
+    }
+}
+
+/// A payment's row on a page that has no day headings: its day leads the line.
+pub(super) fn dated_look(
+    sel: &mut Sel,
+    key: &str,
+    txn: &reads::TxnSummary,
+    tap: Handler,
+    today: &str,
+) -> blocks::Row {
+    let day = crate::kit::civil::short(EN, &txn.posted_on, today);
+    let meta = format!("{day} · {}", txn_words(txn));
+    txn_look(sel, key, txn, tap).meta(&meta)
+}
+
+/// What a payment's row says, without its menu and swipe.
+pub(super) fn txn_look(
+    sel: &mut Sel,
+    key: &str,
+    txn: &reads::TxnSummary,
+    tap: Handler,
+) -> blocks::Row {
     let amount = if txn.transfer {
         fmt_minor(txn.amount_minor.saturating_abs(), &txn.currency)
     } else if txn.amount_minor > 0 {
@@ -313,14 +356,6 @@ fn activity_row(
     } else {
         wire::RoomTone::Neutral
     };
-    let meta = if txn.transfer {
-        words::transfer_meta(EN)
-    } else {
-        match txn.category_title.as_deref() {
-            Some(category) => format!("{category} · {}", txn.account_title),
-            None => txn.account_title.clone(),
-        }
-    };
     let mark = if txn.transfer {
         blocks::tinted_glyph_mark("Transfer", "app.money")
     } else if let Some(category) = txn.category_id.as_deref() {
@@ -328,20 +363,11 @@ fn activity_row(
     } else {
         blocks::initials_mark(&merchant_initial(&txn.title), "", true)
     };
-    let menu = txn_row_menu(sel, txn);
-    let mut row = blocks::row(sel, &format!("row/{}", txn.id), &txn.title, tap)
-        .meta(&meta)
+    let mut row = blocks::row(sel, key, &txn.title, tap)
+        .meta(&txn_words(txn))
         .mark(mark)
         .amount(&amount, tone)
-        .selected(ui.is_picked(&txn.id))
-        .menu(menu)
-        .swipe(
-            sel,
-            &format!("row/{}/trash", txn.id),
-            &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [txn.id] }))),
-        );
-    row = row.chips_inline();
+        .chips_inline();
     if txn.transfer {
         row = row.dimmed();
     } else if txn.category_id.is_none() {
@@ -356,7 +382,7 @@ fn activity_row(
             wire::RoomTone::Warning,
         ));
     }
-    row.into_block()
+    row
 }
 
 /// A category's mark on Activity: the stock categories by their key, and a member's own a tag.
@@ -625,7 +651,7 @@ fn entered_minor(input: &Input, currency: &str) -> Option<i64> {
         Input::Integer(minor) => Some(*minor),
         Input::Text(text) if matches!(text.trim(), "" | "-") => Some(0),
         Input::Text(text) => fmt_money::parse_signed(
-            text,
+            &crate::kit::typed::plain(text)?,
             u32::from(fmt_money::minor_units(currency)),
             LOCALE_TAG,
         ),
@@ -1083,7 +1109,7 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
             hue: "app.money",
         },
         |b, key| money_band(&mut b.sel, key),
-        |b, _| search_view::rows(&mut b.sel, b.ui, false),
+        |b, _| search_view::rows(b, false),
     )
 }
 
@@ -1370,7 +1396,6 @@ impl RoomScreen for ActivityRoom {
                             words::empty_action(EN),
                             "Download",
                         ),
-                        refused: None,
                     },
                 )]
             }
@@ -2799,8 +2824,6 @@ impl RoomScreen for TxnDetailRoom {
         let mut around = None;
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
             blocks_out.extend(connected.linked);
-            blocks_out.extend(connected.mentioned);
-            blocks_out.extend(connected.unlinked);
             around = connected.around;
         }
 
@@ -2851,7 +2874,7 @@ impl RoomScreen for TxnDetailRoom {
         if let Some(outcome) = super::person_links::refuse_with(&mut self.not_them, tag) {
             return outcome;
         }
-        if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
+        if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
@@ -7105,6 +7128,8 @@ impl CategoriesRoom {
             MAX_TEXT,
         )
         .required();
+        let typed = self.fields.value("name").unwrap_or("").to_owned();
+        let (name, free) = super::naming::judged(b, "category", &typed, None, name);
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
             Explicit {
@@ -7112,7 +7137,7 @@ impl CategoriesRoom {
                 save: Handler::Tag("category:add".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Tag("cancel".to_owned()),
-                save_enabled: !self.fields.get_or("name", "").value().trim().is_empty(),
+                save_enabled: free && !typed.trim().is_empty(),
                 dirty: self.dirty,
                 drafted: self.drafted,
             },
@@ -7251,7 +7276,7 @@ impl RoomScreen for CategoriesRoom {
                 }
                 Outcome::default()
             }
-            "cancel" => {
+            _ if tag == "cancel" || tag.starts_with("use:") => {
                 self.clear_draft(e.door);
                 Outcome::pop()
             }
@@ -7351,6 +7376,8 @@ impl RoomScreen for CategoryEditForm {
             MAX_TEXT,
         )
         .required();
+        let typed = self.fields.value("category-name").unwrap_or("").to_owned();
+        let (name, free) = super::naming::judged(b, "category", &typed, Some(&self.id), name);
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
             Explicit {
@@ -7358,13 +7385,7 @@ impl RoomScreen for CategoryEditForm {
                 save: Handler::Tag("category/save".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Tag("category/cancel".to_owned()),
-                save_enabled: self.loaded
-                    && !self
-                        .fields
-                        .get_or("category-name", "")
-                        .value()
-                        .trim()
-                        .is_empty(),
+                save_enabled: free && !typed.trim().is_empty(),
                 dirty: self.dirty,
                 drafted: false,
             },

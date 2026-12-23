@@ -134,7 +134,6 @@ catalog! {
     plain says_heading = ("Statement says", "Statement says");
     plain says_take = ("Use statement", "Use statement");
     plain footer_add_link = ("Add link", "Add link");
-    plain footer_mentioned = ("Mentioned in", "Mentioned in");
     plain footer_versions = ("History", "History");
     plain origin_csv = ("Imported from CSV", "Imported from CSV");
     plain origin_csv_file = ("Imported from {file}", "Imported from {file}");
@@ -369,5 +368,4 @@ catalog! {
     plain review_empty_title = ("Nothing to review.", "Nothing to review.");
     plain filter_transfers = ("Transfers", "Transfers");
 
-    plain purged = ("Deleted forever", "Deleted forever");
 }

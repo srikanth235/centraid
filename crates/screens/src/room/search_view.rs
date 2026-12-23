@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_search::runner::HOME_ROWS_PER_APP;
 pub use centraid_search::snippet::unlinked;
 use centraid_search::{Answer, SearchRequest};
 
@@ -10,12 +11,17 @@ use super::blocks;
 use super::door::Door;
 use super::frame::room;
 use super::home;
+use super::item_row::Cards;
 use super::screen::Build;
 use super::selector::{Handler, Sel};
 use super::ui::Ui;
 use crate::strings::{Locale, fill, shared};
 
 const EN: Locale = Locale::En;
+const ROWS_PER_PAGE: usize = 10;
+const PEOPLE_PER_PAGE: usize = 50;
+/// What Home shows of one app before "See all".
+const SHOWN_PER_APP: usize = 4;
 static SEARCH_CHANNEL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 pub fn load(ui: &mut Ui, door: &dyn Door, kinds: &[&str], term: &str) -> Result<(), String> {
@@ -44,7 +50,14 @@ fn load_inner(
     if kinds == ["locker_item"] {
         ui.search_scope = "locker".to_owned();
     }
-    while let Some(job) = ui.next_search(home, kinds, if home { 4 } else { 10 }) {
+    let page = if home {
+        HOME_ROWS_PER_APP
+    } else if kinds.contains(&"person") {
+        PEOPLE_PER_PAGE
+    } else {
+        ROWS_PER_PAGE
+    };
+    while let Some(job) = ui.next_search(home, kinds, page) {
         let status = door.search_latest(&job).unwrap_or_else(|| {
             centraid_search::runner::Status::Ready(
                 centraid_search::runner::load(&SyncDoor(door), &job, false)
@@ -60,12 +73,10 @@ fn load_inner(
                 if kinds == ["locker_item"] {
                     batch.scope = "locker".to_owned();
                 }
-                for hit in &mut batch.page.rows {
-                    if hit.entity == "workout"
-                        && let Some(name) = super::health::name_of(door, &hit.id)
-                    {
-                        hit.title = name;
-                    }
+                keep_tagged(&mut batch.page.rows, term);
+                if kinds.contains(&"person") {
+                    let best = usize::from(ui.search_after().is_none());
+                    in_name_order(&mut batch.page.rows, best);
                 }
                 ui.accept_search(batch);
             }
@@ -77,6 +88,42 @@ fn load_inner(
         }
     }
     Ok(())
+}
+
+/// "#lisbon" finds what wears a tag that starts so, not every text with the word.
+fn keep_tagged(rows: &mut Vec<centraid_search::Target>, term: &str) {
+    let Some(wanted) = term
+        .trim()
+        .strip_prefix('#')
+        .map(centraid_vault::model::fold_label)
+        .filter(|wanted| !wanted.is_empty())
+    else {
+        return;
+    };
+    let length = u32::try_from(wanted.encode_utf16().count()).unwrap_or_default();
+    rows.retain_mut(|hit| {
+        let summary: serde_json::Value = serde_json::from_str(&hit.summary).unwrap_or_default();
+        let tag = summary["tags"].as_array().and_then(|tags| {
+            tags.iter()
+                .filter_map(serde_json::Value::as_str)
+                .find(|tag| centraid_vault::model::fold_label(tag).starts_with(&wanted))
+        });
+        let Some(tag) = tag else {
+            return false;
+        };
+        hit.snippet = tag.to_owned();
+        hit.snippet_highlights = vec![centraid_search::Highlight { start: 0, length }];
+        hit.matched_in = centraid_search::MatchedIn::Tag;
+        hit.title_highlights.clear();
+        true
+    });
+}
+
+/// The best names stay first; the rest read as a list of names does.
+fn in_name_order(rows: &mut [centraid_search::Target], best: usize) {
+    if let Some(rest) = rows.get_mut(best..) {
+        rest.sort_by_cached_key(|hit| centraid_ontology::text::fold_like_index(&hit.title));
+    }
 }
 
 struct SyncDoor<'a>(&'a dyn Door);
@@ -171,10 +218,10 @@ pub fn page(
     Some(frame.ready(content).build())
 }
 
-/// Build result sections with real item routes and a continuation selector.
-pub fn rows(sel: &mut Sel, ui: &Ui, selecting: bool) -> Vec<wire::RoomBlock> {
+/// An app's own results: each kind under its name, each row as the app's list draws it.
+pub fn rows(b: &mut Build<'_>, selecting: bool) -> Vec<wire::RoomBlock> {
     let mut by_kind = BTreeMap::new();
-    for target in ui.search_hits().iter().cloned() {
+    for target in b.ui.search_hits().iter().cloned() {
         if is_container(&target.entity) {
             continue;
         }
@@ -183,53 +230,75 @@ pub fn rows(sel: &mut Sel, ui: &Ui, selecting: bool) -> Vec<wire::RoomBlock> {
             .or_insert_with(Vec::new)
             .push(target);
     }
+    let more = b.ui.search_next().is_some();
     let sections = by_kind.len();
-    if sections == 0 && ui.search_next().is_some() {
+    if sections == 0 && more {
         return vec![
-            blocks::section(sel, "search/section/containers", "")
-                .next_page(sel, "search/more")
+            blocks::section(&mut b.sel, "search/section/containers", "")
+                .next_page(&mut b.sel, "search/more")
                 .into_block(),
         ];
     }
+    let cards = match by_kind.get("locker_item") {
+        Some(items) => {
+            let ids: Vec<String> = items.iter().map(|target| target.id.clone()).collect();
+            Cards::of_locker(b, &ids)
+        }
+        None => Cards::of(
+            b,
+            by_kind
+                .values()
+                .flatten()
+                .map(|target| (target.entity.as_str(), target.id.as_str())),
+        ),
+    };
     by_kind
         .into_iter()
         .enumerate()
         .map(|(index, (kind, targets))| {
-            let heading = if kind == "txn" && ui.search_next().is_none() {
+            let heading = if kind == "txn" && !more {
                 shared::search_matches(EN, targets.len() as u64)
             } else {
-                home::kind_label(&kind)
+                kind_heading(&kind)
             };
             let rows = targets
-                .into_iter()
+                .iter()
                 .map(|target| {
                     let action = if selecting {
                         Handler::Pick(target.id.clone())
                     } else {
-                        Handler::OpenSearchResult(target_route(&target))
+                        Handler::OpenSearchResult(target_route(target))
                     };
-                    let selected = selecting && ui.is_picked(&target.id);
-                    let mut row = result_row(
-                        sel,
-                        &target,
+                    let mut row = hit_row(
+                        b,
+                        &cards,
+                        target,
                         &format!("search/hit/{}", target.id),
                         action,
-                        &ui.search_today,
                     );
-                    row.selected = selected;
+                    row.selected = selecting && b.ui.is_picked(&target.id);
                     blocks::block(wire::room_block::Kind::Row(Box::new(row)))
                 })
                 .collect::<Vec<_>>();
-            let section =
-                blocks::section(sel, &format!("search/section/{kind}"), &heading).blocks(rows);
-            let section = if index + 1 == sections && ui.search_next().is_some() {
-                section.next_page(sel, "search/more")
+            let section = blocks::section(&mut b.sel, &format!("search/section/{kind}"), &heading)
+                .blocks(rows);
+            let section = if index + 1 == sections && more {
+                section.next_page(&mut b.sel, "search/more")
             } else {
                 section
             };
             section.into_block()
         })
         .collect()
+}
+
+fn kind_heading(kind: &str) -> String {
+    match kind {
+        "event" => crate::strings::people::section_events(EN),
+        "workout" => crate::strings::health::workouts_title(EN),
+        "metric" => crate::strings::health::search_kind_metric(EN),
+        _ => app_label(app_of(kind)),
+    }
 }
 
 const APP_ORDER: [&str; 10] = [
@@ -252,7 +321,14 @@ pub(crate) fn app_of(kind: &str) -> &'static str {
     }
 }
 
-fn app_label(app: &str) -> String {
+pub(super) fn app_place(app: &str) -> usize {
+    APP_ORDER
+        .iter()
+        .position(|known| *known == app)
+        .unwrap_or(APP_ORDER.len())
+}
+
+pub(super) fn app_label(app: &str) -> String {
     use crate::strings::{home as home_words, room as room_words};
     match app {
         "photos" => home_words::app_photos(EN),
@@ -291,112 +367,106 @@ pub(crate) fn kind_icon(kind: &str) -> &'static str {
     }
 }
 
-pub(super) fn result_row(
+/// A result as its own list draws it, with the words found marked and the matching line under it.
+fn hit_row(
+    b: &mut Build<'_>,
+    cards: &Cards,
+    target: &centraid_search::Target,
+    key: &str,
+    action: Handler,
+) -> wire::RoomRow {
+    let row = match cards.row(b, &target.id, key, action.clone()) {
+        Some(row) => row.build(),
+        None => plain_row(&mut b.sel, target, key, action, &b.ui.search_today),
+    };
+    explained(row, target)
+}
+
+/// A result of a kind with no list row of its own: its picture or glyph, its day and its place.
+pub(super) fn plain_row(
     sel: &mut Sel,
     target: &centraid_search::Target,
-    id: &str,
+    key: &str,
     action: Handler,
     today: &str,
 ) -> wire::RoomRow {
     let summary: serde_json::Value = serde_json::from_str(&target.summary).unwrap_or_default();
-    let mut meta = Vec::new();
-    // A payment's row says what it is by its amount and category.
-    if target.entity != "txn" {
-        meta.push(home::kind_label(&target.entity));
-    }
-    if target.in_earlier_version {
-        meta.push(shared::search_in_earlier_version(EN));
-    }
-    if !target.in_earlier_version || target.entity == "txn" {
-        if let Some(page) = summary
-            .get("page")
-            .and_then(serde_json::Value::as_u64)
-            .filter(|p| *p > 0)
-        {
-            meta.push(fill(
-                &shared::search_page(EN),
-                &[("page", &page.to_string())],
-            ));
+    let said = |name: &str| {
+        summary[name]
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let day = said("date").map(|text| match text.get(..10) {
+        Some(day) if crate::kit::civil::epoch_day_of(day).is_some() => {
+            crate::kit::civil::short(EN, day, today)
         }
-        for key in ["date", "account", "category", "people", "place"] {
-            if let Some(text) = summary
-                .get(key)
-                .and_then(serde_json::Value::as_str)
-                .filter(|s| !s.is_empty())
-                && (target.entity != "txn" || key != "category")
-            {
-                let day = text
-                    .get(..10)
-                    .filter(|day| key == "date" && crate::kit::civil::epoch_day_of(day).is_some());
-                meta.push(day.map_or_else(
-                    || text.to_owned(),
-                    |day| crate::kit::civil::short(EN, day, today),
-                ));
-            }
-        }
-        if target.entity == "txn"
-            && let Some(stated) = summary
-                .get("stated_title")
-                .and_then(serde_json::Value::as_str)
-                .filter(|s| !s.is_empty())
-        {
-            meta.push(stated.to_owned());
-        }
-    }
+        _ => text,
+    });
+    let holder = matches!(target.entity.as_str(), "notebook" | "folder" | "album")
+        .then(|| home::kind_label(&target.entity));
+    let meta = [holder, day, said("people"), said("place")]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
     let app = app_of(&target.entity);
     let mark = if target.entity == "photo" {
         blocks::thumb_mark(&target.id, &target.title, app)
-    } else if target.entity == "txn" {
-        blocks::initials_mark(&super::money::merchant_initial(&target.title), "", true)
     } else {
         blocks::glyph_mark(kind_icon(&target.entity), app)
     };
-    let mut row = blocks::row(sel, id, &target.title, action)
-        .meta(&meta.join(" · "))
+    blocks::row(sel, key, &target.title, action)
+        .meta(&meta)
         .mark(mark)
-        .build();
-    row.chevron = target.entity == "workout";
-    if target.entity == "txn"
-        && let (Some(minor), Some(currency)) = (
-            summary
-                .get("amount_minor")
-                .and_then(serde_json::Value::as_i64),
-            summary.get("currency").and_then(serde_json::Value::as_str),
-        )
+        .build()
+}
+
+fn explained(mut row: wire::RoomRow, target: &centraid_search::Target) -> wire::RoomRow {
+    row.title_highlights = title_highlights(&row.title, target);
+    if target.entity == "document"
+        && !target.in_earlier_version
+        && let Some(page) = serde_json::from_str::<serde_json::Value>(&target.summary)
+            .ok()
+            .and_then(|summary| summary["page"].as_u64())
+            .filter(|page| *page > 0)
     {
-        row.trailing = super::money::fmt_minor(minor, currency);
-        row.trailing_figure = true;
-        let category = summary
-            .get("category")
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty());
-        row.chips.push(blocks::chip(
-            &category.map_or_else(
-                || crate::strings::money::no_category_chip(EN),
-                str::to_owned,
-            ),
-            if category.is_some() {
-                wire::RoomTone::Neutral
-            } else {
-                wire::RoomTone::Warning
-            },
-        ));
+        let page = fill(&shared::search_page(EN), &[("page", &page.to_string())]);
+        row.meta = format!("{} · {page}", row.meta);
     }
-    row.title_highlights = target
-        .title_highlights
-        .iter()
-        .map(|r| wire::RoomHighlight {
-            start: r.start,
-            length: r.length,
-        })
-        .collect();
-    if let Some((reason, highlights)) = reason_of(target) {
-        reasoned(&mut row, &meta.join(" · "), &reason, highlights);
+    let Some((reason, highlights)) = reason_of(target) else {
+        return row;
+    };
+    if target.entity == "note" {
+        row.snippet = reason;
+        row.snippet_highlights = highlights;
+    } else {
+        let lead = row.meta.clone();
+        reasoned(&mut row, &lead, &reason, highlights);
     }
     row
 }
 
+/// The words found in the title, moved along when the row's own title starts with a mark.
+fn title_highlights(shown: &str, target: &centraid_search::Target) -> Vec<wire::RoomHighlight> {
+    let Some(lead) = shown.strip_suffix(target.title.as_str()) else {
+        return Vec::new();
+    };
+    let lead = u32::try_from(lead.encode_utf16().count()).unwrap_or_default();
+    target
+        .title_highlights
+        .iter()
+        .map(|found| wire::RoomHighlight {
+            start: found.start + lead,
+            length: found.length,
+        })
+        .collect()
+}
+
 fn reason_of(target: &centraid_search::Target) -> Option<(String, Vec<wire::RoomHighlight>)> {
+    if target.in_earlier_version {
+        return Some((shared::search_in_earlier_version(EN), Vec::new()));
+    }
     if !target.title_highlights.is_empty() {
         return None;
     }
@@ -432,12 +502,18 @@ fn reason_of(target: &centraid_search::Target) -> Option<(String, Vec<wire::Room
     Some((said, highlights))
 }
 
+/// `row`'s line says `lead`, then why it was found.
 pub(super) fn reasoned(
     row: &mut wire::RoomRow,
     lead: &str,
     reason: &str,
     highlights: Vec<wire::RoomHighlight>,
 ) {
+    row.snippet = String::new();
+    led(row, lead, reason, highlights);
+}
+
+fn led(row: &mut wire::RoomRow, lead: &str, reason: &str, highlights: Vec<wire::RoomHighlight>) {
     let head = if lead.is_empty() {
         String::new()
     } else {
@@ -445,7 +521,6 @@ pub(super) fn reasoned(
     };
     let shift = u32::try_from(head.encode_utf16().count()).unwrap_or_default();
     row.meta = format!("{head}{reason}");
-    row.snippet = String::new();
     row.meta_highlights = highlights
         .into_iter()
         .map(|h| wire::RoomHighlight {
@@ -469,71 +544,89 @@ fn target_route(target: &centraid_search::Target) -> String {
     }
 }
 
-pub fn everywhere(sel: &mut Sel, ui: &Ui) -> Vec<wire::RoomBlock> {
+/// Home's results: the one best match, then each app's own under its name. The best match is not
+/// said twice, and an app says "See all" only when it has more than it shows.
+pub fn everywhere(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
+    let mut hits = b.ui.search_hits().to_vec();
+    hits.sort_by_key(|target| std::cmp::Reverse(target.score));
     let mut out = Vec::new();
-    let mut best = ui.search_hits().to_vec();
-    best.sort_by_key(|t| std::cmp::Reverse(t.score));
-    let top = best
-        .iter()
-        .take(3)
-        .map(|t| {
-            let mut row = result_row(
-                sel,
-                t,
-                &format!("search/top/{}", t.id),
-                Handler::OpenSearchResult(target_route(t)),
-                &ui.search_today,
-            );
-            row.mark = None;
-            blocks::block(wire::room_block::Kind::Row(Box::new(row)))
-        })
-        .collect::<Vec<_>>();
-    if !top.is_empty() {
+    let cards = Cards::of(
+        b,
+        hits.iter()
+            .map(|target| (target.entity.as_str(), target.id.as_str())),
+    );
+    let ranked = centraid_search::one_letter(b.ui.search_term()).is_none();
+    if ranked && !hits.is_empty() {
+        let best = hits.remove(0);
+        let mut row = hit_row(
+            b,
+            &cards,
+            &best,
+            &format!("search/top/{}", best.id),
+            Handler::OpenSearchResult(target_route(&best)),
+        );
+        if !matches!(best.entity.as_str(), "document" | "txn") {
+            let kind = home::kind_label(&best.entity);
+            let reason = std::mem::take(&mut row.meta);
+            let highlights = std::mem::take(&mut row.meta_highlights);
+            if reason.is_empty() {
+                row.meta = kind;
+            } else {
+                led(&mut row, &kind, &reason, highlights);
+            }
+        }
         out.push(
-            blocks::section(sel, "search/top", &shared::search_top_hit(EN))
+            blocks::section(&mut b.sel, "search/top", &shared::search_top_hit(EN))
                 .style(wire::RoomSectionStyle::Day)
                 .hue("top")
-                .blocks(top)
+                .block(blocks::block(wire::room_block::Kind::Row(Box::new(row))))
                 .into_block(),
         );
     }
     for app in APP_ORDER {
-        let mut hits = ui
-            .search_hits()
+        let mut own = hits
             .iter()
-            .filter(|t| app_of(&t.entity) == app)
+            .filter(|target| app_of(&target.entity) == app)
+            .cloned()
             .collect::<Vec<_>>();
-        hits.sort_by_key(|t| std::cmp::Reverse(t.score));
-        hits.truncate(4);
-        if hits.is_empty() {
+        if own.is_empty() {
             continue;
         }
-        let rows = hits
-            .into_iter()
-            .map(|t| {
-                blocks::block(wire::room_block::Kind::Row(Box::new(result_row(
-                    sel,
-                    t,
-                    &format!("search/hit/{}", t.id),
-                    Handler::OpenSearchResult(target_route(t)),
-                    &ui.search_today,
+        let more = own.len() > SHOWN_PER_APP;
+        own.truncate(SHOWN_PER_APP);
+        if app == "people" {
+            in_name_order(&mut own, 1);
+        }
+        let rows = own
+            .iter()
+            .map(|target| {
+                blocks::block(wire::room_block::Kind::Row(Box::new(hit_row(
+                    b,
+                    &cards,
+                    target,
+                    &format!("search/hit/{}", target.id),
+                    Handler::OpenSearchResult(target_route(target)),
                 ))))
             })
             .collect::<Vec<_>>();
-        let see_all = blocks::action(
-            sel,
-            &format!("search/all/{app}"),
-            &shared::search_see_all(EN),
-            "",
-            Handler::SearchApp(app.to_owned()),
-        );
-        out.push(
-            blocks::section(sel, &format!("search/section/{app}"), &app_label(app))
-                .hue(app)
-                .trailing(see_all)
-                .blocks(rows)
-                .into_block(),
-        );
+        let mut section = blocks::section(
+            &mut b.sel,
+            &format!("search/section/{app}"),
+            &app_label(app),
+        )
+        .hue(app)
+        .blocks(rows);
+        if more {
+            let see_all = blocks::action(
+                &mut b.sel,
+                &format!("search/all/{app}"),
+                &shared::search_see_all(EN),
+                "",
+                Handler::SearchApp(app.to_owned()),
+            );
+            section = section.trailing(see_all);
+        }
+        out.push(section.into_block());
     }
     out
 }
@@ -692,13 +785,14 @@ mod tests {
     use super::*;
 
     fn said(target: centraid_search::Target) -> wire::RoomRow {
-        result_row(
+        let row = plain_row(
             &mut Sel::new(),
             &target,
             "result",
             Handler::OpenSearchResult("photos/photo/item".to_owned()),
-            "2026-10-05",
-        )
+            "2026-11-05",
+        );
+        explained(row, &target)
     }
 
     fn bold(row: &wire::RoomRow) -> Vec<String> {
@@ -724,7 +818,7 @@ mod tests {
             matched_in: centraid_search::MatchedIn::Context,
             ..Default::default()
         });
-        assert_eq!(row.meta, "Photo · In Lisbon");
+        assert_eq!(row.meta, "In Lisbon");
         assert_eq!(bold(&row), ["Lisbon"]);
         assert!(row.snippet.is_empty() && row.snippet_highlights.is_empty());
     }
@@ -742,12 +836,12 @@ mod tests {
             matched_in: centraid_search::MatchedIn::Tag,
             ..Default::default()
         });
-        assert_eq!(row.meta, "Photo · Tagged lisbon");
+        assert_eq!(row.meta, "Tagged lisbon");
         assert_eq!(bold(&row), ["lisbon"]);
     }
 
     #[test]
-    fn a_text_match_shows_its_snippet_after_the_kind() {
+    fn a_match_inside_a_note_shows_the_line_it_is_on() {
         let row = said(centraid_search::Target {
             entity: "note".to_owned(),
             title: "Packing".to_owned(),
@@ -758,8 +852,9 @@ mod tests {
             }],
             ..Default::default()
         });
-        assert_eq!(row.meta, "Note · …gate for Lisbon…");
-        assert_eq!(bold(&row), ["Lisbon"]);
+        assert_eq!(row.snippet, "…gate for Lisbon…");
+        assert_eq!(row.snippet_highlights[0].start, 10);
+        assert!(row.meta.is_empty());
     }
 
     #[test]
@@ -773,28 +868,19 @@ mod tests {
             }],
             ..Default::default()
         });
-        assert_eq!(row.meta, "Photo");
+        assert!(row.meta.is_empty());
         assert!(row.meta_highlights.is_empty() && row.snippet.is_empty());
     }
 
     #[test]
-    fn an_earlier_money_match_retains_its_date_account_and_category() {
-        let target = centraid_search::Target {
-            entity: "txn".to_owned(),
+    fn a_match_in_an_earlier_version_says_so_after_the_rows_own_line() {
+        let row = said(centraid_search::Target {
+            entity: "photo".to_owned(),
             title: "Quick eats".to_owned(),
             in_earlier_version: true,
-            summary: serde_json::json!({"date":"2026-10-04", "account":"Amex Gold", "category":"Eating out", "amount_minor":-72000,"currency":"INR"}).to_string(),
+            summary: serde_json::json!({ "date": "2026-10-04" }).to_string(),
             ..Default::default()
-        };
-        let row = result_row(
-            &mut Sel::new(),
-            &target,
-            "result",
-            Handler::OpenSearchResult("money/txn/item".to_owned()),
-            "2026-11-05",
-        );
-        assert_eq!(row.meta, "In an earlier version · Sun 4 Oct · Amex Gold");
-        assert_eq!(row.chips[0].label, "Eating out");
-        assert!(row.trailing_figure);
+        });
+        assert_eq!(row.meta, "Sun 4 Oct · In an earlier version");
     }
 }

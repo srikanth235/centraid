@@ -51,9 +51,8 @@
             {"name": "PartForm", "title": "Part · Form"},
             {"name": "PartGlance", "title": "Part · Glance"},
             {"name": "PartHero", "title": "Part · Hero"},
-            {"name": "PartLinked", "title": "Part · Linked"},
+            {"name": "PartLinked", "title": "Part · Linked and Around this"},
             {"name": "PartMedia", "title": "Part · Media"},
-            {"name": "PartMentionedIn", "title": "Part · MentionedIn"},
             {"name": "PartMenu", "title": "Part · Menu"},
             {"name": "PartOrigin", "title": "Part · Origin"},
             {"name": "PartProgress", "title": "Part · Progress"},
@@ -174,7 +173,6 @@
             {"name": "EventInvite", "title": "14 · Event invite, Reply in Calendar"},
             {"name": "BackupCheck", "title": "4 · Check my backup, result (#1188)"},
             {"name": "RestoreRecords", "title": "Restore, records first (#1209)"},
-            {"name": "UnlinkedMentions", "title": "Part · Unlinked mentions"},
             {"name": "ListQuickStaged", "title": "4 · A list, quick add with a link and a photo staged"}
           ]
         },
@@ -225,6 +223,7 @@
             {"name": "HealthExport", "title": "Export health data"},
             {"name": "HealthConnectUnavailable", "title": "Health Connect unavailable"},
             {"name": "HealthReading", "title": "Add a Health reading"},
+            {"name": "OddValue", "title": "A Health reading that looks wrong, asked about once"},
             {"name": "HealthVitals", "title": "Vitals with a full measurement label"},
             {"name": "RestoreNone", "title": "4 · Restore, no backup will open (#1188)"}
           ]
@@ -278,11 +277,14 @@
             {"name": "NoteMention", "title": "2 · A note, the @ sheet"},
             {"name": "NotesSearch", "title": "1 · Notes search, the matching line"},
             {"name": "NotesSelection", "title": "1 · Notes, two selected"},
+            {"name": "MoveTo", "title": "1 · Move to, a new notebook first and the present one marked"},
             {"name": "NotesNotebooks", "title": "3 · Notebooks, each with its count"},
             {"name": "NotebookMenu", "title": "3 · A notebook, its menu with Rename"},
-            {"name": "NotesTags", "title": "4 · Tags with note counts, a row's menu"},
+            {"name": "SameName", "title": "3 · New notebook, a name that already exists"},
+            {"name": "NotesTags", "title": "4 · Tags with their counts, a row's menu"},
             {"name": "NotesTagsEmpty", "title": "4 · Tags, none yet, with the way to add one"},
-            {"name": "NotesTagMenu", "title": "4 · A tag, its menu: Rename, Merge, Delete tag at once"},
+            {"name": "TagPage", "title": "4 · A tag, everything that wears it by app"},
+            {"name": "NotesTagMenu", "title": "4 · A tag, its menu: Rename, Merge, Remove tag at once"},
             {"name": "NotesTagMerge", "title": "4 · Rename onto an existing tag offers the merge"},
             {"name": "NotesJournal", "title": "Journal · Required entry fields"},
             {"name": "NotesSearchWhyMatched", "title": "1b · Notes search, why each note matched"},
@@ -576,6 +578,8 @@
           "title": "Notifications",
           "boards": [
             {"name": "NotifyRefusedRow", "title": "Notifications: refused, on the editor row"},
+            {"name": "NotifyOffReminder", "title": "Notifications: off, on the page of an item with an alert"},
+            {"name": "NotifyOffSettings", "title": "Notifications: off, in Settings"},
             {"name": "NotifyDateOnly", "title": "Notifications: a day with no time"},
             {"name": "NotifyShowDetails", "title": "Notifications: show details"},
             {"name": "NotifyPaused", "title": "Notifications: paused until opened"}
@@ -626,6 +630,7 @@
             {"name": "AndroidEmptyReminders", "title": "2 · Reminders first open, Android"},
             {"name": "CalendarRefused", "title": "11 · Calendar, access refused"},
             {"name": "PeopleRefused", "title": "12 · People, access refused"},
+            {"name": "AccessOff", "title": "12 · People, contacts access switched off later"},
             {"name": "FirstOpenHealthTrends", "title": "6 · Health, trends, first open"},
             {"name": "FirstOpenHealthWorkouts", "title": "6 · Health, workouts, first open"},
             {"name": "ReadableColumn", "title": "Wide screens · readable column"},

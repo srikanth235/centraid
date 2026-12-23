@@ -83,7 +83,7 @@ fn renaming_merging_and_deleting_a_tag_change_the_words_that_say_it() {
     assert_eq!(tags_of(&w, &one), ["Journey"]);
     assert!(
         w.refused("entity.retitle", json!({ "id": &trip, "title": "TRAVEL" }))
-            .contains("There’s already a tag called “TRAVEL”. Merge the two instead."),
+            .contains("“TRAVEL” already exists."),
     );
     w.ok("concept.merge", json!({ "from": &trip, "into": &travel }));
     assert_eq!(body_of(&w, &one), "a #travel b");

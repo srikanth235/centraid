@@ -604,10 +604,42 @@ fn a_cursor_that_is_not_a_valid_tier_and_finite_rank_is_refused() {
 }
 
 #[test]
-fn a_query_of_one_character_words_is_the_empty_query() {
+fn one_letter_finds_the_titles_and_names_that_start_with_it_in_order() {
     let world = World::new();
-    world.note("n1", "Apple", "a b c");
-    for query in ["a", "a b", " x "] {
+    world.note("zebra", "Zebra", "apple");
+    world.note("ark", "Ark plans", "");
+    world.note("apple", "Apple", "a b c");
+    world.note("aa", "Äpfel", "");
+    world.person("bea", "Bea Lima", None);
+    world.person("lia", "Lia Moreno", Some("Ann"));
+    assert_eq!(ids(&world.ask(&["note"], "a")), ["aa", "apple", "ark"]);
+    assert_eq!(ids(&world.ask(&["note"], " A ")), ["aa", "apple", "ark"]);
+    assert_eq!(ids(&world.ask(&["person", "list"], "b")), ["bea"]);
+    let paged = world.walk(request(&["note", "task"], "a", 1));
+    assert_eq!(ids(&paged), ["aa", "apple", "ark"]);
+    let found = world.answer(&request(&["person"], "b", 5));
+    let found = &found.targets().expect("data")[0];
+    assert_eq!(
+        (
+            found.title_highlights.len(),
+            found.title_highlights[0].start,
+            found.title_highlights[0].length
+        ),
+        (1, 0, 1)
+    );
+    let grouped = world
+        .each(&each(&["event", "note"], "a", 2).excluding(vec![common::map("apple")]))
+        .expect("answers");
+    assert_eq!(
+        grouped
+            .iter()
+            .map(|t| common::strip(&t.id))
+            .collect::<Vec<_>>(),
+        ["aa", "ark"]
+    );
+    world.run("entity.trash", serde_json::json!({"id": "ark"}));
+    assert_eq!(ids(&world.ask(&["note"], "a")), ["aa", "apple"]);
+    for query in ["a b", "?", "x y z"] {
         let refused = world
             .vault
             .read(|connection| {
@@ -620,7 +652,38 @@ fn a_query_of_one_character_words_is_the_empty_query() {
             "{query:?}: {refused:?}"
         );
     }
-    assert_eq!(ids(&world.ask(&["note"], "ap")), ["n1"]);
+}
+
+#[test]
+fn one_letter_is_answered_by_the_title_index_and_never_scans() {
+    let world = World::new();
+    world.note("n1", "Apple", "");
+    let plan = world
+        .vault
+        .read(|connection| {
+            let mut statement = connection
+                .prepare(&format!(
+                    "EXPLAIN QUERY PLAN {}",
+                    centraid_search::sqlite::STARTS_WITH
+                ))
+                .expect("the statement");
+            let parameters = rusqlite::params!["note", "a", -1, "b", 5, 0];
+            Ok(statement
+                .query_map(parameters, |row| row.get::<_, String>(3))
+                .expect("explain")
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .expect("plan rows"))
+        })
+        .expect("reads");
+    assert!(
+        plan[0].starts_with("SEARCH e USING INDEX search_entry_title (kind=? AND"),
+        "{plan:?}"
+    );
+    assert!(
+        plan.iter()
+            .all(|step| !step.contains("SCAN") && !step.contains("TEMP B-TREE")),
+        "{plan:?}"
+    );
 }
 
 // -- several kinds, one statement ------------------------------------------------
@@ -691,7 +754,7 @@ fn the_per_kind_door_honours_the_filters_the_window_door_does() {
         Err(SearchError::NotSearchable { .. })
     ));
     assert!(matches!(
-        world.each(&each(&["note"], "g", 8)),
+        world.each(&each(&["note"], "g h", 8)),
         Err(SearchError::NoSearchableWords { .. })
     ));
 }

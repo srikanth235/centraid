@@ -55,22 +55,14 @@ pub fn registry() -> Registry {
                     current: Some(id.to_owned()),
                 }));
             }
-            if let Some(rest) = key.strip_prefix("chat/concept/") {
-                if let Some(id) = rest.strip_suffix("/rename") {
-                    return Some(Box::new(ConceptRenameForm::new(id.to_owned())));
-                }
-                if let Some((from, into)) = rest.split_once("/merge/") {
-                    return Some(Box::new(ConceptMergeConfirm {
-                        from: from.to_owned(),
-                        into: into.to_owned(),
-                    }));
-                }
-                if let Some(id) = rest.strip_suffix("/merge") {
-                    return Some(Box::new(ConceptMergePick {
-                        id: id.to_owned(),
-                        loaded: 50,
-                    }));
-                }
+            if let Some(id) = key
+                .strip_prefix("chat/concept/")
+                .and_then(|rest| rest.strip_suffix("/merge"))
+            {
+                return Some(Box::new(ConceptMergePick {
+                    id: id.to_owned(),
+                    loaded: 50,
+                }));
             }
             if let Some(id) = key
                 .strip_prefix("chat/")
@@ -1602,7 +1594,7 @@ impl RoomScreen for ConceptsRoom {
                                     sel,
                                     &format!("concept/{}/rename", c.id),
                                     &words::concept_rename(EN),
-                                    Handler::Open(format!("chat/concept/{}/rename", c.id)),
+                                    Handler::Open(super::naming::rename_route(&c.id)),
                                 ),
                                 blocks::menu_item(
                                     sel,
@@ -1618,7 +1610,7 @@ impl RoomScreen for ConceptsRoom {
                         sel,
                         &format!("concept/{}", c.id),
                         &c.title,
-                        Handler::Open(format!("chat/concept/{}/rename", c.id)),
+                        Handler::Open(super::naming::rename_route(&c.id)),
                     )
                     .menu(menu)
                     .into_block()
@@ -1672,90 +1664,6 @@ impl RoomScreen for ConceptsRoom {
     }
 }
 
-struct ConceptRenameForm {
-    id: String,
-    loaded: bool,
-    original: String,
-}
-
-impl ConceptRenameForm {
-    fn new(id: String) -> Self {
-        Self {
-            id,
-            loaded: false,
-            original: String::new(),
-        }
-    }
-}
-
-impl RoomScreen for ConceptRenameForm {
-    fn key(&self) -> String {
-        format!("chat/concept/{}/rename", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if !self.loaded {
-            if let Ok(ans) = b.run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
-                && let Some(meta) = ans.rows.into_iter().next()
-            {
-                b.ui.fields.get_or("name", &meta.title);
-                self.original = meta.title;
-            }
-            self.loaded = true;
-        }
-        let field = form::text(
-            &mut b.sel,
-            &mut b.ui.fields,
-            "name",
-            &words::concept_name_label(EN),
-            wire::RoomTextKind::Line,
-            "",
-            40,
-        )
-        .build();
-        let dirty = b.ui.fields.value("name").unwrap_or("") != self.original;
-        let save = form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &shared::kit_save(EN),
-                save: Handler::Tag("concept:rename".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-                save_enabled: true,
-                dirty,
-                drafted: false,
-            },
-        );
-        let form_block = form::form(vec![field], Vec::new(), Save::Explicit(save));
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::concept_rename_title(EN))
-            .ready(vec![form_block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "concept:rename" {
-            return Outcome::default();
-        }
-        let name =
-            e.ui.fields
-                .value("name")
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
-        if name.is_empty() {
-            return Outcome::refuse(&shared::write_refused(EN));
-        }
-        match e.door.act(&Act::new(
-            "entity.retitle",
-            json!({ "id": self.id, "title": name }),
-        )) {
-            Ok(_) => Outcome::pop(),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
-    }
-}
-
 struct ConceptMergePick {
     id: String,
     loaded: usize,
@@ -1797,7 +1705,7 @@ impl RoomScreen for ConceptMergePick {
                     &mut b.sel,
                     &format!("target/{}", c.id),
                     &c.title,
-                    Handler::Open(format!("chat/concept/{}/merge/{}", self.id, c.id)),
+                    Handler::Open(super::naming::merge_route(&kind, &self.id, &c.id)),
                 )
                 .into_block()
             })
@@ -1823,72 +1731,6 @@ impl RoomScreen for ConceptMergePick {
             self.loaded = self.loaded.saturating_add(50);
         }
         Outcome::default()
-    }
-}
-
-struct ConceptMergeConfirm {
-    from: String,
-    into: String,
-}
-
-impl RoomScreen for ConceptMergeConfirm {
-    fn key(&self) -> String {
-        format!("chat/concept/{}/merge/{}", self.from, self.into)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let from_title = b
-            .run(
-                &entity_reads::META_BY_ID,
-                &Args::new().text("id", &self.from),
-            )
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|m| m.title)
-            .unwrap_or_else(|| self.from.clone());
-        let into_title = b
-            .run(
-                &entity_reads::META_BY_ID,
-                &Args::new().text("id", &self.into),
-            )
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|m| m.title)
-            .unwrap_or_else(|| self.into.clone());
-        let body = fill(
-            &words::concept_merge_body(EN),
-            &[("from", &from_title), ("into", &into_title)],
-        );
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &words::concept_merge_title(EN),
-                body: &body,
-                warning: "",
-                confirm_label: &words::concept_merge_confirm(EN),
-                confirm: Handler::Tag("concept:merge".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::concept_merge_title(EN))
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "concept:merge" {
-            return Outcome::default();
-        }
-        match e.door.act(&Act::new(
-            "concept.merge",
-            json!({ "from": self.from, "into": self.into }),
-        )) {
-            Ok(_) => Outcome::replace(CONCEPTS),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
     }
 }
 

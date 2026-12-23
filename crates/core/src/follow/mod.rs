@@ -116,8 +116,6 @@ struct Inner {
     current: BTreeMap<Store, u64>,
     queued: BTreeSet<Store>,
     watching: BTreeSet<Store>,
-    /// Stores whose access the member was sent to Settings to allow.
-    sent_to_settings: BTreeSet<Store>,
     reports: BTreeMap<Store, Report>,
     files_plans: BTreeMap<String, FilesPlan>,
     files_pending: BTreeMap<u64, PendingFilesRead>,
@@ -134,7 +132,6 @@ impl Default for Follower {
             current: BTreeMap::new(),
             queued: BTreeSet::new(),
             watching: BTreeSet::new(),
-            sent_to_settings: BTreeSet::new(),
             reports: BTreeMap::new(),
             files_plans: BTreeMap::new(),
             files_pending: BTreeMap::new(),
@@ -163,13 +160,27 @@ fn is_blocking(grant: wire::FollowGrant) -> bool {
 }
 
 impl crate::handle::HandleState {
-    fn follow_enrolled(&self, store: Store) -> bool {
+    /// Whether the store is connected (`true`), or the member asked for it and the phone refused
+    /// (`false`). The refusal is kept because a phone ends the app when its access changes.
+    fn follow_habit(&self, store: Store) -> Option<bool> {
         self.device()
             .ok()
             .and_then(|device| device.get(store.command()).ok().flatten())
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .and_then(|value| value.get("on").and_then(Value::as_bool))
-            .unwrap_or(false)
+    }
+
+    fn follow_enrolled(&self, store: Store) -> bool {
+        self.follow_habit(store) == Some(true)
+    }
+
+    fn follow_waits_for_access(&self, store: Store) {
+        if store != Store::Files
+            && self.follow_habit(store).is_none()
+            && let Ok(device) = self.device()
+        {
+            let _ = device.put(store.command(), &json!({ "v": 1, "on": false }).to_string());
+        }
     }
 
     fn follow_set_habit(&self, store: Store, on: bool) {
@@ -900,21 +911,27 @@ impl crate::handle::HandleState {
     }
 
     fn follow_status(&self, store: Store) -> wire::FollowStatus {
-        let enrolled = self.follow_enrolled(store);
+        let habit = self.follow_habit(store);
         let inner = self.follower.lock();
         let report = inner.reports.get(&store).cloned().unwrap_or_default();
+        let asking = inner.current.contains_key(&store);
+        let blocked = report
+            .blocked
+            .unwrap_or(if habit == Some(false) && !asking {
+                wire::FollowGrant::Refused
+            } else {
+                wire::FollowGrant::Unspecified
+            });
         wire::FollowStatus {
-            enrolled,
-            blocked: report
-                .blocked
-                .map_or(wire::FollowGrant::Unspecified, |grant| grant) as i32,
+            enrolled: habit == Some(true),
+            blocked: blocked as i32,
             read: report.read.is_some(),
             count: report.read.unwrap_or_default(),
             doubted: report.doubted,
             incomplete: report.incomplete,
             refused: report.refused,
             background_refused: report.background_refused,
-            asking: inner.current.contains_key(&store),
+            asking,
         }
     }
 
@@ -965,7 +982,7 @@ impl crate::handle::HandleState {
                     .iter()
                     .map(|(system, grant)| {
                         let store = store(system)?;
-                        if matches!(store, Store::Files | Store::Health) {
+                        if store == Store::Files {
                             return Err(refused("this store has no single permission".to_owned()));
                         }
                         let grant = wire::FollowGrant::try_from(*grant)
@@ -978,7 +995,7 @@ impl crate::handle::HandleState {
             wire::FollowVerb::Enrol => self.follow_enrol(store(&request.system)?, true),
             wire::FollowVerb::Settle => {
                 let store = store(&request.system)?;
-                self.follower.lock().sent_to_settings.insert(store);
+                self.follow_waits_for_access(store);
                 self.follow_enrol(store, false)
             }
             wire::FollowVerb::Trigger => {
@@ -1044,15 +1061,24 @@ impl crate::handle::HandleState {
         use wire::FollowGrant as Grant;
         let mut changed = false;
         let mut resume = Vec::new();
+        let waiting: Vec<Store> = access
+            .iter()
+            .map(|(store, _)| *store)
+            .filter(|store| self.follow_habit(*store) == Some(false))
+            .collect();
         let mut enrol = Vec::new();
         {
             let mut inner = self.follower.lock();
             for &(store, grant) in access {
-                if matches!(grant, Grant::Granted | Grant::Limited)
-                    && inner.sent_to_settings.remove(&store)
-                {
-                    enrol.push(store);
+                if matches!(grant, Grant::Granted | Grant::Limited) && waiting.contains(&store) {
+                    if !inner.current.contains_key(&store) {
+                        enrol.push(store);
+                    }
                     continue;
+                }
+                if grant == Grant::Unspecified && waiting.contains(&store) {
+                    self.follow_set_habit(store, false);
+                    changed = true;
                 }
                 let previous = inner.reports.get(&store).and_then(|report| report.blocked);
                 let blocked = match grant {
@@ -1183,6 +1209,9 @@ impl crate::handle::HandleState {
                 }
             }
             blocked if is_blocking(blocked) || blocked == wire::FollowGrant::Unavailable => {
+                if is_blocking(blocked) {
+                    self.follow_waits_for_access(store);
+                }
                 let mut inner = self.follower.lock();
                 if is_blocking(blocked) {
                     inner.queued.remove(&store);
@@ -1194,7 +1223,6 @@ impl crate::handle::HandleState {
                 }
             }
             granted => {
-                self.follower.lock().sent_to_settings.remove(&store);
                 self.follow_set_habit(store, true);
                 if !matches!(store, Store::Files | Store::CameraRoll) {
                     self.follow_watch(store, true);
@@ -1663,7 +1691,6 @@ impl crate::handle::HandleState {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         };
-        self.follower.lock().sent_to_settings.remove(&store);
         let reader = self.reader_for_follow()?;
         let origins = reader
             .run(

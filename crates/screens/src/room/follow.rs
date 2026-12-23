@@ -277,6 +277,17 @@ fn blocked_state(grant: wire::FollowGrant) -> Option<State> {
     }
 }
 
+/// Why the phone keeps a store from Centraid, when it does.
+pub(super) fn blocked(status: &wire::FollowStatus) -> Option<State> {
+    blocked_state(wire::FollowGrant::try_from(status.blocked).unwrap_or_default())
+}
+
+/// What Centraid cannot see of `system`, and why.
+pub(super) fn unseen(door: &dyn Door, system: &str) -> Option<(String, State)> {
+    let state = blocked(&status(door, system)?)?;
+    Some((permission::unseen(EN, resource(system), state), state))
+}
+
 /// The rows a More sheet holds for `system`, and the watch that redraws them.
 pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
     b.watch(&[WATCH]);
@@ -445,7 +456,7 @@ impl RoomScreen for StorePage {
         let status = status(b.door, system).unwrap_or_default();
         let name = store(b.door, system);
         let mut content = Vec::new();
-        let access_off = super::first::store_access_off(b, system);
+        let access_off = super::first::access_off(b, system);
         if status.enrolled {
             match held(b, system) {
                 Ok(facts) => content.push(blocks::inline_facts(facts)),
@@ -497,6 +508,17 @@ impl RoomScreen for StorePage {
     }
 }
 
+fn mark(system: &str) -> (&'static str, &'static str) {
+    match system {
+        "contacts" => ("User", "people"),
+        "calendar" => ("Calendar", ""),
+        "reminders" => ("Bell", "reminders"),
+        "health" => ("Activity", "app.health"),
+        "files" => ("Folder", "docs"),
+        _ => ("Image", "photos"),
+    }
+}
+
 /// A store not connected yet: what comes in, and one key.
 fn bring_in(b: &mut Build<'_>, system: &str) -> wire::RoomBlock {
     let connect = blocks::action(
@@ -518,7 +540,7 @@ fn bring_in(b: &mut Build<'_>, system: &str) -> wire::RoomBlock {
         "files" => words::items_files(EN),
         _ => words::items_camera_roll(EN),
     };
-    let (_, icon, hue) = super::first::store_mark(system);
+    let (icon, hue) = mark(system);
     blocks::explained(
         blocks::glyph(icon, hue),
         &fill(&words::bring_in(EN), &[("source", &source(system))]),

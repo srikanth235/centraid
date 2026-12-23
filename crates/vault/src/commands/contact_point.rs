@@ -83,8 +83,8 @@ fn invalid(kind: &str, key: &str) -> Option<&'static str> {
         }
         "phone" => {
             let digits = key.trim_start_matches('+');
-            (!(7..=15).contains(&digits.len()) || !digits.chars().all(|c| c.is_ascii_digit()))
-                .then_some("Enter a phone number with 7 to 15 digits.")
+            (!(3..=15).contains(&digits.len()) || !digits.chars().all(|c| c.is_ascii_digit()))
+                .then_some("Enter a phone number.")
         }
         "handle" | "social" | "im" => {
             let valid = (2..=100).contains(&key.chars().count())
@@ -97,8 +97,9 @@ fn invalid(kind: &str, key: &str) -> Option<&'static str> {
     }
 }
 
-/// Validate a normalized contact value for aggregate person-form saves.
-pub(crate) fn invalid_value(kind: &str, key: &str) -> Option<&'static str> {
+/// The sentence for a value of `kind`, as [`reach_key`] writes it, that reaches nobody.
+#[must_use]
+pub fn invalid_value(kind: &str, key: &str) -> Option<&'static str> {
     invalid(kind, key)
 }
 

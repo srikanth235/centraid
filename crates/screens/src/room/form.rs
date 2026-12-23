@@ -65,8 +65,9 @@ pub fn text(
 /// A text field with a caller-chosen shell identity and the usual named zeroizing state.
 pub fn text_with_selector(sel: &mut Sel, fields: &mut Fields, entry: TextEntry<'_>) -> Field {
     fields.limit(entry.name, entry.max_chars);
+    let error = fields.error(entry.name).to_owned();
     let state = fields.get_or(entry.name, entry.initial);
-    field_with_selector(
+    let text = field_with_selector(
         sel,
         entry.name,
         entry.selector,
@@ -83,7 +84,8 @@ pub fn text_with_selector(sel: &mut Sel, fields: &mut Fields, entry: TextEntry<'
             row: false,
             compact: false,
         }),
-    )
+    );
+    text.error(&error)
 }
 
 fn amount_entry(minor: i64, exponent: u32) -> String {

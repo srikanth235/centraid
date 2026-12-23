@@ -137,6 +137,20 @@ pub fn says(locale: Locale, resource: Resource, state: State) -> String {
     }
 }
 
+/// The line an app's own page carries while the phone keeps its store from Centraid, beside the key
+/// that opens Settings. The phone's own rule has no key, so it says its whole sentence.
+#[must_use]
+pub fn unseen(locale: Locale, resource: Resource, state: State) -> String {
+    match (resource, state) {
+        (Resource::Photos, State::Refused) => words::photos_unseen(locale),
+        (Resource::Calendar, State::Refused) => words::calendar_unseen(locale),
+        (Resource::Contacts, State::Refused) => words::contacts_unseen(locale),
+        (Resource::Reminders, State::Refused) => words::reminders_unseen(locale),
+        (Resource::Health, State::Refused) => words::health_unseen(locale),
+        _ => says(locale, resource, state),
+    }
+}
+
 /// WHAT THE PHONE SAYS ABOUT ALERTS (#1188, NA1), as the one notification service last heard it.
 /// Everything that asks for or relies on notifications (a reminder's or an event's editor, the
 /// Backup screen's stale-backup line) reads the same facts and says the same sentence.

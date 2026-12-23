@@ -773,7 +773,7 @@ fn recurrence_semantics(timing: &str) -> centraid_vault::time::recurrence::Seman
     }
 }
 
-fn calendar_hue_key(id: &str, color: Option<&str>) -> String {
+pub(super) fn calendar_hue_key(id: &str, color: Option<&str>) -> String {
     match color {
         Some(color) if ListColor::parse(color).is_some() => color.to_owned(),
         _ => centraid_design::identity_hue_key(id).to_owned(),
@@ -1062,7 +1062,7 @@ fn event_menu<'a>(
         .star(starred)
         .tag()
         .link()
-        .moves("event");
+        .moves();
     if !canceled {
         menu = menu.own(
             "snooze",
@@ -1965,7 +1965,7 @@ impl RoomScreen for CalendarRoot {
             .unwrap_or(LIST_QUIET_DAYS);
         let list_goes_on = self.list_quiet_days < LIST_QUIET_DAYS;
 
-        let mut content = Vec::new();
+        let mut content = Vec::from_iter(first::access_off(b, "calendar"));
         let show_first = lens == "day" && self.anchor_day.is_none() && !first::holds(b, "event");
         if !show_first {
             if !list_view {
@@ -2003,15 +2003,6 @@ impl RoomScreen for CalendarRoot {
                     &words::connected_empty(EN),
                 ));
             } else {
-                let refused = status
-                    .as_ref()
-                    .is_some_and(first::permission_refused)
-                    .then(|| {
-                        (
-                            home_words::refused_calendar_title(EN),
-                            home_words::refused_calendar_body(EN),
-                        )
-                    });
                 content.push(first::first_open(
                     b,
                     first::FirstOpen {
@@ -2024,7 +2015,6 @@ impl RoomScreen for CalendarRoot {
                             home_words::first_open_import_calendar(EN),
                             "Download",
                         ),
-                        refused,
                     },
                 ));
             }
@@ -2194,7 +2184,7 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
             hue: "",
         },
         calendar_band,
-        |b, _| search_view::rows(&mut b.sel, b.ui, false),
+        |b, _| search_view::rows(b, false),
     )
 }
 
@@ -3266,6 +3256,10 @@ impl RoomScreen for EventDetailRoom {
         }
 
         let mut content = vec![hero.block(), blocks::facts(facts)];
+        let ahead = rule.is_some() || start.get(..10).is_some_and(|day| day >= &*b.door.today());
+        if ahead && !canceled && !alerts.is_empty() {
+            content.extend(super::notify_words::alert_off(b));
+        }
         if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
             content.push(block);
         }
@@ -3443,8 +3437,6 @@ impl RoomScreen for EventDetailRoom {
         match super::link_picker::connected(b, &self.id) {
             Ok(connected) => {
                 content.extend(connected.linked);
-                content.extend(connected.mentioned);
-                content.extend(connected.unlinked);
                 content.extend(connected.around);
             }
             Err(sentence) => return event_detail_failed(b, &self.key(), &sentence),
@@ -3618,7 +3610,10 @@ impl RoomScreen for EventDetailRoom {
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
             return outcome;
         }
-        if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
+        if let Some(outcome) = super::notify_words::alert_settings(tag) {
+            return outcome;
+        }
+        if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }
         if let Some(att_id) = tag.strip_prefix("att_url:")
