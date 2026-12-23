@@ -227,6 +227,7 @@ const ALERT_SETTINGS: &str = "alerts:settings";
 
 /// The sentence and the Settings key the Alert field carries inside its own card.
 pub(super) fn alert_note(b: &mut super::screen::Build<'_>) -> Option<(String, wire::RoomAction)> {
+    b.watch(&["alerts"]);
     let facts = b.door.alert_facts();
     if facts.permission == Some(wire::NotificationPermission::NotAsked) {
         return None;
@@ -240,6 +241,11 @@ pub(super) fn alert_note(b: &mut super::screen::Build<'_>) -> Option<(String, wi
         super::selector::Handler::Tag(ALERT_SETTINGS.to_owned()),
     );
     Some((line, open))
+}
+
+/// The same line for a page that reads: an item with an alert, and the notification settings.
+pub(super) fn alert_off(b: &mut super::screen::Build<'_>) -> Option<wire::RoomBlock> {
+    alert_note(b).map(|(line, open)| super::blocks::line(&line, Some(open)))
 }
 
 pub(super) fn alert_settings(tag: &str) -> Option<super::screen::Outcome> {

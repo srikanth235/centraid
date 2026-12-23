@@ -571,6 +571,8 @@
           "title": "Notifications",
           "boards": [
             {"name": "NotifyRefusedRow", "title": "Notifications: refused, on the editor row"},
+            {"name": "NotifyOffReminder", "title": "Notifications: off, on the page of an item with an alert"},
+            {"name": "NotifyOffSettings", "title": "Notifications: off, in Settings"},
             {"name": "NotifyDateOnly", "title": "Notifications: a day with no time"},
             {"name": "NotifyShowDetails", "title": "Notifications: show details"},
             {"name": "NotifyPaused", "title": "Notifications: paused until opened"}
@@ -621,6 +623,7 @@
             {"name": "AndroidEmptyReminders", "title": "2 · Reminders first open, Android"},
             {"name": "CalendarRefused", "title": "11 · Calendar, access refused"},
             {"name": "PeopleRefused", "title": "12 · People, access refused"},
+            {"name": "AccessOff", "title": "12 · People, contacts access switched off later"},
             {"name": "FirstOpenHealthTrends", "title": "6 · Health, trends, first open"},
             {"name": "FirstOpenHealthWorkouts", "title": "6 · Health, workouts, first open"},
             {"name": "ReadableColumn", "title": "Wide screens · readable column"},

@@ -132,6 +132,17 @@ pub fn banner(title: &str, body: &str) -> wire::RoomBlock {
     }))
 }
 
+/// One sentence about what the phone keeps from this page, and the key that changes it.
+#[must_use]
+pub fn line(sentence: &str, action: Option<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Banner(wire::RoomBanner {
+        title: sentence.to_owned(),
+        tone: wire::RoomTone::Neutral as i32,
+        action,
+        ..Default::default()
+    }))
+}
+
 /// An amber band with `icon` before its words: what a member must know before going on.
 #[must_use]
 pub fn warning(icon: &str, text: &str) -> wire::RoomBlock {

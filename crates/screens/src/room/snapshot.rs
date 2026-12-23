@@ -1019,6 +1019,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ),
                 ],
             );
+            if let Some(action) = &banner.action {
+                action_of(out, depth + 1, "action", action);
+            }
         }
         B::Steps(steps) => {
             out.line(

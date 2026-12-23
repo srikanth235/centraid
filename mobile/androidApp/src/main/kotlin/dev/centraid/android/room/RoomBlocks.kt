@@ -218,7 +218,7 @@ internal fun RoomBlockView(
         block.actions != null -> RoomActionsBlock(block.actions!!, onTap, modifier)
         block.tags != null -> RoomTagsBlock(block.tags!!, onTap, onChange, modifier)
         block.notice != null -> RoomNoticeBlock(block.notice!!, modifier)
-        block.banner != null -> RoomBannerBlock(block.banner!!, modifier)
+        block.banner != null -> RoomBannerBlock(block.banner!!, modifier, onTap)
         block.steps != null -> RoomStepsBlock(block.steps!!, modifier)
         block.doc_cards != null -> RoomDocCardsBlock(block.doc_cards!!, onTap, modifier)
         block.photo_crop != null -> PhotoCropCanvas(block.photo_crop!!, onCanvas, modifier)

@@ -8,18 +8,23 @@
 catalog! {
     plain photos_not_asked = ("Centraid needs access to your photos.", "Centraid needs access to your photos.");
     plain photos_refused = ("Photo access is off. Turn it on in Settings.", "Photo access is off. Turn it on in Settings.");
+    plain photos_unseen = ("Centraid can’t see your photos.", "Centraid can’t see your photos.");
     plain photos_restricted = ("This phone does not allow photo access.", "This phone does not allow photo access.");
     plain calendar_not_asked = ("Centraid needs access to your calendar.", "Centraid needs access to your calendar.");
     plain calendar_refused = ("Calendar access is off. Turn it on in Settings.", "Calendar access is off. Turn it on in Settings.");
+    plain calendar_unseen = ("Centraid can’t see your calendar.", "Centraid can’t see your calendar.");
     plain calendar_restricted = ("This phone does not allow calendar access.", "This phone does not allow calendar access.");
     plain contacts_not_asked = ("Centraid needs access to your contacts.", "Centraid needs access to your contacts.");
     plain contacts_refused = ("Contacts access is off. Turn it on in Settings.", "Contacts access is off. Turn it on in Settings.");
+    plain contacts_unseen = ("Centraid can’t see your contacts.", "Centraid can’t see your contacts.");
     plain contacts_restricted = ("This phone does not allow contacts access.", "This phone does not allow contacts access.");
     plain reminders_not_asked = ("Centraid needs access to your reminders.", "Centraid needs access to your reminders.");
     plain reminders_refused = ("Reminders access is off. Turn it on in Settings.", "Reminders access is off. Turn it on in Settings.");
+    plain reminders_unseen = ("Centraid can’t see your reminders.", "Centraid can’t see your reminders.");
     plain reminders_restricted = ("This phone does not allow reminders access.", "This phone does not allow reminders access.");
     plain health_not_asked = ("Centraid needs access to Health.", "Centraid needs access to Health.");
     plain health_refused = ("Health access is off. Turn it on in Settings.", "Health access is off. Turn it on in Settings.");
+    plain health_unseen = ("Centraid can’t see your health data.", "Centraid can’t see your health data.");
     plain health_restricted = ("This phone does not allow Health access.", "This phone does not allow Health access.");
     plain camera_not_asked = ("Centraid needs access to the camera.", "Centraid needs access to the camera.");
     plain camera_refused = ("Camera access is off. Turn it on in Settings.", "Camera access is off. Turn it on in Settings.");

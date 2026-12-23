@@ -1407,6 +1407,9 @@ impl RoomScreen for LibraryPage {
         );
 
         let mut content = Vec::new();
+        if !selecting {
+            content.extend(first::access_off(b, "photos"));
+        }
         let mut total = 0_u32;
         let mut restore_line = None;
         if !term.is_empty() {
@@ -1437,12 +1440,6 @@ impl RoomScreen for LibraryPage {
                     Some(clear_filters),
                 ));
             } else if term.is_empty() {
-                let refused = first::refused(b.door, "photos").then(|| {
-                    (
-                        home_words::refused_photos_title(EN),
-                        home_words::refused_photos_body(EN),
-                    )
-                });
                 content.push(first::first_open(
                     b,
                     first::FirstOpen {
@@ -1455,7 +1452,6 @@ impl RoomScreen for LibraryPage {
                             home_words::first_open_import_photos(EN),
                         )),
                         tail: first::Tail::None,
-                        refused,
                     },
                 ));
             }

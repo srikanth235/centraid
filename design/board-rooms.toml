@@ -1416,6 +1416,12 @@ reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 [NotifyRefusedRow]
 reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
 
+[NotifyOffReminder]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[NotifyOffSettings]
+reach = "manual: needs an item id, typed text or a staged state"
+
 [NotifyDateOnly]
 reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"
 
@@ -1565,6 +1571,9 @@ reach = "launch"
 reach = "manual: needs an item id, typed text or a staged state"
 
 [PeopleRefused]
+reach = "manual: needs an item id, typed text or a staged state"
+
+[AccessOff]
 reach = "manual: needs an item id, typed text or a staged state"
 
 [FirstOpenHealthTrends]

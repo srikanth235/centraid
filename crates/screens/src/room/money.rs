@@ -1433,7 +1433,6 @@ impl RoomScreen for ActivityRoom {
                             words::empty_action(EN),
                         )),
                         tail: first::Tail::None,
-                        refused: None,
                     },
                 )]
             }

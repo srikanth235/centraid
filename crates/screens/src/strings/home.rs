@@ -172,14 +172,4 @@ catalog! {
     plain locker_step_two_body = ("A password, a card, a Wi\u{2011}Fi network or a code.", "A password, a card, a Wi\u{2011}Fi network or a code.");
     plain tile_locker_locked = ("Locked", "Locked");
     plain refused_open_settings = ("Open Settings", "Open Settings");
-    plain refused_photos_title = ("Photo access is off", "Photo access is off");
-    plain refused_photos_body = ("Turn it on in Settings to connect your photos.", "Turn it on in Settings to connect your photos.");
-    plain refused_calendar_title = ("Calendar access is off", "Calendar access is off");
-    plain refused_calendar_body = ("Turn it on in Settings to connect your calendar.", "Turn it on in Settings to connect your calendar.");
-    plain refused_contacts_title = ("Contacts access is off", "Contacts access is off");
-    plain refused_contacts_body = ("Turn it on in Settings to connect your contacts.", "Turn it on in Settings to connect your contacts.");
-    plain refused_reminders_title = ("Reminders access is off", "Reminders access is off");
-    plain refused_reminders_body = ("Turn it on in Settings to connect your reminders.", "Turn it on in Settings to connect your reminders.");
-    plain refused_health_title = ("Health access is off", "Health access is off");
-    plain refused_health_body = ("Turn it on in Settings to connect your health data.", "Turn it on in Settings to connect your health data.");
 }

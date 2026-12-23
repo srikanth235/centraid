@@ -288,6 +288,17 @@ fn blocked_state(grant: wire::FollowGrant) -> Option<State> {
     }
 }
 
+/// Why the phone keeps a store from Centraid, when it does.
+pub(super) fn blocked(status: &wire::FollowStatus) -> Option<State> {
+    blocked_state(wire::FollowGrant::try_from(status.blocked).unwrap_or_default())
+}
+
+/// What Centraid cannot see of `system`, and why.
+pub(super) fn unseen(door: &dyn Door, system: &str) -> Option<(String, State)> {
+    let state = blocked(&status(door, system)?)?;
+    Some((permission::unseen(EN, resource(system), state), state))
+}
+
 /// The rows a More sheet holds for `system`, and the watch that redraws them.
 pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
     b.watch(&[WATCH]);
@@ -487,7 +498,7 @@ impl RoomScreen for StorePage {
             )]));
         }
         content.push(blocks::prose(&words::follow_meta(EN)));
-        let access_off = super::first::store_access_off(b, system);
+        let access_off = super::first::access_off(b, system);
         let refused = access_off.is_some();
         content.extend(access_off);
         let verb = if status.enrolled {

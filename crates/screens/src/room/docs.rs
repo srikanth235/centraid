@@ -921,7 +921,6 @@ impl RoomScreen for DocsList {
                     sentence: home_words::first_open_docs(EN),
                     action: Some((Handler::Open(ADD_SHEET.to_owned()), add_label)),
                     tail: first::Tail::None,
-                    refused: None,
                 },
             ));
         } else {

@@ -749,16 +749,11 @@ impl RoomScreen for RemindersRoot {
         let lists = lists_page.rows;
 
         let holds = first::holds(b, "task");
-        let mut content = vec![super::reminders_smart::smart_lists(&mut b.sel, EN, counts)];
+        let mut content = Vec::from_iter(first::access_off(b, "reminders"));
+        content.push(super::reminders_smart::smart_lists(&mut b.sel, EN, counts));
         if !holds {
             let by_hand = !b.door.reminders_source()
                 || (first::following(b.door, "reminders") && !first::refused(b.door, "reminders"));
-            let refused = (!by_hand && first::refused(b.door, "reminders")).then(|| {
-                (
-                    home_words::refused_reminders_title(EN),
-                    home_words::refused_reminders_body(EN),
-                )
-            });
             let card = if by_hand {
                 first::FirstOpen {
                     app: "reminders",
@@ -767,7 +762,6 @@ impl RoomScreen for RemindersRoot {
                     sentence: home_words::first_open_reminders_by_hand(EN),
                     action: None,
                     tail: first::Tail::Write,
-                    refused: None,
                 }
             } else {
                 first::FirstOpen {
@@ -780,7 +774,6 @@ impl RoomScreen for RemindersRoot {
                         home_words::first_open_import_reminders(EN),
                     )),
                     tail: first::Tail::OrWrite,
-                    refused,
                 }
             };
             let card = first::first_open(b, card);
@@ -2855,6 +2848,9 @@ impl RoomScreen for TaskDetailRoom {
         if let Some(url) = task.url.as_deref().filter(|s| !s.is_empty()) {
             facts.push(blocks::fact(&words::field_url(EN), url, text));
         }
+        if !is_done && !alerts.is_empty() {
+            content.extend(super::notify_words::alert_off(b));
+        }
         content.push(blocks::inline_facts(facts));
         content.extend(super::organize::worn_tags(b, &self.id));
 
@@ -3052,6 +3048,9 @@ impl RoomScreen for TaskDetailRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::notify_words::alert_settings(tag) {
+            return outcome;
+        }
         if let Some(id) = tag.strip_prefix("task:snooze:") {
             return snooze_task(e, id);
         }

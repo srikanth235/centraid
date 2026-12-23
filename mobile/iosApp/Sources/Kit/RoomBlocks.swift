@@ -61,7 +61,7 @@ struct RoomBlockView: View {
         case .notice(let notice)?:
             RoomNoticeBlock(notice: notice)
         case .banner(let banner)?:
-            RoomBannerBlock(banner: banner)
+            RoomBannerBlock(banner: banner, onTap: callbacks.tap)
         case .steps(let steps)?:
             RoomStepsBlock(steps: steps)
         case .form(let form)?:

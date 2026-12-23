@@ -127,6 +127,25 @@ class RoomVersionAndFirstUseBlocksTest {
     }
 
     @Test
+    fun anAccessLineSaysOneSentenceAndItsKeyOpensSettings() {
+        val taps = mutableListOf<String>()
+        show(
+            RoomBlock(
+                banner = RoomBanner(
+                    title = "Centraid can’t see your contacts.",
+                    tone = RoomTone.ROOM_TONE_NEUTRAL,
+                    action = RoomAction(selector_id = "access/settings", label = "Open Settings", enabled = true),
+                ),
+            ),
+            taps = taps,
+        )
+
+        rule.onNodeWithText("Centraid can’t see your contacts.").assertIsDisplayed()
+        rule.onNodeWithText("Open Settings").performClick()
+        assertEquals(listOf("access/settings"), taps)
+    }
+
+    @Test
     fun theStepsReadAsOneSentenceAndTheStarAfterAHeroTitleIsSpoken() {
         show(
             RoomBlock(steps = RoomSteps(total = 2, reached = 1, label = "Step 1 of 2")),

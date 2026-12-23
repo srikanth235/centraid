@@ -257,7 +257,6 @@ fn connect_card(b: &mut Build<'_>, apple: String, health_connect: String) -> wir
             sentence,
             action: Some((Handler::Open(CONNECT.to_owned()), label)),
             tail: first::Tail::None,
-            refused: None,
         },
     )
 }
@@ -463,7 +462,7 @@ impl RoomScreen for ConnectRoom {
                 .chevron()
                 .into_block(),
             );
-        } else if let Some(access_off) = first::store_access_off(b, "health") {
+        } else if let Some(access_off) = first::access_off(b, "health") {
             content.push(access_off);
         } else {
             let mut connect = blocks::action(
@@ -654,7 +653,7 @@ impl RoomScreen for SummaryRoom {
         let phone_health_enrolled = status.enrolled;
         let store = store_name(b.door);
 
-        let mut blocks_out = Vec::new();
+        let mut blocks_out = Vec::from_iter(first::access_off(b, "health"));
         let first_open = totals.is_empty() && series.values().all(Vec::is_empty) && unconnected(b);
         if first_open {
             let card = connect_card(
@@ -664,7 +663,7 @@ impl RoomScreen for SummaryRoom {
             );
             blocks_out.push(card);
         } else {
-            if status.enrolled && super::follow::uncertain(&status) {
+            if status.enrolled && blocks_out.is_empty() && super::follow::uncertain(&status) {
                 blocks_out.push(review_access(b));
             }
             let mut says_fields = Vec::new();
@@ -1423,11 +1422,14 @@ impl RoomScreen for TrendsRoom {
             "span",
         ));
         let content = if cards.is_empty() && unconnected(b) {
-            vec![connect_card(
-                b,
-                home_words::first_open_health_trends(EN),
-                home_words::first_open_health_trends_connect(EN),
-            )]
+            first::access_off(b, "health")
+                .into_iter()
+                .chain([connect_card(
+                    b,
+                    home_words::first_open_health_trends(EN),
+                    home_words::first_open_health_trends_connect(EN),
+                )])
+                .collect()
         } else if cards.is_empty() {
             vec![
                 choice,
@@ -2269,11 +2271,14 @@ impl RoomScreen for WorkoutsRoom {
                 .all(|workout| workout.starred_at.is_some());
         let mut blocks_out = if page.rows.is_empty() {
             if unconnected(b) {
-                vec![connect_card(
-                    b,
-                    home_words::first_open_health_workouts(EN),
-                    home_words::first_open_health_workouts_connect(EN),
-                )]
+                first::access_off(b, "health")
+                    .into_iter()
+                    .chain([connect_card(
+                        b,
+                        home_words::first_open_health_workouts(EN),
+                        home_words::first_open_health_workouts_connect(EN),
+                    )])
+                    .collect()
             } else {
                 vec![blocks::empty(
                     glyph("Activity", "app.health"),

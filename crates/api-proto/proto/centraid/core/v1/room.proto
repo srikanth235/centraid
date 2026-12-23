@@ -305,8 +305,10 @@ message RoomBanner {
   string title = 1;
   string body = 2;
   // WARNING draws the band in amber, with `icon` before the title (an export's unencrypted notice).
+  // NEUTRAL draws a plain card: `title` is one sentence and `action` a key at its end (access off).
   RoomTone tone = 3;
   string icon = 4;
+  RoomAction action = 5;
 }
 
 // THE STEPS OF A FIRST USE ("Step 1 of 2"): one short pill for each step, the first `reached` of them

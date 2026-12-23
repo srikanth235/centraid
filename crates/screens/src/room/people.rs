@@ -39,15 +39,6 @@ fn people_card(b: &mut Build<'_>, sentence: String) -> wire::RoomBlock {
             home_words::first_open_or_add(EN),
         );
     }
-    let refused = status
-        .as_ref()
-        .is_some_and(first::permission_refused)
-        .then(|| {
-            (
-                home_words::refused_contacts_title(EN),
-                home_words::refused_contacts_body(EN),
-            )
-        });
     first::first_open(
         b,
         first::FirstOpen {
@@ -60,7 +51,6 @@ fn people_card(b: &mut Build<'_>, sentence: String) -> wire::RoomBlock {
                 home_words::first_open_import_contacts(EN),
             )),
             tail: first::Tail::OrAdd,
-            refused,
         },
     )
 }
@@ -972,8 +962,9 @@ impl RoomScreen for TouchPage {
         let (funnel, filters) = super::frame::split_filters(funnel, usize::MAX);
         frame = frame.filter(&mut b.sel, funnel, filters, b.ui);
         if window.is_empty() || !first::holds(b, "person") {
-            let card = people_card(b, home_words::first_open_touch(EN));
-            return frame.ready(vec![card]).build();
+            let mut content = Vec::from_iter(first::access_off(b, "people"));
+            content.push(people_card(b, home_words::first_open_touch(EN)));
+            return frame.ready(content).build();
         }
         window.retain(|person| !starred_only || person.starred_at.is_some());
         with_derived_contacts(b, &mut window);
@@ -1613,6 +1604,9 @@ impl RoomScreen for PeopleList {
         let mut blocks_out = blocks_out;
         if !visible.is_empty() && term.is_empty() && !first::holds(b, "person") {
             blocks_out = vec![people_first_card(b)];
+        }
+        if term.is_empty() {
+            blocks_out.splice(0..0, first::access_off(b, "people"));
         }
         frame.ready(blocks_out).build()
     }

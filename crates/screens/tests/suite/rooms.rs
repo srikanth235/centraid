@@ -1198,6 +1198,57 @@ fn a_reminder_with_an_alert_says_notifications_are_off() {
         &format!("reminders/task/{task}/edit"),
     );
     assert!(form.contains("Notifications are off"), "{form}");
+    for page in ["settings", "settings/details"] {
+        let page = drawn_room(&door, centraid_screens::room::shell::registry(), page);
+        assert!(page.contains("Notifications are off"), "{page}");
+        assert!(page.contains("#alerts/settings"), "{page}");
+    }
+}
+
+#[test]
+fn an_items_page_says_notifications_are_off_only_when_an_alert_is_still_to_come() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = super::room_support::phone(dir.path(), "alerts-off");
+    let made = |name: &str, input: serde_json::Value| {
+        super::room_support::command(&handle, name, input.clone(), &input.to_string())["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned()
+    };
+    let alerted = made(
+        "task.add",
+        json!({ "title": "Rent", "due": "2099-01-05T09:00", "reminders": [0] }),
+    );
+    let plain = made("task.add", json!({ "title": "Milk" }));
+    let event = |day: &str| {
+        made(
+            "event.propose",
+            json!({ "title": "Dinner", "timing": "floating", "reminders": [10],
+                    "starts": format!("{day}T18:00"), "ends": format!("{day}T19:00") }),
+        )
+    };
+    let (ahead, past) = (event("2099-01-05"), event("1969-01-05"));
+    let door = Recorder::default();
+    *door.reader_path.lock().unwrap() = Some(
+        handle
+            .with_vault(|vault| Ok(vault.path().to_owned()))
+            .expect("the path"),
+    );
+    door.alerts.lock().unwrap().permission = Some(wire::NotificationPermission::Denied);
+    for (key, says) in [
+        (format!("reminders/task/{alerted}"), true),
+        (format!("reminders/task/{plain}"), false),
+        (format!("calendar/event/{ahead}"), true),
+        (format!("calendar/event/{past}"), false),
+    ] {
+        let page = drawn_room(&door, centraid_screens::room::shell::registry(), &key);
+        assert_eq!(
+            page.contains("Notifications are off"),
+            says,
+            "{key}: {page}"
+        );
+        assert_eq!(page.contains("#alerts/settings"), says, "{key}: {page}");
+    }
 }
 
 #[test]

@@ -658,7 +658,6 @@ fn first_open_card(b: &mut Build<'_>) -> wire::RoomBlock {
             sentence: home_words::first_open_notes(EN),
             action: None,
             tail: first::Tail::Write,
-            refused: None,
         },
     )
 }
