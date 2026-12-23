@@ -1615,10 +1615,11 @@ internal fun RoomChoiceBlock(
                             Modifier
                                 .fillMaxWidth()
                                 .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
+                                .heightIn(min = LABELLED_FIELD_MIN)
                                 .clickable { expanded = true }
-                                .padding(horizontal = if (LocalFlatFields.current) 0.dp else 14.dp, vertical = 10.dp)
+                                .padding(horizontal = if (LocalFlatFields.current) 0.dp else KitGeometry.CARD_INSET, vertical = if (LocalFlatFields.current) 0.dp else 10.dp)
                                 .semantics { role = Role.Button },
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                         ) {
                             KitText(choice.label, KitType.Meta, Surface.meta)
                             Row(verticalAlignment = Alignment.CenterVertically) {
