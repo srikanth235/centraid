@@ -2477,15 +2477,14 @@ fn shown_changes(raw: &str) -> String {
     raw.lines()
         .filter_map(|line| {
             let (name, moved) = line.split_once(": ")?;
-            if INTERNAL_COLUMNS.contains(&name) {
+            if INTERNAL_COLUMNS.contains(&name.to_ascii_lowercase().as_str()) {
                 return None;
             }
             let Some((from, to)) = moved.split_once(" → ") else {
                 return (!name.is_empty() && !moved.trim().is_empty()).then_some(line);
             };
-            let body_add = from == "empty"
-                && matches!(name, "body" | "description" | "notes")
-                && !to.trim().is_empty();
+            let body_add =
+                from == "empty" && matches!(name, "Text" | "Notes") && !to.trim().is_empty();
             (from != "empty" || body_add).then_some(line)
         })
         .collect::<Vec<_>>()
@@ -3374,14 +3373,14 @@ mod tests {
 
     #[test]
     fn a_plain_add_shows_no_column_diffs() {
-        let raw = "Bring Ana a card\narchived: empty → false\nposition: empty → 1796153788.0\ntitle: empty → Bring Ana a card";
+        let raw = "Bring Ana a card\nArchived: empty → no\nPosition: empty → 1796153788.0\nTitle: empty → Bring Ana a card";
         assert_eq!(shown_changes(raw), "");
     }
 
     #[test]
     fn an_edit_keeps_the_values_that_moved_and_drops_bookkeeping() {
-        let raw = "Call plumber\ndue: today → Fri 9 Oct\nposition: 1.0 → 2.0\npriority: empty → 2";
-        assert_eq!(shown_changes(raw), "due: today → Fri 9 Oct");
+        let raw = "Call plumber\nDue: today → Fri 9 Oct\nPosition: 1.0 → 2.0\nPriority: empty → 2";
+        assert_eq!(shown_changes(raw), "Due: today → Fri 9 Oct");
     }
 
     #[test]
@@ -3598,8 +3597,8 @@ mod tests {
 
     #[test]
     fn note_body_addition_is_shown_and_log_propose_use_natural_verbs() {
-        let raw = "Weekend ideas\ntitle: empty → Weekend ideas\nbody: empty → Visit the pottery market\narchived: empty → false";
-        assert_eq!(shown_changes(raw), "body: empty → Visit the pottery market");
+        let raw = "Weekend ideas\nTitle: empty → Weekend ideas\nText: empty → Visit the pottery market\nArchived: empty → no";
+        assert_eq!(shown_changes(raw), "Text: empty → Visit the pottery market");
 
         let log = step_words_of("log", "workout", "").expect("log words");
         assert_eq!(log.primary, "Add");

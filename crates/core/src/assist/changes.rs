@@ -1,3 +1,4 @@
+use super::said::Said;
 use centraid_domain::apps::{chat, entity, health, money};
 use centraid_domain::read::{Args, Read, ReadError, door::run_on};
 use centraid_vault::{VaultError, rusqlite::Connection};
@@ -285,6 +286,7 @@ pub(super) fn protect_measurement(
 }
 
 pub(super) fn auxiliary_changes(
+    conn: &Connection,
     output: &Value,
     pre: &mut std::collections::BTreeMap<String, String>,
 ) -> Vec<String> {
@@ -293,7 +295,7 @@ pub(super) fn auxiliary_changes(
         let encoded = serde_json::to_string(&key).expect("serializable receipt key");
         pre.entry(format!("aux:{encoded}"))
             .or_insert_with(|| digest(before));
-        changes.push(describe(before, after));
+        changes.extend(key.line(conn, before, after));
     };
     if let Some(v) = output.get("measurement_undo")
         && let (Some(person), Some(day), Some(metric)) = (
@@ -346,76 +348,239 @@ pub(super) fn auxiliary_changes(
     changes
 }
 
+impl Auxiliary {
+    fn line(&self, conn: &Connection, before: &Value, after: &Value) -> Option<String> {
+        let (name, from, to) = match self {
+            Self::Measurement { metric, .. } => {
+                let figure = |state: &Value| {
+                    state
+                        .get("value")
+                        .unwrap_or(state)
+                        .as_f64()
+                        .map_or_else(|| "empty".to_owned(), |value| Said::figure(metric, value))
+                };
+                (
+                    Said::human_metric_title(metric),
+                    figure(before),
+                    figure(after),
+                )
+            }
+            Self::Budget { currency, .. } => {
+                let amount = |state: &Value| {
+                    state
+                        .get("amount_minor")
+                        .unwrap_or(state)
+                        .as_i64()
+                        .map_or_else(|| "empty".to_owned(), |minor| money_text(minor, currency))
+                };
+                ("Budget".to_owned(), amount(before), amount(after))
+            }
+            Self::Checkpoint { account, .. } => {
+                let currency = currency_of(conn, account);
+                let amount = |state: &Value| {
+                    state.as_i64().map_or_else(
+                        || "empty".to_owned(),
+                        |minor| money_text(minor, currency.as_deref().unwrap_or_default()),
+                    )
+                };
+                ("Balance".to_owned(), amount(before), amount(after))
+            }
+        };
+        (from != to).then(|| format!("{name}: {from} → {to}"))
+    }
+}
+
+fn money_text(minor: i64, code: &str) -> String {
+    let exponent = u32::from(centraid_domain::money::minor_units(code));
+    centraid_domain::money::format(
+        &centraid_domain::money::Amount::new(minor, code, exponent),
+        "en",
+    )
+}
+
+fn currency_of(conn: &Connection, account: &str) -> Option<String> {
+    one(
+        conn,
+        &money::CURRENCY_OF,
+        &Args::new().text("account", account).text("id", ""),
+    )
+    .ok()
+    .flatten()
+    .map(|row| row.currency)
+}
+
 pub(super) fn digest(state: &Value) -> String {
     blake3::hash(state.to_string().as_bytes())
         .to_hex()
         .to_string()
 }
 
-pub(super) fn describe(before: &Value, after: &Value) -> String {
-    fn human_iso(text: &str) -> Option<String> {
-        let b = text.as_bytes();
-        if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
-            return None;
+const UNSHOWN: &[&str] = &[
+    "version",
+    "kind",
+    "id",
+    "timing",
+    "due_timing",
+    "zone",
+    "trashed",
+    "starred",
+    "archived",
+    "position",
+    "rule_supported",
+    "series_id",
+    "busy",
+    "long",
+    "lat",
+    "lon",
+    "location_lat",
+    "location_lon",
+    "origin_id",
+    "blob",
+    "n",
+];
+
+fn column_name(column: &str, kind: &str) -> String {
+    let name = match column {
+        "title" => "Title",
+        "body" => "Text",
+        "description" | "notes" => "Notes",
+        "location" | "location_name" => "Location",
+        "url" => "Link",
+        "due" => "Due",
+        "rule" => "Repeats",
+        "posted_on" | "day" => "Date",
+        "amount_minor" => "Amount",
+        "opening_minor" => "Opening balance",
+        "scheduled_on" => "Scheduled",
+        "availability" => "Shows as",
+        "travel_min" => "Travel time",
+        "moving_s" => "Duration",
+        "distance_m" => "Distance",
+        "parent_id" => match kind {
+            "task" => "List",
+            "event" => "Calendar",
+            "note" => "Notebook",
+            _ => "Folder",
+        },
+        "account_id" => "Account",
+        "category_id" => "Category",
+        "place_id" => "Place",
+        "person_id" => "Person",
+        "type_id" => "Type",
+        "section_id" => "Section",
+        other => {
+            let spaced = other.trim_end_matches("_id").replace('_', " ");
+            let mut chars = spaced.chars();
+            return chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().collect::<String>() + chars.as_str()
+            });
         }
-        let year: u16 = text.get(0..4)?.parse().ok()?;
-        let month: u8 = text.get(5..7)?.parse().ok()?;
-        let day: u8 = text.get(8..10)?.parse().ok()?;
-        const MONTHS: [&str; 12] = [
-            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-        ];
-        let mon = *MONTHS.get(usize::from(month.checked_sub(1)?))?;
-        if b.len() == 10 {
-            return Some(format!("{day} {mon} {year}"));
-        }
-        if b.len() >= 16 && (b[10] == b'T' || b[10] == b' ') && b[13] == b':' {
-            let hhmm = text.get(11..16)?;
-            if hhmm
-                .bytes()
-                .enumerate()
-                .all(|(i, c)| i == 2 || c.is_ascii_digit())
-            {
-                return Some(format!("{day} {mon} {year}, {hhmm}"));
-            }
-        }
-        None
+    };
+    name.to_owned()
+}
+
+fn moved(lines: &mut Vec<(String, Value, Value)>, column: &str, a: &Value, b: &Value) {
+    if a == b || lines.len() >= 40 || UNSHOWN.contains(&column) {
+        return;
     }
-    fn label(value: &Value) -> String {
-        match value {
-            Value::Null => "empty".into(),
-            Value::String(text) => {
-                human_iso(text).unwrap_or_else(|| text.chars().take(120).collect())
-            }
-            Value::Array(_) | Value::Object(_) => value.to_string().chars().take(120).collect(),
-            v => v.to_string(),
+    if a.is_object() || b.is_object() {
+        let keys: std::collections::BTreeSet<_> = a
+            .as_object()
+            .into_iter()
+            .chain(b.as_object())
+            .flat_map(|m| m.keys())
+            .collect();
+        for key in keys {
+            moved(lines, key, &a[key], &b[key]);
         }
+    } else if !a.is_array() && !b.is_array() && !column.ends_with("_at") {
+        lines.push((column.to_owned(), a.clone(), b.clone()));
     }
-    fn walk(lines: &mut Vec<String>, path: &str, a: &Value, b: &Value) {
-        if a == b || lines.len() >= 20 {
-            return;
+}
+
+fn said_value(
+    conn: &Connection,
+    said: Option<&Said>,
+    column: &str,
+    currency: Option<&str>,
+    value: &Value,
+) -> Option<String> {
+    Some(match value {
+        Value::Null => "empty".into(),
+        Value::Bool(yes) => if *yes { "yes" } else { "no" }.into(),
+        Value::String(text) if column == "rule" => {
+            let words = Said::human_rule(text)?;
+            words
+                .strip_prefix("Repeats ")
+                .map_or_else(|| "yes".to_owned(), str::to_owned)
         }
-        if a.is_object() || b.is_object() {
-            let keys: std::collections::BTreeSet<_> = a
-                .as_object()
-                .into_iter()
-                .chain(b.as_object())
-                .flat_map(|m| m.keys())
-                .collect();
-            for key in keys {
-                if matches!(
-                    key.as_str(),
-                    "version" | "kind" | "id" | "timing" | "due_timing"
-                ) {
-                    continue;
-                }
-                walk(lines, key, &a[key], &b[key]);
-            }
-        } else {
-            let name = path.replace('_', " ");
-            lines.push(format!("{name}: {} → {}", label(a), label(b)));
+        Value::String(text) if column.ends_with("_id") => {
+            one(conn, &entity::NAMEABLE, &Args::new().text("id", text))
+                .ok()
+                .flatten()?
+                .title
         }
-    }
+        Value::String(text) => said
+            .and_then(|s| s.when(text))
+            .unwrap_or_else(|| text.chars().take(120).collect()),
+        Value::Number(number) if column.ends_with("_minor") => {
+            money_text(number.as_i64()?, currency?)
+        }
+        Value::Number(number) if column == "moving_s" => Said::human_duration_s(number.as_i64()?)?,
+        other => other.to_string(),
+    })
+}
+
+fn event_time(said: Option<&Said>, state: &Value) -> String {
+    let event = &state["event"];
+    let Some(starts) = event["starts"].as_str() else {
+        return "empty".to_owned();
+    };
+    let ends = event["ends"].as_str();
+    said.and_then(|s| s.event_span(starts, ends))
+        .unwrap_or_else(|| starts.to_owned())
+}
+
+/// The lines of an edit as a member reads them: `Name: before → after`.
+pub(super) fn describe(
+    conn: &Connection,
+    before: &Value,
+    after: &Value,
+    said: Option<&Said>,
+) -> String {
+    let kind = after["kind"]
+        .as_str()
+        .or(before["kind"].as_str())
+        .unwrap_or_default();
+    let account = after["txn"]["account_id"]
+        .as_str()
+        .or(before["txn"]["account_id"].as_str());
+    let currency = after["account"]["currency"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| currency_of(conn, account?));
+    let mut columns = Vec::new();
+    moved(&mut columns, "item", before, after);
     let mut lines = Vec::new();
-    walk(&mut lines, "item", before, after);
+    let mut timed = false;
+    for (column, a, b) in columns {
+        if matches!(column.as_str(), "starts" | "ends") {
+            if !timed {
+                let (from, to) = (event_time(said, before), event_time(said, after));
+                lines.push(format!("When: {from} → {to}"));
+                timed = true;
+            }
+            continue;
+        }
+        let closed = |v: &Value| matches!(v.as_str(), Some("done" | "cancelled" | "completed"));
+        if column == "status" && (closed(&a) || closed(&b)) {
+            continue;
+        }
+        let value = |v: &Value| said_value(conn, said, &column, currency.as_deref(), v);
+        if let (Some(from), Some(to)) = (value(&a), value(&b)) {
+            lines.push(format!("{}: {from} → {to}", column_name(&column, kind)));
+        }
+    }
+    lines.truncate(20);
     lines.join("\n")
 }

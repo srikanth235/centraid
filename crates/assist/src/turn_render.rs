@@ -4,8 +4,135 @@ use crate::ast::SelectItem;
 use crate::exec::ReadPlan;
 use crate::result::{Card, Chip, ChipKind};
 use crate::state::{SessionState, TurnTrace, WorkingSet};
+use crate::temporal::{EvaluatedTemporal, PeriodUnit, TemporalSpec, parse_month_name};
 use crate::turn::{NOTHING_FOUND, TurnOutcome};
 use crate::turn_guards::strip_wiki_links;
+use crate::turn_intent::capitalised;
+use jiff::civil::Date;
+
+fn short_date(date: Date, with_year: bool, with_weekday: bool) -> String {
+    let weekday = if with_weekday {
+        format!("{} ", date.strftime("%a"))
+    } else {
+        String::new()
+    };
+    let year = if with_year {
+        format!(" {}", date.year())
+    } else {
+        String::new()
+    };
+    format!("{weekday}{} {}{year}", date.day(), date.strftime("%b"))
+}
+
+fn spoken_phrase(raw: &str) -> String {
+    let words: Vec<String> = raw
+        .split_whitespace()
+        .map(|w| {
+            let lower = w.to_ascii_lowercase();
+            let weekday = lower.ends_with("day") && lower.len() > 5 && lower != "yesterday";
+            if weekday || (parse_month_name(&lower).is_some() && lower != "may") {
+                capitalised(&lower)
+            } else {
+                lower
+            }
+        })
+        .collect();
+    capitalised(&words.join(" "))
+}
+
+pub(crate) fn plain_date_label(raw: &str, evaluated: &EvaluatedTemporal, today: Date) -> String {
+    let day = |iso: &str| iso.get(..10).and_then(|d| d.parse::<Date>().ok());
+    let (start, end) = match evaluated {
+        EvaluatedTemporal::Instant(s)
+        | EvaluatedTemporal::Date(s)
+        | EvaluatedTemporal::BeforeDate(s) => (day(s), day(s)),
+        EvaluatedTemporal::DateRange { start, end }
+        | EvaluatedTemporal::DateTimeRange { start, end } => (day(start), day(end)),
+    };
+    let (Some(start), Some(end)) = (start, end) else {
+        return spoken_phrase(raw);
+    };
+    let this_year = today.year();
+    let time = match evaluated {
+        EvaluatedTemporal::Instant(s) => s.get(11..16),
+        _ => None,
+    };
+    let range = || {
+        let with_year = start.year() != this_year && end.year() != this_year;
+        if start.year() == end.year() && start.month() == end.month() && start != end {
+            return format!("{} – {}", start.day(), short_date(end, with_year, false));
+        }
+        format!(
+            "{} – {}",
+            short_date(start, with_year, false),
+            short_date(end, with_year, false)
+        )
+    };
+    let month = |date: Date| {
+        let year = if date.year() == this_year {
+            String::new()
+        } else {
+            format!(" {}", date.year())
+        };
+        format!("{}{year}", date.strftime("%B"))
+    };
+    let absolute = || {
+        let shown = short_date(start, start.year() != this_year, false);
+        time.map_or_else(|| shown.clone(), |t| format!("{shown}, {t}"))
+    };
+    if matches!(evaluated, EvaluatedTemporal::BeforeDate(_)) && !raw.eq_ignore_ascii_case("overdue")
+    {
+        return format!("Before {}", absolute());
+    }
+    match TemporalSpec::parse(raw) {
+        Ok(TemporalSpec::Overdue) => "Overdue".to_owned(),
+        Ok(TemporalSpec::Now) => "Now".to_owned(),
+        Ok(
+            TemporalSpec::ExactDate(_)
+            | TemporalSpec::ExactDateWithTime(_, _)
+            | TemporalSpec::MonthDay { .. }
+            | TemporalSpec::DayOfMonth(_),
+        ) => absolute(),
+        Ok(TemporalSpec::ExactMonth(..) | TemporalSpec::MonthOnly { .. }) => month(start),
+        Ok(TemporalSpec::ExactYear(year)) => year.to_string(),
+        Ok(TemporalSpec::Period {
+            unit: PeriodUnit::Month | PeriodUnit::Year,
+            ..
+        }) => spoken_phrase(raw),
+        _ if start != end => format!("{}, {}", spoken_phrase(raw), range()),
+        _ => {
+            let named_day = raw
+                .to_ascii_lowercase()
+                .split_whitespace()
+                .any(|w| w.ends_with("day") && w.len() > 5 && w != "yesterday");
+            format!(
+                "{}, {}",
+                spoken_phrase(raw),
+                short_date(start, false, !named_day)
+            )
+        }
+    }
+}
+
+pub(crate) fn spoken_date(date: Date) -> String {
+    format!("{} {} {}", date.day(), date.strftime("%B"), date.year())
+}
+
+pub(crate) fn with_header(header: &str, body: &str) -> String {
+    if header.is_empty() {
+        body.to_owned()
+    } else {
+        format!("{header}\n\n{body}")
+    }
+}
+
+pub(crate) fn singular_count(kind: &str, body: String) -> String {
+    if body == format!("1 {}", kind_label(kind, 2)) {
+        format!("1 {}", kind_label(kind, 1))
+    } else {
+        body
+    }
+}
 
 pub(crate) fn format_query_summary(
     query: &ReadPlan,
@@ -261,5 +388,36 @@ pub(crate) fn finalize_trace(
             trace.failure_reason = Some(reason.clone());
             trace.failure_detail = Some(detail.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::turn_eval::{eval_temporal_filter, resolve_now};
+
+    #[test]
+    fn a_date_is_named_as_said_with_the_day_it_means() {
+        let now = resolve_now(Some("2026-12-23T10:00:00"), "UTC");
+        for (raw, label) in [
+            ("tomorrow", "Tomorrow, Thu 24 Dec"),
+            ("next week", "Next week, 28 Dec – 3 Jan"),
+            ("last friday", "Last Friday, 18 Dec"),
+            ("this month", "This month"),
+            ("november 2026", "November"),
+            ("november 2025", "November 2025"),
+            ("2026-10-15", "15 Oct"),
+            ("2025-10-15", "15 Oct 2025"),
+            ("overdue", "Overdue"),
+        ] {
+            assert_eq!(eval_temporal_filter(raw, &now).unwrap().1, label, "{raw}");
+        }
+    }
+
+    #[test]
+    fn only_a_count_of_one_is_made_singular() {
+        assert_eq!(singular_count("list", "1 lists".to_owned()), "1 list");
+        assert_eq!(singular_count("list", "11 lists".to_owned()), "11 lists");
+        assert_eq!(singular_count("event", "2 events".to_owned()), "2 events");
     }
 }

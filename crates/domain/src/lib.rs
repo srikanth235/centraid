@@ -51,6 +51,7 @@ pub mod glance;
 pub mod kind;
 pub mod manifest;
 pub mod money;
+pub mod occurrences;
 pub mod read;
 pub mod spelling;
 

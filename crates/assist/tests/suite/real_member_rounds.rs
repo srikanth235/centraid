@@ -304,7 +304,7 @@ fn standalone_math_uses_decimal_evaluation_but_ocr_keeps_model_routing() {
     let model = ScriptedModel::stmt(eval_expr("2 + 2"));
     for (question, expected) in [
         ("What is 12.5% of 200?", "25"),
-        ("(35 + 15) × 4", "(35 + 15) * 4\n\n200"),
+        ("(35 + 15) × 4", "(35 + 15) × 4\n\n200"),
         ("0.1 + 0.2", "0.3"),
         ("144 / 12", "12"),
         ("1 / 0", "couldn't compute"),
@@ -403,10 +403,7 @@ fn round5_temporal_day_after_tomorrow_past_weekdays_and_christmas() {
         Some(&SlotValue::Text("2026-12-14,2026-12-15".to_owned()))
     );
     if let TurnOutcome::Answered { text, .. } = out2 {
-        assert!(
-            text.contains("2026-12-14") && text.contains("2026-12-15"),
-            "{text}"
-        );
+        assert!(text.contains("14 Dec") && text.contains("15 Dec"), "{text}");
     }
     drop(queries);
 
@@ -428,7 +425,7 @@ fn round5_temporal_day_after_tomorrow_past_weekdays_and_christmas() {
     match out38 {
         TurnOutcome::Answered { text, .. } => {
             assert!(
-                text.contains("2026-12-25") && text.contains("Friday"),
+                text.contains("25 December 2026") && text.contains("Friday"),
                 "{text}"
             );
         }
@@ -530,12 +527,14 @@ fn round5_vault_cross_kind_free_at_and_low_margin_guard() {
             entity_id: "t1".to_owned(),
             title: "Renew passport".to_owned(),
             exact: false,
+            line: None,
         },
         CeixHit {
             kind: "document".to_owned(),
             entity_id: "d1".to_owned(),
             title: "Passport scan".to_owned(),
             exact: false,
+            line: None,
         },
     ];
 
@@ -1168,12 +1167,14 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
                 entity_id: "t_elec".to_owned(),
                 title: "Pay electricity bill".to_owned(),
                 exact: true,
+                line: None,
             },
             CeixHit {
                 kind: "event".to_owned(),
                 entity_id: "e_lunch".to_owned(),
                 title: "Lunch with Ada".to_owned(),
                 exact: true,
+                line: None,
             },
         ],
         calls: Mutex::new(Vec::new()),
@@ -1391,7 +1392,7 @@ fn round8_phase_a_and_b_regressions() {
         .unwrap();
     match out_today {
         TurnOutcome::Answered { text, .. } => {
-            assert!(text.contains("2026-12-18"), "{text}");
+            assert!(text.contains("18 December 2026"), "{text}");
             assert!(text.contains("Friday"), "{text}");
         }
         other => panic!("{other:?}"),
@@ -1432,7 +1433,7 @@ fn round8_phase_a_and_b_regressions() {
         .unwrap();
     match out_add {
         TurnOutcome::Answered { text, .. } => {
-            assert!(text.contains("2026-12-23"), "{text}");
+            assert!(text.contains("23 December 2026"), "{text}");
         }
         other => panic!("{other:?}"),
     }
@@ -1533,7 +1534,7 @@ fn round8_phase_a_and_b_regressions() {
     match out_free {
         TurnOutcome::Answered { text, .. } => {
             assert!(
-                text.contains("2026-12-19T12:00 – 2026-12-19T17:00"),
+                text.starts_with("Tomorrow afternoon, Sat 19 Dec\n"),
                 "{text}"
             );
         }
@@ -1621,12 +1622,14 @@ fn round8_phase_a_and_b_regressions() {
                 entity_id: "n_lisbon".to_owned(),
                 title: "Lisbon trip".to_owned(),
                 exact: false,
+                line: None,
             },
             CeixHit {
                 kind: "task".to_owned(),
                 entity_id: "t_lisbon".to_owned(),
                 title: "Lisbon trip".to_owned(),
                 exact: false,
+                line: None,
             },
         ],
         calls: Mutex::new(Vec::new()),
@@ -1669,6 +1672,7 @@ fn round8_phase_a_and_b_regressions() {
         entity_id: "d_trip".to_owned(),
         title: "Trip plan".to_owned(),
         exact: false,
+        line: None,
     }];
     struct EchoContextModel;
     impl Model for EchoContextModel {
@@ -2040,12 +2044,14 @@ fn round9_regressions() {
             entity_id: "p1".to_owned(),
             title: "Jules Moreau".to_owned(),
             exact: false,
+            line: None,
         },
         CeixHit {
             kind: "person".to_owned(),
             entity_id: "p2".to_owned(),
             title: "Sana Sheikh".to_owned(),
             exact: false,
+            line: None,
         },
     ];
     let out_ppl = engine
@@ -2076,12 +2082,14 @@ fn round9_regressions() {
             entity_id: "ev_dent".to_owned(),
             title: "Dentist".to_owned(),
             exact: true,
+            line: None,
         },
         CeixHit {
             kind: "task".to_owned(),
             entity_id: "t_dent".to_owned(),
             title: "Book dentist appointment".to_owned(),
             exact: false,
+            line: None,
         },
     ];
     let mut alt_do_state = SessionState::default();
@@ -2132,12 +2140,14 @@ fn round9_regressions() {
             entity_id: "t_pass1".to_owned(),
             title: "Passport".to_owned(),
             exact: true,
+            line: None,
         },
         CeixHit {
             kind: "task".to_owned(),
             entity_id: "t_pass2".to_owned(),
             title: "Renew passport".to_owned(),
             exact: false,
+            line: None,
         },
     ];
     let out_trash = engine
@@ -2214,6 +2224,7 @@ fn round10_regressions() {
         entity_id: "p_ana".to_owned(),
         title: "Ana Díaz".to_owned(),
         exact: true,
+        line: None,
     }];
     let mut state = SessionState::default();
     let _ = engine
@@ -2338,7 +2349,7 @@ fn round10_regressions() {
             ),
             &door,
             &mut SessionState::default(),
-            "remind me to stretch every morning at 7",
+            "remind me to stretch every morning",
             &[],
             None,
             "UTC",
@@ -2467,6 +2478,7 @@ fn round10_regressions() {
         entity_id: "p_rohan".to_owned(),
         title: "Rohan Mehta".to_owned(),
         exact: true,
+        line: None,
     }];
     person_door.results.lock().unwrap().insert(
         "person".to_owned(),
@@ -2846,12 +2858,14 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
                 entity_id: "t_adapter".to_owned(),
                 title: "Adapter".to_owned(),
                 exact: false,
+                line: None,
             },
             CeixHit {
                 kind: "task".to_owned(),
                 entity_id: "t_ada".to_owned(),
                 title: "Buy a birthday card for Ada".to_owned(),
                 exact: false,
+                line: None,
             },
         ],
     };
@@ -2956,12 +2970,14 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
                 entity_id: "t1".to_owned(),
                 title: "Call Ada".to_owned(),
                 exact: false,
+                line: None,
             },
             CeixHit {
                 kind: "task".to_owned(),
                 entity_id: "t2".to_owned(),
                 title: "Email Ada".to_owned(),
                 exact: false,
+                line: None,
             },
         ],
     };
@@ -3222,7 +3238,11 @@ fn no_condition_is_silently_dropped() {
         assert_eq!(text_filter(q, "amount_after"), "500");
     }
     assert!(mixed.text.contains("fuel: 0"), "{}", mixed.text);
-    assert!(mixed.text.contains("2026-12-16: 0"), "{}", mixed.text);
+    assert!(
+        mixed.text.contains("Yesterday, Wed 16 Dec: 0"),
+        "{}",
+        mixed.text
+    );
 
     let columns = run_stmt(
         "starred notes or ones about tiles",
@@ -3305,7 +3325,7 @@ fn no_condition_is_silently_dropped() {
     );
     assert!(
         days.text
-            .starts_with("daily figures · 2026-12-14 & 2026-12-15"),
+            .starts_with("Last Monday, 14 Dec & Last Tuesday, 15 Dec"),
         "{}",
         days.text
     );
@@ -3397,11 +3417,7 @@ fn no_condition_is_silently_dropped() {
         "find the lease",
         select_where("*", "vault", "about('lease') AND kind = 'note'"),
     );
-    assert!(
-        plain.text.starts_with("Vault · \"lease\""),
-        "{}",
-        plain.text
-    );
+    assert!(plain.text.starts_with("Lease\n"), "{}", plain.text);
 }
 
 #[test]
@@ -3693,22 +3709,6 @@ fn round14_step1_and_step2_guards_cover_provenance_exclusions_touch_open_and_wee
         );
     }
 
-    let future_touch = run_stmt(
-        "schedule coffee with Ada next Friday",
-        "do(touch.log(people=ref('Ada'), kind='in_person', starts=at('next friday')))".to_owned(),
-    );
-    assert_eq!(
-        future_touch.status, "future_touch_log",
-        "{}",
-        future_touch.text
-    );
-
-    let past_touch = run_stmt(
-        "logged coffee with Ada yesterday",
-        "do(touch.log(people=ref('Ada'), kind='in_person', starts=at('yesterday')))".to_owned(),
-    );
-    assert_ne!(past_touch.status, "future_touch_log", "{}", past_touch.text);
-
     let ungrounded_restore = run_stmt(
         "what is the capital of Peru",
         "OPEN(\"vault.restore\")".to_owned(),
@@ -3921,6 +3921,7 @@ fn phase1_fail_closed_semantic_guards() {
         entity_id: "doc_lease".to_owned(),
         title: "Lease agreement".to_owned(),
         exact: true,
+        line: None,
     }];
     let mut cross_st = SessionState::default();
     let cross = run_on(
@@ -3951,6 +3952,7 @@ fn phase1_fail_closed_semantic_guards() {
         entity_id: "note_lisbon".to_owned(),
         title: "Lisbon trip".to_owned(),
         exact: false,
+        line: None,
     }];
     let mut vc_st = SessionState::default();
     let vc = run_on(

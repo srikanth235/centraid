@@ -68,6 +68,8 @@ pub struct ReadPlan {
     pub aggregate: Option<String>,
     pub agg_field: Option<String>,
     pub page: Option<u32>,
+    #[serde(default)]
+    pub marks_free_time: bool,
 }
 
 #[must_use]

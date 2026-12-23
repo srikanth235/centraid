@@ -8,6 +8,9 @@ pub mod dev_manifest;
 pub(crate) mod doc_answer;
 pub mod door;
 pub mod files;
+#[cfg(test)]
+mod find_tests;
+mod listing;
 #[cfg(debug_assertions)]
 pub mod mock;
 mod query;

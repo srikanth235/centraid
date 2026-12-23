@@ -24,6 +24,8 @@ pub struct CeixHit {
     pub entity_id: String,
     pub title: String,
     pub exact: bool,
+    /// The line of its text that matched, when its title did not.
+    pub line: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

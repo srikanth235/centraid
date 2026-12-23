@@ -603,7 +603,7 @@ fn finding_nothing_not_understanding_and_failing_each_say_so() {
     let nothing = phone.ask(&shown, "When did I last see the plumber?");
     assert_eq!(
         answer(&nothing).text,
-        "events · \"plumber\"\n\nNothing in your vault answers that."
+        "Plumber\n\nNothing in your vault answers that."
     );
 
     let unclear = phone.ask(&nothing, "What is the weather?");

@@ -1,3 +1,4 @@
+use crate::turn_render::spoken_date;
 use std::fmt;
 
 use centraid_domain::money::{Amount, format as format_money, minor_units};
@@ -988,9 +989,16 @@ impl Quantity {
                     other => format!("{v} {}", other.as_str()),
                 }
             }
-            Self::Count { value, noun } => format!("{} {noun}", value.format_human()),
-            Self::Date(d) => format!("{}, {d}", d.strftime("%A")),
-            Self::WeekdayName { date, weekday } => format!("{weekday}, {date}"),
+            Self::Count { value, noun } => {
+                let shown = value.format_human();
+                let noun = centraid_domain::chat::KINDS
+                    .iter()
+                    .find(|k| shown == "1" && k.plural == noun)
+                    .map_or(noun.as_str(), |k| k.name);
+                format!("{shown} {noun}")
+            }
+            Self::Date(d) => format!("{} {}", d.strftime("%A"), spoken_date(*d)),
+            Self::WeekdayName { date, weekday } => format!("{weekday} {}", spoken_date(*date)),
             Self::Rate { numerator, per } => format!("{} / {per}", numerator.format_human()),
         }
     }
@@ -1113,6 +1121,6 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(shifted.format_human(), "Wednesday, 2026-12-23");
+        assert_eq!(shifted.format_human(), "Wednesday 23 December 2026");
     }
 }

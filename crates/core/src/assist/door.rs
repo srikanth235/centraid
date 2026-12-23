@@ -1,6 +1,6 @@
 //! Core [`VaultDoor`] implementation: SQLite `SAVEPOINT assist_preview` dry-run previewer,
 //! pre-image staleness verification, atomic commit + `AssistUndo`, live `@s*` SQLite query /
-//! pagination / aggregate runner (with recurring-event Calendar guard), `@e*` revalidation, and
+//! pagination / aggregate runner (a repeating event is read day by day), `@e*` revalidation, and
 //! Locker zero-secret enforcement.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -273,6 +273,74 @@ fn human_step_verb(command: &str, flag: Option<&str>) -> String {
     }
 }
 
+fn people_named(
+    conn: &centraid_vault::rusqlite::Connection,
+    input: &serde_json::Map<String, Value>,
+) -> String {
+    let names: Vec<String> = input
+        .get("people")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter_map(|id| super::query::trusted_entity(conn, id).ok().flatten())
+        .map(|person| person.title)
+        .collect();
+    names.join(", ")
+}
+
+/// What a step does, in words: never a command's own name.
+fn step_phrase(command: &str, verb: &str, kind: &str, title: &str) -> String {
+    let quoted = if title.is_empty() {
+        String::new()
+    } else {
+        format!(" \"{title}\"")
+    };
+    let person = if title.is_empty() {
+        "a person".to_owned()
+    } else {
+        title.to_owned()
+    };
+    let figure = if title.is_empty() { "a figure" } else { title };
+    match command {
+        "touch.log" if title.is_empty() => "log a catch-up".to_owned(),
+        "touch.log" => format!("log a catch-up with {title}"),
+        "touch.edit" if title.is_empty() => "edit a catch-up".to_owned(),
+        "touch.edit" => format!("edit the catch-up with {title}"),
+        "measurement.log" | "reading.add" => format!("log {figure}"),
+        "measurement.clear" => format!("clear {figure}"),
+        "reading.edit" => format!("edit {figure}"),
+        "person.save_contact_point" => format!("save contact details for {person}"),
+        "person.remove_contact_point" => format!("remove contact details for {person}"),
+        "person.prefer_contact_point" => format!("set preferred contact details for {person}"),
+        "person.add_date" => format!("add a date for {person}"),
+        "person.edit_date" => format!("change a date for {person}"),
+        "person.remove_date" => format!("remove a date for {person}"),
+        "person.add_note" => format!("add a note about {person}"),
+        "person.add_org" | "person.edit_org" => format!("save work details for {person}"),
+        "person.remove_org" => format!("remove work details for {person}"),
+        "person.add_relationship" => format!("add a relationship for {person}"),
+        "person.set_avatar" => format!("set the picture of {person}"),
+        "event.add_guest" => format!("add a guest to event{quoted}"),
+        "event.respond" => format!("reply to event{quoted}"),
+        "event.edit_occurrence" => format!("edit one day of event{quoted}"),
+        "event.split" => format!("edit this and later days of event{quoted}"),
+        "budget.set" | "budget.set_carry" => format!("set budget{quoted}"),
+        "checkpoint.record" => format!("record balance{quoted}"),
+        "account.set_opening" => format!("set opening balance{quoted}"),
+        "txn.link_transfer" => format!("mark as a transfer{quoted}"),
+        "txn.unlink_transfer" => format!("unmark the transfer{quoted}"),
+        _ => format!(
+            "{} {}{quoted}",
+            verb.replace('_', " "),
+            match kind {
+                "txn" => "transaction",
+                other => other,
+            }
+        ),
+    }
+}
+
 pub struct CoreDoor {
     vault: Arc<Mutex<Option<Vault>>>,
     registry: Arc<Registry>,
@@ -369,6 +437,26 @@ impl CoreDoor {
         let mut cursor = 0;
         let mut chain_ids: Vec<String> = Vec::new();
         let mut created_in_chain: BTreeSet<String> = BTreeSet::new();
+        // What the proposal trashes, named before any step runs.
+        let to_trash: BTreeMap<String, EntityHandle> = expanded
+            .iter()
+            .filter(|call| resolve_op(&call.op).2 == "entity.trash")
+            .filter_map(|call| match call.slots.get("id") {
+                Some(SlotValue::Text(id) | SlotValue::Handle(Handle::Entity(id))) => {
+                    let found = super::query::trusted_entity(outer.connection(), id).ok()??;
+                    Some((id.clone(), found))
+                }
+                _ => None,
+            })
+            .collect();
+        if let ExecutionMode::Preview { pre_images, .. } = mode {
+            for id in to_trash.keys() {
+                if !pre_images.contains_key(id) {
+                    let now = super::changes::snapshot(outer.connection(), id)?;
+                    pre_images.insert(id.clone(), super::changes::digest(&now));
+                }
+            }
+        }
 
         for (idx, call) in expanded.iter().enumerate() {
             if is_locker_op(&call.op) {
@@ -384,6 +472,7 @@ impl CoreDoor {
             }
 
             let target_id_hint = match call.slots.get("id") {
+                Some(SlotValue::Handle(Handle::Entity(id))) => Some(id.clone()),
                 Some(SlotValue::Handle(h)) => resolve_handle(h, &chain_ids)
                     .ok()
                     .and_then(|v| v.as_str().map(str::to_owned)),
@@ -400,6 +489,12 @@ impl CoreDoor {
             } else {
                 None
             };
+            // Trashing a holder takes what it holds, so a later step for one of those is done.
+            let held = (command == "entity.trash" && pre_entity.is_none())
+                .then(|| target_id_hint.as_deref().and_then(|id| to_trash.get(id)))
+                .flatten();
+            let already_taken = held.is_some();
+            let pre_entity = pre_entity.or_else(|| held.cloned());
             let op_kind = call.op.split('.').next().unwrap_or_default();
             if let Some(ent) = &pre_entity
                 && !matches!(op_kind, "entity" | "flag" | "tag")
@@ -490,7 +585,12 @@ impl CoreDoor {
                 actor: Some("assist"),
             };
 
-            let answer = if action_name.is_empty() || crate::catalog::app(app).is_none() {
+            let answer = if already_taken {
+                Ok(wire::ActResponse {
+                    status: wire::ActStatus::Executed as i32,
+                    ..Default::default()
+                })
+            } else if action_name.is_empty() || crate::catalog::app(app).is_none() {
                 crate::act::command_keyed(&ctx, &command, &invoke_key, &input_val)
             } else {
                 let req = wire::ActRequest {
@@ -540,7 +640,12 @@ impl CoreDoor {
                     any_destructive,
                 } => {
                     resolved_calls.push(resolved_call);
-                    let mut row_changes = super::changes::auxiliary_changes(&out_json, pre_images);
+                    let said = super::said::Said::new(tz, self.twelve, vault.clock().now_ms());
+                    let mut row_changes = super::changes::auxiliary_changes(
+                        outer.connection(),
+                        &out_json,
+                        pre_images,
+                    );
                     let mut observed_title = String::new();
                     outer.observe_changes(vault, &mut cursor, |id, committed, writer| {
                         let before = super::changes::snapshot(committed, id)?;
@@ -565,7 +670,8 @@ impl CoreDoor {
                                 || call.slots.contains_key("remove_item")
                                 || call.slots.contains_key("toggle_item"));
                         if !is_note_patch {
-                            let diff = super::changes::describe(&previous, &after);
+                            let diff =
+                                super::changes::describe(writer, &previous, &after, said.as_ref());
                             if !diff.is_empty() {
                                 row_changes.push(format!("{title}\n{diff}"));
                             }
@@ -610,12 +716,25 @@ impl CoreDoor {
                     } else {
                         raw_kind.to_owned()
                     };
-                    let title = input_map
-                        .get("title")
-                        .or_else(|| input_map.get("name"))
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
+                    let metric = (command.starts_with("measurement.")
+                        || command.starts_with("reading."))
+                    .then(|| input_map.get("metric").and_then(Value::as_str))
+                    .flatten();
+                    let title = metric
+                        .map(super::said::Said::human_metric_title)
+                        .or_else(|| {
+                            command
+                                .starts_with("touch.")
+                                .then(|| people_named(outer.connection(), &input_map))
+                        })
+                        .or_else(|| {
+                            input_map
+                                .get("title")
+                                .or_else(|| input_map.get("name"))
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned)
+                        })
                         .or_else(|| (!observed_title.is_empty()).then_some(observed_title))
                         .or_else(|| pre_entity.as_ref().map(|e| e.title.clone()))
                         .unwrap_or_default();
@@ -641,10 +760,8 @@ impl CoreDoor {
                         } else {
                             format!("remove \"{}\" from \"{title}\"", item.trim())
                         }
-                    } else if title.is_empty() {
-                        format!("{verb} {kind}")
                     } else {
-                        format!("{verb} {kind} \"{title}\"")
+                        step_phrase(&command, &verb, &kind, &title)
                     };
                     if is_undo && row_changes.is_empty() {
                         if input_map.contains_key("trash_items") {
@@ -653,7 +770,6 @@ impl CoreDoor {
                             row_changes.push("Restores the previous state.".to_owned());
                         }
                     }
-                    let said = super::said::Said::new(tz, self.twelve, vault.clock().now_ms());
                     let mut when_parts = Vec::new();
                     if command.starts_with("event.") {
                         if let Some(starts) = input_map.get("starts").and_then(Value::as_str) {
@@ -708,6 +824,28 @@ impl CoreDoor {
                                 .unwrap_or_else(|| posted.to_owned());
                             when_parts.push(formatted);
                         }
+                        if command == "txn.add"
+                            && let Some(account) =
+                                input_map.get("account_id").and_then(Value::as_str)
+                        {
+                            when_parts.extend(
+                                super::query::trusted_entity(outer.connection(), account)
+                                    .ok()
+                                    .flatten()
+                                    .map(|found| found.title),
+                            );
+                        }
+                    } else if let Some(metric) = metric {
+                        if let Some(value) = input_map.get("value").and_then(Value::as_f64) {
+                            when_parts.push(super::said::Said::figure(metric, value));
+                        }
+                        if let Some(day) = input_map
+                            .get("day")
+                            .or_else(|| input_map.get("at"))
+                            .and_then(Value::as_str)
+                        {
+                            when_parts.extend(said.as_ref().and_then(|s| s.when(day)));
+                        }
                     } else if let Some(raw_when) = input_map
                         .get("due")
                         .or_else(|| input_map.get("starts"))
@@ -757,12 +895,14 @@ impl CoreDoor {
                         touched.insert(id.to_owned());
                         Ok(())
                     })?;
-                    let fallback = paired_undo(app, &command, &step_id);
-                    receipts.push(super::changes::Receipt {
-                        touched,
-                        fallback,
-                        output: out_json,
-                    });
+                    if !already_taken {
+                        let fallback = paired_undo(app, &command, &step_id);
+                        receipts.push(super::changes::Receipt {
+                            touched,
+                            fallback,
+                            output: out_json,
+                        });
+                    }
                     if !step_id.is_empty() {
                         let kind = command.split('.').next().unwrap_or("item").to_owned();
                         let title = input_map

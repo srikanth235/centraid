@@ -4,6 +4,7 @@
 //! `tests/chat_query_plans.rs`.
 use crate::chat::{ChatKind, KINDS};
 use crate::chat_related::{Covers, related};
+use centraid_vault::time::recurrence::shift_temporal;
 use centraid_vault::time::zone::{FireZone, add_wall_days, parse_wall_iso};
 
 /// One bound value.
@@ -433,6 +434,13 @@ fn wall_minute_bounds(lo_wall: &str, hi_wall: &str, tz: &str) -> Result<(i64, i6
     Ok((resolve(lo_w)?, resolve(hi_w)?))
 }
 
+/// The minute a point in time names.
+fn minute_window(value: &str) -> Option<(String, String)> {
+    parse_wall_minute(value)?;
+    let end = shift_temporal(value, 60_000);
+    Some((value.to_owned(), end.get(..16)?.to_owned()))
+}
+
 fn parse_date_window(mapped: &str) -> Option<DateWindow> {
     if let Some((start_str, end_str)) = mapped.split_once("..") {
         if start_str.len() == 10
@@ -663,6 +671,13 @@ fn predicate_sql(
             ));
             continue;
         }
+        if name == "parent" && kind.id == "task" {
+            let id = centraid_vault::id::parse_id_bytes(val)
+                .map_err(|_| QueryError::from("That list is no longer available."))?;
+            let p = bind(values, Bind::Blob(id.to_vec()));
+            clauses.push(format!("e.parent_id={p}"));
+            continue;
+        }
         if name == "tag" && source.entity {
             let p = bind(values, Bind::Text(val.clone()));
             clauses.push(format!(
@@ -673,7 +688,7 @@ fn predicate_sql(
         if matches!(name.as_str(), "query" | "text") && kind.id == "photo" {
             let p = bind(values, Bind::Text(normalize_query_text(kind, val)));
             clauses.push(format!(
-                "(instr(lower(e.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM derivative d WHERE d.blob=t.blob AND d.variant IN ('caption','text') AND instr(lower(d.text),lower({p}))>0) OR EXISTS (SELECT 1 FROM edge tx JOIN entity te ON te.id=tx.to_id AND te.deleted_at IS NULL WHERE tx.from_id=e.id AND tx.rel='tagged' AND instr(lower(te.title),lower({p}))>0) OR EXISTS (SELECT 1 FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL AND (instr(lower(pe.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM place pl WHERE pl.id=pe.id AND (instr(lower(coalesce(pl.locality,'')),lower({p}))>0 OR instr(lower(coalesce(pl.address,'')),lower({p}))>0)))) OR EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse JOIN entity ae ON ae.id=ax.from_id AND ae.deleted_at IS NULL WHERE ax.to_id=e.id AND ax.rel='contains' AND instr(lower(ae.title),lower({p}))>0))"
+                "(instr(lower(e.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM derivative d WHERE d.blob=t.blob AND d.variant IN ('caption','text') AND instr(lower(d.text),lower({p}))>0) OR EXISTS (SELECT 1 FROM edge tx JOIN entity te ON te.id=tx.to_id AND te.deleted_at IS NULL WHERE tx.from_id=e.id AND tx.rel='tagged' AND instr(lower(te.title),lower({p}))>0) OR EXISTS (SELECT 1 FROM edge dx JOIN entity de ON de.id=dx.to_id AND de.deleted_at IS NULL WHERE dx.from_id=e.id AND dx.rel='depicts' AND instr(lower(de.title),lower({p}))>0) OR EXISTS (SELECT 1 FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL AND (instr(lower(pe.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM place pl WHERE pl.id=pe.id AND (instr(lower(coalesce(pl.locality,'')),lower({p}))>0 OR instr(lower(coalesce(pl.address,'')),lower({p}))>0)))) OR EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse JOIN entity ae ON ae.id=ax.from_id AND ae.deleted_at IS NULL WHERE ax.to_id=e.id AND ax.rel='contains' AND instr(lower(ae.title),lower({p}))>0))"
             ));
             continue;
         }
@@ -695,6 +710,11 @@ fn predicate_sql(
                 &timezone.resolve_wall_time_forward(wall).instant,
             )
             .ok_or_else(|| QueryError::from("Date is out of range."))?;
+            let floor = bind(
+                values,
+                Bind::Text(format_wall_day(add_wall_days(day_wall, -1))),
+            );
+            clauses.push(format!("t.starts>={floor}"));
             let now_b = bind(values, Bind::Int(now_ms));
             let wall_b = bind(values, Bind::Text(val[..16].to_owned()));
             clauses.push(format!(
@@ -886,6 +906,11 @@ fn predicate_sql(
                         }
                     }
                 }
+                let time_window = time_window.or_else(|| {
+                    (kind.id == "event" && matches!(base_name, "start" | "date"))
+                        .then(|| minute_window(mapped))
+                        .flatten()
+                });
                 if cmp.is_none()
                     && let Some((lo_wall, hi_wall)) = time_window
                 {
@@ -901,7 +926,7 @@ fn predicate_sql(
                     );
                     if kind.id == "event" && matches!(base_name, "start" | "date") {
                         clauses.push(format!(
-                            "(({timing}='all_day' AND substr(t.starts,1,10)>={s_b} AND substr(t.starts,1,10)<={e_b}) OR ({timing}='zoned' AND unixepoch(t.starts,'subsec')*1000<{hi_ms_b} AND coalesce(unixepoch(t.ends,'subsec')*1000,unixepoch(t.starts,'subsec')*1000+1)>{lo_ms_b}) OR ({timing}='floating' AND t.starts<{hi_w_b} AND coalesce(nullif(t.ends,''),t.starts || '~')>{lo_w_b}))"
+                            "(({timing}='all-day' AND substr(t.starts,1,10)>={s_b} AND substr(t.starts,1,10)<={e_b}) OR ({timing}='zoned' AND unixepoch(t.starts,'subsec')*1000<{hi_ms_b} AND coalesce(unixepoch(t.ends,'subsec')*1000,unixepoch(t.starts,'subsec')*1000+1)>{lo_ms_b}) OR ({timing}='floating' AND t.starts<{hi_w_b} AND coalesce(nullif(t.ends,''),t.starts || '~')>{lo_w_b}))"
                         ));
                     } else {
                         clauses.push(format!(
@@ -1137,9 +1162,16 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
         source.stamp = "t.starts";
         source.tie = "t.id";
     }
+    let by_parent = kind.id == "task" && named("parent");
+    if by_parent {
+        source.stamp = "e.updated_at";
+        source.tie = "e.id";
+    }
     let mut binds = Vec::new();
     let clause = predicate_sql(predicate, kind, &source, &mut binds, 0)?;
-    let driven = if by_due {
+    let driven = if by_parent {
+        "entity e INDEXED BY entity_by_home CROSS JOIN task t ON t.id=e.id".to_owned()
+    } else if by_due {
         "task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id=t.id".to_owned()
     } else if by_start {
         "event t INDEXED BY event_by_start CROSS JOIN entity e ON e.id=t.id".to_owned()
@@ -1470,6 +1502,114 @@ impl Matched {
     }
 }
 
+/// The days a date filter's value names, first to last, and its times of day when it has them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DaySpan {
+    pub first: String,
+    pub last: String,
+    pub times: Option<(String, String)>,
+}
+
+#[must_use]
+pub fn day_span(value: &str) -> Option<DaySpan> {
+    let mut window = parse_date_window(value)?;
+    window.time_window = window.time_window.or_else(|| minute_window(value));
+    let after_last = parse_wall_iso(&window.hi_excl_day)?;
+    Some(DaySpan {
+        last: format_wall_day(add_wall_days(after_last, -1)),
+        first: window.lo_day,
+        times: window.time_window,
+    })
+}
+
+/// Which events an occurrence-aware read asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventRows {
+    /// Events that happen once, the whole predicate applied.
+    Single { descending: bool, limit: usize },
+    /// Repeating events, for a predicate that carries no date filter.
+    Series { limit: usize },
+    /// All-day events up to a week long that began on or after `low` and run into `first`.
+    OngoingShort { low: String, first: String },
+    /// Events longer than a week that began before `first` and run into it.
+    OngoingLong { first: String },
+}
+
+/// The `(id, starts, ends, title, facts, availability, timing, cancelled)` of the events a predicate matches.
+///
+/// # Errors
+/// The sentence for an unknown filter, a malformed value, or a search too complex.
+pub fn event_rows(predicate: &Predicate, rows: &EventRows) -> Result<Compiled> {
+    let kind = kind("event")?;
+    let source = Source::of(kind);
+    let mut binds = Vec::new();
+    let clause = predicate_sql(predicate, kind, &source, &mut binds, 0)?;
+    let (index, extra, order, limit) = match rows {
+        EventRows::Single { descending, limit } => (
+            "event_by_start",
+            "t.rule IS NULL".to_owned(),
+            if *descending { "DESC" } else { "ASC" },
+            *limit,
+        ),
+        EventRows::Series { limit } => (
+            "event_by_rule",
+            "t.rule IS NOT NULL".to_owned(),
+            "ASC",
+            *limit,
+        ),
+        EventRows::OngoingShort { low, first } => {
+            let low = bind(&mut binds, Bind::Text(low.clone()));
+            let first = bind(&mut binds, Bind::Text(first.clone()));
+            (
+                "event_by_start",
+                format!(
+                    "t.starts>={low} AND t.starts<{first} AND t.rule IS NULL AND t.long IS NULL AND t.timing='all-day' AND ifnull(t.ends,t.starts)>={first}"
+                ),
+                "ASC",
+                ACCOUNT_CAP,
+            )
+        }
+        EventRows::OngoingLong { first } => {
+            let first = bind(&mut binds, Bind::Text(first.clone()));
+            (
+                "event_long",
+                format!(
+                    "t.long=1 AND t.starts<{first} AND t.rule IS NULL AND ifnull(t.ends,t.starts)>={first}"
+                ),
+                "ASC",
+                ACCOUNT_CAP,
+            )
+        }
+    };
+    let facts = source.facts;
+    let title = source.title;
+    Ok(Compiled {
+        sql: format!(
+            "SELECT e.id,t.starts,t.ends,{title},{facts},t.availability,t.timing,t.status='cancelled' FROM event t INDEXED BY {index} CROSS JOIN entity e ON e.id=t.id WHERE {clause} AND {extra} ORDER BY t.starts {order},t.id {order} LIMIT {limit}"
+        ),
+        binds,
+    })
+}
+
+/// The `(id, position, title, facts)` of the tasks under one list or task that a predicate
+/// matches, unordered: the caller sorts by position.
+///
+/// # Errors
+/// The sentence for an unknown filter, a malformed value, or a search too complex.
+pub fn child_rows(predicate: &Predicate, limit: usize) -> Result<Compiled> {
+    let kind = kind("task")?;
+    let source = Source::of(kind);
+    let mut binds = Vec::new();
+    let clause = predicate_sql(predicate, kind, &source, &mut binds, 0)?;
+    Ok(Compiled {
+        sql: format!(
+            "SELECT e.id,t.position,{},{} FROM entity e INDEXED BY entity_by_home CROSS JOIN task t ON t.id=e.id WHERE {clause} LIMIT {limit}",
+            source.title, source.facts
+        ),
+        binds,
+    })
+}
+
 /// The `(title, facts)` of one row by key; `?1` is the key and, for entity kinds, `?2` the kind.
 ///
 /// # Errors
@@ -1612,7 +1752,7 @@ mod tests {
     }
 
     #[test]
-    fn datetime_filters_compile_to_day_window_for_events() {
+    fn a_point_in_time_keeps_the_events_running_then() {
         let compiled = matched(&Predicate {
             kind: "event".into(),
             fields: vec![Filter {
@@ -1624,11 +1764,9 @@ mod tests {
         })
         .unwrap();
         let page = compiled.page(None, Sort::NewestFirst, 6).unwrap();
-        assert!(page.sql.contains("t.starts>="), "{}", page.sql);
-        assert!(page.sql.contains("t.starts<"), "{}", page.sql);
-        assert!(page.sql.contains("substr(t.starts,1,10)="), "{}", page.sql);
+        assert!(page.binds.contains(&Bind::Text("2026-12-15T12:00".into())));
+        assert!(page.binds.contains(&Bind::Text("2026-12-15T12:01".into())));
         assert!(page.binds.contains(&Bind::Text("2026-12-15".into())));
-        assert!(!page.binds.contains(&Bind::Text("2026-12-15T12:00".into())));
     }
 
     #[test]

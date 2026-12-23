@@ -8,6 +8,7 @@ use crate::exec::ReadPlan;
 use crate::lex::LexedTurn;
 use crate::math::{Decimal, DimUnit, Quantity};
 use crate::temporal::{EvaluatedTemporal, HolidayKind, TemporalSpec};
+use crate::turn_render::plain_date_label;
 
 pub(crate) fn temporal_start_str(eval: &EvaluatedTemporal) -> &str {
     match eval {
@@ -29,19 +30,15 @@ pub(crate) fn eval_temporal_zoned(raw: &str, now: &Zoned) -> Result<EvaluatedTem
 
 pub(crate) fn eval_temporal_filter(raw: &str, now: &Zoned) -> Result<(String, String), String> {
     let evaluated = eval_temporal_zoned(raw, now)?;
-    match evaluated {
-        EvaluatedTemporal::Instant(iso) | EvaluatedTemporal::Date(iso) => {
-            let short = iso.get(..10).unwrap_or(iso.as_str()).to_owned();
-            Ok((iso, short))
-        }
+    let label = plain_date_label(raw, &evaluated, now.date());
+    let value = match evaluated {
+        EvaluatedTemporal::Instant(iso)
+        | EvaluatedTemporal::Date(iso)
+        | EvaluatedTemporal::BeforeDate(iso) => iso,
         EvaluatedTemporal::DateRange { start, end }
-        | EvaluatedTemporal::DateTimeRange { start, end } => {
-            let s = start.get(..10).unwrap_or(start.as_str());
-            let e = end.get(..10).unwrap_or(end.as_str());
-            Ok((format!("{start}..{end}"), format!("{s} – {e}")))
-        }
-        EvaluatedTemporal::BeforeDate(d) => Ok((d.clone(), format!("before {d}"))),
-    }
+        | EvaluatedTemporal::DateTimeRange { start, end } => format!("{start}..{end}"),
+    };
+    Ok((value, label))
 }
 
 pub(crate) fn check_number_provenance(stmt: &Statement, lexed: &LexedTurn) -> Option<String> {

@@ -558,12 +558,14 @@ fn ambiguous_ref_offers_kind_labels_and_resolves_to_savepoint() {
             entity_id: "t-dry".to_owned(),
             title: "Pick up dry cleaning".to_owned(),
             exact: false,
+            line: None,
         },
         CeixHit {
             kind: "event".to_owned(),
             entity_id: "e-dry".to_owned(),
             title: "Pick up dry cleaning".to_owned(),
             exact: false,
+            line: None,
         },
     ];
     let model = ScriptedModel::new(vec![
@@ -576,7 +578,7 @@ fn ambiguous_ref_offers_kind_labels_and_resolves_to_savepoint() {
             &model,
             &door,
             &mut state,
-            "remove the pick up dry cleaning reminder",
+            "remove pick up dry cleaning",
             &[],
             None,
             "UTC",
@@ -628,18 +630,21 @@ fn relative_shift_and_duplicate_note_and_remove_safety() {
             entity_id: "t-dentist".to_owned(),
             title: "Call the dentist".to_owned(),
             exact: true,
+            line: None,
         },
         CeixHit {
             kind: "note".to_owned(),
             entity_id: "n-lisbon".to_owned(),
             title: "Lisbon trip".to_owned(),
             exact: true,
+            line: None,
         },
         CeixHit {
             kind: "note".to_owned(),
             entity_id: "n-groc".to_owned(),
             title: "Groceries".to_owned(),
             exact: true,
+            line: None,
         },
     ];
     door.scalar_times

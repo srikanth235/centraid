@@ -131,6 +131,7 @@ impl VaultDoor for Door {
             entity_id: "doc-1".to_owned(),
             title: "Passport".to_owned(),
             exact: true,
+            line: None,
         }]
     }
 

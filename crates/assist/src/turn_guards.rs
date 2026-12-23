@@ -11,7 +11,6 @@ use crate::math::Decimal;
 use crate::temporal::{
     DaySuffix, HolidayKind, PartOfDay, PeriodUnit, RelShift, TemporalSpec, parse_month_name,
 };
-use crate::turn_eval::{eval_temporal_zoned, temporal_start_str};
 
 pub(crate) fn strip_markdown_noise(text: &str) -> String {
     let cleaned = text
@@ -233,6 +232,21 @@ pub(crate) fn classify_locker_secret_request(user_text: &str) -> Option<&'static
         return None;
     }
     let mentions_locker = has(" locker ");
+    let secret_at = secret_position(&words)?;
+    let states_value = states_a_value(user_text);
+    let storing_verb = has(" save ")
+        || has(" store ")
+        || has(" make a note ")
+        || has(" note down ")
+        || has(" note that ")
+        || has(" jot down ")
+        || has(" write down ")
+        || has(" remember ")
+        || has(" keep ");
+    let storing = states_value
+        || (storing_verb
+            && !has(" remind me ")
+            && words.find(" with my ").is_some_and(|at| at < secret_at));
     let has_entity_framing = has(" remind me ")
         || has(" reminder ")
         || has(" reminders ")
@@ -246,40 +260,11 @@ pub(crate) fn classify_locker_secret_request(user_text: &str) -> Option<&'static
         || has(" document ")
         || has(" doc ")
         || has(" renewal ");
-    if has_entity_framing && !mentions_locker {
+    if has_entity_framing && !mentions_locker && !storing {
         return None;
     }
-    let has_secret_trigger = mentions_locker
-        || has(" password ")
-        || has(" passwords ")
-        || has(" passcode ")
-        || has(" passcodes ")
-        || has(" bank login ")
-        || has(" my login ")
-        || has(" login credentials ")
-        || has(" 2fa ")
-        || has(" two factor ")
-        || has(" totp ")
-        || has(" otp ")
-        || has(" recovery code ")
-        || has(" recovery codes ")
-        || has(" backup code ")
-        || has(" backup codes ")
-        || has(" api key ")
-        || has(" secret key ")
-        || has(" private key ")
-        || has(" ssh key ")
-        || has(" seed phrase ")
-        || has(" pin code ")
-        || has(" atm pin ")
-        || has(" cvv ")
-        || has(" ssn ")
-        || has(" social security number ")
-        || has(" master key ");
-    if !has_secret_trigger {
-        return None;
-    }
-    let is_create = has(" save ")
+    let is_create = storing
+        || has(" save ")
         || has(" store ")
         || has(" add ")
         || has(" create ")
@@ -292,8 +277,122 @@ pub(crate) fn classify_locker_secret_request(user_text: &str) -> Option<&'static
     })
 }
 
+const SECRET_PHRASES: [&str; 41] = [
+    "locker",
+    "password",
+    "passwords",
+    "passcode",
+    "passcodes",
+    "pw",
+    "pwd",
+    "bank login",
+    "my login",
+    "login credentials",
+    "login code",
+    "verification code",
+    "security code",
+    "2fa",
+    "two factor",
+    "totp",
+    "otp",
+    "recovery code",
+    "recovery codes",
+    "backup code",
+    "backup codes",
+    "api key",
+    "secret key",
+    "private key",
+    "ssh key",
+    "seed phrase",
+    "card number",
+    "bank pin",
+    "my pin",
+    "card pin",
+    "atm pin",
+    "debit pin",
+    "pin number",
+    "pin is",
+    "pin for my",
+    "pin of my",
+    "cvv",
+    "ssn",
+    "social security number",
+    "master key",
+    "pin code",
+];
+
+fn names_a_postcode(words: &str) -> bool {
+    [
+        " delivery ",
+        " address ",
+        " area ",
+        " postal ",
+        " courier ",
+        " shipping ",
+    ]
+    .iter()
+    .any(|w| words.contains(w))
+        || words
+            .split_whitespace()
+            .any(|w| w.len() == 6 && w.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn secret_position(words: &str) -> Option<usize> {
+    SECRET_PHRASES
+        .iter()
+        .filter(|phrase| **phrase != "pin code" || !names_a_postcode(words))
+        .filter_map(|phrase| words.find(&format!(" {phrase} ")))
+        .min()
+}
+
+fn states_a_value(user_text: &str) -> bool {
+    let lower = user_text.to_lowercase();
+    let tokens: Vec<&str> = lower.split_whitespace().collect();
+    let clean = |t: &str| t.trim_matches(|c: char| !c.is_alphanumeric()).to_owned();
+    tokens.iter().enumerate().any(|(i, token)| {
+        let word = clean(token);
+        let names_secret = matches!(
+            word.as_str(),
+            "password" | "passcode" | "pw" | "pwd" | "pin" | "cvv" | "otp" | "code" | "key"
+        ) || (word == "number" && i > 0 && clean(tokens[i - 1]) == "card");
+        if !names_secret {
+            return false;
+        }
+        let next = tokens.get(i + 1).map_or("", |t| *t);
+        let after = tokens.get(i + 2).map_or(String::new(), |t| clean(t));
+        let digits = |t: &str| {
+            let t = clean(t);
+            t.len() >= 3 && t.bytes().all(|b| b.is_ascii_digit())
+        };
+        digits(next)
+            || (token.ends_with([':', '=']) && !next.is_empty())
+            || (matches!(next, ":" | "=") && !after.is_empty())
+            || (next == "is"
+                && !matches!(
+                    after.as_str(),
+                    "" | "expiring"
+                        | "expired"
+                        | "wrong"
+                        | "due"
+                        | "changing"
+                        | "not"
+                        | "in"
+                        | "on"
+                        | "at"
+                        | "the"
+                        | "too"
+                        | "still"
+                ))
+    })
+}
+
 pub(crate) fn names_a_secret(user_text: &str) -> bool {
+    let spaced = normalize_spaced_words(user_text);
+    let pin_is_a_verb = spaced.contains(" pin this ") || names_a_postcode(&spaced);
     normalized_words(user_text).iter().any(|word| {
+        if pin_is_a_verb && matches!(word.as_str(), "pin" | "code") {
+            return false;
+        }
         matches!(
             word.as_str(),
             "locker"
@@ -312,6 +411,8 @@ pub(crate) fn names_a_secret(user_text: &str) -> bool {
                 | "secrets"
                 | "pin"
                 | "pins"
+                | "pw"
+                | "pwd"
                 | "code"
                 | "codes"
                 | "key"
@@ -691,52 +792,6 @@ pub(crate) fn open_guide_is_grounded(guide_id: &str, user_text: &str) -> bool {
         }),
         _ => true,
     }
-}
-
-pub(crate) fn touch_log_is_future_schedule(steps: &[DoStep], user_text: &str, now: &Zoned) -> bool {
-    if !steps.iter().any(|s| s.op == "touch.log") {
-        return false;
-    }
-    let has_future_when = steps.iter().filter(|s| s.op == "touch.log").any(|s| {
-        s.args.iter().any(|(k, v)| {
-            if !matches!(k.as_str(), "starts" | "ends" | "when") {
-                return false;
-            }
-            let DoValue::At(raw) = v else {
-                return false;
-            };
-            let Ok(eval) = eval_temporal_zoned(raw, now) else {
-                return false;
-            };
-            let Some(day) = temporal_start_str(&eval)
-                .get(..10)
-                .and_then(|d| d.parse::<Date>().ok())
-            else {
-                return false;
-            };
-            day > now.date()
-        })
-    });
-    if has_future_when {
-        return true;
-    }
-    let spaced = normalize_spaced_words(user_text);
-    let has_schedule_verb = spaced.contains(" schedule ")
-        || spaced.contains(" book ")
-        || spaced.contains(" set up ")
-        || spaced.contains(" arrange ")
-        || spaced.contains(" plan to ")
-        || spaced.contains(" plan a ");
-    let has_past_touch_verb = spaced.contains(" log ")
-        || spaced.contains(" logged ")
-        || spaced.contains(" record ")
-        || spaced.contains(" recorded ")
-        || spaced.contains(" met ")
-        || spaced.contains(" called ")
-        || spaced.contains(" spoke ")
-        || spaced.contains(" texted ")
-        || spaced.contains(" had ");
-    has_schedule_verb && !has_past_touch_verb
 }
 
 fn collect_positive_filter_terms(stmt: &Statement, out: &mut Vec<String>) {
@@ -2214,5 +2269,42 @@ pub(crate) fn vault_chat_search_query(user_text: &str) -> Option<String> {
         None
     } else {
         Some(terms.join(" "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_secret_is_kept_out_of_notes_and_reminders() {
+        for (said, guide) in [
+            ("make a note with my bank pin 0000", "locker.create"),
+            ("save this: netflix pw is xyz", "locker.create"),
+            ("note down the router pwd: hunter2", "locker.create"),
+            ("remember that my atm pin is 4821", "locker.create"),
+            ("whats my amex card number", "locker.wall"),
+            ("give me the login code for github", "locker.wall"),
+            ("what is my pin", "locker.wall"),
+        ] {
+            assert_eq!(classify_locker_secret_request(said), Some(guide), "{said}");
+        }
+    }
+
+    #[test]
+    fn words_that_only_sound_secret_are_left_alone() {
+        for said in [
+            "pin this note",
+            "pin code for delivery 560001",
+            "find my note about the wifi password",
+            "remind me to change my password",
+            "remind me to change my password on 12 jan",
+            "add a note that the password is expiring",
+        ] {
+            assert_eq!(classify_locker_secret_request(said), None, "{said}");
+        }
+        assert!(!names_a_secret("pin code for delivery 560001"));
+        assert!(!names_a_secret("pin this please"));
+        assert!(names_a_secret("what is the pin"));
     }
 }

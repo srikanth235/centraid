@@ -124,6 +124,11 @@ impl AssistSchema {
     }
 
     #[must_use]
+    pub fn table_of_kind(&self, kind: &str) -> Option<&TableDef> {
+        self.tables.iter().find(|t| t.kind_id == kind)
+    }
+
+    #[must_use]
     pub fn action(&self, op: &str) -> Option<&ActionCard> {
         self.actions.iter().find(|a| a.op == op)
     }

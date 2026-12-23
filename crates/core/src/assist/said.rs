@@ -363,9 +363,8 @@ impl Said {
         }
     }
 
-    pub(super) fn daily_figure(&self, metric: &str, facts: &str) -> String {
-        let (day, raw_val) = facts.split_once(" · ").unwrap_or((facts, ""));
-        let val_str = raw_val.trim().parse::<f64>().ok().map(|v| match metric {
+    pub(super) fn figure(metric: &str, v: f64) -> String {
+        match metric {
             "sleep_min" => Self::human_duration_s((v * 60.0).round() as i64)
                 .unwrap_or_else(|| "0 min".to_owned()),
             "steps" => format!("{} steps", Self::format_number_clean(v)),
@@ -373,7 +372,16 @@ impl Said {
             "active_energy_kcal" => format!("{} kcal", Self::format_number_clean(v)),
             "weight_kg" => format!("{} kg", Self::format_number_clean(v)),
             _ => Self::format_number_clean(v),
-        });
+        }
+    }
+
+    pub(super) fn daily_figure(&self, metric: &str, facts: &str) -> String {
+        let (day, raw_val) = facts.split_once(" · ").unwrap_or((facts, ""));
+        let val_str = raw_val
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .map(|v| Self::figure(metric, v));
         let mut parts = Vec::new();
         if let Some(v) = val_str
             && !v.is_empty()

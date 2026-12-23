@@ -15,6 +15,8 @@ use centraid_domain::chat_query::{self as compile, Aggregate, AggregateShape, Bi
 use centraid_domain::chat_related::{Covers, related_to};
 use centraid_domain::read::{Args, Read, door::run_on};
 
+use super::listing::{self, Listing, ROW_CAP};
+
 use centraid_vault::rusqlite::{Connection, params_from_iter, types::Value};
 
 pub(super) fn minor_value(number: &str, exponent: u8) -> Result<i64, String> {
@@ -574,6 +576,250 @@ fn widen_empty_money_search(
     )
 }
 
+struct Found {
+    pred: Predicate,
+    matched: compile::Matched,
+    listing: Option<Listing>,
+    total: u64,
+    note: Option<String>,
+}
+
+fn find(conn: &Connection, pred: Predicate, tz: &str) -> Result<Found, String> {
+    let compiled = pred.compiled()?;
+    let matched = compile::matched(&compiled).map_err(|e| e.0)?;
+    let listing = match matched.kind().id {
+        "event" => listing::events(conn, &compiled, tz)?,
+        "task" if pred.fields.iter().any(|f| f.name == "parent") => {
+            Some(listing::children(conn, &compiled)?)
+        }
+        _ => None,
+    };
+    let total = match &listing {
+        Some(listing) => (listing.rows.len() + usize::from(listing.capped)) as u64,
+        None => count_of(conn, &matched)?,
+    };
+    Ok(Found {
+        pred,
+        matched,
+        listing,
+        total,
+        note: None,
+    })
+}
+
+const SEARCH_STOP_WORDS: &[&str] = &[
+    "a", "about", "am", "an", "and", "any", "are", "at", "be", "by", "can", "could", "did", "do",
+    "does", "for", "from", "get", "got", "have", "how", "i", "in", "is", "it", "its", "me", "my",
+    "of", "on", "or", "our", "should", "that", "the", "their", "there", "this", "to", "was", "we",
+    "what", "when", "where", "which", "who", "will", "with", "would", "you", "your",
+];
+
+fn is_date_filter(name: &str) -> bool {
+    let base = ["_before", "_through", "_after", "_from", "_not"]
+        .iter()
+        .find_map(|suffix| name.strip_suffix(suffix))
+        .unwrap_or(name);
+    matches!(
+        base,
+        "start" | "date" | "due" | "created" | "updated" | "posted" | "taken" | "day" | "upcoming"
+    )
+}
+
+/// A words search that found nothing is tried again on the words that do match something. Dates
+/// stay as asked, and a search emptied by its dates is not widened.
+fn widen_words(conn: &Connection, pred: &Predicate, tz: &str) -> Result<Option<Found>, String> {
+    if matches!(pred.kind.as_str(), "transaction" | "daily_figure") {
+        return Ok(None);
+    }
+    let Some(at) = pred
+        .fields
+        .iter()
+        .position(|f| matches!(f.name.as_str(), "query" | "text"))
+    else {
+        return Ok(None);
+    };
+    let term = pred.fields[at].value.trim().to_owned();
+    let words: Vec<&str> = term.split_whitespace().collect();
+    if words.len() < 2 {
+        return Ok(None);
+    }
+    if pred.fields.iter().any(|f| is_date_filter(&f.name)) {
+        let mut undated = pred.clone();
+        undated.fields.retain(|f| !is_date_filter(&f.name));
+        if find(conn, undated, tz)?.total > 0 {
+            return Ok(None);
+        }
+    }
+    let mut content: Vec<&str> = words
+        .iter()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty() && !SEARCH_STOP_WORDS.contains(&w.to_lowercase().as_str()))
+        .collect();
+    let asked = content.len();
+    content.truncate(4);
+    let attempt = |term: &str| -> Result<Found, String> {
+        let mut wider = pred.clone();
+        wider.fields[at].value = term.to_owned();
+        find(conn, wider, tz)
+    };
+    let said = |mut found: Found, used: &str| {
+        if used.split_whitespace().count() < asked {
+            found.note = Some(format!(
+                "Nothing matches \"{term}\". This is for \"{used}\"."
+            ));
+        }
+        Some(found)
+    };
+    if content.len() < words.len() && content.len() >= 2 {
+        let used = content.join(" ");
+        let found = attempt(&used)?;
+        if found.total > 0 {
+            return Ok(said(found, &used));
+        }
+    }
+    let mut matching = Vec::new();
+    for word in &content {
+        let found = attempt(word)?;
+        if found.total > 0 {
+            matching.push((*word, found.total));
+        }
+    }
+    if matching.len() >= 2 {
+        let held: Vec<&str> = matching.iter().map(|(word, _)| *word).collect();
+        let mut groups = Vec::new();
+        if held.len() < content.len() {
+            groups.push(held.clone());
+        }
+        if held.len() >= 3 {
+            for skip in 0..held.len() {
+                let mut group = held.clone();
+                group.remove(skip);
+                groups.push(group);
+            }
+        }
+        for group in groups {
+            let used = group.join(" ");
+            let found = attempt(&used)?;
+            if found.total > 0 {
+                return Ok(said(found, &used));
+            }
+        }
+    }
+    let rarest = matching
+        .iter()
+        .filter(|(word, _)| word.chars().count() >= 4)
+        .min_by_key(|(_, total)| *total);
+    match rarest {
+        Some((word, _)) => Ok(said(attempt(word)?, word)),
+        None => Ok(None),
+    }
+}
+
+fn starts_of(facts: &str) -> &str {
+    facts.split([' ', '–']).next().unwrap_or_default()
+}
+
+fn said_minutes_total(minutes: f64) -> String {
+    if minutes >= 60.0
+        && let Some(said) = super::said::Said::human_duration_s((minutes * 60.0).round() as i64)
+    {
+        return said;
+    }
+    format!("{} min", super::said::Said::format_number_clean(minutes))
+}
+
+/// The aggregates over events placed on their days, where every occurrence counts; None for one
+/// the stored rows answer.
+fn event_aggregate(
+    conn: &Connection,
+    q: &ReadPlan,
+    op: &str,
+    listing: &Listing,
+    said: Option<&super::said::Said>,
+) -> Result<Option<(String, Option<Card>)>, String> {
+    if op == "count" && q.group_by.as_deref() == Some("day") {
+        let ascending = matches!(
+            q.sort.as_deref(),
+            Some("count_asc" | "value_asc" | "oldest")
+        );
+        let lim = q.limit.map_or(20, |n| (n as usize).clamp(1, 50));
+        let mut days: BTreeMap<&str, usize> = BTreeMap::new();
+        for row in &listing.every {
+            *days.entry(row.day.as_str()).or_default() += 1;
+        }
+        let mut days: Vec<(&str, usize)> = days.into_iter().collect();
+        days.sort_by_key(|(day, count)| {
+            let count = i64::try_from(*count).unwrap_or(i64::MAX);
+            (if ascending { count } else { -count }, *day)
+        });
+        let lines: Vec<String> = days
+            .into_iter()
+            .take(lim)
+            .map(|(day, count)| {
+                let shown = said
+                    .and_then(|s| s.day_label(day))
+                    .unwrap_or_else(|| day.to_owned());
+                let unit = if count == 1 { "event" } else { "events" };
+                format!("{shown}: {count} {unit}")
+            })
+            .collect();
+        return Ok(Some((
+            if lines.is_empty() {
+                "No events found.".to_owned()
+            } else {
+                lines.join("\n")
+            },
+            None,
+        )));
+    }
+    if op == "count" {
+        let count = listing.every.len();
+        return Ok(Some((
+            if listing.capped {
+                format!("more than {count} events")
+            } else {
+                format!("{count} events")
+            },
+            None,
+        )));
+    }
+    if q.agg_field.as_deref() != Some("duration") {
+        return Ok(None);
+    }
+    let timed: Vec<(&listing::Row, i64)> = listing
+        .every
+        .iter()
+        .filter_map(|row| row.minutes.map(|minutes| (row, minutes)))
+        .collect();
+    let total: i64 = timed.iter().map(|(_, minutes)| minutes).sum();
+    let extreme = match op {
+        "max" => timed.iter().max_by_key(|(_, minutes)| *minutes),
+        "min" => timed.iter().min_by_key(|(_, minutes)| *minutes),
+        "sum" | "avg" => None,
+        _ => return Ok(None),
+    };
+    if timed.is_empty() {
+        return Ok(Some(("No matching values.".to_owned(), None)));
+    }
+    Ok(Some(match extreme {
+        Some((row, minutes)) => {
+            let id = centraid_vault::id::format_id_bytes(&row.key).map_err(|e| e.to_string())?;
+            (
+                format!("{} ({})", row.title, said_minutes_total(*minutes as f64)),
+                trusted_card(conn, "event", &id)?,
+            )
+        }
+        None => {
+            let value = if op == "avg" {
+                total as f64 / timed.len() as f64
+            } else {
+                total as f64
+            };
+            (said_minutes_total(value), None)
+        }
+    }))
+}
+
 fn eval_binding_tx(
     conn: &Connection,
     q: &ReadPlan,
@@ -586,20 +832,78 @@ fn eval_binding_tx(
     let kind = catalog(&pred.kind)?;
     apply_reconnect_filter(conn, kind, &mut pred, tz, now_ms)?;
     apply_default_money_currency(conn, kind, &mut pred);
-    let mut matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
+    let found = find(conn, pred.clone(), tz)?;
+    let listing = found.listing;
+    let mut matched = found.matched;
     let mut note = None;
     if kind.id == "transaction"
-        && count_of(conn, &matched)? == 0
+        && found.total == 0
         && let Some(wider) = widen_empty_money_search(conn, &pred)?
     {
         pred = wider.pred;
         matched = wider.matched;
         note = wider.note;
     }
-    let bound = bound_value(conn, q, select_col, &pred, &matched, tz, now_ms)?;
+    let bound = match listing.filter(|_| kind.id == "event") {
+        Some(listing) => bound_events(conn, q, select_col, &listing, tz, now_ms)?,
+        None => bound_value(conn, q, select_col, &pred, &matched, tz, now_ms)?,
+    };
     Ok(bound.map(|(qty, receipt)| match note {
         Some(note) => (qty, format!("{receipt}. {note}")),
         None => (qty, receipt),
+    }))
+}
+
+fn bound_events(
+    conn: &Connection,
+    q: &ReadPlan,
+    select_col: Option<&str>,
+    listing: &Listing,
+    tz: &str,
+    now_ms: i64,
+) -> Result<Option<(Quantity, String)>, String> {
+    let said = super::said::Said::new(tz, false, now_ms);
+    if let Some(op) = q.aggregate.as_deref() {
+        if op == "count" {
+            let qty = Quantity::Count {
+                value: Decimal::from_i64(listing.every.len() as i64),
+                noun: "events".to_owned(),
+            };
+            return Ok(Some((qty.clone(), qty.format_human())));
+        }
+        let mut asked = q.clone();
+        if asked.agg_field.is_none() {
+            asked.agg_field = select_col.map(str::to_owned);
+        }
+        return Ok(
+            event_aggregate(conn, &asked, op, listing, said.as_ref())?.and_then(|(text, _)| {
+                let minutes: i64 = match op {
+                    "sum" => listing.every.iter().filter_map(|r| r.minutes).sum(),
+                    "max" => listing.every.iter().filter_map(|r| r.minutes).max()?,
+                    "min" => listing.every.iter().filter_map(|r| r.minutes).min()?,
+                    _ => return None,
+                };
+                Some((
+                    quantity_from_unit(Decimal::from_i64(minutes), Some("min")),
+                    text,
+                ))
+            }),
+        );
+    }
+    if select_col != Some("starts") {
+        return Ok(None);
+    }
+    let row = if parse_sort(q) == Some(compile::Sort::NewestFirst) {
+        listing.rows.last()
+    } else {
+        listing.rows.first()
+    };
+    Ok(row.and_then(|row| {
+        let starts = starts_of(&row.facts);
+        let local = said.as_ref().and_then(|s| s.local_iso(starts));
+        let qty = Quantity::date_from_prefix(local.as_deref().unwrap_or(starts))?;
+        let receipt = format!("{}: {}", row.title, qty.format_human());
+        Some((qty, receipt))
     }))
 }
 
@@ -799,8 +1103,16 @@ fn bound_value(
         ("task", "due") => one(conn, &reminders::BY_ID, &Args::new().text("id", &id_str))?
             .and_then(|t| t.due)
             .and_then(|raw| local_date(&raw)),
-        ("event", "starts") => one(conn, &calendar::BY_ID, &Args::new().text("id", &id_str))?
-            .and_then(|e| local_date(&e.starts)),
+        ("event", "starts") => {
+            match one(conn, &calendar::BY_ID, &Args::new().text("id", &id_str))? {
+                Some(event) if event.rule.is_some() => {
+                    let ids = BTreeSet::from([id_str.clone()]);
+                    let next = listing::current(conn, &ids, tz, now_ms)?.remove(&id_str);
+                    local_date(&next.map_or(event.starts, |(starts, _)| starts))
+                }
+                event => event.and_then(|e| local_date(&e.starts)),
+            }
+        }
         ("workout", "start") => one(
             conn,
             &health::WORKOUT_BY_ID,
@@ -1219,8 +1531,8 @@ fn query_rows(
             zone: tz.to_owned(),
         });
     }
-    let mut matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
-    let mut total = count_of(conn, &matched)?;
+    let mut found = find(conn, pred.clone(), tz)?;
+    let mut total = found.total;
     let mut set = WorkingSet {
         handle: String::new(),
         kind: kind.id.into(),
@@ -1236,22 +1548,61 @@ fn query_rows(
         None
     };
     let mut widened_note = None;
-    if total == 0
-        && let Some(wider) = widen_empty_money_search(conn, &pred)?
-    {
-        pred = wider.pred;
-        matched = wider.matched;
+    let wider = if total > 0 {
+        None
+    } else if let Some(wider) = widen_empty_money_search(conn, &pred)? {
+        Some(Found {
+            pred: wider.pred,
+            matched: wider.matched,
+            listing: None,
+            total: wider.total,
+            note: wider.note,
+        })
+    } else if q.aggregate.is_none() && q.kind != "page" {
+        widen_words(conn, &pred, tz)?
+    } else {
+        None
+    };
+    if let Some(wider) = wider {
+        pred = wider.pred.clone();
         total = wider.total;
-        widened_note = wider.note;
+        widened_note.clone_from(&wider.note);
+        found = wider;
         set.predicate = serde_json::to_string(&pred).map_err(|e| e.to_string())?;
         set.total_count = total;
         empty_filter_summary = None;
     }
+    let matched = found.matched;
+    let listing = found.listing;
     let with_note = |summary: String| match &widened_note {
         Some(note) => format!("{summary}\n{note}"),
         None => summary,
     };
     if let Some(op) = &q.aggregate {
+        if kind.id == "event"
+            && let Some(listing) = &listing
+            && let Some((summary, card)) = event_aggregate(
+                conn,
+                q,
+                op,
+                listing,
+                super::said::Said::new(tz, twelve, now_ms).as_ref(),
+            )?
+        {
+            let mut current = base.cloned().unwrap_or(set);
+            current.total_count = total;
+            let preview = op == "count" && q.group_by.is_none() && total > 0;
+            if preview && current.entity_ids.is_empty() {
+                current.entity_ids = listing.ids();
+            }
+            return Ok(QueryResult {
+                working_set: current,
+                cards: card.into_iter().collect(),
+                has_more: preview,
+                next_page_count: preview.then(|| listing.rows.len().min(CARD_CAP)),
+                summary: Some(summary),
+            });
+        }
         if kind.id == "account" && op != "count" {
             let (summary, cards) = aggregate_account_balances(conn, &matched, op)?;
             let mut current = base.cloned().unwrap_or(set);
@@ -1444,19 +1795,25 @@ fn query_rows(
         None => None,
     };
     let said = super::said::Said::new(tz, twelve, now_ms);
-    let (cards, mut has_more, mut next_page_count) = fetch_page_cards(
-        conn,
-        &matched,
-        kind,
-        &mut set,
-        PageSlice {
-            after: after.as_ref(),
-            back,
-            limit,
-            sort_override,
-        },
-        said.as_ref(),
-    )?;
+    let slice = PageSlice {
+        after: after.as_ref(),
+        back,
+        limit,
+        sort_override,
+        marks_free_time: q.marks_free_time,
+    };
+    let (cards, mut has_more, mut next_page_count) = match &listing {
+        Some(listing) => listed_page_cards(kind, listing, &mut set, slice, said.as_ref())?,
+        None => {
+            let mut page = fetch_page_cards(conn, &matched, kind, &mut set, slice, said.as_ref())?;
+            match kind.id {
+                "event" => place_repeating(conn, &mut page.0, tz, now_ms, said.as_ref())?,
+                "account" => show_balances(conn, &mut page.0)?,
+                _ => {}
+            }
+            page
+        }
+    };
     if explicit_limit.is_some() {
         has_more = false;
         next_page_count = None;
@@ -1475,6 +1832,159 @@ struct PageSlice<'a> {
     back: bool,
     limit: usize,
     sort_override: Option<compile::Sort>,
+    marks_free_time: bool,
+}
+
+fn hit(
+    kind: &ChatKind,
+    id: &[u8],
+    stamp: compile::Stamp,
+    raw_title: &str,
+    fact: String,
+    said: Option<&super::said::Said>,
+) -> Hit {
+    let (title, words) = if kind.id == "daily_figure" {
+        (
+            super::said::Said::human_metric_title(raw_title),
+            said.map(|s| s.daily_figure(raw_title, &fact))
+                .unwrap_or_default(),
+        )
+    } else {
+        (
+            raw_title.to_owned(),
+            said.map(|s| s.of(kind.id, &fact)).unwrap_or_default(),
+        )
+    };
+    let meta = if kind.id == "note" {
+        String::new()
+    } else {
+        compact_meta(&words)
+    };
+    let subtitle = if kind.id == "note" {
+        strip_wiki_links(&fact)
+    } else {
+        fact
+    };
+    let id_str = if compile::key_is_id(kind) {
+        centraid_vault::id::format_id_bytes(id).unwrap_or_default()
+    } else {
+        String::from_utf8_lossy(id).into_owned()
+    };
+    Hit {
+        at: Boundary {
+            stamp,
+            key: hex::encode(id),
+        },
+        card: Card::new(kind.app, kind.id, id_str, title)
+            .subtitle(subtitle)
+            .meta(meta)
+            .said(words),
+    }
+}
+
+fn place_repeating(
+    conn: &Connection,
+    cards: &mut [Card],
+    tz: &str,
+    now_ms: i64,
+    said: Option<&super::said::Said>,
+) -> Result<(), String> {
+    let repeats = |card: &Card| card.subtitle.contains(" · recurring");
+    let ids: BTreeSet<String> = cards
+        .iter()
+        .filter(|card| repeats(card))
+        .map(|card| card.id.clone())
+        .collect();
+    let next = listing::current(conn, &ids, tz, now_ms)?;
+    for card in cards {
+        if let Some((starts, ends)) = next.get(&card.id) {
+            card.subtitle = listing::placed(&card.subtitle, starts, ends.as_deref());
+            card.said = said
+                .map(|s| s.of("event", &card.subtitle))
+                .unwrap_or_default();
+            card.meta = compact_meta(&card.said);
+        }
+    }
+    Ok(())
+}
+
+fn listed_page_cards(
+    kind: &ChatKind,
+    listing: &Listing,
+    set: &mut WorkingSet,
+    slice: PageSlice<'_>,
+    said: Option<&super::said::Said>,
+) -> Result<(Vec<Card>, bool, Option<usize>), String> {
+    let PageSlice {
+        after,
+        back,
+        limit,
+        sort_override,
+        marks_free_time,
+    } = slice;
+    if set.entity_ids.is_empty() {
+        set.entity_ids = listing.ids();
+        set.entity_ids.truncate(ROW_CAP);
+    }
+    let descending = kind.id == "event" && sort_override == Some(compile::Sort::NewestFirst);
+    let mut ordered: Vec<&listing::Row> = listing.rows.iter().collect();
+    if descending != back {
+        ordered.reverse();
+    }
+    if let Some(after) = after {
+        let compile::Stamp::Int(order) = after.stamp else {
+            return Err("Invalid saved cursor".to_owned());
+        };
+        let reversed = descending != back;
+        ordered.retain(|row| {
+            let at = (row.order, row.key.as_slice());
+            let mark = (order, after.key.as_slice());
+            if reversed { at < mark } else { at > mark }
+        });
+    }
+    let next_page_count = (!back).then_some(ordered.len().saturating_sub(limit).min(CARD_CAP));
+    let extra = ordered.len() > limit;
+    ordered.truncate(limit);
+    let mut hits: Vec<Hit> = ordered
+        .into_iter()
+        .map(|row| {
+            let mut found = hit(
+                kind,
+                &row.key,
+                compile::Stamp::Int(row.order),
+                &row.title,
+                row.facts.clone(),
+                said,
+            );
+            if marks_free_time && row.open {
+                found.card.qualifier = centraid_assist::turn::FREE_TIME.to_owned();
+            }
+            found
+        })
+        .collect();
+    if back {
+        hits.reverse();
+    }
+    keep_window(set, &hits)?;
+    let has_more = if back { !hits.is_empty() } else { extra };
+    Ok((
+        hits.into_iter().map(|h| h.card).collect(),
+        has_more,
+        next_page_count,
+    ))
+}
+
+fn keep_window(set: &mut WorkingSet, hits: &[Hit]) -> Result<(), String> {
+    if let (Some(first), Some(last)) = (hits.first(), hits.last()) {
+        set.cursor = Some(
+            serde_json::to_string(&Window {
+                first: first.at.clone(),
+                last: last.at.clone(),
+            })
+            .map_err(|e| e.to_string())?,
+        );
+    }
+    Ok(())
 }
 
 fn fetch_page_cards(
@@ -1490,6 +2000,7 @@ fn fetch_page_cards(
         back,
         limit,
         sort_override,
+        ..
     } = slice;
     if set.entity_ids.is_empty()
         && let Some(ids) = matched.ids(WORKING_SET_ID_CAP)
@@ -1533,46 +2044,7 @@ fn fetch_page_cards(
             };
             let raw_title: String = row.get(2)?;
             let fact = row.get::<_, Option<String>>(3)?.unwrap_or_default();
-            let (title, words) = if kind.id == "daily_figure" {
-                (
-                    super::said::Said::human_metric_title(&raw_title),
-                    said.as_ref()
-                        .map(|s| s.daily_figure(&raw_title, &fact))
-                        .unwrap_or_default(),
-                )
-            } else {
-                (
-                    raw_title,
-                    said.as_ref()
-                        .map(|s| s.of(kind.id, &fact))
-                        .unwrap_or_default(),
-                )
-            };
-            let meta = if kind.id == "note" {
-                String::new()
-            } else {
-                compact_meta(&words)
-            };
-            let subtitle = if kind.id == "note" {
-                strip_wiki_links(&fact)
-            } else {
-                fact
-            };
-            let id_str = if compile::key_is_id(kind) {
-                centraid_vault::id::format_id_bytes(&id).unwrap_or_default()
-            } else {
-                String::from_utf8_lossy(&id).into_owned()
-            };
-            Ok(Hit {
-                at: Boundary {
-                    stamp,
-                    key: hex::encode(&id),
-                },
-                card: Card::new(kind.app, kind.id, id_str, title)
-                    .subtitle(subtitle)
-                    .meta(meta)
-                    .said(words),
-            })
+            Ok(hit(kind, &id, stamp, &raw_title, fact, said))
         })
         .map_err(|e| e.to_string())?;
     let mut hits = rows
@@ -1584,15 +2056,7 @@ fn fetch_page_cards(
     if back {
         hits.reverse();
     }
-    if let (Some(first), Some(last)) = (hits.first(), hits.last()) {
-        set.cursor = Some(
-            serde_json::to_string(&Window {
-                first: first.at.clone(),
-                last: last.at.clone(),
-            })
-            .map_err(|e| e.to_string())?,
-        );
-    }
+    keep_window(set, &hits)?;
     let has_more = if back { !hits.is_empty() } else { extra };
     let cards = hits.into_iter().map(|h| h.card).collect();
     Ok((cards, has_more, next_page_count))
@@ -1710,7 +2174,16 @@ pub(super) fn full_record_text(
             &centraid_domain::apps::calendar::BY_ID,
             &Args::new().text("id", id),
         )?
-        .map(|e| {
+        .map(|mut e| -> Result<String, String> {
+            if e.rule.is_some() {
+                let ids = BTreeSet::from([e.id.clone()]);
+                if let Some((starts, ends)) =
+                    listing::current(conn, &ids, tz, now_ms)?.remove(&e.id)
+                {
+                    e.starts = starts;
+                    e.ends = ends;
+                }
+            }
             let mut lines = vec![e.title];
             let span = said
                 .as_ref()
@@ -1733,8 +2206,9 @@ pub(super) fn full_record_text(
             if let Some(desc) = e.description.as_deref().filter(|s| !s.trim().is_empty()) {
                 lines.push(format!("Description: {desc}"));
             }
-            bounded_text(&lines.join("\n"), 4000)
-        })),
+            Ok(bounded_text(&lines.join("\n"), 4000))
+        })
+        .transpose()?),
         "task" => Ok(one(
             conn,
             &centraid_domain::apps::reminders::BY_ID,
@@ -1917,21 +2391,8 @@ fn aggregate_account_balances(
         else {
             continue;
         };
-        let opened = acc.opening_on.clone().unwrap_or_default();
-        let since_open = one(
-            conn,
-            &centraid_domain::apps::money::ACCOUNT_BALANCE,
-            &Args::new()
-                .text("account", &acc.id)
-                .text("after_day", &opened),
-        )?
-        .map_or(0, |b| b.total_minor);
-        let balance = acc.opening_minor.saturating_add(since_open);
-        let exponent = u32::from(centraid_domain::money::minor_units(&acc.currency));
-        let formatted = centraid_domain::money::format(
-            &centraid_domain::money::Amount::new(balance, &acc.currency, exponent),
-            "en",
-        );
+        let balance = account_balance(conn, &acc)?;
+        let formatted = format_money_minor(balance, &acc.currency, false);
         let card = trusted_card(conn, "account", &acc.id)?
             .unwrap_or_else(|| Card::new("money", "account", &acc.id, &acc.title))
             .meta(formatted.clone());
@@ -1967,6 +2428,41 @@ fn aggregate_account_balances(
             Ok((summary, cards))
         }
     }
+}
+
+/// The opening balance plus everything posted since.
+fn account_balance(conn: &Connection, account: &money::AccountSummary) -> Result<i64, String> {
+    let opened = account.opening_on.clone().unwrap_or_default();
+    let since_open = one(
+        conn,
+        &money::ACCOUNT_BALANCE,
+        &Args::new()
+            .text("account", &account.id)
+            .text("after_day", &opened),
+    )?
+    .map_or(0, |b| b.total_minor);
+    Ok(account.opening_minor.saturating_add(since_open))
+}
+
+fn show_balances(conn: &Connection, cards: &mut [Card]) -> Result<(), String> {
+    for card in cards {
+        let Some(account) = one(
+            conn,
+            &money::ACCOUNT_BY_ID,
+            &Args::new().text("id", &card.id),
+        )?
+        else {
+            continue;
+        };
+        let balance = account_balance(conn, &account)?;
+        card.said = format!(
+            "{}, {}",
+            format_money_minor(balance, &account.currency, false),
+            account.account_type.replace('_', " ")
+        );
+        card.meta = card.said.clone();
+    }
+    Ok(())
 }
 
 pub(super) fn trashed_match(
@@ -2162,7 +2658,11 @@ pub(super) fn resolve_mentions(
         };
         let snippet_match = if title_hits == 0 && !exact && cat_kind.id == "person" {
             let snip_words = centraid_ontology::text::search_index_words(&t.snippet);
-            words.iter().any(|w| snip_words.contains(w))
+            let mut content = words
+                .iter()
+                .filter(|w| !SEARCH_STOP_WORDS.contains(&w.as_str()))
+                .peekable();
+            content.peek().is_some() && content.all(|w| snip_words.contains(w))
         } else {
             false
         };
@@ -2218,13 +2718,154 @@ pub(super) fn resolve_mentions(
                 entity_id: item.target.id.clone(),
                 title: item.target.title.clone(),
                 exact: item.exact,
+                line: None,
             });
             if hits.len() == 8 {
                 break;
             }
         }
     }
+    hits.extend(text_hits(conn, candidates, &words, &seen)?);
     Ok(hits)
+}
+
+const TEXT_CANDIDATES: usize = 20;
+const TEXT_HITS: usize = 3;
+const LINE_CHARS: usize = 160;
+
+fn word_of(held: &str, wanted: &str) -> bool {
+    held.starts_with(wanted) || wanted.strip_suffix('s') == Some(held)
+}
+
+/// The text a member wrote inside an item.
+fn item_text(conn: &Connection, kind: &str, id: &str) -> Result<String, String> {
+    let args = Args::new().text("id", id);
+    let lines = |text: Option<String>, place: Option<String>| {
+        [text, place]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    Ok(match kind {
+        "note" => one(conn, &centraid_domain::apps::notes::BY_ID, &args)?.map(|n| n.body),
+        "document" => one(conn, &docs::BY_ID, &args)?.and_then(|d| d.body_text),
+        "event" => one(conn, &calendar::BY_ID, &args)?.map(|e| lines(e.description, e.location)),
+        "task" => {
+            one(conn, &reminders::BY_ID, &args)?.map(|t| lines(t.description, t.location_name))
+        }
+        "person" => one(conn, &centraid_domain::apps::people::BY_ID, &args)?.and_then(|p| p.notes),
+        _ => None,
+    }
+    .unwrap_or_default())
+}
+
+/// The items that hold every word of a search somewhere in their text, each with the line that
+/// says it, the fullest line first.
+fn text_hits(
+    conn: &Connection,
+    candidates: &[centraid_search::Target],
+    words: &[String],
+    titled: &BTreeSet<String>,
+) -> Result<Vec<CeixHit>, String> {
+    let content: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|w| !SEARCH_STOP_WORDS.contains(w))
+        .collect();
+    if content.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut found = Vec::new();
+    for target in candidates
+        .iter()
+        .filter(|t| !t.in_earlier_version && !titled.contains(&t.id))
+        .take(TEXT_CANDIDATES)
+    {
+        let Ok(kind) = catalog(&target.entity) else {
+            continue;
+        };
+        let text = item_text(conn, kind.id, &target.id)?;
+        let held = centraid_ontology::text::search_index_words(&format!("{} {text}", target.title));
+        if !content.iter().all(|w| held.iter().any(|h| word_of(h, w))) {
+            continue;
+        }
+        let Some((covered, line)) = best_line(&text, &content) else {
+            continue;
+        };
+        found.push((
+            covered,
+            CeixHit {
+                kind: kind.id.into(),
+                entity_id: target.id.clone(),
+                title: target.title.clone(),
+                exact: false,
+                line: Some(line),
+            },
+        ));
+    }
+    found.sort_by_key(|(covered, _)| std::cmp::Reverse(*covered));
+    found.truncate(TEXT_HITS);
+    Ok(found.into_iter().map(|(_, hit)| hit).collect())
+}
+
+fn best_line(text: &str, content: &[&str]) -> Option<(usize, String)> {
+    let mut best: Option<(usize, String)> = None;
+    for raw in text.lines().flat_map(|line| line.split_inclusive(". ")) {
+        let line = strip_wiki_links(raw.trim())
+            .trim_start_matches(['#', '>', ' '])
+            .trim_start_matches("- [ ] ")
+            .trim_start_matches("- [x] ")
+            .trim_start_matches("- ")
+            .trim()
+            .to_owned();
+        let held = centraid_ontology::text::search_index_words(&line);
+        let covered = content
+            .iter()
+            .filter(|w| held.iter().any(|h| word_of(h, w)))
+            .count();
+        if covered > best.as_ref().map_or(0, |(count, _)| *count) {
+            best = Some((covered, line));
+        }
+    }
+    best.map(|(covered, line)| (covered, clipped(&line, content)))
+}
+
+/// At most `LINE_CHARS` of a line, cut at word edges, around the first word asked for.
+fn clipped(line: &str, content: &[&str]) -> String {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    if line.chars().count() <= LINE_CHARS {
+        return line.to_owned();
+    }
+    let at = words
+        .iter()
+        .position(|word| {
+            centraid_ontology::text::search_index_words(word)
+                .iter()
+                .any(|h| content.iter().any(|w| word_of(h, w)))
+        })
+        .unwrap_or(0);
+    let length = |from: usize, to: usize| {
+        words[from..to]
+            .iter()
+            .map(|w| w.chars().count() + 1)
+            .sum::<usize>()
+    };
+    let mut from = at;
+    while from > 0 && length(from - 1, at + 1) <= LINE_CHARS / 3 {
+        from -= 1;
+    }
+    let mut to = from;
+    while to < words.len() && length(from, to + 1) <= LINE_CHARS - 2 {
+        to += 1;
+    }
+    let mut out = words[from..to.max(from + 1).min(words.len())].join(" ");
+    if out.chars().count() > LINE_CHARS - 2 {
+        out = out.chars().take(LINE_CHARS - 2).collect();
+    }
+    let head = if from > 0 { "…" } else { "" };
+    let tail = if to < words.len() { "…" } else { "" };
+    format!("{head}{out}{tail}")
 }
 
 fn contains_whole_phrase(haystack_lower: &str, needle_lower: &str) -> bool {
