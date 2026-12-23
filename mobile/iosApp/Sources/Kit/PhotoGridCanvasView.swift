@@ -766,8 +766,8 @@ private struct PhotoTileView: View {
                         .kitType(.badge)
                         .kitHeld()
                         .kitStrong()
-                        .foregroundStyle(Color.white)
-                        .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
+                        .foregroundStyle(imageLocation == nil ? Surface.meta : Color.white)
+                        .shadow(color: .black.opacity(imageLocation == nil ? 0 : 0.5), radius: 2, y: 1)
                 }
                 if !tile.badge.isEmpty {
                     Text(tile.badge)
