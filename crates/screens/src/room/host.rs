@@ -244,6 +244,39 @@ fn inverse_input(
     serde_json::Value::Object(result)
 }
 
+/// The inverse for the changed items that got no version of their own, when others did: a tag
+/// taken off a note edits its words, and off a photo it does not.
+fn unversioned_inverse(
+    inverse: &ActionDecl,
+    act_input: &serde_json::Value,
+    output: &serde_json::Value,
+    restored: &[serde_json::Value],
+) -> Option<UndoRecord> {
+    if restored.is_empty() || !inverse.input.iter().any(|field| field.name == "ids") {
+        return None;
+    }
+    let restored: BTreeSet<&str> = restored
+        .iter()
+        .filter_map(|item| item.get("id")?.as_str())
+        .collect();
+    let rest: Vec<&serde_json::Value> = output
+        .get("changed_ids")?
+        .as_array()?
+        .iter()
+        .filter(|id| id.as_str().is_some_and(|id| !restored.contains(id)))
+        .collect();
+    if rest.is_empty() {
+        return None;
+    }
+    let mut input = inverse_input(inverse, act_input, output);
+    input["ids"] = serde_json::json!(rest);
+    Some(UndoRecord::Pair {
+        command: inverse.command.to_owned(),
+        input,
+        heads: Vec::new(),
+    })
+}
+
 fn restore_many_receipts(
     output: &serde_json::Value,
 ) -> (
@@ -894,6 +927,8 @@ impl Door for CtxDoor<'_> {
                         || !measurements.is_empty()
                         || !budgets.is_empty()
                     {
+                        let rest =
+                            unversioned_inverse(inverse, &act.input, &output, &restore_items);
                         let mut input = serde_json::Map::new();
                         if !restore_items.is_empty() {
                             input.insert(
@@ -930,10 +965,14 @@ impl Door for CtxDoor<'_> {
                         if !budgets.is_empty() {
                             input.insert("budgets".to_owned(), serde_json::Value::Array(budgets));
                         }
-                        Some(UndoRecord::Pair {
+                        let restore = UndoRecord::Pair {
                             command: "history.restore_many".to_owned(),
                             input: serde_json::Value::Object(input),
                             heads: Vec::new(),
+                        };
+                        Some(match rest {
+                            Some(rest) => UndoRecord::Many(vec![rest, restore]),
+                            None => restore,
                         })
                     } else {
                         let input = inverse_input(inverse, &act.input, &output);
