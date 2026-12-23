@@ -4595,6 +4595,13 @@ struct ToldColumns {
     money_in: Option<usize>,
 }
 
+fn or_choose(mut options: Vec<wire::RoomOption>) -> Vec<wire::RoomOption> {
+    if !options.iter().any(|option| option.selected) {
+        options.insert(0, blocks::option("", &words::csv_choose(EN), true));
+    }
+    options
+}
+
 impl ToldColumns {
     fn answer(&self, layout: &str) -> Option<statement_csv::Columns> {
         Some(statement_csv::Columns {
@@ -4633,6 +4640,7 @@ impl ToldColumns {
                         blocks::option(&at.to_string(), name, chosen == Some(at))
                     }))
                     .collect();
+            let options = or_choose(options);
             blocks::choice_block(blocks::choice(
                 sel,
                 &format!("csv/column/{id}"),
@@ -5172,7 +5180,7 @@ impl RoomScreen for CsvImportRoom {
                 &words::csv_into(EN),
                 wire::RoomChoiceStyle::Menu,
                 false,
-                options,
+                or_choose(options),
                 "csv:account",
             )));
         }
@@ -5222,11 +5230,14 @@ impl RoomScreen for CsvImportRoom {
 
         if let Some(asked) = &self.asked {
             blocks_out.push(
-                blocks::section(&mut b.sel, "section/columns", "")
-                    .style(wire::RoomSectionStyle::Card)
-                    .block(blocks::prose(&words::csv_columns_question(EN)))
-                    .blocks(self.told.fields(&mut b.sel, &asked.names))
-                    .into_block(),
+                blocks::section(
+                    &mut b.sel,
+                    "section/columns",
+                    &words::csv_columns_question(EN),
+                )
+                .style(wire::RoomSectionStyle::Card)
+                .blocks(self.told.fields(&mut b.sel, &asked.names))
+                .into_block(),
             );
         }
 

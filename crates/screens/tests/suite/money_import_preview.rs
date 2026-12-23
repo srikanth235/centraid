@@ -441,6 +441,7 @@ fn a_file_with_one_known_account_still_lists_the_one_the_vault_does_not_know() {
         "{text}"
     );
     assert!(!explicit_save(&unknown).save_enabled, "{text}");
+    assert!(text.contains("\"Choose\""), "{text}");
 }
 
 fn after_import(handle: &centraid_core::Handle, preview: &wire::RoomShown) -> wire::RoomShown {
@@ -627,6 +628,7 @@ fn a_file_whose_columns_cannot_be_told_apart_asks_and_remembers_the_answer() {
     assert!(text.contains("\"Wert\""), "{text}");
     assert!(!explicit_save(&asked).save_enabled, "{text}");
     assert_eq!(foot_note(&asked), "Choose the columns first.");
+    assert_eq!(text.matches("\"Choose\"").count(), 3, "{text}");
     let mut shown = asked;
     for (at, (label, column)) in [("Date", "0"), ("Payee", "1"), ("Amount", "2")]
         .into_iter()

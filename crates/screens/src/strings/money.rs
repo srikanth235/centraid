@@ -203,6 +203,7 @@ catalog! {
     plain csv_new_rows_explanation = ("New rows will be added. Existing matches will be checked for changes.", "New rows will be added. Existing matches will be checked for changes.");
     plain csv_need_statement = ("Choose an account in this file first.", "Choose an account in this file first.");
     plain csv_need_columns = ("Choose the columns first.", "Choose the columns first.");
+    plain csv_choose = ("Choose", "Choose");
     plain csv_columns_question = ("Which column holds what?", "Which column holds what?");
     plain csv_need_date_order = ("Choose the date order first.", "Choose the date order first.");
     plain csv_need_sign = ("Choose which amounts are money out first.", "Choose which amounts are money out first.");

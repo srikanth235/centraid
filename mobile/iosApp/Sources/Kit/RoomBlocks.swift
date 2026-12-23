@@ -70,11 +70,7 @@ struct RoomBlockView: View {
             RoomFormBlock(form: form, callbacks: callbacks)
         case .choice(let choice)?:
             if choice.style == .menu {
-                RoomChoiceBlock(choice: choice, callbacks: callbacks)
-                    .environment(\.roomCardField, true)
-                    .padding(.horizontal, 16)
-                    .kitCard()
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                RoomMenuCard(choice: choice, callbacks: callbacks)
             } else {
                 RoomChoiceBlock(choice: choice, callbacks: callbacks)
             }
@@ -815,6 +811,14 @@ struct RoomSectionBlock: View {
         !section.heading.isEmpty || !section.countLabel.isEmpty || (section.hasTrailing && !section.trailing.label.isEmpty)
     }
 
+    static func wantsLine(under block: Centraid_Core_V1_RoomBlock) -> Bool {
+        switch block.kind {
+        case .figure?: true
+        case .choice(let choice)?: choice.style == .menu
+        default: false
+        }
+    }
+
     private var cardBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             if headed {
@@ -846,7 +850,7 @@ struct RoomSectionBlock: View {
                     RoomBlockView(block: block, callbacks: callbacks)
                         .environment(\.blockInCard, true)
                         .environment(\.rowInCard, last ? .last : .middle)
-                    if case .figure? = block.kind, !last {
+                    if !last, Self.wantsLine(under: block) {
                         KitHairline(inset: 14)
                     }
                 }
@@ -1811,6 +1815,25 @@ struct RoomFactsBlock: View {
 }
 
 // MARK: - Choice
+
+private struct RoomMenuCard: View {
+    let choice: Centraid_Core_V1_RoomChoice
+    let callbacks: RoomCallbacks
+
+    @Environment(\.blockInCard) private var blockInCard
+
+    var body: some View {
+        let menu = RoomChoiceBlock(choice: choice, callbacks: callbacks).environment(\.roomCardField, true)
+        if blockInCard {
+            menu.padding(.horizontal, 14)
+        } else {
+            menu
+                .padding(.horizontal, 16)
+                .kitCard()
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+        }
+    }
+}
 
 struct RoomChoiceBlock: View {
     @Environment(\.choiceInline) private var choiceInline

@@ -180,17 +180,21 @@ internal fun RoomBlockView(
         block.row != null -> RoomRowBlock(block.row!!, onTap, modifier = modifier)
         block.facts != null -> RoomFactsBlock(block.facts!!, onTap, modifier)
         block.form != null -> RoomFormBlock(block.form!!, onTap, onChange, modifier, bringIntoViewBottomInset)
-        block.choice != null -> RoomChoiceBlock(
-            block.choice!!,
-            onChange,
-            modifier.padding(
-                horizontal = when {
-                    LocalBlockInCard.current -> 14.dp
-                    LocalBlockInSection.current -> 0.dp
-                    else -> KitGeometry.GUTTER
-                },
-            ),
-        )
+        block.choice != null -> CompositionLocalProvider(
+            LocalFlatFields provides (LocalFlatFields.current || LocalBlockInCard.current),
+        ) {
+            RoomChoiceBlock(
+                block.choice!!,
+                onChange,
+                modifier.padding(
+                    horizontal = when {
+                        LocalBlockInCard.current -> 14.dp
+                        LocalBlockInSection.current -> 0.dp
+                        else -> KitGeometry.GUTTER
+                    },
+                ),
+            )
+        }
         block.figure != null -> RoomFigureBlock(block.figure!!, onTap, modifier)
         block.prose != null -> RoomProseBlock(block.prose!!, onTap, modifier)
         block.media != null -> RoomMediaBlock(block.media!!, onTap, modifier)
@@ -542,7 +546,8 @@ private fun RoomCardSectionBlock(
                         bringIntoViewBottomInset = bringIntoViewBottomInset,
                     )
                 }
-                if (child.figure != null && !last) RoomHairline(startIndent = 14.dp)
+                val menu = child.choice?.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU
+                if ((child.figure != null || menu) && !last) RoomHairline(startIndent = 14.dp)
             }
         }
     }
