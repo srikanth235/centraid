@@ -59,6 +59,38 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(calls, ["abc", "abc\n", "abc\nd", "menu", "abc\nde"])
     }
 
+    func testAFieldsLettersWaitingForTheCoreGoAsOneAndKeepTheirPlace() async {
+        let core = RoomEffectTestCore()
+        let store = RoomStore(core: core)
+        store.change(instance: 7, selectorID: "field/quick", seq: 1, value: .text("L"))
+        store.change(instance: 7, selectorID: "field/quick", seq: 2, value: .text("Lu"))
+        store.change(instance: 7, selectorID: "field/quick", seq: 3, value: .text("Lun"))
+        store.change(instance: 7, selectorID: "field/place", seq: 1, value: .text("C"))
+        store.tap(instance: 7, selectorID: "save")
+        store.change(instance: 7, selectorID: "field/place", seq: 2, value: .text("Ca"))
+        store.change(instance: 8, selectorID: "field/place", seq: 3, value: .text("Caf"))
+        store.change(instance: 8, selectorID: "field/place", seq: 4, value: .option("a"))
+        store.change(instance: 8, selectorID: "field/place", seq: 5, value: .option("b"))
+        _ = await store.reportDeviceFacts(.init())
+        var calls: [String] = []
+        for await request in core.requests {
+            guard case .room(let room)? = request.kind else { continue }
+            if case .facts? = room.kind { break }
+            guard case .send(let send)? = room.kind else { continue }
+            switch send.event.kind {
+            case .change(let change)?:
+                switch change.value {
+                case .text(let text)?: calls.append("\(send.instance) \(change.seq) \(text)")
+                case .option(let option)?: calls.append("\(send.instance) \(change.seq) \(option)")
+                default: break
+                }
+            case .tap(let tap)?: calls.append(tap.selectorID)
+            default: break
+            }
+        }
+        XCTAssertEqual(calls, ["7 3 Lun", "7 1 C", "save", "7 2 Ca", "8 3 Caf", "8 4 a", "8 5 b"])
+    }
+
     func testPickedFilesAreCoordinatedAndCopiedWithTheirOriginalNames() throws {
         let sourceDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: sourceDirectory, withIntermediateDirectories: true)

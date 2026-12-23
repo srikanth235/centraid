@@ -1719,12 +1719,12 @@ struct LockerItemForm {
     given: BTreeMap<String, bool>,
 }
 
-fn sheet_form(entries: Vec<wire::RoomField>, save: wire::RoomExplicitSave) -> wire::RoomBlock {
-    form::form(entries, Vec::new(), Save::Explicit(save))
+fn sheet_form(entries: Vec<wire::RoomField>, save: Save) -> wire::RoomBlock {
+    form::form(entries, Vec::new(), save)
 }
 
-fn save_keys(sel: &mut Sel, label: &str, tag: &str, dirty: bool) -> wire::RoomExplicitSave {
-    form::explicit(
+fn save_keys(sel: &mut Sel, label: &str, tag: &str, dirty: bool) -> Save {
+    Save::Explicit(form::explicit(
         sel,
         Explicit {
             save_label: label,
@@ -1735,7 +1735,7 @@ fn save_keys(sel: &mut Sel, label: &str, tag: &str, dirty: bool) -> wire::RoomEx
             dirty,
             drafted: false,
         },
-    )
+    ))
 }
 
 struct PasskeyRenameForm {
@@ -2751,7 +2751,7 @@ impl RoomScreen for LockerItemForm {
         );
         let save = save_keys(&mut b.sel, &shared::kit_save(EN), "item:save", self.dirty);
         let form = form::ready_to_type(
-            form::lead(form::form(entries, vec![added], Save::Explicit(save)), lead),
+            form::lead(form::form(entries, vec![added], save), lead),
             new,
         );
         let (title, content) = if new {

@@ -495,24 +495,33 @@ final class RoomStore: ObservableObject {
     private var sendChain: Task<Void, Never>?
     private final class QueuedEdit {
         let instance: UInt64
-        var event: Centraid_Core_V1_RoomCanvasEvent
+        var event: Centraid_Core_V1_RoomEvent.OneOf_Kind
 
-        init(_ instance: UInt64, _ event: Centraid_Core_V1_RoomCanvasEvent) {
+        init(_ instance: UInt64, _ event: Centraid_Core_V1_RoomEvent.OneOf_Kind) {
             self.instance = instance
             self.event = event
         }
 
-        func extend(_ instance: UInt64, _ next: Centraid_Core_V1_RoomCanvasEvent) -> Bool {
-            guard self.instance == instance, event.selectorID == next.selectorID,
-                  case .noteEdit(let a)? = event.kind, case .noteEdit(let b)? = next.kind,
+        func extend(_ instance: UInt64, _ next: Centraid_Core_V1_RoomEvent.OneOf_Kind) -> Bool {
+            guard self.instance == instance, Self.continues(event, next) else { return false }
+            event = next
+            return true
+        }
+
+        private static func continues(_ held: Centraid_Core_V1_RoomEvent.OneOf_Kind, _ next: Centraid_Core_V1_RoomEvent.OneOf_Kind) -> Bool {
+            if case .change(let a) = held, case .change(let b) = next {
+                guard case .text? = a.value, case .text? = b.value else { return false }
+                return a.selectorID == b.selectorID && b.seq > a.seq
+            }
+            guard case .canvas(let heldCanvas) = held, case .canvas(let nextCanvas) = next,
+                  heldCanvas.selectorID == nextCanvas.selectorID,
+                  case .noteEdit(let a)? = heldCanvas.kind, case .noteEdit(let b)? = nextCanvas.kind,
                   b.seq > a.seq else { return false }
             // Return is an edit in its own right. The core uses the preceding body to continue a list.
             let typingTitle = a.body == b.body && b.title.hasPrefix(a.title)
             let typingBody = a.title == b.title && !a.body.hasSuffix("\n") && b.body.hasPrefix(a.body)
                 && !b.body.utf8.dropFirst(a.body.utf8.count).contains(10)
-            guard typingTitle || typingBody else { return false }
-            event = next
-            return true
+            return typingTitle || typingBody
         }
     }
     private var editTail: QueuedEdit?
@@ -541,21 +550,24 @@ final class RoomStore: ObservableObject {
         return result
     }
 
-    private func enqueueEdit(_ instance: UInt64, _ event: Centraid_Core_V1_RoomCanvasEvent) {
+    /// Letters typed while the core is busy join the edit still waiting, so it answers once for them all.
+    private func enqueueEdit(_ instance: UInt64, _ event: Centraid_Core_V1_RoomEvent.OneOf_Kind) {
         if editTail?.extend(instance, event) == true { return }
         let edit = QueuedEdit(instance, event)
         editTail = edit
-        latestEdit[instance] = edit
-        if editStatus[instance] != KitWords.PENDING { editStatus[instance] = KitWords.PENDING }
-        #if os(iOS)
-        if editGrace == nil { editGrace = ForegroundGrace(name: "Save edits") }
-        #endif
+        if case .canvas = event {
+            latestEdit[instance] = edit
+            if editStatus[instance] != KitWords.PENDING { editStatus[instance] = KitWords.PENDING }
+            #if os(iOS)
+            if editGrace == nil { editGrace = ForegroundGrace(name: "Save edits") }
+            #endif
+        }
         let previous = sendChain
         sendChain = Task { [weak self] in
             await previous?.value
             guard let self else { return }
             if editTail === edit { editTail = nil }
-            let request = Self.roomSend(instance: instance, event: .canvas(edit.event))
+            let request = Self.roomSend(instance: instance, event: edit.event)
             let sent = await sendRoomRequest(request, instance: instance)
             guard latestEdit[instance] === edit else { return }
             latestEdit[instance] = nil
@@ -570,9 +582,12 @@ final class RoomStore: ObservableObject {
     }
 
     func send(instance: UInt64, event: Centraid_Core_V1_RoomEvent.OneOf_Kind) {
-        if case .canvas(let canvas) = event, case .noteEdit? = canvas.kind {
-            enqueueEdit(instance, canvas)
-            return
+        switch event {
+        case .canvas(let canvas):
+            if case .noteEdit? = canvas.kind { return enqueueEdit(instance, event) }
+        case .change(let change):
+            if case .text? = change.value { return enqueueEdit(instance, event) }
+        default: break
         }
         enqueue(Self.roomSend(instance: instance, event: event), instance: instance)
     }
