@@ -42,7 +42,9 @@ struct KitIconKey: View {
     /// stayed their small size beside text at the largest setting.
     @ScaledMetric(relativeTo: .body) private var scaleBase: CGFloat = 1
 
-    private var factor: CGFloat { min(scaleBase, 1.75) }
+    static let mostGrowth: CGFloat = 1.75
+
+    private var factor: CGFloat { min(scaleBase, Self.mostGrowth) }
 
     var body: some View {
         Button(action: action) {
@@ -52,7 +54,6 @@ struct KitIconKey: View {
                         Circle()
                             .fill(Surface.card)
                             .overlay(Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
-                            .frame(width: 40 * factor, height: 40 * factor)
                     } else {
                         Color.clear
                             .frame(width: 40 * factor, height: 40 * factor)

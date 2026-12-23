@@ -85,6 +85,9 @@ pub fn grid(sel: &mut Sel, locale: Locale, counts: LockerCounts, trash: &str) ->
         ),
     ];
     super::blocks::block(wire::room_block::Kind::CategoryGrid(
-        wire::RoomCategoryGrid { tiles },
+        wire::RoomCategoryGrid {
+            tiles,
+            choices: false,
+        },
     ))
 }

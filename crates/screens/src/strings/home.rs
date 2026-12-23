@@ -5,6 +5,26 @@
 //! there, not restated.
 
 catalog! {
+    plain add_document = ("Document", "Document");
+    plain add_event = ("Event", "Event");
+    plain add_health_entry = ("Health entry", "Health entry");
+    plain add_locker_item = ("Locker item", "Locker item");
+    plain add_note_hint = ("Write a note", "Write a note");
+    plain add_person = ("Person", "Person");
+    plain add_photo = ("Photo", "Photo");
+    plain add_reminder = ("Reminder", "Reminder");
+    plain add_save_note = ("Save note", "Save note");
+    plain add_title = ("Add", "Add");
+    plain add_transaction = ("Transaction", "Transaction");
+    plain added_document = ("Document added", "Document added");
+    plain added_event = ("Event added", "Event added");
+    plain added_health_entry = ("Health entry added", "Health entry added");
+    plain added_locker_item = ("Locker item added", "Locker item added");
+    plain added_note = ("Note added", "Note added");
+    plain added_person = ("Person added", "Person added");
+    plain added_photo = ("Photo added", "Photo added");
+    plain added_reminder = ("Reminder added", "Reminder added");
+    plain added_transaction = ("Transaction added", "Transaction added");
     plain band_backup = ("Backup", "Backup");
     plain band_backup_spoken = ("Backup and recovery key", "Backup and recovery key");
     plain band_chat = ("Chat", "Chat");

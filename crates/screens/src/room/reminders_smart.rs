@@ -84,7 +84,10 @@ pub fn smart_lists(sel: &mut Sel, locale: Locale, counts: SmartCounts) -> wire::
     ];
     wire::RoomBlock {
         kind: Some(wire::room_block::Kind::CategoryGrid(
-            wire::RoomCategoryGrid { tiles: lists },
+            wire::RoomCategoryGrid {
+                tiles: lists,
+                choices: false,
+            },
         )),
     }
 }

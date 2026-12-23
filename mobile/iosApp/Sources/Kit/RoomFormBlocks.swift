@@ -7,10 +7,10 @@ struct RoomFormBlock: View {
     @Environment(\.saveInHeader) private var saveInHeader
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var iconRowLayout: AnyLayout {
+    private func iconRowLayout(_ field: Centraid_Core_V1_RoomField) -> AnyLayout {
         dynamicTypeSize >= Theme.reflowSize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: field.text.kind == .paragraph ? .top : .center, spacing: 12))
     }
 
     /// THE INLINE ADD ROW: a row of the list, its note line under the title, no form around it.
@@ -34,7 +34,8 @@ struct RoomFormBlock: View {
                 ForEach(Array(Self.iconCards(form.fields).enumerated()), id: \.offset) { _, card in
                     VStack(spacing: 0) {
                         ForEach(Array(card.enumerated()), id: \.offset) { at, index in
-                            iconRowLayout {
+                            let layout = iconRowLayout(form.fields[index])
+                            layout {
                                 if form.fields[index].hasIcon {
                                     RoomMarkView(mark: mark(form.fields[index].icon), onTap: callbacks.tap, size: 32)
                                 }

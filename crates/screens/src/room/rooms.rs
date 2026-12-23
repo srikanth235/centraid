@@ -108,6 +108,8 @@ const RESUMABLE_DRAFTS: &[(&str, &str)] = &[
     ("place", "photos/places/new"),
     ("workout", "health/workouts/new"),
     ("reading", "health/reading/new"),
+    ("task", super::reminders::NEW_TASK),
+    (super::home_add::DRAFT, super::home_add::HOME_ADD),
 ];
 
 fn one_route_segment(value: &str) -> bool {
@@ -188,6 +190,9 @@ fn draft_route(kind: &str, fields: &serde_json::Map<String, serde_json::Value>) 
             .filter(|id| one_route_segment(id))
             .map(|id| format!("money/account/{id}/checkpoint")),
         "journal" => None,
+        super::home_add::DRAFT if fields.get("closed") == Some(&serde_json::Value::Bool(true)) => {
+            None
+        }
         _ => Some((*base).to_owned()),
     }
 }
@@ -238,6 +243,8 @@ struct Entry {
     parent: Option<String>,
     /// The room under this one is its own app's first page, whose name the room knows itself.
     over_own_root: bool,
+    /// Opened from Home's plus: its save closes it onto Home.
+    from_add: bool,
     screen: Box<dyn RoomScreen>,
     ui: Ui,
     handlers: HandlerMap,
@@ -413,6 +420,7 @@ impl Rooms {
             hue_key,
             parent,
             over_own_root,
+            from_add: false,
             screen,
             ui,
             handlers: HandlerMap::default(),
@@ -735,6 +743,8 @@ impl Rooms {
             entry.status = None;
             entry.status_undo_generation = None;
         }
+        let committed = next_undo_generation != undo_generation;
+        let then = self.after_add(door, &tab, at, then, committed);
         match then {
             Then::Nothing => Ok(None),
             Then::PushSearch {
@@ -770,6 +780,35 @@ impl Rooms {
             Then::Go(Nav::Stay) => Ok(None),
             Then::Go(nav) => self.navigate(door, &tab, at, nav).map(Some),
         }
+    }
+
+    /// Where an event in a room opened from Home's plus leads: Locker's wall opens the new item it
+    /// was asked for once Locker is open, and a save closes onto Home.
+    fn after_add(
+        &mut self,
+        door: &dyn Door,
+        tab: &str,
+        at: usize,
+        then: Then,
+        committed: bool,
+    ) -> Then {
+        let entry = &mut self.stacks.get_mut(tab).expect("located")[at];
+        if !entry.from_add {
+            return then;
+        }
+        let key = entry.screen.key();
+        if key == super::locker::LOCKER && door.locker_unlocked() {
+            return Then::Go(Nav::Swap(super::locker::NEW_ITEM.to_owned()));
+        }
+        let Some(status) = entry.status.as_mut().filter(|status| {
+            committed && !status.refused && matches!(&then, Then::Go(nav) if *nav != Nav::Stay)
+        }) else {
+            return then;
+        };
+        if let Some(sentence) = super::home_add::sentence(&key) {
+            status.sentence = sentence;
+        }
+        Then::Go(Nav::Pop)
     }
 
     fn navigate(
@@ -810,6 +849,7 @@ impl Rooms {
                     .and_then(|stack| stack.get(from))
                     .and_then(|entry| entry.last.as_ref())
                     .is_some_and(|room| room.kind() == wire::RoomKind::Sheet);
+                let from_add = self.is_from_add(tab, from);
                 let opened = self.open(door, &key, tab, false)?;
                 if from_sheet
                     && !matches!(
@@ -820,6 +860,7 @@ impl Rooms {
                     && from + 2 == stack.len()
                 {
                     stack.remove(from);
+                    stack[from].from_add = from_add;
                     self.shown(tab, Move::Push)
                 } else {
                     opened
@@ -835,27 +876,11 @@ impl Rooms {
             )?,
             Nav::Replace(key) => self.open(door, &key, tab, true)?,
             Nav::Swap(key) => {
-                let parent = self
-                    .stacks
-                    .get(tab)
-                    .and_then(|stack| stack.get(from))
-                    .map(|entry| (entry.parent.clone(), entry.over_own_root));
-                let opened = self.open(door, &key, tab, false)?;
-                if let Some(stack) = self.stacks.get_mut(tab)
-                    && from + 2 == stack.len()
-                {
-                    stack.remove(from);
-                    if let Some(entry) = stack.last_mut() {
-                        if let Some((parent, over_own_root)) = parent {
-                            entry.parent = parent;
-                            entry.over_own_root = over_own_root;
-                        }
-                        rebuild(entry, door)?;
-                    }
-                    self.shown(tab, Move::Push)
-                } else {
-                    opened
-                }
+                let from_add = self.is_from_add(tab, from);
+                self.swap(door, tab, from, &key, None, from_add)?
+            }
+            Nav::Add { route, words } => {
+                self.swap(door, tab, from, &route, words.as_deref(), true)?
             }
             Nav::Pop => self.pop(door, tab)?,
             Nav::Answer(answer) => {
@@ -889,6 +914,59 @@ impl Rooms {
             entry.outbox.extend(effects);
         }
         Ok(shown)
+    }
+
+    fn is_from_add(&self, tab: &str, at: usize) -> bool {
+        self.stacks
+            .get(tab)
+            .and_then(|stack| stack.get(at))
+            .is_some_and(|entry| entry.from_add)
+    }
+
+    fn swap(
+        &mut self,
+        door: &dyn Door,
+        tab: &str,
+        from: usize,
+        key: &str,
+        words: Option<&str>,
+        from_add: bool,
+    ) -> Result<Shown, Refusal> {
+        let parent = self
+            .stacks
+            .get(tab)
+            .and_then(|stack| stack.get(from))
+            .map(|entry| (entry.parent.clone(), entry.over_own_root));
+        if words.is_some()
+            && let Some((kind, _)) = RESUMABLE_DRAFTS.iter().find(|(_, base)| *base == key)
+        {
+            super::draft::clear(door, kind);
+        }
+        let opened = self.open(door, key, tab, false)?;
+        let Some(stack) = self
+            .stacks
+            .get_mut(tab)
+            .filter(|stack| from + 2 == stack.len())
+        else {
+            return Ok(opened);
+        };
+        stack.remove(from);
+        if let Some(entry) = stack.last_mut() {
+            if let Some((parent, over_own_root)) = parent {
+                entry.parent = parent;
+                entry.over_own_root = over_own_root;
+            }
+            entry.from_add = from_add;
+            if let Some(words) = words {
+                let mut event = Event {
+                    ui: &mut entry.ui,
+                    door,
+                };
+                entry.screen.take_words(&mut event, words);
+            }
+            rebuild(entry, door)?;
+        }
+        Ok(self.shown(tab, Move::Push))
     }
 
     /// The status line a room had when it was replaced, shown on the room that replaced it.

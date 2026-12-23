@@ -1527,7 +1527,8 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::CategoryGrid(smart) => {
-            out.line(depth, "category_grid", &[]);
+            let form = if smart.choices { " choices" } else { "" };
+            out.line(depth, &format!("category_grid{form}"), &[]);
             for list in smart.tiles.iter() {
                 let glyph = list.glyph.clone().unwrap_or_default();
                 out.line(

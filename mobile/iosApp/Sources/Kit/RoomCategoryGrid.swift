@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A grid of category tiles (`PartCategoryGrid.dc.html`): white card tiles two to a row, each with its
-/// icon, count and name.
+/// icon, count and name; or, for choices, an app's mark over one word, four to a row.
 struct RoomCategoryGridBlock: View {
     let smart: Centraid_Core_V1_RoomCategoryGrid
     let onTap: (String) -> Void
@@ -11,38 +11,68 @@ struct RoomCategoryGridBlock: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        let columns = Array(
-            repeating: GridItem(.flexible(), spacing: 10),
-            count: dynamicTypeSize >= Theme.reflowSize ? 1 : 2
-        )
-        VStack(spacing: 10) {
-            LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(Array(smart.tiles.enumerated()), id: \.offset) { _, list in
-                    cardTile(list)
-                }
+        Group {
+            if smart.choices && reflow {
+                choiceList
+            } else {
+                grid
             }
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
-        .padding(.top, 4)
+        .padding(.top, smart.choices ? 0 : 4)
         .padding(.bottom, 12)
     }
 
     @ScaledMetric(relativeTo: .subheadline) private var chip: CGFloat = 30
 
-    private func fill(_ list: Centraid_Core_V1_RoomCategoryTile) -> Color {
-        CanvasHue.color(for: list.glyph.hueKey, scheme: scheme, accent: accent)
-    }
-
     private var reflow: Bool { dynamicTypeSize >= Theme.reflowSize }
 
-    private func cardTile(_ list: Centraid_Core_V1_RoomCategoryTile) -> some View {
-        Button { onTap(list.selectorID) } label: {
-            Group {
-                if reflow { rowFace(list) } else { gridFace(list) }
+    private var spacing: CGFloat { smart.choices ? 8 : 10 }
+
+    private var grid: some View {
+        LazyVGrid(
+            columns: Array(
+                repeating: GridItem(.flexible(), spacing: spacing, alignment: .top),
+                count: smart.choices ? 4 : reflow ? 1 : 2
+            ),
+            spacing: spacing
+        ) {
+            ForEach(Array(smart.tiles.enumerated()), id: \.offset) { _, list in
+                key(list) {
+                    Group {
+                        if smart.choices {
+                            choiceFace(list)
+                        } else if reflow {
+                            rowFace(list).padding(12)
+                        } else {
+                            gridFace(list).padding(12)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: smart.choices ? 72 : 76, alignment: smart.choices ? .center : .leading)
+                    .kitCard()
+                }
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
-            .background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+        }
+    }
+
+    private var choiceList: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(smart.tiles.enumerated()), id: \.offset) { index, list in
+                key(list) {
+                    rowFace(list)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                }
+                if index < smart.tiles.count - 1 { KitHairline(inset: 14) }
+            }
+        }
+        .kitCard()
+    }
+
+    private func key(_ list: Centraid_Core_V1_RoomCategoryTile, @ViewBuilder face: () -> some View) -> some View {
+        Button { onTap(list.selectorID) } label: {
+            face().contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(list.a11YLabel.isEmpty ? list.label : list.a11YLabel)
@@ -51,10 +81,23 @@ struct RoomCategoryGridBlock: View {
 
     private func chipView(_ list: Centraid_Core_V1_RoomCategoryTile) -> some View {
         let side = min(chip, reflow ? 44 : 60)
-        return Circle()
-            .fill(fill(list))
+        return RoundedRectangle(cornerRadius: smart.choices ? side * 0.3 : side / 2, style: .continuous)
+            .fill(CanvasHue.color(for: list.glyph.hueKey, scheme: scheme, accent: accent))
             .frame(width: side, height: side)
             .overlay(CentraidIconView(iconKey: list.glyph.icon, tint: .white, size: (side / 2).rounded()))
+    }
+
+    private func choiceFace(_ list: Centraid_Core_V1_RoomCategoryTile) -> some View {
+        VStack(spacing: 6) {
+            chipView(list)
+            Text(list.label)
+                .kitType(.meta)
+                .foregroundStyle(Surface.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(.horizontal, 3)
+        .padding(.vertical, 8)
     }
 
     private func gridFace(_ list: Centraid_Core_V1_RoomCategoryTile) -> some View {
@@ -66,7 +109,7 @@ struct RoomCategoryGridBlock: View {
             }
             Spacer(minLength: 4)
             Text(list.label)
-                .font(.system(.subheadline, design: .default).weight(.semibold))
+                .kitType(.action)
                 .foregroundStyle(Surface.ink)
                 .lineLimit(1)
                 .fixedSize(horizontal: false, vertical: true)
@@ -77,18 +120,17 @@ struct RoomCategoryGridBlock: View {
         HStack(spacing: 12) {
             chipView(list)
             Text(list.label)
-                .font(.system(.title3, design: .default).weight(.semibold))
+                .kitType(smart.choices ? .row : .key)
                 .foregroundStyle(Surface.ink)
-                .dynamicTypeSize(...Theme.reflowSize)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            countText(list)
+            if !list.countLabel.isEmpty { countText(list) }
         }
     }
 
     private func countText(_ list: Centraid_Core_V1_RoomCategoryTile) -> some View {
         Text(list.countLabel)
-            .font(.system(.title2, design: .default).weight(.bold))
+            .kitType(.hero)
             .lineLimit(1)
             .minimumScaleFactor(0.5)
             .monospacedDigit()

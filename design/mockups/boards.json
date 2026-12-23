@@ -90,6 +90,9 @@
           "boards": [
             {"name": "Welcome", "title": "1 · Welcome (onboarding)"},
             {"name": "HomeWidgets", "title": "2 · Home as widgets"},
+            {"name": "HomeAdd", "title": "2 · Home, + tapped"},
+            {"name": "HomeAddTyped", "title": "2 · Home, + with words typed"},
+            {"name": "HomeAddSaved", "title": "2 · Home, an event added from +"},
             {"name": "BackupSettings", "title": "3 · Backup"},
             {"name": "BackupOptions", "title": "3b · Backup options"},
             {"name": "Chat", "title": "4 · Chat"},
@@ -302,6 +305,7 @@
         {
           "title": "Add and edit",
           "boards": [
+            {"name": "ReminderNew", "title": "New reminder, from Home +"},
             {"name": "TaskEditor", "title": "1 · Edit reminder"},
             {"name": "TaskEditorMore", "title": "1 · Edit reminder, More details open"},
             {"name": "PersonEditor", "title": "2 · Edit person"},
@@ -390,6 +394,7 @@
             {"name": "LargeTextControls", "title": "8 · Largest text: controls stack, chart words hold, status and addresses stay whole"},
             {"name": "CalendarYearLargeText", "title": "10 · Largest text: Calendar view choices stack without truncating"},
             {"name": "LargeTextHome", "title": "9 · Largest text: Home cards reflow and scroll"},
+            {"name": "LargeTextHomeAdd", "title": "2 · Largest text: + choices become a list"},
             {"name": "LargeTextForm", "title": "Largest text: form header reflows"},
             {"name": "BackupMovedOn", "title": "4 · Another phone took over the backup (#1191)"}
           ]
@@ -399,6 +404,7 @@
           "boards": [
             {"name": "BackupPaused", "title": "4 · A backup device is paused by its operator (#1191)"},
             {"name": "AndroidHome", "title": "1 · Home on Android"},
+            {"name": "AndroidHomeAdd", "title": "1 · Home + on Android"},
             {"name": "AndroidReminders", "title": "2 · Reminders on Android"},
             {"name": "AndroidDetails", "title": "3 · Details sheet on Android"},
             {"name": "AndroidHealth", "title": "4 · Health on Android"},

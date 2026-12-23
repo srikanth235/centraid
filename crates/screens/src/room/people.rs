@@ -3842,6 +3842,12 @@ impl RoomScreen for PersonForm {
             .build()
     }
 
+    fn take_words(&mut self, e: &mut Event<'_>, words: &str) {
+        let line = super::home_add::one_line(words);
+        e.ui.fields.reset("name", line.clone());
+        self.on(e, "name", &Input::Text(line));
+    }
+
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if super::mention::pick_any(&mut e.ui.fields, &PROSE, tag).is_some() {
             self.persist_draft(e);

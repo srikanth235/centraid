@@ -4052,9 +4052,12 @@ impl RoomScreen for ReadingForm {
             Act::new("reading.add", Value::Object(obj))
         };
         match e.door.act(&act) {
-            Ok(_) => {
+            Ok(done) => {
                 self.clear_draft(e.door);
-                Outcome::pop()
+                Outcome {
+                    nav: super::screen::Nav::Pop,
+                    ..Outcome::done(&done.sentence, done.undo)
+                }
             }
             Err(refused) => Outcome::refuse(&refused.0),
         }

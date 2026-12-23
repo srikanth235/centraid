@@ -606,6 +606,7 @@ struct RoomView: View {
                 ForEach(Array(ready.blocks.enumerated()), id: \.offset) { _, block in
                     RoomBlockView(block: block, callbacks: callbacks)
                 }
+                .environment(\.saveInHeader, headerSave != nil)
                 messageLine
             } else {
                 roomBodyContent(readable: false)
@@ -1275,6 +1276,7 @@ struct RoomTrailingKeys: ToolbarContent {
 
 struct RoomHeaderKeyView: View {
     let key: Centraid_Core_V1_RoomKey
+    var grows = false
     let onTap: (String) -> Void
 
     var body: some View {
@@ -1285,6 +1287,7 @@ struct RoomHeaderKeyView: View {
                 label: key.label,
                 identifier: key.selectorID,
                 enabled: key.enabled,
+                grows: grows,
                 action: { onTap(key.selectorID) }
             )
         case .menu:
@@ -1868,6 +1871,8 @@ extension Centraid_Core_V1_Room {
         return ready.blocks.allSatisfy { block in
             switch block.kind {
             case .prose?, .row?, .facts?, .empty?: true
+            case .categoryGrid(let grid)?: grid.choices
+            case .form(let form)?: form.fields.count == 1 && form.fields[0].text.lines > 0
             default: false
             }
         }

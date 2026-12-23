@@ -6083,6 +6083,12 @@ impl RoomScreen for EventForm {
             .build()
     }
 
+    fn take_words(&mut self, e: &mut Event<'_>, words: &str) {
+        let line = super::home_add::one_line(words);
+        e.ui.fields.reset("title", line.clone());
+        self.on(e, "title", &Input::Text(line));
+    }
+
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(picked) = super::mention::pick(&mut e.ui.fields, "notes", tag) {
             if picked {

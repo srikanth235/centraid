@@ -76,6 +76,7 @@ pub fn registry_with(secrets: &VaultSecrets) -> Registry {
         .merge(super::person_links::registry())
         .merge(super::chat::registry())
         .merge(super::home::registry())
+        .merge(super::home_add::registry())
         .merge(super::setup::registry())
 }
 

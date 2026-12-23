@@ -30,6 +30,7 @@ mod golden_apps;
 mod golden_notes_docs;
 mod health_edit_form;
 mod health_vitals_period;
+mod home_add;
 mod hour_cycle;
 mod icon_keys;
 mod linked_rows;

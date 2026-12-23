@@ -27,6 +27,7 @@ pub mod form;
 pub mod frame;
 pub mod health;
 pub mod home;
+mod home_add;
 pub mod host;
 pub(crate) mod link_picker;
 pub mod locker;

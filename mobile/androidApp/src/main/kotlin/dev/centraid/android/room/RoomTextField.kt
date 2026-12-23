@@ -276,7 +276,7 @@ internal fun RoomTextField(
                         rowMode -> KitGeometry.ROW_MIN
                         plain && field.label.isNotEmpty() -> 32.dp
                         quietNote -> 0.dp
-                        multiline && text.compact -> KitGeometry.ROW_MIN
+                        multiline && (text.compact || text.lines > 0) -> KitGeometry.ROW_MIN
                         multiline -> 96.dp
                         else -> KitGeometry.ROW_MIN
                     },
@@ -334,6 +334,8 @@ internal fun RoomTextField(
                     }
                 },
                 singleLine = !multiline,
+                minLines = text.lines.coerceAtLeast(1),
+                maxLines = if (text.lines > 0) text.lines else if (multiline) Int.MAX_VALUE else 1,
                 visualTransformation = if (text.suggest == null) VisualTransformation.None else mentionTint(appAccent("people").text, appAccent("people").tint ?: appAccent("people").wash(centraidDark())),
                 textStyle = kitTextStyle(textRung).copy(color = if (quietNote) Surface.meta else Surface.ink, textAlign = if (rowMode) TextAlign.End else if (unit) TextAlign.Center else TextAlign.Unspecified),
                 cursorBrush = SolidColor(Surface.ink),

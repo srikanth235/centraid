@@ -1124,6 +1124,8 @@ message RoomText {
   bool row = 9;
   // A paragraph that starts as one line and grows (a photo's caption), not the three-line box.
   bool compact = 10;
+  // The paragraph's box keeps this many lines and its text scrolls inside, so nothing under it moves.
+  uint32 lines = 11;
 }
 
 message RoomMoney {
@@ -1711,6 +1713,9 @@ message RoomCategoryGrid {
   reserved 2, 20;
   reserved "bar", "card";
   repeated RoomCategoryTile tiles = 1;
+  // An app's mark over one word, four to a row, with no counts (Home's Add). At the largest text the
+  // tiles are the rows of one list.
+  bool choices = 3;
 }
 
 message RoomCategoryTile {

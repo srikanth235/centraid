@@ -3969,6 +3969,10 @@ impl RoomScreen for TxnForm {
             .build()
     }
 
+    fn take_words(&mut self, e: &mut Event<'_>, words: &str) {
+        self.on(e, "title", &Input::Text(super::home_add::one_line(words)));
+    }
+
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(picked) = super::mention::pick(&mut self.fields, "memo", tag) {
             if picked {

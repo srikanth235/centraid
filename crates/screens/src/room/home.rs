@@ -1092,6 +1092,14 @@ impl RoomScreen for Home {
                     &settings_words::settings_title(EN),
                     Handler::Open(SETTINGS.to_owned()),
                 )
+                .key(
+                    &mut b.sel,
+                    super::home_add::HOME_ADD,
+                    wire::RoomKeyRole::Add,
+                    "Plus",
+                    &home_words::add_title(EN),
+                    Handler::Open(super::home_add::HOME_ADD.to_owned()),
+                )
         };
         let builder = builder.band(band);
         let mut built = if let Some(sentence) = search_failure.as_deref() {
