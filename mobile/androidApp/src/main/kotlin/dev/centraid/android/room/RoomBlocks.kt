@@ -971,6 +971,7 @@ internal fun RoomRowBlock(
                 testTag = row.selector_id.ifEmpty { "block-row" },
                 onTap = if (swipeActions.isEmpty()) tap else null,
                 hairline = hairline && row.box_hue.isEmpty(),
+                picked = if (row.picking) row.selected else null,
                 modifier = Modifier.weight(1f),
                 accessory = row.toggle?.let { toggle ->
                     {
