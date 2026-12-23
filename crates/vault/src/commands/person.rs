@@ -2652,6 +2652,8 @@ fn import_csv(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 struct ExportInput {
     list_id: Option<String>,
     person_id: Option<String>,
+    #[serde(default)]
+    to_share: bool,
 }
 
 /// A file name from a title: its words, joined by dashes.
@@ -2682,9 +2684,25 @@ fn export(ctx: &CommandCtx<'_, '_>, csv: bool) -> Result<Json> {
                 |row| row.get(0),
             )
             .ok();
-        file_name = title.map_or_else(|| "People".to_owned(), |t| file_stem(&t));
+        file_name = match title {
+            Some(title) if input.to_share => title,
+            Some(title) => file_stem(&title),
+            None => file_name,
+        };
     }
-    let cards = cards_of(ctx.connection(), ctx.blobs(), list, person, false)?;
+    let mut cards = cards_of(
+        ctx.connection(),
+        ctx.blobs(),
+        list,
+        person,
+        input.to_share && person.is_some(),
+    )?;
+    if input.to_share {
+        for card in &mut cards {
+            card.uid = None;
+            card.note = None;
+        }
+    }
     let (text, extension, media_type) = if csv {
         (portable::csv_write(&cards), "csv", "text/csv")
     } else {
@@ -2987,7 +3005,9 @@ const EXPORT: &str = r#"{
   "additionalProperties": false,
   "properties": {
     "list_id": { "type": ["string", "null"] },
-    "person_id": { "type": ["string", "null"] }
+    "person_id": { "type": ["string", "null"] },
+    "to_share": { "type": "boolean",
+      "description": "For another person: without the member's notes and Centraid's own id." }
   }
 }"#;
 

@@ -301,23 +301,6 @@ enum FilePerformer {
         present(picker, holder)
     }
 
-    private static func presenter() -> UIViewController? {
-        guard let scene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive }),
-              let root = scene.windows.first(where: \.isKeyWindow)?.rootViewController else { return nil }
-        return visiblePresenter(from: root)
-    }
-
-    private static func visiblePresenter(from controller: UIViewController) -> UIViewController? {
-        guard !controller.isBeingDismissed, controller.viewIfLoaded?.window != nil else { return nil }
-        if let presented = controller.presentedViewController {
-            guard !presented.isBeingDismissed else { return nil }
-            return visiblePresenter(from: presented)
-        }
-        return controller
-    }
-
     static func copyPickedFile(_ source: URL) throws -> Centraid_Core_V1_ShellPickedItem {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("room-picks", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -354,61 +337,24 @@ enum FilePerformer {
     }
 
     private static func present(_ picker: UIDocumentPickerViewController, _ holder: PickerHolder) {
-        guard let top = presenter() else {
-            if deferPresentationUntilDismissal({ present(picker, holder) }) { return }
-            holder.finish([])
-            return
-        }
         holders.append(holder)
         holder.onFinish = { holders.removeAll { $0 === holder } }
         picker.delegate = holder
-        top.present(picker, animated: true)
+        FrontPage.present(picker) { if !$0 { holder.finish([]) } }
     }
 
     private static func present(_ picker: PHPickerViewController, _ holder: PhotoPickerHolder) {
-        guard let top = presenter() else {
-            if deferPresentationUntilDismissal({ present(picker, holder) }) { return }
-            holder.finish([])
-            return
-        }
         photoHolders.append(holder)
         holder.onFinish = { photoHolders.removeAll { $0 === holder } }
         picker.delegate = holder
-        top.present(picker, animated: true)
+        FrontPage.present(picker) { if !$0 { holder.finish([]) } }
     }
 
     private static func present(_ picker: VNDocumentCameraViewController, _ holder: DocumentScannerHolder) {
-        guard let top = presenter() else {
-            if deferPresentationUntilDismissal({ present(picker, holder) }) { return }
-            holder.finish(.failure(.reason(EffectReason.unavailable)))
-            return
-        }
         scannerHolders.append(holder)
         holder.onFinish = { scannerHolders.removeAll { $0 === holder } }
         picker.delegate = holder
-        top.present(picker, animated: true)
-    }
-
-    private static func deferPresentationUntilDismissal(_ retry: @escaping @MainActor () -> Void) -> Bool {
-        guard let scene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive }),
-              let root = scene.windows.first(where: \.isKeyWindow)?.rootViewController,
-              let dismissing = dismissalInProgress(from: root),
-              let coordinator = dismissing.transitionCoordinator else { return false }
-        coordinator.animate(alongsideTransition: nil) { _ in
-            Task { @MainActor in retry() }
-        }
-        return true
-    }
-
-    private static func dismissalInProgress(from controller: UIViewController) -> UIViewController? {
-        if controller.isBeingDismissed { return controller }
-        if let presented = controller.presentedViewController {
-            if presented.isBeingDismissed { return presented }
-            return dismissalInProgress(from: presented)
-        }
-        return nil
+        FrontPage.present(picker) { if !$0 { holder.finish(.failure(.reason(EffectReason.unavailable))) } }
     }
 
     final class PickerHolder: NSObject, UIDocumentPickerDelegate {

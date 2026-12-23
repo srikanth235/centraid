@@ -234,12 +234,11 @@ enum ShelfCopyExport {
             files.forEach { try? FileManager.default.removeItem(at: $0) }
             completion(error != nil ? .failed : (completed ? .completed : .cancelled))
         }
-        guard let top = topController() else {
+        FrontPage.present(sheet) { shown in
+            guard !shown else { return }
             files.forEach { try? FileManager.default.removeItem(at: $0) }
-            return completion(.failed)
+            completion(.failed)
         }
-        sheet.popoverPresentationController?.sourceView = top.view
-        top.present(sheet, animated: true)
     }
 
     /// Into this device's photo library. The count saved, or -1 when the
@@ -270,16 +269,6 @@ enum ShelfCopyExport {
         let fallback = original.isVideo ? "mov" : "jpg"
         let ext = UTType(mimeType: original.mediaType)?.preferredFilenameExtension ?? fallback
         return "\(stem) \(index + 1).\(ext)"
-    }
-
-    @MainActor
-    private static func topController() -> UIViewController? {
-        let root = UIApplication.shared.connectedScenes
-            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
-            .first?.rootViewController
-        var top = root
-        while let presented = top?.presentedViewController { top = presented }
-        return top
     }
 }
 

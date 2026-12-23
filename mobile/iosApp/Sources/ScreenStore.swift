@@ -780,17 +780,12 @@ final class ScreenStore: ObservableObject {
         var items: [Any] = []
         if !share.text.isEmpty { items.append(share.text) }
         if let url = URL(string: share.url), !share.url.isEmpty { items.append(url) }
-        guard !items.isEmpty,
-            let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-            var top = scene.windows.first(where: \.isKeyWindow)?.rootViewController
-        else { return }
-        while let next = top.presentedViewController { top = next }
+        guard !items.isEmpty else { return }
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         // Recovery words must not be copied by the system share sheet.
         sheet.excludedActivityTypes = [.copyToPasteboard]
         if !share.subject.isEmpty { sheet.setValue(share.subject, forKey: "subject") }
-        sheet.popoverPresentationController?.sourceView = top.view
-        top.present(sheet, animated: true)
+        FrontPage.present(sheet)
     }
     #endif
 }

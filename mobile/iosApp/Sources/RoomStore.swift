@@ -2801,32 +2801,34 @@ final class RoomStore: ObservableObject {
             guard !backgrounded,
                   Self.allows(effect: effect, responseEpoch: responseEpoch, secureEpochFloor: secureEpochFloor)
             else { return }
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Share", isDirectory: true)
+            try? FileManager.default.removeItem(at: folder)
             var items: [Any] = []
             for item in share.items {
                 if !item.text.isEmpty { items.append(item.text) }
                 if !item.path.isEmpty {
-                    guard FileManager.default.fileExists(atPath: item.path) else {
+                    guard let named = try? DocumentPreview.link(item.path, as: item.name, mediaType: item.mediaType, in: folder) else {
                         answer(effect, instance: instance, failed: EffectReason.unreadable)
                         return
                     }
-                    items.append(URL(fileURLWithPath: item.path))
+                    items.append(named)
                 }
             }
-            guard !items.isEmpty, let controller = Self.frontController() else {
+            guard !items.isEmpty else {
                 answer(effect, instance: instance, failed: EffectReason.unavailable)
                 return
             }
             let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
             activeShareController = sheet
-            sheet.completionWithItemsHandler = { [weak self, weak sheet] _, _, _, _ in
+            sheet.completionWithItemsHandler = { [weak self, weak sheet] activity, completed, _, _ in
                 Task { @MainActor in
+                    if activity == nil || completed { try? FileManager.default.removeItem(at: folder) }
                     if self?.activeShareController === sheet { self?.activeShareController = nil }
                 }
             }
             if !share.subject.isEmpty { sheet.setValue(share.subject, forKey: "subject") }
-            sheet.popoverPresentationController?.sourceView = controller.view
-            controller.present(sheet, animated: true) { [weak self] in
-                self?.answer(effect, instance: instance, done: true)
+            FrontPage.present(sheet) { [weak self] shown in
+                self?.answer(effect, instance: instance, done: shown, failed: shown ? nil : EffectReason.unavailable)
             }
         case .clipboardCopy(let copy)?:
             if copy.clearOwned_p {
@@ -3982,14 +3984,6 @@ final class RoomStore: ObservableObject {
         authorization == .authorized
     }
     #endif
-
-    private static func frontController() -> UIViewController? {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
-        var controller = scene?.windows.first(where: \.isKeyWindow)?.rootViewController
-        while let next = controller?.presentedViewController { controller = next }
-        return controller
-    }
 
     /// Rooms the core has closed. A change line that was already on its way for one must not put it
     /// back on the stack, where the core no longer answers it.

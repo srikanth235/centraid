@@ -73,6 +73,7 @@ mod row_select;
 mod runtime_navigation;
 mod search_rows;
 mod settings_export;
+mod share_items;
 mod shell_settings;
 mod tag_picker;
 mod trash_pages;

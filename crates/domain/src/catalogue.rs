@@ -1939,6 +1939,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("list_id", Ty::NullableText),
             opt("person_id", Ty::NullableText),
+            opt("to_share", Ty::Bool),
         ],
     )
     .irreversible()
@@ -1951,6 +1952,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("list_id", Ty::NullableText),
             opt("person_id", Ty::NullableText),
+            opt("to_share", Ty::Bool),
         ],
     )
     .irreversible()
