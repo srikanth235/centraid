@@ -381,7 +381,9 @@ catalog! {
     plain review_empty_title = ("Nothing to review", "Nothing to review");
     plain filter_transfers = ("Transfers", "Transfers");
 
-    plain purge_body = ("It leaves this vault for good. This cannot be undone.", "It leaves this vault for good. This cannot be undone.");
+    plain purge_title = ("Delete “{name}” forever?", "Delete “{name}” forever?");
+    counted purge_lines = ("Its 1 transaction is deleted too.", "Its {n} transactions are deleted too.");
+    plain purge_body = ("This can’t be undone.", "This can’t be undone.");
     plain purged = ("Deleted forever", "Deleted forever");
     plain trash_emptied = ("Trash emptied", "Trash emptied");
 }

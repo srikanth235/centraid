@@ -35,6 +35,7 @@ mod locale_tags;
 mod locker_journey;
 mod locker_lock_delay;
 mod locker_versions;
+mod money_accounts;
 mod money_amount_input;
 mod money_detail;
 mod money_import_preview;

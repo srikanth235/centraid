@@ -8109,7 +8109,12 @@ impl RoomScreen for MoneyTrash {
                 .rows
                 .iter()
                 .map(|row| {
-                    let meta = super::said::trash_line(EN, b.door, &row.purge_at);
+                    let erases = super::said::trash_line(EN, b.door, &row.purge_at);
+                    let meta = if row.kind == "account" {
+                        format!("{} · {erases}", words::field_account(EN))
+                    } else {
+                        erases
+                    };
                     let title = if row.title.is_empty() {
                         shared::trash_bare_transaction(EN)
                     } else {
@@ -8163,13 +8168,45 @@ impl RoomScreen for PurgeConfirm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let title = fill(&shared::trash_purge_title(EN), &[("noun", "transaction")]);
+        let answer = match b.run(&reads::PURGEABLE, &Args::new().text("id", &self.id)) {
+            Ok(answer) => answer,
+            Err(refused) => {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&shared::trash_purge(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let Some(row) = answer.rows.into_iter().next() else {
+            return room(wire::RoomKind::Sheet, &self.key())
+                .title(&shared::trash_purge(EN))
+                .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                .build();
+        };
+        let title = if row.title.trim().is_empty() {
+            fill(
+                &shared::trash_purge_title(EN),
+                &[("noun", &shared::trash_noun_transaction(EN))],
+            )
+        } else {
+            fill(&words::purge_title(EN), &[("name", &row.title)])
+        };
+        let lines = u64::try_from(row.lines).unwrap_or(0);
+        let body = if lines == 0 {
+            words::purge_body(EN)
+        } else {
+            format!(
+                "{} {}",
+                words::purge_lines(EN, lines),
+                words::purge_body(EN)
+            )
+        };
         let confirm = blocks::confirm(
             &mut b.sel,
             Confirm {
                 class: wire::RoomConfirmClass::Outlined,
                 title: &title,
-                body: &words::purge_body(EN),
+                body: &body,
                 warning: "",
                 confirm_label: &shared::trash_purge(EN),
                 confirm: Handler::Tag("purge:yes".to_owned()),
