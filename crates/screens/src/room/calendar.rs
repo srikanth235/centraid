@@ -2933,7 +2933,7 @@ impl RoomScreen for TrashDays {
                     &[("day", &self.said_day)],
                 )),
             ),
-            ("following", Some((id, day))) => (
+            ("following", Some((id, _))) => (
                 Act::new("event.edit", json!({ "id": id, "rule": self.rule_before })),
                 Some(fill(
                     &words::status_days_removed(EN),
