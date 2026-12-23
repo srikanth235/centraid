@@ -829,6 +829,7 @@ struct RoomView: View {
             } else if ChatBand.shown(hasBand: room.hasBand, isChat: room.kind == .chat, keyboardUp: keyboardUp) {
                 if photoScroll.away, let photoZoom {
                     PhotoZoomSwitch(zoom: photoZoom, onZoom: emitPhotoZoom)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { photoScroll.switchHeight = $0 }
                 }
                 RoomBandBar(
                     band: room.band,
@@ -1579,8 +1580,8 @@ private struct RoomSelectionBar: View {
         .padding(.vertical, 6)
         .bandGround(RoundedRectangle(cornerRadius: 32, style: .continuous), solid: "bgElev")
         .padding(.horizontal, BandMetrics.inset)
-        .bandFloor()
         .padding(.top, BandMetrics.topGap)
+        .bandFloor()
     }
 }
 

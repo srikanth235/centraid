@@ -155,6 +155,13 @@ final class PhotoGridTests: XCTestCase {
         XCTAssertNotEqual(initial, PhotoGridMath.slideshowTaskID(viewer))
     }
 
+    func testTheNewestRowIsTheFootWithTheZoomSwitchShownOrNot() {
+        XCTAssertFalse(PhotoGridMath.away(foot: 800, viewport: 800, switchHeight: 0))
+        XCTAssertFalse(PhotoGridMath.away(foot: 800, viewport: 746, switchHeight: 54))
+        XCTAssertTrue(PhotoGridMath.away(foot: 900, viewport: 746, switchHeight: 54))
+        XCTAssertTrue(PhotoGridMath.away(foot: nil, viewport: 800, switchHeight: 0))
+    }
+
     @MainActor
     func testLiveSlideshowAdvancesTwiceAndCancelsWhenViewerLeaves() async {
         let clock = ManualPhotoSlideshowClock()
