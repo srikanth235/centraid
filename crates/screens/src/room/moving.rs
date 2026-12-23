@@ -205,11 +205,7 @@ impl RoomScreen for MoveTo {
         )
         .mark(blocks::glyph_mark("Plus", home.hue))
         .into_block();
-        let mut content = vec![
-            blocks::section(&mut b.sel, "organize/add", "")
-                .block(add)
-                .into_block(),
-        ];
+        let mut content = vec![add];
         let mut rows: Vec<wire::RoomBlock> = places
             .rows
             .iter()
