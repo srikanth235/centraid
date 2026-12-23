@@ -29,6 +29,8 @@ final class PhotoScrollState: ObservableObject {
     @Published var away = false
     @Published var date = ""
     @Published var dragging = false
+    /// Photographs are under the header, not the page.
+    @Published var underBar = false
 }
 
 /// Where the thumb of the scroll indicator stands; read by the indicator alone, so a scroll redraws
@@ -47,7 +49,7 @@ private struct PhotoHeaderInsetKey: EnvironmentKey {
 }
 
 private struct OverMediaKey: EnvironmentKey {
-    static var defaultValue: Bool { false }
+    static var defaultValue: ColorScheme? { nil }
 }
 
 extension EnvironmentValues {
@@ -61,8 +63,9 @@ extension EnvironmentValues {
         set { self[PhotoScrollStateKey.self] = newValue }
     }
 
-    /// The header is drawn over photographs, so its title and keys are white.
-    var overMedia: Bool {
+    /// The page's own scheme while photographs are under its header. The bar is dark then and hands its
+    /// scheme to the inside of every button in it, so a key takes the page's from here.
+    var overMedia: ColorScheme? {
         get { self[OverMediaKey.self] }
         set { self[OverMediaKey.self] = newValue }
     }
@@ -470,6 +473,12 @@ struct PhotoGridCanvasView: View {
                             })
                     }
                     .padding(.bottom, grid.library ? 0 : 72)
+                    .onGeometryChange(for: Bool.self) { [headerInset] content in
+                        content.frame(in: .named("photo-scroll")).minY < headerInset - 1
+                    } action: { under in
+                        guard grid.library else { return }
+                        scrollState?.underBar = under
+                    }
                 }
                 .coordinateSpace(name: "photo-scroll")
                 .scrollIndicators(grid.library && grid.hasScrubber && !grid.selecting ? .hidden : .automatic)
@@ -484,6 +493,7 @@ struct PhotoGridCanvasView: View {
                 }
                 .onDisappear {
                     scrollState?.away = false
+                    scrollState?.underBar = false
                     scrollState?.date = ""
                 }
                 .simultaneousGesture(

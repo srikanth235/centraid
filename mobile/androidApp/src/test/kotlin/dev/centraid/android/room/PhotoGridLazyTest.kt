@@ -303,6 +303,32 @@ class PhotoGridLazyTest {
     }
 
     @Test
+    fun theHeaderIsOverPhotographsOnlyWhileSomeAreUnderIt() {
+        var count by mutableStateOf(4)
+        rule.setContent {
+            val tiles = (0 until count).map { RoomPhotoTile(selector_id = "tile/$it", thumb = RoomThumb(ref = "$it")) }
+            CentraidTheme(dark = false) {
+                androidx.compose.runtime.key(count) {
+                    PhotoGridCanvas(
+                        grid = RoomPhotoGrid(library = true, sections = listOf(RoomPhotoSection(tiles = tiles))),
+                        onTap = {},
+                        onChange = {},
+                        onCanvas = {},
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+        rule.runOnIdle { assertEquals("a few photos", false, PhotoLibraryChrome.underHeader) }
+        count = 120
+        rule.runOnIdle { assertEquals("the newest of many", true, PhotoLibraryChrome.underHeader) }
+        rule.onNodeWithTag("photo-grid-lazy-list").performSemanticsAction(SemanticsActions.ScrollBy) { scrollBy ->
+            scrollBy(0f, 100_000f)
+        }
+        rule.runOnIdle { assertEquals("the oldest of many", false, PhotoLibraryChrome.underHeader) }
+    }
+
+    @Test
     fun aDragMarksThePhotosUnderTheFingerAndASecondOneUnmarksThem() {
         var marked by mutableStateOf(emptySet<String>())
         rule.setContent {

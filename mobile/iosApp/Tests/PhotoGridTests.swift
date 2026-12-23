@@ -453,3 +453,60 @@ private actor PhotoContentPathTestCore: ScreenCore {
         return response
     }
 }
+
+@MainActor
+final class PhotosLibraryTests: XCTestCase {
+    func testTheBarIsOverPhotographsOnlyWhileSomeAreUnderIt() throws {
+        for (photos, expected) in [(4, false), (120, true)] {
+            let state = PhotoScrollState()
+            let (window, scroll) = try library(photos: photos, state: state)
+            defer { window.isHidden = true }
+            XCTAssertEqual(state.underBar, expected, "\(photos) photos")
+            guard photos > 4 else { continue }
+            scroll.contentOffset.y = -scroll.adjustedContentInset.top
+            settle()
+            XCTAssertFalse(state.underBar, "at the oldest photo")
+            scroll.contentOffset.y += 20
+            settle()
+            XCTAssertTrue(state.underBar)
+        }
+    }
+
+    private func settle() {
+        for _ in 0..<10 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    }
+
+    private func grid(photos: Int) -> Centraid_Core_V1_RoomPhotoGrid {
+        .with { grid in
+            grid.library = true
+            grid.zoom = .all
+            grid.sections = [.with { section in
+                section.tiles = (0..<photos).map { index in .with { $0.selectorID = "tile/\(index)" } }
+            }]
+        }
+    }
+
+    private func library(photos: Int, state: PhotoScrollState) throws -> (UIWindow, UIScrollView) {
+        let callbacks = RoomCallbacks(
+            tap: { _ in }, change: { _, _, _ in }, canvas: { _ in },
+            photoPaths: nil, photoTilePaths: nil, videoSource: nil, documentFile: nil, photoScope: ""
+        )
+        return try host(
+            PhotoGridCanvasView(grid: grid(photos: photos), callbacks: callbacks)
+                .environment(\.photoScroll, state)
+        )
+    }
+
+    private func host(_ view: some View) throws -> (UIWindow, UIScrollView) {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        let host = UIHostingController(rootView: view)
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+        settle()
+        func find(_ view: UIView) -> UIScrollView? {
+            (view as? UIScrollView) ?? view.subviews.lazy.compactMap(find).first
+        }
+        return (window, try XCTUnwrap(find(host.view)))
+    }
+}

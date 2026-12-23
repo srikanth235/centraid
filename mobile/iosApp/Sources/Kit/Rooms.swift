@@ -72,7 +72,7 @@ struct RootBarTitle: ToolbarContent {
     private var label: some View {
         Text(title)
             .kitType(.title)
-            .foregroundStyle(overMedia ? Color.white : Surface.ink)
+            .foregroundStyle(overMedia == nil ? Surface.ink : Color.white)
             .lineLimit(1)
             .fixedSize()
             .accessibilityAddTraits(.isHeader)

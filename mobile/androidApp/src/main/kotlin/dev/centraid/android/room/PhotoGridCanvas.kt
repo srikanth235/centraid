@@ -65,6 +65,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -346,12 +347,19 @@ internal fun PhotoGridCanvas(
             androidx.compose.runtime.DisposableEffect(Unit) {
                 onDispose {
                     awayState?.value = false
+                    PhotoLibraryChrome.underHeader = false
                     dateState?.value = ""
                 }
             }
             val currentRows by rememberUpdatedState(rows)
             var pendingFromNewest by remember { mutableStateOf<Int?>(null) }
+            val headerInset = LocalPhotoHeaderInset.current
+            val headerInsetPx = with(LocalDensity.current) { headerInset.toPx() }
             if (grid.library) {
+                LaunchedEffect(state, headerInsetPx) {
+                    snapshotFlow { state.layoutInfo.reachesUnder(headerInsetPx) }
+                        .collect { PhotoLibraryChrome.underHeader = it }
+                }
                 LaunchedEffect(state, rows) {
                     snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
                         .distinctUntilChanged()
@@ -422,7 +430,7 @@ internal fun PhotoGridCanvas(
             userScrollEnabled = !grid.in_page,
             reverseLayout = grid.library,
             contentPadding = if (grid.library) {
-                PaddingValues(top = PHOTO_HEADER_INSET, bottom = footerInset + 8.dp)
+                PaddingValues(top = headerInset, bottom = footerInset + 8.dp)
             } else {
                 PaddingValues(0.dp)
             },
@@ -549,7 +557,7 @@ internal fun PhotoGridCanvas(
                     }
                 }
                 Box(
-                    Modifier.matchParentSize().padding(top = PHOTO_HEADER_INSET + 8.dp, bottom = 96.dp),
+                    Modifier.matchParentSize().padding(top = headerInset + 8.dp, bottom = 96.dp),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
                     PhotoScrollIndicator(
@@ -589,7 +597,14 @@ internal fun PhotoGridCanvas(
 
 internal val LocalPhotoScrollDate = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<String>?> { null }
 
-private val PHOTO_HEADER_INSET = 84.dp
+/** The height of the header the library scrolls beneath. */
+internal val LocalPhotoHeaderInset = androidx.compose.runtime.compositionLocalOf { PHOTO_HEADER_INSET }
+
+internal val PHOTO_HEADER_INSET = 84.dp
+
+internal object PhotoLibraryChrome {
+    var underHeader by mutableStateOf(false)
+}
 
 internal val LocalPhotoScrollAway = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<Boolean>?> { null }
 
@@ -597,6 +612,12 @@ internal val LocalPhotoScrollAway = androidx.compose.runtime.compositionLocalOf<
 internal fun LazyListLayoutInfo.itemAt(y: Float): Int? {
     val fromStart = viewportStartOffset + if (reverseLayout) viewportSize.height - y else y
     return visibleItemsInfo.firstOrNull { fromStart >= it.offset && fromStart < it.offset + it.size }?.index
+}
+
+/** Whether a list laid out from its foot has a row under a header of this height. */
+internal fun LazyListLayoutInfo.reachesUnder(headerInset: Float): Boolean {
+    val top = visibleItemsInfo.lastOrNull() ?: return false
+    return viewportEndOffset - top.offset - top.size < headerInset - 1
 }
 
 private sealed class PhotoGridLayoutItem(val key: String) {

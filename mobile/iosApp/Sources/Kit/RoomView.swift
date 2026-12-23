@@ -273,6 +273,8 @@ struct RoomView: View {
         return grid.library && !grid.hasViewer
     }
 
+    private var photosUnderBar: Bool { photoLibrary && photoScroll.underBar }
+
     /// The Photos grid's zoom level, when this room is the library grid.
     private var photoZoom: Centraid_Core_V1_RoomPhotoZoom? {
         guard case .ready(let ready)? = room.state, let first = ready.blocks.first,
@@ -324,7 +326,7 @@ struct RoomView: View {
         .environment(\.roomDocumentFile, callbacks.documentFile)
         .environment(\.photoScroll, photoScroll)
         .environment(\.photoHeaderInset, photoHeaderInset)
-        .environment(\.overMedia, photoLibrary)
+        .environment(\.overMedia, photosUnderBar ? scheme : nil)
         .environment(\.roomPageTitle, titleInContent && !heroFirst ? room.header.title : "")
         .sheet(
             isPresented: Binding(
@@ -373,9 +375,8 @@ struct RoomView: View {
                 RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
                     .readableColumn(readable, alignment: .leading)
             }
-            if room.hasHeader, !lockedUp, !titleInContent, room.header.filter.hasChip {
+            if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, room.header.filter.hasChip {
                 RoomFilterChipBar(chip: room.header.filter.chip, onTap: callbacks.tap)
-                    .padding(.top, photoLibrary ? photoHeaderInset : 0)
                     .readableColumn(readable, alignment: .leading)
             }
             roomBodyContent(readable: readable, search: searchResults)
@@ -384,7 +385,7 @@ struct RoomView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .top) {
             if photoLibrary {
-                PhotoHeaderScrim(subtitle: shownHeader.subtitle)
+                PhotoLibraryHeader(header: shownHeader, overPhotos: photosUnderBar, onTap: callbacks.tap)
                     .onGeometryChange(for: CGFloat.self) { max(PhotoGridMath.headerInset, $0.size.height) } action: {
                         photoHeaderInset = $0
                     }
@@ -403,7 +404,7 @@ struct RoomView: View {
         .navigationBarBackButtonHidden(true)
         .toolbarBackground(photoLibrary ? .hidden : .automatic, for: .navigationBar)
         .toolbarBackground(plainGround ? Surface.plainPage : Surface.page, for: .navigationBar)
-        .toolbarColorScheme(photoLibrary ? .dark : nil, for: .navigationBar)
+        .toolbarColorScheme(photosUnderBar ? .dark : nil, for: .navigationBar)
         .toolbar {
             if !moreMenuPresented && !lockedUp && !ownsChrome {
                 roomToolbar(largeLeadingTitle: largeLeadingTitle)
@@ -1223,10 +1224,9 @@ struct RoomTrailingKeys: ToolbarContent {
     let onTap: (String) -> Void
     var accessibilityHidden = false
     var roomScheme: ColorScheme = .light
-    @Environment(\.overMedia) private var overMedia
 
     var body: some ToolbarContent {
-        if keys.count > 2, !overMedia {
+        if keys.count > 2 {
             // Three separate items beside a large title do not fit, and the bar folds them into its own "…".
             ToolbarItem(placement: .primaryAction) {
                 HStack(spacing: 10) {
@@ -1249,15 +1249,8 @@ struct RoomTrailingKeys: ToolbarContent {
     @ToolbarContentBuilder
     private func slot(_ index: Int) -> some ToolbarContent {
         if keys.indices.contains(index) {
-            if overMedia, #available(iOS 26, *) {
-                ToolbarItem(placement: .primaryAction) { mediaKey(keys[index]) }
-                    .sharedBackgroundVisibility(.hidden)
-            } else if overMedia {
-                ToolbarItem(placement: .primaryAction) { mediaKey(keys[index]) }
-            } else {
-                ToolbarItem(placement: .primaryAction) { face(keys[index]) }
-                    .withoutSharedGlass()
-            }
+            ToolbarItem(placement: .primaryAction) { face(keys[index]) }
+                .withoutSharedGlass()
         }
     }
 
@@ -1268,11 +1261,8 @@ struct RoomTrailingKeys: ToolbarContent {
             case .key(let key): RoomHeaderKeyView(key: key, onTap: onTap)
             }
         }
+        .environment(\.colorScheme, roomScheme)
         .accessibilityHidden(accessibilityHidden)
-    }
-
-    private func mediaKey(_ key: RoomTrailingKey) -> some View {
-        face(key).environment(\.colorScheme, roomScheme)
     }
 
     @ToolbarContentBuilder
@@ -2032,35 +2022,52 @@ private struct RoomActionBarView: View {
     }
 }
 
-struct PhotoHeaderScrim: View {
-    let subtitle: String
+/// What stands under the Photos title: the count or the date, and the filter in use. It is part of
+/// the page until photographs scroll under it, and only then does it lay a dark ground over them.
+struct PhotoLibraryHeader: View {
+    let header: Centraid_Core_V1_RoomHeader
+    let overPhotos: Bool
+    let onTap: (String) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            GeometryReader { geometry in
-                let headerHeight = max(0, geometry.frame(in: .global).minY)
-                VStack(spacing: 0) {
-                    Surface.tile.opacity(0.7)
-                        .frame(height: headerHeight + geometry.size.height)
-                    LinearGradient(
-                        colors: [Surface.tile.opacity(0.7), .clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 80)
-                }
-                .offset(y: -headerHeight)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-            Text(subtitle)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(header.subtitle)
                 .kitType(.meta)
-                .foregroundStyle(Color.white)
+                .foregroundStyle(overPhotos ? Color.white : Surface.meta)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                 .padding(.horizontal, CentraidGeometry.pageMargin)
                 .accessibilityIdentifier("photo-subtitle")
+            if header.filter.hasChip {
+                RoomFilterChipBar(chip: header.filter.chip, onTap: onTap)
+            }
+        }
+        .background(alignment: .top) {
+            scrim
+                .opacity(overPhotos ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: overPhotos)
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var scrim: some View {
+        GeometryReader { geometry in
+            let barHeight = max(0, geometry.frame(in: .global).minY)
+            VStack(spacing: 0) {
+                Surface.tile.opacity(0.7)
+                    .frame(height: barHeight + geometry.size.height)
+                LinearGradient(
+                    colors: [Surface.tile.opacity(0.7), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 80)
+            }
+            .offset(y: -barHeight)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

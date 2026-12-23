@@ -43,6 +43,7 @@ import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.OwnerPrompt
 import dev.centraid.android.notify.Notify
 import dev.centraid.android.notify.NotifyTaps
+import dev.centraid.android.room.PhotoLibraryChrome
 import dev.centraid.android.room.PhotoViewerChrome
 import dev.centraid.android.room.RoomClient
 import dev.centraid.android.screens.RustRoot
@@ -209,12 +210,13 @@ public class MainActivity : FragmentActivity() {
                 val barsHidden = PhotoViewerChrome.hidden
                 val ground = if (barsHidden) Color.Black else rust.pageGround()
                 val underStatusBar = rust.underStatusBar()
+                val overPhotos = PhotoLibraryChrome.underHeader
                 val view = LocalView.current
                 val darkScheme = centraidDark()
                 SideEffect {
                     WindowCompat.getInsetsController(window, view).apply {
                         val light = !onStage && !darkScheme && !barsHidden
-                        isAppearanceLightStatusBars = light && !underStatusBar
+                        isAppearanceLightStatusBars = light && !(underStatusBar && overPhotos)
                         isAppearanceLightNavigationBars = light
                     }
                 }
