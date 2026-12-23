@@ -485,7 +485,7 @@ struct RoomHeroBlock: View {
     private var markBeside: Bool { hero.hasMark && (checkMarked || (hero.carded && !hero.leading)) }
 
     private var heroBody: some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: checkMarked ? .firstLineCenter : .top, spacing: 14) {
             if markBeside {
                 RoomMarkView(mark: hero.mark, onTap: onTap, size: checkMarked ? 28 : 48, checkLabel: hero.title)
             }
@@ -512,6 +512,7 @@ struct RoomHeroBlock: View {
                     .kitType(markBeside && !checkMarked ? .key : .hero)
                     .foregroundStyle(Surface.ink)
                     .multilineTextAlignment(hero.leading ? .leading : .center)
+                    .alignFirstLineCenter()
                     .accessibilityAddTraits(.isHeader)
                 if !hero.starred.isEmpty {
                     CentraidIconView(iconKey: "Star", tint: accent.text, size: 18, solid: true)
