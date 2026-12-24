@@ -930,6 +930,7 @@ struct RoomSectionBlock: View {
                                 action: { callbacks.tap(section.trailing.selectorID) }
                             )
                             .disabled(!section.trailing.enabled)
+                            .padding(.vertical, largestText ? 0 : -12)
                         } else {
                             Button { callbacks.tap(section.trailing.selectorID) } label: {
                                 Text(section.trailing.label)
