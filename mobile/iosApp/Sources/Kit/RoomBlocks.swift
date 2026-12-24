@@ -2267,6 +2267,8 @@ struct RoomFigureBlock: View {
             Text(column.value)
                 .kitType(.key)
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .foregroundStyle(RoomToneStyle.color(column.tone, scheme: scheme, accent: accent))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
