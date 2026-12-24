@@ -241,6 +241,14 @@ fn the_members_rule_decides_each_class_and_video_originals_never_cross_a_metered
     let film_chunks = names_of(Class::Originals, &film);
     let thumb_chunks = names_of(Class::Thumbnails, &thumb);
 
+    let unread = status(&phone);
+    assert_eq!(
+        waiting(&unread, wire::WaitReason::Wifi),
+        0,
+        "no pass has read the link: {unread:?}"
+    );
+    assert!(waiting(&unread, wire::WaitReason::Window) > 0, "{unread:?}");
+
     let held = drain(&phone, metered(wire::TransferRule::WifiOnly, false));
     assert_eq!(held.stopped, wire::DrainStop::Empty as i32, "{held:?}");
     assert_eq!(held.confirmed_parts, 0, "{held:?}");

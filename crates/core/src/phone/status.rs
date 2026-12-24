@@ -154,7 +154,9 @@ pub fn backup_status(
     let _snapshot = state.check_read_snapshot().map_err(plane_error)?;
     let paired = state.paired_gateway().map_err(plane_error)?;
     let counts = state.blob_status().map_err(plane_error)?;
-    let conditions = Conditions::remembered(plane, plane.asking());
+    let mut conditions = Conditions::remembered(plane, plane.asking());
+    // Until a pass has read the link, nothing may be said to wait for Wi-Fi.
+    conditions.metered &= plane.remembered().is_some();
     let writes = vault
         .map(|vault| vault.read(centraid_vault::clock::writes_and_written_at))
         .transpose()?
