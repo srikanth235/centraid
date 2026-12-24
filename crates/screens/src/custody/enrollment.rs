@@ -90,8 +90,10 @@ pub enum Restored {
         missing: Vec<String>,
     },
     Unreachable,
-    /// No device goes by the code typed.
+    /// The device does not take the code given.
     WrongCode,
+    /// No device was found by the code typed.
+    CodeNotFound,
     /// This phone's copy holds changes the backup does not. Nothing replaced.
     NewerHere,
     /// The gateway answered and holds nothing for these words. Nothing stored.
@@ -128,6 +130,7 @@ impl fmt::Debug for Restored {
             }
             Self::Unreachable => f.write_str("Unreachable"),
             Self::WrongCode => f.write_str("WrongCode"),
+            Self::CodeNotFound => f.write_str("CodeNotFound"),
             Self::NewerHere => f.write_str("NewerHere"),
             Self::NothingHeld => f.write_str("NothingHeld"),
             Self::NotTaken => f.write_str("NotTaken"),
@@ -213,6 +216,7 @@ fn stopped(because: RestoreRefusal) -> Restored {
     match because {
         RestoreRefusal::Unreachable => Restored::Unreachable,
         RestoreRefusal::WrongCode => Restored::WrongCode,
+        RestoreRefusal::CodeNotFound => Restored::CodeNotFound,
         RestoreRefusal::NotTaken => Restored::NotTaken,
         RestoreRefusal::DidNotCheck => Restored::DidNotCheck,
         RestoreRefusal::CantOpen => Restored::CantOpen,

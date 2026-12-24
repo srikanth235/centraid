@@ -138,7 +138,7 @@
             {"name": "BackupRunning", "title": "4 · Backing up"},
             {"name": "BackupConnecting", "title": "4b · Connecting before a backup"},
             {"name": "PairDeviceScan", "title": "2c · Pair by scanning a QR code instead"},
-            {"name": "PairDeviceFailed", "title": "2d · Pair, and the code did not work"},
+            {"name": "PairDeviceFailed", "title": "2d · Pair, and no computer was found with that code"},
             {"name": "PairDeviceWorking", "title": "2e · Pairing, and it can be stopped (#1301)"},
             {"name": "BackupPaired", "title": "3c · Backup, right after pairing (#1301)"},
             {"name": "BackupInSettings", "title": "Backup, opened from Settings (#1301)"},

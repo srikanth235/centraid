@@ -500,7 +500,7 @@ fn a_gateway_that_answered_and_refused_is_not_one_that_did_not_answer_each_refus
         ),
         (
             wire::ErrorCode::PairingCodeNotFound,
-            "That code didn’t work. Type the one your computer shows now, and check both are online.",
+            "Couldn’t find a computer with that code. Type the one it shows now, and check this phone and the computer are both online.",
         ),
         (wire::ErrorCode::PeerUnreachable, silent),
         // Anything this build does not name is read as silence.

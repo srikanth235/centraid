@@ -611,10 +611,10 @@ fn an_unreachable_gateway_or_an_empty_one_keeps_the_words_on_screen_with_the_sen
             restore_answer(&[], &[]),
             "Your computer has no backup for that recovery key. Check it’s the right one.",
         ),
-        // A CODE NO DEVICE GOES BY is named before the connection.
+        // NOTHING ANSWERED TO THE CODE: wrong or offline, in the words pairing uses.
         (
             restore_refused(wire::ErrorCode::PairingCodeNotFound),
-            "That code didn’t work. Type the one your computer shows now.",
+            "Couldn’t find a computer with that code. Type the one it shows now, and check this phone and the computer are both online.",
         ),
         (
             restore_refused(wire::ErrorCode::PairingCodeExpired),

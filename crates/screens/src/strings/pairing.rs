@@ -25,8 +25,8 @@ catalog! {
     plain primary = ("Pair", "Pair");
     plain pairing = ("Pairing with your backup device…", "Pairing with your backup device…");
     plain not_found = (
-        "That code didn’t work. Type the one your computer shows now, and check both are online.",
-        "That code didn’t work. Type the one your computer shows now, and check both are online."
+        "Couldn’t find a computer with that code. Type the one it shows now, and check this phone and the computer are both online.",
+        "Couldn’t find a computer with that code. Type the one it shows now, and check this phone and the computer are both online."
     );
     plain stopping = ("Stopping…", "Stopping…");
     plain paired_with = ("Paired with {name}", "Paired with {name}");

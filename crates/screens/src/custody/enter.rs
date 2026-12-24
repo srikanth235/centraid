@@ -100,6 +100,7 @@ enum Notice {
     None,
     Unreachable,
     WrongCode,
+    CodeNotFound,
     NothingHeld,
     NewerHere,
     NotTaken,
@@ -716,6 +717,7 @@ impl Enter {
                     self.endpoint.clear();
                 }
             }
+            Restored::CodeNotFound => self.back(Notice::CodeNotFound),
             Restored::NewerHere => self.back(Notice::NewerHere),
             Restored::NothingHeld => self.back(Notice::NothingHeld),
             Restored::NotTaken => self.back(Notice::NotTaken),
@@ -1236,6 +1238,7 @@ impl Enter {
             Notice::None => String::new(),
             Notice::Unreachable => self.of_device(&words::restore_unreachable(locale)),
             Notice::WrongCode => crate::strings::pairing::not_taken(locale),
+            Notice::CodeNotFound => crate::strings::pairing::not_found(locale),
             Notice::NothingHeld if self.purpose == Purpose::RestoreHeld => {
                 self.of_device(&words::restore_held_nothing(locale))
             }
