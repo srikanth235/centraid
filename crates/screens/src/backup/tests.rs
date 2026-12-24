@@ -3287,6 +3287,15 @@ mod notification_ask {
         assert!(page.data().notify_ask.is_none(), "an answer is final");
     }
 
+    #[test]
+    fn what_was_done_is_not_said_again_after_a_visit_to_another_tab() {
+        let mut page = opened(Some(wire::NotificationPermission::Granted));
+        just_paired(&mut page);
+        assert_eq!(said(&page.data()), "Paired with Home laptop");
+        page.send(E::TabHidden(wire::TabHidden {}));
+        assert_eq!(said(&page.data()), "");
+    }
+
     /// **THE ASK**: a paired device and a phone never asked show the explanation; "Allow
     /// notifications" asks the one notification service (and nothing else does).
     #[test]

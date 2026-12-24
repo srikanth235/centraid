@@ -1323,6 +1323,12 @@ impl Screen for Backup {
                 self.foreground = false;
                 self.rediscovery.stop()
             }
+            Some(E::TabHidden(_)) => {
+                if matches!(self.notice, Notice::Done(_)) {
+                    self.notice = Notice::None;
+                }
+                Vec::new()
+            }
             Some(E::Left(_)) => self.rediscovery.stop(),
             Some(E::EffectResult(result)) => self.on_result(result, ctx),
             Some(E::OffThreadDone(done)) => {
