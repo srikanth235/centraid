@@ -72,6 +72,7 @@ final class ShelfCopyTests: XCTestCase {
         var buffer: CVPixelBuffer?
         CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_32BGRA, nil, &buffer)
         for frame in 0..<3 {
+            while writer.status == .writing, !input.isReadyForMoreMediaData { await Task.yield() }
             XCTAssertTrue(frames.append(try XCTUnwrap(buffer), withPresentationTime: CMTime(value: Int64(frame), timescale: 10)))
         }
         input.markAsFinished()
