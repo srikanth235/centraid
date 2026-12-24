@@ -997,9 +997,9 @@ private struct ShownWordGroups: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 6) {
             ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 8) {
                         CourtyardMark(group.mark, size: 22)
                         Text(group.label)
@@ -1021,7 +1021,7 @@ private struct ShownWordGroups: View {
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.6)
                             }
-                            .padding(.vertical, 7)
+                            .padding(.vertical, 3)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(cell.accessibilityLabel)
@@ -1030,7 +1030,7 @@ private struct ShownWordGroups: View {
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .kitBorderedCard()
             }

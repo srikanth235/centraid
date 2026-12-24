@@ -46,7 +46,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -244,17 +244,17 @@ internal fun ShownWords(cells: List<WordCell>, groups: List<WordsGroup> = emptyL
 @Composable
 private fun ShownGroups(groups: List<WordsGroup>) {
     val columns = if (rememberLargestText()) GROUP_COLUMNS_LARGEST else WORD_COLUMNS
-    Column(Modifier.fillMaxWidth().testTag("words-shown"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().testTag("words-shown"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         groups.forEachIndexed { at, group ->
             Column(
                 Modifier
                     .fillMaxWidth()
                     .kitBorderedCard()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
                     .testTag("words-group-$at"),
             ) {
                 Row(
-                    Modifier.padding(bottom = 2.dp).semantics(mergeDescendants = true) { },
+                    Modifier.semantics(mergeDescendants = true) { },
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -271,7 +271,7 @@ private fun ShownGroups(groups: List<WordsGroup>) {
                             Row(
                                 Modifier
                                     .weight(1f)
-                                    .padding(vertical = 7.dp)
+                                    .padding(vertical = 3.dp)
                                     .testTag("words-word-${cell.position}")
                                     .clearAndSetSemantics { contentDescription = cell.accessibility_label },
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -282,7 +282,9 @@ private fun ShownGroups(groups: List<WordsGroup>) {
                                     style = kitTextStyle(KitType.Meta),
                                     color = Surface.meta,
                                     textAlign = TextAlign.End,
-                                    modifier = Modifier.width(GROUP_NUMBER),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.widthIn(min = GROUP_NUMBER),
                                 )
                                 Text(
                                     cell.word,
