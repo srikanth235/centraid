@@ -178,12 +178,7 @@ catalog! {
     plain csv_ofx_bank = ("Bank account", "Bank account");
     plain csv_ofx_card = ("Card", "Card");
     plain csv_review_rows = ("Review rows", "Review rows");
-    plain csv_start_title = ("Choose a statement file", "Choose a statement file");
-    plain csv_start_heading = ("Import from a file", "Import from a file");
-    plain csv_start_body = ("Choose a statement saved on this phone. CSV, OFX and QFX files are supported.", "Choose a statement saved on this phone. CSV, OFX and QFX files are supported.");
-    plain csv_start_privacy = ("The file is read for this import preview. Nothing is saved to your transactions until you import.", "The file is read for this import preview. Nothing is saved to your transactions until you import.");
-    plain csv_next_heading = ("What happens next", "What happens next");
-    plain csv_next_body = ("Review the rows and account before importing. If CSV dates are ambiguous, choose their order first.", "Review the rows and account before importing. If CSV dates are ambiguous, choose their order first.");
+    plain csv_start_body = ("Choose a CSV, OFX or QFX statement saved on this phone. Nothing is saved until you import.", "Choose a CSV, OFX or QFX statement saved on this phone. Nothing is saved until you import.");
     plain csv_file_heading = ("File", "File");
     plain csv_file_kinds = ("CSV, OFX or QFX from your bank.", "CSV, OFX or QFX from your bank.");
     plain csv_choose_another = ("Choose another file", "Choose another file");
@@ -302,7 +297,6 @@ catalog! {
     plain rule_position_line = ("{position} · Earlier rules can take priority", "{position} · Earlier rules can take priority");
     plain rule_edit_subtitle = ("Choose what this rule matches and files", "Choose what this rule matches and files");
     plain csv_import = ("Import", "Import");
-    plain csv_eyebrow = ("Money · Import", "Money · Import");
     plain rule_edit_title = ("Edit rule", "Edit rule");
     plain field_rule_match = ("Match", "Match");
     plain match_contains = ("Contains", "Contains");

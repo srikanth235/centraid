@@ -4751,7 +4751,6 @@ impl CsvImportRoom {
         self.remember_layout = false;
     }
 
-    /// The Import start page: the file card, the privacy line and what happens next.
     fn start_page(b: &mut Build<'_>) -> wire::Room {
         let mut pick = blocks::action(
             &mut b.sel,
@@ -4762,20 +4761,15 @@ impl CsvImportRoom {
         );
         pick.primary = true;
         room(wire::RoomKind::PushedPage, IMPORT_CSV)
-            .title(&words::csv_start_title(EN))
+            .title(&words::csv_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(vec![
-                blocks::section(&mut b.sel, "section/invite", &words::csv_start_heading(EN))
+                blocks::section(&mut b.sel, "section/start", "")
                     .style(wire::RoomSectionStyle::Card)
                     .blocks(vec![
                         blocks::prose(&words::csv_start_body(EN)),
                         blocks::action_stack(vec![pick]),
-                        blocks::prose(&words::csv_start_privacy(EN)),
                     ])
-                    .into_block(),
-                blocks::section(&mut b.sel, "section/next", &words::csv_next_heading(EN))
-                    .style(wire::RoomSectionStyle::Card)
-                    .block(blocks::prose(&words::csv_next_body(EN)))
                     .into_block(),
             ])
             .build()
@@ -5462,7 +5456,7 @@ impl RoomScreen for CsvImportRoom {
             blocks_out.push(blocks::action_stack(vec![start_over]));
         }
 
-        let mut frame = room(wire::RoomKind::PushedPage, IMPORT_CSV)
+        room(wire::RoomKind::PushedPage, IMPORT_CSV)
             .title(&if choosing_statement && self.ofx_statement.is_none() {
                 words::csv_choose_account_title(EN)
             } else {
@@ -5470,11 +5464,9 @@ impl RoomScreen for CsvImportRoom {
             })
             .back(&mut b.sel, &words::title(EN))
             .foot(import)
-            .foot_text("", &explanation);
-        if !has_input {
-            frame = frame.subtitle(&words::csv_eyebrow(EN));
-        }
-        frame.ready(blocks_out).build()
+            .foot_text("", &explanation)
+            .ready(blocks_out)
+            .build()
     }
 
     fn on_answer(&mut self, _: &dyn Door, answer: &str) {
