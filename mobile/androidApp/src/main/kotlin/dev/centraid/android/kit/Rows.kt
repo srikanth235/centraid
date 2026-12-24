@@ -136,7 +136,7 @@ public fun CentraidRow(
     @Composable
     fun ColumnScope.TrailingFigure(align: Alignment.Horizontal) {
         if (trailing.isNotEmpty() && onTrailing != null) {
-            KitLink(label = trailing, onClick = onTrailing, modifier = if (align == Alignment.Start) Modifier.offset(x = (-8).dp) else Modifier)
+            KitLink(label = trailing, onClick = onTrailing, modifier = Modifier.offset(x = if (align == Alignment.Start) (-8).dp else 8.dp))
         } else if (trailing.isNotEmpty()) {
             // A trailing WORD with no tone ("Current", "Yesterday") is meta, not a figure.
             val word = !trailingFigure && (trailingTone == RoomTone.ROOM_TONE_UNSPECIFIED || trailingTone == RoomTone.ROOM_TONE_NEUTRAL)

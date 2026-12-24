@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -289,7 +290,8 @@ internal fun RoomFieldView(
     }
     Box(modifier) {
         RoomFieldBody(field, onTap, onChange, Modifier, bringIntoViewBottomInset)
-        Box(Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 6.dp)) {
+        val inset = if (LocalFlatFields.current) Modifier.offset(x = 8.dp) else Modifier.padding(end = 10.dp, bottom = 6.dp)
+        Box(Modifier.align(Alignment.BottomEnd).then(inset)) {
             KitLink(
                 label = accessory.label,
                 onClick = { onTap(accessory.selector_id) },

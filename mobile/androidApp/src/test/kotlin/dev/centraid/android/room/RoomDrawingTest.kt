@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
 import centraid.core.v1.Room
@@ -16,9 +17,11 @@ import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomMoney
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomRepeat
+import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomText
 import centraid.core.v1.RoomTextKind
 import dev.centraid.android.theme.CentraidTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -53,5 +56,19 @@ class RoomDrawingTest {
         val split = RoomFieldGroup(selector_id = "split", row = true, fields = listOf(category, amount))
         show { page(RoomBlock(form = RoomForm(repeats = listOf(RoomRepeat(rows = listOf(split)))))) }
         assertTrue(rule.onNodeWithTag("amount-keypad", useUnmergedTree = true).getUnclippedBoundsInRoot().width >= 2.dp)
+    }
+
+    @Test
+    fun aKeyAtARowsEndEndsWhereTheFiguresDo() {
+        show {
+            page(
+                RoomBlock(row = RoomRow(selector_id = "keyed", title = "Rent", trailing = "Choose category", trailing_selector_id = "choose")),
+                RoomBlock(row = RoomRow(selector_id = "figure", title = "Food", trailing = "₹450")),
+            )
+        }
+        val ends = listOf("Choose category", "₹450").map {
+            rule.onNodeWithText(it, useUnmergedTree = true).getUnclippedBoundsInRoot().right.value
+        }
+        assertEquals(ends[1], ends[0], 0.6f)
     }
 }
