@@ -430,7 +430,7 @@ private fun RoomMoneyField(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 textStyle = kitTextStyle(figure).copy(color = Surface.ink),
                 cursorBrush = SolidColor(Surface.ink),
-                modifier = (if (atLineEnd) Modifier.width(IntrinsicSize.Min) else Modifier.weight(1f))
+                modifier = (if (atLineEnd) Modifier.width(IntrinsicSize.Min).widthIn(min = CARET_WIDTH) else Modifier.weight(1f))
                     .focusRequester(focusRequester)
                     .testTag("${field.selector_id}-keypad")
                     .semantics { contentDescription = field.label.ifEmpty { money.currency } },
@@ -676,6 +676,7 @@ private fun RoomToggleField(
 }
 
 internal val LABELLED_FIELD_MIN = 54.dp
+private val CARET_WIDTH = 2.dp
 
 @Composable
 private fun RoomPickField(
