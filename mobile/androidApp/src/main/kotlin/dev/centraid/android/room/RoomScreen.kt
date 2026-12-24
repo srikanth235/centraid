@@ -96,6 +96,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import centraid.core.v1.Room
 import centraid.core.v1.RoomBack
 import centraid.core.v1.RoomBand
@@ -144,6 +145,7 @@ import dev.centraid.android.kit.SearchClearKey
 import dev.centraid.android.kit.KitPillButton
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
+import dev.centraid.android.kit.OneLineIfClose
 import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.LocalBandSearchKey
 import dev.centraid.android.kit.LocalContentImageCacheScope
@@ -1056,6 +1058,7 @@ internal fun RoomHeaderSlot(
                     maxLines = titleLines,
                     onTextLayout = { titleWraps = it.lineCount > 1 },
                 )
+                    autoSize = OneLineIfClose(titleRung.size.sp),
             }
             if (header.crumbs.isNotEmpty()) RoomCrumbs(header.crumbs, onTap)
             val lead = header.lead

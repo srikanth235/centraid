@@ -4,7 +4,9 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -93,6 +95,29 @@ class RoomHeaderTest {
         assertTrue(title.left >= back.right)
         assertTrue(title.top < back.bottom)
         assertTrue(rule.onNodeWithTag("room-header").getUnclippedBoundsInRoot().height >= 72.dp)
+    }
+
+    @Test
+    fun aKeyBesideATitleThatNearlyFitsDoesNotMoveThePage() {
+        val twin = RoomHeader(title = "Budgets and recurring", back = header.back)
+        val key = RoomKey(selector_id = "add", role = RoomKeyRole.ROOM_KEY_ROLE_ADD, icon = "Plus", label = "New budget", enabled = true)
+        val shown = mapOf(
+            "plain" to twin,
+            "keyed" to twin.copy(keys = listOf(key)),
+            "longer" to twin.copy(title = "Budgets and recurring charges", keys = listOf(key)),
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                Column(Modifier.width(393.dp)) {
+                    shown.forEach { (tag, header) ->
+                        RoomHeaderSlot(RoomKind.ROOM_KIND_PUSHED_PAGE, header, onTap = {}, modifier = Modifier.testTag(tag))
+                    }
+                }
+            }
+        }
+        fun height(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot().height
+        assertEquals(height("plain"), height("keyed"))
+        assertTrue("a title that does not nearly fit wraps", height("longer") > height("plain"))
     }
 
     @Test
