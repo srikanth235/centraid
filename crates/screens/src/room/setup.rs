@@ -256,24 +256,7 @@ pub fn read(
 ) -> State {
     b.watch(&["entity", "origin"]);
     let stores = stores(b, counts);
-    let backup = line
-        .filter(|(_, reading, _)| {
-            !reading.damaged
-                && reading.last_ack_ms.is_some()
-                && reading.records_held()
-                && !reading.destinations.iter().all(|d| d.pair_again)
-        })
-        .and_then(|(line, reading, _)| {
-            reading.destinations.first().map(|d| {
-                fill(
-                    &words::courtyard_backup_detail(EN),
-                    &[
-                        ("device", &crate::backup::line::device_name(EN, d)),
-                        ("status", &line.status),
-                    ],
-                )
-            })
-        });
+    let backup = line.and_then(backup_detail);
     let import = b
         .run(&entity_reads::LAST_IMPORTS, &Args::new())
         .ok()
@@ -293,6 +276,21 @@ pub fn read(
         restored: b.door.device_get(RESTORED).is_some(),
         not_now: not_now(b.door),
     }
+}
+
+fn backup_detail((line, reading, _): &shell::Line) -> Option<String> {
+    let backed_up = !reading.damaged
+        && reading.last_ack_ms.is_some()
+        && reading.records_held()
+        && !reading.destinations.iter().all(|d| d.pair_again);
+    let device = reading.destinations.first().filter(|_| backed_up)?;
+    Some(fill(
+        &words::courtyard_backup_detail(EN),
+        &[
+            ("device", &crate::backup::line::device_name(EN, device)),
+            ("status", &line.status),
+        ],
+    ))
 }
 
 fn not_now(door: &dyn Door) -> u32 {
@@ -568,6 +566,16 @@ impl RoomScreen for Courtyard {
             .backup
             .clone()
             .unwrap_or_else(|| words::first_launch_backups_body(EN));
+        if let Some(line) =
+            line.filter(|line| backed_up != Look::NotNow && shell::tells_ago(&backup_detail, line))
+        {
+            b.clock(move |door, room| {
+                let line = shell::line_now(door, line.1.clone());
+                if let Some(row) = blocks::row_of(room, "courtyard/1") {
+                    row.meta = self::backup_detail(&line).unwrap_or_default();
+                }
+            });
+        }
         let backups = Self::one(
             b,
             1,

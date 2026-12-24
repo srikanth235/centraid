@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -71,6 +73,37 @@ class CourtyardScreensTest {
         for (group in 0 until 4) rule.onNodeWithTag("words-group-$group").assertIsDisplayed()
         rule.onNodeWithTag("words-word-1").assertIsDisplayed()
         rule.onNodeWithTag("words-word-24").assertExists()
+    }
+
+    @Test
+    fun whereElseTheKeyIsStandsUnderTheWordsAndDoesNotMoveThem() {
+        val beside = mutableStateOf("")
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                WordsShowScreen(
+                    WordsShowState(
+                        phase = WordsShowState.Phase.PHASE_SHOW,
+                        title = "Your recovery key",
+                        words = groups().flatMap { it.words },
+                        groups = groups(),
+                        beside_words = beside.value,
+                    ),
+                    onEvent = {},
+                    onDone = {},
+                )
+            }
+        }
+        rule.onNodeWithTag("words-beside").assertDoesNotExist()
+        val words = rule.onNodeWithTag("words-shown").getBoundsInRoot()
+        val title = rule.onNodeWithTag("words-title").getBoundsInRoot()
+
+        beside.value = "Also in this phone\u2019s secure storage only."
+
+        rule.onNodeWithTag("words-beside").assertTextEquals(beside.value)
+        val line = rule.onNodeWithTag("words-beside").getBoundsInRoot()
+        assertEquals(words, rule.onNodeWithTag("words-shown").getBoundsInRoot())
+        assertEquals(10f, (line.top - words.bottom).value, 1f)
+        assertEquals(title.left, line.left)
     }
 
     @Test

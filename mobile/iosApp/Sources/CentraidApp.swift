@@ -161,11 +161,15 @@ private struct ShellRoot: View {
 }
 
 private struct ShellPlaces: View {
-    let shell: ShellModel
+    @ObservedObject var shell: ShellModel
     @ObservedObject var rooms: RoomStore
     @ObservedObject var screens: ScreenStore
+    @Environment(\.scenePhase) private var scenePhase
 
     private var backupSelected: Bool { screens.navigation?.selectedTab == RustScreens.backupTab }
+    private var roomInFront: Bool {
+        scenePhase == .active && !backupSelected && shell.path.isEmpty && shell.sheet == nil
+    }
 
     var body: some View {
         if let issue = screens.vaultIssue {
@@ -181,6 +185,9 @@ private struct ShellPlaces: View {
                 .allowsHitTesting(!backupSelected)
                 .overlay {
                     BackupPlaceView(shell: shell, store: screens)
+                }
+                .task(id: roomInFront ? rooms.agingInstance : nil) {
+                    if roomInFront, let instance = rooms.agingInstance { await rooms.keepTime(of: instance) }
                 }
         }
     }

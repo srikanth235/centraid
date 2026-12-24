@@ -110,7 +110,7 @@
           "boards": [
             {"name": "PhotoDeleteChoice", "title": "Photos, delete a camera roll photo (#1219)"},
             {"name": "PhotosRollGone", "title": "Photos, deleted on your phone (#1219)"},
-            {"name": "RecoveryKey", "title": "1 · Your recovery key (key only on this phone)"},
+            {"name": "RecoveryKey", "title": "1 · Your recovery key"},
             {"name": "RestoreWords", "title": "2 · Restore: typing the 24 words"},
             {"name": "RestoreHeld", "title": "3 · Restore: key came back with the account"},
             {"name": "RestoreHeldNone", "title": "3 · Restore: no backup for the key found on this phone"},

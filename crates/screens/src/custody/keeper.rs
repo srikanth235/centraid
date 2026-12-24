@@ -229,6 +229,9 @@ impl FakeKeeper {
     }
 
     pub fn set_foreground(&self, vault_id: &str, name: &str) {
+        if let Some(secrets) = &self.secrets {
+            secrets.note_front(Some(vault_id));
+        }
         self.lock().foreground = Some(Foreground {
             vault_id: vault_id.to_owned(),
             name: name.to_owned(),

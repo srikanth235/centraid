@@ -492,6 +492,26 @@ impl Section {
 
 pub struct Row(wire::RoomRow);
 
+/// The row `selector` of a built room.
+pub fn row_of<'a>(room: &'a mut wire::Room, selector: &str) -> Option<&'a mut wire::RoomRow> {
+    fn find<'a>(
+        blocks: &'a mut [wire::RoomBlock],
+        selector: &str,
+    ) -> Option<&'a mut wire::RoomRow> {
+        blocks
+            .iter_mut()
+            .find_map(|block| match block.kind.as_mut()? {
+                B::Row(row) => (row.selector_id == selector).then_some(&mut **row),
+                B::Section(section) => find(&mut section.blocks, selector),
+                _ => None,
+            })
+    }
+    match room.state.as_mut()? {
+        wire::room::State::Ready(ready) => find(&mut ready.blocks, selector),
+        _ => None,
+    }
+}
+
 /// A row whose tap is `id`.
 pub fn row(sel: &mut Sel, id: &str, title: &str, handler: Handler) -> Row {
     Row(wire::RoomRow {

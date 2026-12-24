@@ -17,6 +17,7 @@ import centraid.core.v1.RoomEvent
 import centraid.core.v1.RoomOpen
 import centraid.core.v1.RoomLifecycle
 import centraid.core.v1.RoomKind
+import centraid.core.v1.RoomMinute
 import centraid.core.v1.RoomLoading
 import centraid.core.v1.Room
 import centraid.core.v1.RoomRequest
@@ -414,6 +415,14 @@ internal class RoomClient internal constructor(
                 lockTimer = null
                 applyResponse(callLifecycle(RoomLifecycle.Phase.PHASE_IDLE), asker = null)
             }
+        }
+    }
+
+    /** Says the times on [instance] as of now, and again each minute until it is cancelled. */
+    suspend fun keepTime(instance: Long) {
+        while (true) {
+            sendRequest(RoomRequest(send = RoomSend(instance = instance, event = RoomEvent(minute = RoomMinute()))))
+            delay(60_000)
         }
     }
 

@@ -38,8 +38,8 @@ enum BackgroundPasses {
     /// The night shift: minutes, on power, with a network.
     static let processingIdentifier = "org.centraid.upload-pass"
 
-    /// The one-off nudge after a capture or an import: minutes, with a network, and no
-    /// charger to wait for. Its own identifier, or it would replace the night shift.
+    /// The one-off nudge for what is left when the app is closed: minutes, with a network, and
+    /// no charger to wait for. Its own identifier, or it would replace the night shift.
     static let nudgeIdentifier = "org.centraid.nudge-pass"
 
     /// User-initiated long backup run (`BGContinuedProcessingTask`, iOS 26+).
@@ -103,7 +103,7 @@ enum BackgroundPasses {
 
     @MainActor private static var waiters: [UUID: CheckedContinuation<ScreenStore?, Never>] = [:]
 
-    /// WHETHER THE OS TOOK EVERY WINDOW RUST LAST ASKED FOR (`BackgroundProbe`): nil
+    /// WHETHER THE OS TOOK EVERY PERIODIC WINDOW RUST LAST ASKED FOR (`BackgroundProbe`): nil
     /// before the first `ScheduleWindows`, false when Background App Refresh refused one.
     @MainActor private(set) static var registered: Bool?
 
@@ -178,8 +178,14 @@ enum BackgroundPasses {
             }
         }
         answer.refusal = refusals.joined(separator: "; ")
-        registered = answer.refused.isEmpty
+        registered = tookStanding(windows, refused: answer.refused) ?? registered
         return answer
+    }
+
+    /// Whether iOS took every periodic window among `windows`; nil when the one-off came alone.
+    static func tookStanding(_ windows: [Centraid_Core_V1_Window], refused: [String]) -> Bool? {
+        let standing = windows.filter { $0.periodMinutes > 0 }.map(\.name)
+        return standing.isEmpty ? nil : Set(standing).isDisjoint(with: refused)
     }
 
     private static func register(identifier: String, budget: TimeInterval) {
@@ -256,7 +262,7 @@ enum BackgroundPasses {
         } else {
             request = BGAppRefreshTaskRequest(identifier: identifier)
         }
-        // A ONE-OFF (a capture or an import) has no earliest date: iOS may run it as soon as it likes.
+        // A ONE-OFF has no earliest date: iOS may run it as soon as it likes.
         if !oneOff { request.earliestBeginDate = Date(timeIntervalSinceNow: earliestSeconds) }
         // A REFUSAL IS NOT A CRASH. `submit` throws when Background App Refresh
         // is off, and that is a setting, not a bug: the member is told through

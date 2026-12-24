@@ -241,7 +241,10 @@ impl BackupHealth {
                     wire::WaitReason::Gateway
                 } else if conditions.rule == wire::TransferRule::Manual && !conditions.asked {
                     wire::WaitReason::Ask
-                } else if conditions.metered {
+                } else if !conditions
+                    .policy()
+                    .allows(centraid_media::sealed::Class::Originals, false)
+                {
                     wire::WaitReason::Wifi
                 } else {
                     wire::WaitReason::Window

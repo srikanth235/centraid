@@ -47,6 +47,9 @@ const PROGRESS_TIMER: &str = PROGRESS_TIMER_NAME;
 
 /// The name of the timer that re-reads a run that goes on.
 pub const PROGRESS_TIMER_NAME: &str = "backup.progress";
+/// The page says how long ago things happened, so it is drawn again while it stays open.
+const CLOCK_EVERY: Duration = Duration::from_secs(60);
+pub const CLOCK_TIMER: &str = "backup.clock";
 
 /// The registry factory.
 #[must_use]
@@ -363,11 +366,9 @@ impl Backup {
                 // THE PASS SERVICE READS THE SAME CACHE, so it is folded in
                 // before it is told. A rule that stuck is a new constraint on
                 // every window the OS holds: the service asks for them again
-                // and decides a pass, in this call, with no help from the
-                // shell. "Include videos" is read at the next pass and needs no
-                // ask.
+                // and starts a pass, in this call, with no help from the shell.
                 self.secrets.absorb(&ops, answers);
-                if matches!(job, Job::Rule(_)) && answers.iter().all(|answer| answer.ok) {
+                if answers.iter().all(|answer| answer.ok) {
                     self.secrets
                         .conductor()
                         .ask(ctx, wire::pass_asked::Ask::RuleChanged);
@@ -425,6 +426,7 @@ impl Backup {
         self.foreground = true;
         self.found = false;
         self.read(ctx);
+        ctx.start_timer(CLOCK_TIMER, CLOCK_EVERY);
         let mut effects = self.run(Job::Load);
         effects.extend(self.rediscover());
         effects.push(wire::Effect {
@@ -1078,22 +1080,29 @@ impl Backup {
                 .map(|on| {
                     let place = [("place", key.place.as_str())];
                     let short = [("place", key.place_short.as_str())];
-                    let (title, body, agree) = if on {
+                    let (title, body, unsaved, agree) = if on {
                         (
                             backup_home::key_move_on_title(locale),
                             backup_home::key_move_on_body(locale),
+                            backup_home::key_move_on_unsaved(locale),
                             backup_home::key_move_on_label(locale),
                         )
                     } else {
                         (
                             backup_home::key_move_off_title(locale),
                             backup_home::key_move_off_body(locale),
+                            backup_home::key_move_off_unsaved(locale),
                             backup_home::key_move_off_label(locale),
                         )
                     };
+                    let body = fill(&body, &place);
                     wire::Confirm {
                         title: fill(&title, &place),
-                        body: fill(&body, &place),
+                        body: if key.saved {
+                            body
+                        } else {
+                            format!("{body} {unsaved}")
+                        },
                         confirm_label: fill(&agree, &short),
                         destructive: false,
                         warning: String::new(),
@@ -1303,6 +1312,15 @@ impl Screen for Backup {
                 }
                 Vec::new()
             }
+            Some(E::TimerFired(fired)) if fired.timer == CLOCK_TIMER => {
+                if self.foreground {
+                    if let (Some(standing), Some(now)) = (&mut self.standing, ctx.now_ms()) {
+                        standing.now_ms = now;
+                    }
+                    ctx.start_timer(CLOCK_TIMER, CLOCK_EVERY);
+                }
+                Vec::new()
+            }
             // BACK IN THE FOREGROUND: the keychain or the background setting may
             // have been turned off meanwhile, and the key is read from the stores
             // each time.
@@ -1311,6 +1329,12 @@ impl Screen for Backup {
             Some(E::Lifecycle(_)) => {
                 self.foreground = false;
                 self.rediscovery.stop()
+            }
+            Some(E::TabHidden(_)) => {
+                if matches!(self.notice, Notice::Done(_)) {
+                    self.notice = Notice::None;
+                }
+                Vec::new()
             }
             Some(E::Left(_)) => self.rediscovery.stop(),
             Some(E::EffectResult(result)) => self.on_result(result, ctx),

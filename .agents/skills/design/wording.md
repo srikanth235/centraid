@@ -2,6 +2,8 @@
 
 Write for a glance. Give the outcome once and name what the member can do. Use sentence case everywhere, headings and captions included, and never draw words in capitals (owner, #1301). Use a concrete noun and the same name as the destination. Start an action with a verb. Name the “+” key and its form for the action: New for what the member writes (event, reminder, note, transaction, workout), Add for what they bring in (people, documents, Locker items). Keep empty states to one sentence and one useful action. Save full explanations for consent, irreversible decisions and privacy risks.
 
+A message says what happened and what to do, in at most two short sentences. Leave out how it works and anything the title or button already says. Keep what would lose data if the reader didn’t know it (owner, 2026-12-24).
+
 “Photo moved to trash” is enough. For a failure, name the problem and offer “Try again” where it can help ([#805](https://github.com/srikanth235/centraid/issues/805)). Avoid apology, filler, jargon, exception text and claims about work the phone cannot prove. Omit “please”, “successfully”, “simply”, “in order to”, “you can” and “we’re sorry”. Use the middle dot only between short metadata facts.
 
 ## Errors

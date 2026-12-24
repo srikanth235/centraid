@@ -7,7 +7,7 @@ catalog! {
     plain tab_trends = ("Trends", "Trends");
     plain partial_read = ("{day} · Some {store} data may be missing.", "{day} · Some {store} data may be missing.");
     plain review_access = ("Review access", "Review access");
-    plain review_apple = ("In the Health app, tap your profile, then Apps and Services. Choose Centraid to review what it can read. Apple Health keeps read permissions private, so missing data can also mean there are no samples.", "In the Health app, tap your profile, then Apps and Services. Choose Centraid to review what it can read. Apple Health keeps read permissions private, so missing data can also mean there are no samples.");
+    plain review_apple = ("In Health, tap your profile, Apps and Services, then Centraid. Missing data can also mean nothing was recorded.", "In Health, tap your profile, Apps and Services, then Centraid. Missing data can also mean nothing was recorded.");
     plain review_connect = ("In Health Connect, open App permissions and choose Centraid to review what it can read.", "In Health Connect, open App permissions and choose Centraid to review what it can read.");
     plain summary_unavailable = ("No data available", "No data available");
     plain read_from = ("{day} · read from {store}", "{day} · read from {store}");
@@ -53,11 +53,11 @@ catalog! {
     plain fact_lowest_month = ("Lowest month", "Lowest month");
     plain per_day_value = ("{value} a day", "{value} a day");
     plain about_heading = ("About {metric}", "About {metric}");
-    plain about_steps = ("Your phone and watch count steps as you walk. Each day is the total {store} keeps; Centraid reads it and never writes back.", "Your phone and watch count steps as you walk. Each day is the total {store} keeps; Centraid reads it and never writes back.");
-    plain about_sleep = ("Your watch or phone records the time you spend asleep. Each night is the total {store} keeps; Centraid reads it and never writes back.", "Your watch or phone records the time you spend asleep. Each night is the total {store} keeps; Centraid reads it and never writes back.");
-    plain about_energy = ("Your watch estimates the energy you burn moving, on top of resting. Each day is the total {store} keeps; Centraid reads it and never writes back.", "Your watch estimates the energy you burn moving, on top of resting. Each day is the total {store} keeps; Centraid reads it and never writes back.");
-    plain about_exercise = ("Your watch counts the minutes you move briskly. Each day is the total {store} keeps; Centraid reads it and never writes back.", "Your watch counts the minutes you move briskly. Each day is the total {store} keeps; Centraid reads it and never writes back.");
-    plain about_resting_hr = ("Your watch measures your heart while you are still. Each day is the reading {store} keeps; Centraid reads it and never writes back.", "Your watch measures your heart while you are still. Each day is the reading {store} keeps; Centraid reads it and never writes back.");
+    plain about_steps = ("The steps you walk, from your phone and watch.", "The steps you walk, from your phone and watch.");
+    plain about_sleep = ("The time you spend asleep, from your watch or phone.", "The time you spend asleep, from your watch or phone.");
+    plain about_energy = ("The energy you burn moving, on top of resting. Your watch estimates it.", "The energy you burn moving, on top of resting. Your watch estimates it.");
+    plain about_exercise = ("The minutes you move briskly, from your watch.", "The minutes you move briskly, from your watch.");
+    plain about_resting_hr = ("Your heart rate while you are still, from your watch.", "Your heart rate while you are still, from your watch.");
     plain daily_average = ("Daily average", "Daily average");
     plain nightly_average = ("Nightly average", "Nightly average");
     plain versus_above = ("{diff} above your typical day", "{diff} above your typical day");
@@ -79,7 +79,7 @@ catalog! {
     plain connect_title = ("Connect", "Connect");
     plain connect_from = ("From {store}", "From {store}");
     plain connect_heading = ("Your daily totals, kept with you", "Your daily totals, kept with you");
-    plain connect_body = ("Health reads the daily totals {store} keeps, from your watch, phone and apps, into your vault. Nothing is sent back.", "Health reads the daily totals {store} keeps, from your watch, phone and apps, into your vault. Nothing is sent back.");
+    plain connect_body = ("Brings the daily totals from {store} into your vault. Nothing is sent back.", "Brings the daily totals from {store} into your vault. Nothing is sent back.");
     plain connect_steps = ("A total for each day", "A total for each day");
     plain connect_sleep = ("Time asleep each night", "Time asleep each night");
     plain connect_energy_title = ("Active energy and exercise", "Active energy and exercise");
@@ -87,9 +87,9 @@ catalog! {
     plain connect_resting_hr = ("One reading a day", "One reading a day");
     plain connect_vitals = ("Weight, blood pressure, glucose and temperature", "Weight, blood pressure, glucose and temperature");
     plain connect_workouts = ("Each one: kind, time, distance and heart rate", "Each one: kind, time, distance and heart rate");
-    plain connect_note = ("{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.", "{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.");
+    plain connect_note = ("{store} asks about each one next. Change this any time in More.", "{store} asks about each one next. Change this any time in More.");
     plain connect_action = ("Connect to {store}", "Connect to {store}");
-    plain connect_unavailable = ("Health Connect isn’t available on this phone. You can still add weight, blood pressure, glucose, and temperature readings yourself.", "Health Connect isn’t available on this phone. You can still add weight, blood pressure, glucose, and temperature readings yourself.");
+    plain connect_unavailable = ("Health Connect isn’t available on this phone. Add your readings yourself instead.", "Health Connect isn’t available on this phone. Add your readings yourself instead.");
     plain connect_manual = ("Open Vitals", "Open Vitals");
     plain connect_manual_meta = ("Add readings yourself", "Add readings yourself");
     plain follow_health_note = ("Health copies what you allow into your vault on this phone. Nothing is sent back.", "Health copies what you allow into your vault on this phone. Nothing is sent back.");

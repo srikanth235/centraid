@@ -137,6 +137,8 @@ final class RoomStore: ObservableObject {
 
     private var presentedRoom: Centraid_Core_V1_RoomShown? { sheet ?? stage ?? drawer ?? topRoom }
     var frontInstance: UInt64? { presentedRoom?.instance }
+    /// The front room, when it says how long ago something was.
+    var agingInstance: UInt64? { presentedRoom.flatMap { $0.room.tellsTime ? $0.instance : nil } }
 
     private func tell(_ sentence: String?) {
         guard let sentence, !sentence.isEmpty else { return }
@@ -460,6 +462,15 @@ final class RoomStore: ObservableObject {
             self?.lockTimer = nil
             await self?.sendRoomRequest(Self.lifecycleRequest(.idle), quiet: true)
         }
+    }
+
+    var waitForMinute: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(60)) }
+
+    /// Says the times on `instance` as of now, and again each minute until the task is cancelled.
+    func keepTime(of instance: UInt64) async {
+        repeat {
+            await sendRoomRequest(Self.roomSend(instance: instance, event: .minute(.init())), instance: instance, quiet: true)
+        } while (try? await waitForMinute()) != nil && !Task.isCancelled
     }
 
     private func observeStoreAccess() async {

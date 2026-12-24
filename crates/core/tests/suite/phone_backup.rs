@@ -329,6 +329,10 @@ fn the_members_rule_decides_each_class_and_video_originals_never_cross_a_metered
         1,
         "the film waits for a link that is not metered"
     );
+    owned_photo(&phone, "a photograph the rule lets cross", 20_000);
+    let added = status(&phone);
+    assert_eq!(waiting(&added, wire::WaitReason::Wifi), 1, "{added:?}");
+    assert!(waiting(&added, wire::WaitReason::Window) > 0, "{added:?}");
 
     // ON AN UNMETERED LINK THE FILM CROSSES TOO.
     let home_again = drain(&phone, at_home());

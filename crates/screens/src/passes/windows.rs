@@ -13,6 +13,7 @@
 
 use centraid_api_proto::core_v1 as wire;
 
+use super::conductor::Registration;
 use super::rule::TransferRule;
 
 /// v0's unique name for the periodic work, kept: a rename would orphan what a
@@ -56,7 +57,7 @@ pub fn night_shift() -> wire::Window {
     }
 }
 
-/// After a capture or an import: as soon as the rule's own floor allows.
+/// For what is left when the app is closed: as soon as the rule's own floor allows.
 #[must_use]
 pub fn nudge(rule: TransferRule) -> wire::Window {
     wire::Window {
@@ -67,7 +68,7 @@ pub fn nudge(rule: TransferRule) -> wire::Window {
 }
 
 /// Every window kept scheduled under `rule`. The one-off nudge is not among
-/// them: it is asked for once, by an import.
+/// them: it is asked for once, when the app is closed with something left to send.
 #[must_use]
 pub fn standing(rule: TransferRule) -> Vec<wire::Window> {
     vec![periodic(rule), night_shift()]
@@ -91,6 +92,17 @@ pub fn schedule_nudge(rule: TransferRule) -> wire::Effect {
             windows: vec![nudge(rule)],
         })),
     }
+}
+
+/// Which standing windows the platform took. `None` when it answered for the one-off window alone,
+/// which says nothing of them: refused, what it was for waits for the periodic one.
+#[must_use]
+pub fn registration(answer: &wire::WindowsScheduled) -> Option<Registration> {
+    let took = |name: &str| answer.taken.iter().any(|taken| taken == name);
+    (!took(NUDGE) && !answer.refused.iter().any(|refused| refused == NUDGE)).then(|| Registration {
+        short: took(PERIODIC),
+        long: took(NIGHT),
+    })
 }
 
 #[cfg(test)]
@@ -123,6 +135,24 @@ mod tests {
     fn the_night_shift_needs_the_charger_and_wifi() {
         assert!(night_shift().requires_charging);
         assert_eq!(night_shift().link, wire::WindowLink::Unmetered as i32);
+    }
+
+    #[test]
+    fn an_answer_for_the_one_off_window_says_nothing_of_the_standing_ones() {
+        let answer = |taken: &[&str], refused: &[&str]| wire::WindowsScheduled {
+            taken: taken.iter().map(|&name| name.to_owned()).collect(),
+            refused: refused.iter().map(|&name| name.to_owned()).collect(),
+            refusal: String::new(),
+        };
+        assert_eq!(registration(&answer(&[NUDGE], &[])), None);
+        assert_eq!(registration(&answer(&[], &[NUDGE])), None);
+        assert_eq!(
+            registration(&answer(&[PERIODIC], &[NIGHT])),
+            Some(Registration {
+                short: true,
+                long: false
+            })
+        );
     }
 
     #[test]

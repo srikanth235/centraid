@@ -53,6 +53,7 @@ import org.centraid.android.kit.Surface
 import org.centraid.android.kit.navigationFootPadding
 import org.centraid.android.room.roomGround
 import org.centraid.android.kit.TransferScreen
+import org.centraid.android.room.KeepTime
 import org.centraid.android.room.LocalNotice
 import org.centraid.android.room.LocalRoomTyping
 import org.centraid.android.room.RoomClient
@@ -307,6 +308,7 @@ internal class RustRoot(private val lastAppearance: String) {
         val active by roomClient.activeTab.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
         val unders by roomClient.underSheets.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
         val top = tabs[active]
+        KeepTime(roomClient, top)
         val under = unders[active]?.takeIf { top?.room?.kind.drawsOver() }
         val shown = under ?: top
         val room = shown?.room

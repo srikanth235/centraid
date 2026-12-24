@@ -38,7 +38,7 @@ struct BackupCheckView: View {
                         VStack(spacing: 0) {
                             ForEach(state.rows, id: \.gatewayID) { row in
                                 if state.running {
-                                    RunningCheckRow(row: row, fraction: Double(state.fraction))
+                                    RunningCheckRow(row: row, heading: state.heading, fraction: Double(state.fraction))
                                 } else {
                                     CheckRowView(row: row)
                                 }
@@ -148,6 +148,7 @@ private struct CheckRowView: View {
 
 private struct RunningCheckRow: View {
     let row: Centraid_Core_V1_BackupCheckRow
+    let heading: String
     let fraction: Double
 
     var body: some View {
@@ -163,7 +164,7 @@ private struct RunningCheckRow: View {
                     Text(row.detail).kitType(.meta).foregroundStyle(Surface.meta)
                 }
             }
-            KitProgressBar(fraction: fraction, height: 6)
+            KitProgressBar(label: heading, fraction: fraction, height: 6)
                 .accessibilityIdentifier(BackupCheckControls.bar)
         }
         .padding(.horizontal, 14)

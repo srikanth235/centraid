@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 use centraid_api_proto::core_v1 as wire;
 use centraid_gateway::client::ClientError;
 use centraid_gateway::rules::code::Refusal;
-use centraid_media::sealed::{Class, Name};
+pub use centraid_media::sealed::Class;
+use centraid_media::sealed::Name;
 use centraid_vault::Vault;
 use centraid_vault::backup::PlaneError;
 use centraid_vault::backup::engine::{self, Env, GatewayPass, Link, Policy, Stop};
@@ -825,14 +826,20 @@ pub(crate) fn flush_now(
         stopped: stop_of(&stops).unwrap_or_else(|| connection_stop(&outcome)) as i32,
         acked_at_ms: status.acked_at_ms,
         classes: status.classes,
-        retry_after_ms: retry_after_ms(handle.plane()),
+        retry_after_ms: retry_after_ms(handle.plane(), &stops),
         ..Default::default()
     })
 }
 
-fn retry_after_ms(plane: &Plane) -> u64 {
+fn retry_after_ms(plane: &Plane, stops: &[Stop]) -> u64 {
+    let held = stops
+        .iter()
+        .any(|stop| matches!(stop, Stop::Frozen | Stop::Busy));
     plane
-        .with_contact(|contact| contact.retry_after())
+        .with_contact(|contact| {
+            contact.ended(held);
+            contact.retry_after()
+        })
         .map_or(0, |wait| {
             u64::try_from(wait.as_millis()).unwrap_or(u64::MAX).max(1)
         })
@@ -1256,7 +1263,7 @@ fn pass(
         classes: status.classes,
         restore_more,
         restore_waiting,
-        retry_after_ms: retry_after_ms(plane),
+        retry_after_ms: retry_after_ms(plane, &stops),
     })
 }
 

@@ -71,6 +71,8 @@ pub(crate) struct Cancellation {
     file_generation: Option<u64>,
     /// A pass stops for the member's check.
     pass: bool,
+    /// A check stops when the member asks.
+    check: bool,
 }
 
 impl Cancellation {
@@ -78,10 +80,18 @@ impl Cancellation {
         Self { pass: true, ..self }
     }
 
+    fn of_a_check(self) -> Self {
+        Self {
+            check: true,
+            ..self
+        }
+    }
+
     pub(crate) fn check(&self) -> Result<()> {
         let state = self.state.upgrade().ok_or(CoreError::Closed)?;
         state.check_open()?;
         if self.pass && state.turns.check_asked()
+            || self.check && state.check_progress.stop_asked()
             || self.file_generation.is_some_and(|generation| {
                 generation != state.file_generation.load(Ordering::SeqCst)
             })
@@ -1215,6 +1225,7 @@ impl HandleState {
             request_id,
             file_generation: Some(self.file_generation.load(Ordering::SeqCst)),
             pass: false,
+            check: false,
         }
     }
 
@@ -2134,6 +2145,7 @@ impl HandleState {
             request_id,
             file_generation: Some(self.file_generation.load(Ordering::SeqCst)),
             pass: false,
+            check: false,
         };
 
         // THE FAULT-INJECTION DOOR, behind a feature that is never on in a
@@ -3022,7 +3034,7 @@ impl HandleState {
                 keyring,
                 request,
                 &runtime,
-                cancellation,
+                &cancellation.clone().of_a_check(),
                 &self.check_progress,
             )
         })
@@ -3052,7 +3064,7 @@ impl HandleState {
             keyring,
             request,
             runtime,
-            cancellation,
+            &cancellation.clone().of_a_check(),
             &self.check_progress,
         )
         .map(|_| ())

@@ -12,10 +12,7 @@ catalog! {
     );
     plain paste_label = ("Pairing code", "Pairing code");
     plain code_example = ("K7QM-4XPD", "K7QM-4XPD");
-    plain code_malformed = (
-        "That isn’t a pairing code. It is 8 letters and numbers, like K7QM-4XPD. Check it and type it again.",
-        "That isn’t a pairing code. It is 8 letters and numbers, like K7QM-4XPD. Check it and type it again."
-    );
+    plain code_malformed = ("Type all 8 letters and numbers, like K7QM-4XPD.", "Type all 8 letters and numbers, like K7QM-4XPD.");
     plain scan = ("Scan QR code", "Scan QR code");
     plain photo = ("Choose a photo", "Choose a photo");
     plain photo_unread = (
@@ -24,10 +21,7 @@ catalog! {
     );
     plain primary = ("Pair", "Pair");
     plain pairing = ("Pairing with your backup device…", "Pairing with your backup device…");
-    plain not_found = (
-        "Couldn’t find a computer with that code. Type the one it shows now, and check this phone and the computer are both online.",
-        "Couldn’t find a computer with that code. Type the one it shows now, and check this phone and the computer are both online."
-    );
+    plain not_found = ("Couldn’t find a computer with that code. Check the code, and that both are online.", "Couldn’t find a computer with that code. Check the code, and that both are online.");
     plain stopping = ("Stopping…", "Stopping…");
     plain paired_with = ("Paired with {name}", "Paired with {name}");
     plain paired_title = ("Check it’s your backup device", "Check it’s your backup device");
@@ -41,14 +35,8 @@ catalog! {
         "Make a vault on this phone first, then pair it with your backup device."
     );
     plain words_action = ("Enter your recovery key", "Enter your recovery key");
-    plain unreachable = (
-        "Your backup device didn’t answer. Check it is awake and on the same network as this phone, then try again.",
-        "Your backup device didn’t answer. Check it is awake and on the same network as this phone, then try again."
-    );
-    plain not_a_code = (
-        "That isn’t a code from your backup device. Check it and type it again, or run “centraid-gateway pair” for a new one.",
-        "That isn’t a code from your backup device. Check it and type it again, or run “centraid-gateway pair” for a new one."
-    );
+    plain unreachable = ("Your backup device didn’t answer. Check it’s awake and on the same network, then try again.", "Your backup device didn’t answer. Check it’s awake and on the same network, then try again.");
+    plain not_a_code = ("That isn’t a pairing code. Run “centraid-gateway pair” on the computer for a new one.", "That isn’t a pairing code. Run “centraid-gateway pair” on the computer for a new one.");
     plain not_taken = (
         "That code didn’t work. Type the one your computer shows now.",
         "That code didn’t work. Type the one your computer shows now."
@@ -72,8 +60,8 @@ catalog! {
     plain they_match = ("They match", "They match");
     plain they_differ = ("They don’t match", "They don’t match");
     plain mismatch_title = ("Not paired", "Not paired");
-    plain mismatch_body = ("The safety numbers didn’t match, so this phone forgot that computer. It may keep an encrypted copy of what was already backed up, which it can’t open without your recovery key.", "The safety numbers didn’t match, so this phone forgot that computer. It may keep an encrypted copy of what was already backed up, which it can’t open without your recovery key.");
-    plain mismatch_unrevoked = ("The safety numbers didn’t match, so this phone forgot that computer. It may keep an encrypted copy of what was already backed up, which it can’t open without your recovery key. It may also still accept this phone until you remove this phone on it.", "The safety numbers didn’t match, so this phone forgot that computer. It may keep an encrypted copy of what was already backed up, which it can’t open without your recovery key. It may also still accept this phone until you remove this phone on it.");
+    plain mismatch_body = ("This phone forgot that computer. It may keep an encrypted copy, which it can’t open.", "This phone forgot that computer. It may keep an encrypted copy, which it can’t open.");
+    plain mismatch_unrevoked = ("This phone forgot that computer. It may keep an encrypted copy, which it can’t open. Remove this phone there too.", "This phone forgot that computer. It may keep an encrypted copy, which it can’t open. Remove this phone there too.");
     plain mismatch_failed = ("Couldn’t forget that computer. Try again.", "Couldn’t forget that computer. Try again.");
     plain forgetting = ("Forgetting that computer…", "Forgetting that computer…");
     plain guide_title = ("Set up your computer", "Set up your computer");

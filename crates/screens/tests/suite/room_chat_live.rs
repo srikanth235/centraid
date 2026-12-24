@@ -800,15 +800,18 @@ fn a_phone_holding_a_model_the_release_cannot_use_says_chat_needs_a_newer_one() 
     assert_eq!(setup.phase(), wire::RoomChatPhase::UpdateNeeded);
     assert_eq!(setup.title, "Chat needs a newer model");
     assert!(
-        setup
-            .body
-            .starts_with("This version can\u{2019}t use the model on this phone any more."),
+        setup.body.starts_with("This version needs a new model, "),
         "{}",
         setup.body
     );
     assert!(setup.size_label.is_empty());
-    assert!(setup.body.contains("The new one is "), "{}", setup.body);
-    assert!(setup.body.contains("MB;"), "{}", setup.body);
+    assert!(
+        setup
+            .body
+            .ends_with(" MB. The old one goes once it arrives."),
+        "{}",
+        setup.body
+    );
     action(&setup.actions, "Download on Wi\u{2011}Fi");
     action(&setup.actions, "Use cellular instead");
 }

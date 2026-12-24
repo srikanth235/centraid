@@ -178,7 +178,7 @@ catalog! {
     plain update_ready = ("A newer model is ready", "A newer model is ready");
     plain update = ("Update", "Update");
     plain update_needed_title = ("Chat needs a newer model", "Chat needs a newer model");
-    plain update_needed_body = ("This version can’t use the model on this phone any more. The new one is {size}; the old one goes once it arrives.", "This version can’t use the model on this phone any more. The new one is {size}; the old one goes once it arrives.");
+    plain update_needed_body = ("This version needs a new model, {size}. The old one goes once it arrives.", "This version needs a new model, {size}. The old one goes once it arrives.");
     plain photo_unavailable = ("This model can’t read photos.", "This model can’t read photos.");
     plain load_failed = ("Chat couldn’t start on this phone.", "Chat couldn’t start on this phone.");
     plain image_attachment = ("Photo", "Photo");

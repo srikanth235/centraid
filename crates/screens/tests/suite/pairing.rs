@@ -338,7 +338,7 @@ fn the_code_is_trimmed_the_terminals_pair_label_is_dropped_and_nothing_else_is_j
     assert_eq!(failed.phase, Phase::Failed as i32);
     assert_eq!(
         failed.notice,
-        "That isn’t a code from your backup device. Check it and type it again, or run “centraid-gateway pair” for a new one."
+        "That isn’t a pairing code. Run “centraid-gateway pair” on the computer for a new one."
     );
 }
 
@@ -484,7 +484,7 @@ fn a_gateway_that_answered_and_refused_is_not_one_that_did_not_answer_each_refus
  {
     // #1047 E5: a spent or unknown pairing code is not "your gateway did not
     // answer", which would send a member to wake a gateway that is awake.
-    let silent = "Your backup device didn’t answer. Check it is awake and on the same network as this phone, then try again.";
+    let silent = "Your backup device didn’t answer. Check it’s awake and on the same network, then try again.";
     for (code, sentence) in [
         (
             wire::ErrorCode::Unauthorized,
@@ -492,7 +492,7 @@ fn a_gateway_that_answered_and_refused_is_not_one_that_did_not_answer_each_refus
         ),
         (
             wire::ErrorCode::InvalidRequest,
-            "That isn’t a code from your backup device. Check it and type it again, or run “centraid-gateway pair” for a new one.",
+            "That isn’t a pairing code. Run “centraid-gateway pair” on the computer for a new one.",
         ),
         (
             wire::ErrorCode::PairingCodeExpired,
@@ -500,7 +500,7 @@ fn a_gateway_that_answered_and_refused_is_not_one_that_did_not_answer_each_refus
         ),
         (
             wire::ErrorCode::PairingCodeNotFound,
-            "Couldn’t find a computer with that code. Type the one it shows now, and check this phone and the computer are both online.",
+            "Couldn’t find a computer with that code. Check the code, and that both are online.",
         ),
         (wire::ErrorCode::PeerUnreachable, silent),
         // Anything this build does not name is read as silence.
@@ -532,7 +532,7 @@ fn a_gateway_that_answered_and_refused_is_not_one_that_did_not_answer_each_refus
     );
     assert_eq!(
         state(&driver, id).notice,
-        "Your backup device didn’t answer. Check it is awake and on the same network as this phone, then try again."
+        "Your backup device didn’t answer. Check it’s awake and on the same network, then try again."
     );
 
     // THE MEMBER CAN TYPE A NEW CODE straight into the failed screen.
@@ -935,7 +935,7 @@ fn the_main_field_is_the_short_code_with_eight_cells_and_an_incomplete_one_is_no
     assert_eq!(wrong.phase, Phase::Waiting as i32);
     assert_eq!(
         wrong.notice,
-        "That isn’t a pairing code. It is 8 letters and numbers, like K7QM-4XPD. Check it and type it again."
+        "Type all 8 letters and numbers, like K7QM-4XPD."
     );
     assert_eq!(wrong.payload, "K7QM");
 
@@ -955,7 +955,7 @@ fn a_pasted_pairing_text_pairs_at_once_and_never_shows_in_the_code_field() {
     assert_eq!(failed.phase, Phase::Failed as i32);
     assert_eq!(
         failed.notice,
-        "That isn’t a code from your backup device. Check it and type it again, or run “centraid-gateway pair” for a new one."
+        "That isn’t a pairing code. Run “centraid-gateway pair” on the computer for a new one."
     );
 }
 
@@ -1058,17 +1058,11 @@ fn a_forget_the_core_refuses_keeps_the_paired_page_and_says_so() {
 
 #[test]
 fn they_dont_match_forgets_the_pairing_and_says_what_the_computer_may_keep() {
-    for (revoked, rest) in [
-        (true, ""),
-        (
-            false,
-            " It may also still accept this phone until you remove this phone on it.",
-        ),
-    ] {
+    for (revoked, rest) in [(true, ""), (false, " Remove this phone there too.")] {
         they_dont_match(
             revoked,
             &format!(
-                "The safety numbers didn’t match, so this phone forgot that computer. It may keep an encrypted copy of what was already backed up, which it can’t open without your recovery key.{rest}"
+                "This phone forgot that computer. It may keep an encrypted copy, which it can’t open.{rest}"
             ),
         );
     }

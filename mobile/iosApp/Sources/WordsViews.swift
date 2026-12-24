@@ -578,10 +578,21 @@ struct WordsShowView: View {
             ) {
                 WordsHead(title: state.title, lead: state.body)
 
-                if !state.groups.isEmpty {
-                    ShownWordGroups(groups: state.groups)
-                } else if !state.words.isEmpty {
-                    ShownWords(cells: state.words)
+                if !state.words.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if state.groups.isEmpty {
+                            ShownWords(cells: state.words)
+                        } else {
+                            ShownWordGroups(groups: state.groups)
+                        }
+                        if !state.besideWords.isEmpty {
+                            Text(state.besideWords)
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("words-beside")
+                        }
+                    }
                 }
 
                 WordsNotice(notice: state.notice)
@@ -986,9 +997,9 @@ private struct ShownWordGroups: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 6) {
             ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 8) {
                         CourtyardMark(group.mark, size: 22)
                         Text(group.label)
@@ -1010,7 +1021,7 @@ private struct ShownWordGroups: View {
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.6)
                             }
-                            .padding(.vertical, 7)
+                            .padding(.vertical, 3)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(cell.accessibilityLabel)
@@ -1019,7 +1030,7 @@ private struct ShownWordGroups: View {
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .kitBorderedCard()
             }

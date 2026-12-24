@@ -498,14 +498,11 @@ fn the_sentence_under_lock_locker_follows_the_choice() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "settings-locker-words");
     let (settings, said) = settings_text(&handle, "ios");
-    assert!(
-        said.contains("Locker locks when you leave the app, and"),
-        "{said}"
-    );
+    assert!(said.contains("Locks when you leave the app, or"), "{said}");
     super::room_support::change_option(&handle, settings.instance, "choice/locker-lock", "minute");
     let (_, said) = settings_text(&handle, "ios");
     assert!(
-        said.contains("Locker locks 1 minute after you leave the app, and"),
+        said.contains("Locks 1 minute after you leave, or"),
         "{said}"
     );
 }

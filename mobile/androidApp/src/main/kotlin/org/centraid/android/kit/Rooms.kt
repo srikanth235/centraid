@@ -8,7 +8,9 @@ import centraid.core.v1.StatusKind
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.AnimatedVisibility
@@ -742,21 +744,26 @@ public fun Modifier.kitStatusPill(acts: Boolean = true, refused: Boolean = false
 public fun statusLineFades(kind: StatusKind, screenReaderOn: Boolean): Boolean =
     kind == StatusKind.STATUS_KIND_DONE && !screenReaderOn
 
+/**
+ * THE MESSAGE THAT WENT, by itself or by a swipe. Kept while a page covers this one, so it does not
+ * come back with the page.
+ */
 @Composable
-internal fun rememberStatusLineShown(sentence: String, action: String, kind: StatusKind, seq: Long): Boolean {
+private fun rememberGoneMessage(message: String, kind: StatusKind): MutableState<String?> {
     val context = LocalContext.current
     val screenReaderOn = remember(context) {
         (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager)?.isTouchExplorationEnabled == true
     }
-    var shown by remember(sentence, action, kind, seq) { mutableStateOf(true) }
-    LaunchedEffect(sentence, action, kind, seq, screenReaderOn) {
-        shown = true
+    val gone = rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(message, kind, screenReaderOn) {
+        if (gone.value == message) return@LaunchedEffect
+        gone.value = null
         if (statusLineFades(kind, screenReaderOn)) {
             delay(CentraidGeometry.STATUS_FADE_SECONDS * 1000L)
-            shown = false
+            gone.value = message
         }
     }
-    return shown
+    return gone
 }
 
 /** Any status line goes on a swipe down or sideways, and for a screen reader on a "Dismiss" action. */
@@ -789,15 +796,15 @@ public fun StatusLine(
     onAct: (() -> Unit)? = null,
 ) {
     if (line == null || line.sentence.isEmpty()) return
-    val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
-    var dismissed by remember(line.sentence, line.action_label, line.kind, line.seq) { mutableStateOf(false) }
-    AnimatedVisibility(visible = shown && !dismissed, modifier = modifier, exit = fadeOut()) {
+    val message = "${line.seq} ${line.kind} ${line.sentence} ${line.action_label}"
+    var gone by rememberGoneMessage(message, line.kind)
+    AnimatedVisibility(visible = gone != message, modifier = modifier, exit = fadeOut()) {
     Box(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
     val below = statusVerbStandsBelow(line.action_label) && onAct != null
     val pill = Modifier
         .kitStatusPill(acts = line.action_label.isNotEmpty() && onAct != null && !below, refused = line.refused, card = below)
         .testTag("room-status-line")
-        .statusDismissible(line.seq) { dismissed = true }
+        .statusDismissible(message) { gone = message }
     if (below && onAct != null) {
         Column(pill) {
             KitText(line.sentence, KitType.Row, Surface.ink)
@@ -898,6 +905,7 @@ public fun ProgressStatusLine(
         }
         if (permille != null) {
             KitProgressBar(
+                label = sentence,
                 fraction = permille.coerceIn(0, 1000) / 1000f,
                 ink = "textSoft",
                 modifier = Modifier.padding(top = 4.dp),

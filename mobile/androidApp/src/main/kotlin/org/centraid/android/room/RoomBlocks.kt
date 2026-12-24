@@ -2312,7 +2312,7 @@ internal fun RoomProgressBlock(
                 CourtyardLoader(size = 40.dp, description = progress.label)
             }
         } else {
-            KitProgressBar(fraction = fraction, height = 6.dp)
+            KitProgressBar(label = progress.label, fraction = fraction, height = 6.dp)
         }
     }
 }

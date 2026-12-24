@@ -65,6 +65,9 @@ message Room {
   string foot_note = 63;
   // The caption leads in bold and the note follows it, both above the foot button (the album picker's count).
   bool foot_intro = 65;
+  // The page says how long ago something was, so it grows old while it stands: a shell that has it
+  // in front, with Centraid open, sends `RoomMinute` when it comes to the front and each minute after.
+  bool tells_time = 66;
   reserved 64;
   reserved "plain_page";
 }
@@ -2192,10 +2195,14 @@ message RoomEvent {
     ShellEffectResult effect_result = 5;
     // The member swiped the sheet or stage away: the room closes as its back would.
     RoomDismissed dismissed = 60;
+    RoomMinute minute = 61;
   }
 }
 
 message RoomDismissed {}
+
+// Say the times on this page as of now (`Room.tells_time`). Nothing is shown when no word changed.
+message RoomMinute {}
 
 message RoomTap {
   string selector_id = 1;

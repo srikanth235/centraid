@@ -334,6 +334,8 @@ private fun SpinnerRow(label: String, modifier: Modifier, ring: String, words: S
  */
 @Composable
 public fun KitProgressBar(
+    /** What is under way, for a screen reader: the words the bar stands under. */
+    label: String,
     fraction: Float,
     modifier: Modifier = Modifier,
     ink: String = "accent",
@@ -351,7 +353,10 @@ public fun KitProgressBar(
             .height(height)
             .clip(shape)
             .background(centraidColor(if (onStage) "onStageSoft" else "bgSunken"))
-            .semantics { progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f) },
+            .semantics {
+                contentDescription = label
+                progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
+            },
     ) {
         Box(
             Modifier

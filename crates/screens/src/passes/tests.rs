@@ -61,6 +61,7 @@ struct Sim {
     order: Vec<String>,
     streamed: Vec<(String, Vec<wire::NeedBytes>)>,
     scheduled: usize,
+    nudged: usize,
     long_runs: Vec<bool>,
     done: Vec<(String, bool)>,
     timers: Vec<(String, Duration)>,
@@ -90,6 +91,7 @@ impl Sim {
             order: Vec::new(),
             streamed: Vec::new(),
             scheduled: 0,
+            nudged: 0,
             long_runs: Vec::new(),
             done: Vec::new(),
             timers: Vec::new(),
@@ -140,8 +142,12 @@ impl Sim {
                     self.streamed.push((vault, needs));
                     self.conductor.streamed(landed, self.progressed_bytes)
                 }
-                Action::Schedule | Action::Nudge => {
+                Action::Schedule => {
                     self.scheduled += 1;
+                    Vec::new()
+                }
+                Action::Nudge => {
+                    self.nudged += 1;
                     Vec::new()
                 }
                 Action::LongRun(start) => {
@@ -367,12 +373,11 @@ fn the_rule_and_the_link_cross_with_every_pass_and_an_unknown_reading_is_the_exp
 }
 
 #[test]
-fn commits_imports_and_immediate_requests_flush_records() {
+fn commits_and_immediate_requests_flush_records() {
     let mut sim = Sim::new(vec![held("a", true)]);
     for (reason, deadline) in [
         (Reason::SessionOpened, 0),
         (Reason::BecameActive, 0),
-        (Reason::AfterImport, 0),
         (Reason::Scheduled, 30_000),
         (Reason::BackUpNow, 0),
         (Reason::EnteredBackground, 25_000),
@@ -383,10 +388,7 @@ fn commits_imports_and_immediate_requests_flush_records() {
         sim.run(actions);
     }
     let snapshots: Vec<_> = sim.requests().iter().map(|r| r.wants_snapshot).collect();
-    assert_eq!(
-        snapshots,
-        [false, false, true, false, true, true, true, true]
-    );
+    assert_eq!(snapshots, [false, false, false, true, true, true, true]);
     let forcing: Vec<_> = Reason::ALL
         .into_iter()
         .filter(|r| r.wants_snapshot())
@@ -395,7 +397,6 @@ fn commits_imports_and_immediate_requests_flush_records() {
         forcing,
         [
             Reason::AfterCommit,
-            Reason::AfterImport,
             Reason::BackUpNow,
             Reason::EnteredBackground,
             Reason::Restored,
@@ -577,7 +578,7 @@ fn local_candidates_are_ingested_even_when_no_gateway_can_be_reached() {
             ..Default::default()
         })
     });
-    let actions = sim.conductor.trigger(Reason::AfterImport, 0);
+    let actions = sim.conductor.trigger(Reason::AfterCommit, 0);
     sim.run(actions);
     assert_eq!(sim.streamed, [("a".to_owned(), vec![expected])]);
     assert_eq!(sim.seen.len(), 2);
@@ -599,7 +600,7 @@ fn provider_failures_that_advance_the_core_wait_queue_reach_older_candidates() {
         }
     });
     sim.land = Box::new(|_| 0);
-    let actions = sim.conductor.trigger(Reason::AfterImport, 0);
+    let actions = sim.conductor.trigger(Reason::AfterCommit, 0);
     sim.run(actions);
     assert_eq!(sim.streamed.len(), 3);
     assert_eq!(sim.seen.len(), 4);
@@ -811,6 +812,181 @@ fn leaving_the_app_arms_the_windows_again() {
     sim.run(actions);
 }
 
+fn stopped(stop: wire::DrainStop) -> wire::DrainResponse {
+    wire::DrainResponse {
+        stopped: stop as i32,
+        ..Default::default()
+    }
+}
+
+fn records_behind() -> wire::ClassStatus {
+    wire::ClassStatus {
+        class: wire::BackupClass::Records as i32,
+        owed: 1,
+        ..Default::default()
+    }
+}
+
+fn photos_wait(reason: wire::WaitReason) -> wire::ClassStatus {
+    wire::ClassStatus {
+        class: wire::BackupClass::Originals as i32,
+        owed: 3,
+        waiting: vec![wire::Waiting {
+            reason: reason as i32,
+            count: 3,
+        }],
+        ..Default::default()
+    }
+}
+
+/// How many one-off windows leaving the app asked for, when the pass came to `answer`.
+fn asked_on_leaving(answer: &Drained, on: &wire::LinkChanged) -> usize {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    let told = sim.conductor.link_changed(on);
+    sim.run(told);
+    let answer = answer.clone();
+    sim.answer = Box::new(move |_| answer.clone());
+    let leaving = sim.conductor.entered_background();
+    sim.run(leaving);
+    assert_eq!(sim.done.len(), 1);
+    let late = sim.conductor.timer(LEAVING_TIMER);
+    sim.run(late);
+    sim.nudged
+}
+
+#[test]
+fn leaving_with_something_left_that_may_go_asks_for_one_more_window() {
+    use wire::DrainStop as Stop;
+    use wire::WaitReason as Wait;
+    let wifi = link(true, Some(false), Some(false));
+    let with = |stop, classes: Vec<wire::ClassStatus>| {
+        Drained::Response(wire::DrainResponse {
+            classes,
+            ..stopped(stop)
+        })
+    };
+    let silent = |classes: Vec<wire::ClassStatus>| {
+        Drained::Response(wire::DrainResponse {
+            classes,
+            retry_after_ms: 30_000,
+            ..stopped(Stop::Unreachable)
+        })
+    };
+    for (what, answer, windows) in [
+        ("nothing is left", empty(), 0),
+        (
+            "the time ran out",
+            Drained::Response(stopped(Stop::Deadline)),
+            1,
+        ),
+        ("a photo was not read in", with_needs(vec![need(1)], 0), 1),
+        (
+            "an edit came after the records went",
+            with(Stop::Empty, vec![records_behind()]),
+            1,
+        ),
+        (
+            "photos the other pass has not reached",
+            with(Stop::Empty, vec![photos_wait(Wait::Window)]),
+            1,
+        ),
+        (
+            "photos held for the member's tap",
+            with(Stop::Empty, vec![photos_wait(Wait::Ask)]),
+            0,
+        ),
+        (
+            "photos only in iCloud",
+            with(Stop::Empty, vec![photos_wait(Wait::Icloud)]),
+            0,
+        ),
+        (
+            "the gateway did not answer and has edits to get",
+            silent(vec![records_behind()]),
+            1,
+        ),
+        ("the gateway did not answer and has all", silent(vec![]), 0),
+        (
+            "no gateway is paired, and a photo was read in",
+            with(Stop::Unreachable, vec![records_behind()]),
+            0,
+        ),
+        ("no gateway is paired", Drained::Unpaired, 0),
+        ("the core could not be asked", Drained::Unavailable, 1),
+        (
+            "the gateway has no room",
+            with(Stop::Refused, vec![records_behind()]),
+            0,
+        ),
+        (
+            "another gateway answered",
+            with(Stop::Untrusted, vec![records_behind()]),
+            0,
+        ),
+        ("the vault moved", Drained::Moved { at_ms: 1 }, 0),
+    ] {
+        assert_eq!(asked_on_leaving(&answer, &wifi), windows, "{what}");
+    }
+}
+
+#[test]
+fn what_the_rule_keeps_off_this_network_asks_for_no_window_and_no_network_is_not_one() {
+    let edits = Drained::Response(wire::DrainResponse {
+        classes: vec![records_behind()],
+        retry_after_ms: 30_000,
+        ..stopped(wire::DrainStop::Unreachable)
+    });
+    let cellular = link(true, Some(true), Some(false));
+    assert_eq!(asked_on_leaving(&edits, &cellular), 0);
+    assert_eq!(asked_on_leaving(&edits, &link(false, None, None)), 1);
+}
+
+#[test]
+fn a_pass_that_leaving_could_not_start_asks_for_what_the_running_one_has_still_to_send() {
+    for (classes, windows) in [
+        (vec![photos_wait(wire::WaitReason::Bytes)], 1),
+        (Vec::new(), 0),
+    ] {
+        let mut sim = Sim::new(vec![held("a", true)]);
+        sim.hold = true;
+        let first = sim.conductor.trigger(Reason::BecameActive, 0);
+        sim.run(first);
+        let leaving = sim.conductor.entered_background();
+        sim.run(leaving);
+        sim.release_records(&Drained::Response(wire::DrainResponse {
+            classes,
+            ..stopped(wire::DrainStop::Empty)
+        }));
+        assert_eq!(sim.nudged, windows);
+        sim.release(&Drained::Response(stopped(wire::DrainStop::Deadline)));
+        assert_eq!(sim.nudged, windows, "the other pass asks for nothing");
+    }
+}
+
+#[test]
+fn a_leaving_pass_cut_short_asks_while_it_can_and_never_twice_for_one_leaving() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    sim.hold = true;
+    for leaving in 1..=2 {
+        let left = sim.conductor.entered_background();
+        sim.run(left);
+        assert_eq!(
+            sim.timers.last(),
+            Some(&(
+                LEAVING_TIMER.to_owned(),
+                Duration::from_millis(BACKGROUND_GRACE_MS)
+            ))
+        );
+        for _ in 0..2 {
+            let out_of_time = sim.conductor.timer(LEAVING_TIMER);
+            sim.run(out_of_time);
+        }
+        assert_eq!(sim.nudged, leaving);
+        sim.release(&Drained::Response(stopped(wire::DrainStop::Deadline)));
+        assert_eq!(sim.nudged, leaving);
+    }
+}
+
 #[test]
 fn a_pass_answers_what_the_core_answered_and_nothing_it_worked_out_itself() {
     let mut sim = Sim::new(vec![held("a", true)]);
@@ -947,7 +1123,7 @@ fn registration_is_worded_for_what_the_os_took() {
             long: false
         }
         .sentence(en, "ios")
-        .starts_with("Centraid catches up on changes in the background.")
+        .starts_with("Centraid catches up in the background.")
     );
     let none = Registration {
         short: false,
@@ -965,11 +1141,13 @@ fn registration_is_worded_for_what_the_os_took() {
 }
 
 #[test]
-fn changing_the_rule_asks_for_the_windows_again() {
-    let conductor = Conductor::default();
-    let actions = conductor.rule_changed();
+fn changing_the_rule_starts_a_pass_and_asks_for_the_windows_again() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    let actions = sim.conductor.rule_changed();
     assert!(actions.contains(&Action::Schedule));
     assert!(actions.contains(&Action::Changed));
+    sim.run(actions);
+    assert_eq!(sim.seen.len(), 1);
 }
 
 #[test]
@@ -1067,10 +1245,6 @@ fn every_reason_a_pass_is_named_for_has_a_trigger() {
         ),
         (Reason::AfterCommit, Box::new(|c| c.commit_landed())),
         (
-            Reason::AfterImport,
-            Box::new(|c| c.trigger(Reason::AfterImport, 0)),
-        ),
-        (
             Reason::Connectivity,
             Box::new(|c| c.link_changed(&link(true, Some(false), Some(false)))),
         ),
@@ -1092,6 +1266,7 @@ fn every_reason_a_pass_is_named_for_has_a_trigger() {
             Box::new(|c| c.trigger(Reason::Restored, 0)),
         ),
         (Reason::Paired, Box::new(|c| c.trigger(Reason::Paired, 0))),
+        (Reason::RuleChanged, Box::new(|c| c.rule_changed())),
     ];
     assert_eq!(entries.len(), Reason::ALL.len());
     for (reason, start) in entries {

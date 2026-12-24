@@ -811,3 +811,56 @@ fn back_up_now_replaces_a_damaged_backup_by_itself() {
     assert!(!status(&phone).destinations[0].newest_damaged);
     assert!(originals_backed_up(&phone));
 }
+
+#[test]
+fn a_stop_ends_a_check_that_waits_for_a_read_and_finds_no_damage() {
+    let home = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    pair(&phone, &home);
+    let bytes = bytes_of("a large photograph", 700_000);
+    let staged = stage(&phone, owned("image/heic", &bytes), &bytes);
+    add_asset(&phone, &staged, "photo");
+    drain(&phone, at_home());
+    assert!(originals_backed_up(&phone));
+    let knobs = home.spawned.shared().store().knobs();
+    let large: Vec<_> = home
+        .objects(&vault_id())
+        .iter()
+        .filter(|record| record.size > 600_000)
+        .map(|record| *record.name.as_bytes())
+        .collect();
+    assert!(!large.is_empty(), "the photograph is one large object");
+
+    for over in [0, 600_000] {
+        let before = knobs.get_names().len();
+        knobs.slow_reads(over, 600_000);
+        let checking = {
+            let phone = phone.clone();
+            std::thread::spawn(move || check(&phone, at_home_check()))
+        };
+        while knobs.get_names().len() == before
+            || over > 0
+                && !knobs.get_names()[before..]
+                    .iter()
+                    .any(|name| large.contains(name))
+        {
+            assert!(!checking.is_finished(), "it waits for the read");
+            std::thread::yield_now();
+        }
+        check(
+            &phone,
+            wire::CheckBackupRequest {
+                stop: true,
+                ..Default::default()
+            },
+        );
+        let answer = checking.join().expect("the check answers");
+        assert_eq!(only(&answer).not_run, NotRun::Stopped as i32, "{answer:?}");
+        assert!(originals_backed_up(&phone), "a stop is not damage");
+    }
+
+    knobs.slow_reads(0, 0);
+    let answer = check(&phone, at_home_check());
+    assert_eq!(only(&answer).verdict, Verdict::Opens as i32, "{answer:?}");
+}

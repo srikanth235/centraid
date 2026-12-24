@@ -141,7 +141,6 @@ struct PairLaptopPageView: View {
                         Text(state.safetyLabel)
                             .kitType(.group)
                             .foregroundStyle(Surface.meta)
-                            .accessibilityHidden(true)
                     }
                     let rows = stride(from: 0, to: state.safetyGroups.count, by: 4).map {
                         Array(state.safetyGroups[$0 ..< min($0 + 4, state.safetyGroups.count)])
@@ -166,7 +165,9 @@ struct PairLaptopPageView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .kitCard()
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(state.safetyNumber)
+                .accessibilityLabel(state.safetyLabel)
+                .accessibilityValue(Text(state.safetyNumber).speechSpellsOutCharacters())
+                .accessibilityHint(state.safetyHint)
                 .accessibilityIdentifier("pair-safety-number")
             }
 

@@ -241,7 +241,7 @@ catalog! {
     plain statement_less = ("{amount} less than your statement of {day}", "{amount} less than your statement of {day}");
     plain statement_more = ("{amount} more than your statement of {day}", "{amount} more than your statement of {day}");
     plain statement_days_title = ("Since the last statement", "Since the last statement");
-    plain statement_days_body = ("Your statement of {day} says {stated}. The transactions here come to {here}. Look for one that is missing, entered twice or has another amount.", "Your statement of {day} says {stated}. The transactions here come to {here}. Look for one that is missing, entered twice or has another amount.");
+    plain statement_days_body = ("Your statement of {day} says {stated}; here it is {here}. Look for a missing, repeated or different amount.", "Your statement of {day} says {stated}; here it is {here}. Look for a missing, repeated or different amount.");
     plain statement_days_row = ("See the transactions up to then", "See the transactions up to then");
     plain statement_days_empty = ("No transactions in these days.", "No transactions in these days.");
     plain statement_none = ("No statement balance yet", "No statement balance yet");
@@ -267,7 +267,7 @@ catalog! {
 
     plain currency_title = ("Change currency", "Change currency");
     plain currency_confirm_title = ("Change currency to {currency}?", "Change currency to {currency}?");
-    plain currency_confirm_body = ("Amounts keep their numbers and change to {currency}. If any amount would lose its decimals, nothing changes.", "Amounts keep their numbers and change to {currency}. If any amount would lose its decimals, nothing changes.");
+    plain currency_confirm_body = ("Amounts keep their numbers and change to {currency}. Nothing changes if any would lose decimals.", "Amounts keep their numbers and change to {currency}. Nothing changes if any would lose decimals.");
     plain currency_confirm_action = ("Change currency", "Change currency");
     plain currency_search = ("Search currencies", "Search currencies");
     plain currency_all = ("All currencies", "All currencies");

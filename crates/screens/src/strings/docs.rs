@@ -100,7 +100,7 @@ catalog! {
     plain shared = ("Ready to share", "Ready to share");
     plain followed_stop_row = ("Disconnect {name}", "Disconnect {name}");
     counted followed_stays = ("1 document stays in Docs", "{n} documents stay in Docs");
-    plain followed_body = ("Files added, changed or removed in these folders reach Docs. Disconnecting keeps every document.", "Files added, changed or removed in these folders reach Docs. Disconnecting keeps every document.");
+    plain followed_body = ("Changes in these folders reach Docs. Disconnecting keeps every document.", "Changes in these folders reach Docs. Disconnecting keeps every document.");
 
 
     plain history_subtitle = ("One version for each time the file changes", "One version for each time the file changes");

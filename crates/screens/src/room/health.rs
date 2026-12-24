@@ -2000,10 +2000,7 @@ impl RoomScreen for MetricRoom {
                         &[("metric", &label_words.to_lowercase())],
                     ),
                 )
-                .block(blocks::prose(&fill(
-                    &about,
-                    &[("store", &store_name(b.door))],
-                )))
+                .block(blocks::prose(&about))
                 .into_block(),
             );
         }

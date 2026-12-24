@@ -14,7 +14,6 @@ pub enum Reason {
     SessionOpened,
     BecameActive,
     AfterCommit,
-    AfterImport,
     /// The network changed.
     Connectivity,
     /// The wait after something that did not answer is over.
@@ -24,6 +23,8 @@ pub enum Reason {
     EnteredBackground,
     Restored,
     Paired,
+    /// The member changed what is backed up, or over which network.
+    RuleChanged,
 }
 
 impl Reason {
@@ -31,7 +32,6 @@ impl Reason {
         Self::SessionOpened,
         Self::BecameActive,
         Self::AfterCommit,
-        Self::AfterImport,
         Self::Connectivity,
         Self::Retry,
         Self::Scheduled,
@@ -39,6 +39,7 @@ impl Reason {
         Self::EnteredBackground,
         Self::Restored,
         Self::Paired,
+        Self::RuleChanged,
     ];
 
     #[must_use]
@@ -46,7 +47,6 @@ impl Reason {
         matches!(
             self,
             Self::AfterCommit
-                | Self::AfterImport
                 | Self::BackUpNow
                 | Self::EnteredBackground
                 | Self::Restored
@@ -65,6 +65,7 @@ impl Reason {
                 | Self::BackUpNow
                 | Self::Restored
                 | Self::Paired
+                | Self::RuleChanged
         )
     }
 

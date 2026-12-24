@@ -68,7 +68,7 @@ internal object PassWork {
     /** The notification an EXPEDITED one-off shows below API 31, where it runs as a foreground service. */
     @Volatile var notice: ((Context) -> ForegroundInfo)? = null
 
-    /** Whether the platform took a window, as it last answered; null before anything was asked. */
+    /** Whether the platform took a periodic window, as it last answered; null before anything was asked. */
     @Volatile var registered: Boolean? = null
         private set
 
@@ -102,9 +102,13 @@ internal object PassWork {
                 refusals += "${window.name}: ${error.message ?: "refused"}"
             }
         }
-        registered = taken.isNotEmpty()
+        registered = tookStanding(windows, taken) ?: registered
         return WindowsScheduled(taken = taken, refused = refused, refusal = refusals.joinToString("; "))
     }
+
+    /** Whether WorkManager took a periodic window among [windows]; null when the one-off came alone. */
+    internal fun tookStanding(windows: List<Window>, taken: List<String>): Boolean? =
+        windows.filter { it.period_minutes > 0 }.takeIf { it.isNotEmpty() }?.any { it.name in taken }
 
     private fun enqueuePeriodic(manager: WorkManager, window: Window) {
         manager.enqueueUniquePeriodicWork(

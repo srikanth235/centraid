@@ -1432,7 +1432,7 @@ fn settings_gives_the_app_icon_its_own_section_and_locker_an_apple_style_row() {
     );
     assert!(text.contains("choice menu \"Lock Locker\""), "{text}");
     assert!(
-        text.contains("Locker locks when you leave the app, and after 5 minutes without use. Revealed values hide when it locks."),
+        text.contains("Locks when you leave the app, or after 5 minutes without use."),
         "{text}"
     );
     assert!(

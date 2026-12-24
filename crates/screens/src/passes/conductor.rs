@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_core::phone::drive;
 
 use super::conditions::{Conditions, Link, Reason};
 use super::rule::Rules;
@@ -79,6 +80,7 @@ pub struct Answer {
     pub restore_waiting: bool,
     /// How long until a gateway that did not answer is tried again; 0 when none is.
     pub retry_after_ms: u64,
+    pub classes: Vec<wire::ClassStatus>,
     /// When the gateway says the vault moved; set only with [`Stopped::Moved`].
     pub moved_at_ms: Option<i64>,
 }
@@ -107,13 +109,15 @@ pub enum Drained {
     /// The core refused with `VAULT_MOVED`: another phone claimed the vault.
     /// The one refusal that is an answer.
     Moved { at_ms: i64 },
+    /// No gateway is paired and nothing waits to be read in.
+    Unpaired,
     /// There was no core to ask, or it refused the pass outright (including
     /// "a drain is already running"). Not a sentence a member reads.
     Unavailable,
 }
 
 impl Drained {
-    /// Read a door's answer. A refusal other than `VAULT_MOVED` is
+    /// Read a door's answer. A refusal other than `VAULT_MOVED` and "no gateway is paired" is
     /// [`Self::Unavailable`].
     #[must_use]
     pub fn of(call: Result<wire::Response, wire::Error>) -> Self {
@@ -125,6 +129,7 @@ impl Drained {
             Err(error) if error.code == wire::ErrorCode::VaultMoved as i32 => Self::Moved {
                 at_ms: error.moved.map_or(0, |moved| moved.moved_at_ms),
             },
+            Err(error) if error.code == wire::ErrorCode::NoVault as i32 => Self::Unpaired,
             Err(_) => Self::Unavailable,
         }
     }
@@ -167,6 +172,7 @@ impl Drained {
                     restore_more: response.restore_more,
                     restore_waiting: response.restore_waiting,
                     retry_after_ms: response.retry_after_ms,
+                    classes: response.classes.clone(),
                     moved_at_ms: None,
                 })
             }
@@ -180,8 +186,10 @@ impl Drained {
                 restore_more: false,
                 restore_waiting: false,
                 retry_after_ms: 0,
+                classes: Vec::new(),
                 moved_at_ms: Some(*at_ms),
             }),
+            Self::Unpaired => Pass::Unpaired,
             Self::Unavailable => Pass::Unavailable,
         }
     }
@@ -194,6 +202,8 @@ pub enum Pass {
     Ran(Answer),
     /// A pass was already running. Nothing was sent and nothing is queued.
     Busy,
+    /// No gateway is paired, so there is nowhere to send anything.
+    Unpaired,
     /// No core to ask, or it refused the pass outright.
     Unavailable,
 }
@@ -291,7 +301,7 @@ pub enum Action {
     },
     /// Keep the standing windows scheduled under the rule now held.
     Schedule,
-    /// One more window soon.
+    /// One more window soon, for what the pass that runs on leaving the app left.
     Nudge,
     /// The member's check, then [`Conductor::check_ended`].
     Check {
@@ -351,6 +361,7 @@ struct Run {
     each: u64,
     cur: Option<Cur>,
     outcomes: Vec<Outcome>,
+    nudged: bool,
 }
 
 struct Inner {
@@ -609,8 +620,9 @@ impl Conductor {
         self.trigger_in(Reason::Scheduled, deadline_ms, Some(window.to_owned()))
     }
 
-    /// The app left the screen, with the platform's grace. Forces a snapshot; a
-    /// pass already running is waited for inside the grace rather than refused.
+    /// The app left the screen, with the platform's grace. Forces a snapshot; while another pass
+    /// runs, only the records go. What is left when this ends, or when the grace does, is what the
+    /// one-off window is asked for ([`Action::Nudge`]), once.
     #[must_use]
     pub fn entered_background(&self) -> Vec<Action> {
         let mut out = self.trigger_in(
@@ -620,6 +632,12 @@ impl Conductor {
         );
         // A BGTaskRequest IS ONE-SHOT: leaving the app is what arms the night.
         out.push(Action::Schedule);
+        if self.lock().leaving() {
+            out.push(Action::Timer {
+                name: LEAVING_TIMER.to_owned(),
+                after: Duration::from_millis(BACKGROUND_GRACE_MS),
+            });
+        }
         out
     }
 
@@ -656,6 +674,7 @@ impl Conductor {
                 each: 0,
                 cur: None,
                 outcomes: Vec::new(),
+                nudged: false,
             },
         );
         if reason == Reason::BackUpNow {
@@ -812,6 +831,18 @@ impl Conductor {
                 drop(inner);
                 self.trigger(reason, FOREGROUND_DEADLINE_MS)
             }
+            // The OS may stop the app before this pass ends, and then nothing could ask.
+            LEAVING_TIMER => {
+                let mut left = false;
+                for run in inner.runs.values_mut() {
+                    left |= run.leaving() && !std::mem::replace(&mut run.nudged, true);
+                }
+                if left {
+                    vec![Action::Nudge]
+                } else {
+                    Vec::new()
+                }
+            }
             RESTORE_TIMER | REACH_TIMER => {
                 drop(inner);
                 self.trigger(Reason::Retry, FOREGROUND_DEADLINE_MS)
@@ -886,11 +917,13 @@ impl Conductor {
         out
     }
 
-    /// The member changed the rule: the windows are asked for again under the
-    /// new constraints.
+    /// The member changed the rule: a pass goes under it at once, and the windows are asked for
+    /// again under the new constraints.
     #[must_use]
     pub fn rule_changed(&self) -> Vec<Action> {
-        vec![Action::Schedule, Action::Changed]
+        let mut out = self.trigger(Reason::RuleChanged, FOREGROUND_DEADLINE_MS);
+        out.push(Action::Schedule);
+        out
     }
 }
 
@@ -898,6 +931,7 @@ pub(crate) const COMMIT_TIMER: &str = "commit";
 pub(crate) const LINK_TIMER: &str = "link";
 pub(crate) const RESTORE_TIMER: &str = "restore-retry";
 pub(crate) const REACH_TIMER: &str = "reach-retry";
+pub(crate) const LEAVING_TIMER: &str = "leaving";
 /// How long photos that stopped coming back wait before the next pass tries them again.
 pub(crate) const RESTORE_RETRY_MS: u64 = 60_000;
 pub(crate) const MAX_STALENESS_TIMER: &str = "records-max-age";
@@ -1223,6 +1257,16 @@ impl Inner {
         let Some(run) = self.runs.remove(&id) else {
             return;
         };
+        if run.leaving() {
+            if !run.nudged && run.outcomes.iter().any(|outcome| self.left(&outcome.pass)) {
+                out.push(Action::Nudge);
+            }
+            if !self.leaving() {
+                out.push(Action::CancelTimer {
+                    name: LEAVING_TIMER.to_owned(),
+                });
+            }
+        }
         if let Some(window) = run.window {
             out.push(Action::WindowDone {
                 window,
@@ -1233,6 +1277,61 @@ impl Inner {
             out.push(Action::LongRun(false));
         }
         out.push(Action::Changed);
+    }
+
+    /// Whether a pass that runs on leaving the app is still going.
+    fn leaving(&self) -> bool {
+        self.runs.values().any(Run::leaving)
+    }
+
+    /// Whether `pass` left something a window soon could move without the member: not what waits
+    /// for them, for a network their rule asks for, or for a gateway that said no.
+    fn left(&self, pass: &Pass) -> bool {
+        let Pass::Ran(answer) = pass else {
+            return *pass != Pass::Unpaired;
+        };
+        match answer.stopped {
+            Stopped::Deadline => true,
+            Stopped::Refused | Stopped::Untrusted | Stopped::Moved => false,
+            // Nobody waits for a gateway: none is paired.
+            Stopped::Unreachable if answer.retry_after_ms == 0 => false,
+            Stopped::Empty | Stopped::Unreachable => {
+                answer.restore_more
+                    || answer.streamable().next().is_some()
+                    || self.owes(&answer.classes)
+            }
+        }
+    }
+
+    fn owes(&self, classes: &[wire::ClassStatus]) -> bool {
+        use wire::{BackupClass, WaitReason};
+        let mut request = self.conditions().request(0, Reason::EnteredBackground);
+        // The window waits for a network, so having none now holds nothing back.
+        request.metered &= self.link.online;
+        let rule = drive::Conditions::of(&request);
+        classes.iter().any(|row| {
+            let class = match row.class() {
+                BackupClass::Records => {
+                    return !row.backed_up && rule.admits(drive::Class::Records, false);
+                }
+                BackupClass::Thumbnails => drive::Class::Thumbnails,
+                BackupClass::Originals => drive::Class::Originals,
+                BackupClass::Unspecified => return false,
+            };
+            rule.admits(class, false)
+                && row.waiting.iter().any(|waiting| {
+                    matches!(
+                        waiting.reason(),
+                        WaitReason::Bytes | WaitReason::Window | WaitReason::Gateway
+                    )
+                })
+        })
+    }
+}
+
+impl Run {
+    fn leaving(&self) -> bool {
+        self.reason == Reason::EnteredBackground
     }
 }
 

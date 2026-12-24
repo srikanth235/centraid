@@ -80,8 +80,9 @@ message PassAsked {
     ASK_UNSPECIFIED = 0;
     // The session opened: the first pass of a launch.
     ASK_SESSION_OPENED = 1;
-    // A camera-roll pass imported something.
-    ASK_IMPORT_FINISHED = 2;
+    // 2 was `ASK_IMPORT_FINISHED`: leaving the app is what asks for the one-off window.
+    reserved 2;
+    reserved "ASK_IMPORT_FINISHED";
     // A restore laid a vault down: its first snapshot, now.
     ASK_RESTORE_FINISHED = 3;
     // The member's "Back up now".
@@ -129,7 +130,8 @@ message Window {
 // Keep exactly these windows scheduled, replacing what the shell scheduled
 // before under the same names. Idempotent; sent at launch, on a rule change,
 // on every background entry and at the end of every pass (a BGTaskRequest is
-// one-shot). iOS maps a window that requires charging to a processing request
+// one-shot). The one-off window comes alone, when the app is closed with
+// something left to send. iOS maps a window that requires charging to a processing request
 // (network and power) and the others to an app-refresh request; a one-off has
 // no earliest date. Android maps a periodic window to periodic work and a
 // one-off to an expedited one-time request.

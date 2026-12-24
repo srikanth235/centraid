@@ -329,11 +329,10 @@ fn a_backed_up_vault_is_replaced_after_one_question_and_comes_back_with_its_own_
     let asked = asked.expect("a different vault is asked about");
     assert_eq!(asked.title, "Replace the vault on this phone?");
     assert!(
-        asked.body.starts_with(
-            "This backup is a different vault. The one on this phone is removed, its backup stays on "
-        ) && asked
+        asked
             .body
-            .ends_with(", and its own recovery key brings it back."),
+            .starts_with("This replaces the vault here. Its backup stays on ")
+            && asked.body.ends_with(" and needs its own recovery key."),
         "{}",
         asked.body
     );
@@ -529,8 +528,8 @@ fn a_key_nobody_saved_stops_the_restore() {
     assert_eq!(stopped.title, "Save your recovery key first");
     assert_eq!(
         stopped.body,
-        "The recovery key of the vault on this phone was never saved. Without it, that vault’s \
-         backup can’t be opened again."
+        "The recovery key for the vault here was never saved. Without it, that backup can’t be \
+         opened."
     );
     assert_eq!(stopped.primary_label, "Show recovery key");
     tap(&mut phone, at, K::Primary(wire::WordsPrimary {}));

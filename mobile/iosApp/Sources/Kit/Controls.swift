@@ -608,6 +608,7 @@ struct KitSpinner: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
+        .accessibilityHidden(label.isEmpty)
     }
 }
 
@@ -618,6 +619,8 @@ struct KitSpinner: View {
 /// stage's dark ground (`onStage` on `onStageSoft`), where accent and
 /// `bgSunken` would be the wrong palette.
 struct KitProgressBar: View {
+    /// What is under way, for VoiceOver: the words the bar stands under.
+    let label: String
     let fraction: Double
     var onStage: Bool = false
     /// 2 is the rule of a progress line; a status card's bar (Backup's run) is 6.
@@ -641,6 +644,7 @@ struct KitProgressBar: View {
         .frame(height: height)
         .clipShape(shape)
         .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
         .accessibilityValue("\(Int((clamped * 100).rounded())) percent")
     }
 }

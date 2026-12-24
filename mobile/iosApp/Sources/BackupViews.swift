@@ -310,7 +310,7 @@ struct BackupHomeView: View {
             }
             if card.running {
                 if card.progressKnown {
-                    KitProgressBar(fraction: Double(card.progressFraction), height: 6, fill: Surface.ink)
+                    KitProgressBar(label: card.title, fraction: Double(card.progressFraction), height: 6, fill: Surface.ink)
                         .accessibilityIdentifier("backup-progress")
                 } else {
                     KitSpinner(label: "")
@@ -368,7 +368,7 @@ struct BackupHomeView: View {
         } else {
             Spacer().frame(height: 20)
         }
-        VStack(spacing: 0) { content() }
+        VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
             .kitCard()
             .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
@@ -827,6 +827,7 @@ private struct AskSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
+        .padding(.top, 31)
         .accessibilityIdentifier("\(identifier)-ask")
     }
 

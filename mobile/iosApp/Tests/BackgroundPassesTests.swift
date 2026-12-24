@@ -47,6 +47,15 @@ final class BackgroundPassesTests: XCTestCase {
         }
     }
 
+    func testTheOneOffWindowSaysNothingOfTheStandingOnes() {
+        let periodic = window("centraid-sync-pass", charging: false, period: 15)
+        let nudge = window("centraid-nudge", charging: false, period: 0)
+        XCTAssertNil(BackgroundPasses.tookStanding([nudge], refused: []))
+        XCTAssertNil(BackgroundPasses.tookStanding([nudge], refused: ["centraid-nudge"]))
+        XCTAssertEqual(BackgroundPasses.tookStanding([periodic], refused: []), true)
+        XCTAssertEqual(BackgroundPasses.tookStanding([periodic], refused: ["centraid-sync-pass"]), false)
+    }
+
     func testOnlyTheRefreshWindowIsNotAProcessingRequest() {
         XCTAssertFalse(BackgroundPasses.isProcessing(BackgroundPasses.refreshIdentifier))
         XCTAssertTrue(BackgroundPasses.isProcessing(BackgroundPasses.processingIdentifier))

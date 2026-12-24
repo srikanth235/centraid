@@ -20,7 +20,7 @@ struct StatusLineView: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var faded = false
+    @State private var gone: Message?
     @State private var drag: CGSize = .zero
     @AccessibilityFocusState private var sentenceFocused: Bool
     @AccessibilityFocusState private var verbFocused: Bool
@@ -29,30 +29,32 @@ struct StatusLineView: View {
     /// fades after the token's seconds unless VoiceOver is on it, and starts the wait again when
     /// focus leaves. A refusal, a failure and progress never fade.
     private struct FadeKey: Equatable {
+        let message: Message
+        let held: Bool
+    }
+
+    private struct Message: Equatable {
         let sentence: String
         let action: String
         let kind: Centraid_Core_V1_StatusKind
         let seq: UInt64
-        let held: Bool
+    }
+
+    private var message: Message {
+        Message(sentence: status.sentence, action: status.actionLabel, kind: status.kind, seq: status.seq)
     }
 
     var body: some View {
         content
-            .task(id: FadeKey(
-                sentence: status.sentence,
-                action: status.actionLabel,
-                kind: status.kind,
-                seq: status.seq,
-                held: sentenceFocused || verbFocused
-            )) {
-                faded = false
-                guard status.kind == .done, !(sentenceFocused || verbFocused) else { return }
+            .onChange(of: message) { gone = nil }
+            .task(id: FadeKey(message: message, held: sentenceFocused || verbFocused)) {
+                guard status.kind == .done, gone != message, !(sentenceFocused || verbFocused) else { return }
                 try? await Task.sleep(nanoseconds: UInt64(CentraidGeometry.statusFadeSeconds * 1_000_000_000))
                 guard !Task.isCancelled else { return }
                 if reduceMotion {
-                    faded = true
+                    gone = message
                 } else {
-                    withAnimation(.easeOut(duration: 0.25)) { faded = true }
+                    withAnimation(.easeOut(duration: 0.25)) { gone = message }
                 }
             }
     }
@@ -71,16 +73,16 @@ struct StatusLineView: View {
 
     private func dismiss() {
         if reduceMotion {
-            faded = true
+            gone = message
         } else {
-            withAnimation(.easeOut(duration: 0.2)) { faded = true }
+            withAnimation(.easeOut(duration: 0.2)) { gone = message }
         }
         drag = .zero
     }
 
     @ViewBuilder
     private var content: some View {
-        if !status.sentence.isEmpty && !faded {
+        if !status.sentence.isEmpty && gone != message {
             // AT ACCESSIBILITY SIZES THE VERB DROPS UNDER THE SENTENCE (#1202), and a line taller
             // than a third of the screen scrolls inside its pill, so it never covers the page:
             // it had grown to three lines over a card, with the page unreachable behind it.
