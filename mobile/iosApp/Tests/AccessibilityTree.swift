@@ -11,13 +11,17 @@ enum AccessibilityTree {
     }
 
     static func element(_ identifier: String, in root: UIView) -> NSObject? {
+        let named = NSSelectorFromString("accessibilityIdentifier")
+        return first(in: root) { object in
+            object.responds(to: named) && object.perform(named)?.takeUnretainedValue() as? String == identifier
+        }
+    }
+
+    static func first(in root: UIView, where matches: (NSObject) -> Bool) -> NSObject? {
         var seen = Set<ObjectIdentifier>()
         func walk(_ object: Any?, depth: Int) -> NSObject? {
             guard depth < 24, let object = object as? NSObject, seen.insert(ObjectIdentifier(object)).inserted else { return nil }
-            let named = NSSelectorFromString("accessibilityIdentifier")
-            if object.responds(to: named), object.perform(named)?.takeUnretainedValue() as? String == identifier {
-                return object
-            }
+            if matches(object) { return object }
             var children: [Any] = (object as? UIView)?.subviews ?? []
             children += object.accessibilityElements ?? []
             let count = object.accessibilityElementCount()

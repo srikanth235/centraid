@@ -19,7 +19,6 @@ struct SetupGuideView: View {
                                 .foregroundStyle(Surface.ink)
                                 .kitScaledSquare(24, relativeTo: .footnote)
                                 .background(Surface.line, in: Circle())
-                                .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(step.title).kitType(.row).foregroundStyle(Surface.ink)
                                 Text(step.detail).kitType(.meta).foregroundStyle(Surface.meta)

@@ -34,4 +34,19 @@ final class SpokenProgressTests: XCTestCase {
         XCTAssertEqual(bar.accessibilityLabel, "Backing up")
         XCTAssertEqual(bar.accessibilityValue, "40 percent")
     }
+
+    func testASetupStepIsSpokenWithItsNumber() {
+        let guide = Centraid_Core_V1_SetupGuide.with {
+            $0.title = "Set up your computer"
+            $0.steps = [
+                .with { $0.title = "Install the program"; $0.detail = "On your computer." },
+                .with { $0.title = "Start it"; $0.detail = "Leave it open." },
+            ]
+        }
+        let window = drawn(SetupGuideView(guide: guide, onReady: {}))
+        defer { window.isHidden = true }
+        for spoken in ["1, Install the program, On your computer.", "2, Start it, Leave it open."] {
+            XCTAssertNotNil(AccessibilityTree.first(in: window) { $0.accessibilityLabel == spoken }, spoken)
+        }
+    }
 }
