@@ -553,8 +553,8 @@ impl DeviceState {
             }
         };
         self.connection.execute(
-            "INSERT INTO gateway (gateway_id, addrs, relay_url, relay_custom, label, epoch, paired_ms, discovery_slot, discovery_dirty, claim_owed)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9)
+            "INSERT INTO gateway (gateway_id, addrs, relay_url, relay_custom, label, epoch, paired_ms, discovery_slot, discovery_dirty, claim_owed, reach_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10)
              ON CONFLICT (gateway_id) DO UPDATE SET
                addrs = excluded.addrs,
                relay_url = excluded.relay_url,
@@ -563,6 +563,7 @@ impl DeviceState {
                discovery_slot = COALESCE(excluded.discovery_slot, gateway.discovery_slot),
                discovery_dirty = 1,
                claim_owed = excluded.claim_owed,
+               reach_ms = COALESCE(excluded.reach_ms, gateway.reach_ms),
                acked_writes = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.acked_writes ELSE 0 END,
                readback_ms = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.readback_ms ELSE 0 END,
                conf = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.conf END,
@@ -582,6 +583,7 @@ impl DeviceState {
                 signed(gateway.paired_ms),
                 slot,
                 i64::from(gateway.claim_owed),
+                gateway.reach_ms.map(signed),
             ],
         )?;
         if previous_epoch != Some(gateway.epoch) {

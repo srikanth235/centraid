@@ -281,3 +281,8 @@ fn a_newer_backup_is_spoken_of_only_when_another_known_device_is_silent_or_holds
     assert_eq!(Some(silent[0].name.clone()), found(dir.path()).device);
     assert_eq!(silent[0].newer_ms, 0);
 }
+    let row = state(std::path::Path::new(&restored.vaults[0].path))
+        .paired_gateway()
+        .expect("reads")
+        .expect("paired");
+    assert!(row.reach_ms.is_some(), "it answered the restore: {row:?}");
