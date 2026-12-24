@@ -1057,7 +1057,24 @@ fn a_forget_the_core_refuses_keeps_the_paired_page_and_says_so() {
 }
 
 #[test]
-fn they_dont_match_forgets_the_pairing_and_never_finishes_it() {
+fn they_dont_match_forgets_the_pairing_and_says_what_the_computer_may_keep() {
+    for (revoked, rest) in [
+        (true, ""),
+        (
+            false,
+            " It may also still accept this phone until you remove this phone on it.",
+        ),
+    ] {
+        they_dont_match(
+            revoked,
+            &format!(
+                "The safety numbers didn’t match, so this phone forgot that computer. It may keep an encrypted copy of what was already backed up, which it can’t open without your recovery key.{rest}"
+            ),
+        );
+    }
+}
+
+fn they_dont_match(revoked: bool, notice: &str) {
     let (mut driver, id) = keyed();
     pairing(&mut driver, id);
     answered(
@@ -1088,7 +1105,7 @@ fn they_dont_match_forgets_the_pairing_and_never_finishes_it() {
                 kind: Some(wire::response::Kind::ForgetDestination(
                     wire::ForgetDestinationResponse {
                         forgotten: true,
-                        revoked: true,
+                        revoked,
                         ..Default::default()
                     },
                 )),
@@ -1103,7 +1120,8 @@ fn they_dont_match_forgets_the_pairing_and_never_finishes_it() {
     assert_eq!(after.safety_number, "");
     assert_eq!(after.primary_label, "Try again");
     assert_eq!(after.secondary_label, "Cancel");
-    assert!(!after.finished && !after.notice.is_empty());
+    assert!(!after.finished);
+    assert_eq!(after.notice, notice);
     primary(&mut driver, id);
     assert_eq!(state(&driver, id).phase, Phase::Waiting as i32);
 }
