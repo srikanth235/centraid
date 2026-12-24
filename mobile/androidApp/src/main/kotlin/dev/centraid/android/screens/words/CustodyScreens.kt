@@ -101,7 +101,7 @@ internal fun WordsShowScreen(
             }
         },
     ) {
-        WordsHead(state.title, state.body)
+        WordsHead(state.title, state.body, large = true)
         if (state.words.isNotEmpty()) ShownWords(state.words, state.groups)
         state.save_confirm?.let { asked ->
             ConfirmSheet(
