@@ -4652,7 +4652,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
     let _ = engine
         .run_turn(
             &ScriptedModel::low_margin(
-                &select_where("*", "photos", "in_album = ref(@m1)"),
+                select_where("*", "photos", "in_album = ref(@m1)"),
                 0.42,
                 Some(select_where("*", "photos", "about(@m1)")),
             ),
@@ -4679,7 +4679,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
     let out_cross = engine
         .run_turn(
             &ScriptedModel::low_margin(
-                &select_where("*", "events", "during('tomorrow')"),
+                select_where("*", "events", "during('tomorrow')"),
                 0.40,
                 Some(select_where("*", "tasks", "during('tomorrow')")),
             ),
@@ -4709,7 +4709,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
     let mut s_conserve = SessionState::default();
     let out_conserve = engine
         .run_turn(
-            &ScriptedModel::stmt(&select_cols("*", "photos")),
+            &ScriptedModel::stmt(select_cols("*", "photos")),
             &conserve_door,
             &mut s_conserve,
             "show my goa photos",
