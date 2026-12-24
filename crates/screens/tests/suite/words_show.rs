@@ -13,7 +13,11 @@ use words_support::*;
 
 /// The recovery key's page as a row opens it: the phone's check is already up.
 fn show_phone() -> Phone {
-    let mut phone = phone(routes::show(), "ios");
+    show_phone_on("ios")
+}
+
+fn show_phone_on(platform: &str) -> Phone {
+    let mut phone = phone(routes::show(), platform);
     phone
         .shell
         .device
@@ -106,6 +110,113 @@ fn a_failed_owner_check_keeps_the_words_hidden_and_says_so_with_a_way_to_try_aga
     phone.send_show(K::Primary(wire::WordsPrimary {}));
     answer_check(&mut phone, Checked::Succeeded);
     assert_eq!(phone.show().phase, Phase::Show as i32);
+}
+
+/// Pass the phone's check and answer the read of its stores, leaving what the page asks next.
+fn shown_unanswered(phone: &mut Phone) {
+    phone
+        .driver
+        .answer_effect(owner_checked(Checked::Succeeded));
+    let asked = phone.pending();
+    let [wire::effect::Kind::Secrets(batch)] = asked.as_slice() else {
+        panic!("only the stores are read")
+    };
+    let read = phone.shell.batch(batch);
+    phone
+        .driver
+        .answer_effect(wire::effect_result::Outcome::Secrets(read));
+}
+
+#[test]
+fn a_synced_key_says_where_else_it_is_once_the_store_answered_and_the_words_stay_put() {
+    for (platform, said) in [
+        (
+            "ios",
+            "Also in your Keychain. Syncs if iCloud Keychain is on.",
+        ),
+        (
+            "android",
+            "Also in this phone’s secure storage, and Google backup if on.",
+        ),
+    ] {
+        let mut phone = show_phone_on(platform);
+        shown_unanswered(&mut phone);
+        let before = phone.show().clone();
+        assert_eq!(before.phase, Phase::Show as i32);
+        assert_eq!(before.beside_words, "", "not known yet");
+        assert!(matches!(
+            phone.pending().as_slice(),
+            [wire::effect::Kind::SyncedProbe(_)]
+        ));
+
+        phone.serve();
+        assert_eq!(
+            phone.show(),
+            &wire::WordsShowState {
+                beside_words: said.to_owned(),
+                ..before
+            }
+        );
+
+        phone.driver.effects.clear();
+        for kind in [
+            K::SaveCopy(wire::WordsSaveCopy {}),
+            K::SaveCancelled(wire::WordsSaveCancelled {}),
+        ] {
+            phone.driver.send(
+                phone.id,
+                wire::screen_event::Kind::WordsShow(wire::WordsShowEvent { kind: Some(kind) }),
+            );
+            assert_eq!(phone.show().beside_words, said);
+            assert!(phone.pending().is_empty(), "the store is asked once");
+        }
+    }
+}
+
+#[test]
+fn a_store_that_does_not_answer_leaves_the_words_and_says_nothing() {
+    let mut phone = show_phone();
+    shown_unanswered(&mut phone);
+    phone.driver.answer_effect(failed(false));
+    let state = phone.show();
+    assert_eq!(state.phase, Phase::Show as i32);
+    assert_eq!(state.words.len(), 24);
+    assert_eq!(state.beside_words, "");
+    assert_eq!(state.notice, "");
+}
+
+#[test]
+fn a_key_on_this_phone_only_says_so_without_asking_the_store() {
+    for (platform, unsaved, saved) in [
+        (
+            "ios",
+            "Also in this iPhone’s Keychain only. Save a copy.",
+            "Also in this iPhone’s Keychain only.",
+        ),
+        (
+            "android",
+            "Also in this phone’s secure storage only. Save a copy.",
+            "Also in this phone’s secure storage only.",
+        ),
+    ] {
+        for (copied, said) in [(false, unsaved), (true, saved)] {
+            let mut phone = show_phone_on(platform);
+            phone.shell.synced.clear();
+            phone
+                .shell
+                .device
+                .insert(secrets::LOCAL_SEED.to_owned(), "cd".repeat(64));
+            if copied {
+                phone
+                    .shell
+                    .device
+                    .insert(secrets::WORDS_SAVED.to_owned(), "1".to_owned());
+            }
+            shown_unanswered(&mut phone);
+            assert!(phone.pending().is_empty());
+            assert_eq!(phone.show().beside_words, said);
+        }
+    }
 }
 
 #[test]
@@ -336,6 +447,7 @@ fn no_words_here_a_synced_seed_says_where_they_are_and_no_seed_says_to_make_or_r
             .starts_with("This phone has the key but not its words.")
     );
     assert!(state.words.is_empty());
+    assert_eq!(state.beside_words, "");
     assert_eq!(state.primary_label, "Done");
 
     let mut bare = show_phone();
@@ -373,6 +485,10 @@ fn the_vault_in_front_on_its_own_words_shows_and_saves_its_own() {
     let state = phone.show();
     assert_eq!(state.title, "Your recovery key");
     assert_eq!(state.words[0].word, "zoo");
+    assert_eq!(
+        state.beside_words, "Also in this iPhone’s Keychain only. Save a copy.",
+        "its own key, not the member's synced one"
+    );
     assert_eq!(state.primary_label, "I’ve saved it");
     phone.send_show(K::Primary(wire::WordsPrimary {}));
     assert!(phone.show().finished);

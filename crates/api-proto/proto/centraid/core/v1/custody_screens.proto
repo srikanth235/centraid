@@ -360,6 +360,9 @@ message WordsShowState {
   // SHOW, after "Save a copy": the one warning before the file saver opens. Its answers are
   // `save_confirmed` and `save_cancelled`.
   Confirm save_confirm = 14;
+  // SHOW: where else the key is kept, drawn small under the last group. Empty while that is not
+  // known; it can fill in after the words are up.
+  string beside_words = 15;
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;

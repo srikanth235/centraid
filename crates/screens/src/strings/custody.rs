@@ -148,6 +148,12 @@ catalog! {
     plain show_again_saved = ("I’ve saved it", "I’ve saved it");
     plain show_again_title = ("Your recovery key", "Your recovery key");
     plain show_again_verify_failed = ("Couldn’t confirm it’s you, so your recovery key stays hidden.", "Couldn’t confirm it’s you, so your recovery key stays hidden.");
+    plain show_also_syncs_ios = ("Also in your Keychain. Syncs if iCloud Keychain is on.", "Also in your Keychain. Syncs if iCloud Keychain is on.");
+    plain show_also_syncs_android = ("Also in this phone’s secure storage, and Google backup if on.", "Also in this phone’s secure storage, and Google backup if on.");
+    plain show_also_here_ios = ("Also in this iPhone’s Keychain only. Save a copy.", "Also in this iPhone’s Keychain only. Save a copy.");
+    plain show_also_here_android = ("Also in this phone’s secure storage only. Save a copy.", "Also in this phone’s secure storage only. Save a copy.");
+    plain show_also_here_saved_ios = ("Also in this iPhone’s Keychain only.", "Also in this iPhone’s Keychain only.");
+    plain show_also_here_saved_android = ("Also in this phone’s secure storage only.", "Also in this phone’s secure storage only.");
     plain still_opening = ("Centraid is still opening. Try again in a moment.", "Centraid is still opening. Try again in a moment.");
     plain try_again = ("Try again", "Try again");
     plain unknown_word = ("Word {n} isn’t a recovery key word. Check the spelling.", "Word {n} isn’t a recovery key word. Check the spelling.");

@@ -23,6 +23,7 @@ use wire::words_show_state::Phase;
 use super::enrollment::{Env, Job, Out, Progress, Runner};
 use super::keeper::{Absent, Keeper, KeeperSlot};
 use super::secrets::{VaultSecrets, WORDS};
+use crate::backup::key::KeyCustody;
 use crate::kit::owner::{Answer, Leaving, NoPasscode, OwnerGate};
 use crate::screen::{Ctx, Screen};
 use crate::strings::{Locale, custody as words};
@@ -59,6 +60,8 @@ pub struct Show {
     warning: bool,
     /// The phone's file saver holds the copy, and its answer is still to come.
     filing: bool,
+    /// The platform's reading of its synchronised store; `None` before it says.
+    synced: Option<wire::SyncedSecretsStatus>,
 }
 
 #[derive(Clone, Copy)]
@@ -96,6 +99,7 @@ impl Show {
             opened: false,
             warning: false,
             filing: false,
+            synced: None,
         }
     }
 
@@ -124,6 +128,7 @@ impl Show {
     }
 
     fn progressed(&mut self, progress: Progress, ctx: &Ctx) -> Vec<wire::Effect> {
+        let mut effects = progress.effects;
         if matches!(progress.out, Some(Out::Done)) && !self.finished {
             if self.saving {
                 self.close();
@@ -141,9 +146,10 @@ impl Show {
                 );
             } else {
                 self.loaded();
+                effects.extend(self.probe());
             }
         }
-        progress.effects
+        effects
     }
 
     /// The stores are read: show what the vault in front keeps, or say there is
@@ -177,6 +183,13 @@ impl Show {
                 self.seed_held = seed_held;
             }
         }
+    }
+
+    /// Only a synchronised key's place depends on the platform's store, so only then is it asked,
+    /// and once.
+    fn probe(&self) -> Option<wire::Effect> {
+        (self.phase == Phase::Show && self.synced.is_none() && self.secrets.key_synced())
+            .then(|| effect(wire::effect::Kind::SyncedProbe(wire::SyncedSecretsProbe {})))
     }
 
     /// Leave, and drop the words.
@@ -308,7 +321,8 @@ impl Show {
         }
     }
 
-    fn render(&self, locale: Locale) -> wire::WordsShowState {
+    fn render(&self, ctx: &Ctx) -> wire::WordsShowState {
+        let locale = ctx.locale();
         let phase = self.phase;
         let show = phase == Phase::Show && !self.finished;
         let title = self.title(locale);
@@ -361,6 +375,12 @@ impl Show {
                     .collect::<Vec<_>>()
                     .join(". ")
             },
+            beside_words: if show {
+                KeyCustody::read(locale, &self.secrets, ctx.platform(), self.synced.as_ref())
+                    .beside_words
+            } else {
+                String::new()
+            },
             save_label: if show {
                 words::save_label(locale)
             } else {
@@ -391,6 +411,10 @@ impl Screen for Show {
                 self.ask(ctx.locale())
             }
             Some(E::EffectResult(result)) => {
+                if let Some(wire::effect_result::Outcome::SyncedStatus(status)) = result.outcome {
+                    self.synced = Some(status);
+                    return Vec::new();
+                }
                 if self.gate.asking() {
                     return self.checked(&result, ctx);
                 }
@@ -431,7 +455,7 @@ impl Screen for Show {
 
     fn view(&self, ctx: &Ctx) -> wire::ViewState {
         wire::ViewState {
-            kind: Some(wire::view_state::Kind::WordsShow(self.render(ctx.locale()))),
+            kind: Some(wire::view_state::Kind::WordsShow(self.render(ctx))),
             ..wire::ViewState::default()
         }
     }

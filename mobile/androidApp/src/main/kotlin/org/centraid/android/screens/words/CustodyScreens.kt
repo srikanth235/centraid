@@ -42,10 +42,13 @@ import org.centraid.android.kit.ChoiceStack
 import org.centraid.android.kit.ConfirmSheet
 import org.centraid.android.kit.InkButton
 import org.centraid.android.kit.KitTonalButton
+import org.centraid.android.kit.KitType
 import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.KitSpinner
 import org.centraid.android.kit.NoAutofill
 import org.centraid.android.kit.OutlineButton
+import org.centraid.android.kit.Surface
+import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.theme.centraidColor
 import org.centraid.android.theme.centraidType
 import org.centraid.android.kit.RowSkeleton
@@ -102,7 +105,19 @@ internal fun WordsShowScreen(
         },
     ) {
         WordsHead(state.title, state.body, large = true)
-        if (state.words.isNotEmpty()) ShownWords(state.words, state.groups)
+        if (state.words.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ShownWords(state.words, state.groups)
+                if (state.beside_words.isNotEmpty()) {
+                    Text(
+                        state.beside_words,
+                        style = kitTextStyle(KitType.Meta),
+                        color = Surface.meta,
+                        modifier = Modifier.testTag("words-beside"),
+                    )
+                }
+            }
+        }
         state.save_confirm?.let { asked ->
             ConfirmSheet(
                 confirm = asked,

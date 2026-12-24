@@ -578,10 +578,21 @@ struct WordsShowView: View {
             ) {
                 WordsHead(title: state.title, lead: state.body)
 
-                if !state.groups.isEmpty {
-                    ShownWordGroups(groups: state.groups)
-                } else if !state.words.isEmpty {
-                    ShownWords(cells: state.words)
+                if !state.words.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if state.groups.isEmpty {
+                            ShownWords(cells: state.words)
+                        } else {
+                            ShownWordGroups(groups: state.groups)
+                        }
+                        if !state.besideWords.isEmpty {
+                            Text(state.besideWords)
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("words-beside")
+                        }
+                    }
                 }
 
                 WordsNotice(notice: state.notice)
