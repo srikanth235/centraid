@@ -7,10 +7,6 @@
 catalog! {
     plain bad_checksum = ("Those words don’t match. Check the order and spelling.", "Those words don’t match. Check the order and spelling.");
     plain cancel = ("Cancel", "Cancel");
-    plain choose_body = ("It opens with your recovery key.", "It opens with your recovery key.");
-    plain choose_own_body = ("It gets its own recovery key, with a copy in your main vault’s Locker.", "It gets its own recovery key, with a copy in your main vault’s Locker.");
-    plain choose_primary = ("Make vault", "Make vault");
-    plain choose_title = ("Make a vault", "Make a vault");
     plain count_many = ("Your recovery key is 24 words. There are {n} here.", "Your recovery key is 24 words. There are {n} here.");
     plain count_one = ("Your recovery key is 24 words. There is 1 here.", "Your recovery key is 24 words. There is 1 here.");
     plain count_too_many = ("Your recovery key is 24 words. There are more than 24 here.", "Your recovery key is 24 words. There are more than 24 here.");
