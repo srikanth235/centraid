@@ -24,4 +24,11 @@ final class HeaderKeyTargetTests: XCTestCase {
     func testABarIconKeyIsAtLeast44() {
         assertTarget(size(ToolbarIcon(iconKey: "Search", label: "Search", action: {})), "the bar icon key")
     }
+
+    func testATitleTooWideForItsKeysLeavesTheBar() {
+        for (title, keys, fits) in [("Notes", 2, true), ("Money", 3, true), ("Reminders", 2, false), ("Spending", 2, false), ("Calendar", 2, false)] {
+            XCTAssertEqual(RootBarTitle.fits(title, keys: keys, width: 402, size: .accessibility5), fits, title)
+            XCTAssertTrue(RootBarTitle.fits(title, keys: keys, width: 402, size: .large), title)
+        }
+    }
 }

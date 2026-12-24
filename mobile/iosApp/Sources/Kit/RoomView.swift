@@ -158,6 +158,7 @@ struct RoomView: View {
 
     @State private var keyboardUp = false
     @State private var toolbarHeight: CGFloat = 0
+    @State private var barWidth: CGFloat = .infinity
 
     private var message: Centraid_Core_V1_RoomStatusLine? {
         if let notice = store.notice, isFront { return notice }
@@ -194,8 +195,10 @@ struct RoomView: View {
     private var titleInContent: Bool { room.kind == .pushedPage && room.hasHeader && !ownsChrome && !compactBar }
 
     private var largeRootTitleInContent: Bool {
-        (room.key == "calendar" || photoLibrary) && room.kind == .appPlace && room.hasHeader && !room.header.hasBack
-            && !room.header.title.isEmpty && bandTypeSize >= Theme.reflowSize
+        guard room.kind == .appPlace, room.hasHeader, !room.header.hasBack, !room.header.title.isEmpty,
+              bandTypeSize >= Theme.reflowSize else { return false }
+        return photoLibrary || !room.selection.on
+            && !RootBarTitle.fits(room.header.title, keys: trailingKeys.count, width: barWidth, size: bandTypeSize)
     }
 
     /// CHAT'S SETTINGS PAGE draws the board's bar: a round back key, the title small and centred.
@@ -232,8 +235,11 @@ struct RoomView: View {
             return AnyView(
                 VStack(alignment: .leading, spacing: 0) {
                     KitHeader(title: room.header.title).fixedSize(horizontal: false, vertical: true)
-                    if room.header.hasLead {
+                    if room.header.hasLead || !room.header.subtitle.isEmpty {
                         RoomSubtitleBar(header: room.header, onTap: callbacks.tap)
+                    }
+                    if room.header.filter.hasChip {
+                        RoomFilterChipBar(chip: room.header.filter.chip, onTap: callbacks.tap)
                     }
                 }
             )
@@ -387,18 +393,19 @@ struct RoomView: View {
 
     private func standardRoom(largeLeadingTitle: Bool, readable: Bool) -> some View {
         VStack(spacing: 0) {
-            if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary,
-               !shownHeader.subtitle.isEmpty || (shownHeader.hasLead && !largeRootTitleInContent) {
+            if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, !largeRootTitleInContent,
+               !shownHeader.subtitle.isEmpty || shownHeader.hasLead {
                 RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
                     .readableColumn(readable, alignment: .leading)
             }
-            if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, room.header.filter.hasChip {
+            if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, !largeRootTitleInContent, room.header.filter.hasChip {
                 RoomFilterChipBar(chip: room.header.filter.chip, onTap: callbacks.tap)
                     .readableColumn(readable, alignment: .leading)
             }
             roomBodyContent(readable: readable, search: searchResults)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .overlay(alignment: .top) {
             if photoLibrary {
                 VStack(spacing: 0) {
