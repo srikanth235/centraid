@@ -66,15 +66,6 @@ impl Progress {
         self.stop.store(false, Ordering::SeqCst);
     }
 
-    /// Whether to go on: the core's own cancellation and the member's stop both end it.
-    fn halt(&self, cancellation: &Cancellation) -> Result<()> {
-        cancellation.check()?;
-        if self.stop.load(Ordering::SeqCst) {
-            return Err(CoreError::Cancelled { request_id: 0 });
-        }
-        Ok(())
-    }
-
     fn begin(&self, destination: &Destination) {
         self.done.store(0, Ordering::SeqCst);
         self.total.store(1, Ordering::SeqCst);
@@ -191,7 +182,7 @@ pub(crate) fn run(
         asked: false,
         exclude_videos: request.exclude_videos,
     };
-    let device = if progress.halt(cancellation).is_err() {
+    let device = if cancellation.check().is_err() {
         not_run(&destination, NotRun::Stopped)
     } else if request.metered && !conditions.policy().allows(Class::Originals, false) {
         not_run(&destination, NotRun::WaitingForWifi)
@@ -279,6 +270,9 @@ fn unread(error: &StoreError) -> Option<NotRun> {
         StoreError::Refused(_) => Some(NotRun::DidNotAnswer),
         StoreError::GatewayOld { .. } => Some(NotRun::TooOld),
         StoreError::Moved { .. } => Some(NotRun::Moved),
+        StoreError::Io(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+            Some(NotRun::Stopped)
+        }
         StoreError::Damaged(_)
         | StoreError::HeadConflict { .. }
         | StoreError::Missing(_)
@@ -337,7 +331,7 @@ impl Checking<'_> {
             return Ok(not_run(destination, NotRun::NeedsSpace));
         }
         let scratch = Scratch::make(plane, &destination.gateway_id)?;
-        progress.halt(cancellation)?;
+        cancellation.check()?;
 
         // THE NEWEST BACKUP FIRST; when it will not open, the older ones, newest first, so the
         // member is told what is still good.
@@ -355,7 +349,7 @@ impl Checking<'_> {
         );
         let newest_ms = i64::try_from(head.taken_at_ms).unwrap_or(0);
         for (at, (name, taken_ms)) in order.into_iter().enumerate() {
-            progress.halt(cancellation)?;
+            cancellation.check()?;
             let _ = std::fs::remove_file(scratch.file());
             let copy = open_copy(
                 &store,
@@ -366,7 +360,7 @@ impl Checking<'_> {
                 self.request.metered,
             );
             // A STOP IS NOT A FAILURE: whatever the copy said, the member's stop is the answer.
-            progress.halt(cancellation)?;
+            cancellation.check()?;
             match copy {
                 Ok(files) if at == 0 => {
                     progress.step();
@@ -709,7 +703,7 @@ impl Checking<'_> {
         let mut after = None;
         let mut at = 0;
         loop {
-            progress.halt(cancellation)?;
+            cancellation.check()?;
             let page = metadata
                 .state
                 .blob_page(after.as_ref(), 500)
@@ -749,7 +743,7 @@ impl Checking<'_> {
                 let indices = samples.chunks(&file, at);
                 at += 1;
                 progress.plan(samples.planned);
-                progress.halt(cancellation)?;
+                cancellation.check()?;
                 if !file.missing {
                     if file.entry.size <= sealed::CHUNK_BYTES as u64 {
                         file.chunks.push(file.entry.h);
@@ -783,7 +777,7 @@ impl Checking<'_> {
                             mark_damaged(store, Some(name));
                         }
                         for batch in file.chunks.chunks(NAMES_PER_CALL) {
-                            progress.halt(cancellation)?;
+                            cancellation.check()?;
                             let names: Vec<_> = batch
                                 .iter()
                                 .map(|hash| sealed::chunk_name(keys, hash))
@@ -837,7 +831,7 @@ impl Checking<'_> {
                 } else if !indices.is_empty() {
                     let mut checked = 0;
                     for index in indices {
-                        progress.halt(cancellation)?;
+                        cancellation.check()?;
                         match read_chunk(
                             store,
                             keys,
@@ -877,7 +871,7 @@ impl Checking<'_> {
             }
             ledger.record_checked_blobs(&present).map_err(plane_error)?;
         }
-        progress.halt(cancellation)?;
+        cancellation.check()?;
         let verdict = if damaged > 0 {
             Verdict::DamagedFile
         } else if missing_files > 0 {
