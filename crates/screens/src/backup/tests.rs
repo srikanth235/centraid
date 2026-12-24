@@ -2976,6 +2976,11 @@ mod one_device_behind {
         let asking = run(Run::Connecting, |_| {});
         assert_eq!(asking.title, "Connecting to Office Mac");
         assert!(asking.running && !asking.progress_known);
+        let repairing = run(Run::Connecting, |s| {
+            s.acked_at_ms = None;
+            s.destinations[0].newest_damaged = true;
+        });
+        assert_eq!(repairing.sentence, "Newest backup is damaged");
         let edits = run(Run::Going, |s| {
             s.total_bytes = 10;
             s.confirmed_bytes = 10;
