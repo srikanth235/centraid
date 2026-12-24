@@ -4216,6 +4216,28 @@ mod moving_the_key {
     }
 
     #[test]
+    fn who_saved_a_copy_is_not_told_to_save_one_whichever_way_the_key_moves() {
+        let mut page = Page::over(paired());
+        page.shell
+            .device
+            .insert(secrets::WORDS_SAVED.to_owned(), "1".to_owned());
+        page.send(E::Appeared(wire::Appeared {}));
+        page.serve();
+        page.say(set(false));
+        let body = |page: &Page| page.data().key_move.expect("asked").body;
+        assert_eq!(body(&page), "It stays only on this phone.");
+        page.say(wire::backup_home_event::Kind::KeyMoveConfirmed(
+            wire::backup_home_event::KeyMoveConfirmed {},
+        ));
+        page.serve();
+        page.say(set(true));
+        assert_eq!(
+            body(&page),
+            "If iCloud Keychain is on, your next phone can get the key too."
+        );
+    }
+
+    #[test]
     fn cancel_leaves_the_key_where_it_was_and_move_moves_it() {
         let mut page = Page::open(paired());
         page.say(set(false));

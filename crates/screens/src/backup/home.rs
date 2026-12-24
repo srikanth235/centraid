@@ -1080,22 +1080,29 @@ impl Backup {
                 .map(|on| {
                     let place = [("place", key.place.as_str())];
                     let short = [("place", key.place_short.as_str())];
-                    let (title, body, agree) = if on {
+                    let (title, body, unsaved, agree) = if on {
                         (
                             backup_home::key_move_on_title(locale),
                             backup_home::key_move_on_body(locale),
+                            backup_home::key_move_on_unsaved(locale),
                             backup_home::key_move_on_label(locale),
                         )
                     } else {
                         (
                             backup_home::key_move_off_title(locale),
                             backup_home::key_move_off_body(locale),
+                            backup_home::key_move_off_unsaved(locale),
                             backup_home::key_move_off_label(locale),
                         )
                     };
+                    let body = fill(&body, &place);
                     wire::Confirm {
                         title: fill(&title, &place),
-                        body: fill(&body, &place),
+                        body: if key.saved {
+                            body
+                        } else {
+                            format!("{body} {unsaved}")
+                        },
                         confirm_label: fill(&agree, &short),
                         destructive: false,
                         warning: String::new(),

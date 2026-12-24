@@ -22,9 +22,11 @@ catalog! {
     plain key_place_ios = ("iCloud Keychain", "iCloud Keychain");
     plain key_place_android = ("Google backup", "Google backup");
     plain key_move_on_title = ("Sync your recovery key with {place}?", "Sync your recovery key with {place}?");
-    plain key_move_on_body = ("If {place} is on, your next phone can get the key too. Save a copy anyway.", "If {place} is on, your next phone can get the key too. Save a copy anyway.");
+    plain key_move_on_body = ("If {place} is on, your next phone can get the key too.", "If {place} is on, your next phone can get the key too.");
+    plain key_move_on_unsaved = ("Save a copy anyway.", "Save a copy anyway.");
     plain key_move_off_title = ("Keep your recovery key off {place}?", "Keep your recovery key off {place}?");
-    plain key_move_off_body = ("It stays only on this phone. Save a copy, or losing this phone loses your vault.", "It stays only on this phone. Save a copy, or losing this phone loses your vault.");
+    plain key_move_off_body = ("It stays only on this phone.", "It stays only on this phone.");
+    plain key_move_off_unsaved = ("Save a copy, or losing this phone loses your vault.", "Save a copy, or losing this phone loses your vault.");
     plain use_phone_label = ("Use this phone instead", "Use this phone instead");
     plain use_phone_title = ("Use this phone instead?", "Use this phone instead?");
     plain use_phone_body = ("This phone restores the latest backup from {device}. Your other phone becomes read-only.", "This phone restores the latest backup from {device}. Your other phone becomes read-only.");
