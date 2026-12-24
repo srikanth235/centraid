@@ -2766,20 +2766,20 @@ impl RoomScreen for TouchForm {
                 drafted: false,
             },
         );
-        let remove = blocks::row(
+        let mut remove = blocks::destructive(
             &mut b.sel,
             "touch/remove",
             &words::touch_remove(EN),
+            "",
             Handler::Tag("touch:remove".to_owned()),
-        )
-        .mark(blocks::glyph_mark("Trash", ""))
-        .into_block();
+        );
+        remove.link = true;
         room(wire::RoomKind::Sheet, &self.key())
             .title(&words::touch_edit(EN))
             .ready(vec![
                 kind,
                 form::form(fields, Vec::new(), Save::Explicit(save)),
-                remove,
+                blocks::action_stack(vec![remove]),
             ])
             .build()
     }
