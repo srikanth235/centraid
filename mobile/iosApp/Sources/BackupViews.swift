@@ -827,6 +827,7 @@ private struct AskSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
+        .padding(.top, 31)
         .accessibilityIdentifier("\(identifier)-ask")
     }
 
