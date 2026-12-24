@@ -67,7 +67,7 @@ catalog! {
     plain kit_cancel = ("Cancel", "Cancel");
     plain kit_share = ("Share", "Share");
     plain viewer_cant_draw = ("Centraid can’t show this kind of file yet. Share it to open it in another app.", "Centraid can’t show this kind of file yet. Share it to open it in another app.");
-    plain viewer_unreadable = ("Couldn’t read this file. It may be locked with a password or damaged. Share it to open it in another app.", "Couldn’t read this file. It may be locked with a password or damaged. Share it to open it in another app.");
+    plain viewer_unreadable = ("Couldn’t read this file. Share it to open it in another app.", "Couldn’t read this file. Share it to open it in another app.");
     plain viewer_cut = ("Only the start is shown. Share the file to get all of it.", "Only the start is shown. Share the file to get all of it.");
     plain page_of = ("Page {n} of {m}", "Page {n} of {m}");
     plain field_required = ("Required", "Required");

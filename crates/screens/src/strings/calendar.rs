@@ -175,7 +175,7 @@ catalog! {
     plain keep_event = ("Keep event", "Keep event");
     plain cancel_event_title = ("Cancel event?", "Cancel event?");
     plain cancel_event_body = ("Cancel “{title}”? It will be marked canceled. You can bring it back from its menu.", "Cancel “{title}”? It will be marked canceled. You can bring it back from its menu.");
-    plain cancel_series_body = ("Cancel the entire “{title}” series? Every occurrence will be marked canceled. You can bring it back from its menu.", "Cancel the entire “{title}” series? Every occurrence will be marked canceled. You can bring it back from its menu.");
+    plain cancel_series_body = ("Every “{title}” is marked canceled. Bring it back from its menu.", "Every “{title}” is marked canceled. Bring it back from its menu.");
     plain status_snoozed = ("Snoozed 1 hour", "Snoozed 1 hour");
     counted status_ics_imported = ("Imported 1 event", "Imported {n} events");
     plain status_ics_import_summary = ("Imported {imported}; skipped {skipped}", "Imported {imported}; skipped {skipped}");
@@ -203,10 +203,7 @@ catalog! {
     plain field_reminder = ("Alert", "Alert");
     plain field_more = ("More details", "More details");
     plain field_reminder_second = ("Second alert", "Second alert");
-    plain all_day_alert_hint = (
-        "An alert for an all-day event sounds at {time} that day. The day itself keeps no time: {time} is when the alert sounds, and Centraid never adds it to the item.",
-        "An alert for an all-day event sounds at {time} that day. The day itself keeps no time: {time} is when the alert sounds, and Centraid never adds it to the item."
-    );
+    plain all_day_alert_hint = ("The alert sounds at {time} that day.", "The alert sounds at {time} that day.");
     plain alert_on_the_day = ("On the day, {time}", "On the day, {time}");
     plain alert_2_hours = ("2 hours before", "2 hours before");
     plain alert_2_days = ("2 days before", "2 days before");

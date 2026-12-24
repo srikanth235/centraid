@@ -1614,7 +1614,7 @@ fn android_says_when_the_key_comes_back_and_never_that_google_has_it() {
     let data = page.data();
     assert_eq!(
         data.key_line,
-        "Syncs if Google backup is on, and comes back only while you set up a new phone. Save a copy to be safe."
+        "Syncs if Google backup is on, for setting up a new phone. Save a copy to be safe."
     );
     assert_eq!(data.key_summary, "Syncs if Google backup is on");
     assert!(data.key_warning);
@@ -3619,7 +3619,7 @@ mod what_a_member_reads {
     #[test]
     fn the_page_says_how_backup_runs_on_each_platform_and_never_claims_always() {
         let mut ios = Page::open(steady()).data().posture;
-        assert!(ios.contains("swipe Centraid away"), "{ios}");
+        assert!(ios.contains("Swiping Centraid away stops uploads"), "{ios}");
         let mut android = Page::over(steady());
         android.env.platform = "android".to_owned();
         android.send(E::Appeared(wire::Appeared {}));
@@ -4156,7 +4156,7 @@ mod moving_the_key {
         assert_eq!(asked.title, "Keep your recovery key off iCloud Keychain?");
         assert_eq!(
             asked.body,
-            "Your recovery key leaves iCloud Keychain and stays only on this phone. Save a copy, or losing this phone loses your vault."
+            "It stays only on this phone. Save a copy, or losing this phone loses your vault."
         );
         assert_eq!(asked.confirm_label, "Keep off iCloud");
         assert!(!asked.destructive);
@@ -4192,7 +4192,7 @@ mod moving_the_key {
         assert_eq!(asked.title, "Sync your recovery key with iCloud Keychain?");
         assert_eq!(
             asked.body,
-            "If iCloud Keychain is on, your recovery key also reaches a new phone you set up with your account. Save a copy too."
+            "If iCloud Keychain is on, your next phone can get the key too. Save a copy anyway."
         );
     }
 }

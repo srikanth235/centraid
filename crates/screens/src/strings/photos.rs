@@ -158,7 +158,7 @@ catalog! {
     plain edit_saved = ("Saved as a new photo", "Saved as a new photo");
     plain edited_copy_action = ("Add edited copy", "Add edited copy");
     plain edited_copy_title = ("Add an edited copy", "Add an edited copy");
-    plain edited_copy_body = ("Choose the edited image. A new photo links to this one and keeps its date and place. The original stays unchanged.", "Choose the edited image. A new photo links to this one and keeps its date and place. The original stays unchanged.");
+    plain edited_copy_body = ("Choose the edited image. It is added as a new photo, and the original stays.", "Choose the edited image. It is added as a new photo, and the original stays.");
     plain edited_copy_choose = ("Choose edited photo", "Choose edited photo");
     plain edited_copy_source_invalid = ("Choose a photo to add an edited copy.", "Choose a photo to add an edited copy.");
 

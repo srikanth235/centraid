@@ -614,7 +614,7 @@ fn an_unreachable_gateway_or_an_empty_one_keeps_the_words_on_screen_with_the_sen
         // NOTHING ANSWERED TO THE CODE: wrong or offline, in the words pairing uses.
         (
             restore_refused(wire::ErrorCode::PairingCodeNotFound),
-            "Couldn’t find a computer with that code. Type the one it shows now, and check this phone and the computer are both online.",
+            "Couldn’t find a computer with that code. Check the code, and that both are online.",
         ),
         (
             restore_refused(wire::ErrorCode::PairingCodeExpired),
@@ -830,8 +830,8 @@ fn a_backup_of_a_different_vault_asks_once_and_says_what_leaves_this_phone() {
     assert_eq!(state.title, "Replace the vault on this phone?");
     assert_eq!(
         state.body,
-        "This backup is a different vault. The one on this phone is removed, its backup stays on \
-         Office Mac, and its own recovery key brings it back."
+        "This replaces the vault here. Its backup stays on Office Mac and needs its own recovery \
+         key."
     );
     assert_eq!(
         state.footer, "On this phone: 47 photos, 12 notes",
@@ -943,7 +943,7 @@ fn a_vault_here_that_may_not_go_stops_the_restore_and_opens_what_comes_first() {
                 ..unsent(Some(2))
             },
             first,
-            "2 videos are left out of this phone’s backup. Turn on Include videos in Backup, then start the restore again.",
+            "2 videos aren’t backed up. Turn on Include videos in Backup, then restore again.",
             "Open Backup",
             "backup.home",
         ),
@@ -953,7 +953,7 @@ fn a_vault_here_that_may_not_go_stops_the_restore_and_opens_what_comes_first() {
                 ..unsent(Some(2))
             },
             first,
-            "This vault moved to another phone before some changes here were backed up. Decide about them in Backup, then start the restore again.",
+            "This vault moved to another phone with some changes not backed up. Open Backup first, then restore.",
             "Open Backup",
             "backup.home",
         ),
@@ -967,7 +967,7 @@ fn a_vault_here_that_may_not_go_stops_the_restore_and_opens_what_comes_first() {
         (
             vault_here(Stop::KeyNotSaved),
             "Save your recovery key first",
-            "The recovery key of the vault on this phone was never saved. Without it, that vault’s backup can’t be opened again.",
+            "The recovery key for the vault here was never saved. Without it, that backup can’t be opened.",
             "Show recovery key",
             "words.show",
         ),
@@ -1020,7 +1020,7 @@ fn a_restore_that_would_replace_unsent_changes_stops_and_says_how_many() {
     assert_eq!(state.title, "Changes here aren’t backed up");
     assert_eq!(
         state.body,
-        "3 items on this phone have changes that never reached your backup device. If you replace this phone’s copy, those changes are gone for good."
+        "3 items here have changes that aren’t backed up. Replacing this copy loses them for good."
     );
     assert_eq!(state.primary_label, "Replace anyway");
     assert!(state.primary_destructive && state.primary_enabled);
@@ -1040,18 +1040,14 @@ fn a_restore_that_would_replace_unsent_changes_stops_and_says_how_many() {
     let mut one = filled(routes::restore(), Some(CODE));
     primary(&mut one);
     deliver(&mut one, restore_unsent(Some(1)));
-    assert!(
-        one.enter()
-            .body
-            .starts_with("1 item on this phone has changes")
-    );
+    assert!(one.enter().body.starts_with("1 item here has changes"));
 
     let mut unknown = filled(routes::restore(), Some(CODE));
     primary(&mut unknown);
     deliver(&mut unknown, restore_unsent(None));
     let body = unknown.enter().body.clone();
     assert!(
-        body.starts_with("Some changes on this phone never reached"),
+        body.starts_with("Some changes here aren’t backed up."),
         "{body}"
     );
     assert!(!body.chars().any(|c| c.is_ascii_digit()), "{body}");

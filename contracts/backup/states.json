@@ -268,7 +268,7 @@
           }
         ]
       },
-      "sentence": "Some of its data on this phone can’t be read, so new backups have stopped. Restore it from a backup.",
+      "sentence": "Some data here can’t be read, so backups have stopped. Restore from a backup.",
       "detail": "Backups you already made aren’t affected.",
       "status": "Your vault needs restoring",
       "tone": "urgent"
@@ -1282,7 +1282,7 @@
   "vault_damaged_at_launch": {
     "$comment": "The launch screen when the core's open answers VAULT_DAMAGED. No core is open, so the shells draw these four words from their generated KitWords tables (VAULT_DAMAGED_*); the test reads both tables.",
     "title": "Your vault needs restoring",
-    "line": "Some of its data on this phone can’t be read, so new backups have stopped. Restore it from a backup.",
+    "line": "Some data here can’t be read, so backups have stopped. Restore from a backup.",
     "safe": "Backups you already made aren’t affected.",
     "action": "Restore my vault"
   }

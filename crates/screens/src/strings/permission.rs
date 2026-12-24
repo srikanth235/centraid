@@ -35,7 +35,7 @@ catalog! {
     plain storage_full = ("The phone is full. Free up space and try again.", "The phone is full. Free up space and try again.");
     plain photos_limited = ("Centraid sees only the photos you chose.", "Centraid sees only the photos you chose.");
     plain calendar_limited = ("Centraid needs full calendar access, not only adding events. Turn it on in Settings.", "Centraid needs full calendar access, not only adding events. Turn it on in Settings.");
-    plain contacts_limited = ("Centraid sees only the contacts you chose. Allow all contacts in Settings to bring in everyone.", "Centraid sees only the contacts you chose. Allow all contacts in Settings to bring in everyone.");
+    plain contacts_limited = ("Centraid sees only the contacts you chose. Allow all of them in Settings.", "Centraid sees only the contacts you chose. Allow all of them in Settings.");
     plain reminders_limited = ("Centraid needs full access to your reminders. Turn it on in Settings.", "Centraid needs full access to your reminders. Turn it on in Settings.");
     plain notifications_not_asked = ("Centraid needs to send notifications to remind you.", "Centraid needs to send notifications to remind you.");
     plain notifications_refused = ("Notifications are off.", "Notifications are off.");

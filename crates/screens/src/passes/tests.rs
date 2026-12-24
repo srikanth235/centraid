@@ -947,7 +947,7 @@ fn registration_is_worded_for_what_the_os_took() {
             long: false
         }
         .sentence(en, "ios")
-        .starts_with("Centraid catches up on changes in the background.")
+        .starts_with("Centraid catches up in the background.")
     );
     let none = Registration {
         short: false,

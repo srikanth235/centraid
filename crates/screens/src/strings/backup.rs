@@ -53,7 +53,7 @@ catalog! {
     plain backup_forgotten_revoked = ("Forgot {name}. It can no longer reach this phone’s vault.", "Forgot {name}. It can no longer reach this phone’s vault.");
     plain backup_include_videos = ("Videos in Photos", "Videos in Photos");
     plain backup_key_heading = ("Recovery key", "Recovery key");
-    plain backup_key_phone_only = ("Your recovery key is only on this phone. Lose it and your vault can’t be restored. Save a copy.", "Your recovery key is only on this phone. Lose it and your vault can’t be restored. Save a copy.");
+    plain backup_key_phone_only = ("Your recovery key is only on this phone. Save a copy, or losing this phone loses your vault.", "Your recovery key is only on this phone. Save a copy, or losing this phone loses your vault.");
     plain backup_key_phone_only_saved = ("On this phone and in your saved copy. Keep that copy safe.", "On this phone and in your saved copy. Keep that copy safe.");
     plain backup_key_show = ("Show recovery key", "Show recovery key");
     plain backup_key_sync_failed = ("Couldn’t update {place}. Try again.", "Couldn’t update {place}. Try again.");
@@ -64,7 +64,7 @@ catalog! {
     plain backup_line_frozen = ("Moved to another phone", "Moved to another phone");
     plain backup_detail_frozen = ("Read-only here.", "Read-only here.");
     plain backup_line_never = ("Not backed up yet.", "Not backed up yet.");
-    plain backup_line_damaged = ("Some of its data on this phone can’t be read, so new backups have stopped. Restore it from a backup.", "Some of its data on this phone can’t be read, so new backups have stopped. Restore it from a backup.");
+    plain backup_line_damaged = ("Some data here can’t be read, so backups have stopped. Restore from a backup.", "Some data here can’t be read, so backups have stopped. Restore from a backup.");
     plain backup_detail_damaged = ("Backups you already made aren’t affected.", "Backups you already made aren’t affected.");
     plain key_missing_title = ("Couldn’t unlock your vault", "Couldn’t unlock your vault");
     plain key_missing_line = ("The key that opens it is missing from this phone. Restore a separate copy from your backup.", "The key that opens it is missing from this phone. Restore a separate copy from your backup.");
@@ -74,12 +74,12 @@ catalog! {
     plain vault_still_working = ("Still working. Keep Centraid open.", "Still working. Keep Centraid open.");
     plain storage_unavailable_title = ("Couldn’t open your vault", "Couldn’t open your vault");
     plain partial_unavailable_title = ("Couldn’t open some of your data", "Couldn’t open some of your data");
-    plain partial_damage_line = ("Some of your data couldn’t open. You can still use the rest. Open Backup to restore what’s missing.", "Some of your data couldn’t open. You can still use the rest. Open Backup to restore what’s missing.");
-    plain partial_unavailable_line = ("You can still use the rest. Restart your phone, then open Centraid again. If that doesn’t help, free up some space.", "You can still use the rest. Restart your phone, then open Centraid again. If that doesn’t help, free up some space.");
+    plain partial_damage_line = ("Some of your data couldn’t open. Open Backup to restore it.", "Some of your data couldn’t open. Open Backup to restore it.");
+    plain partial_unavailable_line = ("The rest still works. Restart your phone or free up some space, then open Centraid again.", "The rest still works. Restart your phone or free up some space, then open Centraid again.");
     plain continue_to_vault = ("Continue", "Continue");
-    plain storage_unavailable_line = ("Nothing was deleted. Restart your phone, then try again. If that doesn’t help, free up some space.", "Nothing was deleted. Restart your phone, then try again. If that doesn’t help, free up some space.");
+    plain storage_unavailable_line = ("Nothing was deleted. Restart your phone or free up some space, then try again.", "Nothing was deleted. Restart your phone or free up some space, then try again.");
     plain restore_copy_title = ("Restore a separate copy?", "Restore a separate copy?");
-    plain restore_copy_line = ("Changes since your last backup may be missing. The vault that couldn’t open stays on this phone, unused.", "Changes since your last backup may be missing. The vault that couldn’t open stays on this phone, unused.");
+    plain restore_copy_line = ("Your latest changes may be missing. The vault that couldn’t open stays on this phone.", "Your latest changes may be missing. The vault that couldn’t open stays on this phone.");
     plain backup_status_damaged = ("Your vault needs restoring", "Your vault needs restoring");
     plain backup_line_pair_again = ("Your backup device doesn’t recognize this phone. Pair it again.", "Your backup device doesn’t recognize this phone. Pair it again.");
     plain backup_line_records = ("Records backed up {when}.", "Records backed up {when}.");

@@ -22,20 +22,20 @@ catalog! {
     plain key_place_ios = ("iCloud Keychain", "iCloud Keychain");
     plain key_place_android = ("Google backup", "Google backup");
     plain key_move_on_title = ("Sync your recovery key with {place}?", "Sync your recovery key with {place}?");
-    plain key_move_on_body = ("If {place} is on, your recovery key also reaches a new phone you set up with your account. Save a copy too.", "If {place} is on, your recovery key also reaches a new phone you set up with your account. Save a copy too.");
+    plain key_move_on_body = ("If {place} is on, your next phone can get the key too. Save a copy anyway.", "If {place} is on, your next phone can get the key too. Save a copy anyway.");
     plain key_move_off_title = ("Keep your recovery key off {place}?", "Keep your recovery key off {place}?");
-    plain key_move_off_body = ("Your recovery key leaves {place} and stays only on this phone. Save a copy, or losing this phone loses your vault.", "Your recovery key leaves {place} and stays only on this phone. Save a copy, or losing this phone loses your vault.");
+    plain key_move_off_body = ("It stays only on this phone. Save a copy, or losing this phone loses your vault.", "It stays only on this phone. Save a copy, or losing this phone loses your vault.");
     plain use_phone_label = ("Use this phone instead", "Use this phone instead");
     plain use_phone_title = ("Use this phone instead?", "Use this phone instead?");
     plain use_phone_body = ("This phone restores the latest backup from {device}. Your other phone becomes read-only.", "This phone restores the latest backup from {device}. Your other phone becomes read-only.");
     plain use_phone_device = ("your backup device", "your backup device");
     plain use_phone_continue = ("Continue", "Continue");
     plain key_syncs_ios = ("Syncs if iCloud Keychain is on.", "Syncs if iCloud Keychain is on.");
-    plain key_syncs_android = ("Syncs if Google backup is on, and comes back only while you set up a new phone.", "Syncs if Google backup is on, and comes back only while you set up a new phone.");
+    plain key_syncs_android = ("Syncs if Google backup is on, for setting up a new phone.", "Syncs if Google backup is on, for setting up a new phone.");
     plain key_syncs_unsaved = ("Save a copy to be safe.", "Save a copy to be safe.");
     plain key_syncs_saved = ("You also saved a copy.", "You also saved a copy.");
     plain forget_confirm_title = ("Forget {name}?", "Forget {name}?");
-    plain forget_confirm_body = ("This phone stops backing up to {name}, and {name} can no longer reach this phone’s vault. It keeps the copy it already has.", "This phone stops backing up to {name}, and {name} can no longer reach this phone’s vault. It keeps the copy it already has.");
+    plain forget_confirm_body = ("This phone stops backing up to {name}. {name} keeps the copy it already has.", "This phone stops backing up to {name}. {name} keeps the copy it already has.");
     plain key_saved_unknown = ("Can’t tell whether your recovery key is saved elsewhere. Save a copy.", "Can’t tell whether your recovery key is saved elsewhere. Save a copy.");
 
     // WHY THE PHONE WILL NOT WAKE CENTRAID when the platform refused every window.
@@ -46,7 +46,7 @@ catalog! {
     // the windows the OS grants, never continuous, and a force-quit stops it until the next launch.
     plain pass_in_flight_title = ("Backing up", "Backing up");
     plain pass_posture = ("Centraid backs up while open. Your phone keeps uploading after you leave.", "Centraid backs up while open. Your phone keeps uploading after you leave.");
-    plain pass_force_quit = ("If you swipe Centraid away, your phone cancels those uploads until you open it again. Low Power Mode pauses them.", "If you swipe Centraid away, your phone cancels those uploads until you open it again. Low Power Mode pauses them.");
+    plain pass_force_quit = ("Swiping Centraid away stops uploads until you open it again. Low Power Mode pauses them.", "Swiping Centraid away stops uploads until you open it again. Low Power Mode pauses them.");
     plain pass_force_quit_android = ("If you force-stop Centraid, backup waits until you open it again.", "If you force-stop Centraid, backup waits until you open it again.");
     plain pass_android_unmetered = ("Centraid backs up in the background on Wi-Fi, and on cellular when your setting allows it.", "Centraid backs up in the background on Wi-Fi, and on cellular when your setting allows it.");
 

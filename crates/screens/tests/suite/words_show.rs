@@ -333,7 +333,7 @@ fn no_words_here_a_synced_seed_says_where_they_are_and_no_seed_says_to_make_or_r
     assert!(
         state
             .body
-            .starts_with("Your keychain gave this phone the key without its words.")
+            .starts_with("This phone has the key but not its words.")
     );
     assert!(state.words.is_empty());
     assert_eq!(state.primary_label, "Done");

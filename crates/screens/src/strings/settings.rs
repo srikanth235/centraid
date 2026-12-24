@@ -33,14 +33,8 @@ catalog! {
     plain settings_locker_lock = ("Lock Locker", "Lock Locker");
     plain settings_locker_lock_now = ("Immediately", "Immediately");
     plain settings_locker_lock_minute = ("After 1 minute", "After 1 minute");
-    plain settings_locker_lock_note = (
-        "Locker locks when you leave the app, and after 5 minutes without use. Revealed values hide when it locks.",
-        "Locker locks when you leave the app, and after 5 minutes without use. Revealed values hide when it locks."
-    );
-    plain settings_locker_lock_note_minute = (
-        "Locker locks 1 minute after you leave the app, and after 5 minutes without use. Revealed values hide as you leave.",
-        "Locker locks 1 minute after you leave the app, and after 5 minutes without use. Revealed values hide as you leave."
-    );
+    plain settings_locker_lock_note = ("Locks when you leave the app, or after 5 minutes without use.", "Locks when you leave the app, or after 5 minutes without use.");
+    plain settings_locker_lock_note_minute = ("Locks 1 minute after you leave, or after 5 minutes without use.", "Locks 1 minute after you leave, or after 5 minutes without use.");
     plain settings_apps_section = ("Apps", "Apps");
     plain settings_apps = ("Connected apps", "Connected apps");
     plain settings_restore = ("Restore from a backup", "Restore from a backup");
