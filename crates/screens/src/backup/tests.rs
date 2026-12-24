@@ -2230,6 +2230,40 @@ fn the_paired_device_reports_its_missing_files_and_their_reasons() {
 }
 
 #[test]
+fn what_no_copy_exists_of_is_one_quiet_line_under_backed_up() {
+    let card = |photos, videos, files| {
+        Page::open(wire::BackupStatusResponse {
+            absent_photos: photos,
+            absent_videos: videos,
+            absent_files: files,
+            ..status(vec![home_laptop()])
+        })
+        .card()
+    };
+    for (counts, note) in [
+        ((0, 0, 0), ""),
+        ((0, 1, 0), "1 video wasn’t in this backup."),
+        ((0, 2, 0), "2 videos weren’t in this backup."),
+        ((1, 0, 0), "1 photo wasn’t in this backup."),
+        ((1_200, 0, 0), "1,200 photos weren’t in this backup."),
+        ((3, 2, 0), "5 photos and videos weren’t in this backup."),
+        ((0, 0, 1), "1 file wasn’t in this backup."),
+        ((1, 1, 1), "3 files weren’t in this backup."),
+    ] {
+        let card = card(counts.0, counts.1, counts.2);
+        assert_eq!(card.title, "Backed up", "{counts:?}");
+        assert_eq!(card.note, note);
+        assert_eq!(card.action(), wire::BackupCardAction::None);
+    }
+    let behind = Page::open(wire::BackupStatusResponse {
+        absent_videos: 2,
+        pending_writes: 1,
+        ..status(vec![home_laptop()])
+    });
+    assert_eq!(behind.card().note, "", "only a finished backup lacks it");
+}
+
+#[test]
 fn videos_left_out_are_the_originals_rows_note() {
     let data = Page::open(wire::BackupStatusResponse {
         left_out_items: 37,

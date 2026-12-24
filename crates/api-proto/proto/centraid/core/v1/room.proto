@@ -1891,7 +1891,8 @@ message RoomPhotoViewer {
   RoomPhotoInfo info = 17;
   // While a restore still owes this photo's original: one quiet line under the photo ("This photo
   // is still coming back. Showing its preview.") with `original_load` at its trailing edge in
-  // ink. Both empty once the original is back.
+  // ink. Both empty once the original is back. An original no backup has says so in the same line
+  // with no `original_load`: there is nothing to load.
   string original_note = 18;
   RoomAction original_load = 19;
   uint32 slideshow_interval_ms = 20;

@@ -379,6 +379,7 @@ private fun StatusCard(card: BackupCard, model: BackupHomeData, onEvent: (Backup
                     modifier = Modifier.semantics { heading() },
                 )
                 Sentence(card.sentence, "backup-card-sentence")
+                if (card.note.isNotEmpty()) Sentence(card.note, "backup-card-note")
             }
         }
         if (card.running) {

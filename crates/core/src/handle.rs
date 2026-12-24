@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::protocol::session::{RequestKind, Session};
 use centraid_api_proto::core_v1 as wire;
 use centraid_vault::Vault;
+use centraid_vault::backup::state::DeviceState;
 use centraid_vault::commands::Registry;
 
 use crate::config::CoreConfig;
@@ -1941,11 +1942,11 @@ impl HandleState {
     /// The ledger's refusal, or a vault that will not read.
     pub(crate) fn backup_standing(&self) -> Result<wire::BackupStatusResponse> {
         self.with_vault_if_any(|vault| {
-            let mut status = crate::phone::backup_status(&self.plane, vault, self.keys.as_ref())?;
-            // A RESTORE'S PROGRESS, while one is owed (R3): previews and originals back so far.
-            if let (Some(vault), Some(door)) = (vault, self.bytes()) {
-                status.restoring =
-                    crate::phone::restore_progress(&self.plane, vault, door.store())?;
+            let unread = |state: &DeviceState| self.photo_library_unread(state);
+            let mut status =
+                crate::phone::backup_status(&self.plane, vault, self.keys.as_ref(), &unread)?;
+            if vault.is_some() && self.bytes().is_some() {
+                status.restoring = crate::phone::restore_progress(&self.plane, &unread)?;
             }
             status.checking = Some(self.check_progress.read()).filter(|check| check.running);
             Ok(status)
@@ -2402,7 +2403,11 @@ impl HandleState {
                 crate::phone::held_whole(&self.plane, self.keyring()?, request)?,
             ))),
             K::RestoreState(request) => Ok(response(wire::response::Kind::RestoreState(
-                crate::phone::restore_state(&self.plane, request)?,
+                crate::phone::restore_state(
+                    &self.plane,
+                    &|state| self.photo_library_unread(state),
+                    request,
+                )?,
             ))),
             K::ForgetDestination(request) => {
                 let runtime = self.runtime_handle()?;
@@ -3945,6 +3950,14 @@ impl HandleState {
                 derivative,
             } => {
                 let hash = stored.hash.to_hex();
+                if let Err(error) = self.plane.state().and_then(|ledger| {
+                    crate::phone::fetch::found_again(
+                        &ledger,
+                        &centraid_media::sealed::PlaintextHash::from_bytes(*stored.hash.as_bytes()),
+                    )
+                }) {
+                    tracing::warn!(%error, "a copy that came back was not noted for the backup");
+                }
                 // A derivative is claimed beside its parent; an original is claimed
                 // by the command that names it (`document.add`, `photo.add`), so
                 // bytes staged and never named leave no row to collect.

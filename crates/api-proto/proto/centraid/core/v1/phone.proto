@@ -283,6 +283,8 @@ message RestoreStateResponse {
   // order asked and without repeats. One the member freed on purpose, or the OS library holds, is
   // not listed: a restore does not owe it.
   repeated bytes not_back = 2;
+  // Of the same hashes, those neither the gateway nor this phone has, restore or no restore.
+  repeated bytes absent = 3;
 }
 
 // WHICH GATEWAYS HOLD ONE ORIGINAL WHOLE (#1209, R4). The delete warning asks before a photo
@@ -797,6 +799,12 @@ message BackupStatusResponse {
   uint64 photos_held = 26;
   // The gateway last forgotten, while none is paired: it still keeps what it was sent.
   optional ForgottenGateway forgotten = 27;
+  // ORIGINALS NO COPY EXISTS OF: the gateway answered that it has none and this phone has none
+  // either. No other count of this message includes them. Photos and videos once each, files by
+  // their content.
+  uint64 absent_photos = 28;
+  uint64 absent_videos = 29;
+  uint64 absent_files = 30;
 }
 
 message ForgottenGateway {

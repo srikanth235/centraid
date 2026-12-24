@@ -125,6 +125,7 @@ CREATE TABLE sync_meta (
  policy_photos_cellular INTEGER CHECK(policy_photos_cellular IS NULL OR policy_photos_cellular IN(0,1)),
  policy_public_relay INTEGER CHECK(policy_public_relay IS NULL OR policy_public_relay IN(0,1)),
  library_oldest INTEGER NOT NULL DEFAULT 0 CHECK(library_oldest IN(0,1)),
+ library_read INTEGER NOT NULL DEFAULT 0 CHECK(library_read IN(0,1,2)),
  library_newest_credit INTEGER NOT NULL DEFAULT 67108864 CHECK(library_newest_credit<=67108864),
  library_oldest_credit INTEGER NOT NULL DEFAULT 16777216 CHECK(library_oldest_credit<=16777216)
 ) STRICT;
@@ -165,6 +166,8 @@ CREATE INDEX idx_blob_retry ON blob_state(retry_after_ms ASC)
  WHERE gateway_confirmed = 0 AND must_backup = 1 AND retry_after_ms > 0;
 CREATE INDEX idx_blob_oldest ON blob_state(tier,priority_ts_ms,hash)
  WHERE gateway_confirmed = 0 AND must_backup = 1;
+CREATE INDEX idx_blob_absent ON blob_state(tier,hash)
+ WHERE gateway_confirmed = 0 AND source_kind = 2 AND wait_reason = 5;
 CREATE INDEX idx_blob_ready_small ON blob_state(tier,priority_ts_ms DESC,hash)
  WHERE gateway_confirmed = 0 AND must_backup = 1 AND wait_reason = 0 AND size<=4194304;
 

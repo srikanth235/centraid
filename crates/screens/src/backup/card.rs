@@ -214,13 +214,31 @@ pub fn status(
             &[("total", &bytes(reading.total_bytes)), ("when", &when)],
         )
     };
-    card(
+    let mut built = card(
         backup_home::card_backed_up(locale),
         sentence,
         "Check",
         Tone::Good,
         Act::None,
-    )
+    );
+    built.note = absent(locale, reading);
+    built
+}
+
+fn absent(locale: Locale, reading: &Reading) -> String {
+    let words = match (
+        reading.absent_photos,
+        reading.absent_videos,
+        reading.absent_files,
+    ) {
+        (0, 0, 0) => return String::new(),
+        (photos, 0, 0) => backup_home::card_absent_photos(locale, photos),
+        (0, videos, 0) => backup_home::card_absent_videos(locale, videos),
+        (photos, videos, 0) => backup_home::card_absent_both(locale, photos + videos),
+        (photos, videos, files) => backup_home::card_absent_files(locale, photos + videos + files),
+    };
+    let count = reading.absent_photos + reading.absent_videos + reading.absent_files;
+    fill(&words, &[("count", &line::grouped(count))])
 }
 
 fn checking(locale: Locale, name: &str, (done, total): (u64, u64)) -> wire::BackupCard {

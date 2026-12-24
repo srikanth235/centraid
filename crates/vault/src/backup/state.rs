@@ -616,9 +616,19 @@ impl DeviceState {
             ],
         )?;
         if previous_epoch != Some(gateway.epoch) {
-            self.connection
-                .execute("UPDATE blob_state SET gateway_confirmed=0", [])?;
+            self.unconfirm_blobs()?;
         }
+        Ok(())
+    }
+
+    fn unconfirm_blobs(&self) -> Result<()> {
+        self.connection.execute(
+            "UPDATE blob_state SET gateway_confirmed=0,
+             restore_pending=CASE WHEN wait_reason=5 AND must_backup=0 THEN 1 ELSE restore_pending END,
+             attempts=attempts*must_backup,
+             wait_reason=CASE WHEN wait_reason=5 THEN 0 ELSE wait_reason END",
+            [],
+        )?;
         Ok(())
     }
 
@@ -713,10 +723,7 @@ impl DeviceState {
             state
                 .connection
                 .execute("DELETE FROM gateway WHERE gateway_id=?1", [gateway_id])?;
-            state
-                .connection
-                .execute("UPDATE blob_state SET gateway_confirmed=0", [])?;
-            Ok(())
+            state.unconfirm_blobs()
         })
     }
 
@@ -771,10 +778,7 @@ impl DeviceState {
                 "UPDATE gateway SET conf=NULL,conf_ms=NULL,acked_writes=0,checked_ms=NULL,checked_head=NULL,checked_bytes=0 WHERE gateway_id=?1",
                 [gateway_id],
             )?;
-            state
-                .connection
-                .execute("UPDATE blob_state SET gateway_confirmed=0", [])?;
-            Ok(())
+            state.unconfirm_blobs()
         })
     }
 
@@ -1163,7 +1167,7 @@ impl DeviceState {
                 i64::from(local.edited)
             ],
         )?;
-        transaction.execute("UPDATE blob_state SET source_kind=CASE WHEN EXISTS(SELECT 1 FROM local_bytes WHERE hash=?1 AND source='store') THEN 0 ELSE 1 END,os_locator=(SELECT ref FROM local_bytes WHERE hash=?1 AND source='os' ORDER BY seq DESC LIMIT 1) WHERE hash=?1",[local.hash.as_bytes().as_slice()])?;
+        transaction.execute("UPDATE blob_state SET source_kind=CASE WHEN EXISTS(SELECT 1 FROM local_bytes WHERE hash=?1 AND source='store') THEN 0 ELSE 1 END,os_locator=(SELECT ref FROM local_bytes WHERE hash=?1 AND source='os' ORDER BY seq DESC LIMIT 1),wait_reason=CASE WHEN source_kind=2 AND wait_reason IN (3,5) THEN 0 ELSE wait_reason END WHERE hash=?1",[local.hash.as_bytes().as_slice()])?;
         Ok(())
     }
 

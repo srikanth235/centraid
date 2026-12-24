@@ -114,7 +114,6 @@
             {"name": "RestoreWords", "title": "2 · Restore: typing the 24 words"},
             {"name": "RestoreHeld", "title": "3 · Restore: key came back with the account"},
             {"name": "RestoreHeldNone", "title": "3 · Restore: no backup for the key found on this phone"},
-            {"name": "RestoreFirst", "title": "3 · Making a vault while the key of an earlier one is here (#1301)"},
             {"name": "RestoreHere", "title": "3 · Restore: the vault and its computer are known here"},
             {"name": "FirstImports", "title": "5 · Home after the first imports"},
             {"name": "RecoveryKeySaveFile", "title": "1 · Recovery key, the warning before the file saver (#1301)"},
@@ -146,6 +145,8 @@
             {"name": "BackupForgetting", "title": "Backup device, while it is being forgotten (#1301)"},
             {"name": "BackupForgotten", "title": "Backup, after the backup device was forgotten (#1301)"},
             {"name": "BackupCheckRunning", "title": "4 · Check my backup, running (#1188)"},
+            {"name": "BackupRecordDamaged", "title": "Backup, its record on this phone can’t be read (#1301)"},
+            {"name": "BackupNotInBackup", "title": "Backup, backed up, two videos that no copy exists of (#1301)"},
             {"name": "BackupCheckRepair", "title": "4 · Check my backup, a fresh copy on its way"},
             {"name": "HomeBackupPhotosWaiting", "title": "Home, backed up, photos waiting (#1209)"},
             {"name": "HomeBackupDamaged", "title": "Home, the newest backup is damaged"}
@@ -221,7 +222,7 @@
             {"name": "MoneyAccountNew", "title": "2 · New account"},
             {"name": "RecoveryKeyPrompt", "title": "1 · Save your recovery key, after the first backup (#1188)"},
             {"name": "RestorePhotoOpen", "title": "Photos viewer, original still coming back (#1209)"}
-          ]
+            {"name": "PhotoNotInBackup", "title": "Photos viewer, a video that was in no backup (#1301)"}
         },
         {
           "title": "Docs, after Apple Files",

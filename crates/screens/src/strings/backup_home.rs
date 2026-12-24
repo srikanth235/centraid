@@ -118,6 +118,10 @@ catalog! {
     plain card_all = ("All {total} was backed up {when}.", "All {total} was backed up {when}.");
     plain card_all_left_out = ("All {total} was backed up {when}, with {size} of videos left out.", "All {total} was backed up {when}, with {size} of videos left out.");
     plain card_everything = ("Everything was backed up {when}.", "Everything was backed up {when}.");
+    counted card_absent_photos = ("{count} photo wasn’t in this backup.", "{count} photos weren’t in this backup.");
+    counted card_absent_videos = ("{count} video wasn’t in this backup.", "{count} videos weren’t in this backup.");
+    counted card_absent_both = ("{count} photos and videos weren’t in this backup.", "{count} photos and videos weren’t in this backup.");
+    counted card_absent_files = ("{count} file wasn’t in this backup.", "{count} files weren’t in this backup.");
     plain card_last = ("Last backup {when}.", "Last backup {when}.");
     plain card_running = ("Sending your vault to {name}.", "Sending your vault to {name}.");
     plain card_running_left = ("{size} to go.", "{size} to go.");

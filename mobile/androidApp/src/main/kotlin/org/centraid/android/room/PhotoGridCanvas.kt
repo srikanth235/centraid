@@ -1162,22 +1162,24 @@ private fun PhotoViewerCanvas(
         }
 
         val load = viewer.original_load
-        if (!viewer.slideshow && viewer.original_note.isNotEmpty() && load != null) {
+        if (!viewer.slideshow && viewer.original_note.isNotEmpty()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 KitText(viewer.original_note, KitType.Meta, Surface.meta, Modifier.weight(1f))
-                Text(
-                    load.label,
-                    style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
-                    color = Surface.ink,
-                    modifier = Modifier
-                        .clickable { onTap(load.selector_id) }
-                        .padding(vertical = 14.dp)
-                        .testTag(load.selector_id),
-                )
+                if (load != null) {
+                    Text(
+                        load.label,
+                        style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
+                        color = Surface.ink,
+                        modifier = Modifier
+                            .clickable { onTap(load.selector_id) }
+                            .padding(vertical = 14.dp)
+                            .testTag(load.selector_id),
+                    )
+                }
             }
         }
 

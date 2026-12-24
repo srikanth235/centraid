@@ -819,8 +819,7 @@ pub(crate) fn flush_now(
             stops.push(flush_stop(error)?);
         }
     }
-    let status = handle
-        .with_vault(|vault| status::backup_status(handle.plane(), Some(vault), Some(keyring)))?;
+    let status = status_of(handle, keyring)?;
     Ok(wire::DrainResponse {
         pending_bytes: status.pending_bytes,
         stopped: stop_of(&stops).unwrap_or_else(|| connection_stop(&outcome)) as i32,
@@ -828,6 +827,14 @@ pub(crate) fn flush_now(
         classes: status.classes,
         retry_after_ms: retry_after_ms(handle.plane(), &stops),
         ..Default::default()
+    })
+}
+
+fn status_of(handle: &Handle, keyring: &Keyring) -> Result<wire::BackupStatusResponse> {
+    handle.with_vault(|vault| {
+        status::backup_status(handle.plane(), Some(vault), Some(keyring), &|state| {
+            handle.photo_library_unread(state)
+        })
     })
 }
 
@@ -1225,6 +1232,12 @@ fn pass(
             &|video| conditions.policy().allows(Class::Originals, video),
             &|| deadline.is_some_and(|limit| started.elapsed() >= limit),
             ORIGINALS_PER_PASS,
+        )? | super::fetch::ask_about_excluded(
+            handle,
+            keyring,
+            &state,
+            runtime,
+            cancellation.clone(),
         )?
     } else {
         false
@@ -1244,8 +1257,7 @@ fn pass(
     let can_upload = outcome.is_ok() && stops.is_empty() && !deadline_hit;
     let (need, plan) = need_bytes(handle, &state, &conditions, can_upload)?;
     handle.plan_library(plan);
-    let status =
-        handle.with_vault(|vault| status::backup_status(plane, Some(vault), Some(keyring)))?;
+    let status = status_of(handle, keyring)?;
     let stopped = if deadline_hit {
         wire::DrainStop::Deadline
     } else if let Some(stop) = stop_of(&stops) {

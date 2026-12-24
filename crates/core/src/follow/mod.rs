@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_vault::backup::state::{DeviceState, LibraryRead};
 pub use centraid_vault::lookups::DeviceStore as Store;
 use serde_json::{Value, json};
 
@@ -125,6 +126,7 @@ struct Inner {
     files_plans: BTreeMap<String, FilesPlan>,
     files_pending: BTreeMap<u64, PendingFilesRead>,
     files_last_ref: Option<String>,
+    library_from_start: Option<u64>,
 }
 
 /// The board the follower keeps in memory: asks in flight, watches, what the last pass said.
@@ -141,6 +143,7 @@ impl Default for Follower {
             files_plans: BTreeMap::new(),
             files_pending: BTreeMap::new(),
             files_last_ref: None,
+            library_from_start: None,
         }))
     }
 }
@@ -231,8 +234,45 @@ impl crate::handle::HandleState {
         self.events().invalidate("follow");
     }
 
+    pub(crate) fn photo_library_unread(&self, state: &DeviceState) -> Result<bool> {
+        Ok(self.follow_enrolled(Store::CameraRoll)
+            && !self
+                .follower
+                .lock()
+                .reports
+                .get(&Store::CameraRoll)
+                .and_then(|report| report.blocked)
+                .is_some_and(is_blocking)
+            && state.library_read().map_err(crate::phone::plane_error)? != LibraryRead::Whole)
+    }
+
+    fn follow_library_landed(&self, from_start: bool, whole: bool) -> Result<()> {
+        let state = self.plane().state()?;
+        let before = state.library_read().map_err(crate::phone::plane_error)?;
+        let read = match before {
+            LibraryRead::Never if !from_start => return Ok(()),
+            LibraryRead::Whole => return Ok(()),
+            _ if whole => LibraryRead::Whole,
+            _ => LibraryRead::Begun,
+        };
+        if read != before {
+            state
+                .set_library_read(read)
+                .map_err(crate::phone::plane_error)?;
+        }
+        Ok(())
+    }
+
     fn follow_cursor(&self, store: Store) -> String {
         if !matches!(store, Store::Health | Store::CameraRoll) {
+            return String::new();
+        }
+        if store == Store::CameraRoll
+            && self
+                .plane()
+                .state()
+                .is_ok_and(|state| matches!(state.library_read(), Ok(LibraryRead::Never)))
+        {
             return String::new();
         }
         let install = self.follow_install();
@@ -303,7 +343,13 @@ impl crate::handle::HandleState {
             }
             _ => {}
         }
-        self.follower.lock().current.insert(store, id);
+        {
+            let mut inner = self.follower.lock();
+            inner.current.insert(store, id);
+            if store == Store::CameraRoll {
+                inner.library_from_start = read.cursor.is_empty().then_some(id);
+            }
+        }
         Ok(wire::ShellEffect {
             effect_id: id,
             kind: Some(wire::shell_effect::Kind::StoreRead(read)),
@@ -1318,6 +1364,10 @@ impl crate::handle::HandleState {
         // exact current-vault refs after the merge has committed them.
         if matches!(store, Store::Files | Store::CameraRoll) && !response.declined {
             self.follow_watch(store, true);
+        }
+        if landed && store == Store::CameraRoll {
+            let from_start = self.follower.lock().library_from_start == Some(request.ask_id);
+            self.follow_library_landed(from_start, !camera_roll_has_more)?;
         }
         if landed && !camera_roll_has_more && !files_has_more {
             self.follow_read(store, request.ask_id)?;
