@@ -4,6 +4,8 @@ mod dev_adopt;
 pub mod drive;
 pub mod fetch;
 pub(crate) mod import;
+#[cfg(test)]
+mod killed_tests;
 pub mod link;
 pub(crate) mod native;
 pub mod pair;
@@ -124,6 +126,8 @@ pub struct Plane {
     pretend_free: std::sync::atomic::AtomicU64,
     /// The gateway tokens the shell handed over (#1191, E12), in memory only.
     tokens: std::sync::Mutex<link::Tokens>,
+    /// Tokens saved before a claim nobody heard the end of, by gateway id. In memory only.
+    pending: std::sync::Mutex<link::Tokens>,
     /// What the last drain request told this core, kept for the status read, which carries no
     /// request of its own: the member's rule and the link as that pass saw them. In memory
     /// only: the rule is the shell's to send again with every request (#1191).
@@ -155,6 +159,7 @@ impl Plane {
             asked: std::sync::atomic::AtomicBool::new(false),
             pretend_free: std::sync::atomic::AtomicU64::new(u64::MAX),
             tokens: std::sync::Mutex::new(link::Tokens::new()),
+            pending: std::sync::Mutex::new(link::Tokens::new()),
             conditions: std::sync::Mutex::new(None),
             snapshot_owed: std::sync::atomic::AtomicBool::new(false),
             contact: std::sync::Arc::default(),
@@ -280,8 +285,38 @@ impl Plane {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = tokens;
     }
 
+    fn pending(&self) -> std::sync::MutexGuard<'_, link::Tokens> {
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The token a restore claims `gateway_id` with, kept until the claim's end is known.
+    pub(crate) fn hold_pending(
+        &self,
+        gateway_id: &str,
+        token: centraid_gateway::rules::ids::Token,
+    ) {
+        self.pending().insert(gateway_id.to_owned(), token);
+    }
+
+    pub(crate) fn pending_token(
+        &self,
+        gateway_id: &str,
+    ) -> Option<centraid_gateway::rules::ids::Token> {
+        self.pending().get(gateway_id).copied()
+    }
+
+    pub(crate) fn write_with(&self, gateway_id: &str, token: centraid_gateway::rules::ids::Token) {
+        let mut tokens = self.tokens();
+        tokens.insert(gateway_id.to_owned(), token);
+        self.set_tokens(tokens);
+        self.pending().remove(gateway_id);
+    }
+
     pub(crate) fn restored(&self, tokens: link::Tokens) {
         self.set_tokens(tokens);
+        self.pending().clear();
         *self
             .conditions
             .lock()
@@ -715,7 +750,7 @@ pub(crate) fn sync_dirty_discovery_slots(
                 .saturating_sub(stamp)
                 >= 24 * 60 * 60 * 1000
         });
-        if (row.discovery_dirty || expired) && row.moved_epoch.is_none() {
+        if (row.discovery_dirty || expired) && row.is_writer() {
             failed |= !publish_discovery_slot_for(plane, keyring, state, &row, true, runtime);
         }
     }
@@ -749,7 +784,34 @@ pub(crate) fn moved_epoch(state: &DeviceState) -> Result<Option<u64>> {
     Ok(state
         .paired_gateway()
         .map_err(plane_error)?
-        .and_then(|gateway| gateway.moved_epoch))
+        .and_then(|gateway| gateway.superseded()))
+}
+
+/// Why this phone writes nothing to its copy of the vault.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReadOnly {
+    /// Another phone holds the vault, from this writer epoch.
+    Moved(u64),
+    /// A restore here claimed the vault and never finished, and the gateway has not yet said
+    /// whose it is.
+    Unsettled,
+}
+
+/// What the member is told of a write that [`ReadOnly::Unsettled`] refused.
+pub(crate) const UNSETTLED: &str =
+    "This phone is read-only until your backup device answers. Open Backup to try again.";
+
+pub(crate) fn read_only(state: &DeviceState) -> Result<Option<ReadOnly>> {
+    Ok(state
+        .paired_gateway()
+        .map_err(plane_error)?
+        .and_then(|gateway| {
+            if gateway.claim_sent {
+                Some(ReadOnly::Unsettled)
+            } else {
+                gateway.superseded().map(ReadOnly::Moved)
+            }
+        }))
 }
 
 /// A raw 32-byte content hash off the wire.
@@ -778,30 +840,40 @@ pub fn gateway_tokens(
     request: &wire::GatewayTokensRequest,
 ) -> Result<wire::GatewayTokensResponse> {
     let vault_hex = keyring.map(Keyring::vault_hex);
-    let mut held = link::Tokens::new();
-    for given in &request.tokens {
-        if vault_hex
-            .as_deref()
-            .is_some_and(|vault| vault != given.vault_id)
-        {
-            continue;
-        }
-        let token: centraid_gateway::rules::ids::Token =
-            given.token.parse().map_err(|_| CoreError::InvalidRequest {
+    let read = |given: &[wire::GatewayToken]| -> Result<link::Tokens> {
+        let mut tokens = link::Tokens::new();
+        for given in given {
+            if vault_hex
+                .as_deref()
+                .is_some_and(|vault| vault != given.vault_id)
+            {
+                continue;
+            }
+            let token = given.token.parse().map_err(|_| CoreError::InvalidRequest {
                 detail: format!("the token for gateway {} is not 64 hex", given.gateway_id),
             })?;
-        link::gateway_of(&given.gateway_id)?;
-        held.insert(given.gateway_id.clone(), token);
+            link::gateway_of(&given.gateway_id)?;
+            tokens.insert(given.gateway_id.clone(), token);
+        }
+        Ok(tokens)
+    };
+    let mut held = read(&request.tokens)?;
+    let mut pending = read(&request.pending)?;
+    let paired = plane.state()?.paired_gateway().map_err(plane_error)?;
+    if let Some(row) = &paired
+        && let Some(token) = pending.get(&row.gateway_id).copied()
+        && row.writer_token == Some(*token.hash().as_bytes())
+    {
+        held.insert(row.gateway_id.clone(), token);
+        pending.remove(&row.gateway_id);
     }
-    let pair_again = plane
-        .state()?
-        .paired_gateway()
-        .map_err(plane_error)?
+    let pair_again = paired
         .into_iter()
         .map(|gateway| gateway.gateway_id)
         .filter(|gateway_id| !held.contains_key(gateway_id))
         .collect();
     plane.set_tokens(held);
+    *plane.pending() = pending;
     Ok(wire::GatewayTokensResponse { pair_again })
 }
 
@@ -846,7 +918,7 @@ pub fn undo_held(
     let Some(row) = state.gateway(&request.gateway_id).map_err(plane_error)? else {
         return Ok(wire::UndoHeldResponse::default());
     };
-    if let Some(epoch) = row.moved_epoch {
+    if let Some(epoch) = row.superseded() {
         return Err(CoreError::VaultMoved {
             current_epoch: epoch,
             moved_at_ms: 0,
@@ -938,7 +1010,7 @@ pub fn forget_destination(
     };
     // ONLY THE GATEWAY THAT PROVED A TAKEOVER is refused (E4): its row is what
     // carries the mark.
-    if let Some(epoch) = destination.moved_epoch {
+    if let Some(epoch) = destination.superseded() {
         return Err(CoreError::VaultMoved {
             current_epoch: epoch,
             moved_at_ms: 0,
@@ -1002,7 +1074,7 @@ pub fn refresh_destination(
     };
     // ONLY THE GATEWAY THAT PROVED A TAKEOVER is refused (E4): its row is what
     // carries the mark.
-    if let Some(epoch) = destination.moved_epoch {
+    if let Some(epoch) = destination.superseded() {
         return Err(CoreError::VaultMoved {
             current_epoch: epoch,
             moved_at_ms: 0,
@@ -1242,7 +1314,7 @@ pub fn releasable(
     let gateway = state
         .paired_gateway()
         .map_err(plane_error)?
-        .filter(|gateway| gateway.moved_epoch.is_none());
+        .filter(centraid_vault::backup::state::Gateway::is_writer);
     let checked = if let Some(gateway) = gateway {
         let fresh = gateway.checked_ms.is_some_and(|time| {
             i64::try_from(now)

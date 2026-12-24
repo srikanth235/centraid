@@ -57,6 +57,8 @@
 //! bytes, sorted — the function the gateway's `serve` prints its digits with
 //! when the pairing lands, so the two screens agree.
 
+use std::sync::{Mutex, PoisonError};
+
 use centraid_api_proto::core_v1 as wire;
 use centraid_gateway::client::pkarr::{
     default_pkarr_client, pkarr_client_with_relays, resolve_short_code, resolve_short_code_mdns,
@@ -81,6 +83,10 @@ const SHORT_CODE_PKARR_TIMEOUT: std::time::Duration = std::time::Duration::from_
 
 /// How long local mDNS short-code browsing waits.
 const SHORT_CODE_MDNS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The last code this phone resolved. A restore sends its code again with each yes the member
+/// gives, and a lookup that failed there would call a good code wrong.
+static RESOLVED: Mutex<Option<(ShortCode, PairPayload)>> = Mutex::new(None);
 
 /// How far a vault copy has run: `vault.writes` and `vault.written_at`, so a phone can tell
 /// whether a head holds writes its own copy never made (#1080, the sweep's F4) without opening it.
@@ -176,6 +182,23 @@ impl Attempts {
 /// Resolve an 8-character short pairing code over Pkarr and the local network at once
 /// (`_centraid-pair._udp.local.`, the only way for a `--relay off` LAN); the first to find it wins.
 async fn resolve_code(code: &ShortCode, pkarr_relays: Option<&[String]>) -> Result<PairPayload> {
+    let now = i64::try_from(now_ms()).unwrap_or(i64::MAX);
+    if let Some((_, payload)) = resolved()
+        .as_ref()
+        .filter(|(held, payload)| held == code && !payload.is_expired(now))
+    {
+        return Ok(payload.clone());
+    }
+    let payload = look_up(code, pkarr_relays).await?;
+    *resolved() = Some((*code, payload.clone()));
+    Ok(payload)
+}
+
+fn resolved() -> std::sync::MutexGuard<'static, Option<(ShortCode, PairPayload)>> {
+    RESOLVED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+async fn look_up(code: &ShortCode, pkarr_relays: Option<&[String]>) -> Result<PairPayload> {
     let listed = async {
         let pkarr = match pkarr_relays {
             Some([]) => return None,
@@ -269,10 +292,14 @@ pub(crate) fn pairing_error(error: ClientError) -> CoreError {
 }
 
 /// Dial the payload's gateway over iroh authenticating its 32-byte EndpointId,
-/// and check the gateway that answered is the one it names.
+/// and check the gateway that answered is the one it names. One that did not answer has its code
+/// looked up afresh next time: it may have moved.
 pub(crate) async fn first_contact(payload: &PairPayload) -> Result<Client> {
     let client = Client::from_payload(payload);
-    let info = client.info().await.map_err(pairing_error)?;
+    let info = client.info().await.map_err(|error| {
+        let _ = resolved().take_if(|(_, held)| held == payload);
+        pairing_error(error)
+    })?;
     if info.gateway_id != payload.gw {
         return Err(CoreError::GatewayRefused {
             reason: format!(
@@ -607,7 +634,7 @@ pub fn pair(
     // AT THIS GATEWAY (E4): a takeover another gateway proved says nothing of
     // this one, whose own claim decides.
     let before = ledger.gateway(&gateway_hex).map_err(plane_error)?;
-    if let Some(epoch) = before.as_ref().and_then(|row| row.moved_epoch) {
+    if let Some(epoch) = before.as_ref().and_then(Gateway::superseded) {
         return Err(superseded(epoch));
     }
     let slot = super::allocate_discovery_slot(&ledger, Some(&gateway_hex))?;
@@ -658,6 +685,11 @@ pub fn pair(
     let existing = existing_writer(&client, keyring, &payload.gw, secret_token, runtime);
     let (paired, head) = if let Some(state) = existing {
         client.set_token(secret_token);
+        if let (Some(head), Some(own)) = (&state.head, own)
+            && head_is_ahead(&client, keyring, head, own, runtime)?
+        {
+            return Err(superseded(state.epoch));
+        }
         (
             GrantedToken {
                 token: secret_token,
@@ -729,6 +761,7 @@ pub fn pair(
     destination.reach_ms = Some(now);
     destination.discovery_slot = Some(slot);
     destination.discovery_dirty = true;
+    destination.writer_token = Some(*token.hash().as_bytes());
     // The head the claim named is where the engine's first pass reads from: the pass learns the
     // gateway's head itself, so nothing of it is kept here.
     let _ = head;

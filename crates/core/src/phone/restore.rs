@@ -180,6 +180,18 @@ fn paired_here(held: &Path) -> Option<Candidate> {
     })
 }
 
+/// Whether the ledger of the vault at `held` says no backup device ever had it. One that cannot be
+/// read says nothing.
+fn never_paired(held: &Path) -> bool {
+    use centraid_vault::backup::state::DeviceState;
+
+    DeviceState::path_for(held).exists()
+        && DeviceState::open_beside(held).is_ok_and(|ledger| {
+            matches!(ledger.paired_gateway(), Ok(None))
+                && matches!(ledger.forgotten_gateway(), Ok(None))
+        })
+}
+
 /// What this phone already has for a key, whose vaults are kept under `root`.
 pub(crate) fn here(root: &Path, seed: &centraid_identity::Seed) -> Result<wire::PhraseFound> {
     let keys = centraid_identity::derive::restore_vault_keys(seed, 0).map_err(|error| {
@@ -191,6 +203,7 @@ pub(crate) fn here(root: &Path, seed: &centraid_identity::Seed) -> Result<wire::
     Ok(wire::PhraseFound {
         vault: held.exists(),
         device: paired_here(&held).map(|known| pair::label_of(&known.payload)),
+        never_paired: never_paired(&held),
     })
 }
 
@@ -278,7 +291,7 @@ fn discover_slot_candidates(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_controlled(
+pub(super) fn run_controlled(
     vault_file: &Path,
     request: &wire::RestoreRequest,
     runtime: &tokio::runtime::Handle,
@@ -693,6 +706,11 @@ fn discard(file: &Path) {
         let _ = std::fs::remove_file(PathBuf::from(path));
     }
     discard_node_cache(file);
+}
+
+/// Delete the copy a restore laid down beside the vault at `kept` and never put in its place.
+pub(crate) fn discard_unplaced(kept: &Path) {
+    discard(&kept.with_file_name(RESTORING));
 }
 
 fn discard_node_cache(file: &Path) {
@@ -1430,6 +1448,7 @@ impl Scan<'_> {
             self.preserve_sibling_checkpoints(staged)
                 .map_err(ClaimFailure::Claim)?;
             self.make_room(staged)?;
+            self.note_claim(staged);
             match pair::try_claim(
                 staged.store.client(),
                 staged.writer_tokens[&staged.gateway.hex()],
@@ -1525,6 +1544,39 @@ impl Scan<'_> {
                 staged.index
             ),
         }))
+    }
+
+    /// Tells the copy this restore replaces that a claim is on its way, before it is sent: if the
+    /// restore stops here, that copy comes back and must not write until the gateway has said
+    /// whose claim stands (`drive::settle_claim`). A copy another phone took over stays so.
+    fn note_claim(&self, staged: &Staged) {
+        let kept = staged.file.with_file_name(HELD);
+        if !kept.exists() {
+            return;
+        }
+        let gateway = staged.gateway.hex();
+        let note = |plane: &Plane| -> Result<()> {
+            if !plane.state_path().exists() {
+                return Ok(());
+            }
+            let ledger = plane.state()?;
+            if ledger
+                .gateway(&gateway)
+                .map_err(plane_error)?
+                .is_some_and(|row| row.superseded().is_none())
+            {
+                ledger.set_claim_sent(&gateway, true).map_err(plane_error)?;
+                plane.hold_pending(&gateway, staged.writer_tokens[&gateway]);
+            }
+            Ok(())
+        };
+        let noted = match self.owner.and_then(|owner| owner.core_over(&kept)) {
+            Some(core) => note(core.plane()),
+            None => note(&Plane::of(&kept)),
+        };
+        if let Err(error) = noted {
+            tracing::warn!(%error, "the copy being replaced was not told of the claim");
+        }
     }
 
     fn adopt_retrying(
@@ -1675,6 +1727,7 @@ impl Scan<'_> {
         row.reach_ms = Some(now);
         row.discovery_slot = Some(staged.slot.unwrap_or(0));
         row.discovery_dirty = true;
+        row.writer_token = Some(*paired.token.hash().as_bytes());
         ledger.add_gateway(&row).map_err(plane_error)?;
         ledger
             .observe_gateway_incarnation(&gateway_id, &staged.incarnation)
@@ -1830,7 +1883,7 @@ fn reset_device_files(plane: &Plane) {
 
 #[cfg(test)]
 #[path = "../../tests/common/writer.rs"]
-mod test_writer;
+pub(super) mod test_writer;
 
 #[cfg(test)]
 mod cancellation_tests {

@@ -955,7 +955,7 @@ impl crate::handle::HandleState {
                 .ok_or_else(|| refused(format!("`{system}` is not a followed store")))
         };
         if verb != wire::FollowVerb::Status
-            && self.moved_here()
+            && self.is_read_only()
             && matches!(
                 verb,
                 wire::FollowVerb::Enrol

@@ -96,6 +96,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import centraid.core.v1.Room
 import centraid.core.v1.RoomBack
 import centraid.core.v1.RoomBand
@@ -144,6 +145,7 @@ import dev.centraid.android.kit.SearchClearKey
 import dev.centraid.android.kit.KitPillButton
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
+import dev.centraid.android.kit.OneLineIfClose
 import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.LocalBandSearchKey
 import dev.centraid.android.kit.LocalContentImageCacheScope
@@ -792,6 +794,7 @@ internal fun RoomSheetModal(
         onDismissRequest = { if (dismissSelector.isNotEmpty()) onTap(dismissSelector) else onDismissed() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Surface.sheet,
+        contentColor = Surface.ink,
         scrimColor = sheetScrim,
         contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Top).union(WindowInsets.ime) },
         properties = ModalBottomSheetProperties(
@@ -878,10 +881,12 @@ internal fun RoomSheetBody(
         }
         val filled = blocks.any { it.photo_grid?.in_page == false || fillsPage(it) }
         val short = blocks.size in 1..3 && blocks.all { it.prose != null || it.row != null || it.facts != null || it.empty != null || it.confirm != null }
-        val rowsRest = !short && room.foot == null
-        Box(Modifier.weight(1f, fill = false)) {
+        val rowsRest = !short && room.foot == null && roomMessage(room) == null
         Column(
-            (if (filled) Modifier else Modifier.verticalScroll(rememberScrollState())).then(if (rowsRest) Modifier.sheetRest() else Modifier),
+            Modifier
+                .weight(1f, fill = false)
+                .then(if (filled) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                .then(if (rowsRest) Modifier.sheetRest() else Modifier),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (room.ready == null) RoomPlaceholder(room, onTap)
@@ -918,9 +923,7 @@ internal fun RoomSheetBody(
                 }
             }
         }
-        if (!short) RoomMessage(room, onTap, Modifier.align(Alignment.BottomCenter).then(if (rowsRest) Modifier.navigationBarsPadding() else Modifier))
-        }
-        if (short) RoomMessage(room, onTap)
+        RoomMessage(room, onTap)
         RoomFoot(room, onTap)
         if (!rowsRest) Spacer(Modifier.navigationBarsPadding().padding(bottom = 8.dp))
     }
@@ -1055,6 +1058,7 @@ internal fun RoomHeaderSlot(
                     Modifier.semantics { heading() },
                     maxLines = titleLines,
                     onTextLayout = { titleWraps = it.lineCount > 1 },
+                    autoSize = OneLineIfClose(titleRung.size.sp),
                 )
             }
             if (header.crumbs.isNotEmpty()) RoomCrumbs(header.crumbs, onTap)
@@ -1378,10 +1382,10 @@ internal fun RoomBandSlot(
     }
 }
 
-/** Lies over the page and above its bar, and never moves either. */
+/** Lies over a page and above its bar, and never moves either. A sheet is no taller than its rows, so there it stands below them. */
 @Composable
-internal fun RoomMessage(room: Room, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
-    roomMessage(room)?.let { RoomStatusLineSlot(it, onTap, modifier.readableColumn()) }
+internal fun RoomMessage(room: Room, onTap: (String) -> Unit) {
+    roomMessage(room)?.let { RoomStatusLineSlot(it, onTap, Modifier.readableColumn()) }
 }
 
 @Composable

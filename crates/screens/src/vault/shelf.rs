@@ -1331,16 +1331,19 @@ impl Shelf {
         // the shelf's own id for the vault (the owner's person row): asking the store for `vault_id`
         // finds nothing, and the core is then handed no token at all (#1202). A core opened without
         // its keys has no identity and is handed none.
-        let tokens = match core.vault_hex() {
+        let (tokens, pending) = match core.vault_hex() {
             Some(identity) => {
                 self.secrets.note_identity(vault_id, &identity);
-                self.secrets.tokens_for(&identity)
+                (
+                    self.secrets.tokens_for(&identity),
+                    self.secrets.pending_for(&identity),
+                )
             }
-            None => Vec::new(),
+            None => Default::default(),
         };
         let _ = core.call(&wire::Request {
             kind: Some(wire::request::Kind::GatewayTokens(
-                wire::GatewayTokensRequest { tokens },
+                wire::GatewayTokensRequest { tokens, pending },
             )),
         });
         let shelf = self.me.clone();

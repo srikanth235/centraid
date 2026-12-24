@@ -22,21 +22,27 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import dev.centraid.design.CentraidGeometry
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.centraid.android.R
 import dev.centraid.android.theme.centraidType
 import dev.centraid.design.CentraidScale
+import kotlin.math.floor
 
 /**
  * THE REDESIGN'S SURFACES AND STATE COLOURS (#1173), from the generated `centraid_*` resources.
@@ -174,6 +180,7 @@ public fun KitText(
     modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE,
     onTextLayout: ((androidx.compose.ui.text.TextLayoutResult) -> Unit)? = null,
+    autoSize: TextAutoSize? = null,
 ) {
     // THE WORDS OF A BADGE HOLD AT 1.3 (#1202): a capsule is wider than its row at the largest
     // text ("Compromised" was cut). The capsule's padding is dp, so only the word holds.
@@ -186,9 +193,25 @@ public fun KitText(
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = onTextLayout ?: {},
+            autoSize = autoSize,
         )
     }
     if (rung == KitType.Badge) HoldGridText(draw) else draw()
+}
+
+/**
+ * A page and its twin behind a switch share a title but not their keys. One that misses its line by
+ * a few points is drawn that much smaller, so that a key beside it does not move the page.
+ */
+internal data class OneLineIfClose(val full: TextUnit, val least: Float = 0.92f) : TextAutoSize {
+    override fun TextAutoSizeLayoutScope.getFontSize(constraints: Constraints, text: AnnotatedString): TextUnit {
+        val line = performLayout(Constraints(), text, full).size.width
+        val fits = constraints.maxWidth.toFloat() / line.coerceAtLeast(1)
+        val size = if (fits < 1f && fits >= least) full * (floor(fits * 100) / 100) else full
+        // Compose keeps the last layout made here for this size, and the one above has no width to wrap at.
+        performLayout(constraints, text, size)
+        return size
+    }
 }
 
 /** A white card on a card page: the card radius, no shadow, no border. */

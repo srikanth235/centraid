@@ -116,6 +116,12 @@ pub struct Gateway {
     pub discovery_dirty: bool,
     pub discovery_published_ms: Option<i64>,
     pub claim_owed: bool,
+    /// A restore on this phone asked for the writer's place here, and nobody has asked the gateway
+    /// since whether it got it. Until then nothing may be written to this copy.
+    pub claim_sent: bool,
+    /// The hash of the token this copy writes with. The shell can hold two: one is saved before a
+    /// claim, and a phone stopped there never learnt which of them stands.
+    pub writer_token: Option<[u8; 32]>,
     pub checked_ms: Option<i64>,
     pub checked_head: Option<Name>,
     pub checked_bytes: u64,
@@ -166,11 +172,30 @@ impl Gateway {
             discovery_dirty: true,
             discovery_published_ms: None,
             claim_owed: false,
+            claim_sent: false,
+            writer_token: None,
             checked_ms: None,
             checked_head: None,
             checked_bytes: 0,
             readback_ms: 0,
         }
+    }
+
+    /// The epoch another phone took this vault over at. While this phone's own claim is unsettled,
+    /// a takeover the gateway spoke of may be that claim, so it names nobody.
+    #[must_use]
+    pub const fn superseded(&self) -> Option<u64> {
+        if self.claim_sent {
+            None
+        } else {
+            self.moved_epoch
+        }
+    }
+
+    /// Whether this phone knows itself to be the vault's writer here.
+    #[must_use]
+    pub const fn is_writer(&self) -> bool {
+        !self.claim_sent && self.moved_epoch.is_none()
     }
 }
 
@@ -256,7 +281,7 @@ const GATEWAY_COLUMNS: &str = "gateway_id, addrs, relay_url, relay_custom, label
      reach, moved_epoch, reach_ms, paired_ms, sample_counter, \
      scrub_cursor, regressed, collected_ms, held_count, held_purge_at_ms, \
      refusal_code, damaged_flag, sample_checked, sample_of, manifest_unreadable, \
-     discovery_slot, discovery_dirty, discovery_published_ms, claim_owed, \
+     discovery_slot, discovery_dirty, discovery_published_ms, claim_owed, claim_sent, writer_token, \
      checked_ms, checked_head, checked_bytes, acked_writes, readback_ms, verdict_ms, \
      verdict_damaged";
 
@@ -553,8 +578,8 @@ impl DeviceState {
             }
         };
         self.connection.execute(
-            "INSERT INTO gateway (gateway_id, addrs, relay_url, relay_custom, label, epoch, paired_ms, discovery_slot, discovery_dirty, claim_owed)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9)
+            "INSERT INTO gateway (gateway_id, addrs, relay_url, relay_custom, label, epoch, paired_ms, discovery_slot, discovery_dirty, claim_owed, reach_ms, claim_sent, writer_token)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10, ?11, ?12)
              ON CONFLICT (gateway_id) DO UPDATE SET
                addrs = excluded.addrs,
                relay_url = excluded.relay_url,
@@ -563,6 +588,9 @@ impl DeviceState {
                discovery_slot = COALESCE(excluded.discovery_slot, gateway.discovery_slot),
                discovery_dirty = 1,
                claim_owed = excluded.claim_owed,
+               claim_sent = excluded.claim_sent,
+               writer_token = excluded.writer_token,
+               reach_ms = COALESCE(excluded.reach_ms, gateway.reach_ms),
                acked_writes = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.acked_writes ELSE 0 END,
                readback_ms = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.readback_ms ELSE 0 END,
                conf = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.conf END,
@@ -582,6 +610,9 @@ impl DeviceState {
                 signed(gateway.paired_ms),
                 slot,
                 i64::from(gateway.claim_owed),
+                gateway.reach_ms.map(signed),
+                i64::from(gateway.claim_sent),
+                gateway.writer_token,
             ],
         )?;
         if previous_epoch != Some(gateway.epoch) {
@@ -625,6 +656,8 @@ impl DeviceState {
             discovery_dirty: row.get("discovery_dirty")?,
             discovery_published_ms: row.get("discovery_published_ms")?,
             claim_owed: row.get("claim_owed")?,
+            claim_sent: row.get("claim_sent")?,
+            writer_token: row.get("writer_token")?,
             checked_ms: row.get("checked_ms")?,
             checked_head: None,
             checked_bytes: unsigned(row.get("checked_bytes")?),
@@ -764,6 +797,14 @@ impl DeviceState {
                 moved_epoch.map(signed),
                 signed(now_ms)
             ],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_claim_sent(&self, gateway_id: &str, sent: bool) -> Result<()> {
+        self.connection.execute(
+            "UPDATE gateway SET claim_sent = ?2 WHERE gateway_id = ?1",
+            params![gateway_id, i64::from(sent)],
         )?;
         Ok(())
     }

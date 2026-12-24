@@ -78,6 +78,7 @@ catalog! {
     // on it can't be read, a stored piece was found damaged, and files this phone deleted there
     // that it holds for a week (the date is the device's).
     plain row_moved = ("Another phone took over", "Another phone took over");
+    plain row_unsettled = ("Waiting for its answer", "Waiting for its answer");
     plain row_paused = ("Paused by whoever runs it", "Paused by whoever runs it");
     plain row_too_old = ("Needs an update", "Needs an update");
     plain row_damaged = ("Newest backup is damaged", "Newest backup is damaged");
@@ -105,6 +106,7 @@ catalog! {
     plain card_pair_again = ("Pair again", "Pair again");
     plain card_paused = ("Paused on {name}", "Paused on {name}");
     plain card_moved = ("Moved to another phone", "Moved to another phone");
+    plain card_unsettled_reason = ("A restore didn’t finish, so this phone is read-only until it answers.", "A restore didn’t finish, so this phone is read-only until it answers.");
     plain card_restoring = ("Restoring", "Restoring");
     plain card_damaged = ("Your vault needs restoring", "Your vault needs restoring");
     plain card_newest_damaged = ("Your newest backup is damaged", "Your newest backup is damaged");

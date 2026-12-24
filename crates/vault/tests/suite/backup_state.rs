@@ -132,6 +132,8 @@ fn every_gateway_constraint_is_enforced_with_raw_updates() {
         "manifest_unreadable=2",
         "discovery_slot=1",
         "claim_owed=2",
+        "claim_sent=2",
+        "writer_token=x'01'",
         "checked_bytes=-1",
         "checked_head=x'01'",
     ] {
@@ -247,8 +249,10 @@ fn what_a_gateway_confirmed_survives_a_reopen_and_a_new_epoch_is_a_new_ask() {
 
     let mut again = paired(GATEWAY, 1);
     again.addrs = vec!["10.0.0.9:7443".to_owned()];
+    again.reach_ms = Some(30);
     state.add_gateway(&again).expect("repairs");
     let kept = state.gateway(GATEWAY).expect("reads").expect("there");
+    assert_eq!(kept.reach_ms, Some(30), "it answered the pairing");
     assert_eq!(kept.addrs, vec!["10.0.0.9:7443".to_owned()]);
     assert_eq!(kept.conf, Some((name(1), 10)));
 

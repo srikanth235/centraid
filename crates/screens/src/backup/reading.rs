@@ -89,6 +89,8 @@ pub struct Destination {
     pub paused: bool,
     /// It runs a protocol older than this phone needs (E13).
     pub too_old: bool,
+    /// A restore here claimed the vault and never finished, and it has not said whose it is (#1301).
+    pub unsettled: bool,
     /// One kept old backup there cannot be read, so collection there is stopped (E9).
     pub unreadable_backup: bool,
     /// Read-back found a stored piece damaged; it is queued to be sent again (E10).
@@ -126,6 +128,9 @@ pub enum Footing {
     Paused,
     /// It runs an older version than this phone needs (#1191).
     TooOld,
+    /// A restore here claimed the vault and never finished, and it has not said whose the vault
+    /// is: this phone is read-only until it does (#1301).
+    Unsettled,
     /// Another phone took over there (#1191).
     Moved,
 }
@@ -137,6 +142,8 @@ impl Destination {
             Footing::Moved
         } else if self.too_old {
             Footing::TooOld
+        } else if self.unsettled {
+            Footing::Unsettled
         } else if self.paused {
             Footing::Paused
         } else if self.rolled_back {
@@ -293,6 +300,7 @@ impl Reading {
                     moved: destination.reach_state == wire::DestinationReach::Moved as i32,
                     paused: destination.reach_state == wire::DestinationReach::Frozen as i32,
                     too_old: destination.reach_state == wire::DestinationReach::GatewayOld as i32,
+                    unsettled: destination.reach_state == wire::DestinationReach::Unsettled as i32,
                     damage_found: destination.reach_state
                         == wire::DestinationReach::Repairing as i32,
                     unreadable_backup: destination.manifest_unreadable,

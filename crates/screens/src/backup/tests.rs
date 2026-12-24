@@ -2456,6 +2456,51 @@ fn recovery_has_a_summary_and_a_restore_row_and_a_moved_vault_has_no_restore() {
     assert_eq!(moved.restore_label, "");
 }
 
+/// **#1301, board BackupUnsettled.** A restore stopped after its claim: the phone waits to hear
+/// whose the vault is, and never says that another phone took it.
+#[test]
+fn an_unsettled_vault_waits_for_its_backup_device_and_names_no_other_phone() {
+    let waits = |pending_writes| wire::BackupStatusResponse {
+        destinations: vec![wire::Destination {
+            reach_state: wire::DestinationReach::Unsettled as i32,
+            reach: wire::WaitReason::Gateway as i32,
+            ..home_laptop()
+        }],
+        pending_writes,
+        ..paired()
+    };
+    for pending_writes in [0, 3] {
+        let mut page = Page::open(waits(pending_writes));
+        let card = page.data().card.expect("a card");
+        assert_eq!(card.title, "Waiting for Home laptop");
+        assert_eq!(
+            card.sentence,
+            "A restore didn’t finish, so this phone is read-only until it answers."
+        );
+        assert_eq!(card.action(), wire::BackupCardAction::BackUpNow);
+        let line = lined(&waits(pending_writes), false);
+        assert_eq!(line.sentence, "Waiting for Home laptop");
+        assert_eq!(line.detail, "Read-only here.");
+        assert_eq!(line.tone(), wire::backup_line::Tone::Attention);
+        page.say(wire::backup_home_event::Kind::BackUpNow(
+            wire::backup_home_event::BackUpNow {},
+        ));
+        assert_eq!(
+            page.service_takes_the_ask(),
+            [wire::pass_asked::Ask::BackUpNow],
+            "the button asks it again"
+        );
+    }
+    let old = wire::BackupStatusResponse {
+        destinations: vec![wire::Destination {
+            reach_state: wire::DestinationReach::GatewayOld as i32,
+            ..home_laptop()
+        }],
+        ..paired()
+    };
+    assert_eq!(Page::open(old).card().title, "Home laptop needs an update");
+}
+
 /// **#1301, boards BackupMovedOn and BackupUsePhone.** A moved vault offers "Use this phone
 /// instead"; it asks first, Cancel changes nothing, and Continue opens the ordinary restore.
 #[test]

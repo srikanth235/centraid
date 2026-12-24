@@ -5,7 +5,7 @@ use centraid_vault::backup::state::{DeviceState, DiscoveryCandidate, LocalBytes,
 use centraid_vault::blob::{NeededBytes, StagedDerivative};
 use serde_json::{Value, json};
 
-use super::{moved_epoch, plane_error};
+use super::{plane_error, read_only};
 use crate::error::{CoreError, Result};
 use crate::handle::HandleState;
 use crate::stage::GatewayProof;
@@ -458,7 +458,7 @@ impl HandleState {
                 None => batches.push(vec![ready]),
             }
         }
-        if batches.is_empty() || moved_epoch(ledger)?.is_some() {
+        if batches.is_empty() || read_only(ledger)?.is_some() {
             return Ok(());
         }
         for mut batch in batches {

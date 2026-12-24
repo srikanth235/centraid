@@ -31,6 +31,7 @@ pub fn standing_words(locale: Locale, destination: &Destination) -> String {
         Footing::Paused => backup_home::row_paused(locale),
         Footing::TooOld => backup_home::row_too_old(locale),
         Footing::Moved => backup_home::row_moved(locale),
+        Footing::Unsettled => backup_home::row_unsettled(locale),
         Footing::PairAgain => words::backup_dest_pair_again(locale),
         Footing::Behind if destination.behind_files == 0 && destination.records_behind => {
             backup_home::row_records_waiting(locale)
@@ -119,7 +120,10 @@ pub fn notes(locale: Locale, zone: &str, destination: &Destination, now_ms: i64)
 pub fn can_undo(destination: &Destination) -> bool {
     destination.held_undoable > 0
         && destination.held_until_ms.is_some()
-        && !matches!(destination.footing(), Footing::Paused | Footing::Moved)
+        && !matches!(
+            destination.footing(),
+            Footing::Paused | Footing::Unsettled | Footing::Moved
+        )
 }
 
 /// What a restore found before it claims anything: `label` holds the backup, `replaces` a vault on

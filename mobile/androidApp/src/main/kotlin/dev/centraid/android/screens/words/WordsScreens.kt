@@ -875,7 +875,7 @@ internal fun WordsLink(label: String, testTag: String, ink: Color? = null, onPre
             .semantics { role = Role.Button },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = kitTextStyle(KitType.Key), color = ink ?: appAccent().text)
+        Text(label, style = kitTextStyle(KitType.Key), color = ink ?: appAccent().text, textAlign = TextAlign.Center)
     }
 }
 
@@ -906,7 +906,7 @@ internal fun WordsOutlineButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (iconKey.isNotEmpty()) CentraidIcon(iconKey = iconKey, tint = ink, size = 16.dp)
-        Text(label, style = kitTextStyle(KitType.Key), color = ink)
+        Text(label, style = kitTextStyle(KitType.Key), color = ink, textAlign = TextAlign.Center)
     }
 }
 

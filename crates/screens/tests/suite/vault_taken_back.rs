@@ -91,6 +91,7 @@ pub(crate) fn taken_by_another_phone(dir: &Path, payload: &str) {
         kind: Some(wire::request::Kind::GatewayTokens(
             wire::GatewayTokensRequest {
                 tokens: answer.tokens,
+                ..Default::default()
             },
         )),
     })
@@ -221,6 +222,18 @@ fn a_paired_phone_restores_from_its_own_device_without_a_code() {
     let mut phone = launched(&dir, &id, shell);
     let core = phone.shelf.core_of(&id).expect("the vault is open");
     note(&core, "Kept");
+    let page = phone
+        .driver
+        .push("home", centraid_screens::custody::routes::restore());
+    phone.driver.serve(&mut phone.shell);
+    let Some(wire::view_state::Kind::WordsEnter(state)) = &phone.driver.view(page).kind else {
+        panic!("not the restore page");
+    };
+    assert_eq!(
+        (state.cells.len(), state.held_found.as_str()),
+        (24, ""),
+        "no backup opens with the key of a vault that never had one"
+    );
     pair(&mut phone, &gateway.payload());
     drain_when_free(&mut phone, &core);
     let device = status(&core).destinations[0].label.clone();

@@ -53,6 +53,7 @@ fn one_gateway_holds_only_ciphertext_and_a_second_pairing_is_refused() {
     stage(&phone, thumb_of(&photo_handle, &thumb), &thumb);
     let still = bytes_of("a photograph the library holds", 150_001);
     followed_library_photo(&phone, "lib-still", "image/heic", &still);
+    note(&phone, "Quarrelsome zebra", "Meet by the lighthouse");
 
     // THE FIRST PASS: the records and the app's own bytes. The library item was only hashed at
     // import (nothing is sealed there), so the pass asks the shell for it.
@@ -131,8 +132,8 @@ fn one_gateway_holds_only_ciphertext_and_a_second_pairing_is_refused() {
         "an idle pass sends a head read and little else"
     );
 
-    // THE CANARY (#1080 invariant): no plaintext, no plaintext hash and no key reaches either
-    // gateway's directory.
+    // THE CANARY (#1080 invariant): no plaintext, no name, no plaintext hash and no key reaches
+    // either gateway's directory.
     let keys = keys();
     {
         let gateway = &one;
@@ -160,6 +161,19 @@ fn one_gateway_holds_only_ciphertext_and_a_second_pairing_is_refused() {
             }
         }
         for (path, held) in &files {
+            for word in [
+                "Quarrelsome",
+                "zebra",
+                "lighthouse",
+                "lib-still",
+                "image/heic",
+            ] {
+                assert!(
+                    !contains(held, word.as_bytes()),
+                    "{word} is in {}",
+                    path.display()
+                );
+            }
             for key in [
                 keys.backup.k_backup(),
                 keys.backup.k_name(),
@@ -240,6 +254,14 @@ fn the_members_rule_decides_each_class_and_video_originals_never_cross_a_metered
     let photo_chunks = names_of(Class::Originals, &photo);
     let film_chunks = names_of(Class::Originals, &film);
     let thumb_chunks = names_of(Class::Thumbnails, &thumb);
+
+    let unread = status(&phone);
+    assert_eq!(
+        waiting(&unread, wire::WaitReason::Wifi),
+        0,
+        "no pass has read the link: {unread:?}"
+    );
+    assert!(waiting(&unread, wire::WaitReason::Window) > 0, "{unread:?}");
 
     let held = drain(&phone, metered(wire::TransferRule::WifiOnly, false));
     assert_eq!(held.stopped, wire::DrainStop::Empty as i32, "{held:?}");
@@ -620,6 +642,7 @@ fn a_gateway_older_than_this_build_is_told_to_be_updated() {
                 gateway_id: stub.gateway_id.hex(),
                 token: token.hex(),
             }],
+            ..Default::default()
         }),
     );
     // A vault with something to back up, so a pass would have work for a gateway.

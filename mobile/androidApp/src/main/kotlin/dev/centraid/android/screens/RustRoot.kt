@@ -81,9 +81,6 @@ internal class RustRoot(private val lastAppearance: String) {
     private var screens: Screens? by mutableStateOf(null)
     private var rooms: RoomClient? by mutableStateOf(null)
 
-    /** The stack depth of a page Rust said opens as a sheet (`Route.sheet`), over the page that asked for it. */
-    private var sheetDepth by mutableStateOf(-1)
-
     fun attach(open: AppSession.Open, scope: CoroutineScope) {
         this.session = open
         this.scope = scope
@@ -139,9 +136,13 @@ internal class RustRoot(private val lastAppearance: String) {
         }
         val runtime = screens ?: return
         val tab = activeTab()
-        // A page pushed from a sheet takes the sheet's place in the stack (Rust drops it), so it is not drawn as one.
-        sheetDepth = if (route.sheet) runtime.navigation.value?.tabs?.firstOrNull { it.tab == tab }?.entries?.size ?: -1 else -1
-        scope?.launch { runtime.navigate(NavEvent(push = NavPush(tab = tab, route = route))) }
+        val entries = runtime.navigation.value?.tabs?.firstOrNull { it.tab == tab }?.entries.orEmpty()
+        val finished = finishedOnTop(entries, runtime.views.value)
+        scope?.launch {
+            // Its own pop, coming later, would take the page above it along.
+            if (finished != null) runtime.navigate(NavEvent(popped = NavPopped(tab = tab, instance = finished)))
+            runtime.navigate(NavEvent(push = NavPush(tab = tab, route = route)))
+        }
     }
 
     private fun pop(instance: Long) {
@@ -249,6 +250,7 @@ internal class RustRoot(private val lastAppearance: String) {
         }
         val navigation by runtime.navigation.collectAsStateWithLifecycle()
         val views by runtime.views.collectAsStateWithLifecycle()
+        val places = rememberSaveableStateHolder()
         val stack = screenStack(runtime)
         val tab = stack.tab
         val entries = stack.entries
@@ -258,7 +260,8 @@ internal class RustRoot(private val lastAppearance: String) {
         val view = stack.page
         if (top == null || root == null || view == null) {
             if (roomClient != null) {
-                RoomHost(roomClient)
+                // A page over the rooms takes them out of the composition; they come back scrolled as they were.
+                places.SaveableStateProvider("rooms") { RoomHost(roomClient) }
             } else {
                 Box(Modifier.fillMaxSize().background(Surface.page))
             }
@@ -273,7 +276,7 @@ internal class RustRoot(private val lastAppearance: String) {
                 Box(Modifier.weight(1f)) { Page(runtime, view, top.instance) }
                 navigation?.band?.let { band -> HomeBand(band.tabs, ::press) }
             }
-        } else if (sheetDepth == entries.size - 1 && entries.size >= 2) {
+        } else if (top.route?.sheet == true) {
             val under = entries[entries.size - 2]
             val underView = views[under.instance]
             if (underView != null && hasScreenView(underView)) {
@@ -286,6 +289,7 @@ internal class RustRoot(private val lastAppearance: String) {
                 onDismiss = { pop(top.instance) },
                 expanded = true,
                 scrolls = false,
+                ground = Surface.page,
             ) {
                 Box(Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.85f).dp)) {
                     Page(runtime, view, top.instance)
@@ -506,5 +510,14 @@ internal fun shouldBackgroundOnStop(owner: androidx.lifecycle.LifecycleOwner): B
 
 internal fun tabHolding(tabs: List<centraid.core.v1.TabStack>, instance: Long): centraid.core.v1.TabStack? =
     tabs.firstOrNull { tab -> tab.entries.any { it.instance == instance } }
+
+internal fun finishedOnTop(entries: List<StackEntry>, views: Map<Long, ViewState>): Long? =
+    entries.lastOrNull()?.instance?.takeIf { instance ->
+        val view = views[instance]
+        view?.words_enter?.finished == true ||
+            view?.words_make?.finished == true ||
+            view?.words_show?.finished == true ||
+            view?.pair_laptop?.finished == true
+    }
 
 internal fun isBackupRoot(route: Route): Boolean = route.backup_home == BackupHomeRoute()

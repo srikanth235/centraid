@@ -3,13 +3,15 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_media::sealed::Class;
+use centraid_gateway::client::ClientError;
+use centraid_gateway::rules::code::Refusal;
+use centraid_media::sealed::{Class, Name};
 use centraid_vault::Vault;
 use centraid_vault::backup::PlaneError;
 use centraid_vault::backup::engine::{self, Env, GatewayPass, Link, Policy, Stop};
 use centraid_vault::backup::retention;
 use centraid_vault::backup::snapshot::{self, Options};
-use centraid_vault::backup::state::DeviceState;
+use centraid_vault::backup::state::{DeviceState, Gateway, Reach};
 use centraid_vault::backup::store::Store as _;
 use centraid_vault::backup::tree;
 
@@ -141,7 +143,7 @@ fn snapshot_due(
         return Ok(true);
     };
 
-    if plane.snapshot_owed() || (gateway.moved_epoch.is_none() && gateway.regressed) {
+    if plane.snapshot_owed() || (gateway.is_writer() && gateway.regressed) {
         return Ok(true);
     }
     let reference = status::node_ref(state, &keyring.backup, &name);
@@ -303,6 +305,87 @@ fn native_precedes_store(state: &DeviceState, conditions: &Conditions) -> Result
     }))
 }
 
+fn newest_root(state: &DeviceState, keyring: &Keyring) -> Result<Option<(Name, tree::Root)>> {
+    Ok(state
+        .device()
+        .map_err(plane_error)?
+        .newest
+        .and_then(|(name, _)| {
+            let reference = status::node_ref(state, &keyring.backup, &name)?;
+            let root = tree::root_of(state, &reference).ok()?;
+            Some((name, root))
+        }))
+}
+
+/// The end of a claim a restore on this phone sent and never finished with. The copy it was to
+/// replace is back, and writes again only when the claim standing at the gateway was made with the
+/// token this phone saved for it, and the head there is one this copy already has. Anything else
+/// the gateway says leaves what it said before to stand; no answer leaves the claim unsettled.
+fn settle_claim(
+    plane: &Plane,
+    state: &DeviceState,
+    keyring: &Keyring,
+    runtime: &tokio::runtime::Handle,
+    mut row: Gateway,
+    outcome: ConnectionOutcome,
+) -> Result<ConnectionOutcome> {
+    let id = row.gateway_id.clone();
+    let identity = keyring.vault.identity.signing();
+    let Some(token) = plane
+        .pending_token(&id)
+        .or_else(|| plane.tokens().get(&id).copied())
+    else {
+        state.set_claim_sent(&id, false).map_err(plane_error)?;
+        return Ok(outcome);
+    };
+    let store = link::GatewayStore::for_gateway(&row, token, identity, runtime)?;
+    let standing = match runtime.block_on(
+        store
+            .client()
+            .head_state(store.vault(), &link::gateway_of(&id)?),
+    ) {
+        Ok(standing) => Some(standing),
+        Err(ClientError::Refused(Refusal::Unauthorized | Refusal::Moved { .. })) => None,
+        Err(error) => {
+            tracing::debug!(%error, "the gateway did not say whose claim stands");
+            return Ok(Err(ConnectionFailure::Silent));
+        }
+    };
+    let Some(standing) = standing
+        .filter(|standing| standing.writer == Some(token.hash()) && standing.epoch > row.epoch)
+    else {
+        state.set_claim_sent(&id, false).map_err(plane_error)?;
+        return Ok(outcome);
+    };
+    let newest = newest_root(state, keyring)?;
+    let lacks_nothing = standing.head.is_none_or(|head| {
+        let head = Name::from_bytes(*head.name.as_bytes());
+        newest
+            .as_ref()
+            .is_some_and(|(name, root)| *name == head || root.has_ancestor(&head))
+    });
+    if !lacks_nothing {
+        state
+            .transaction(|ledger| {
+                ledger.set_claim_sent(&id, false)?;
+                ledger.set_reach(&id, Reach::Moved, Some(standing.epoch), super::now_ms())
+            })
+            .map_err(plane_error)?;
+        return Ok(Err(ConnectionFailure::Moved));
+    }
+    row.epoch = standing.epoch;
+    row.claim_sent = false;
+    row.writer_token = Some(*token.hash().as_bytes());
+    state
+        .transaction(|ledger| {
+            ledger.add_gateway(&row)?;
+            ledger.set_reach(&id, Reach::Ok, None, super::now_ms())
+        })
+        .map_err(plane_error)?;
+    plane.write_with(&id, token);
+    link::reach(state, &plane.tokens(), plane.contact(), identity, runtime)
+}
+
 /// For the reachable gateway with an outstanding claim, inspect its head first,
 /// durably pin its checkpoint if incomparable with or ahead of our lineage,
 /// then claim the writer epoch and clear `claim_owed` before any upload runs.
@@ -314,15 +397,7 @@ fn resolve_owed_claim(
     now_ms: u64,
     runtime: &tokio::runtime::Handle,
 ) -> Result<()> {
-    let local_newest = state
-        .device()
-        .map_err(plane_error)?
-        .newest
-        .and_then(|(name, _)| {
-            let reference = status::node_ref(state, &keyring.backup, &name)?;
-            let root = tree::root_of(state, &reference).ok()?;
-            Some((name, root))
-        });
+    let local_newest = newest_root(state, keyring)?;
 
     let gw_hex = reached.gateway.gateway_id.clone();
     let gw_id = link::gateway_of(&gw_hex)?;
@@ -423,7 +498,9 @@ fn connection_stop(outcome: &ConnectionOutcome) -> wire::DrainStop {
         Ok(_) => wire::DrainStop::Empty,
         Err(ConnectionFailure::TooOld) => wire::DrainStop::TooOld,
         Err(ConnectionFailure::Untrusted) => wire::DrainStop::Untrusted,
-        Err(ConnectionFailure::PairAgain | ConnectionFailure::Refused) => wire::DrainStop::Refused,
+        Err(
+            ConnectionFailure::PairAgain | ConnectionFailure::Moved | ConnectionFailure::Refused,
+        ) => wire::DrainStop::Refused,
         Err(ConnectionFailure::Silent) => wire::DrainStop::Unreachable,
     }
 }
@@ -629,13 +706,23 @@ fn connect(
     now_ms: u64,
 ) -> Result<ConnectionOutcome> {
     let tokens = plane.tokens();
-    let outcome = link::reach(
+    let mut outcome = link::reach(
         state,
         &tokens,
         plane.contact(),
         keyring.vault.identity.signing(),
         runtime,
     )?;
+    if matches!(
+        outcome,
+        Ok(_) | Err(ConnectionFailure::PairAgain | ConnectionFailure::Moved)
+    ) && let Some(row) = state
+        .paired_gateway()
+        .map_err(plane_error)?
+        .filter(|row| row.claim_sent)
+    {
+        outcome = settle_claim(plane, state, keyring, runtime, row, outcome)?;
+    }
     if let Some(epoch) = super::moved_epoch(state)? {
         return Err(CoreError::VaultMoved {
             current_epoch: epoch,

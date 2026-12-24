@@ -25,8 +25,8 @@ catalog! {
     plain primary = ("Pair", "Pair");
     plain pairing = ("Pairing with your backup device…", "Pairing with your backup device…");
     plain not_found = (
-        "That code didn’t work. Type the one your computer shows now, and check both are online.",
-        "That code didn’t work. Type the one your computer shows now, and check both are online."
+        "Couldn’t find a computer with that code. Type the one it shows now, and check this phone and the computer are both online.",
+        "Couldn’t find a computer with that code. Type the one it shows now, and check this phone and the computer are both online."
     );
     plain stopping = ("Stopping…", "Stopping…");
     plain paired_with = ("Paired with {name}", "Paired with {name}");
@@ -72,8 +72,8 @@ catalog! {
     plain they_match = ("They match", "They match");
     plain they_differ = ("They don’t match", "They don’t match");
     plain mismatch_title = ("Not paired", "Not paired");
-    plain mismatch_body = ("The safety numbers didn’t match, so this phone forgot that computer.", "The safety numbers didn’t match, so this phone forgot that computer.");
-    plain mismatch_unrevoked = ("The safety numbers didn’t match, so this phone forgot that computer. It may still accept this phone until you remove this phone on it.", "The safety numbers didn’t match, so this phone forgot that computer. It may still accept this phone until you remove this phone on it.");
+    plain mismatch_body = ("The safety numbers didn’t match, so this phone forgot that computer. It may keep an encrypted copy of what was already backed up, which it can’t open without your recovery key.", "The safety numbers didn’t match, so this phone forgot that computer. It may keep an encrypted copy of what was already backed up, which it can’t open without your recovery key.");
+    plain mismatch_unrevoked = ("The safety numbers didn’t match, so this phone forgot that computer. It may keep an encrypted copy of what was already backed up, which it can’t open without your recovery key. It may also still accept this phone until you remove this phone on it.", "The safety numbers didn’t match, so this phone forgot that computer. It may keep an encrypted copy of what was already backed up, which it can’t open without your recovery key. It may also still accept this phone until you remove this phone on it.");
     plain mismatch_failed = ("Couldn’t forget that computer. Try again.", "Couldn’t forget that computer. Try again.");
     plain forgetting = ("Forgetting that computer…", "Forgetting that computer…");
     plain guide_title = ("Set up your computer", "Set up your computer");

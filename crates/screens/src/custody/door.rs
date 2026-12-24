@@ -92,6 +92,8 @@ pub struct Here {
     pub vault: bool,
     /// The device that vault is paired with; a restore reaches it without a code.
     pub device: Option<String>,
+    /// That vault never had a backup device: its key opens no backup.
+    pub never_paired: bool,
 }
 
 /// What this phone has for the words, or for the seed it holds.
@@ -106,6 +108,7 @@ pub fn here(ctx: &Ctx, source: &Source) -> Here {
         Some(wire::phrase_response::Answer::Found(found)) => Here {
             vault: found.vault,
             device: found.device.filter(|name| !name.is_empty()),
+            never_paired: found.never_paired,
         },
         _ => Here::default(),
     }
@@ -152,9 +155,12 @@ pub fn check(ctx: &Ctx, words: &[String]) -> Option<Verdict> {
 /// with no vaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RestoreRefusal {
-    /// `PAIRING_CODE_NOT_FOUND`, `PAIRING_CODE_EXPIRED`, `INVALID_REQUEST`: no device goes by that
-    /// code.
+    /// `PAIRING_CODE_EXPIRED`, `INVALID_REQUEST`: the device no longer takes that code, or it is
+    /// not one.
     WrongCode,
+    /// `PAIRING_CODE_NOT_FOUND`: nothing answered to that code. It may be wrong, or this phone or
+    /// the device may be offline: the core cannot tell which.
+    CodeNotFound,
     /// `PEER_UNREACHABLE` and everything unrecognised: the gateway did not
     /// answer. The one refusal whose remedy, trying again, is never harmful.
     Unreachable,
@@ -180,9 +186,10 @@ impl RestoreRefusal {
             wire::ErrorCode::BackupUnreadable => Self::CantOpen,
             wire::ErrorCode::BackupFromNewerBuild => Self::NewerBuild,
             wire::ErrorCode::Unauthorized => Self::NotTaken,
-            wire::ErrorCode::PairingCodeNotFound
-            | wire::ErrorCode::PairingCodeExpired
-            | wire::ErrorCode::InvalidRequest => Self::WrongCode,
+            wire::ErrorCode::PairingCodeNotFound => Self::CodeNotFound,
+            wire::ErrorCode::PairingCodeExpired | wire::ErrorCode::InvalidRequest => {
+                Self::WrongCode
+            }
             _ => Self::Unreachable,
         }
     }
