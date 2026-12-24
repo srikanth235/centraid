@@ -5904,12 +5904,12 @@ impl RoomScreen for AccountsRoom {
         let worth = by_use(worth, &order);
         let mut figure = wire::RoomFigure {
             label: words::net_worth(EN),
-            caption: words::net_worth_note(EN),
             ..Default::default()
         };
         if let [(currency, total)] = worth.as_slice() {
             figure.value = fmt_minor(*total, currency);
         } else {
+            figure.caption = words::net_worth_note(EN);
             figure.columns = worth
                 .iter()
                 .map(|(currency, total)| wire::RoomFigureColumn {
