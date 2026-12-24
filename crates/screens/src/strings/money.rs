@@ -179,18 +179,16 @@ catalog! {
     plain csv_ofx_card = ("Card", "Card");
     plain csv_review_rows = ("Review rows", "Review rows");
     plain csv_start_body = ("Choose a CSV, OFX or QFX statement saved on this phone. Nothing is saved until you import.", "Choose a CSV, OFX or QFX statement saved on this phone. Nothing is saved until you import.");
-    plain csv_file_heading = ("File", "File");
-    plain csv_file_kinds = ("CSV, OFX or QFX from your bank.", "CSV, OFX or QFX from your bank.");
-    plain csv_choose_another = ("Choose another file", "Choose another file");
+    plain csv_choose_another = ("Change", "Change");
     plain csv_into = ("Into", "Into");
-    plain csv_statement_balance = ("Statement balance", "Statement balance");
-    plain csv_new = ("New", "New");
-    plain csv_no_new_rows = ("No new rows.", "No new rows.");
+    plain csv_new = ("{n} new", "{n} new");
     plain csv_already_in = ("Already in", "Already in");
+    plain csv_already_in_count = ("{n} already in", "{n} already in");
     plain csv_file_already_in = ("This file is already in {account}.", "This file is already in {account}.");
     plain csv_rows_already_in = ("Some of these rows are already in {account}.", "Some of these rows are already in {account}.");
-    plain csv_twice = ("Twice in file", "Twice in file");
+    plain csv_twice = ("{n} twice in this file", "{n} twice in this file");
     plain csv_cant_read = ("Can’t read", "Can’t read");
+    plain csv_cant_read_count = ("{n} can’t be read", "{n} can’t be read");
     plain csv_row_line = ("Row {line}", "Row {line}");
     counted csv_import_rows = ("Import 1 new row", "Import {n} new rows");
     plain csv_check_for_changes = ("Check for changes", "Check for changes");
@@ -204,7 +202,6 @@ catalog! {
     plain csv_need_sign = ("Choose which amounts are money out first.", "Choose which amounts are money out first.");
     plain csv_need_account = ("Choose an account to import into.", "Choose an account to import into.");
     plain csv_need_rows = ("No rows in this file can be read.", "No rows in this file can be read.");
-    plain csv_start_over = ("Start over", "Start over");
     plain csv_sign_question = ("Which direction means money out?", "Which direction means money out?");
     plain csv_remember_note = ("Saved only if you turn this on and import.", "Saved only if you turn this on and import.");
     plain csv_remember_layout = ("Remember this CSV layout", "Remember this CSV layout");
@@ -233,7 +230,6 @@ catalog! {
     plain csv_undo_import = ("Undo import", "Undo import");
     plain csv_undone = ("Import undone", "Import undone");
     plain csv_undo_gone = ("This import can no longer be undone.", "This import can no longer be undone.");
-    counted csv_imported_rows = ("Imported 1 row", "Imported {n} rows");
 
     plain accounts_title = ("Accounts", "Accounts");
     plain accounts_on_budget = ("Counts in budget", "Counts in budget");

@@ -485,8 +485,9 @@ fn the_same_file_twice_says_no_new_rows_and_offers_no_undo() {
 
     let again = csv_preview(&handle, &csv("004", ""));
     let text = rendered(&again);
-    assert!(text.contains("No new rows."), "{text}");
-    assert!(text.contains("Already in"), "{text}");
+    assert!(foot_note(&again).contains("No new rows."), "{text}");
+    assert!(text.contains("meta=\"CSV · Thu 8 Oct\""), "{text}");
+    assert!(text.contains("1 already in"), "{text}");
     assert_eq!(explicit_save(&again).save_label, "Check for changes");
 
     let unchanged = after_import(&handle, &again);
