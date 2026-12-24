@@ -181,6 +181,7 @@ public fun KitText(
     maxLines: Int = Int.MAX_VALUE,
     onTextLayout: ((androidx.compose.ui.text.TextLayoutResult) -> Unit)? = null,
     autoSize: TextAutoSize? = null,
+    textAlign: TextAlign? = null,
 ) {
     // THE WORDS OF A BADGE HOLD AT 1.3 (#1202): a capsule is wider than its row at the largest
     // text ("Compromised" was cut). The capsule's padding is dp, so only the word holds.
@@ -194,6 +195,7 @@ public fun KitText(
             overflow = TextOverflow.Ellipsis,
             onTextLayout = onTextLayout ?: {},
             autoSize = autoSize,
+            textAlign = textAlign,
         )
     }
     if (rung == KitType.Badge) HoldGridText(draw) else draw()

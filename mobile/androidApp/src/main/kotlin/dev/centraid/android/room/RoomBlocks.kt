@@ -428,6 +428,8 @@ internal fun RoomHeroBlock(
     val round = hero.mark?.initials?.round == true
     val checkMarked = hero.mark?.check != null
     val beside = hero.mark != null && (checkMarked || (hero.carded && !hero.leading))
+    val centred = !hero.leading && !hero.carded
+    val lineUp = if (centred) TextAlign.Center else TextAlign.Start
     Row(
         modifier
             .fillMaxWidth()
@@ -443,7 +445,7 @@ internal fun RoomHeroBlock(
         }
         Column(
             Modifier.weight(1f),
-            horizontalAlignment = if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally,
+            horizontalAlignment = if (centred) Alignment.CenterHorizontally else Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (!beside) hero.mark?.let { RoomMarkView(it, onTap, size = if (round) 96.dp else 72.dp) }
@@ -455,13 +457,13 @@ internal fun RoomHeroBlock(
             }
             val titleRung = if (beside && !checkMarked) KitType.Key else KitType.Hero
             if (hero.starred.isEmpty()) {
-                KitText(hero.title, titleRung, Surface.ink, Modifier.semantics { heading() })
+                KitText(hero.title, titleRung, Surface.ink, Modifier.semantics { heading() }, textAlign = lineUp)
             } else {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, if (centred) Alignment.CenterHorizontally else Alignment.Start),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    KitText(hero.title, titleRung, Surface.ink, Modifier.weight(1f, fill = false).semantics { heading() })
+                    KitText(hero.title, titleRung, Surface.ink, Modifier.weight(1f, fill = false).semantics { heading() }, textAlign = lineUp)
                     CentraidIcon(
                         "Star",
                         tint = appAccent().text,
@@ -477,7 +479,7 @@ internal fun RoomHeroBlock(
                 else -> listOf("${hero.noun} · ${hero.lines.first()}") + hero.lines.drop(1)
             }
             heroLines.forEach { line ->
-                KitText(line, KitType.Meta, Surface.body)
+                KitText(line, KitType.Meta, Surface.body, textAlign = lineUp)
             }
             if (!hero.leading && hero.chips.isNotEmpty()) {
                 FlowRow(
@@ -1356,9 +1358,15 @@ internal fun RoomFactsBlock(
                             beside -> Surface.meta
                             else -> Surface.ink
                         },
+                        textAlign = if (beside) TextAlign.End else TextAlign.Start,
                     )
                     if (fact.note.isNotEmpty()) {
-                        KitText(fact.note, KitType.Meta, if (fact.changed) Surface.ink else Surface.meta)
+                        KitText(
+                            fact.note,
+                            KitType.Meta,
+                            if (fact.changed) Surface.ink else Surface.meta,
+                            textAlign = if (beside) TextAlign.End else TextAlign.Start,
+                        )
                     }
                 }
                 val revealWords = if (fact.sealed_) facts.reveal_label else facts.hide_label

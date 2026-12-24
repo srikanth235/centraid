@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
 import androidx.core.graphics.Insets
@@ -32,9 +33,12 @@ import centraid.core.v1.RoomActions
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomDocCard
 import centraid.core.v1.RoomDocCards
+import centraid.core.v1.RoomFact
+import centraid.core.v1.RoomFacts
 import centraid.core.v1.RoomField
 import centraid.core.v1.RoomFieldGroup
 import centraid.core.v1.RoomForm
+import centraid.core.v1.RoomHero
 import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomMoney
 import centraid.core.v1.RoomPhotoGrid
@@ -95,6 +99,16 @@ class RoomDrawingTest {
                 for (x in at.left.toInt() until at.right.toInt()) add(Color(drawn.getPixel(x, y)))
             }
         }
+    }
+
+    private fun lineUp(words: String): TextAlign {
+        val layouts = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithText(words, useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action!!(layouts)
+        assertTrue("the words wrap", layouts.single().lineCount > 1)
+        return layouts.single().layoutInput.style.textAlign
     }
 
     @Test
@@ -190,5 +204,19 @@ class RoomDrawingTest {
         assertTrue("the key stands above the system's bar", key.bottom <= screen.bottom - bar)
         assertNotEquals(Color.Unspecified, ground)
         assertEquals(setOf(ground), pixels(Rect(0f, screen.bottom - bar, screen.right, screen.bottom)).toSet())
+    }
+
+    @Test
+    fun wordsThatWrapKeepTheSideTheyStandOn() {
+        val done = "No new rows. Everything in statement-december.csv is already in the savings account."
+        val days = "Every week on Monday, Tuesday, Wednesday, Thursday and Friday"
+        show {
+            page(
+                RoomBlock(hero = RoomHero(title = done)),
+                RoomBlock(facts = RoomFacts(inline_ = true, facts = listOf(RoomFact(label = "Repeat", value_ = days)))),
+            )
+        }
+        assertEquals(TextAlign.Center, lineUp(done))
+        assertEquals(TextAlign.End, lineUp(days))
     }
 }
