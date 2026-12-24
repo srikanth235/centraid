@@ -119,4 +119,22 @@ class RoomMessageTest {
         val message = rule.onNodeWithTag("room-status-line").getUnclippedBoundsInRoot()
         assertTrue(message.bottom <= foot && message.bottom >= foot - 48.dp)
     }
+
+    @Test
+    fun aMessageInASheetLeavesEveryRowInSight() {
+        var status by mutableStateOf<RoomStatusLine?>(null)
+        val sheet = page.copy(
+            kind = RoomKind.ROOM_KIND_SHEET,
+            band = null,
+            ready = RoomReady(blocks = List(5) { RoomBlock(row = RoomRow(selector_id = "note/$it", title = "Note $it")) }),
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) { RoomSheetBody(room = sheet.copy(status_line = status), onTap = {}, onChange = {}) }
+        }
+        status = RoomStatusLine(sentence = "Couldn’t add the attachment. Choose it again.", refused = true)
+        val message = rule.onNodeWithTag("room-status-line").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val last = rule.onNodeWithTag("note/4", useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("the last row ends above the message", last.bottom <= message.top)
+        assertTrue("and next to it", message.top - last.bottom <= 32.dp)
+    }
 }

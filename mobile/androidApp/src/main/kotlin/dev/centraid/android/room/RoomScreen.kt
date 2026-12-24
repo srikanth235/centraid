@@ -878,10 +878,12 @@ internal fun RoomSheetBody(
         }
         val filled = blocks.any { it.photo_grid?.in_page == false || fillsPage(it) }
         val short = blocks.size in 1..3 && blocks.all { it.prose != null || it.row != null || it.facts != null || it.empty != null || it.confirm != null }
-        val rowsRest = !short && room.foot == null
-        Box(Modifier.weight(1f, fill = false)) {
+        val rowsRest = !short && room.foot == null && roomMessage(room) == null
         Column(
-            (if (filled) Modifier else Modifier.verticalScroll(rememberScrollState())).then(if (rowsRest) Modifier.sheetRest() else Modifier),
+            Modifier
+                .weight(1f, fill = false)
+                .then(if (filled) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                .then(if (rowsRest) Modifier.sheetRest() else Modifier),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (room.ready == null) RoomPlaceholder(room, onTap)
@@ -918,9 +920,7 @@ internal fun RoomSheetBody(
                 }
             }
         }
-        if (!short) RoomMessage(room, onTap, Modifier.align(Alignment.BottomCenter).then(if (rowsRest) Modifier.navigationBarsPadding() else Modifier))
-        }
-        if (short) RoomMessage(room, onTap)
+        RoomMessage(room, onTap)
         RoomFoot(room, onTap)
         if (!rowsRest) Spacer(Modifier.navigationBarsPadding().padding(bottom = 8.dp))
     }
@@ -1378,10 +1378,10 @@ internal fun RoomBandSlot(
     }
 }
 
-/** Lies over the page and above its bar, and never moves either. */
+/** Lies over a page and above its bar, and never moves either. A sheet is no taller than its rows, so there it stands below them. */
 @Composable
-internal fun RoomMessage(room: Room, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
-    roomMessage(room)?.let { RoomStatusLineSlot(it, onTap, modifier.readableColumn()) }
+internal fun RoomMessage(room: Room, onTap: (String) -> Unit) {
+    roomMessage(room)?.let { RoomStatusLineSlot(it, onTap, Modifier.readableColumn()) }
 }
 
 @Composable
