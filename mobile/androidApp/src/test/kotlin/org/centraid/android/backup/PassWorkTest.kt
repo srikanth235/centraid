@@ -1,6 +1,7 @@
 package org.centraid.android.backup
 
 import centraid.core.v1.ShellFact
+import centraid.core.v1.Window
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,6 +26,16 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PassWorkTest {
+    @Test
+    fun theOneOffWindowSaysNothingOfTheStandingOnes() {
+        val periodic = Window(name = "centraid-sync-pass", period_minutes = 15)
+        val nudge = Window(name = "centraid-nudge")
+        assertNull(PassWork.tookStanding(listOf(nudge), taken = listOf(nudge.name)))
+        assertNull(PassWork.tookStanding(listOf(nudge), taken = emptyList()))
+        assertEquals(true, PassWork.tookStanding(listOf(periodic), taken = listOf(periodic.name)))
+        assertEquals(false, PassWork.tookStanding(listOf(periodic), taken = emptyList()))
+    }
+
     @Test
     fun aStoppedWindowIsReportedExpiredAfterItsGrantAndTheStopGoesOn() = runTest {
         val facts = mutableListOf<ShellFact>()

@@ -14,7 +14,6 @@ pub enum Reason {
     SessionOpened,
     BecameActive,
     AfterCommit,
-    AfterImport,
     /// The network changed.
     Connectivity,
     /// The wait after something that did not answer is over.
@@ -29,11 +28,10 @@ pub enum Reason {
 }
 
 impl Reason {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 11] = [
         Self::SessionOpened,
         Self::BecameActive,
         Self::AfterCommit,
-        Self::AfterImport,
         Self::Connectivity,
         Self::Retry,
         Self::Scheduled,
@@ -49,7 +47,6 @@ impl Reason {
         matches!(
             self,
             Self::AfterCommit
-                | Self::AfterImport
                 | Self::BackUpNow
                 | Self::EnteredBackground
                 | Self::Restored
