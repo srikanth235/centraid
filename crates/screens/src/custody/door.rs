@@ -92,6 +92,8 @@ pub struct Here {
     pub vault: bool,
     /// The device that vault is paired with; a restore reaches it without a code.
     pub device: Option<String>,
+    /// That vault never had a backup device: its key opens no backup.
+    pub never_paired: bool,
 }
 
 /// What this phone has for the words, or for the seed it holds.
@@ -106,6 +108,7 @@ pub fn here(ctx: &Ctx, source: &Source) -> Here {
         Some(wire::phrase_response::Answer::Found(found)) => Here {
             vault: found.vault,
             device: found.device.filter(|name| !name.is_empty()),
+            never_paired: found.never_paired,
         },
         _ => Here::default(),
     }

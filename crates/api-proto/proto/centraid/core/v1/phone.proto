@@ -1276,6 +1276,8 @@ message PhraseFound {
   // The backup device that vault is paired with; a restore reaches it without a code. Absent when
   // none is known.
   optional string device = 2;
+  // The vault is here and never had a backup device, so its key opens no backup.
+  bool never_paired = 3;
 }
 
 // 24 lowercase English words, in order. Shown once and held by the shell only

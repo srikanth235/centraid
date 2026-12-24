@@ -377,7 +377,8 @@ impl Enter {
     /// A RESTORE OPENED WHILE A SEED IS HELD RESTORES FROM IT. iCloud Keychain,
     /// or Block Store inside Android's setup wizard, may have put the key on
     /// this phone before the app first ran. A vault on its own words the
-    /// keychain carried counts as held too (R-1047-E18).
+    /// keychain carried counts as held too (R-1047-E18). The key of a vault that never had a backup
+    /// device opens none, so there the member types the key of the backup they want.
     fn opened(&mut self, ctx: &Ctx) {
         if !self.loading {
             return;
@@ -388,13 +389,14 @@ impl Enter {
             return;
         }
         let owned = self.secrets.own_seeds();
-        if let Some(seed) = self
-            .secrets
-            .seed()
-            .or_else(|| owned.first().map(|entry| entry.seed_hex.clone()))
-        {
-            self.purpose = Purpose::RestoreHeld;
-            self.here = door::here(ctx, &Source::Seed(seed));
+        let shared = self.secrets.seed();
+        let only = owned.len() + usize::from(shared.is_some()) == 1;
+        if let Some(seed) = shared.or_else(|| owned.first().map(|entry| entry.seed_hex.clone())) {
+            let here = door::here(ctx, &Source::Seed(seed));
+            if !(only && here.never_paired) {
+                self.purpose = Purpose::RestoreHeld;
+                self.here = here;
+            }
         }
         if self.purpose == Purpose::RestoreHeld {
             self.held_keys = owned.into_iter().map(|entry| entry.label).collect();

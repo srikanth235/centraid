@@ -180,6 +180,18 @@ fn paired_here(held: &Path) -> Option<Candidate> {
     })
 }
 
+/// Whether the ledger of the vault at `held` says no backup device ever had it. One that cannot be
+/// read says nothing.
+fn never_paired(held: &Path) -> bool {
+    use centraid_vault::backup::state::DeviceState;
+
+    DeviceState::path_for(held).exists()
+        && DeviceState::open_beside(held).is_ok_and(|ledger| {
+            matches!(ledger.paired_gateway(), Ok(None))
+                && matches!(ledger.forgotten_gateway(), Ok(None))
+        })
+}
+
 /// What this phone already has for a key, whose vaults are kept under `root`.
 pub(crate) fn here(root: &Path, seed: &centraid_identity::Seed) -> Result<wire::PhraseFound> {
     let keys = centraid_identity::derive::restore_vault_keys(seed, 0).map_err(|error| {
@@ -191,6 +203,7 @@ pub(crate) fn here(root: &Path, seed: &centraid_identity::Seed) -> Result<wire::
     Ok(wire::PhraseFound {
         vault: held.exists(),
         device: paired_here(&held).map(|known| pair::label_of(&known.payload)),
+        never_paired: never_paired(&held),
     })
 }
 
