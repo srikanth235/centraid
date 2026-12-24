@@ -289,6 +289,7 @@ internal class RustRoot(private val lastAppearance: String) {
                 onDismiss = { pop(top.instance) },
                 expanded = true,
                 scrolls = false,
+                ground = Surface.page,
             ) {
                 Box(Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.85f).dp)) {
                     Page(runtime, view, top.instance)
@@ -510,7 +511,6 @@ internal fun shouldBackgroundOnStop(owner: androidx.lifecycle.LifecycleOwner): B
 internal fun tabHolding(tabs: List<centraid.core.v1.TabStack>, instance: Long): centraid.core.v1.TabStack? =
     tabs.firstOrNull { tab -> tab.entries.any { it.instance == instance } }
 
-internal fun isBackupRoot(route: Route): Boolean = route.backup_home == BackupHomeRoute()
 internal fun finishedOnTop(entries: List<StackEntry>, views: Map<Long, ViewState>): Long? =
     entries.lastOrNull()?.instance?.takeIf { instance ->
         val view = views[instance]
@@ -520,3 +520,4 @@ internal fun finishedOnTop(entries: List<StackEntry>, views: Map<Long, ViewState
             view?.pair_laptop?.finished == true
     }
 
+internal fun isBackupRoot(route: Route): Boolean = route.backup_home == BackupHomeRoute()

@@ -542,6 +542,7 @@ public fun SheetRoom(
      * (#1202). A sheet whose own content is a lazy list scrolls itself and says false.
      */
     scrolls: Boolean = true,
+    ground: Color = Surface.sheet,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scrolled = scrolls && (expanded || rememberLargestText())
@@ -554,7 +555,8 @@ public fun SheetRoom(
         onDismissRequest = { if (canLeave) onDismiss() },
         sheetState = sheetState,
         sheetGesturesEnabled = swipeable,
-        containerColor = Surface.sheet,
+        containerColor = ground,
+        contentColor = Surface.ink,
         scrimColor = sheetScrim,
         properties = ModalBottomSheetProperties(
             securePolicy = sheetPolicy(secure),

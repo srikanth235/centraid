@@ -794,6 +794,7 @@ internal fun RoomSheetModal(
         onDismissRequest = { if (dismissSelector.isNotEmpty()) onTap(dismissSelector) else onDismissed() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Surface.sheet,
+        contentColor = Surface.ink,
         scrimColor = sheetScrim,
         contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Top).union(WindowInsets.ime) },
         properties = ModalBottomSheetProperties(
@@ -1057,8 +1058,8 @@ internal fun RoomHeaderSlot(
                     Modifier.semantics { heading() },
                     maxLines = titleLines,
                     onTextLayout = { titleWraps = it.lineCount > 1 },
-                )
                     autoSize = OneLineIfClose(titleRung.size.sp),
+                )
             }
             if (header.crumbs.isNotEmpty()) RoomCrumbs(header.crumbs, onTap)
             val lead = header.lead
