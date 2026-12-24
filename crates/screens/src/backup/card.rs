@@ -127,7 +127,7 @@ pub fn status(
     }
     let when = reading.last_ack_ms.map(|at| line::ago(locale, at, now_ms));
     if run == Run::Connecting {
-        return connecting(locale, &name, when.as_deref());
+        return connecting(locale, reading, &name, when.as_deref());
     }
     if device.footing() == Footing::Unsettled {
         return warning(
@@ -280,14 +280,20 @@ fn going(locale: Locale, reading: &Reading, name: &str) -> wire::BackupCard {
     built
 }
 
-fn connecting(locale: Locale, name: &str, when: Option<&str>) -> wire::BackupCard {
+fn connecting(
+    locale: Locale,
+    reading: &Reading,
+    name: &str,
+    when: Option<&str>,
+) -> wire::BackupCard {
     let named = [("name", name)];
     let mut built = card(
         fill(&backup_home::card_connecting(locale), &named),
-        when.map_or_else(
-            || fill(&backup_home::card_never(locale), &named),
-            |when| fill(&backup_home::card_last(locale), &[("when", when)]),
-        ),
+        match when {
+            Some(when) => fill(&backup_home::card_last(locale), &[("when", when)]),
+            None if reading.newest_damaged() => backup_home::row_damaged(locale),
+            None => fill(&backup_home::card_never(locale), &named),
+        },
         "Refresh",
         Tone::Working,
         Act::None,

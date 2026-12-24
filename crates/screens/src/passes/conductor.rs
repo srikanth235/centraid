@@ -886,11 +886,13 @@ impl Conductor {
         out
     }
 
-    /// The member changed the rule: the windows are asked for again under the
-    /// new constraints.
+    /// The member changed the rule: a pass goes under it at once, and the windows are asked for
+    /// again under the new constraints.
     #[must_use]
     pub fn rule_changed(&self) -> Vec<Action> {
-        vec![Action::Schedule, Action::Changed]
+        let mut out = self.trigger(Reason::RuleChanged, FOREGROUND_DEADLINE_MS);
+        out.push(Action::Schedule);
+        out
     }
 }
 

@@ -104,9 +104,14 @@ fn waiting(rows: &[(wire::WaitReason, u64)]) -> Vec<wire::Waiting> {
 struct Fake {
     status: RefCell<Option<wire::BackupStatusResponse>>,
     reads: Cell<u32>,
+    clock_ms: Cell<Option<i64>>,
 }
 
 impl ScreenCtx for Fake {
+    fn now_ms(&self) -> Option<i64> {
+        self.clock_ms.get()
+    }
+
     fn load(&self, request: &wire::LoadRequest) -> Result<wire::LoadResponse> {
         assert_eq!(
             (request.app.as_str(), request.query.as_str()),
@@ -198,6 +203,7 @@ impl Page {
             fake: Fake {
                 status: RefCell::new(Some(status)),
                 reads: Cell::new(0),
+                clock_ms: Cell::new(None),
             },
             env: Environment {
                 platform: "ios".to_owned(),
@@ -1191,6 +1197,33 @@ fn a_run_that_ends_is_re_read_because_what_it_moved_is_the_lines_to_say() {
 }
 
 #[test]
+fn an_open_page_is_drawn_again_each_minute_and_reads_nothing_for_it() {
+    let clock = |on| (super::home::CLOCK_TIMER.to_owned(), on);
+    let tick = || {
+        E::TimerFired(wire::TimerFired {
+            timer: super::home::CLOCK_TIMER.to_owned(),
+        })
+    };
+    let mut page = Page::open(paired());
+    let asked = |page: &Page| {
+        page.timers
+            .iter()
+            .filter(|one| **one == clock(true))
+            .count()
+    };
+    assert_eq!(asked(&page), 1);
+    let reads = page.reads();
+    let before = page.card();
+    page.fake.clock_ms.set(Some(NOW + 10 * MINUTE));
+    page.send(tick());
+    assert_eq!((asked(&page), page.reads()), (2, reads));
+    assert_ne!(page.card(), before);
+    page.send(E::Lifecycle(wire::AppLifecycle { foreground: false }));
+    page.send(tick());
+    assert_eq!(asked(&page), 2, "a page behind another app stands still");
+}
+
+#[test]
 fn a_run_that_is_going_is_re_read_as_it_goes_and_nothing_else_is() {
     let mut page = Page::open(paired());
     // A TICK WITH NO RUN reads nothing and starts no timer.
@@ -1294,6 +1327,10 @@ fn the_rule_and_the_videos_bit_are_written_as_the_member_set_them() {
             .get(super::rule::INCLUDE_VIDEOS_KEY)
             .map(String::as_str),
         Some("excluded")
+    );
+    assert_eq!(
+        page.service_takes_the_ask(),
+        [wire::pass_asked::Ask::RuleChanged]
     );
     page.say(wire::backup_home_event::Kind::RuleChosen(
         wire::backup_home_event::RuleChosen {
@@ -2972,6 +3009,11 @@ mod one_device_behind {
         let asking = run(Run::Connecting, |_| {});
         assert_eq!(asking.title, "Connecting to Office Mac");
         assert!(asking.running && !asking.progress_known);
+        let repairing = run(Run::Connecting, |s| {
+            s.acked_at_ms = None;
+            s.destinations[0].newest_damaged = true;
+        });
+        assert_eq!(repairing.sentence, "Newest backup is damaged");
         let edits = run(Run::Going, |s| {
             s.total_bytes = 10;
             s.confirmed_bytes = 10;
@@ -3118,6 +3160,7 @@ mod stale_notice_offered {
         let fake = Fake {
             status: RefCell::new(Some(stale_by(2))),
             reads: Cell::new(0),
+            clock_ms: Cell::new(None),
         };
         let env = Environment::default();
         let mut service = alerts::build(&alerts::route()).expect("the service builds");
@@ -3152,6 +3195,7 @@ mod stale_notice_offered {
         let fake = Fake {
             status: RefCell::new(Some(stale_by(2))),
             reads: Cell::new(0),
+            clock_ms: Cell::new(None),
         };
         let env = Environment::default();
         let mut service = alerts::build(&alerts::route()).expect("the service builds");
@@ -3241,6 +3285,15 @@ mod notification_ask {
         assert_eq!(said(&data), "Paired with Home laptop");
         just_paired(&mut page);
         assert!(page.data().notify_ask.is_none(), "an answer is final");
+    }
+
+    #[test]
+    fn what_was_done_is_not_said_again_after_a_visit_to_another_tab() {
+        let mut page = opened(Some(wire::NotificationPermission::Granted));
+        just_paired(&mut page);
+        assert_eq!(said(&page.data()), "Paired with Home laptop");
+        page.send(E::TabHidden(wire::TabHidden {}));
+        assert_eq!(said(&page.data()), "");
     }
 
     /// **THE ASK**: a paired device and a phone never asked show the explanation; "Allow

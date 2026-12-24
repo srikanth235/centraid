@@ -190,7 +190,11 @@ internal fun PairLaptopPage(
                     .background(Surface.card, RoundedCornerShape(CardRadius))
                     .padding(16.dp)
                     .testTag("pair-safety-number")
-                    .semantics { contentDescription = state.safety_number },
+                    .semantics {
+                        contentDescription = listOf(state.safety_label, state.safety_number)
+                            .filter { it.isNotEmpty() }
+                            .joinToString(", ")
+                    },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (state.safety_label.isNotEmpty()) {
