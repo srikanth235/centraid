@@ -71,6 +71,13 @@ struct RootBarTitle: ToolbarContent {
         }
     }
 
+    /// Beside a title too wide for it, the bar folds the page's keys into a "…" that opens nothing.
+    static func fits(_ title: String, keys: Int, width: CGFloat, size: DynamicTypeSize) -> Bool {
+        let words = (title as NSString).size(withAttributes: [.font: Theme.uiFont(KitType.title.role, .light, size)]).width
+        let keyed = CGFloat(keys) * CentraidGeometry.targetMinCoarse + CGFloat(max(0, keys - 1)) * 8
+        return words + keyed + 2 * CentraidGeometry.pageMargin + 24 <= width
+    }
+
     private var label: some View {
         Text(title)
             .kitType(.title)
@@ -174,7 +181,7 @@ struct NamedBack: ViewModifier {
 }
 
 /// A sheet's full-width keys (the ink button and the text key under it): the boards draw them 50 tall.
-private let sheetButtonHeight: CGFloat = 50
+let sheetButtonHeight: CGFloat = 50
 
 /// THE ONE INK BUTTON a sheet may carry.
 struct SheetPrimary {

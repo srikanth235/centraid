@@ -115,6 +115,7 @@ pub fn registry() -> Registry {
                 return Some(Box::new(TrashDays {
                     picks: picks.split(',').map(str::to_owned).collect(),
                     rule_before: None,
+                    said_day: String::new(),
                 }));
             }
             if let Some(rest) = key.strip_prefix("calendar/event/") {
@@ -2825,6 +2826,7 @@ struct TrashDays {
     picks: Vec<String>,
     /// The series' rule when it ends before the picked day; none when that is its first.
     rule_before: Option<String>,
+    said_day: String,
 }
 
 impl TrashDays {
@@ -2889,11 +2891,10 @@ impl RoomScreen for TrashDays {
                     Handler::Tag("following".to_owned()),
                 ));
             }
-            let line = format!(
-                "{}, {}",
-                event.title,
-                civil::short(EN, day, &b.door.today())
-            );
+            let wall = local_wall(b.door, day, &event.timing).unwrap_or_else(|| day.to_owned());
+            let date = wall.get(..10).unwrap_or(&wall);
+            self.said_day = civil::short(EN, date, &b.door.today());
+            let line = format!("{}, {}", event.title, self.said_day);
             self.rule_before = rule_before;
             blocks::hero(&words::trash_days_title(EN)).line(&line)
         } else {
@@ -2906,15 +2907,17 @@ impl RoomScreen for TrashDays {
             "Trash",
             Handler::Tag("every".to_owned()),
         ));
-        keys.push(blocks::action(
+        let mut cancel = blocks::action(
             &mut b.sel,
             "days/cancel",
             &shared::kit_cancel(EN),
             "",
             Handler::Back,
-        ));
+        );
+        cancel.link = true;
+        keys.push(cancel);
         room(wire::RoomKind::Sheet, &self.key())
-            .ready(vec![head.block(), blocks::action_stack(keys)])
+            .ready(vec![head.leading().block(), blocks::action_stack(keys)])
             .build()
     }
 
@@ -2927,14 +2930,14 @@ impl RoomScreen for TrashDays {
                 ),
                 Some(fill(
                     &words::status_day_removed(EN),
-                    &[("day", &civil::short(EN, day, &e.door.today()))],
+                    &[("day", &self.said_day)],
                 )),
             ),
-            ("following", Some((id, day))) => (
+            ("following", Some((id, _))) => (
                 Act::new("event.edit", json!({ "id": id, "rule": self.rule_before })),
                 Some(fill(
                     &words::status_days_removed(EN),
-                    &[("day", &civil::short(EN, day, &e.door.today()))],
+                    &[("day", &self.said_day)],
                 )),
             ),
             ("every", _) => {
@@ -3242,42 +3245,25 @@ impl RoomScreen for EventDetailRoom {
             .map(|end| local_wall(b.door, end, &event.timing).unwrap_or_else(|| end.to_owned()));
         let today = b.door.today();
         let all_day = event.timing == "all-day";
-        let when_text = when_line(b.door, &start, end.as_deref(), all_day, &today);
+        let mut when_text = when_line(b.door, &start, end.as_deref(), all_day, &today);
+        if all_day {
+            when_text = format!("{when_text} · {}", words::all_day_label(EN));
+        }
         let meta_line = if canceled {
             format!("{} · {when_text}", words::event_canceled(EN))
         } else {
-            when_text.clone()
+            when_text
         };
-        let mut hero = blocks::hero(&event.title)
-            .leading()
-            .carded()
-            .line(&meta_line);
+        let hero = blocks::hero(&event.title).leading().line(&meta_line);
         let rule = event.rule.as_deref().filter(|s| !s.is_empty());
-        let short_rule = rule.and_then(|rule| words::calendar_repeat_short(EN, rule));
-        if let Some(short) = &short_rule {
-            hero = hero.chip(blocks::chip(
-                &fill(&words::repeats_chip(EN), &[("rule", short)]),
-                wire::RoomTone::Accent,
-            ));
-        }
-        if event.timing == "all-day" {
-            hero = hero.chip(blocks::chip(
-                &words::all_day_label(EN),
-                wire::RoomTone::Neutral,
-            ));
-        }
 
         let mut facts = Vec::new();
         if let Some(rule) = rule {
-            let full = words::calendar_repeat_rule(EN, rule);
-            // The chip names how often; the days and the end need the whole sentence.
-            if short_rule.as_deref() != Some(lower_first(&full).as_str()) {
-                facts.push(blocks::fact(
-                    &words::field_repeats(EN),
-                    &full,
-                    wire::RoomFactKind::Text,
-                ));
-            }
+            facts.push(blocks::fact(
+                &words::field_repeats(EN),
+                &words::calendar_repeat_rule(EN, rule),
+                wire::RoomFactKind::Text,
+            ));
         }
         let calendar_word = words::fact_calendar(EN);
         if let Some(cal) = cal_title.as_ref().filter(|title| **title != calendar_word) {
@@ -3314,11 +3300,20 @@ impl RoomScreen for EventDetailRoom {
             .filter(|link| !link.is_empty())
             .collect();
         links.dedup();
-        for (label, link) in [words::field_join_link(EN), words::field_url(EN)]
+        for (at, (label, link)) in [words::field_join_link(EN), words::field_url(EN)]
             .iter()
             .zip(links)
+            .enumerate()
         {
-            facts.push(blocks::fact(label, link, wire::RoomFactKind::Link));
+            let id = format!("link{at}");
+            let address = super::locker::website(link);
+            let open = address
+                .is_some()
+                .then(|| Handler::Tag(format!("att_url:{id}")));
+            let fact = blocks::fact(label, link, wire::RoomFactKind::Link);
+            facts.push(blocks::fact_actions(&mut b.sel, fact, &id, open, None));
+            self.attachment_urls
+                .extend(address.map(|address| (id, address)));
         }
         facts.push(blocks::fact(
             &words::field_show_as(EN),
@@ -3344,7 +3339,7 @@ impl RoomScreen for EventDetailRoom {
             ));
         }
 
-        let mut content = vec![hero.block(), blocks::facts(facts)];
+        let mut content = vec![hero.block(), blocks::inline_facts(facts)];
         let ahead = rule.is_some() || start.get(..10).is_some_and(|day| day >= &*b.door.today());
         if ahead && !canceled && !alerts.is_empty() {
             content.extend(super::notify_words::alert_off(b));
@@ -3860,13 +3855,6 @@ fn when_line(
     }
 }
 
-fn lower_first(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_lowercase().chain(chars).collect()
-    })
-}
-
 /// An alert's lead as the member reads it. An all-day item has no moment: its alert counts back
 /// from the vault's day alert time, so "at time" is "On the day, 09:00".
 fn day_alert_label(door: &dyn Door, offset_min: i64, all_day: bool) -> String {
@@ -4082,8 +4070,10 @@ impl QuickAddRoom {
         let words: Vec<&str> = when.words.split_whitespace().collect();
         let date_like = words.iter().position(|word| {
             let lower = word.to_ascii_lowercase();
-            matches!(lower.as_str(), "next" | "last" | "this")
-                || super::reminders::is_month_name(&lower)
+            matches!(
+                lower.as_str(),
+                "next" | "last" | "this" | "today" | "tomorrow" | "yesterday"
+            ) || super::reminders::is_month_name(&lower)
                 || WEEKDAY_NAMES.contains(&lower.as_str())
         });
         let unread = when.date.is_none()
@@ -4666,7 +4656,10 @@ impl RoomScreen for OccurrenceTimeForm {
             Vec::new(),
             Save::Explicit(save),
         );
-        let mut content = vec![blocks::quiet(&words::occurrence_only_this_day(EN)), block];
+        let mut content = vec![
+            blocks::footnote(&words::occurrence_only_this_day(EN)),
+            block,
+        ];
         match self.series_facts(b) {
             Ok(series) => content.extend(series),
             Err(sentence) => {

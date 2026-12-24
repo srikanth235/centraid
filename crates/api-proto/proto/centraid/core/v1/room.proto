@@ -1369,7 +1369,7 @@ message RoomProse {
   bool strong = 10;
   // The line centred in a white card where a preview would be (a document not on this phone yet).
   bool carded = 11;
-  // With `quiet`: the small note under a section's heading.
+  // With `quiet`: the small note under a section's heading. With `rich`: its lines in that size and ink.
   bool small = 12;
 }
 
@@ -2838,6 +2838,8 @@ message FollowStatus {
   bool asking = 9;
   // The member lets Centraid see only some of the store (`FOLLOW_GRANT_LIMITED`).
   bool limited = 10;
+  // The reading has not ended: its next page is asked for. `incomplete` then means "not yet".
+  bool more = 11;
 }
 
 // THE SHARE-IN DRAIN (app-plane §10, D2): file what the share extension and the receiver left in

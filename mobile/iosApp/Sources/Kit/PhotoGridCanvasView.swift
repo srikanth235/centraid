@@ -30,6 +30,7 @@ final class PhotoScrollState: ObservableObject {
     @Published var date = ""
     @Published var dragging = false
     @Published var underBar = false
+    var switchHeight: CGFloat = 0
 }
 
 /// Where the thumb of the scroll indicator stands; read by the indicator alone, so a scroll redraws
@@ -100,6 +101,11 @@ struct PhotoFootKey: PreferenceKey {
 enum PickMark { case none, open, chosen, existing }
 
 enum PhotoGridMath {
+    static func away(foot: CGFloat?, viewport: CGFloat, switchHeight: CGFloat) -> Bool {
+        guard let foot else { return true }
+        return foot > viewport + switchHeight + 40
+    }
+
     static func pickMark(selecting: Bool, selected: Bool, existing: Bool) -> PickMark {
         if existing { return .existing }
         if !selecting { return .none }
@@ -517,7 +523,11 @@ struct PhotoGridCanvasView: View {
                 .onPreferenceChange(PhotoFootKey.self) { foot in
                     guard grid.library else { return }
                     indicator.foot = foot
-                    let away = foot.map { $0 > geo.size.height + 40 } ?? true
+                    let away = PhotoGridMath.away(
+                        foot: foot,
+                        viewport: geo.size.height,
+                        switchHeight: scrollState?.away == true ? scrollState?.switchHeight ?? 0 : 0
+                    )
                     if scrollState?.away != away { scrollState?.away = away }
                 }
                 .onPreferenceChange(PhotoSectionTopsKey.self) { tops in
@@ -766,8 +776,8 @@ private struct PhotoTileView: View {
                         .kitType(.badge)
                         .kitHeld()
                         .kitStrong()
-                        .foregroundStyle(Color.white)
-                        .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
+                        .foregroundStyle(imageLocation == nil ? Surface.meta : Color.white)
+                        .shadow(color: .black.opacity(imageLocation == nil ? 0 : 0.5), radius: 2, y: 1)
                 }
                 if !tile.badge.isEmpty {
                     Text(tile.badge)

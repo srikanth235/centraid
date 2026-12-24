@@ -725,6 +725,7 @@ fn a_folder_is_renamed_from_its_page_and_its_row_and_names_its_path_only_when_ne
         browse.contains(&format!("folder/{taxes}/menu/rename")),
         "{browse}"
     );
+    assert!(browse.contains("\"1 folder\""), "{browse}");
     let first = open(&handle, &format!("docs/folder/{taxes}"));
     let page = rendered(&first);
     assert!(

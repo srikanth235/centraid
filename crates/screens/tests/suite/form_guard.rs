@@ -133,7 +133,7 @@ fn a_sheet_with_a_list_has_a_close_key_and_a_short_choice_has_none() {
         let left = last(send(&handle, &sheet, tap(&close.selector_id)));
         assert_eq!(key(&left), "notes", "{}", rendered(&left));
     }
-    for choice in ["docs/add", "home/add/health", "notes/trash/empty"] {
+    for choice in ["docs/add", "health/add", "notes/trash/empty"] {
         let sheet = push(&handle, choice);
         let drawn = rendered(&sheet);
         assert!(!drawn.contains("back \""), "{drawn}");

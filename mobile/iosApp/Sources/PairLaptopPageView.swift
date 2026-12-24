@@ -83,7 +83,7 @@ struct PairLaptopPageView: View {
                     )
                     .accessibilityHidden(true)
                 }
-                WordsHead(title: state.title, lead: state.body, hero: true)
+                WordsHead(title: state.title, lead: state.body, small: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 12)

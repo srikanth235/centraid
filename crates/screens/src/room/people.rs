@@ -1563,14 +1563,14 @@ impl RoomScreen for PeopleList {
             let filtered = starred_only || overdue_only || sort_recent;
             let mut out = Vec::new();
             if !filtered {
-                if !selecting {
-                    out.extend(people_doubles::card(b, SORT_RECENT));
-                }
                 if let Some(me) = visible
                     .iter()
                     .find(|p| self_id.as_deref() == Some(p.person.id.as_str()))
                 {
                     out.push(roster_row(b, me, true, selecting));
+                }
+                if !selecting {
+                    out.extend(people_doubles::card(b, SORT_RECENT));
                 }
                 if let Some(line) = circle.reconnect_line(&mut b.sel) {
                     out.push(line);
@@ -2766,20 +2766,20 @@ impl RoomScreen for TouchForm {
                 drafted: false,
             },
         );
-        let remove = blocks::row(
+        let mut remove = blocks::destructive(
             &mut b.sel,
             "touch/remove",
             &words::touch_remove(EN),
+            "",
             Handler::Tag("touch:remove".to_owned()),
-        )
-        .mark(blocks::glyph_mark("Trash", ""))
-        .into_block();
+        );
+        remove.link = true;
         room(wire::RoomKind::Sheet, &self.key())
             .title(&words::touch_edit(EN))
             .ready(vec![
                 kind,
                 form::form(fields, Vec::new(), Save::Explicit(save)),
-                remove,
+                blocks::action_stack(vec![remove]),
             ])
             .build()
     }

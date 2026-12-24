@@ -583,8 +583,9 @@ pub fn everywhere(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
             &format!("search/top/{}", best.id),
             Handler::OpenSearchResult(target_route(&best)),
         );
-        if !matches!(best.entity.as_str(), "document" | "txn") {
-            let kind = home::kind_label(&best.entity);
+        let kind = home::kind_label(&best.entity);
+        let said = row.meta == kind || row.meta.starts_with(&format!("{kind} · "));
+        if !said && !matches!(best.entity.as_str(), "document" | "txn") {
             let reason = std::mem::take(&mut row.meta);
             let highlights = std::mem::take(&mut row.meta_highlights);
             if reason.is_empty() {

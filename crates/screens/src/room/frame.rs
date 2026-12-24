@@ -505,6 +505,13 @@ impl Frame {
             let header = self.header();
             header.subtitle.clear();
             header.subtitle_clear_selector_id.clear();
+        } else if self
+            .0
+            .search
+            .as_ref()
+            .is_some_and(|search| !search.term.trim().is_empty())
+        {
+            self.header().keys.clear();
         }
         self.0
     }

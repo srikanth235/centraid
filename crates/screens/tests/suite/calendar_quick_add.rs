@@ -159,3 +159,22 @@ fn more_options_keeps_the_words_through_a_kill_and_untyped_opens_the_half_writte
     assert!(page.contains("Dentist"), "{page}");
     assert!(!page.contains("2026-12-31"), "{page}");
 }
+
+#[test]
+fn a_day_with_words_after_it_says_that_it_was_not_read() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "calendar-quick-middle");
+    let quick = open(&handle, "calendar/quick/2026-11-27", false);
+    let typed = change_text_seq(
+        &handle,
+        quick.instance,
+        "field/quick",
+        1,
+        "Tea with Zoe tomorrow 4pm at Third Wave",
+    );
+    let page = text(&typed.shown[0]);
+    assert!(
+        page.contains("“tomorrow 4pm at Third Wave” was not read as a date"),
+        "{page}"
+    );
+}

@@ -738,7 +738,7 @@ struct CalendarGridCanvasView: View {
                     let bottom = CalendarGridMath.minuteOffset(placement.endMinute)
                     let blockHeight = max(bottom - top, minimumTimedItemHeight)
 
-                    timedItemBlock(item: placement.item, compact: compact)
+                    timedItemBlock(item: placement.item, compact: compact, shared: placement.laneCount > 1)
                         .frame(width: max(laneWidth - 4, 8), height: blockHeight)
                         .offset(x: CGFloat(placement.lane) * laneWidth + 2, y: top)
                 }
@@ -788,7 +788,7 @@ struct CalendarGridCanvasView: View {
 
     /// An event is a tinted block with its calendar's bar. A reminder, and a tentative event, is a
     /// dashed amber outline.
-    private func timedItemBlock(item: Centraid_Core_V1_RoomCalendarItem, compact: Bool) -> some View {
+    private func timedItemBlock(item: Centraid_Core_V1_RoomCalendarItem, compact: Bool, shared: Bool = false) -> some View {
         let dashed = item.kind == .task || item.tentative
         let color = dashed && item.hueKey.isEmpty
             ? StateColor.amber.text
@@ -803,12 +803,15 @@ struct CalendarGridCanvasView: View {
                         .fill(borderColor)
                         .frame(width: 3)
                 }
-                HStack(alignment: .firstLineCenter, spacing: 4) {
+                let layout = compact && !pageScrolls
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                    : AnyLayout(HStackLayout(alignment: .firstLineCenter, spacing: 4))
+                layout {
                     if item.kind != .event {
                         itemLeadingMark(item: item, color: color, size: 12)
                     }
                     VStack(alignment: .leading, spacing: 1) {
-                        blockTitle(item.title, compact: compact)
+                        blockTitle(item.title, compact: compact, shared: shared)
                             .kitType(pageScrolls ? .row : (compact ? .cell : .meta))
                             .dynamicTypeSize(...(pageScrolls ? DynamicTypeSize.accessibility5 : Theme.reflowSize))
                             .kitStrong()
@@ -848,9 +851,9 @@ struct CalendarGridCanvasView: View {
         .accessibilityIdentifier(item.selectorID)
     }
 
-    @ViewBuilder private func blockTitle(_ title: String, compact: Bool) -> some View {
+    @ViewBuilder private func blockTitle(_ title: String, compact: Bool, shared: Bool = false) -> some View {
         if compact, !pageScrolls {
-            CalendarShortTitle(title: title)
+            CalendarShortTitle(title: title, thin: shared)
         } else {
             Text(title)
         }
@@ -866,7 +869,7 @@ struct CalendarGridCanvasView: View {
                     ForEach(Array(grid.weekdayHeader.enumerated()), id: \.offset) { index, initial in
                         Text(initial)
                             .kitType(.badge)
-                            .foregroundStyle(index >= 5 ? Theme.color("textFaint", scheme) : Surface.meta)
+                            .foregroundStyle(dayLayouts.prefix(7).dropFirst(index).first?.day.weekend == true ? Theme.color("textFaint", scheme) : Surface.meta)
                             .frame(maxWidth: .infinity)
                     }
                 }
@@ -1147,17 +1150,43 @@ private struct CalendarHourMarkView: View {
     }
 }
 
-/// One line of as many whole words as the column holds; the first alone may shrink to fit.
+/// One line of as many whole words as the column holds; the first alone may shrink to fit. In a thin
+/// lane the words turn down the block instead.
 private struct CalendarShortTitle: View {
     let title: String
+    var thin = false
 
     var body: some View {
         let cuts = CalendarGridMath.titleCuts(title)
         ViewThatFits(in: .horizontal) {
             ForEach(cuts, id: \.self) { Text($0).lineLimit(1) }
-            Text(cuts.last ?? title).lineLimit(1).minimumScaleFactor(0.75)
+            if thin {
+                ViewThatFits(in: .vertical) {
+                    ForEach(cuts, id: \.self) { cut in
+                        TurnedDown { Text(cut).lineLimit(1).rotationEffect(.degrees(90)) }
+                    }
+                    Color.clear.frame(width: 0, height: 0)
+                }
+            } else {
+                Text(cuts.last ?? title).lineLimit(1).minimumScaleFactor(0.75)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct TurnedDown: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let text = subviews.first else { return .zero }
+        let size = text.sizeThatFits(ProposedViewSize(width: proposal.height, height: nil))
+        return CGSize(width: size.height, height: size.width)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(
+            at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
+            proposal: ProposedViewSize(width: bounds.height, height: bounds.width)
+        )
     }
 }
 

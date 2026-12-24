@@ -10,6 +10,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -37,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -110,6 +113,9 @@ private val LocalRowsCard = compositionLocalOf { false }
 
 /** The row's label is spoken, not drawn: a repeated phone or email wears its kind and its value only. */
 internal val LocalLabelHidden = compositionLocalOf { false }
+
+/** The field shares one line with another: what was picked alone, or an amount at the line's end. */
+internal val LocalOneLine = compositionLocalOf { false }
 
 internal val LocalBareField = compositionLocalOf { false }
 /** The form stands every value under its label and draws its amount large. */
@@ -384,14 +390,17 @@ private fun RoomMoneyField(
     }
     val symbol = money.display.filterNot { it.isDigit() || it in ".,-−+ \u00a0\u202f" }.ifEmpty { money.currency }
     val shape = RoundedCornerShape(KitGeometry.RADIUS)
-    Column(modifier.fillMaxWidth().testTag(field.selector_id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (field.label.isNotEmpty()) {
+    val oneLine = LocalOneLine.current
+    val atLineEnd = oneLine && !rememberLargestText()
+    val wide = if (atLineEnd) Modifier.widthIn(min = 72.dp) else Modifier.fillMaxWidth()
+    Column(modifier.then(wide).testTag(field.selector_id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (field.label.isNotEmpty() && !oneLine) {
             KitText(field.label, KitType.Meta, Surface.meta)
         }
         Row(
-            Modifier
-                .fillMaxWidth()
+            wide
                 .heightIn(min = KitGeometry.ROW_MIN)
+                .pointerInput(field.selector_id) { detectTapGestures { focusRequester.requestFocus() } }
                 .then(
                     if (LocalFlatFields.current) Modifier
                     else Modifier
@@ -401,10 +410,13 @@ private fun RoomMoneyField(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(
+                if (symbol.lastOrNull()?.isLetter() == true) 6.dp else 0.dp,
+                if (atLineEnd) Alignment.End else Alignment.Start,
+            ),
         ) {
             val large = LocalStackedFields.current
-            val figure = if (large) KitType.Title else KitType.Section
+            val figure = if (oneLine) KitType.Key else if (large) KitType.Title else KitType.Section
             KitText(symbol, figure, if (large) Surface.ink else Surface.meta)
             BasicTextField(
                 value = typed,
@@ -418,8 +430,7 @@ private fun RoomMoneyField(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 textStyle = kitTextStyle(figure).copy(color = Surface.ink),
                 cursorBrush = SolidColor(Surface.ink),
-                modifier = Modifier
-                    .weight(1f)
+                modifier = (if (atLineEnd) Modifier.width(IntrinsicSize.Min) else Modifier.weight(1f))
                     .focusRequester(focusRequester)
                     .testTag("${field.selector_id}-keypad")
                     .semantics { contentDescription = field.label.ifEmpty { money.currency } },
@@ -675,6 +686,20 @@ private fun RoomPickField(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (LocalOneLine.current) {
+        Box(
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = KitGeometry.ROW_MIN)
+                .clickable(role = Role.Button) { onTap(field.selector_id) }
+                .semantics { contentDescription = "${field.label}, ${display.ifEmpty { waiting }}" }
+                .testTag(field.selector_id),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            KitText(display.ifEmpty { waiting }, KitType.Row, if (display.isEmpty()) Surface.meta else Surface.ink)
+        }
+        return
+    }
     val flat = LocalFlatFields.current
     Row(
         modifier
@@ -879,37 +904,47 @@ private fun RoomRepeatView(
             CompositionLocalProvider(LocalFlatFields provides true, LocalLabelHidden provides true) {
                 Column(Modifier.fillMaxWidth().kitCard()) {
                     repeat.rows.forEachIndexed { at, group ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp)
-                                .testTag(group.selector_id.ifEmpty { "repeat-row" }),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (group.row && group.fields.size >= 2) {
-                                    if (stacked) {
-                                        RoomFieldView(field = group.fields[0], onTap = onTap, onChange = onChange)
-                                        RoomFieldView(field = group.fields[1], onTap = onTap, onChange = onChange)
-                                    } else {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Box(Modifier.width(IntrinsicSize.Min)) {
-                                                RoomFieldView(field = group.fields[0], onTap = onTap, onChange = onChange)
-                                            }
-                                            Box(Modifier.weight(1f)) {
+                        val endsInAmount = group.row && group.fields.lastOrNull()?.money != null
+                        CompositionLocalProvider(LocalOneLine provides endsInAmount) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp)
+                                    .testTag(group.selector_id.ifEmpty { "repeat-row" }),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (group.row && group.fields.size >= 2) {
+                                        if (stacked) {
+                                            RoomFieldView(field = group.fields[0], onTap = onTap, onChange = onChange)
+                                            RoomFieldView(field = group.fields[1], onTap = onTap, onChange = onChange)
+                                        } else if (endsInAmount) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Box(Modifier.weight(1f)) {
+                                                    RoomFieldView(field = group.fields[0], onTap = onTap, onChange = onChange)
+                                                }
                                                 RoomFieldView(field = group.fields[1], onTap = onTap, onChange = onChange)
+                                            }
+                                        } else {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Box(Modifier.width(IntrinsicSize.Min)) {
+                                                    RoomFieldView(field = group.fields[0], onTap = onTap, onChange = onChange)
+                                                }
+                                                Box(Modifier.weight(1f)) {
+                                                    RoomFieldView(field = group.fields[1], onTap = onTap, onChange = onChange)
+                                                }
                                             }
                                         }
                                     }
+                                    group.fields.drop(if (group.row) 2 else 0).forEach { field ->
+                                        RoomFieldView(field = field, onTap = onTap, onChange = onChange)
+                                    }
                                 }
-                                group.fields.drop(if (group.row) 2 else 0).forEach { field ->
-                                    RoomFieldView(field = field, onTap = onTap, onChange = onChange)
-                                }
-                            }
-                            if (group.remove_selector_id.isNotEmpty()) {
-                                IconKey("X", repeatDeleteLabel(group), group.remove_selector_id, bordered = false) {
-                                    onTap(group.remove_selector_id)
+                                if (group.remove_selector_id.isNotEmpty()) {
+                                    IconKey("X", repeatDeleteLabel(group), group.remove_selector_id, bordered = false) {
+                                        onTap(group.remove_selector_id)
+                                    }
                                 }
                             }
                         }

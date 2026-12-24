@@ -88,16 +88,30 @@ fn stored(door: &dyn Door, scope: &str) -> Option<View> {
 /// Today keeps its own view; the home's choice is only the lists' default.
 pub(super) const TODAY: &str = "today";
 
-/// A list's view: its own choice, else the home's, else Manual with completed hidden.
+/// Today draws from every list, so no hand order can be dragged there: its hours are the order.
+fn sorts(scope: &str) -> &'static [Sort] {
+    if scope == TODAY {
+        &Sort::ALL[1..]
+    } else {
+        &Sort::ALL
+    }
+}
+
+/// A list's view: its own choice, else the home's, else its first order with completed hidden.
 pub(super) fn load(door: &dyn Door, scope: &str, completed_by_default: bool) -> View {
     let inherits = scope != EVERY_LIST && scope != TODAY;
-    stored(door, scope)
+    let mut view = stored(door, scope)
         .or_else(|| inherits.then(|| stored(door, EVERY_LIST)).flatten())
         .unwrap_or(View {
             sort: Sort::Manual,
             completed: completed_by_default,
             starred: false,
-        })
+        });
+    let offered = sorts(scope);
+    if !offered.contains(&view.sort) {
+        view.sort = offered[0];
+    }
+    view
 }
 
 pub(super) fn save(door: &dyn Door, scope: &str, view: View) {
@@ -133,7 +147,7 @@ pub(super) fn apply(tag: &str, view: &mut View) -> bool {
 }
 
 /// The funnel: Show (Starred only, Completed), then Sort.
-pub(super) fn funnel(sel: &mut Sel, view: View, every_list: bool) -> wire::RoomMenu {
+pub(super) fn funnel(sel: &mut Sel, view: View, scope: &str) -> wire::RoomMenu {
     let mut starred = blocks::menu_item(
         sel,
         "reminders-filter-show-starred",
@@ -150,8 +164,9 @@ pub(super) fn funnel(sel: &mut Sel, view: View, every_list: bool) -> wire::RoomM
     );
     completed.checked = view.completed;
     show.push(completed);
-    let sorts = Sort::ALL
-        .into_iter()
+    let sorts = sorts(scope)
+        .iter()
+        .copied()
         .map(|sort| {
             let mut item = blocks::menu_item(
                 sel,
@@ -163,7 +178,7 @@ pub(super) fn funnel(sel: &mut Sel, view: View, every_list: bool) -> wire::RoomM
             item
         })
         .collect();
-    let (show_heading, sort_heading) = if every_list {
+    let (show_heading, sort_heading) = if scope == EVERY_LIST {
         (words::filter_show_every(EN), words::filter_sort_every(EN))
     } else {
         (words::filter_show(EN), words::filter_sort(EN))
@@ -203,7 +218,10 @@ fn due_key(task: &reads::TaskSummary) -> Option<String> {
 
 fn by(sort: Sort, a: &reads::TaskSummary, b: &reads::TaskSummary) -> Ordering {
     match sort {
-        Sort::Manual => a.position.total_cmp(&b.position),
+        Sort::Manual => a
+            .position
+            .total_cmp(&b.position)
+            .then_with(|| a.id.cmp(&b.id)),
         Sort::Due => match (due_key(a), due_key(b)) {
             (Some(x), Some(y)) => x.cmp(&y),
             (Some(_), None) => Ordering::Less,
@@ -310,6 +328,15 @@ mod tests {
             rows.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
             ["A", "b", "c"]
         );
+    }
+
+    #[test]
+    fn reminders_that_share_a_place_keep_their_age_order_whichever_was_edited_last() {
+        let (first, second) = (task("1", 0, None), task("2", 0, None));
+        for mut rows in [vec![&first, &second], vec![&second, &first]] {
+            sort(&mut rows, Sort::Manual);
+            assert_eq!(rows[0].id, "1");
+        }
     }
 
     #[test]

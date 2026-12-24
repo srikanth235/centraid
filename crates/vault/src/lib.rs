@@ -49,6 +49,7 @@ pub mod page;
 pub mod pagesource;
 pub mod plans;
 pub mod portable;
+pub mod rich_text;
 pub mod roster;
 pub mod stage;
 pub mod task_counts;

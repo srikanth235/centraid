@@ -215,6 +215,7 @@ catalog! {
     plain trash_noun_note = ("note", "note");
     plain trash_noun_person = ("person", "person");
     plain trash_noun_place = ("place", "place");
+    plain trash_noun_rule = ("rule", "rule");
     plain trash_noun_photo = ("photo", "photo");
     plain trash_noun_reading = ("reading", "reading");
     plain origin_line = ("From {label}", "From {label}");

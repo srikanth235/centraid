@@ -1572,7 +1572,7 @@ impl RoomScreen for JournalList {
         let mut content = Vec::new();
         if answer.rows.is_empty() {
             content.push(blocks::empty(
-                wire::RoomGlyph::default(),
+                glyph("PenLine", "notes"),
                 &words::empty_journal_body(EN),
                 Some(blocks::action(
                     &mut b.sel,

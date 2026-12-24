@@ -258,8 +258,8 @@ fn match_mode_options(current: Option<&str>) -> Vec<wire::RoomOption> {
         .collect()
 }
 
-/// The address a login's website opens at: `https://` unless it names its own web scheme.
-fn website(address: &str) -> Option<String> {
+/// The address a website opens at: `https://` unless it names its own web scheme.
+pub(super) fn website(address: &str) -> Option<String> {
     let address = address.trim();
     if address.is_empty() || address.contains(char::is_whitespace) {
         return None;

@@ -128,7 +128,7 @@ struct WordsEntryView: View {
                         .padding(.top, 24)
                         .accessibilityHidden(true)
                 }
-                WordsHead(title: state.title, lead: state.body, centered: state.hasCourtyard, hero: true, large: state.cells.isEmpty)
+                WordsHead(title: state.title, lead: state.body, centered: state.hasCourtyard, small: !state.cells.isEmpty)
                 WordsNotice(notice: state.notice, revealsField: false)
 
                 if !state.steps.isEmpty {
@@ -788,17 +788,14 @@ struct WordsHead: View {
     /// A badge page (PairDevice, PairDevicePaired) centres its title over the badge; the lead stays
     /// flush left under it.
     var centered = false
-    /// The hero rung, flush left: a page whose title is long and whose field must stay above the keys.
-    var hero = false
-    var large = false
+    /// The hero rung: a page whose title is long and whose field must stay above the keys.
+    var small = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !title.isEmpty {
-                // A BADGE PAGE'S TITLE IS THE HERO RUNG (PairDevice, PairDevicePaired): under its badge the
-                // page title's size broke "Pair with your backup device" into three lines.
                 Text(title)
-                    .kitType(large ? .restoreTitle : centered || hero ? .hero : .title)
+                    .kitType(small ? .hero : .restoreTitle)
                     .foregroundStyle(Surface.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(centered ? .center : .leading)
@@ -807,10 +804,10 @@ struct WordsHead: View {
                     .accessibilityIdentifier("words-title")
             }
             if !lead.isEmpty {
-                KitQuotedSentence(text: lead, centered: centered && large)
+                KitQuotedSentence(text: lead, centered: centered && !small)
                     .kitType(.row)
                     .foregroundStyle(Surface.body)
-                    .frame(maxWidth: centered && large ? .infinity : nil)
+                    .frame(maxWidth: centered && !small ? .infinity : nil)
             }
         }
         .frame(maxWidth: centered ? .infinity : nil, alignment: .leading)

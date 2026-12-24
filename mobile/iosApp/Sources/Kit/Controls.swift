@@ -133,8 +133,6 @@ struct KitChipFace: View {
     let selected: Bool
     var chevron: Bool = false
     var trailingIcon: String = ""
-    /// Hugs its label with a short margin, for a row of equal chips that must share one line.
-    var tight = false
     var filled = false
 
     @Environment(\.colorScheme) private var scheme
@@ -169,7 +167,7 @@ struct KitChipFace: View {
                 CentraidIconView(iconKey: trailingIcon, tint: faint, size: 10)
             }
         }
-        .padding(.horizontal, tight ? 4 : 12)
+        .padding(.horizontal, 12)
         .frame(minHeight: 32)
         .background(Capsule().fill(fill ? Surface.ink : Theme.color(selected ? "bgSunken" : "bg", scheme)))
         .overlay(
@@ -191,7 +189,6 @@ struct KitChip: View {
     var count: String = ""
     let selected: Bool
     var chevron: Bool = false
-    var tight = false
     var filled = false
     var spoken: String = ""
     var identifier: String = ""
@@ -199,8 +196,7 @@ struct KitChip: View {
 
     var body: some View {
         Button(action: action) {
-            KitChipFace(label: label, count: count, selected: selected, chevron: chevron, tight: tight, filled: filled)
-                .frame(maxWidth: tight ? .infinity : nil)
+            KitChipFace(label: label, count: count, selected: selected, chevron: chevron, filled: filled)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(spoken.isEmpty ? label : spoken)

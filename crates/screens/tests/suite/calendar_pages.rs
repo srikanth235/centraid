@@ -407,3 +407,32 @@ fn a_birthday_from_the_phone_and_from_people_is_one_line() {
         ]
     );
 }
+
+#[test]
+fn the_link_to_join_opens_and_only_a_web_address_does() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "calendar-join-opens");
+    for (title, url, opens) in [
+        ("Review", "https://meet.example/a", true),
+        ("Odd", "centraid://settings", false),
+    ] {
+        let id = event(
+            &handle,
+            json!({ "title": title, "starts": "2026-11-26T09:00", "ends": "2026-11-26T09:30",
+                    "timing": "floating", "url": url }),
+        );
+        let page = open(&handle, &format!("calendar/event/{id}"), false);
+        assert_eq!(text(&page).contains("link0/open"), opens, "{}", text(&page));
+        let went = opens.then(|| tap(&handle, page.instance, "link0/open"));
+        let address = went.and_then(|answer| {
+            answer
+                .effects
+                .into_iter()
+                .find_map(|effect| match effect.kind {
+                    Some(wire::shell_effect::Kind::OpenUrl(open)) => Some(open.url),
+                    _ => None,
+                })
+        });
+        assert_eq!(address.as_deref(), opens.then_some(url));
+    }
+}

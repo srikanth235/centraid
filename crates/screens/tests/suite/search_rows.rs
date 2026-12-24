@@ -333,3 +333,31 @@ fn a_corrected_search_says_so_under_the_title_and_nowhere_else() {
         assert!(!exact.contains("Including results"), "{key}: {exact}");
     }
 }
+
+#[test]
+fn a_search_takes_the_filter_and_the_plus_away_in_every_app() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "search-keys");
+    made(
+        &handle,
+        "note.create",
+        json!({ "title": "Alfama", "body": "" }),
+    );
+    for key in [
+        "notes",
+        "people",
+        "docs",
+        "money",
+        "reminders",
+        "calendar",
+        "health",
+        "health/trends",
+    ] {
+        let page = searched(&handle, key, "alfama");
+        let keys: Vec<&str> = page
+            .lines()
+            .filter(|line| line.trim_start().starts_with("key "))
+            .collect();
+        assert!(keys.is_empty(), "{key}: {keys:?}");
+    }
+}

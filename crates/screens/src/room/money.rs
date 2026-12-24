@@ -818,7 +818,7 @@ fn printed_mask(printed: &statement_ofx::OfxStatement) -> Option<String> {
         .collect();
     (!id.is_empty()).then(|| {
         format!(
-            "····{}",
+            "••{}",
             id[id.len().saturating_sub(4)..].iter().collect::<String>()
         )
     })
@@ -1422,11 +1422,13 @@ impl RoomScreen for ActivityRoom {
             (None, None) => None,
         };
 
-        let more = select_menu(&mut b.sel);
         let funnel = blocks::menu("money/filter", Vec::new(), &mut b.sel);
-        let mut frame = room(wire::RoomKind::AppPlace, MONEY)
-            .title(&words::title(EN))
-            .menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), more)
+        let mut head = room(wire::RoomKind::AppPlace, MONEY).title(&words::title(EN));
+        if !filtered.is_empty() {
+            let more = select_menu(&mut b.sel);
+            head = head.menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), more);
+        }
+        let mut frame = head
             .filter(&mut b.sel, funnel, filters, b.ui)
             .filter_count(filtered.len(), answer.next.is_some())
             .key(
@@ -2234,26 +2236,22 @@ impl RoomScreen for BudgetSheet {
         };
         let (next_y, next_m) = shift_ym(ym.0, ym.1, 1);
 
-        let facts = blocks::figure_block(wire::RoomFigure {
-            columns: vec![
-                wire::RoomFigureColumn {
-                    label: words::budget_average(EN),
-                    value: fmt_minor(self.average, &currency),
-                    tone: wire::RoomTone::Neutral as i32,
-                },
-                wire::RoomFigureColumn {
-                    label: words::budget_spent(EN),
-                    value: fmt_minor(this.spent, &currency),
-                    tone: wire::RoomTone::Neutral as i32,
-                },
-                wire::RoomFigureColumn {
-                    label: words::budget_carried(EN),
-                    value: fmt_minor(carried_in, &currency),
-                    tone: wire::RoomTone::Neutral as i32,
-                },
-            ],
-            ..Default::default()
-        });
+        let mut lines: Vec<wire::RoomBlock> = [
+            (
+                "budget/average-line",
+                words::budget_average(EN),
+                self.average,
+            ),
+            ("budget/spent", words::budget_spent(EN), this.spent),
+            ("budget/carried", words::budget_carried(EN), carried_in),
+        ]
+        .into_iter()
+        .map(|(id, label, amount)| {
+            blocks::still_row(&mut b.sel, id, &label)
+                .amount(&fmt_minor(amount, &currency), wire::RoomTone::Neutral)
+                .into_block()
+        })
+        .collect();
         fields.push(
             self.edit
                 .field(
@@ -2283,18 +2281,20 @@ impl RoomScreen for BudgetSheet {
             self.edit.valid() && amount > 0 && this.budget != Some((amount, carry)),
             self.typed && (amount, carry) != prefill,
         );
-        let preview = blocks::still_row(&mut b.sel, "budget/next", &month_title(next_y, next_m))
-            .meta(&if carry {
-                words::budget_next_carries(EN)
-            } else {
-                words::budget_next_plain(EN)
-            })
-            .amount(&fmt_minor(next, &currency), wire::RoomTone::Neutral)
-            .into_block();
+        lines.push(
+            blocks::still_row(&mut b.sel, "budget/next", &month_title(next_y, next_m))
+                .meta(&if carry {
+                    words::budget_next_carries(EN)
+                } else {
+                    words::budget_next_plain(EN)
+                })
+                .amount(&fmt_minor(next, &currency), wire::RoomTone::Neutral)
+                .into_block(),
+        );
         let mut content = vec![
             form::ready_to_type(form::form(fields, Vec::new(), save), this.budget.is_none()),
             blocks::section(&mut b.sel, "section/month", &month_title(ym.0, ym.1))
-                .blocks(vec![facts, preview])
+                .blocks(lines)
                 .into_block(),
         ];
         if this.budget.is_some() {
@@ -2847,7 +2847,7 @@ impl RoomScreen for TxnDetailRoom {
                 wire::RoomFactKind::Date,
             ));
         }
-        blocks_out.push(blocks::facts(facts));
+        blocks_out.push(blocks::inline_facts(facts));
         if splits.len() <= 1 {
             let category = splits.first().map_or_else(
                 || words::no_category_chip(EN),
@@ -4099,7 +4099,7 @@ impl RoomScreen for TxnForm {
                         &sp_display,
                     )
                     .build();
-                form::group(
+                form::row_group(
                     &format!("split/{key}"),
                     vec![cat_field, amt_field],
                     Handler::Tag(format!("split:remove:{key}")),
@@ -4751,7 +4751,6 @@ impl CsvImportRoom {
         self.remember_layout = false;
     }
 
-    /// The Import start page: the file card, the privacy line and what happens next.
     fn start_page(b: &mut Build<'_>) -> wire::Room {
         let mut pick = blocks::action(
             &mut b.sel,
@@ -4762,66 +4761,56 @@ impl CsvImportRoom {
         );
         pick.primary = true;
         room(wire::RoomKind::PushedPage, IMPORT_CSV)
-            .title(&words::csv_start_title(EN))
+            .title(&words::csv_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(vec![
-                blocks::section(&mut b.sel, "section/invite", &words::csv_start_heading(EN))
+                blocks::section(&mut b.sel, "section/start", "")
                     .style(wire::RoomSectionStyle::Card)
                     .blocks(vec![
                         blocks::prose(&words::csv_start_body(EN)),
                         blocks::action_stack(vec![pick]),
-                        blocks::prose(&words::csv_start_privacy(EN)),
                     ])
-                    .into_block(),
-                blocks::section(&mut b.sel, "section/next", &words::csv_next_heading(EN))
-                    .style(wire::RoomSectionStyle::Card)
-                    .block(blocks::prose(&words::csv_next_body(EN)))
                     .into_block(),
             ])
             .build()
     }
 
-    /// The statement as the board summarises it: the account with the file's dates, money in and
-    /// out and the closing balance, then the row counts.
-    fn summary(
-        statement: &statement_import::Statement,
-        account: &str,
-        currency: &str,
-        known: &BTreeSet<String>,
-        today: &str,
-    ) -> Vec<wire::RoomBlock> {
-        let readable: Vec<&ImportRow> = statement.readable().map(|(_, row)| row).collect();
-        let (inflow, outflow) = readable
-            .iter()
-            .fold((0_i64, 0_i64), |(inflow, outflow), row| {
-                let signed = row.signed_minor();
-                if signed > 0 {
-                    (inflow.saturating_add(signed), outflow)
-                } else {
-                    (inflow, outflow.saturating_add(signed.saturating_neg()))
-                }
-            });
-        let first = readable.iter().map(|row| row.posted_on.as_str()).min();
-        let last = readable.iter().map(|row| row.posted_on.as_str()).max();
-        let mut columns = vec![
-            wire::RoomFigureColumn {
-                label: words::overview_in(EN),
-                value: fmt_minor(inflow, currency),
-                tone: wire::RoomTone::Neutral as i32,
-            },
-            wire::RoomFigureColumn {
-                label: words::overview_out(EN),
-                value: fmt_minor(outflow, currency),
-                tone: wire::RoomTone::Neutral as i32,
-            },
-        ];
-        if let Some(checkpoint) = &statement.checkpoint {
-            columns.push(wire::RoomFigureColumn {
-                label: words::csv_statement_balance(EN),
-                value: fmt_minor(checkpoint.balance_minor, currency),
-                tone: wire::RoomTone::Neutral as i32,
+    fn failed_page(b: &mut Build<'_>, refused: &super::door::Refused) -> wire::Room {
+        room(wire::RoomKind::PushedPage, IMPORT_CSV)
+            .title(&words::csv_title(EN))
+            .back(&mut b.sel, &words::title(EN))
+            .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+            .build()
+    }
+
+    fn file_facts(&self, statement: Option<&statement_import::Statement>, today: &str) -> String {
+        let mut facts = vec![self.picked_kind.to_uppercase()];
+        let days = || {
+            statement?
+                .readable()
+                .map(|(_, row)| row.posted_on.as_str())
+                .fold(None, |span: Option<(&str, &str)>, day| {
+                    span.map_or(Some((day, day)), |(first, last)| {
+                        Some((first.min(day), last.max(day)))
+                    })
+                })
+        };
+        if let Some((first, last)) = days() {
+            facts.push(if first == last {
+                crate::kit::civil::short(EN, first, today)
+            } else {
+                crate::kit::civil::days(EN, first, last, today)
             });
         }
+        facts.join(" · ")
+    }
+
+    fn counts(statement: &statement_import::Statement, known: &BTreeSet<String>) -> String {
+        let readable: Vec<&ImportRow> = statement.readable().map(|(_, row)| row).collect();
+        let already = readable
+            .iter()
+            .filter(|row| known.contains(&row.external_id))
+            .count();
         let mut seen = BTreeSet::new();
         let twice = readable
             .iter()
@@ -4833,44 +4822,20 @@ impl CsvImportRoom {
                 ))
             })
             .count();
-        let unreadable = statement.rows.len() - readable.len();
-        let already = readable
-            .iter()
-            .filter(|row| known.contains(&row.external_id))
-            .count();
-        let count = |label: String, n: usize| wire::RoomFigureColumn {
-            label,
-            value: n.to_string(),
-            tone: wire::RoomTone::Neutral as i32,
-        };
-        vec![
-            blocks::figure_block(wire::RoomFigure {
-                compact: true,
-                label: account.to_owned(),
-                trailing: match (first, last) {
-                    (Some(first), Some(last)) => crate::kit::civil::days(EN, first, last, today),
-                    _ => String::new(),
-                },
-                columns,
-                ..Default::default()
-            }),
-            blocks::figure_block(wire::RoomFigure {
-                columns: vec![
-                    count(words::csv_new(EN), readable.len() - already),
-                    count(words::csv_already_in(EN), already),
-                    count(words::csv_twice(EN), twice),
-                    wire::RoomFigureColumn {
-                        tone: if unreadable > 0 {
-                            wire::RoomTone::Alert
-                        } else {
-                            wire::RoomTone::Neutral
-                        } as i32,
-                        ..count(words::csv_cant_read(EN), unreadable)
-                    },
-                ],
-                ..Default::default()
-            }),
+        [
+            (readable.len() - already, words::csv_new(EN)),
+            (already, words::csv_already_in_count(EN)),
+            (twice, words::csv_twice(EN)),
+            (
+                statement.rows.len() - readable.len(),
+                words::csv_cant_read_count(EN),
+            ),
         ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, words)| fill(&words, &[("n", &n.to_string())]))
+        .collect::<Vec<_>>()
+        .join(" · ")
     }
 
     fn parse_csv(&self, currency: &str) -> Result<statement_import::Statement, String> {
@@ -4971,10 +4936,7 @@ impl RoomScreen for CsvImportRoom {
         let accounts = match read_all_app_pages(b, &reads::ACCOUNTS) {
             Ok(rows) => rows,
             Err(refused) => {
-                return room(wire::RoomKind::Sheet, IMPORT_CSV)
-                    .title(&words::csv_title(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
+                return Self::failed_page(b, &refused);
             }
         };
         if !self.loaded {
@@ -5013,10 +4975,7 @@ impl RoomScreen for CsvImportRoom {
                             serde_json::from_str::<statement_csv::SavedProfile>(&raw).ok()
                         }),
                     Err(refused) => {
-                        return room(wire::RoomKind::Sheet, IMPORT_CSV)
-                            .title(&words::csv_title(EN))
-                            .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                            .build();
+                        return Self::failed_page(b, &refused);
                     }
                 }
             };
@@ -5031,10 +4990,7 @@ impl RoomScreen for CsvImportRoom {
             match main_currency(b) {
                 Ok(currency) => currency,
                 Err(refused) => {
-                    return room(wire::RoomKind::Sheet, IMPORT_CSV)
-                        .title(&words::csv_title(EN))
-                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                        .build();
+                    return Self::failed_page(b, &refused);
                 }
             }
         };
@@ -5059,10 +5015,7 @@ impl RoomScreen for CsvImportRoom {
                     let account_refs = match read_all_app_pages(b, &reads::ACCOUNT_IMPORT_REFS) {
                         Ok(rows) => rows,
                         Err(refused) => {
-                            return room(wire::RoomKind::Sheet, IMPORT_CSV)
-                                .title(&words::csv_title(EN))
-                                .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                                .build();
+                            return Self::failed_page(b, &refused);
                         }
                     }
                     .into_iter()
@@ -5131,16 +5084,15 @@ impl RoomScreen for CsvImportRoom {
         }
 
         let mut blocks_out = Vec::new();
-        let choose_another = blocks::action(
+        let file_row = blocks::row(
             &mut b.sel,
             "csv/pick",
-            &words::csv_choose_another(EN),
-            "",
+            &self.file_label,
             Handler::Tag("csv:pick".to_owned()),
-        );
-        let file_row = blocks::still_row(&mut b.sel, "csv/file", &self.file_label)
-            .meta(&words::csv_file_kinds(EN))
-            .into_block();
+        )
+        .meta(&self.file_facts(statement.as_ref(), &b.door.today()))
+        .trailing(&words::csv_choose_another(EN), wire::RoomTone::Neutral)
+        .into_block();
         let mut file_blocks = vec![file_row];
         let chosen_unknown = self
             .ofx_statement
@@ -5186,8 +5138,7 @@ impl RoomScreen for CsvImportRoom {
         }
 
         blocks_out.push(
-            blocks::section(&mut b.sel, "section/file", &words::csv_file_heading(EN))
-                .trailing(choose_another)
+            blocks::section(&mut b.sel, "section/file", "")
                 .blocks(file_blocks)
                 .style(wire::RoomSectionStyle::Card)
                 .into_block(),
@@ -5291,20 +5242,14 @@ impl RoomScreen for CsvImportRoom {
                 let known = match known_lines(b, &self.account_id, &rows) {
                     Ok(known) => known,
                     Err(refused) => {
-                        return room(wire::RoomKind::Sheet, IMPORT_CSV)
-                            .title(&words::csv_title(EN))
-                            .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                            .build();
+                        return Self::failed_page(b, &refused);
                     }
                 };
                 if !is_ofx {
                     match self.held_elsewhere(b, &rows) {
                         Ok(said) => blocks_out.extend(said.map(|said| blocks::prose(&said))),
                         Err(refused) => {
-                            return room(wire::RoomKind::Sheet, IMPORT_CSV)
-                                .title(&words::csv_title(EN))
-                                .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                                .build();
+                            return Self::failed_page(b, &refused);
                         }
                     }
                 }
@@ -5316,16 +5261,7 @@ impl RoomScreen for CsvImportRoom {
                         .count(),
                 )
                 .unwrap_or_default();
-                if new_row_count == 0 && !self.import_rows.is_empty() {
-                    blocks_out.push(blocks::prose(&words::csv_no_new_rows(EN)));
-                }
-                blocks_out.extend(Self::summary(
-                    &parsed,
-                    account_title,
-                    &currency,
-                    &known,
-                    &b.door.today(),
-                ));
+                let counts = Self::counts(&parsed, &known);
                 let mut rows = Vec::new();
                 for row in &parsed.rows {
                     let block = match &row.result {
@@ -5372,7 +5308,7 @@ impl RoomScreen for CsvImportRoom {
                 }
                 if !rows.is_empty() {
                     blocks_out.push(
-                        blocks::section(&mut b.sel, "section/preview", "")
+                        blocks::section(&mut b.sel, "section/preview", &counts)
                             .blocks(rows)
                             .into_block(),
                     );
@@ -5450,19 +5386,7 @@ impl RoomScreen for CsvImportRoom {
         );
         import.primary = true;
         import.enabled = can_import;
-        if has_input {
-            let mut start_over = blocks::action(
-                &mut b.sel,
-                "csv/reset",
-                &words::csv_start_over(EN),
-                "",
-                Handler::Tag("csv:reset".to_owned()),
-            );
-            start_over.link = true;
-            blocks_out.push(blocks::action_stack(vec![start_over]));
-        }
-
-        let mut frame = room(wire::RoomKind::PushedPage, IMPORT_CSV)
+        room(wire::RoomKind::PushedPage, IMPORT_CSV)
             .title(&if choosing_statement && self.ofx_statement.is_none() {
                 words::csv_choose_account_title(EN)
             } else {
@@ -5470,11 +5394,9 @@ impl RoomScreen for CsvImportRoom {
             })
             .back(&mut b.sel, &words::title(EN))
             .foot(import)
-            .foot_text("", &explanation);
-        if !has_input {
-            frame = frame.subtitle(&words::csv_eyebrow(EN));
-        }
-        frame.ready(blocks_out).build()
+            .foot_text("", &explanation)
+            .ready(blocks_out)
+            .build()
     }
 
     fn on_answer(&mut self, _: &dyn Door, answer: &str) {
@@ -5503,13 +5425,6 @@ impl RoomScreen for CsvImportRoom {
                     },
                     Err(refused) => Outcome::refuse(&refused.0),
                 }
-            }
-            "csv:reset" => {
-                self.import_result = None;
-                self.picked_bytes.clear();
-                self.picked_kind.clear();
-                self.forget_answers();
-                Outcome::default()
             }
             "csv:pick" => Outcome::effect(
                 "csv:pick:result",
@@ -5687,15 +5602,7 @@ impl RoomScreen for CsvImportRoom {
                             undo_at: (changed && done.undo).then(|| e.door.undo_generation()),
                         });
                         self.picked_bytes.clear();
-                        Outcome {
-                            status: changed.then(|| super::screen::Status {
-                                sentence: words::csv_imported_rows(EN, tally[0]),
-                                undo: done.undo,
-                                refused: false,
-                                seq: 0,
-                            }),
-                            ..Outcome::default()
-                        }
+                        Outcome::default()
                     }
                     Err(refused) => Outcome::refuse(&refused.0),
                 }
@@ -5761,7 +5668,7 @@ impl ImportDone {
             .title(&words::csv_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(vec![
-                blocks::prose(&self.sentence(file)),
+                blocks::hero(&self.sentence(file)).block(),
                 blocks::action_stack(actions),
             ])
             .build()
@@ -5904,7 +5811,7 @@ impl AccountsRoom {
             .and_then(|m| m.external_ref.as_deref())
             .map(|r| r.chars().filter(char::is_ascii_digit).collect::<String>())
             .filter(|digits| digits.len() >= 4)
-            .map(|digits| format!("····{}", &digits[digits.len() - 4..]));
+            .map(|digits| format!("••{}", &digits[digits.len() - 4..]));
         Ok(AccountLine {
             acc,
             balance,
@@ -5997,12 +5904,12 @@ impl RoomScreen for AccountsRoom {
         let worth = by_use(worth, &order);
         let mut figure = wire::RoomFigure {
             label: words::net_worth(EN),
-            caption: words::net_worth_note(EN),
             ..Default::default()
         };
         if let [(currency, total)] = worth.as_slice() {
             figure.value = fmt_minor(*total, currency);
         } else {
+            figure.caption = words::net_worth_note(EN);
             figure.columns = worth
                 .iter()
                 .map(|(currency, total)| wire::RoomFigureColumn {
@@ -6266,7 +6173,8 @@ impl RoomScreen for AccountForm {
             wire::RoomTextKind::Line,
             "",
             64,
-        );
+        )
+        .hint(&words::field_account_number_hint(EN));
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
             Explicit {
@@ -6282,11 +6190,11 @@ impl RoomScreen for AccountForm {
         room(wire::RoomKind::Editor, &self.key())
             .title(&self.title())
             .ready(vec![form::ready_to_type(
-                form::form(
+                form::stacked(form::form(
                     vec![name.build(), kind.build(), currency.build(), number.build()],
                     Vec::new(),
                     save,
-                ),
+                )),
                 self.editing.is_none(),
             )])
             .build()
@@ -6517,27 +6425,18 @@ impl RoomScreen for AccountDetailRoom {
             .trash(trash_handler)
             .build();
 
-        let mut hero = blocks::hero(&acc.title)
-            .noun(&account_type_label(&acc.account_type))
-            .line(&fmt_minor(balance, &acc.currency))
-            .line(&acc.currency);
+        let mut about = vec![account_type_label(&acc.account_type), acc.currency.clone()];
         if archived {
-            hero = hero.chip(blocks::chip(
-                &words::archived_chip(EN),
-                wire::RoomTone::Neutral,
-            ));
+            about.insert(0, words::archived_chip(EN));
         }
 
         let today = b.door.today();
-        let mut blocks_out = vec![
-            hero.block(),
-            blocks::figure(
-                &words::account_balance_label(EN),
-                &fmt_minor(balance, &acc.currency),
-                &words::txn_count(EN, u64::try_from(line_count).unwrap_or(0)),
-                wire::RoomTone::Neutral,
-            ),
-        ];
+        let mut blocks_out = vec![blocks::figure(
+            &words::account_balance_label(EN),
+            &fmt_minor(balance, &acc.currency),
+            &words::txn_count(EN, u64::try_from(line_count).unwrap_or(0)),
+            wire::RoomTone::Neutral,
+        )];
 
         if let Statement::Off(gap) = &statement {
             let row = blocks::row(
@@ -6610,6 +6509,7 @@ impl RoomScreen for AccountDetailRoom {
 
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&acc.title)
+            .subtitle(&about.join(" · "))
             .back(&mut b.sel, &words::accounts_title(EN))
             .menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), menu)
             .ready(blocks_out)
@@ -6797,11 +6697,12 @@ impl RoomScreen for CurrencyRoom {
             }
         }
         if let Some(wanted) = &self.wanted {
+            let title = fill(&words::currency_confirm_title(EN), &[("currency", wanted)]);
             let confirm = blocks::confirm(
                 &mut b.sel,
                 Confirm {
                     class: wire::RoomConfirmClass::Outlined,
-                    title: &fill(&words::currency_confirm_title(EN), &[("currency", wanted)]),
+                    title: &title,
                     body: &fill(&words::currency_confirm_body(EN), &[("currency", wanted)]),
                     warning: "",
                     confirm_label: &words::currency_confirm_action(EN),
@@ -6810,7 +6711,10 @@ impl RoomScreen for CurrencyRoom {
                     cancel: Handler::Tag("currency:back".to_owned()),
                 },
             );
-            return sheet.ready(vec![confirm]).build();
+            return room(wire::RoomKind::Sheet, &self.key())
+                .title(&title)
+                .ready(vec![confirm])
+                .build();
         }
 
         let used = match currencies(b) {
@@ -6855,7 +6759,9 @@ impl RoomScreen for CurrencyRoom {
             .filter(|(code, name)| found(code, name))
             .map(|(code, name)| Self::row(sel, code, name, code == self.held))
             .collect();
-        let rest: Vec<wire::RoomBlock> = CURRENCY_CODES
+        let mut by_name = CURRENCY_CODES.to_vec();
+        by_name.sort_unstable_by_key(|(_, name)| *name);
+        let rest: Vec<wire::RoomBlock> = by_name
             .iter()
             .filter(|(code, name)| !first.iter().any(|held| held == code) && found(code, name))
             .map(|(code, name)| Self::row(sel, code, name, *code == self.held))
@@ -7372,7 +7278,7 @@ impl RulesRoom {
             .title(&words::rule_add_heading(EN))
             .back(&mut b.sel, &words::rules_title(EN))
             .ready(vec![form::ready_to_type(
-                form::form(
+                form::stacked(form::form(
                     vec![
                         match_field.build(),
                         text_field.build(),
@@ -7381,7 +7287,7 @@ impl RulesRoom {
                     ],
                     Vec::new(),
                     save,
-                ),
+                )),
                 true,
             )])
             .build()
@@ -7855,12 +7761,7 @@ impl RoomScreen for CategoriesRoom {
                             "GitBranch",
                             Handler::Open(format!("money/category/{}/merge", c.id)),
                         )
-                        .own(
-                            "delete",
-                            &shared::kit_delete(EN),
-                            "Trash",
-                            Handler::Open(format!("money/category/{}/delete", c.id)),
-                        )
+                        .delete(Handler::Open(format!("money/category/{}/delete", c.id)))
                         .build();
                     blocks::still_row(&mut b.sel, &format!("cat/{}", c.id), &c.title)
                         .mark(blocks::tinted_glyph_mark(
@@ -8207,7 +8108,7 @@ impl RoomScreen for RuleEditForm {
             &self.category_id,
             &words::choose_category(EN),
         );
-        let mut blocks_out = vec![form::form(
+        let mut blocks_out = vec![form::stacked(form::form(
             vec![
                 match_field.build(),
                 text.build(),
@@ -8234,7 +8135,7 @@ impl RoomScreen for RuleEditForm {
                     drafted: false,
                 },
             )),
-        )];
+        ))];
         blocks_out.push(
             blocks::section(
                 &mut b.sel,
@@ -8263,6 +8164,15 @@ impl RoomScreen for RuleEditForm {
             ]))
             .into_block(),
         );
+        let mut delete = blocks::destructive(
+            &mut b.sel,
+            "rule/delete",
+            &words::rule_delete(EN),
+            "",
+            Handler::Act(Act::new("rule.delete", json!({ "id": self.id })).then_back()),
+        );
+        delete.link = true;
+        blocks_out.push(blocks::action_stack(vec![delete]));
         room(wire::RoomKind::Editor, &self.key())
             .title(&words::rule_edit_title(EN))
             .subtitle(&words::rule_edit_subtitle(EN))

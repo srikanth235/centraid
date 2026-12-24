@@ -1022,6 +1022,18 @@ fn camera_roll_deferred_cursor_keeps_good_assets_moving_without_a_hot_loop() {
     };
     assert_eq!(read.cursor, deferred_cursor);
 
+    let status = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Status as i32,
+            system: "camera_roll".to_owned(),
+            ..Default::default()
+        },
+    )
+    .status
+    .expect("the status is present");
+    assert!(status.incomplete && status.more, "{status:?}");
+
     // The native page has reached the end of the current scan but still carries an oversize
     // asset in its bounded deferred-ID set. It makes no cursor progress and must wait for a later
     // foreground retry instead of spinning on the same item.
@@ -1062,7 +1074,7 @@ fn camera_roll_deferred_cursor_keeps_good_assets_moving_without_a_hot_loop() {
         "the successfully staged later item remains filed once"
     );
     assert!(
-        status.incomplete,
+        status.incomplete && !status.more,
         "the deferred asset remains visible as incomplete"
     );
 

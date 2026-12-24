@@ -920,7 +920,7 @@ impl RoomScreen for RemindersRoot {
         }
 
         let every = view::load(b.door, view::EVERY_LIST, false);
-        let funnel = view::funnel(&mut b.sel, every, true);
+        let funnel = view::funnel(&mut b.sel, every, view::EVERY_LIST);
         let mut home = page.filter(&mut b.sel, funnel, Vec::new(), b.ui);
         home = view_chip(home, &mut b.sel, every, false).key(
             &mut b.sel,
@@ -1182,7 +1182,7 @@ impl RoomScreen for SmartListPage {
                 let row = new_row(&mut b.sel, "today/new", CAPTURE_OPEN);
                 join(b, &mut content, row);
             }
-            funnel = Some(view::funnel(&mut b.sel, today_view, false));
+            funnel = Some(view::funnel(&mut b.sel, today_view, TODAY_VIEW));
             today_shown = Some(today_view);
         } else {
             let rows: Vec<wire::RoomBlock> = filtered
@@ -1919,7 +1919,7 @@ impl RoomScreen for TaskListDetail {
         }
 
         let menu = list_menu(&mut b.sel, "list/menu", &self.id).build();
-        let funnel = view::funnel(&mut b.sel, shown, false);
+        let funnel = view::funnel(&mut b.sel, shown, &self.id);
 
         let selection = task_selection_actions(&mut b.sel, &picked, unstar);
         let selected_count = shared::selected_count(EN, picked.len() as u64);
@@ -2793,7 +2793,7 @@ impl RoomScreen for TaskDetailRoom {
         .trash(item_menu::to_trash(&self.id, true))
         .build();
 
-        let check = blocks::check_mark(
+        let check = blocks::round_hued_check_mark(
             &mut b.sel,
             "task/done",
             if is_done {
@@ -2801,6 +2801,7 @@ impl RoomScreen for TaskDetailRoom {
             } else {
                 wire::RoomCheckState::Off
             },
+            "app.reminders",
             Handler::Act(done_act),
         );
         let mut hero = blocks::hero(&task.title).leading().mark(check);

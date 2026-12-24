@@ -1203,7 +1203,13 @@ impl RoomScreen for FoldersList {
                 self.folders_loaded,
                 LastPage::Keep,
             )
-            .and_then(|folders| Ok((folders, b.live_of_kind("folder")?)));
+            .and_then(|folders| {
+                let count = b.run(&reads::FOLDERS_COUNT, &Args::new())?;
+                Ok((
+                    folders,
+                    count.rows.first().map_or(0, |count| count.unsigned_abs()),
+                ))
+            });
         let (folders, folder_count) = match read {
             Ok(read) => read,
             Err(err) => {
@@ -1402,33 +1408,28 @@ impl RoomScreen for FolderDetail {
                 Some(add),
             ));
         } else {
-            if !subfolders.rows.is_empty() {
-                let rows: Vec<_> = subfolders
-                    .rows
-                    .iter()
-                    .map(|f| folder_row(b, f, true))
-                    .collect();
-                let mut sec = blocks::section(&mut b.sel, "section/folders", "").blocks(rows);
-                if subfolders.next.is_some() {
-                    sec = sec.next_page(&mut b.sel, "section/folders/more");
-                }
-                content.push(sec.into_block());
-            }
-            if !docs.rows.is_empty() {
-                let rows: Vec<_> = docs
-                    .rows
-                    .iter()
-                    .map(|row| {
-                        let on = b.ui.is_picked(&row.id);
-                        build_doc_row(b.door, &mut b.sel, row, RowStyle::InFolder, selecting, on)
-                    })
-                    .collect();
-                let mut sec = blocks::section(&mut b.sel, "section/documents", "").blocks(rows);
+            let mut rows: Vec<_> = subfolders
+                .rows
+                .iter()
+                .map(|f| folder_row(b, f, true))
+                .collect();
+            let card = if subfolders.next.is_some() {
+                blocks::section(&mut b.sel, "section/folders", "")
+                    .blocks(rows)
+                    .next_page(&mut b.sel, "section/folders/more")
+            } else {
+                rows.extend(docs.rows.iter().map(|row| {
+                    let on = b.ui.is_picked(&row.id);
+                    build_doc_row(b.door, &mut b.sel, row, RowStyle::InFolder, selecting, on)
+                }));
+                let card = blocks::section(&mut b.sel, "section/documents", "").blocks(rows);
                 if docs.next.is_some() {
-                    sec = sec.next_page(&mut b.sel, "section/documents/more");
+                    card.next_page(&mut b.sel, "section/documents/more")
+                } else {
+                    card
                 }
-                content.push(sec.into_block());
-            }
+            };
+            content.push(card.into_block());
         }
 
         let caption = if subfolders.rows.is_empty() && docs.rows.is_empty() {
@@ -1463,8 +1464,8 @@ impl RoomScreen for FolderDetail {
             .crumbs(crumbs, &caption)
             .back(&mut b.sel, &parent);
         let menu = folder_menu(&mut b.sel, "header/menu", &self.id).build();
+        let page = page.menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu);
         add_key(page, &mut b.sel, add_in_folder)
-            .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
             .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
             .build()

@@ -1677,3 +1677,18 @@ fn task_location_triggers_add_edit_complete_and_follow() {
             .is_empty()
     );
 }
+
+#[test]
+fn reminders_added_within_one_second_each_have_a_place_a_drag_can_go_between() {
+    let w = World::new("task_place");
+    let place = |title: &str| {
+        w.scratch.clock.advance_ms(-1_000 + 5);
+        let id = w.ok("task.add", json!({ "title": title }))["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned();
+        w.one::<f64>("SELECT position FROM task WHERE id = ?1", &[&id])
+    };
+    let (first, second) = (place("Milk"), place("Bread"));
+    assert!(first < second, "{first} {second}");
+}

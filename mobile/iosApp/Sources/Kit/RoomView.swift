@@ -158,6 +158,7 @@ struct RoomView: View {
 
     @State private var keyboardUp = false
     @State private var toolbarHeight: CGFloat = 0
+    @State private var barWidth: CGFloat = .infinity
 
     private var message: Centraid_Core_V1_RoomStatusLine? {
         if let notice = store.notice, isFront { return notice }
@@ -194,8 +195,10 @@ struct RoomView: View {
     private var titleInContent: Bool { room.kind == .pushedPage && room.hasHeader && !ownsChrome && !compactBar }
 
     private var largeRootTitleInContent: Bool {
-        (room.key == "calendar" || photoLibrary) && room.kind == .appPlace && room.hasHeader && !room.header.hasBack
-            && !room.header.title.isEmpty && bandTypeSize >= Theme.reflowSize
+        guard room.kind == .appPlace, room.hasHeader, !room.header.hasBack, !room.header.title.isEmpty,
+              bandTypeSize >= Theme.reflowSize else { return false }
+        return photoLibrary || !room.selection.on
+            && !RootBarTitle.fits(room.header.title, keys: trailingKeys.count, width: barWidth, size: bandTypeSize)
     }
 
     /// CHAT'S SETTINGS PAGE draws the board's bar: a round back key, the title small and centred.
@@ -206,8 +209,8 @@ struct RoomView: View {
     static func compactChatPage(_ key: String) -> Bool { key.hasPrefix("chat/") && key != "chat/trash" }
 
     private var heroFirst: Bool {
-        guard case .ready(let ready)? = room.state, case .hero? = ready.blocks.first?.kind else { return false }
-        return true
+        guard case .ready(let ready)? = room.state, case .hero(let hero)? = ready.blocks.first?.kind else { return false }
+        return !hero.carded
     }
 
     /// What scrolls at the head of the content: Home's lockup, or a pushed page's title and scope
@@ -232,8 +235,11 @@ struct RoomView: View {
             return AnyView(
                 VStack(alignment: .leading, spacing: 0) {
                     KitHeader(title: room.header.title).fixedSize(horizontal: false, vertical: true)
-                    if room.header.hasLead {
+                    if room.header.hasLead || !room.header.subtitle.isEmpty {
                         RoomSubtitleBar(header: room.header, onTap: callbacks.tap)
+                    }
+                    if room.header.filter.hasChip {
+                        RoomFilterChipBar(chip: room.header.filter.chip, onTap: callbacks.tap)
                     }
                 }
             )
@@ -387,18 +393,19 @@ struct RoomView: View {
 
     private func standardRoom(largeLeadingTitle: Bool, readable: Bool) -> some View {
         VStack(spacing: 0) {
-            if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary,
-               !shownHeader.subtitle.isEmpty || (shownHeader.hasLead && !largeRootTitleInContent) {
+            if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, !largeRootTitleInContent,
+               !shownHeader.subtitle.isEmpty || shownHeader.hasLead {
                 RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
                     .readableColumn(readable, alignment: .leading)
             }
-            if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, room.header.filter.hasChip {
+            if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, !largeRootTitleInContent, room.header.filter.hasChip {
                 RoomFilterChipBar(chip: room.header.filter.chip, onTap: callbacks.tap)
                     .readableColumn(readable, alignment: .leading)
             }
             roomBodyContent(readable: readable, search: searchResults)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .overlay(alignment: .top) {
             if photoLibrary {
                 VStack(spacing: 0) {
@@ -446,6 +453,7 @@ struct RoomView: View {
                 .readableColumn()
                 .accessibilityElement(children: .contain)
                 .accessibilitySortPriority(-1)
+                .accessibilityHidden(covered)
         }
         .background { CoveredPageReading(covered: moreMenuPresented) }
         #if DEBUG
@@ -805,7 +813,7 @@ struct RoomView: View {
                         RoomBlockView(block: block, callbacks: callbacks)
                             .padding(.bottom, ruled ? 6 : 0)
                             .background {
-                                if !section.blocks.contains(where: { $0.actions.toolbar }) {
+                                if section.blocks.count > 1 || !section.blocks.contains(where: { $0.actions.toolbar }) {
                                     Surface.page.ignoresSafeArea(edges: .bottom)
                                 }
                             }
@@ -828,6 +836,7 @@ struct RoomView: View {
             } else if ChatBand.shown(hasBand: room.hasBand, isChat: room.kind == .chat, keyboardUp: keyboardUp) {
                 if photoScroll.away, let photoZoom {
                     PhotoZoomSwitch(zoom: photoZoom, onZoom: emitPhotoZoom)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { photoScroll.switchHeight = $0 }
                 }
                 RoomBandBar(
                     band: room.band,
@@ -883,6 +892,10 @@ struct RoomReadyContent: View {
             && (scrollHeight == 0 || CGFloat(railSections.count) * railRowHeight <= scrollHeight)
     }
 
+    private var walled: Bool {
+        if case .wall? = blocks.first?.kind { true } else { false }
+    }
+
     private var canvasIndex: Int? {
         blocks.firstIndex { block in
             switch block.kind {
@@ -935,11 +948,13 @@ struct RoomReadyContent: View {
                         proxy.scrollTo($0, anchor: .top)
                     })
                     .environment(\.roomReveal, RoomReveal { id in withAnimation { proxy.scrollTo(id) } })
+                    .environment(\.roomPageHeight, scrollHeight)
                     .readableColumn(readable)
                     .padding(.bottom, 16)
                     .modifier(PullToTurn(on: pullsMark))
-                    .keepsPlace()
+                    .keepsPlace(walled ? "wall" : "")
                 }
+                .id(walled)
                 .scrollDismissesKeyboard(.interactively)
                 .pageFades()
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { scrollHeight = $0 }
@@ -1577,6 +1592,7 @@ private struct RoomSelectionBar: View {
         .padding(.vertical, 6)
         .bandGround(RoundedRectangle(cornerRadius: 32, style: .continuous), solid: "bgElev")
         .padding(.horizontal, BandMetrics.inset)
+        .padding(.top, BandMetrics.topGap)
         .bandFloor()
     }
 }
@@ -1799,9 +1815,11 @@ extension Centraid_Core_V1_Room {
     var isCompactSheet: Bool {
         guard kind == .sheet, case .ready(let ready)? = state,
               (1...3).contains(ready.blocks.count) else { return false }
+        let typed = ready.blocks.contains { if case .form? = $0.kind { true } else { false } }
         return ready.blocks.allSatisfy { block in
             switch block.kind {
-            case .prose?, .row?, .facts?, .empty?, .menu?: true
+            case .prose?, .row?, .facts?, .empty?, .menu?, .hero?: true
+            case .actions(let pills)?: pills.stacked && !typed
             case .categoryGrid(let grid)?: grid.choices
             case .section(let section)?: section.isAFewRows
             case .form(let form)?: form.fields.count == 1 && form.fields[0].keepsItsHeight

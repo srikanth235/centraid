@@ -910,7 +910,7 @@ fn utilities(b: &mut Build<'_>) -> wire::RoomBlock {
             selector_id: item.selector_id,
             title: item.label,
             meta: item.secondary,
-            mark: Some(blocks::glyph_mark(key, "slate")),
+            mark: Some(blocks::glyph_mark(key, "photos")),
             chevron: true,
             ..wire::RoomRow::default()
         })))
@@ -925,7 +925,7 @@ fn utilities(b: &mut Build<'_>) -> wire::RoomBlock {
                 Handler::Open(ROLL_GONE.to_owned()),
             )
             .meta(&roll_gone.to_string())
-            .mark(blocks::glyph_mark("Smartphone", "slate"))
+            .mark(blocks::glyph_mark("Smartphone", "photos"))
             .chevron()
             .into_block(),
         );
@@ -938,7 +938,7 @@ fn utilities(b: &mut Build<'_>) -> wire::RoomBlock {
                 &words::free_up_space_title(EN),
                 Handler::Open(FREE_SPACE.to_owned()),
             )
-            .mark(blocks::glyph_mark("Archive", "slate"))
+            .mark(blocks::glyph_mark("Archive", "photos"))
             .chevron()
             .into_block(),
         );
@@ -951,7 +951,7 @@ fn utilities(b: &mut Build<'_>) -> wire::RoomBlock {
             Handler::Tag("collections:export".to_owned()),
         )
         .meta(&words::more_export_meta(EN))
-        .mark(blocks::glyph_mark("Upload", "slate"))
+        .mark(blocks::glyph_mark("Upload", "photos"))
         .chevron()
         .into_block(),
     );
@@ -963,7 +963,7 @@ fn utilities(b: &mut Build<'_>) -> wire::RoomBlock {
             Handler::Open(TRASH.to_owned()),
         )
         .meta(&shared::trash_entry_meta(EN))
-        .mark(blocks::glyph_mark("Trash", "slate"))
+        .mark(blocks::glyph_mark("Trash", "photos"))
         .chevron()
         .into_block(),
     );

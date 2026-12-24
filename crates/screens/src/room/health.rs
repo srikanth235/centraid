@@ -368,7 +368,7 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
         );
     }
     let more_menu = super::more::sheet(sel, &words::title(EN), follow_rows, more_items);
-    let search = (matches!(active_tab, HEALTH | WORKOUTS) && !bare).then_some(Handler::SearchOpen);
+    let search = (!bare).then_some(Handler::SearchOpen);
     let mut band = frame::band(tabs, Some(Handler::Tag("nav:home".to_owned())), search, sel);
     band.more_selector_id = sel.anchor("band/more");
     band.more = Some(more_menu);
@@ -477,7 +477,7 @@ impl RoomScreen for ConnectRoom {
                 first::import("health"),
             );
             connect.primary = true;
-            content.push(blocks::quiet(&with_store(words::connect_note(EN))));
+            content.push(blocks::footnote(&with_store(words::connect_note(EN))));
             content.push(
                 blocks::section(&mut b.sel, "section/connect-key", "")
                     .pinned()
@@ -593,10 +593,17 @@ fn summary_failed(b: &mut Build<'_>, refused: &str) -> wire::Room {
         .build()
 }
 
-/// Summary's in-place search: the metrics whose names match, then the matching workouts.
-fn summary_search(b: &mut Build<'_>, query: &str) -> wire::Room {
-    if let Err(sentence) = search_view::load(b.ui, b.door, &["workout", "metric"], query) {
-        return summary_failed(b, &sentence);
+/// Summary's and Trends' in-place search: the metrics whose names match, then the matching workouts.
+fn metric_search(b: &mut Build<'_>, key: &str, title: &str, query: &str) -> wire::Room {
+    let found = search_view::load(b.ui, b.door, &["workout", "metric"], query);
+    let frame = room(wire::RoomKind::AppPlace, key)
+        .title(title)
+        .band(health_band(b, key))
+        .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
+    if let Err(sentence) = found {
+        return frame
+            .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
+            .build();
     }
     let rows = search_view::rows(b, false);
     let content = if rows.is_empty() && !b.ui.search_pending && !b.ui.search_indexing {
@@ -604,12 +611,7 @@ fn summary_search(b: &mut Build<'_>, query: &str) -> wire::Room {
     } else {
         rows
     };
-    room(wire::RoomKind::AppPlace, HEALTH)
-        .title(&words::title(EN))
-        .band(health_band(b, HEALTH))
-        .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-        .ready(content)
-        .build()
+    frame.ready(content).build()
 }
 
 impl RoomScreen for SummaryRoom {
@@ -620,7 +622,7 @@ impl RoomScreen for SummaryRoom {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let query = b.ui.search_term().trim().to_owned();
         if !query.is_empty() {
-            return summary_search(b, &query);
+            return metric_search(b, HEALTH, &words::title(EN), &query);
         }
         let day = b.door.today();
         let units = member_units(b.door);
@@ -1354,12 +1356,16 @@ impl RoomScreen for TrendsRoom {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let span = self.span.unwrap_or(TrendSpan::Days30);
-        let title = if unconnected(b) {
-            home_words::app_health(EN)
-        } else {
-            words::tab_trends(EN)
-        };
-        let frame = room(wire::RoomKind::AppPlace, TRENDS).title(&title);
+        let title = words::tab_trends(EN);
+        let query = b.ui.search_term().trim().to_owned();
+        if !query.is_empty() {
+            return metric_search(b, TRENDS, &title, &query);
+        }
+        let frame = room(wire::RoomKind::AppPlace, TRENDS).title(&title).search(
+            &mut b.sel,
+            b.ui,
+            &words::search_placeholder(EN),
+        );
         let today = b.door.today();
         let units = member_units(b.door);
         let owner = match owner_id(b) {
@@ -2563,13 +2569,8 @@ impl RoomScreen for WorkoutsRoom {
             String::new()
         };
         let bare = unconnected(b) && !filtering;
-        let title = if bare {
-            home_words::app_health(EN)
-        } else {
-            words::workouts_title(EN)
-        };
         let frame = room(wire::RoomKind::AppPlace, WORKOUTS)
-            .title(&title)
+            .title(&words::workouts_title(EN))
             .subtitle(&subtitle);
         let frame = if bare || selecting || (page.rows.is_empty() && !filtering) {
             frame
@@ -4438,12 +4439,7 @@ impl RoomScreen for WorkoutKindsRoom {
                         Handler::Open(format!("health/kind/{}/merge", kind.id)),
                     );
                 let menu = if kind.used == 0 {
-                    menu.own(
-                        "delete",
-                        &shared::kit_delete(EN),
-                        "Trash",
-                        Handler::Open(format!("health/kind/{}/delete", kind.id)),
-                    )
+                    menu.delete(Handler::Open(format!("health/kind/{}/delete", kind.id)))
                 } else {
                     menu
                 };

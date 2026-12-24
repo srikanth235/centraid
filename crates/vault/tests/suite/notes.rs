@@ -1174,3 +1174,23 @@ fn note_properties_create_edit_and_restore_work_end_to_end() {
     let cleared: Option<String> = w.one("SELECT properties FROM note WHERE id = ?1", &[&id]);
     assert_eq!(cleared, None);
 }
+
+#[test]
+fn a_note_without_a_title_is_listed_by_the_words_of_its_first_line() {
+    let w = world("notes_first_line");
+    for (body, listed) in [
+        (
+            "- [ ] Buy **lemons** and oat milk\nand eggs",
+            "Buy lemons and oat milk",
+        ),
+        ("# Packing", "Packing"),
+        ("Ask [[Ana Díaz]] today", "Ask Ana Díaz today"),
+        ("- [ ] ", "Untitled"),
+    ] {
+        let id = note(&w, "", body);
+        assert_eq!(
+            w.one::<String>("SELECT sort_title FROM note WHERE id = ?1", &[&id]),
+            listed
+        );
+    }
+}

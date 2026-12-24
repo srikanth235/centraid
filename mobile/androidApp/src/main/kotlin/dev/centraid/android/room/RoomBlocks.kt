@@ -2036,7 +2036,7 @@ internal fun RoomProseBlock(
         return
     }
     if (prose.mark == null && prose.rich.isNotEmpty()) {
-        RoomMarkedLines(prose.rich, modifier, tag)
+        RoomMarkedLines(prose.rich, modifier, tag, small = prose.small)
         return
     }
     prose.mark?.let { mark ->
@@ -2142,7 +2142,7 @@ private fun EditableWords(prose: RoomProse, onTap: (String) -> Unit, onCanvas: (
 }
 
 @Composable
-private fun RoomMarkedLines(lines: List<RoomRichLine>, modifier: Modifier = Modifier, tag: String = "block-prose") {
+private fun RoomMarkedLines(lines: List<RoomRichLine>, modifier: Modifier = Modifier, tag: String = "block-prose", small: Boolean = false) {
     val addedInk = StateColor.Green.text
     val addedWash = StateColor.Green.tint
     val removedInk = Surface.meta
@@ -2187,7 +2187,12 @@ private fun RoomMarkedLines(lines: List<RoomRichLine>, modifier: Modifier = Modi
                         if (line.done) CentraidIcon("Check", tint = appAccent().onFill, size = 12.dp)
                     }
                 }
-                Text(text = text, style = kitTextStyle(KitType.Row), color = Surface.ink, modifier = Modifier.weight(1f))
+                Text(
+                    text = text,
+                    style = kitTextStyle(if (small) KitType.Meta else KitType.Row),
+                    color = if (small) Surface.meta else Surface.ink,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }

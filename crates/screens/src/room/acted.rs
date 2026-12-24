@@ -190,7 +190,7 @@ pub(super) fn sentence(
         (_, "restore_version") => crate::strings::shared::version_restored(EN),
         (_, "unlink_transfer") => crate::strings::money::transfer_unlinked(EN),
         (_, "trash") => words::acted_trashed(EN),
-        (_, "purge") => words::acted_deleted(EN),
+        (_, "purge" | "delete") => words::acted_deleted(EN),
         (_, "restore") => words::acted_restored(EN),
         (_, "move") => words::acted_moved(EN),
         (_, "retitle" | "rename") => words::acted_renamed(EN),

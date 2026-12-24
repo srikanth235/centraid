@@ -52,6 +52,7 @@ private struct PullReader: UIViewRepresentable {
     final class Coordinator: NSObject {
         var onPull: (CGFloat) -> Void = { _ in }
         private weak var scroll: UIScrollView?
+        private var pull: CGFloat = 0
 
         deinit {
             MainActor.assumeIsolated { scroll?.removeObserver(self, forKeyPath: "contentOffset") }
@@ -68,7 +69,10 @@ private struct PullReader: UIViewRepresentable {
 
         override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
             guard let scroll = object as? UIScrollView else { return }
-            onPull(max(0, -(scroll.contentOffset.y + scroll.adjustedContentInset.top)))
+            let next = max(0, -(scroll.contentOffset.y + scroll.adjustedContentInset.top))
+            guard next != pull else { return }
+            pull = next
+            onPull(next)
         }
     }
 }

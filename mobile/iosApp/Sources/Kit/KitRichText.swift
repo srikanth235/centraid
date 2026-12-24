@@ -92,6 +92,7 @@ struct KitEditProse: ViewModifier {
 struct KitRichText: View {
     let lines: [Centraid_Core_V1_RoomRichLine]
     var places: ProsePlaces?
+    var small = false
     let onTap: (String) -> Void
 
     @Environment(\.appAccent) private var accent
@@ -144,7 +145,7 @@ struct KitRichText: View {
         case .blank:
             Color.clear.frame(height: 6)
         default:
-            words(line, index).kitType(.row).foregroundStyle(Surface.ink)
+            words(line, index).kitType(small ? .meta : .row).foregroundStyle(small ? Surface.meta : Surface.ink)
         }
     }
 

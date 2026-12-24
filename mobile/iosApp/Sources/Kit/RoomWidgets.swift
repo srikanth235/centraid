@@ -312,19 +312,17 @@ private struct RoomWidgetBody: View {
     }
 
     private func lineFace(title: String, meta line2: String) -> some View {
-        let titleLines = largestText ? 2 : 1
-        return VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
             header()
             Text(title)
                 .centraidType("annotLabel")
                 .foregroundStyle(ink)
-                .lineLimit(titleLines)
-            if !line2.isEmpty, !largestText {
+                .kitLineLimit(2)
+            if !line2.isEmpty {
                 Text(line2)
                     .centraidType("annotLabel")
                     .foregroundStyle(meta)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .kitLineLimit(2)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)

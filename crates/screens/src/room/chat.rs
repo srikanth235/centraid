@@ -762,7 +762,7 @@ impl RoomScreen for ChatSettingsRoom {
                     ])
                     .into_block(),
             );
-            blocks_out.push(blocks::quiet(&words::model_note(EN)));
+            blocks_out.push(blocks::footnote(&words::model_note(EN)));
         }
         let trashed = match super::trash::count(b, "chat") {
             Ok(count) => count,
@@ -804,7 +804,7 @@ impl RoomScreen for ChatSettingsRoom {
                 .blocks(chats)
                 .into_block(),
         );
-        blocks_out.push(blocks::quiet(&words::chats_note(EN)));
+        blocks_out.push(blocks::footnote(&words::chats_note(EN)));
         room(wire::RoomKind::PushedPage, SETTINGS)
             .title(&words::settings_title(EN))
             .back(&mut b.sel, &words::title(EN))

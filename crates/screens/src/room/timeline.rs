@@ -747,10 +747,9 @@ impl RoomScreen for VersionPage {
         match self.kind {
             Kind::Note => {
                 let words = blocks::rich_prose(&note_text(entry), marked_lines(entry, older));
-                for (id, held) in [
-                    ("section/legend", blocks::rich_prose("", vec![legend()])),
-                    ("section/words", words),
-                ] {
+                let legend = older.map(|_| blocks::small_rich_prose(vec![legend()]));
+                for (id, held) in [("section/legend", legend), ("section/words", Some(words))] {
+                    let Some(held) = held else { continue };
                     content.push(
                         blocks::section(&mut b.sel, id, "")
                             .style(wire::RoomSectionStyle::Card)

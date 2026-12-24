@@ -184,6 +184,7 @@ pub(super) fn noun(kind: &str) -> String {
         "photo" => words::trash_noun_photo(EN),
         "place" => words::trash_noun_place(EN),
         "reading" => words::trash_noun_reading(EN),
+        "rule" => words::trash_noun_rule(EN),
         "task" => words::trash_noun_reminder(EN),
         "thread" => words::trash_noun_chat(EN),
         "touch" => words::trash_noun_touch(EN),

@@ -554,7 +554,6 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         container.widthTracksTextView = true
         layoutManager.addTextContainer(container)
         let view = UITextView(frame: .zero, textContainer: container)
-        view.delegate = context.coordinator
         view.backgroundColor = .clear
         view.isScrollEnabled = false
         view.textContainerInset = .zero
@@ -565,6 +564,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         applyStyle(to: view)
         view.text = text
         view.selectedRange = selection
+        view.delegate = context.coordinator
         return view
     }
 
@@ -1020,6 +1020,7 @@ struct NoteEditorCanvasView: View {
             .readableColumn()
             .keepsPlace()
         }
+        .modifier(OptionalIdentifier(identifier: editor.selectorID))
         .pageFades()
         .scrollDismissesKeyboard(.interactively)
         .onTapGesture(coordinateSpace: .global) { point in
@@ -1038,7 +1039,6 @@ struct NoteEditorCanvasView: View {
             }
         }
         .overlay(alignment: .topLeading) { suggestionOverlay }
-        .modifier(OptionalIdentifier(identifier: editor.selectorID))
         .onAppear {
             if editor.focused && !editor.readOnly {
                 if localTitle.isEmpty && !editor.bodyOnly {

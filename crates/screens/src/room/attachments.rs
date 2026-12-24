@@ -72,7 +72,7 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
             Some(Outcome::default())
         }
         wire::shell_effect_result::Outcome::Failed(failed)
-            if kind == "camera"
+            if ["camera", "scan"].contains(&kind.rsplit('-').next().unwrap_or(kind))
                 && [effect_reason::DENIED, effect_reason::UNAVAILABLE]
                     .contains(&failed.reason.as_str()) =>
         {

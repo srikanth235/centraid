@@ -152,25 +152,33 @@ enum FilePerformer {
         present(picker, holder)
     }
 
+    /// False while the camera is refused, which `done` hears, or still being asked for, which ends in `then`.
+    private static func mayUseCamera(
+        _ done: @escaping (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void,
+        then: @escaping @MainActor () -> Void
+    ) -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .denied: done(.failure(.reason(EffectReason.denied)))
+        case .restricted: done(.failure(.reason(EffectReason.unavailable)))
+        case .notDetermined:
+            Task {
+                guard await AVCaptureDevice.requestAccess(for: .video) else {
+                    return done(.failure(.reason(EffectReason.denied)))
+                }
+                then()
+            }
+        default: return true
+        }
+        return false
+    }
+
     /// One photo from the camera, with what the camera wrote about it, kept out of the phone's own library.
     static func takePhoto(_ done: @escaping (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void) {
         guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
             done(.failure(.reason(EffectReason.unavailable)))
             return
         }
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .denied: return done(.failure(.reason(EffectReason.denied)))
-        case .restricted: return done(.failure(.reason(EffectReason.unavailable)))
-        case .notDetermined:
-            Task {
-                guard await AVCaptureDevice.requestAccess(for: .video) else {
-                    return done(.failure(.reason(EffectReason.denied)))
-                }
-                takePhoto(done)
-            }
-            return
-        default: break
-        }
+        guard mayUseCamera(done, then: { takePhoto(done) }) else { return }
         let camera = UIImagePickerController()
         camera.sourceType = .camera
         let holder = CameraHolder { info in
@@ -210,6 +218,7 @@ enum FilePerformer {
 
     static func scanDocument(_ done: @escaping (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void) {
         guard VNDocumentCameraViewController.isSupported else { done(.failure(.reason(EffectReason.unavailable))); return }
+        guard mayUseCamera(done, then: { scanDocument(done) }) else { return }
         let scanner = VNDocumentCameraViewController()
         let holder = DocumentScannerHolder { result in done(result) }
         scanner.delegate = holder

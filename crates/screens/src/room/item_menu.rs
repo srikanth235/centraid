@@ -233,6 +233,15 @@ impl<'a> ItemMenu<'a> {
         self
     }
 
+    /// What erases at once stands where Move to trash does, and in its red.
+    #[must_use]
+    pub fn delete(mut self, handler: Handler) -> Self {
+        let mut delete = self.item("delete", &words::kit_delete(EN), "Trash", handler);
+        delete.destructive = true;
+        self.trash = vec![delete];
+        self
+    }
+
     #[must_use]
     pub fn build(self) -> wire::RoomMenu {
         let Self {
