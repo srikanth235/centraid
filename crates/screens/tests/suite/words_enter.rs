@@ -313,6 +313,24 @@ fn restore_claimed_unfinished() -> wire::OffThreadDone {
     restore_claimed_unfinished_on("")
 }
 
+fn nothing_held_on(device: &str) -> wire::OffThreadDone {
+    let response = wire::Response {
+        kind: Some(wire::response::Kind::Restore(wire::RestoreResponse {
+            device: device.to_owned(),
+            gap_scanned: 1,
+            ..wire::RestoreResponse::default()
+        })),
+    };
+    wire::OffThreadDone {
+        tag: "restore".to_owned(),
+        bytes: wire::VaultCalled {
+            response: response.encode_to_vec(),
+            error: None,
+        }
+        .encode_to_vec(),
+    }
+}
+
 fn restore_claimed_unfinished_on(device: &str) -> wire::OffThreadDone {
     let response = wire::Response {
         kind: Some(wire::response::Kind::Restore(wire::RestoreResponse {
@@ -608,8 +626,8 @@ fn an_unreachable_gateway_or_an_empty_one_keeps_the_words_on_screen_with_the_sen
             "Your computer didn’t answer. Check it’s on and connected, then try again.",
         ),
         (
-            restore_answer(&[], &[]),
-            "Your computer has no backup for that recovery key. Check it’s the right one.",
+            nothing_held_on("Office Mac"),
+            "Office Mac has no backup for that recovery key. Check it’s the right one.",
         ),
         // NOTHING ANSWERED TO THE CODE: wrong or offline, in the words pairing uses.
         (
@@ -1247,12 +1265,12 @@ fn a_held_seed_restore_waits_for_the_code_then_restores_and_nothing_held_goes_ba
     assert!(phone.enter().primary_enabled);
     primary(&mut phone);
     assert_eq!(phone.enter().phase, Phase::Working as i32);
-    deliver(&mut phone, restore_answer(&[], &[]));
+    deliver(&mut phone, nothing_held_on("Office Mac"));
     let state = phone.enter();
     assert_eq!(state.phase, Phase::Entering as i32);
     assert_eq!(
         state.notice,
-        "Your computer has no backup for the recovery key found on this phone."
+        "Office Mac has no backup for the recovery key found on this phone."
     );
     assert_eq!(state.words_label, "Type another recovery key");
     primary(&mut phone);

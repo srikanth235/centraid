@@ -710,7 +710,10 @@ impl Enter {
             }
             Restored::CodeNotFound => self.back(Notice::CodeNotFound),
             Restored::NewerHere => self.back(Notice::NewerHere),
-            Restored::NothingHeld => self.back(Notice::NothingHeld),
+            Restored::NothingHeld(device) => {
+                self.device = Some(device);
+                self.back(Notice::NothingHeld);
+            }
             Restored::NotTaken => self.back(Notice::NotTaken),
             Restored::Unfinished(device) => {
                 self.device = Some(device);

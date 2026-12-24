@@ -281,7 +281,10 @@ fn words_that_were_refused_or_a_restore_that_brought_nothing_back_keep_no_words(
     let mut phone = Phone::new();
     assert_eq!(phone.kept(nonsense()), Some(Refusal::NotAPhrase));
     phone.answer = Some(RestoreAnswer::default());
-    assert_eq!(phone.restore(words_a(), "code"), Restored::NothingHeld);
+    assert_eq!(
+        phone.restore(words_a(), "code"),
+        Restored::NothingHeld(String::new())
+    );
     assert_eq!(phone.secrets.words(), None);
     // WORDS THAT ARE NOT A PHRASE STORE NOTHING.
     assert_eq!(phone.secrets.seed(), None);
@@ -423,7 +426,7 @@ fn a_held_restore_with_no_seed_or_one_the_backup_answered_with_nothing_settles_n
     let seed = empty.seed_of(&words_a());
     empty.arrive_by_sync(&seed);
     empty.answer = Some(RestoreAnswer::default());
-    assert_eq!(empty.held(""), Restored::NothingHeld);
+    assert_eq!(empty.held(""), Restored::NothingHeld(String::new()));
     assert_eq!(empty.standing(), Standing::Unsettled);
 }
 
@@ -431,7 +434,10 @@ fn a_held_restore_with_no_seed_or_one_the_backup_answered_with_nothing_settles_n
 fn a_backup_that_holds_nothing_or_does_not_answer_leaves_this_phone_exactly_as_it_was() {
     let mut phone = Phone::new();
     phone.answer = Some(RestoreAnswer::default());
-    assert_eq!(phone.restore(words_a(), "code"), Restored::NothingHeld);
+    assert_eq!(
+        phone.restore(words_a(), "code"),
+        Restored::NothingHeld(String::new())
+    );
     phone.answer = None;
     assert_eq!(phone.restore(words_a(), "code"), Restored::Unreachable);
     assert_eq!(phone.secrets.seed(), None);

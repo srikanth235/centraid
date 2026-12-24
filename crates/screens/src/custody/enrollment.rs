@@ -96,8 +96,8 @@ pub enum Restored {
     CodeNotFound,
     /// This phone's copy holds changes the backup does not. Nothing replaced.
     NewerHere,
-    /// The gateway answered and holds nothing for these words. Nothing stored.
-    NothingHeld,
+    /// This gateway answered and holds nothing for these words. Nothing stored.
+    NothingHeld(String),
     /// The gateway would not grant this phone the vault. Nothing stored.
     NotTaken,
     /// What the gateway sent did not pass this phone's check (#1047 R3).
@@ -130,7 +130,7 @@ impl fmt::Debug for Restored {
             Self::WrongCode => f.write_str("WrongCode"),
             Self::CodeNotFound => f.write_str("CodeNotFound"),
             Self::NewerHere => f.write_str("NewerHere"),
-            Self::NothingHeld => f.write_str("NothingHeld"),
+            Self::NothingHeld(_) => f.write_str("NothingHeld"),
             Self::NotTaken => f.write_str("NotTaken"),
             Self::Unfinished(_) => f.write_str("Unfinished"),
             Self::DidNotCheck => f.write_str("DidNotCheck"),
@@ -1071,7 +1071,7 @@ fn without_a_vault(answer: RestoreAnswer) -> Restored {
     } else if answer.unclaimed.iter().any(|vault| vault.newer_here) {
         Restored::NewerHere
     } else {
-        Restored::NothingHeld
+        Restored::NothingHeld(answer.device)
     }
 }
 
@@ -1128,7 +1128,9 @@ impl Held {
                 // Between keys: ask the next, or finish.
                 HeldStage::Adopted => {
                     let Some(key) = self.keys.get(self.at) else {
-                        return done(Restored::NothingHeld);
+                        return done(Restored::NothingHeld(std::mem::take(
+                            &mut self.answer.device,
+                        )));
                     };
                     let request =
                         door::restore_request(&Source::Seed(key.seed_hex.clone()), &self.payload);
@@ -1161,7 +1163,8 @@ impl Held {
                             self.stage = HeldStage::Installing;
                         }
                         Ok(answer) => match without_a_vault(answer) {
-                            Restored::NothingHeld => {
+                            Restored::NothingHeld(device) => {
+                                self.answer.device = device;
                                 self.at += 1;
                                 self.stage = HeldStage::Adopted;
                             }
