@@ -1,15 +1,24 @@
 package dev.centraid.android.room
 
+import android.graphics.Bitmap
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
+import androidx.core.view.drawToBitmap
 import centraid.core.v1.Room
 import centraid.core.v1.RoomBlock
+import centraid.core.v1.RoomDocCard
+import centraid.core.v1.RoomDocCards
 import centraid.core.v1.RoomField
 import centraid.core.v1.RoomFieldGroup
 import centraid.core.v1.RoomForm
@@ -20,7 +29,9 @@ import centraid.core.v1.RoomRepeat
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomText
 import centraid.core.v1.RoomTextKind
+import centraid.core.v1.RoomThumb
 import dev.centraid.android.theme.CentraidTheme
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -36,15 +47,27 @@ import org.robolectric.annotation.GraphicsMode
 class RoomDrawingTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
+    private lateinit var view: View
+
     private fun page(vararg blocks: RoomBlock) =
         Room(kind = RoomKind.ROOM_KIND_PUSHED_PAGE, key = "page", ready = RoomReady(blocks = blocks.toList()))
 
     private fun show(resolver: RoomPhotoContentResolver = RoomPhotoContentResolver("") { emptyMap() }, room: () -> Room) {
         rule.setContent {
+            view = LocalView.current
             CentraidTheme(dark = false) {
                 CompositionLocalProvider(LocalRoomPhotoContentResolver provides resolver) {
                     RoomView(room = room(), onTap = {}, onChange = {})
                 }
+            }
+        }
+    }
+
+    private fun pixels(at: Rect): List<Color> {
+        val drawn = rule.runOnIdle { view.drawToBitmap() }
+        return buildList {
+            for (y in at.top.toInt() until at.bottom.toInt()) {
+                for (x in at.left.toInt() until at.right.toInt()) add(Color(drawn.getPixel(x, y)))
             }
         }
     }
@@ -70,5 +93,25 @@ class RoomDrawingTest {
             rule.onNodeWithText(it, useUnmergedTree = true).getUnclippedBoundsInRoot().right.value
         }
         assertEquals(ends[1], ends[0], 0.6f)
+    }
+
+    @Test
+    fun aDocumentsPageIsWholeInItsTileAndAPictureFillsIt() {
+        val picture = File(rule.activity.cacheDir, "doc-preview-page.png")
+        val tall = Bitmap.createBitmap(100, 300, Bitmap.Config.ARGB_8888)
+        tall.eraseColor(Color.Red.toArgb())
+        for (y in 0 until 30) for (x in 0 until 100) tall.setPixel(x, y, Color.Blue.toArgb())
+        picture.outputStream().use { tall.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        fun card(id: String, type: String) =
+            RoomDocCard(selector_id = id, title = id, thumb = RoomThumb(content_hash = "page", media_type = type))
+        val cards = RoomDocCards(cards = listOf(card("page", "application/pdf"), card("picture", "image/png")))
+        show(RoomPhotoContentResolver("docs", documentFile = { picture.path }) { emptyMap() }) { page(RoomBlock(doc_cards = cards)) }
+        fun drawn(id: String): Set<Color> {
+            val tile = rule.onNodeWithTag(id).fetchSemanticsNode().boundsInRoot
+            return pixels(tile).toSet()
+        }
+        rule.waitUntil(10_000) { Color.Red in drawn("page") && Color.Red in drawn("picture") }
+        assertTrue("the page's first lines are there", Color.Blue in drawn("page"))
+        assertTrue("a picture is cropped to fill", Color.Blue !in drawn("picture"))
     }
 }

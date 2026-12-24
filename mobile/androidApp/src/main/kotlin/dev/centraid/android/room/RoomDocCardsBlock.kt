@@ -106,7 +106,8 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
                     FileBadge(card.badge)
                 }
             } else if (docPreview != null) {
-                DocPreviewFill(docPreview)
+                val page = docPreview is DocPreview.Picture && !card.thumb?.media_type.orEmpty().startsWith("image/")
+                Box(Modifier.padding(if (page) 10.dp else 0.dp)) { DocPreviewFill(docPreview, fit = page) }
             } else if (thumbPath != null) {
                 ContentImage(path = thumbPath)
             } else {
