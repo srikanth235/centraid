@@ -325,6 +325,11 @@ impl Make {
                 effects.push(open);
                 effects
             }
+            Some(K::MakeNew(_)) if self.phase == Phase::RestoreFirst => {
+                self.phase = Phase::Checking;
+                self.own = true;
+                self.mint(ctx)
+            }
             _ => Vec::new(),
         }
     }
@@ -395,6 +400,11 @@ impl Make {
             notice: self.notice.clone(),
             restore_label: if phase == Phase::RestoreFirst {
                 words::restore_first_action(locale)
+            } else {
+                String::new()
+            },
+            make_new_label: if phase == Phase::RestoreFirst {
+                words::restore_first_new_action(locale)
             } else {
                 String::new()
             },

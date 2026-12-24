@@ -68,6 +68,12 @@ struct VaultWordsView: View {
                 .disabled(!state.primaryEnabled)
                 .accessibilityIdentifier("words-make-primary")
             }
+            if !state.makeNewLabel.isEmpty {
+                KitLink(label: state.makeNewLabel, tint: AppAccent.shell.text, identifier: "words-make-new") {
+                    send(Self.event { $0.makeNew = .init() })
+                }
+                .frame(maxWidth: .infinity)
+            }
             if !state.restoreLabel.isEmpty {
                 KitInkButton(label: state.restoreLabel) {
                     send(Self.event { $0.restore = .init() })

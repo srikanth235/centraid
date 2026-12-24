@@ -114,6 +114,7 @@
             {"name": "RestoreWords", "title": "2 · Restore: typing the 24 words"},
             {"name": "RestoreHeld", "title": "3 · Restore: key came back with the account"},
             {"name": "RestoreHeldNone", "title": "3 · Restore: no backup for the key found on this phone"},
+            {"name": "RestoreFirst", "title": "3 · Making a vault while the key of an earlier one is here (#1301)"},
             {"name": "RestoreHere", "title": "3 · Restore: the vault and its computer are known here"},
             {"name": "FirstImports", "title": "5 · Home after the first imports"},
             {"name": "RecoveryKeySaveFile", "title": "1 · Recovery key, the warning before the file saver (#1301)"},

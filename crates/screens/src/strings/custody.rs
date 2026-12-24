@@ -80,7 +80,8 @@ catalog! {
     counted offer_days_older = ("{n} day older", "{n} days older");
     plain restore_did_not_check = ("The restored copy didn’t pass its check, so nothing changed. Try again.", "The restored copy didn’t pass its check, so nothing changed. Try again.");
     plain restore_first_action = ("Restore my vault", "Restore my vault");
-    plain restore_first_body = ("Restore your vault first, so a new vault doesn’t replace it.", "Restore your vault first, so a new vault doesn’t replace it.");
+    plain restore_first_body = ("Its recovery key is on this phone. A new vault won’t replace it.", "Its recovery key is on this phone. A new vault won’t replace it.");
+    plain restore_first_new_action = ("Make a new vault", "Make a new vault");
     plain restore_first_title = ("Restore your vault first", "Restore your vault first");
     plain restore_held_body = ("You only need a code from your computer.", "You only need a code from your computer.");
     plain restore_known_body = ("{device} has your backup, so you don’t need a code.", "{device} has your backup, so you don’t need a code.");

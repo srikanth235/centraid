@@ -56,6 +56,8 @@ message WordsMakeState {
   // `RestoreTapped`; Rust then asks the shell to open the restore screen
   // (`OpenRoute`) and finishes this one.
   string restore_label = 11;
+  // RESTORE_FIRST: the quiet key under it. A tap sends `WordsMakeNewTapped`.
+  string make_new_label = 21;
   string accessibility_label = 12;
   // 14-17 were `own_label`, `own_on`, `name_label`, `name` (multi-vault / custom-seed, stripped).
   reserved 14, 15, 16, 17;
@@ -94,6 +96,8 @@ message WordsMakeEvent {
     WordsDismissed dismissed = 3;
     // INTENT: open the restore screen.
     WordsRestoreTapped restore = 4;
+    // Make a vault on a key of its own; the key already here is left as it is.
+    WordsMakeNewTapped make_new = 8;
   }
 }
 
@@ -101,6 +105,8 @@ message WordsPrimary {}
 message WordsSecondary {}
 message WordsDismissed {}
 message WordsRestoreTapped {}
+
+message WordsMakeNewTapped {}
 message WordsSaveCopy {}
 
 // ---------------------------------------------------------------------------
