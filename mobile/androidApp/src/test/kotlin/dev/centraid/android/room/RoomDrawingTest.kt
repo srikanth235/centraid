@@ -17,12 +17,18 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.drawToBitmap
 import centraid.core.v1.Room
+import centraid.core.v1.RoomAction
+import centraid.core.v1.RoomActions
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomDocCard
 import centraid.core.v1.RoomDocCards
@@ -38,6 +44,7 @@ import centraid.core.v1.RoomPhotoTileKind
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomRepeat
 import centraid.core.v1.RoomRow
+import centraid.core.v1.RoomSection
 import centraid.core.v1.RoomText
 import centraid.core.v1.RoomTextKind
 import centraid.core.v1.RoomThumb
@@ -46,6 +53,7 @@ import dev.centraid.android.kit.Surface
 import dev.centraid.android.theme.CentraidTheme
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -61,6 +69,7 @@ class RoomDrawingTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     private lateinit var view: View
+    private var ground = Color.Unspecified
     private var quiet = Color.Unspecified
 
     private fun page(vararg blocks: RoomBlock) =
@@ -70,6 +79,7 @@ class RoomDrawingTest {
         rule.setContent {
             view = LocalView.current
             CentraidTheme(dark = false) {
+                ground = Surface.page
                 quiet = Surface.meta
                 CompositionLocalProvider(LocalRoomPhotoContentResolver provides resolver) {
                     RoomView(room = room(), onTap = {}, onChange = {})
@@ -156,5 +166,29 @@ class RoomDrawingTest {
         rule.onNodeWithTag("room-scroll-content").performScrollToIndex(20)
         rule.runOnIdle { locked = false }
         rule.onNodeWithText("Row 0").assertIsDisplayed()
+    }
+
+    @Test
+    fun nothingShowsBelowARuledFoot() {
+        val foot = RoomSection(
+            selector_id = "section/version-foot",
+            pinned = true,
+            ruled = true,
+            blocks = listOf(RoomBlock(actions = RoomActions(actions = listOf(RoomAction(selector_id = "restore", label = "Restore", enabled = true))))),
+        )
+        val rows = (0 until 40).map { RoomBlock(row = RoomRow(selector_id = "row/$it", title = "Row $it")) }
+        show { page(*rows.toTypedArray(), RoomBlock(section = foot)) }
+        val bar = 48
+        rule.runOnUiThread {
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, bar))
+                .build()
+            ViewCompat.dispatchApplyWindowInsets(view, insets)
+        }
+        val screen = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        val key = rule.onNodeWithTag("restore").fetchSemanticsNode().boundsInRoot
+        assertTrue("the key stands above the system's bar", key.bottom <= screen.bottom - bar)
+        assertNotEquals(Color.Unspecified, ground)
+        assertEquals(setOf(ground), pixels(Rect(0f, screen.bottom - bar, screen.right, screen.bottom)).toSet())
     }
 }

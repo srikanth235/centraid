@@ -320,6 +320,7 @@ private fun RoomStandardLayout(
     val showBand = !isEditor && room.band != null && room.selection?.on != true && room.search?.open_ != true
     val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null ||
         room.ready?.blocks.orEmpty().any { it.section?.pinned == true && it.section?.ruled != true }
+    val ruledFoot = room.ready?.blocks.orEmpty().any { it.section?.pinned == true && it.section?.ruled == true }
     val walled = room.ready?.blocks?.firstOrNull()?.wall != null
     val listState = key(walled) { rememberRoomListState() }
     val photoAway = remember(room.key) { mutableStateOf(false) }
@@ -668,14 +669,14 @@ private fun RoomStandardLayout(
                     .fillMaxWidth()
                     .readableColumn()
                     .bandStrip()
-                    .then(if (room.action_bar != null) Modifier.background(roomGround()) else Modifier)
+                    .then(if (room.action_bar != null || ruledFoot) Modifier.background(roomGround()) else Modifier)
                     .onSizeChanged { footerHeightPx = it.height }
                     .navigationFootPadding()
                     .testTag("room-glass-footer"),
             ) {
                 readyBlocks.filter { it.section?.pinned == true }.forEach { pinned ->
                     if (pinned.section?.ruled == true) {
-                        Column(Modifier.fillMaxWidth().background(roomGround())) {
+                        Column(Modifier.fillMaxWidth()) {
                             RoomHairline()
                             RoomBlockView(pinned, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
                         }
