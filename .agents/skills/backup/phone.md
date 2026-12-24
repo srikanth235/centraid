@@ -6,7 +6,7 @@ Seal the whole vault on the phone. Keep gateway credentials in the device secret
 
 Keep vault-derived files out of iOS system backups. The member can choose encrypted Keychain sync for the recovery key. Explain the consequence and require confirmation before moving it (2026-11-30). Neither phone says whether iCloud Keychain or Google backup is on, so a synced key is never called saved and never counts as a copy (#1301). Offer to keep the key off iCloud only while its words are on this phone: turning the sync off anywhere else would remove the only readable copy (#1301, 2026-12-23). Clear recovery words on exit or success.
 
-One recovery key brings one vault back. An iPhone keeps its keys when the app is deleted, so a phone whose key already had a vault makes the next one on a key of its own, unsaved until the member saves it (#1301, 2026-12-24).
+One recovery key brings one vault back. An iPhone keeps its keys when the app is deleted, so a phone whose key already had a vault makes the next one on a key of its own, unsaved until the member saves it. With several keys here, a restore asks with the key of the vault that is or last was on this phone first and stops at the first that brings one back: one vault is on the phone (#1301, 2026-12-24).
 
 ## Losing a phone
 

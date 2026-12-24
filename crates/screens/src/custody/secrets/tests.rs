@@ -337,6 +337,37 @@ fn a_saved_copy_is_a_claim_kept_apart_from_the_key() {
 }
 
 #[test]
+fn the_key_of_the_vault_here_or_last_here_comes_before_one_that_left() {
+    let secrets = VaultSecrets::new();
+    let (first, second) = ("a".repeat(16), "b".repeat(16));
+    apply(&secrets, &VaultSecrets::remember_seed(SEED, false).first());
+    for (id, seed) in [(&first, "1".repeat(128)), (&second, "2".repeat(128))] {
+        let write = secrets.keep_own_seed(id, &seed, "", true);
+        secrets.absorb(&write.first(), &[ok(), ok()]);
+    }
+    let order =
+        || -> Vec<Option<String>> { secrets.keys_held().into_iter().map(|key| key.own).collect() };
+    apply(&secrets, &VaultSecrets::bind_own_vault("one", &first, 0));
+    assert_eq!(
+        order(),
+        [Some(first.clone()), Some(second.clone()), None],
+        "the only one with a vault"
+    );
+    apply(&secrets, &secrets.remember_vault_index("members", 0));
+    assert_eq!(
+        order(),
+        [Some(first.clone()), None, Some(second.clone())],
+        "a key of its own is the later one"
+    );
+    secrets.note_front(Some("members"));
+    assert_eq!(
+        order(),
+        [None, Some(first), Some(second)],
+        "the one in front"
+    );
+}
+
+#[test]
 fn the_launch_listing_loads_per_vault_keys() {
     let secrets = VaultSecrets::new();
     secrets.absorb(

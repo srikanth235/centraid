@@ -195,9 +195,6 @@ pub struct Enter {
     /// The member's zone and clock, as the last event said, for dating the offer.
     zone: String,
     cycle: crate::kit::civil::HourCycle,
-    /// A held-seed restore: the name of each vault on its own words it will
-    /// also ask for (R-1047-E18).
-    held_keys: Vec<String>,
     /// The owner check a restore asks first; a brand-new phone may have no
     /// passcode, so it warns and goes ahead.
     gate: OwnerGate,
@@ -271,7 +268,6 @@ impl Enter {
             agreed: None,
             zone: String::new(),
             cycle: crate::kit::civil::HourCycle::default(),
-            held_keys: Vec::new(),
             gate: OwnerGate::default(),
             going: None,
             owner_line: String::new(),
@@ -389,18 +385,13 @@ impl Enter {
             self.notice = Notice::Refusal(Refusal::StoreUnavailable);
             return;
         }
-        let owned = self.secrets.own_seeds();
-        let shared = self.secrets.seed();
-        let only = owned.len() + usize::from(shared.is_some()) == 1;
-        if let Some(seed) = shared.or_else(|| owned.first().map(|entry| entry.seed_hex.clone())) {
-            let here = door::here(ctx, &Source::Seed(seed));
-            if !(only && here.never_paired) {
+        let keys = self.secrets.keys_held();
+        if let Some(key) = keys.first() {
+            let here = door::here(ctx, &Source::Seed(key.seed_hex.clone()));
+            if !(keys.len() == 1 && here.never_paired) {
                 self.purpose = Purpose::RestoreHeld;
                 self.here = here;
             }
-        }
-        if self.purpose == Purpose::RestoreHeld {
-            self.held_keys = owned.into_iter().map(|entry| entry.label).collect();
         }
     }
 
@@ -795,7 +786,6 @@ impl Enter {
         self.verdict = None;
         self.notice = Notice::None;
         self.offer_restore = false;
-        self.held_keys.clear();
     }
 
     fn event(&mut self, event: wire::WordsEnterEvent, ctx: &Ctx) -> Vec<wire::Effect> {

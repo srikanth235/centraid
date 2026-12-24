@@ -46,7 +46,7 @@ use centraid_api_proto::core_v1 as wire;
 
 use super::door::{self, RestoreAnswer, RestoreRefusal, Source};
 use super::keeper::{Found, Keeper, Restored as HeldAt};
-use super::secrets::{self, OwnSeedWrite, SeedWrite, VaultSecrets, WORDS};
+use super::secrets::{self, HeldKey, OwnSeedWrite, SeedWrite, VaultSecrets, WORDS};
 use crate::screen::Ctx;
 use crate::strings::custody as words;
 
@@ -88,9 +88,6 @@ pub enum Restored {
     Done {
         answer: Box<RestoreAnswer>,
         added: usize,
-        /// Vaults on their own words (R-1047-E18) whose key came back and for
-        /// which the backup device held nothing, by name.
-        missing: Vec<String>,
     },
     Unreachable,
     /// The device does not take the code given.
@@ -128,9 +125,7 @@ pub enum Restored {
 impl fmt::Debug for Restored {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Done { added, missing, .. } => {
-                write!(f, "Done(added={added}, missing={})", missing.len())
-            }
+            Self::Done { added, .. } => write!(f, "Done(added={added})"),
             Self::Unreachable => f.write_str("Unreachable"),
             Self::WrongCode => f.write_str("WrongCode"),
             Self::CodeNotFound => f.write_str("CodeNotFound"),
@@ -717,8 +712,7 @@ impl Job {
         })))
     }
 
-    /// Bring them back from the seed already here, and each vault on its own
-    /// words the keychain carried.
+    /// Bring a vault back with the keys already here, asked in turn until one does.
     #[must_use]
     pub fn held(payload: &str) -> Self {
         Self::holding(payload, false, false)
@@ -743,15 +737,11 @@ impl Job {
             replace_here: String::new(),
             use_older,
             confirm_unproven,
-            asking: None,
             payload: payload.trim().to_owned(),
             stage: HeldStage::Start,
-            targets: Vec::new(),
+            keys: Vec::new(),
             at: 0,
-            answers: Vec::new(),
-            missing: Vec::new(),
-            refusal: None,
-            added: 0,
+            answer: RestoreAnswer::default(),
             adoption: Adoption::default(),
         })))
     }
@@ -971,36 +961,8 @@ impl RestoreJob {
                         Some(Reply::Restored(Err(why))) => return done(stopped(why)),
                         _ => return done(Restored::Unreachable),
                     };
-                    if answer.vaults.is_empty()
-                        && answer.offers.is_empty()
-                        && answer.unproven.is_empty()
-                        && let Some(here) = answer.here
-                    {
-                        return done(Restored::Here(here));
-                    }
-                    // AN OLDER BACKUP OFFERED claims and restores nothing: the member decides.
-                    if answer.vaults.is_empty() && !answer.offers.is_empty() {
-                        return done(Restored::Offer(answer.offers));
-                    }
-                    // A NEWEST IT CANNOT PROVE claims and restores nothing either.
-                    if answer.vaults.is_empty() && !answer.unproven.is_empty() {
-                        return done(Restored::Unproven(answer.unproven));
-                    }
-                    if answer.vaults.is_empty() && !answer.unsent.is_empty() {
-                        return done(Restored::Unsent(answer.unsent));
-                    }
-                    if answer.vaults.is_empty()
-                        && answer.unclaimed.iter().any(|vault| vault.claimed)
-                    {
-                        return done(Restored::Unfinished(answer.device));
-                    }
-                    if answer.vaults.is_empty()
-                        && answer.unclaimed.iter().any(|vault| vault.newer_here)
-                    {
-                        return done(Restored::NewerHere);
-                    }
                     if answer.vaults.is_empty() {
-                        return done(Restored::NothingHeld);
+                        return done(without_a_vault(answer));
                     }
                     self.answer = answer;
                     if self.as_own {
@@ -1063,7 +1025,6 @@ impl RestoreJob {
                             return done(Restored::Done {
                                 answer: Box::new(self.answer.clone()),
                                 added,
-                                missing: Vec::new(),
                             });
                         }
                     }
@@ -1094,14 +1055,28 @@ fn not_kept(env: &Env, device: &str, why: Refusal) -> Restored {
     }
 }
 
-fn done(restored: Restored) -> Step<Out> {
-    Step::Done(Out::Restored(restored))
+/// What an answer that brought no vault back came to. An older backup offered, a newest it cannot
+/// prove, changes no backup has and another vault here are each asked before anything is claimed.
+fn without_a_vault(answer: RestoreAnswer) -> Restored {
+    if !answer.offers.is_empty() {
+        Restored::Offer(answer.offers)
+    } else if !answer.unproven.is_empty() {
+        Restored::Unproven(answer.unproven)
+    } else if let Some(here) = answer.here {
+        Restored::Here(here)
+    } else if !answer.unsent.is_empty() {
+        Restored::Unsent(answer.unsent)
+    } else if answer.unclaimed.iter().any(|vault| vault.claimed) {
+        Restored::Unfinished(answer.device)
+    } else if answer.unclaimed.iter().any(|vault| vault.newer_here) {
+        Restored::NewerHere
+    } else {
+        Restored::NothingHeld
+    }
 }
 
-struct Target {
-    seed: String,
-    /// The entry and its label, for a vault on its own words.
-    own: Option<(String, String)>,
+fn done(restored: Restored) -> Step<Out> {
+    Step::Done(Out::Restored(restored))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1120,16 +1095,11 @@ struct Held {
     replace_here: String,
     use_older: bool,
     confirm_unproven: bool,
-    /// An older backup offered, or a newest unproven: the member decides before anything lands.
-    asking: Option<Restored>,
     payload: String,
     stage: HeldStage,
-    targets: Vec<Target>,
+    keys: Vec<HeldKey>,
     at: usize,
-    answers: Vec<RestoreAnswer>,
-    missing: Vec<String>,
-    refusal: Option<Restored>,
-    added: usize,
+    answer: RestoreAnswer,
     adoption: Adoption,
 }
 
@@ -1146,44 +1116,24 @@ impl Held {
                     if !env.secrets.loaded() {
                         return done(Restored::Refused(Refusal::StoreUnavailable));
                     }
-                    // EVERY SEED THE KEYCHAIN CARRIED (R-1047-E18): the member's,
-                    // and each vault kept on its own words, asked in turn. One
-                    // that answered with nothing, or was refused, does not stop
-                    // the others.
-                    if let Some(seed) = env.secrets.seed() {
-                        self.targets.push(Target { seed, own: None });
-                    }
-                    for entry in env.secrets.own_seeds() {
-                        self.targets.push(Target {
-                            seed: entry.seed_hex.clone(),
-                            own: Some((entry.id.clone(), entry.label.clone())),
-                        });
-                    }
-                    if self.targets.is_empty() {
+                    // EVERY KEY THE KEYCHAIN CARRIED (R-1047-E18), asked in turn while the backup
+                    // device holds nothing for them: one vault is on the phone, and what became of
+                    // the first key's backup is never hidden behind another's.
+                    self.keys = env.secrets.keys_held();
+                    if self.keys.is_empty() {
                         return done(Restored::Refused(Refusal::NotAPhrase));
                     }
                     self.stage = HeldStage::Adopted;
                 }
-                // Between targets: ask the next, or finish.
+                // Between keys: ask the next, or finish.
                 HeldStage::Adopted => {
-                    let Some(target) = self.targets.get(self.at) else {
-                        if self.answers.is_empty()
-                            && let Some(asking) = self.asking.take()
-                        {
-                            return done(asking);
-                        }
-                        if self.answers.is_empty() {
-                            return self.finish();
-                        }
-                        self.stage = HeldStage::Installing;
-                        continue;
+                    let Some(key) = self.keys.get(self.at) else {
+                        return done(Restored::NothingHeld);
                     };
                     let request =
-                        door::restore_request(&Source::Seed(target.seed.clone()), &self.payload);
+                        door::restore_request(&Source::Seed(key.seed_hex.clone()), &self.payload);
                     let Some(mut request) = request else {
-                        self.refuse_target(Restored::Unreachable);
-                        self.at += 1;
-                        continue;
+                        return done(Restored::Unreachable);
                     };
                     request.use_older = self.use_older;
                     request.confirm_unproven = self.confirm_unproven;
@@ -1200,121 +1150,50 @@ impl Held {
                     };
                     match result {
                         Ok(answer) if !answer.vaults.is_empty() => {
-                            let own = self.targets[self.at].own.clone();
-                            match own {
-                                None => {
-                                    // The seed is SETTLED once the gateway brought
-                                    // something back: the restore is what records
-                                    // the indices the words spent.
-                                    self.stage = HeldStage::Settled;
-                                    self.answers.push(answer);
-                                    return Step::Ask(Ask::Secrets(vec![
-                                        VaultSecrets::settle_seed(),
-                                    ]));
-                                }
-                                Some((id, _)) => {
-                                    let tagged = answer.tagged_own(&id);
-                                    self.answers.push(tagged);
-                                    self.next_target(env);
-                                    self.stage = HeldStage::Adopted;
-                                    continue;
-                                }
+                            let Some(own) = &self.keys[self.at].own else {
+                                // The seed is SETTLED once the gateway brought something back: the
+                                // restore is what records the indices the words spent.
+                                self.stage = HeldStage::Settled;
+                                self.answer = answer;
+                                return Step::Ask(Ask::Secrets(vec![VaultSecrets::settle_seed()]));
+                            };
+                            self.answer = answer.tagged_own(own);
+                            self.stage = HeldStage::Installing;
+                        }
+                        Ok(answer) => match without_a_vault(answer) {
+                            Restored::NothingHeld => {
+                                self.at += 1;
+                                self.stage = HeldStage::Adopted;
                             }
-                        }
-                        Ok(answer)
-                            if !answer.offers.is_empty()
-                                || !answer.unproven.is_empty()
-                                || !answer.unsent.is_empty()
-                                || answer.here.is_some() =>
-                        {
-                            if let Some((_, label)) = &self.targets[self.at].own {
-                                self.missing.push(label.clone());
-                            }
-                            self.asking.get_or_insert(if !answer.unsent.is_empty() {
-                                Restored::Unsent(answer.unsent)
-                            } else if !answer.offers.is_empty() {
-                                Restored::Offer(answer.offers)
-                            } else if !answer.unproven.is_empty() {
-                                Restored::Unproven(answer.unproven)
-                            } else {
-                                answer.here.map_or(Restored::NothingHeld, Restored::Here)
-                            });
-                        }
-                        Ok(answer) if answer.unclaimed.iter().any(|vault| vault.claimed) => {
-                            self.refuse_target(Restored::Unfinished(answer.device));
-                        }
-                        Ok(answer) if answer.unclaimed.iter().any(|vault| vault.newer_here) => {
-                            self.refuse_target(Restored::NewerHere);
-                        }
-                        Ok(_) => {
-                            if let Some((_, label)) = &self.targets[self.at].own {
-                                self.missing.push(label.clone());
-                            }
-                        }
-                        Err(why) => self.refuse_target(stopped(why)),
+                            other => return done(other),
+                        },
+                        Err(why) => return done(stopped(why)),
                     }
-                    self.at += 1;
-                    self.stage = HeldStage::Adopted;
                 }
                 HeldStage::Settled => {
                     if !secrets_of(reply.take())
                         .first()
                         .is_some_and(|answer| answer.ok)
                     {
-                        self.answers.pop();
-                        self.refuse_target(Restored::Refused(Refusal::StoreRefused));
+                        return done(not_kept(env, &self.answer.device, Refusal::StoreRefused));
                     }
-                    self.next_target(env);
-                    self.stage = HeldStage::Adopted;
+                    self.stage = HeldStage::Installing;
                 }
                 HeldStage::Installing => {
-                    let answer = RestoreAnswer::merged(self.answers.clone());
-                    match self.adoption.step(env, &answer, reply.take()) {
-                        Step::Ask(ask) => return Step::Ask(ask),
-                        Step::Done(Err(why)) => {
-                            return done(not_kept(env, &answer.device, why));
-                        }
+                    return match self.adoption.step(env, &self.answer, reply.take()) {
+                        Step::Ask(ask) => Step::Ask(ask),
+                        Step::Done(Err(why)) => done(not_kept(env, &self.answer.device, why)),
                         Step::Done(Ok(_)) if env.keeper.take_back() => {
-                            return done(Restored::Unfinished(answer.device));
+                            done(Restored::Unfinished(self.answer.device.clone()))
                         }
-                        Step::Done(Ok(added)) => {
-                            self.added = added;
-                            return self.finish();
-                        }
-                    }
+                        Step::Done(Ok(added)) => done(Restored::Done {
+                            answer: Box::new(std::mem::take(&mut self.answer)),
+                            added,
+                        }),
+                    };
                 }
             }
         }
-    }
-
-    /// ONE VAULT IS ON THE PHONE: with one here already, the first that came back takes its place
-    /// and no other is asked for.
-    fn next_target(&mut self, env: &Env) {
-        self.at = if env.keeper.holds_a_vault() && !self.answers.is_empty() {
-            self.targets.len()
-        } else {
-            self.at + 1
-        };
-    }
-
-    fn refuse_target(&mut self, refusal: Restored) {
-        if self.refusal.is_none() {
-            self.refusal = Some(refusal);
-        }
-        if let Some((_, label)) = self.targets.get(self.at).and_then(|t| t.own.as_ref()) {
-            self.missing.push(label.clone());
-        }
-    }
-
-    fn finish(&mut self) -> Step<Out> {
-        if self.answers.is_empty() {
-            return done(self.refusal.take().unwrap_or(Restored::NothingHeld));
-        }
-        done(Restored::Done {
-            answer: Box::new(RestoreAnswer::merged(std::mem::take(&mut self.answers))),
-            added: self.added,
-            missing: std::mem::take(&mut self.missing),
-        })
     }
 }
 

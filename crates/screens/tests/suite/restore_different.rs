@@ -174,6 +174,12 @@ fn restore_typed(
             payload: payload.to_owned(),
         }),
     );
+    let stopped = started(phone, at);
+    (at, stopped)
+}
+
+/// Start the restore on page `at`, past the owner check, and wait for it.
+fn started(phone: &mut Phone, at: u64) -> Option<wire::WordsEnterState> {
     tap(phone, at, K::Primary(wire::WordsPrimary {}));
     let asked = phone
         .driver
@@ -193,8 +199,7 @@ fn restore_typed(
         .driver
         .answer_effect(owner_checked(wire::owner_checked::Outcome::Succeeded));
     phone.driver.serve(&mut phone.shell);
-    let stopped = answered(phone, at);
-    (at, stopped)
+    answered(phone, at)
 }
 
 fn agree(phone: &mut Phone, at: u64) -> Option<wire::WordsEnterState> {
@@ -855,4 +860,63 @@ fn a_vault_made_after_the_app_was_deleted_has_a_key_of_its_own_that_brings_it_ba
         }
         assert!(holds(&front(&empty).1, title), "{title}");
     }
+}
+
+#[test]
+fn two_keys_found_on_an_empty_phone_bring_back_the_vault_it_last_had_and_no_second_one() {
+    let gateway = gateway();
+    let phone = mine(&gateway, &scratch());
+    let kept = phone.shell.clone();
+    drop(phone);
+    let dir = scratch();
+    let mut phone = get_started(reinstalled(&dir, kept), &dir);
+    note(&front(&phone).1, "Made after");
+    pair(&mut phone, &gateway.payload());
+    back_up(&mut phone);
+    let kept = phone.shell.clone();
+    drop(phone);
+
+    let mut phone = reinstalled(&scratch(), kept);
+    let at = phone.driver.push("home", routes::restore());
+    phone.driver.serve(&mut phone.shell);
+    tap(
+        &mut phone,
+        at,
+        K::Scanned(wire::WordsScanned {
+            payload: gateway.payload(),
+        }),
+    );
+    if started(&mut phone, at).is_some() {
+        let after = agree(&mut phone, at);
+        assert!(after.is_none(), "{after:?}");
+    }
+    assert_eq!(phone.ids().len(), 1, "one vault is on the phone");
+    assert!(holds(&front(&phone).1, "Made after"));
+}
+
+#[test]
+fn the_restore_page_goes_by_the_key_of_the_vault_here_not_by_one_that_left() {
+    let gateway = gateway();
+    their_backup(&gateway);
+    let dir = scratch();
+    let mut phone = mine(&gateway, &dir);
+    let (at, asked) = restore_typed(&mut phone, &words_b(), &gateway.payload());
+    assert!(asked.is_some());
+    let after = agree(&mut phone, at);
+    assert!(after.is_none(), "{after:?}");
+    settle(&mut phone);
+    assert!(
+        phone.shell.synced.contains_key(secrets::SEED_KEY),
+        "the key of the vault that left is still in the synchronised store"
+    );
+
+    let at = phone.driver.push("home", routes::restore());
+    phone.driver.serve(&mut phone.shell);
+    let page = page(&phone, at);
+    assert!(
+        page.body
+            .contains("has your backup, so you don’t need a code."),
+        "{}",
+        page.body
+    );
 }

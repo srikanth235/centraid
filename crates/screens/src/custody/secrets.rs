@@ -114,6 +114,19 @@ pub struct VaultKey {
     pub own: Option<String>,
 }
 
+/// One key on this phone: the member's, or a vault's own by its entry. **Redacted**.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HeldKey {
+    pub seed_hex: String,
+    pub own: Option<String>,
+}
+
+impl fmt::Debug for HeldKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "HeldKey({:?}, <redacted>)", self.own)
+    }
+}
+
 /// One vault seed on its own words. **Redacted**: `seed_hex` is a key to a vault.
 #[derive(Clone, PartialEq, Eq)]
 pub struct OwnSeed {
@@ -1017,6 +1030,34 @@ impl VaultSecrets {
                 self.device_get(&format!("{LOCAL_OWN_SEED_PREFIX}{id}"))
                     .filter(|seed| is_seed(seed))
             })
+    }
+
+    /// Every key on this phone, the one of the vault it has or last had first: a key stays in the
+    /// synchronised store when its vault leaves, and one app deletion later nothing else tells them
+    /// apart. Of two vaults it had, the one on a key of its own came later.
+    #[must_use]
+    pub fn keys_held(&self) -> Vec<HeldKey> {
+        let front = self.cache().front.clone();
+        let opened: Vec<String> = (self.cache().device.keys())
+            .filter_map(|key| key.strip_prefix(INDEX_PREFIX).map(str::to_owned))
+            .collect();
+        let opened: Vec<Option<String>> =
+            opened.iter().map(|vault| self.own_seed_of(vault)).collect();
+        let shared = self.seed().map(|seed_hex| HeldKey {
+            seed_hex,
+            own: None,
+        });
+        let own = self.own_seeds().into_iter().rev().map(|entry| HeldKey {
+            seed_hex: entry.seed_hex,
+            own: Some(entry.id),
+        });
+        let mut keys: Vec<HeldKey> = own.chain(shared).collect();
+        keys.sort_by_key(|key| {
+            let in_front =
+                (front.as_deref()).is_some_and(|front| self.own_seed_of(front) == key.own);
+            (!in_front, !opened.contains(&key.own))
+        });
+        keys
     }
 
     /// The entry whose seed already is `seed_hex`.

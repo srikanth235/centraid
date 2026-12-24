@@ -569,47 +569,85 @@ fn own_words_are_kept_under_an_entry_of_their_own_never_the_members_slot() {
     assert_eq!(labels, vec!["Family".to_owned()]);
 }
 
-#[test]
-fn a_held_restore_asks_for_the_members_seed_and_every_vault_on_its_own_words() {
+/// A phone holding the member's key and, under the entry named, a vault's own: `(phone, id, member,
+/// own)`, the keys as seeds.
+fn with_two_keys() -> (Phone, String, String, String) {
     let mut phone = Phone::new();
     let member = phone.seed_of(&words_a());
     phone.arrive_by_sync(&member);
     let id = VaultSecrets::fresh_entry_id();
-    let own_seed = phone.seed_of(&words_b());
-    phone.shell.synced.insert(
-        format!("{}{id}", secrets::OWN_SEED_PREFIX),
-        own_seed.clone(),
-    );
+    let own = phone.seed_of(&words_b());
+    phone
+        .shell
+        .synced
+        .insert(format!("{}{id}", secrets::OWN_SEED_PREFIX), own.clone());
     phone
         .shell
         .synced
         .insert(secrets::OWN_SEED_INDEX.to_owned(), format!("{id}\tFamily"));
     phone.reload();
+    (phone, id, member, own)
+}
+
+fn asked(seed: &str) -> String {
+    format!("restore {} payload=\"\" indices=[]", &seed[..4])
+}
+
+#[test]
+fn a_held_restore_stops_at_the_first_key_that_brings_a_vault_back() {
+    let (mut phone, id, _, own) = with_two_keys();
     phone.answer = Some(answer(vec![at("/v/x/vault.db", 0, 0)]));
     let Restored::Done { added, answer, .. } = phone.held("") else {
         panic!("a held restore came back")
     };
-    assert_eq!(added, 2);
-    assert_eq!(
-        answer
-            .vaults
-            .iter()
-            .map(|v| v.own.clone())
-            .collect::<Vec<_>>(),
-        vec![None, Some(id.clone())]
-    );
-    assert_eq!(
-        phone.log,
-        vec![
-            format!("restore {} payload=\"\" indices=[]", &member[..4]),
-            format!("restore {} payload=\"\" indices=[]", &own_seed[..4]),
-        ]
-    );
+    assert_eq!(added, 1);
+    assert_eq!(answer.vaults[0].own, Some(id.clone()));
+    assert_eq!(phone.log, [asked(&own)]);
     assert_eq!(
         phone.keeper.log(),
-        vec![format!("adopt [0, 0@{id}] seed=true")]
+        vec![format!("adopt [0@{id}] seed=true")]
     );
-    assert_eq!(phone.standing(), Standing::Settled);
+}
+
+#[test]
+fn a_held_restore_goes_on_past_a_key_the_backup_holds_nothing_for() {
+    let (mut phone, _, member, own) = with_two_keys();
+    phone.by_seed.insert(
+        member[..4].to_owned(),
+        answer(vec![at("/v/x/vault.db", 0, 0)]),
+    );
+    phone
+        .by_seed
+        .insert(own[..4].to_owned(), RestoreAnswer::default());
+    let Restored::Done { added, answer, .. } = phone.held("") else {
+        panic!("a held restore came back")
+    };
+    assert_eq!((added, answer.vaults[0].own.as_ref()), (1, None));
+    assert_eq!(phone.log, [asked(&own), asked(&member)]);
+}
+
+#[test]
+fn a_held_restore_asks_no_other_key_once_one_got_an_answer_or_a_refusal() {
+    let (mut asked_about, _, member, own) = with_two_keys();
+    let theirs = answer(vec![at("/v/x/vault.db", 0, 0)]);
+    asked_about
+        .by_seed
+        .insert(member[..4].to_owned(), theirs.clone());
+    asked_about.by_seed.insert(
+        own[..4].to_owned(),
+        RestoreAnswer {
+            unproven: vec![door::UnprovenAt::default()],
+            ..RestoreAnswer::default()
+        },
+    );
+    assert!(matches!(asked_about.held(""), Restored::Unproven(_)));
+    assert_eq!(asked_about.log, [asked(&own)]);
+
+    let (mut refused, _, member, own) = with_two_keys();
+    refused.refusal = RestoreRefusal::DidNotCheck;
+    refused.by_seed.insert(member[..4].to_owned(), theirs);
+    assert_eq!(refused.held(""), Restored::DidNotCheck);
+    assert_eq!(refused.log, [asked(&own)]);
 }
 
 #[test]
@@ -637,34 +675,6 @@ fn words_that_are_not_the_members_on_a_phone_whose_vaults_open_with_the_members_
         Restored::Done { .. }
     ));
     assert_eq!(phone.secrets.own_seeds().len(), 1);
-}
-
-#[test]
-fn a_vault_on_its_own_words_the_backup_holds_nothing_for_is_named_not_left_out() {
-    let mut both = Phone::new();
-    let member = both.seed_of(&words_a());
-    both.arrive_by_sync(&member);
-    let id = VaultSecrets::fresh_entry_id();
-    let own_seed = both.seed_of(&words_b());
-    both.shell.synced.insert(
-        format!("{}{id}", secrets::OWN_SEED_PREFIX),
-        own_seed.clone(),
-    );
-    both.shell
-        .synced
-        .insert(secrets::OWN_SEED_INDEX.to_owned(), format!("{id}\tFamily"));
-    both.reload();
-    both.by_seed.insert(
-        member[..4].to_owned(),
-        answer(vec![at("/v/x/vault.db", 0, 0)]),
-    );
-    both.by_seed
-        .insert(own_seed[..4].to_owned(), RestoreAnswer::default());
-    let Restored::Done { added, missing, .. } = both.held("") else {
-        panic!("a held restore came back")
-    };
-    assert_eq!(added, 1);
-    assert_eq!(missing, vec!["Family".to_owned()]);
 }
 
 // --- the shell's answers -----------------------------------------------------------
@@ -736,7 +746,6 @@ fn a_job_and_what_it_holds_never_print_a_word() {
             Restored::Done {
                 answer: Box::new(answer),
                 added: 1,
-                missing: vec![]
             }
         )
         .contains('/')
