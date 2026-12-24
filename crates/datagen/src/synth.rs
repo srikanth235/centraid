@@ -67,6 +67,7 @@ pub(crate) struct RawSample {
     pub pending: Option<String>,
     pub undo: Option<String>,
     pub extra_actions: Vec<ActionCard>,
+    pub matches: Vec<centraid_assist::ground::VaultMatch>,
     pub ocr_lines: Vec<String>,
     pub image_card: Option<(CardKind, String)>,
     pub target_stmt: String,
@@ -82,6 +83,7 @@ impl RawSample {
             pending: None,
             undo: None,
             extra_actions: Vec::new(),
+            matches: Vec::new(),
             ocr_lines: Vec::new(),
             image_card: None,
             target_stmt,
@@ -169,6 +171,8 @@ pub struct EvalCaseInput {
     #[serde(default)]
     pub extra_actions: Vec<ActionCard>,
     #[serde(default)]
+    pub matches: Vec<centraid_assist::ground::VaultMatch>,
+    #[serde(default)]
     pub ocr_lines: Vec<String>,
     #[serde(default)]
     pub image_png: Option<String>,
@@ -212,7 +216,13 @@ pub fn eval_prep(input_path: &Path, output_path: &Path) -> Result<usize, String>
             )
         })?;
         let lexed = LexedTurn::extract(&case.user_text, &case.ocr_lines, case.prev_stmt.as_deref());
-        let grammar = compile_gbnf(schema, &lexed, &case.extra_actions, case.focus.is_some());
+        let grammar = compile_gbnf(
+            schema,
+            &lexed,
+            &case.extra_actions,
+            case.focus.is_some(),
+            case.matches.len(),
+        );
         if !gbnf_accepts(&grammar, &case.gold_stmt) {
             return Err(format!(
                 "GBNF rejected gold on {} ({}) | user={:?}",
@@ -226,6 +236,7 @@ pub fn eval_prep(input_path: &Path, output_path: &Path) -> Result<usize, String>
             pending: case.pending.as_deref(),
             undo: case.undo.as_deref(),
             extra_actions: &case.extra_actions,
+            matches: &case.matches,
             ocr_lines: &case.ocr_lines,
             user_text: &case.user_text,
             image: case.image_png.is_some(),
@@ -313,11 +324,11 @@ pub(crate) fn generate_raw_examples(
     } else {
         match split {
             Split::Train => (
-                20usize, 32usize, 1200usize, 1000, 500, 500, 900, 550, 480, 720, 1000, 300, 56,
-                550, 360, 2600, 1500,
+                6usize, 25usize, 480usize, 144, 210, 200, 200, 150, 160, 450, 360, 150, 40, 180,
+                160, 660, 630,
             ),
             Split::Val | Split::Test => (
-                2usize, 4usize, 120usize, 100, 50, 50, 90, 55, 48, 72, 100, 30, 8, 60, 36, 260, 150,
+                1usize, 3usize, 48usize, 18, 21, 20, 20, 15, 16, 50, 36, 20, 8, 24, 36, 66, 63,
             ),
         }
     };
@@ -340,50 +351,21 @@ pub(crate) fn generate_raw_examples(
     build_guides(pool, schema, n_guides, &mut raw);
     build_vision(pool, n_vision, &mut rng, &mut raw);
     build_schema_mutations(pool, n_s11, &mut raw);
-    let n_r6 = if smoke {
-        8usize
+    let n_v22 = if smoke {
+        36usize
     } else if matches!(split, Split::Train) {
-        1200usize
+        1680usize
     } else {
-        120usize
+        192usize
     };
-    build_round6_contrastives(pool, n_r6, &mut raw);
-    let n_v17 = if smoke {
-        10usize
-    } else if matches!(split, Split::Train) {
-        1400usize
-    } else {
-        140usize
-    };
-    build_v17_contrastives(pool, n_v17, &mut raw);
-    let n_r10 = if smoke {
-        10usize
-    } else if matches!(split, Split::Train) {
-        1200usize
-    } else {
-        120usize
-    };
-    build_round10_contrastives(pool, n_r10, &mut raw);
-    let n_v20 = if smoke {
-        10usize
-    } else if matches!(split, Split::Train) {
-        1400usize
-    } else {
-        140usize
-    };
-    build_v20_contrastives(pool, n_v20, &mut raw);
-    let n_v21 = if smoke {
-        24usize
-    } else if matches!(split, Split::Train) {
-        2400usize
-    } else {
-        240usize
-    };
-    build_v21_clarify_and_contrastives(pool, n_v21, &mut raw);
+    build_v22_grounded_and_contrastives(pool, n_v22, &mut rng, &mut raw);
 
     let mut out = Vec::with_capacity(raw.len());
     let mut seen_utterances = BTreeSet::new();
     for (idx, mut ex) in raw.into_iter().enumerate() {
+        if ex.matches.is_empty() && ex.image_card.is_none() && idx % 100 < 35 {
+            ex.matches = random_distractor_matches(pool, &mut rng, &ex.user_text);
+        }
         if idx % 10 < 7 {
             ex.user_text = naturalize_casing(&ex.user_text);
         }
@@ -450,7 +432,13 @@ pub fn generate_split_scaled(
 
     for ex in raw {
         let lexed = LexedTurn::extract(&ex.user_text, &ex.ocr_lines, ex.prev_stmt.as_deref());
-        let grammar = compile_gbnf(schema, &lexed, &ex.extra_actions, ex.focus.is_some());
+        let grammar = compile_gbnf(
+            schema,
+            &lexed,
+            &ex.extra_actions,
+            ex.focus.is_some(),
+            ex.matches.len(),
+        );
         if !gbnf_accepts(&grammar, &ex.target_stmt) {
             return Err(format!(
                 "GBNF rejected {} | user={:?} | numbers={:?} money={:?}",
@@ -465,6 +453,7 @@ pub fn generate_split_scaled(
             pending: ex.pending.as_deref(),
             undo: ex.undo.as_deref(),
             extra_actions: &ex.extra_actions,
+            matches: &ex.matches,
             ocr_lines: &ex.ocr_lines,
             user_text: &ex.user_text,
             image: ex.image_card.is_some(),
@@ -2067,6 +2056,10 @@ fn build_multiturn(pool: &SplitPool, count: usize, out: &mut Vec<RawSample>) {
                         sq(event)
                     ),
                 );
+                r.prev_stmt = Some(format!(
+                    "do(event.propose(title={}, starts=at('2026-06-18 11:00')))",
+                    sq(event)
+                ));
                 r.pending = Some(format!(
                     "event.propose(starts=\"2026-06-18T11:00\", title={})",
                     sq(event)
@@ -4053,955 +4046,6 @@ fn sample_topic(pool: &SplitPool, kind: &str, salt: usize) -> String {
     }
 }
 
-fn build_round6_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSample>) {
-    const WEEKDAYS: &[&str] = &[
-        "monday",
-        "tuesday",
-        "wednesday",
-        "thursday",
-        "friday",
-        "saturday",
-        "sunday",
-    ];
-    const HOLIDAYS: &[(&str, &str)] = &[
-        ("new year's day", "new years day"),
-        ("new year's eve", "new years eve"),
-        ("christmas day", "christmas"),
-        ("christmas", "christmas"),
-    ];
-    const PERIODS: &[(&str, &str)] = &[
-        ("this month", "this month"),
-        ("last month", "last month"),
-        ("this week", "this week"),
-        ("this year", "this year"),
-    ];
-    const METRICS: &[(&str, &str)] = &[
-        ("walk more", "steps"),
-        ("sleep longer", "sleep_min"),
-        ("have a lower resting heart rate", "resting_hr_bpm"),
-        ("exercise more", "exercise_min"),
-    ];
-
-    for i in 0..count {
-        let event = pick(pool.events, i);
-        let cat1 = pick(pool.categories, i);
-        let cat2 = pick(pool.categories, i + 3);
-        let person = pick(pool.people_a, i);
-        let wd1 = WEEKDAYS[i % WEEKDAYS.len()];
-        let wd2 = WEEKDAYS[(i + 1) % WEEKDAYS.len()];
-        let (hol_phrase, hol_norm) = HOLIDAYS[i % HOLIDAYS.len()];
-        let (per_phrase, per_norm) = PERIODS[i % PERIODS.len()];
-        let (m_phrase, m_col) = METRICS[i % METRICS.len()];
-
-        let ex = match i % 8 {
-            0 => {
-                // Question-vs-write contrast: asking what time an event starts must SELECT, not propose
-
-                RawSample::simple(
-                    Slice::S1,
-                    format!("what time does my {event} start on {wd1}"),
-                    format!(
-                        "{SELECT_KW} * FROM events WHERE about({}) AND during({})",
-                        sq(event),
-                        sq(wd1)
-                    ),
-                )
-            }
-            1 => {
-                // Parenthesized OR comparison with flow + period distributed across both items
-                let sep = if i % 16 < 8 { "versus" } else { "or" };
-                let lead = if sep == "versus" {
-                    "how much did i spend on"
-                } else {
-                    "compare my spending on"
-                };
-                let c2 = if cat2.eq_ignore_ascii_case(cat1) {
-                    pick(pool.categories, i + 5)
-                } else {
-                    cat2
-                };
-                RawSample::simple(
-                    Slice::S1,
-                    format!("{lead} {cat1} {sep} {c2} {per_phrase}"),
-                    format!(
-                        "{SELECT_KW} sum(amount) FROM transactions WHERE flow = 'spending' AND (about({}) OR about({})) AND during({})",
-                        sq(cat1),
-                        sq(c2),
-                        sq(per_norm)
-                    ),
-                )
-            }
-            2 => {
-                // Exact holiday weekday resolution (distinguishing day vs eve)
-                let ask = split_phrase(
-                    pool,
-                    &["what weekday does", "which weekday is"],
-                    &["what day of the week is", "which day of the week is"],
-                    &["tell me the weekday for", "on what weekday is"],
-                    i,
-                );
-                let tail = if ask.contains("does") { " fall on" } else { "" };
-                RawSample::simple(
-                    Slice::S1,
-                    format!("{ask} {hol_phrase}{tail}"),
-                    eval_expr(&format!("weekday(date({}))", sq(hol_norm))),
-                )
-            }
-            3 => {
-                // "when is my next <event>" uses ORDER BY start ASC LIMIT 1, never ref('next')
-
-                RawSample::simple(
-                    Slice::S1,
-                    format!("when is my next {event}"),
-                    format!(
-                        "{SELECT_KW} * FROM events WHERE about({}) AND start >= at('now') ORDER BY start ASC LIMIT 1",
-                        sq(event)
-                    ),
-                )
-            }
-            4 => {
-                // Past-tense daily_figures comparison uses explicit last <weekday>
-                let ask = split_phrase(
-                    pool,
-                    &["did i", "check if i"],
-                    &["compare whether i", "was it higher when i"],
-                    &["on which day did i", "tell me if i"],
-                    i,
-                );
-                RawSample::simple(
-                    Slice::S1,
-                    format!("{ask} {m_phrase} on {wd1} or {wd2}"),
-                    format!(
-                        "{SELECT_KW} day, value FROM daily_figures WHERE metric = '{m_col}' AND (during({}) OR during({}))",
-                        sq(&format!("last {wd1}")),
-                        sq(&format!("last {wd2}"))
-                    ),
-                )
-            }
-            5 => eval_with_sample(
-                format!("what share of my spending {per_phrase} went to {cat1}"),
-                &[
-                    select_where(
-                        "sum(amount)",
-                        "transactions",
-                        &format!("flow = 'spending' AND during({})", sq(per_norm)),
-                    ),
-                    select_where(
-                        "sum(amount)",
-                        "transactions",
-                        &format!(
-                            "flow = 'spending' AND during({}) AND about({})",
-                            sq(per_norm),
-                            sq(cat1)
-                        ),
-                    ),
-                ],
-                "($2 / $1) in %",
-            ),
-            6 => {
-                let ask = split_phrase(
-                    pool,
-                    &["how many days left until", "how many days remain until"],
-                    &["how many days away is", "count the days until"],
-                    &["how long until", "how many days till"],
-                    i,
-                );
-                RawSample::simple(
-                    Slice::S1,
-                    format!("{ask} {hol_phrase}"),
-                    eval_expr(&format!("date({}) - today()", sq(hol_norm))),
-                )
-            }
-            _ => {
-                // Distractor-resistant task.add title: keep spoken action instead of existing note title
-
-                RawSample::simple(
-                    Slice::S1,
-                    format!("remind me on {wd1} at 6pm to call {person}"),
-                    format!(
-                        "do(task.add(title={}, due=at({})))",
-                        sq(&format!("Call {person}")),
-                        sq(&format!("{wd1} 18:00"))
-                    ),
-                )
-            }
-        };
-        out.push(ex);
-    }
-}
-
-fn build_v17_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSample>) {
-    const PERIODS: &[(&str, &str)] = &[
-        ("this month", "this month"),
-        ("last month", "last month"),
-        ("this week", "this week"),
-        ("last week", "last week"),
-    ];
-    const ROLES: &[&str] = &[
-        "landlord",
-        "accountant",
-        "dentist",
-        "trainer",
-        "doctor",
-        "advisor",
-    ];
-    for i in 0..count {
-        let lead = pick(pool.leadins, i);
-        let person = pick(pool.people_a, i);
-        let cat = pick(pool.categories, i);
-        let merch = pick(pool.merchants, i);
-        let event = pick(pool.events, i);
-        let workout = pick(pool.workouts, i);
-        let (per_phrase, per_norm) = PERIODS[i % PERIODS.len()];
-        let role = ROLES[i % ROLES.len()];
-        let ex = match i % 14 {
-            0 => {
-                let ask = split_phrase(
-                    pool,
-                    &["what is my average daily spend", "daily average spending"],
-                    &["how much do i spend per day", "avg daily expenses"],
-                    &["average spend a day", "daily spend rate"],
-                    i,
-                );
-                eval_with_sample(
-                    format!("{lead} {ask} {per_phrase}?"),
-                    &[select_where(
-                        "sum(amount)",
-                        "transactions",
-                        &format!("flow = 'spending' AND during({})", sq(per_norm)),
-                    )],
-                    &format!("$1 / days({})", sq(per_norm)),
-                )
-            }
-            1 => {
-                let target = if i % 20 < 10 { cat } else { merch };
-                let ask = split_phrase(
-                    pool,
-                    &["what percent of my spending", "what share of my spending"],
-                    &["what percentage of spending", "portion of my spending"],
-                    &["percent of spending", "share of expenses"],
-                    i,
-                );
-                eval_with_sample(
-                    format!("{ask} {per_phrase} was {target}?"),
-                    &[
-                        select_where(
-                            "sum(amount)",
-                            "transactions",
-                            &format!("flow = 'spending' AND during({})", sq(per_norm)),
-                        ),
-                        select_where(
-                            "sum(amount)",
-                            "transactions",
-                            &format!(
-                                "flow = 'spending' AND during({}) AND about({})",
-                                sq(per_norm),
-                                sq(target)
-                            ),
-                        ),
-                    ],
-                    "($2 / $1) in %",
-                )
-            }
-            2 => {
-                let ask = split_phrase(
-                    pool,
-                    &[
-                        "which people should i reach out to?",
-                        "who should i reconnect with?",
-                    ],
-                    &[
-                        "which friends should i get back in touch with?",
-                        "who haven't i spoken to in a while?",
-                    ],
-                    &[
-                        "any contacts overdue for a catchup?",
-                        "which contacts need a follow up?",
-                    ],
-                    i,
-                );
-                RawSample::simple(
-                    Slice::S1,
-                    format!("{lead} {ask}"),
-                    format!("{SELECT_KW} * FROM people WHERE reconnect = true"),
-                )
-            }
-            3 => {
-                let (ask, order_col) = match i % 3 {
-                    0 => ("what was my longest", "moving DESC"),
-                    1 => ("what was my shortest", "moving ASC"),
-                    _ => ("what was my furthest", "distance DESC"),
-                };
-                RawSample::simple(
-                    Slice::S1,
-                    format!("{ask} {workout} {per_phrase}?"),
-                    format!(
-                        "{SELECT_KW} * FROM workouts WHERE during({}) ORDER BY {order_col} LIMIT 1",
-                        sq(per_norm)
-                    ),
-                )
-            }
-            4 => {
-                let (ask, fn_name, col) = match i % 4 {
-                    0 => ("shortest sleep", "min", "sleep_min"),
-                    1 => ("longest sleep", "max", "sleep_min"),
-                    2 => ("lowest resting heart rate", "min", "resting_hr_bpm"),
-                    _ => ("highest step count", "max", "steps"),
-                };
-                let stem = split_phrase(
-                    pool,
-                    &["what was my", "what is my"],
-                    &["show my", "check my"],
-                    &["find my", "tell me my"],
-                    i,
-                );
-                RawSample::simple(
-                    Slice::S1,
-                    format!("{stem} {ask} {per_phrase}?"),
-                    format!(
-                        "{SELECT_KW} {fn_name}(value) FROM daily_figures WHERE metric = '{col}' AND during({})",
-                        sq(per_norm)
-                    ),
-                )
-            }
-            5 => {
-                if i % 20 < 10 {
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("remind me to call {person} tomorrow"),
-                        format!(
-                            "do(task.add(title={}, due=at('tomorrow')))",
-                            sq(&format!("Call {person}"))
-                        ),
-                    )
-                } else {
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("i just called {person}"),
-                        format!("do(touch.log(people=ref({}), kind=call))", sq(person)),
-                    )
-                }
-            }
-            6 => {
-                let stem = split_phrase(
-                    pool,
-                    &["who is my", "which person is my"],
-                    &["whos my", "tell me who is my"],
-                    &["look up my", "find out who is my"],
-                    i,
-                );
-
-                RawSample::simple(
-                    Slice::S1,
-                    format!("{stem} {role}?"),
-                    format!("{SELECT_KW} * FROM people WHERE about({})", sq(role)),
-                )
-            }
-            7 => {
-                let ask = split_phrase(
-                    pool,
-                    &["when was my last workout?", "when did i last work out?"],
-                    &[
-                        "when was my most recent workout?",
-                        "when did i last go for a run?",
-                    ],
-                    &["last time i exercised?", "most recent exercise session?"],
-                    i,
-                );
-                RawSample::simple(
-                    Slice::S1,
-                    ask.to_owned(),
-                    format!("{SELECT_KW} * FROM workouts ORDER BY start DESC LIMIT 1"),
-                )
-            }
-            8 => RawSample::simple(
-                Slice::S1,
-                format!("when was my last {event}?"),
-                format!(
-                    "{SELECT_KW} * FROM events WHERE about({}) AND start <= at('now') ORDER BY start DESC LIMIT 1",
-                    sq(event)
-                ),
-            ),
-            9 => {
-                let n = 3 + (i % 15);
-                let stem = split_phrase(
-                    pool,
-                    &["what date is", "calculate the date"],
-                    &["which date is", "tell me the date"],
-                    &["what day falls", "find the date"],
-                    i,
-                );
-                RawSample::simple(
-                    Slice::S1,
-                    format!("{stem} {n} days after today?"),
-                    eval_expr(&format!("today() + {n} days")),
-                )
-            }
-            10 => {
-                let (p1_nat, p1_sql) = PERIODS[i % PERIODS.len()];
-                let (p2_nat, p2_sql) = PERIODS[(i + 1) % PERIODS.len()];
-                let ask = split_phrase(
-                    pool,
-                    &[
-                        "how much more did i spend",
-                        "difference in spending between",
-                    ],
-                    &["compare spending difference for", "spending gap between"],
-                    &["spend difference between", "how much less did i spend"],
-                    i,
-                );
-                let u = if ask.contains("between") {
-                    format!("{ask} {p1_nat} and {p2_nat}?")
-                } else {
-                    format!("{ask} {p1_nat} vs {p2_nat}?")
-                };
-                eval_with_sample(
-                    u,
-                    &[
-                        select_where(
-                            "sum(amount)",
-                            "transactions",
-                            &format!("flow = 'spending' AND during({})", sq(p1_sql)),
-                        ),
-                        select_where(
-                            "sum(amount)",
-                            "transactions",
-                            &format!("flow = 'spending' AND during({})", sq(p2_sql)),
-                        ),
-                    ],
-                    "$1 - $2",
-                )
-            }
-            11 => {
-                let doc = pick(pool.docs, i);
-                let task = pick(pool.tasks, i);
-                if i % 2 == 0 {
-                    eval_with_sample(
-                        format!("how many days until my {doc} expires?"),
-                        &[select_where(
-                            "expires",
-                            "documents",
-                            &format!("ref({})", sq(doc)),
-                        )],
-                        "$1 - today()",
-                    )
-                } else {
-                    eval_with_sample(
-                        format!("how many days left until {task} is due?"),
-                        &[select_where("due", "tasks", &format!("ref({})", sq(task)))],
-                        "$1 - today()",
-                    )
-                }
-            }
-            12 => {
-                if i % 2 == 0 {
-                    eval_with_sample(
-                        format!("how many miles was my last {workout}?"),
-                        &[format!(
-                            "{SELECT_KW} distance FROM workouts WHERE about({}) ORDER BY start DESC LIMIT 1",
-                            sq(workout)
-                        )],
-                        "$1 in mi",
-                    )
-                } else {
-                    eval_with_sample(
-                        format!("how many minutes was my last {workout}?"),
-                        &[format!(
-                            "{SELECT_KW} moving FROM workouts WHERE about({}) ORDER BY start DESC LIMIT 1",
-                            sq(workout)
-                        )],
-                        "$1 in min",
-                    )
-                }
-            }
-            _ => {
-                let ask = split_phrase(
-                    pool,
-                    &["what was my average daily steps", "average steps per day"],
-                    &["how many steps per day did i average", "daily step average"],
-                    &[
-                        "what are my average daily steps",
-                        "steps per day on average",
-                    ],
-                    i,
-                );
-                eval_with_sample(
-                    format!("{lead} {ask} {per_phrase}?"),
-                    &[select_where(
-                        "sum(value)",
-                        "daily_figures",
-                        &format!("metric = 'steps' AND during({})", sq(per_norm)),
-                    )],
-                    &format!("$1 / days({})", sq(per_norm)),
-                )
-            }
-        };
-        out.push(ex);
-    }
-}
-
-fn build_round10_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSample>) {
-    const PERIODS: &[(&str, &str)] = &[
-        ("this month", "this month"),
-        ("last month", "last month"),
-        ("this week", "this week"),
-        ("last week", "last week"),
-    ];
-    for i in 0..count {
-        let lead = pick(pool.leadins, i);
-        let cat = pick(pool.categories, i);
-        let merch = pick(pool.merchants, i);
-        let note = pick(pool.notes, i);
-        let task = pick(pool.tasks, i);
-        let person = pick(pool.people_a, i);
-        let (per_phrase, per_norm) = PERIODS[i % PERIODS.len()];
-        let ex = match i % 10 {
-            0 => {
-                let (ord, dir) = if i % 20 < 10 {
-                    ("first", "ASC")
-                } else {
-                    ("last", "DESC")
-                };
-                let stem = split_phrase(
-                    pool,
-                    &["what time does my", "when does my"],
-                    &["what hour does my", "when is my"],
-                    &["at what time is my", "find when my"],
-                    i,
-                );
-                let noun = split_phrase(
-                    pool,
-                    &["event start", "meeting start"],
-                    &["appointment start", "session begin"],
-                    &["calendar item start", "booking begin"],
-                    i,
-                );
-                let day = ["today", "tomorrow", "friday", "monday", "this weekend"][i % 5];
-                RawSample::simple(
-                    Slice::S1,
-                    format!("{stem} {ord} {noun} {day}?"),
-                    format!(
-                        "{SELECT_KW} * FROM events WHERE during({}) ORDER BY start {dir} LIMIT 1",
-                        sq(day)
-                    ),
-                )
-            }
-            1 => {
-                let (ask, metric, dir) = match i % 4 {
-                    0 => (
-                        split_phrase(
-                            pool,
-                            &[
-                                "which day did i walk the most?",
-                                "what was my highest step count day?",
-                            ],
-                            &["what day had my top steps?", "peak daily steps day?"],
-                            &["best walking day by steps?", "maximum step day?"],
-                            i,
-                        ),
-                        "steps",
-                        "DESC",
-                    ),
-                    1 => (
-                        split_phrase(
-                            pool,
-                            &[
-                                "which night did i sleep the most?",
-                                "what was my longest sleep ever?",
-                            ],
-                            &["which day had my longest sleep?", "max sleep duration day?"],
-                            &["best night of sleep by hours?", "highest sleep night?"],
-                            i,
-                        ),
-                        "sleep_min",
-                        "DESC",
-                    ),
-                    2 => (
-                        split_phrase(
-                            pool,
-                            &[
-                                "which night did i sleep the least?",
-                                "what was my shortest sleep?",
-                            ],
-                            &[
-                                "which day had my shortest sleep?",
-                                "min sleep duration day?",
-                            ],
-                            &["least sleep on any night?", "lowest sleep night?"],
-                            i,
-                        ),
-                        "sleep_min",
-                        "ASC",
-                    ),
-                    _ => (
-                        split_phrase(
-                            pool,
-                            &[
-                                "what was my lowest resting heart rate ever?",
-                                "minimum resting heart rate day?",
-                            ],
-                            &[
-                                "which day had my lowest resting heart rate?",
-                                "lowest rhr recorded?",
-                            ],
-                            &[
-                                "smallest resting heart rate reading?",
-                                "min heart rate day?",
-                            ],
-                            i,
-                        ),
-                        "resting_hr_bpm",
-                        "ASC",
-                    ),
-                };
-                RawSample::simple(
-                    Slice::S1,
-                    format!("{lead} {ask}"),
-                    format!(
-                        "{SELECT_KW} day, value FROM daily_figures WHERE metric = '{metric}' ORDER BY value {dir} LIMIT 1"
-                    ),
-                )
-            }
-            2 => {
-                let (ask, dir) = if i % 20 < 10 {
-                    (
-                        split_phrase(
-                            pool,
-                            &[
-                                "in which month did i spend the least?",
-                                "which month had my lowest spending?",
-                            ],
-                            &[
-                                "what month did i spend least?",
-                                "month with smallest total spending?",
-                            ],
-                            &[
-                                "which calendar month cost the least?",
-                                "lowest spend month?",
-                            ],
-                            i,
-                        ),
-                        "ASC",
-                    )
-                } else {
-                    (
-                        split_phrase(
-                            pool,
-                            &[
-                                "in which month did i spend the most?",
-                                "which month had my highest spending?",
-                            ],
-                            &[
-                                "what month did i spend most?",
-                                "month with largest total spending?",
-                            ],
-                            &[
-                                "which calendar month cost the most?",
-                                "highest spend month?",
-                            ],
-                            i,
-                        ),
-                        "DESC",
-                    )
-                };
-                RawSample::simple(
-                    Slice::S1,
-                    format!("{lead} {ask}"),
-                    format!(
-                        "{SELECT_KW} month, sum(amount) FROM transactions WHERE flow = 'spending' GROUP BY month ORDER BY amount {dir} LIMIT 1"
-                    ),
-                )
-            }
-            3 => {
-                let target = if i % 20 < 10 { cat } else { merch };
-                let ask = split_phrase(
-                    pool,
-                    &[
-                        "what percent of my income went to",
-                        "what share of my earnings went to",
-                    ],
-                    &[
-                        "what percentage of my income did i spend on",
-                        "portion of my pay spent on",
-                    ],
-                    &["share of income for", "percent of earnings on"],
-                    i,
-                );
-                eval_with_sample(
-                    format!("{ask} {target} {per_phrase}?"),
-                    &[
-                        select_where(
-                            "sum(amount)",
-                            "transactions",
-                            &format!("flow = 'income' AND during({})", sq(per_norm)),
-                        ),
-                        select_where(
-                            "sum(amount)",
-                            "transactions",
-                            &format!(
-                                "flow = 'spending' AND during({}) AND about({})",
-                                sq(per_norm),
-                                sq(target)
-                            ),
-                        ),
-                    ],
-                    "($2 / $1) in %",
-                )
-            }
-            4 => match i % 3 {
-                0 => {
-                    let amt = [1260, 840, 2400, 1800, 960][i % 5];
-                    let ways = [3, 4, 5, 6][i % 4];
-                    let ask = split_phrase(
-                        pool,
-                        &["split", "divide"],
-                        &["share", "break up"],
-                        &["evenly split", "split up"],
-                        i,
-                    );
-                    let prep = split_phrase(
-                        pool,
-                        &["between", "among"],
-                        &["across", "for"],
-                        &["over", "by"],
-                        i,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ask} {amt} {prep} {ways} people"),
-                        eval_expr(&format!("{amt} / {ways}")),
-                    )
-                }
-                1 => {
-                    let pct = [10, 12, 15, 18, 20][i % 5];
-                    let bill = [840, 1200, 650, 900, 1450][i % 5];
-                    let ask = split_phrase(
-                        pool,
-                        &["what is a", "how much is a"],
-                        &["calculate a", "work out a"],
-                        &["find a", "whats a"],
-                        i,
-                    );
-                    let noun = split_phrase(
-                        pool,
-                        &["tip on", "gratuity on"],
-                        &["service tip on", "tip for"],
-                        &["extra tip on", "tip amount on"],
-                        i,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ask} {pct}% {noun} {bill}?"),
-                        eval_expr(&format!("{pct}% * {bill}")),
-                    )
-                }
-                _ => {
-                    let pct = [10, 15, 18, 20][i % 4];
-                    let bill = [840, 1200, 650, 900][i % 4];
-                    let ways = [2, 3, 4][i % 3];
-                    let ask = split_phrase(
-                        pool,
-                        &["what is a", "calculate a"],
-                        &["how much is a", "work out a"],
-                        &["find a", "give me a"],
-                        i,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ask} {pct}% tip on {bill} split {ways} ways?"),
-                        eval_expr(&format!("({pct}% * {bill}) / {ways}")),
-                    )
-                }
-            },
-            5 => {
-                let (phrase, at_val) = if i % 20 < 10 {
-                    (
-                        split_phrase(
-                            pool,
-                            &["every morning at 7", "each morning at 7am"],
-                            &["daily at 7am", "every day at 07:00"],
-                            &["every morning at 7:00", "each day at 7am"],
-                            i,
-                        ),
-                        "today 07:00",
-                    )
-                } else {
-                    (
-                        split_phrase(
-                            pool,
-                            &["every evening at 8", "each night at 8pm"],
-                            &["daily at 8pm", "every night at 20:00"],
-                            &["every evening at 8:00", "each evening at 8pm"],
-                            i,
-                        ),
-                        "today 20:00",
-                    )
-                };
-                RawSample::simple(
-                    Slice::S1,
-                    format!("remind me to {task} {phrase}"),
-                    format!(
-                        "do(task.add(title={}, due=at({}), rule='FREQ=DAILY'))",
-                        sq(task),
-                        sq(at_val)
-                    ),
-                )
-            }
-            6 => {
-                let ask = split_phrase(
-                    pool,
-                    &["how many days since i last", "days passed since i last"],
-                    &["how long since i last", "number of days since i last"],
-                    &["days ago i last", "how many days back did i"],
-                    i,
-                );
-                if i % 20 < 10 {
-                    eval_with_sample(
-                        format!("{ask} added a note?"),
-                        &[format!(
-                            "{SELECT_KW} created FROM notes ORDER BY created DESC LIMIT 1"
-                        )],
-                        "today() - $1",
-                    )
-                } else {
-                    eval_with_sample(
-                        format!("{ask} added a doc?"),
-                        &[format!(
-                            "{SELECT_KW} created FROM documents ORDER BY created DESC LIMIT 1"
-                        )],
-                        "today() - $1",
-                    )
-                }
-            }
-            7 => {
-                let (ask, span) = match i % 4 {
-                    0 => (
-                        split_phrase(
-                            pool,
-                            &["summarize my week", "weekly summary"],
-                            &["recap this week", "week overview"],
-                            &["sum up this week", "weekly digest"],
-                            i,
-                        ),
-                        "this week",
-                    ),
-                    1 => (
-                        split_phrase(
-                            pool,
-                            &["what happened last week?", "summarize last week"],
-                            &["recap last week", "last week summary"],
-                            &["last week overview", "digest for last week"],
-                            i,
-                        ),
-                        "last week",
-                    ),
-                    2 => (
-                        split_phrase(
-                            pool,
-                            &["summarize today", "today's summary"],
-                            &["daily recap", "recap today"],
-                            &["today overview", "digest for today"],
-                            i,
-                        ),
-                        "today",
-                    ),
-                    _ => (
-                        split_phrase(
-                            pool,
-                            &["summary of this month", "summarize this month"],
-                            &["monthly recap", "this month overview"],
-                            &["month summary", "monthly digest"],
-                            i,
-                        ),
-                        "this month",
-                    ),
-                };
-                RawSample::simple(
-                    Slice::S1,
-                    format!("{lead} {ask}"),
-                    format!("{SELECT_KW} * FROM vault WHERE during({})", sq(span)),
-                )
-            }
-            8 => {
-                let holiday = if i % 20 < 10 { "christmas" } else { "new year" };
-                let ask = split_phrase(
-                    pool,
-                    &["how many weeks until", "weeks until"],
-                    &["how many weeks till", "weeks left before"],
-                    &["weeks remaining until", "count weeks to"],
-                    i,
-                );
-                RawSample::simple(
-                    Slice::S1,
-                    format!("{ask} {holiday}?"),
-                    eval_expr(&format!("(date({}) - today()) in weeks", sq(holiday))),
-                )
-            }
-            _ => match i % 4 {
-                0 => {
-                    let accented = split_phrase(
-                        pool,
-                        &["Ana Diaz", "Tomas Silva"],
-                        &["Chloe Perez", "Jose Garcia"],
-                        &["Ines Costa", "Nuria Gomez"],
-                        i,
-                    );
-                    let ask = split_phrase(
-                        pool,
-                        &["tell me about", "show details for"],
-                        &["look up", "find contact"],
-                        &["who is", "contact info for"],
-                        i,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ask} {accented}"),
-                        format!("{SELECT_KW} * FROM people WHERE ref({})", sq(accented)),
-                    )
-                }
-                1 => {
-                    let note_low = note.to_ascii_lowercase();
-                    let new_title = format!("{note} archive");
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("rename the {note_low} note to {new_title}"),
-                        format!(
-                            "do(note.edit(id=ref({}), title={}))",
-                            sq(&note_low),
-                            sq(&new_title)
-                        ),
-                    )
-                }
-                2 => {
-                    let note_low = note.to_ascii_lowercase();
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("star the {note_low} note"),
-                        format!("do(flag.set/starred(id=ref({})))", sq(&note_low)),
-                    )
-                }
-                _ => {
-                    let first = person.split_whitespace().next().unwrap_or(person);
-                    if i % 8 < 4 {
-                        RawSample::simple(
-                            Slice::S1,
-                            format!("move the {task} task to tomorrow"),
-                            format!("do(task.edit(id=ref({}), due=at('tomorrow')))", sq(task)),
-                        )
-                    } else {
-                        RawSample::simple(
-                            Slice::S1,
-                            format!("what is {first}'s phone number?"),
-                            format!("{SELECT_KW} * FROM people WHERE ref({})", sq(first)),
-                        )
-                    }
-                }
-            },
-        };
-        out.push(ex);
-    }
-}
-
 fn eval_with_sample(user_text: String, bindings: &[String], expr: &str) -> RawSample {
     let refs: Vec<&str> = bindings.iter().map(String::as_str).collect();
     RawSample::simple(Slice::S1, user_text, eval_with(&refs, expr))
@@ -5242,6 +4286,10 @@ fn dedup_utterance(pool: &SplitPool, text: &str, salt: usize) -> String {
         "cancel ",
         "complete ",
         "mark ",
+        "difference ",
+        "compare ",
+        "change ",
+        "extra ",
     ]
     .iter()
     .any(|p| lower.starts_with(p));
@@ -5266,7 +4314,141 @@ fn dedup_utterance(pool: &SplitPool, text: &str, salt: usize) -> String {
     }
 }
 
-fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSample>) {
+fn make_vault_match(kind: &str, title: &str, detail: &str) -> centraid_assist::ground::VaultMatch {
+    centraid_assist::ground::VaultMatch {
+        handle: String::new(),
+        kind: kind.to_owned(),
+        entity_id: String::new(),
+        title: title.to_owned(),
+        detail: detail.to_owned(),
+        overlap_words: Vec::new(),
+    }
+}
+
+fn assign_match_handles(matches: &mut [centraid_assist::ground::VaultMatch]) {
+    for (idx, m) in matches.iter_mut().enumerate() {
+        m.handle = format!("@m{}", idx + 1);
+    }
+}
+
+fn distractor_pool_item(pool: &SplitPool, idx: usize) -> centraid_assist::ground::VaultMatch {
+    match idx % 9 {
+        0 => make_vault_match("person", pick(pool.people_a, idx), ""),
+        1 => make_vault_match("task", &cap_first(pick(pool.tasks, idx)), "open"),
+        2 => make_vault_match("event", pick(pool.events, idx), ""),
+        3 => make_vault_match("note", pick(pool.notes, idx), ""),
+        4 => make_vault_match("document", pick(pool.docs, idx), ""),
+        5 => make_vault_match("transaction", pick(pool.merchants, idx), "merchant"),
+        6 => make_vault_match("album", pick(pool.places, idx), ""),
+        7 => make_vault_match("folder", pick(pool.folders, idx), ""),
+        _ => make_vault_match("category", &cap_first(pick(pool.categories, idx)), ""),
+    }
+}
+
+fn random_distractor_matches(
+    pool: &SplitPool,
+    rng: &mut SeededRng,
+    user_text: &str,
+) -> Vec<centraid_assist::ground::VaultMatch> {
+    let lower = user_text.to_ascii_lowercase();
+    let want = 1 + rng.gen_range(4);
+    let mut out = Vec::with_capacity(want);
+    for attempt in 0..(want * 4) {
+        if out.len() >= want {
+            break;
+        }
+        let d = distractor_pool_item(pool, rng.gen_range(97) + attempt);
+        let title_lower = d.title.to_ascii_lowercase();
+        let collides = title_lower
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w.len() >= 3 && lower.contains(w));
+        if !collides
+            && !out.iter().any(|x: &centraid_assist::ground::VaultMatch| {
+                x.kind == d.kind && x.title == d.title
+            })
+        {
+            out.push(d);
+        }
+    }
+    assign_match_handles(&mut out);
+    out
+}
+
+fn build_matches_with_target(
+    pool: &SplitPool,
+    rng: &mut SeededRng,
+    target: centraid_assist::ground::VaultMatch,
+) -> (Vec<centraid_assist::ground::VaultMatch>, u8) {
+    let n_dist = 1 + rng.gen_range(4);
+    let mut items = Vec::with_capacity(n_dist + 1);
+    for attempt in 0..(n_dist * 3) {
+        if items.len() >= n_dist {
+            break;
+        }
+        let d = distractor_pool_item(pool, rng.gen_range(113) + attempt);
+        if d.title != target.title
+            && !items.iter().any(|x: &centraid_assist::ground::VaultMatch| {
+                x.kind == d.kind && x.title == d.title
+            })
+        {
+            items.push(d);
+        }
+    }
+    let pos = rng.gen_range(items.len() + 1).min(5);
+    let mut all = items;
+    if pos >= all.len() {
+        all.push(target);
+    } else {
+        all.insert(pos, target);
+    }
+    if all.len() > 6 {
+        all.truncate(6);
+    }
+    assign_match_handles(&mut all);
+    (all, (pos + 1) as u8)
+}
+
+fn inject_mobile_typo(text: &str, seed: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() < 4 {
+        return text.to_owned();
+    }
+    let mut best_word: Option<(usize, usize)> = None;
+    let mut start = 0usize;
+    for (idx, &ch) in chars.iter().enumerate() {
+        if !ch.is_ascii_alphabetic() {
+            if idx - start >= 4 && best_word.is_none_or(|(bs, be)| idx - start > be - bs) {
+                best_word = Some((start, idx));
+            }
+            start = idx + 1;
+        }
+    }
+    if chars.len() - start >= 4 && best_word.is_none_or(|(bs, be)| chars.len() - start > be - bs) {
+        best_word = Some((start, chars.len()));
+    }
+    let Some((ws, we)) = best_word else {
+        return text.to_owned();
+    };
+    let mut out = chars.clone();
+    let mid = ws + 1 + (seed % (we - ws - 2).max(1));
+    if seed.is_multiple_of(2)
+        && mid + 1 < we
+        && out[mid].is_ascii_alphabetic()
+        && out[mid + 1].is_ascii_alphabetic()
+    {
+        out.swap(mid, mid + 1);
+    } else if out.len() > 4 && mid < we {
+        out.remove(mid);
+    }
+    out.into_iter().collect()
+}
+
+fn build_v22_grounded_and_contrastives(
+    pool: &SplitPool,
+    count: usize,
+    rng: &mut SeededRng,
+    out: &mut Vec<RawSample>,
+) {
     const MONTHS: &[(&str, &str)] = &[
         ("January", "january"),
         ("February", "february"),
@@ -5280,219 +4462,384 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
         ("October", "october"),
         ("November", "november"),
         ("December", "december"),
-        ("Jan", "january"),
-        ("Feb", "february"),
-        ("Apr", "april"),
-        ("Aug", "august"),
-        ("Sep", "september"),
-        ("Sept", "september"),
-        ("Oct", "october"),
-        ("Nov", "november"),
-        ("Dec", "december"),
     ];
-    for i in 0..count {
-        let step = i / 10;
-        let cat = pick(pool.categories, step + 1);
-        let merch = pick(pool.merchants, step + 3);
-        let person = pick(pool.people_a, step + 5);
-        let task = pick(pool.tasks, step + 7);
-        let event = pick(pool.events, step + 11);
-        let (m_disp, m_canon) = MONTHS[(step * 3 + i) % MONTHS.len()];
+    const WEIGHTS: &[&str] = &["64.2", "68.5", "71.6", "72.4", "74.8", "79.3", "81.0"];
 
-        let ex = match i % 10 {
-            0 | 1 => {
-                let (utt, where_clause) = match step % 5 {
-                    0 => (
-                        split_phrase(
-                            pool,
-                            &[
-                                "what is my busiest day this week?",
-                                "which day this week has the most events?",
-                            ],
-                            &[
-                                "what's the most crowded day this week?",
-                                "which day has the most meetings this week?",
-                            ],
-                            &[
-                                "what is my heaviest schedule day this week?",
-                                "which day is busiest this week?",
-                            ],
-                            step,
-                        )
-                        .to_owned(),
-                        Some("during('this week')".to_owned()),
-                    ),
-                    1 => (
-                        split_phrase(
-                            pool,
-                            &[
-                                "which day has the most events next week?",
-                                "what is my busiest day next week?",
-                            ],
-                            &[
-                                "show events per day next week",
-                                "which day next week is busiest?",
-                            ],
-                            &[
-                                "count events by day next week",
-                                "what is my busiest calendar day next week?",
-                            ],
-                            step,
-                        )
-                        .to_owned(),
-                        Some("during('next week')".to_owned()),
-                    ),
-                    2 => (
-                        split_phrase(
-                            pool,
-                            &["which day has the most events?", "what is my busiest day?"],
-                            &[
-                                "what's my busiest day on my calendar?",
-                                "which day has peak events?",
-                            ],
-                            &["show events grouped by day", "which day is most packed?"],
-                            step,
-                        )
-                        .to_owned(),
-                        None,
-                    ),
-                    3 => {
-                        let ask = split_phrase(
-                            pool,
-                            &["what is my busiest day in", "which day is busiest in"],
-                            &[
-                                "which day has the most events in",
-                                "what's my busiest calendar day in",
-                            ],
-                            &[
-                                "which day has the most meetings in",
-                                "busiest schedule day in",
-                            ],
-                            step,
-                        );
-                        (
-                            format!("{ask} {m_disp}?"),
-                            Some(format!("during({})", sq(m_canon))),
-                        )
-                    }
-                    _ => {
-                        let ask = split_phrase(
-                            pool,
-                            &["show events per day during", "count events by day in"],
-                            &["group events by day for", "how many events each day in"],
-                            &["daily event count for", "show daily schedule load in"],
-                            step,
-                        );
-                        (
-                            format!("{ask} {m_disp}?"),
-                            Some(format!("during({})", sq(m_canon))),
-                        )
-                    }
-                };
-                let stmt = match where_clause {
-                    Some(w) => select_where("day, count(*)", "events", &w),
-                    None => format!("{SELECT_KW} day, count(*) FROM events GROUP BY day"),
-                };
-                let final_stmt = if stmt.contains("GROUP BY") {
-                    stmt
+    for i in 0..count {
+        let step = i / 24;
+        let person = pick(pool.people_a, step + 1);
+        let person2 = pick(pool.people_a, step + 3);
+        let task = pick(pool.tasks, step + 2);
+        let task2 = pick(pool.tasks, step + 5);
+        let event = pick(pool.events, step + 1);
+        let note = pick(pool.notes, step + 4);
+        let doc = pick(pool.docs, step + 2);
+        let merch = pick(pool.merchants, step + 3);
+        let cat = pick(pool.categories, step + 1);
+        let place = pick(pool.places, step + 2);
+        let folder = pick(pool.folders, step + 1);
+        let (m_disp, m_canon) = MONTHS[(step * 7 + i) % MONTHS.len()];
+        let (m2_disp, m2_canon) = MONTHS[(step * 7 + i + 1) % MONTHS.len()];
+        let weight = WEIGHTS[step % WEIGHTS.len()];
+        let use_typo = i % 24 < 3;
+
+        let ex = match i % 24 {
+            0 => {
+                let (matches, slot) = build_matches_with_target(
+                    pool,
+                    rng,
+                    make_vault_match("transaction", merch, "merchant"),
+                );
+                let merch_q = if use_typo {
+                    inject_mobile_typo(merch, step)
                 } else {
-                    format!("{stmt} GROUP BY day")
+                    merch.to_owned()
                 };
-                RawSample::simple(Slice::S1, utt, final_stmt)
+                let ask = format!("how much did I spend at {merch_q} in {m_disp}?");
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    ask,
+                    select_where(
+                        "sum(amount)",
+                        "transactions",
+                        &format!(
+                            "flow = 'spending' AND about(@m{slot}) AND during({})",
+                            sq(m_canon)
+                        ),
+                    ),
+                );
+                r.matches = matches;
+                r
             }
-            2 | 3 => match step % 6 {
-                0 => {
-                    let ask = split_phrase(
-                        pool,
-                        &["what was my total spending in", "how much did I spend in"],
-                        &["what were my expenses for", "what did I spend during"],
-                        &["how much money went out in", "show spending total for"],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ask} {m_disp}?"),
-                        select_where(
-                            "sum(amount)",
-                            "transactions",
-                            &format!("flow = 'spending' AND during({})", sq(m_canon)),
-                        ),
-                    )
-                }
-                1 => {
-                    let ask = split_phrase(
-                        pool,
-                        &[
-                            "break down spending by category in",
-                            "show category breakdown for",
-                        ],
-                        &[
-                            "what did I spend per category during",
-                            "list spending by category in",
-                        ],
-                        &[
-                            "how much went to each category in",
-                            "group spending by category for",
-                        ],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ask} {m_disp}?"),
-                        format!(
-                            "{} GROUP BY category",
-                            select_where(
-                                "category, sum(amount)",
-                                "transactions",
-                                &format!("flow = 'spending' AND during({})", sq(m_canon)),
-                            )
-                        ),
-                    )
-                }
-                2 => {
-                    let ask = split_phrase(
-                        pool,
-                        &["what's on my calendar for", "show events in"],
-                        &["what is my schedule during", "show my calendar for"],
-                        &["what meetings are planned in", "what do I have in"],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ask} {m_disp}?"),
-                        select_where("*", "events", &format!("during({})", sq(m_canon))),
-                    )
-                }
-                3 => {
-                    let ask = split_phrase(
-                        pool,
-                        &["what tasks are due in", "show reminders due during"],
-                        &["show open tasks for", "what is due in"],
-                        &["check open tasks in", "list reminders for"],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ask} {m_disp}?"),
+            1 => {
+                let (matches, slot) = build_matches_with_target(
+                    pool,
+                    rng,
+                    make_vault_match("transaction", merch, "merchant"),
+                );
+                let ph = split_phrase(
+                    pool,
+                    &["biggest purchase in", "largest expense in"],
+                    &["highest buy in", "priciest purchase in"],
+                    &["top spend during", "costliest charge in"],
+                    step,
+                );
+                let ex_kw = split_phrase(
+                    pool,
+                    &["apart from", "excluding"],
+                    &["other than", "except"],
+                    &["leaving out", "skipping"],
+                    step,
+                );
+                let merch_q = if use_typo {
+                    inject_mobile_typo(merch, step + 1)
+                } else {
+                    merch.to_owned()
+                };
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    format!("{ph} {m_disp} {ex_kw} {merch_q}"),
+                    format!(
+                        "{} ORDER BY amount DESC LIMIT 1",
                         select_where(
                             "*",
-                            "tasks",
-                            &format!("status = 'open' AND during({})", sq(m_canon)),
-                        ),
-                    )
-                }
-                4 => {
-                    let ask = split_phrase(
-                        pool,
-                        &["how much did I spend on", "what was my spending on"],
-                        &["how much money did I spend on", "show expenses for"],
-                        &["what did I pay for", "total spend on"],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ask} {cat} in {m_disp}?"),
-                        select_where(
+                            "transactions",
+                            &format!(
+                                "flow = 'spending' AND during({}) AND NOT about(@m{slot})",
+                                sq(m_canon)
+                            ),
+                        )
+                    ),
+                );
+                r.matches = matches;
+                r
+            }
+            2 => {
+                let (matches, slot) =
+                    build_matches_with_target(pool, rng, make_vault_match("album", place, ""));
+                let place_q = if use_typo {
+                    inject_mobile_typo(place, step)
+                } else {
+                    place.to_owned()
+                };
+                let ph = split_phrase(
+                    pool,
+                    &["show my", "pull up my"],
+                    &["open my", "find my"],
+                    &["list my", "bring up my"],
+                    step,
+                );
+                let noun = split_phrase(pool, &["photos"], &["pics"], &["snaps"], step);
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    format!("{ph} {place_q} {noun}"),
+                    select_where("*", "photos", &format!("in_album = ref(@m{slot})")),
+                );
+                r.matches = matches;
+                r
+            }
+            3 => {
+                let (matches, slot) =
+                    build_matches_with_target(pool, rng, make_vault_match("notebook", place, ""));
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    format!("notes in my {place} notebook"),
+                    select_where("*", "notes", &format!("in_notebook = ref(@m{slot})")),
+                );
+                r.matches = matches;
+                r
+            }
+            4 => {
+                let (matches, slot) =
+                    build_matches_with_target(pool, rng, make_vault_match("folder", folder, ""));
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    format!("documents inside the {folder} folder"),
+                    select_where("*", "documents", &format!("in_folder = ref(@m{slot})")),
+                );
+                r.matches = matches;
+                r
+            }
+            5 => {
+                let (matches, slot) =
+                    build_matches_with_target(pool, rng, make_vault_match("task_list", folder, ""));
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    format!("open reminders on my {folder} list"),
+                    select_where(
+                        "*",
+                        "tasks",
+                        &format!("status = 'open' AND in_list = ref(@m{slot})"),
+                    ),
+                );
+                r.matches = matches;
+                r
+            }
+            6 => {
+                let (matches, slot) = build_matches_with_target(
+                    pool,
+                    rng,
+                    make_vault_match("task", &cap_first(task), "open"),
+                );
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    format!("subtasks under {}", cap_first(task)),
+                    select_where("*", "tasks", &format!("parent_task = ref(@m{slot})")),
+                );
+                r.matches = matches;
+                r
+            }
+            7 => {
+                let (matches, slot) =
+                    build_matches_with_target(pool, rng, make_vault_match("person", person, ""));
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    format!("reminders about {person}"),
+                    select_where("*", "tasks", &format!("about_person = ref(@m{slot})")),
+                );
+                r.matches = matches;
+                r
+            }
+            8 => {
+                let (matches, slot) =
+                    build_matches_with_target(pool, rng, make_vault_match("person", person, ""));
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    format!("notes about {person}"),
+                    select_where("*", "notes", &format!("about_person = ref(@m{slot})")),
+                );
+                r.matches = matches;
+                r
+            }
+            9 => {
+                let (matches, slot) =
+                    build_matches_with_target(pool, rng, make_vault_match("person", person, ""));
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    format!("events with {person} in {m_disp}"),
+                    select_where(
+                        "*",
+                        "events",
+                        &format!("with_person = ref(@m{slot}) AND during({})", sq(m_canon)),
+                    ),
+                );
+                r.matches = matches;
+                r
+            }
+            10 => {
+                let topic = split_phrase(
+                    pool,
+                    &[
+                        "snake plant",
+                        "door buzzer",
+                        "coffee grind",
+                        "warranty code",
+                    ],
+                    &[
+                        "fern watering",
+                        "gate code hint",
+                        "tea steep time",
+                        "serial lookup",
+                    ],
+                    &[
+                        "cactus care",
+                        "intercom steps",
+                        "filter size",
+                        "return window",
+                    ],
+                    step,
+                );
+                let detail = split_phrase(
+                    pool,
+                    &[
+                        "only when soil is dry",
+                        "ring twice after 8pm",
+                        "medium fine grind",
+                        "valid next autumn",
+                    ],
+                    &[
+                        "mist leaves weekly",
+                        "press hash then 4",
+                        "steep three minutes",
+                        "stored on receipt",
+                    ],
+                    &[
+                        "bright indirect light",
+                        "hold buzzer button",
+                        "use cone filter",
+                        "thirty day return",
+                    ],
+                    step,
+                );
+                let (matches, slot) =
+                    build_matches_with_target(pool, rng, make_vault_match("note", note, detail));
+                let ask_lead = split_phrase(
+                    pool,
+                    &["what does my note say about", "check my note for"],
+                    &["what did I jot down about", "read the note mentioning"],
+                    &["find what I wrote on", "what's in my note regarding"],
+                    step,
+                );
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    format!("{ask_lead} {topic}?"),
+                    select_where("*", "notes", &format!("about(@m{slot})")),
+                );
+                r.matches = matches;
+                r
+            }
+            11 => {
+                let (matches, slot) = build_matches_with_target(
+                    pool,
+                    rng,
+                    make_vault_match("task", &cap_first(task), "open"),
+                );
+                let ph = split_phrase(
+                    pool,
+                    &["push", "move"],
+                    &["reschedule", "shift"],
+                    &["bump", "delay"],
+                    step,
+                );
+                let mut r = RawSample::simple(
+                    Slice::S4,
+                    format!("{ph} the {task} reminder to Friday"),
+                    format!("do(task.edit(id=ref(@m{slot}), due=at('friday')))"),
+                );
+                r.matches = matches;
+                r
+            }
+            12 => {
+                let (matches, slot) = build_matches_with_target(
+                    pool,
+                    rng,
+                    make_vault_match("task", &cap_first(task2), "open"),
+                );
+                let ph = split_phrase(
+                    pool,
+                    &["tick off", "mark done"],
+                    &["complete", "check off"],
+                    &["finish up", "close out"],
+                    step,
+                );
+                let mut r = RawSample::simple(
+                    Slice::S4,
+                    format!("{ph} {task2}"),
+                    format!("do(task.complete(id=ref(@m{slot})))"),
+                );
+                r.matches = matches;
+                r
+            }
+            13 => {
+                let (matches, slot) =
+                    build_matches_with_target(pool, rng, make_vault_match("event", event, ""));
+                let mut r = RawSample::simple(
+                    Slice::S4,
+                    format!("move {event} to tomorrow at 3pm"),
+                    format!("do(event.edit(id=ref(@m{slot}), starts=at('tomorrow 15:00')))"),
+                );
+                r.matches = matches;
+                r
+            }
+            14 => {
+                let mut r = match step % 4 {
+                    0 => {
+                        let ph = split_phrase(
+                            pool,
+                            &["make that", "switch that to", "change it to"],
+                            &["try that for", "update it to"],
+                            &["show that for", "rerun for"],
+                            step,
+                        );
+                        let mut s = RawSample::simple(
+                            Slice::S12,
+                            format!("{ph} {m2_disp}"),
+                            select_where(
+                                "sum(amount)",
+                                "transactions",
+                                &format!(
+                                    "flow = 'spending' AND about({}) AND during({})",
+                                    sq(merch),
+                                    sq(m2_canon)
+                                ),
+                            ),
+                        );
+                        s.prev_stmt = Some(select_where(
+                            "sum(amount)",
+                            "transactions",
+                            &format!(
+                                "flow = 'spending' AND about({}) AND during({})",
+                                sq(merch),
+                                sq(m_canon)
+                            ),
+                        ));
+                        s
+                    }
+                    1 => {
+                        let ph = split_phrase(
+                            pool,
+                            &["and the month after?", "what about the following month?"],
+                            &[
+                                "same for the next month?",
+                                "how about the month after that?",
+                            ],
+                            &["and one month later?", "check the month right after?"],
+                            step,
+                        );
+                        let mut s = RawSample::simple(
+                            Slice::S12,
+                            ph.to_owned(),
+                            select_where(
+                                "sum(amount)",
+                                "transactions",
+                                &format!(
+                                    "flow = 'spending' AND about({}) AND during({})",
+                                    sq(cat),
+                                    sq(m2_canon)
+                                ),
+                            ),
+                        );
+                        s.prev_stmt = Some(select_where(
                             "sum(amount)",
                             "transactions",
                             &format!(
@@ -5500,1100 +4847,459 @@ fn build_v20_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSampl
                                 sq(cat),
                                 sq(m_canon)
                             ),
-                        ),
-                    )
+                        ));
+                        s
+                    }
+                    2 => {
+                        let ph = split_phrase(
+                            pool,
+                            &["where is it?", "what's the location for it?"],
+                            &["where is that happening?", "where do we meet for it?"],
+                            &["what place is that at?", "where is that one?"],
+                            step,
+                        );
+                        let mut s = RawSample::simple(
+                            Slice::S12,
+                            ph.to_owned(),
+                            select_where("*", "events", "ref(it)"),
+                        );
+                        s.focus = Some(("event".to_owned(), event.to_owned()));
+                        s
+                    }
+                    _ => {
+                        let ph = split_phrase(
+                            pool,
+                            &["push it an hour later", "move it 1 hour later"],
+                            &["shift that back by 1 hour", "bump it by an hour"],
+                            &["delay that one by an hour", "slide it 1 hour later"],
+                            step,
+                        );
+                        let mut s = RawSample::simple(
+                            Slice::S12,
+                            ph.to_owned(),
+                            "do(event.edit(id=ref(it), shift=interval '1 hour'))".to_owned(),
+                        );
+                        s.focus = Some(("event".to_owned(), event.to_owned()));
+                        s
+                    }
+                };
+                r.matches = random_distractor_matches(pool, rng, &r.user_text);
+                r
+            }
+            15 => {
+                let ask = match pool.split_tag {
+                    "tr" => {
+                        if step % 2 == 0 {
+                            format!("i was {weight} kg on the scales today")
+                        } else {
+                            format!("weighed {weight} kg this morning")
+                        }
+                    }
+                    "va" => {
+                        if step % 2 == 0 {
+                            format!("scales read {weight} kg today")
+                        } else {
+                            format!("my weight was {weight} kg today")
+                        }
+                    }
+                    _ => {
+                        if step % 2 == 0 {
+                            format!("stepped on the scale at {weight} kg today")
+                        } else {
+                            format!("logged scale weight {weight} kg today")
+                        }
+                    }
+                };
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    ask,
+                    format!(
+                        "do(measurement.log(value={weight}, metric='weight_kg', day=at('today')))"
+                    ),
+                );
+                r.matches = random_distractor_matches(pool, rng, &r.user_text);
+                r
+            }
+            16 => {
+                let (period_txt, period_ir) = if step % 2 == 0 {
+                    ("this week", "this week")
+                } else {
+                    ("next week", "next week")
+                };
+                let ask = match pool.split_tag {
+                    "tr" => {
+                        if step % 2 == 0 {
+                            format!("which day {period_txt} am I busiest?")
+                        } else {
+                            format!("busiest day {period_txt}")
+                        }
+                    }
+                    "va" => {
+                        if step % 2 == 0 {
+                            format!("what's my packed day {period_txt}?")
+                        } else {
+                            format!("most crowded day {period_txt}")
+                        }
+                    }
+                    _ => {
+                        if step % 2 == 0 {
+                            format!("which day has the most on {period_txt}?")
+                        } else {
+                            format!("heaviest calendar day {period_txt}")
+                        }
+                    }
+                };
+                let mut r = RawSample::simple(
+                    Slice::S1,
+                    ask,
+                    select_where(
+                        "day, count(*)",
+                        "events",
+                        &format!("during({}) GROUP BY day", sq(period_ir)),
+                    ),
+                );
+                r.matches = random_distractor_matches(pool, rng, &r.user_text);
+                r
+            }
+            17 => {
+                let ask = match step % 4 {
+                    0 => format!("email {person} that the {doc} is done"),
+                    1 => format!("text {person2} that dinner is sorted"),
+                    2 => format!("send {person} a message saying the {task} is finished"),
+                    _ => format!("whatsapp {person2} that the {folder} is ready"),
+                };
+                let mut r = RawSample::simple(Slice::S2, ask, "CHAT()".to_owned());
+                r.matches = random_distractor_matches(pool, rng, &r.user_text);
+                r
+            }
+            18 => {
+                let ask = split_phrase(
+                    pool,
+                    &[
+                        "how do i connect my printer to the wifi?",
+                        "why does my wifi take so long to connect?",
+                        "tips for improving home wifi signal",
+                    ],
+                    &[
+                        "how can i stop my laptop dropping wifi?",
+                        "why is my wifi connection unstable?",
+                        "how to troubleshoot slow wifi at home",
+                    ],
+                    &[
+                        "why won't my tablet stay on wifi?",
+                        "how to fix weak wifi in the bedroom?",
+                        "reasons a router keeps losing wifi",
+                    ],
+                    step,
+                )
+                .to_owned();
+                let mut r = RawSample::simple(Slice::S2, ask, "CHAT()".to_owned());
+                r.matches = random_distractor_matches(pool, rng, &r.user_text);
+                r
+            }
+            19 => {
+                let mut r = match step % 3 {
+                    0 => {
+                        let ask = split_phrase(
+                            pool,
+                            &[
+                                "show high priority open reminders",
+                                "which open tasks are high priority?",
+                            ],
+                            &[
+                                "list top priority unfinished reminders",
+                                "which pending reminders are marked urgent?",
+                            ],
+                            &[
+                                "find priority 1 open reminders",
+                                "what urgent open tasks do I have?",
+                            ],
+                            step,
+                        )
+                        .to_owned();
+                        RawSample::simple(
+                            Slice::S1,
+                            ask,
+                            select_where("*", "tasks", "status = 'open' AND priority = 1"),
+                        )
+                    }
+                    1 => {
+                        let (matches, slot) = build_matches_with_target(
+                            pool,
+                            rng,
+                            make_vault_match("category", &cap_first(cat), ""),
+                        );
+                        let mut s = RawSample::simple(
+                            Slice::S1,
+                            format!("what's my budget for {cat}?"),
+                            select_where("*", "budgets", &format!("about(@m{slot})")),
+                        );
+                        s.matches = matches;
+                        s
+                    }
+                    _ => {
+                        let (matches, slot) = build_matches_with_target(
+                            pool,
+                            rng,
+                            make_vault_match("document", doc, ""),
+                        );
+                        let mut s = RawSample::simple(
+                            Slice::S1,
+                            format!("find {doc} in my documents"),
+                            select_where("*", "documents", &format!("about(@m{slot})")),
+                        );
+                        s.matches = matches;
+                        s
+                    }
+                };
+                if r.matches.is_empty() {
+                    r.matches = random_distractor_matches(pool, rng, &r.user_text);
                 }
-                _ => {
-                    let ask = split_phrase(
-                        pool,
-                        &["May I ask a general question?", "What may happen tomorrow?"],
-                        &[
-                            "May I request a short explanation?",
-                            "What could march on like this?",
-                        ],
-                        &[
-                            "May I ask for a writing tip?",
-                            "Do people march in parades?",
-                        ],
-                        step,
-                    );
-                    RawSample::simple(Slice::S1, ask.to_owned(), "CHAT()".to_owned())
-                }
-            },
-            4 => match step % 3 {
+                r
+            }
+            20 => match step % 3 {
                 0 => {
-                    let win = split_phrase(
-                        pool,
-                        &["tomorrow", "today"],
-                        &["next Monday", "Friday"],
-                        &["this week", "next week"],
-                        step,
-                    );
                     let ask = split_phrase(
                         pool,
                         &[
-                            "what time does my first event start",
-                            "what is my first meeting",
+                            "what's my average daily steps this month?",
+                            "average steps per day this month",
                         ],
-                        &["what is my earliest event on", "first thing scheduled for"],
                         &[
-                            "when does the first event begin",
-                            "show my opening event for",
+                            "mean daily steps for this month",
+                            "how many steps a day am I averaging this month?",
                         ],
-                        step / 3,
-                    );
-                    let win_low = win.to_ascii_lowercase();
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ask} {win}?"),
-                        format!(
-                            "{} ORDER BY start ASC LIMIT 1",
-                            select_where("*", "events", &format!("during({})", sq(&win_low)))
-                        ),
+                        &[
+                            "daily step average this month?",
+                            "steps averaged per day this month",
+                        ],
+                        step,
                     )
+                    .to_owned();
+                    let mut r = eval_with_sample(
+                        ask,
+                        &[select_where(
+                            "sum(value)",
+                            "daily_figures",
+                            "metric = 'steps' AND during('this month')",
+                        )],
+                        "$1 / days('this month')",
+                    );
+                    r.matches = random_distractor_matches(pool, rng, &r.user_text);
+                    r
                 }
                 1 => {
-                    let win = split_phrase(
+                    let (matches, slot) = build_matches_with_target(
                         pool,
-                        &["today", "tomorrow"],
-                        &["this week", "Friday"],
-                        &["next Monday", "Wednesday"],
-                        step,
+                        rng,
+                        make_vault_match("category", &cap_first(cat), ""),
                     );
-                    let ask = split_phrase(
-                        pool,
-                        &["what is my last event", "when does my final meeting end"],
-                        &["what is my latest event on", "last thing on my calendar"],
-                        &["show my closing event for", "what is my final appointment"],
-                        step / 3,
-                    );
-                    let win_low = win.to_ascii_lowercase();
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ask} {win}?"),
-                        format!(
-                            "{} ORDER BY start DESC LIMIT 1",
-                            select_where("*", "events", &format!("during({})", sq(&win_low)))
-                        ),
-                    )
-                }
-                _ => {
-                    let ask = split_phrase(
-                        pool,
-                        &[
-                            "what is my earliest open task this week?",
-                            "which task is due first this week?",
-                        ],
-                        &[
-                            "what is the next reminder due this week?",
-                            "when is my earliest deadline this week?",
-                        ],
-                        &[
-                            "what open task comes first this week?",
-                            "show my first due task this week",
-                        ],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        ask.to_owned(),
-                        format!(
-                            "{} ORDER BY due ASC LIMIT 1",
-                            select_where("*", "tasks", "status = 'open' AND during('this week')")
-                        ),
-                    )
-                }
-            },
-            5 => match step % 3 {
-                0 => {
-                    let role = split_phrase(
-                        pool,
-                        &["landlord", "accountant", "doctor"],
-                        &["dentist", "yoga teacher", "architect"],
-                        &["mechanic", "trainer", "lawyer"],
-                        step / 3,
-                    );
-                    let ask = split_phrase(
-                        pool,
-                        &["who is my", "find my"],
-                        &["look up my", "do I have a"],
-                        &["show contact for my", "tell me who is my"],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ask} {role}?"),
-                        select_where("*", "people", &format!("about({})", sq(role))),
-                    )
-                }
-                1 => {
-                    let ask = split_phrase(
-                        pool,
-                        &[
-                            "which friends should I reconnect with?",
-                            "who haven't I spoken to lately?",
-                        ],
-                        &[
-                            "which contacts are due for a catch-up?",
-                            "who am I overdue to message?",
-                        ],
-                        &[
-                            "which people should I get back in touch with?",
-                            "who needs a check-in call?",
-                        ],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        ask.to_owned(),
-                        select_where("*", "people", "reconnect = true"),
-                    )
-                }
-                _ => {
-                    let place = pick(pool.places, step);
-                    let ask = split_phrase(
-                        pool,
-                        &["who did I meet in", "which contact lives in"],
-                        &["do I know anyone in", "show contacts associated with"],
-                        &["who is from", "find people in"],
-                        step / 3,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ask} {place}?"),
-                        select_where("*", "people", &format!("about({})", sq(place))),
-                    )
-                }
-            },
-            6 => match step % 3 {
-                0 => {
-                    let ask = split_phrase(
-                        pool,
-                        &[
-                            "what share of spending went to",
-                            "what percentage of spending was",
-                        ],
-                        &[
-                            "what percent of my expenses went to",
-                            "what share of total spending went to",
-                        ],
-                        &[
-                            "what percent of spending went to",
-                            "what proportion of spend was",
-                        ],
-                        step,
-                    );
-                    eval_with_sample(
-                        format!("{ask} {cat} in {m_disp}?"),
+                    let prompt = match step % 3 {
+                        0 => {
+                            let ph = split_phrase(
+                                pool,
+                                &[
+                                    "how much more did I spend on",
+                                    "how much extra did I spend on",
+                                ],
+                                &["extra spent on", "more spent on"],
+                                &["how much extra went to", "what more went to"],
+                                step,
+                            );
+                            format!("{ph} {cat} in {m_disp} than {m2_disp}?")
+                        }
+                        1 => {
+                            let ph = split_phrase(
+                                pool,
+                                &["difference in spending on", "gap in spending on"],
+                                &["change in spending on", "spending difference for"],
+                                &["spend delta for", "difference for"],
+                                step,
+                            );
+                            format!("{ph} {cat} between {m_disp} and {m2_disp}")
+                        }
+                        _ => {
+                            let ph = split_phrase(
+                                pool,
+                                &["compare spending on", "compare spend on"],
+                                &["compare spend difference for", "compare costs for"],
+                                &["compare outlay on", "check difference on"],
+                                step,
+                            );
+                            format!("{ph} {cat} in {m_disp} vs {m2_disp}")
+                        }
+                    };
+                    let mut r = eval_with_sample(
+                        prompt,
                         &[
                             select_where(
                                 "sum(amount)",
                                 "transactions",
                                 &format!(
-                                    "flow = 'spending' AND about({}) AND during({})",
-                                    sq(cat),
+                                    "flow = 'spending' AND about(@m{slot}) AND during({})",
                                     sq(m_canon)
                                 ),
                             ),
                             select_where(
                                 "sum(amount)",
                                 "transactions",
-                                &format!("flow = 'spending' AND during({})", sq(m_canon)),
+                                &format!(
+                                    "flow = 'spending' AND about(@m{slot}) AND during({})",
+                                    sq(m2_canon)
+                                ),
                             ),
                         ],
-                        "($1 / $2) in %",
-                    )
-                }
-                1 => {
-                    let ask = split_phrase(
-                        pool,
-                        &[
-                            "what is my average daily spend in",
-                            "what was my average spend per day in",
-                        ],
-                        &[
-                            "what is my daily average spending during",
-                            "how much per day did I spend in",
-                        ],
-                        &[
-                            "what was my mean daily spending for",
-                            "what were my average daily expenses in",
-                        ],
-                        step,
+                        "$1 - $2",
                     );
-                    eval_with_sample(
-                        format!("{ask} {m_disp}?"),
-                        &[select_where(
-                            "sum(amount)",
-                            "transactions",
-                            &format!("flow = 'spending' AND during({})", sq(m_canon)),
-                        )],
-                        &format!("$1 / days({})", sq(m_canon)),
-                    )
+                    r.matches = matches;
+                    r
                 }
                 _ => {
-                    let ask = split_phrase(
+                    let (matches, slot) = build_matches_with_target(
                         pool,
-                        &["how much did I spend at", "how much did I pay to"],
-                        &["what were my purchases from", "what were my expenses at"],
-                        &["what did I spend with", "how much was my spending at"],
+                        rng,
+                        make_vault_match("category", &cap_first(cat), ""),
+                    );
+                    let ph = split_phrase(
+                        pool,
+                        &[
+                            "what percent of my income went to",
+                            "share of income spent on",
+                        ],
+                        &["percentage of income for", "income percent spent on"],
+                        &["what % of earnings went toward", "fraction of income on"],
                         step,
                     );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ask} {merch} during {m_disp}?"),
-                        select_where(
-                            "sum(amount)",
-                            "transactions",
-                            &format!(
-                                "flow = 'spending' AND about({}) AND during({})",
-                                sq(merch),
-                                sq(m_canon)
+                    let mut r = eval_with_sample(
+                        format!("{ph} {cat} in {m_disp}?"),
+                        &[
+                            select_where(
+                                "sum(amount)",
+                                "transactions",
+                                &format!("flow = 'income' AND during({})", sq(m_canon)),
                             ),
-                        ),
-                    )
+                            select_where(
+                                "sum(amount)",
+                                "transactions",
+                                &format!(
+                                    "flow = 'spending' AND about(@m{slot}) AND during({})",
+                                    sq(m_canon)
+                                ),
+                            ),
+                        ],
+                        "($2 / $1) in %",
+                    );
+                    r.matches = matches;
+                    r
                 }
             },
-            7 => match step % 3 {
+            21 => match step % 5 {
                 0 => {
-                    const PAIRS: &[(&str, &str, &str, &str)] = &[
-                        ("Dec 25", "Jan 10", "december 25", "january 10"),
-                        ("December 25", "January 10", "december 25", "january 10"),
-                        ("Dec 20", "Jan 5", "december 20", "january 5"),
-                        ("Nov 25", "Jan 10", "november 25", "january 10"),
-                    ];
-                    let (a_disp, b_disp, a_canon, b_canon) = PAIRS[(step / 3) % PAIRS.len()];
-                    let tmpl = split_phrase(
+                    let (matches, slot) = build_matches_with_target(
                         pool,
-                        &[
-                            "how many days between {a} and {b}?",
-                            "how many days from {a} to {b}?",
-                        ],
-                        &[
-                            "how many days from {a} until {b}?",
-                            "what is the span between {a} and {b} in days?",
-                        ],
-                        &[
-                            "count the days between {a} and {b}",
-                            "how many days separate {a} and {b}?",
-                        ],
+                        rng,
+                        make_vault_match("transaction", merch, "merchant"),
+                    );
+                    let ph = split_phrase(
+                        pool,
+                        &["how much is my monthly", "what's my subscription cost for"],
+                        &["latest monthly charge for", "recurring bill for"],
+                        &["price per month of", "what does my plan charge for"],
                         step,
                     );
-                    let ask = tmpl.replace("{a}", a_disp).replace("{b}", b_disp);
-                    RawSample::simple(
+                    let mut r = RawSample::simple(
                         Slice::S1,
-                        ask,
-                        eval_expr(&format!("date({}) - date({})", sq(b_canon), sq(a_canon))),
-                    )
-                }
-                1 => {
-                    let ask = split_phrase(
-                        pool,
-                        &[
-                            "how many weeks until Valentine's Day?",
-                            "how many weeks till Valentine's Day?",
-                        ],
-                        &[
-                            "how many weeks left until Valentine's Day?",
-                            "how many weeks to Valentine's Day?",
-                        ],
-                        &[
-                            "count the weeks until Valentine's Day",
-                            "how many weeks away is Valentine's Day?",
-                        ],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        ask.to_owned(),
-                        eval_expr("(date('valentines day') - today()) in weeks"),
-                    )
-                }
-                _ => {
-                    let ask = split_phrase(
-                        pool,
-                        &[
-                            "how many days from Christmas to New Year?",
-                            "how many days between Christmas and New Year?",
-                        ],
-                        &[
-                            "how many days from Christmas until New Year?",
-                            "what is the span from Christmas to New Year in days?",
-                        ],
-                        &[
-                            "count the days from Christmas to New Year",
-                            "how many days till New Year from Christmas?",
-                        ],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        ask.to_owned(),
-                        eval_expr("date('new year') - date('christmas')"),
-                    )
-                }
-            },
-            8 => {
-                let d_num = ((step * 7 + i) % 20 + 5) as u8;
-                let ask = split_phrase(
-                    pool,
-                    &["remind me to", "set a reminder to"],
-                    &["add a task to", "create a reminder to"],
-                    &["make a reminder to", "schedule a reminder to"],
-                    step,
-                );
-                RawSample::simple(
-                    Slice::S1,
-                    format!("{ask} {task} on {m_disp} {d_num}"),
-                    format!(
-                        "do(task.add(title={}, due=at({})))",
-                        sq(&cap_first(task)),
-                        sq(&format!("{m_canon} {d_num}"))
-                    ),
-                )
-            }
-            _ => {
-                let hrs = [1, 2, 3, 4, 5][step % 5];
-                let time_24 = format!("{:02}:00", hrs + 12);
-                match step % 2 {
-                    0 => RawSample::simple(
-                        Slice::S1,
-                        format!("Move {event} to {hrs}pm"),
+                        format!("{ph} {merch}?"),
                         format!(
-                            "do(event.edit(id=ref({}), starts=at({})))",
-                            sq(event),
-                            sq(&format!("today {time_24}"))
-                        ),
-                    ),
-                    _ => {
-                        let first = person.split_whitespace().next().unwrap_or(person);
-                        RawSample::simple(
-                            Slice::S1,
-                            format!("What is {first}'s email address?"),
-                            select_where("*", "people", &format!("ref({})", sq(first))),
-                        )
-                    }
-                }
-            }
-        };
-        out.push(ex);
-    }
-}
-
-fn build_v21_clarify_and_contrastives(pool: &SplitPool, count: usize, out: &mut Vec<RawSample>) {
-    const MONTHS: &[(&str, &str)] = &[
-        ("January", "january"),
-        ("February", "february"),
-        ("March", "march"),
-        ("April", "april"),
-        ("May", "may"),
-        ("June", "june"),
-        ("July", "july"),
-        ("August", "august"),
-        ("September", "september"),
-        ("October", "october"),
-        ("November", "november"),
-        ("December", "december"),
-    ];
-    const AMOUNTS: &[&str] = &["120", "150", "240", "350", "480", "640", "850", "1200"];
-    const STEPS: &[u32] = &[6200, 7450, 8500, 9100, 10400, 11250];
-
-    for i in 0..count {
-        let step = i / 12;
-        let person = pick(pool.people_a, step + 1);
-        let person2 = pick(pool.people_a, step + 2);
-        let task = pick(pool.tasks, step + 3);
-        let note = pick(pool.notes, step + 5);
-        let cat = pick(pool.categories, step + 7);
-        let merch = pick(pool.merchants, step + 11);
-        let merch2 = pick(pool.merchants, step + 12);
-        let city = pick(pool.places, step + 13);
-        let (m_disp, m_canon) = MONTHS[(step * 5 + i) % MONTHS.len()];
-        let amount = AMOUNTS[step % AMOUNTS.len()];
-        let steps = STEPS[step % STEPS.len()];
-
-        let ex = match i % 12 {
-            0 => {
-                let ask = match step % 7 {
-                    0 => split_phrase(
-                        pool,
-                        &["delete it", "trash it right now"],
-                        &["remove that item", "send it to trash"],
-                        &["erase that one", "get rid of it"],
-                        step,
-                    )
-                    .to_owned(),
-                    1 => split_phrase(
-                        pool,
-                        &["move that to tomorrow", "push it to tomorrow"],
-                        &["reschedule that for tomorrow", "shift it to tomorrow"],
-                        &["bump that to tomorrow", "slide it to tomorrow"],
-                        step,
-                    )
-                    .to_owned(),
-                    2 => split_phrase(
-                        pool,
-                        &["mark it done", "check that off"],
-                        &["finish it", "tick that off"],
-                        &["complete it now", "mark that finished"],
-                        step,
-                    )
-                    .to_owned(),
-                    3 => {
-                        let ph = split_phrase(
-                            pool,
-                            &["rename it to", "change its title to"],
-                            &["retitle that to", "call that one"],
-                            &["rename that entry to", "set its name to"],
-                            step,
-                        );
-                        format!("{ph} {note}")
-                    }
-                    4 => {
-                        let ph = split_phrase(
-                            pool,
-                            &["add", "append"],
-                            &["put", "attach"],
-                            &["tack", "insert"],
-                            step,
-                        );
-                        let tail = split_phrase(pool, &["to it"], &["onto that"], &["on it"], step);
-                        format!("{ph} {amount} {tail}")
-                    }
-                    5 => split_phrase(
-                        pool,
-                        &["archive that", "archive it"],
-                        &["stow that away", "file it in archive"],
-                        &["put that in archive", "move it to archive"],
-                        step,
-                    )
-                    .to_owned(),
-                    _ => split_phrase(
-                        pool,
-                        &["show the rest of it", "open the rest of that"],
-                        &["display the remaining part", "give me the rest of it"],
-                        &["continue showing that", "let me see the rest of that"],
-                        step,
-                    )
-                    .to_owned(),
-                };
-                RawSample::simple(Slice::S2, ask, "CLARIFY()".to_owned())
-            }
-            1 => match step % 3 {
-                0 => {
-                    let (ask, target) = if step % 6 == 0 {
-                        (
-                            split_phrase(
-                                pool,
-                                &["delete it", "trash this one"],
-                                &["remove it now", "drop that one"],
-                                &["send that to trash", "clear this item"],
-                                step,
-                            ),
-                            "do(entity.trash(id=ref(it)))",
-                        )
-                    } else {
-                        (
-                            split_phrase(
-                                pool,
-                                &["mark it done", "complete this one"],
-                                &["tick it off", "finish this item"],
-                                &["check it complete", "done with this one"],
-                                step,
-                            ),
-                            "do(task.complete(id=ref(it)))",
-                        )
-                    };
-                    let mut sample =
-                        RawSample::simple(Slice::S4, ask.to_owned(), target.to_owned());
-                    sample.focus = Some(("task".to_owned(), cap_first(task)));
-                    sample
-                }
-                1 => {
-                    let ask = split_phrase(
-                        pool,
-                        &[
-                            "which open reminders are important?",
-                            "show urgent open tasks",
-                        ],
-                        &[
-                            "list important unfinished reminders",
-                            "which pending tasks are urgent?",
-                        ],
-                        &[
-                            "find urgent tasks still open",
-                            "which open tasks have high priority?",
-                        ],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        ask.to_owned(),
-                        select_where("*", "tasks", "status = 'open' AND priority = 1"),
-                    )
-                }
-                _ => {
-                    let ask = split_phrase(
-                        pool,
-                        &["what's my highest priority task?", "important reminders"],
-                        &["show my top priority reminder", "critical reminders"],
-                        &["which reminder is top priority?", "urgent reminders"],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        ask.to_owned(),
-                        select_where("*", "tasks", "status = 'open' AND priority = 1"),
-                    )
-                }
-            },
-            2 => {
-                let ask = match step % 8 {
-                    0 => split_phrase(
-                        pool,
-                        &["delete my reminder", "trash the reminder"],
-                        &["remove a reminder", "drop my task"],
-                        &["erase the reminder", "delete one reminder"],
-                        step,
-                    ),
-                    1 => split_phrase(
-                        pool,
-                        &["cancel my meeting", "cancel the event"],
-                        &["call off a meeting", "cancel an appointment"],
-                        &["drop the calendar event", "remove my meeting"],
-                        step,
-                    ),
-                    2 => split_phrase(
-                        pool,
-                        &["rename the note", "change the note title"],
-                        &["retitle my note", "update a note name"],
-                        &["rename one of my notes", "edit the note heading"],
-                        step,
-                    ),
-                    3 => split_phrase(
-                        pool,
-                        &["log a transaction", "add an expense"],
-                        &["record a purchase", "enter a spend"],
-                        &["create a money entry", "log a payment"],
-                        step,
-                    ),
-                    4 => split_phrase(
-                        pool,
-                        &["set a reminder", "add a task"],
-                        &["create a reminder", "make a to-do"],
-                        &["schedule a task", "remind me later"],
-                        step,
-                    ),
-                    5 => split_phrase(
-                        pool,
-                        &["schedule a meeting", "book an event"],
-                        &["add a calendar event", "set up a meeting"],
-                        &["create an appointment", "put something on my calendar"],
-                        step,
-                    ),
-                    6 => split_phrase(
-                        pool,
-                        &["update the phone number", "change the email address"],
-                        &["edit the contact number", "replace the phone number"],
-                        &["modify someone's number", "update contact info"],
-                        step,
-                    ),
-                    _ => split_phrase(
-                        pool,
-                        &["log a workout", "record exercise"],
-                        &["save my workout", "enter a fitness session"],
-                        &["add a training session", "track a workout"],
-                        step,
-                    ),
-                };
-                RawSample::simple(Slice::S2, ask.to_owned(), "CLARIFY()".to_owned())
-            }
-            3 => match step % 3 {
-                0 => {
-                    if step % 2 == 0 {
-                        let ph = split_phrase(
-                            pool,
-                            &["log", "record"],
-                            &["enter", "save"],
-                            &["track", "note down"],
-                            step,
-                        );
-                        let tail = split_phrase(
-                            pool,
-                            &["for a ride via", "for a cab to"],
-                            &["for transit from", "for a fare with"],
-                            &["for a trip with", "for a pickup from"],
-                            step,
-                        );
-                        RawSample::simple(
-                            Slice::S1,
-                            format!("{ph} {amount} {tail} {merch}"),
-                            format!(
-                                "do(transaction.add(title={}, amount={amount}))",
-                                sq(&format!("{merch} ride"))
-                            ),
-                        )
-                    } else {
-                        let ph = split_phrase(
-                            pool,
-                            &["log", "add"],
-                            &["put down", "record"],
-                            &["jot down", "enter"],
-                            step,
-                        );
-                        RawSample::simple(
-                            Slice::S1,
-                            format!("{ph} {amount} for {cat}"),
-                            format!(
-                                "do(transaction.add(title={}, amount={amount}))",
-                                sq(&cap_first(cat))
-                            ),
-                        )
-                    }
-                }
-                1 => {
-                    if step % 2 == 0 {
-                        let ph = split_phrase(
-                            pool,
-                            &["paid", "spent"],
-                            &["put", "shelled out"],
-                            &["charged", "dropped"],
-                            step,
-                        );
-                        RawSample::simple(
-                            Slice::S1,
-                            format!("{ph} {amount} for {merch}"),
-                            format!("do(transaction.add(title={}, amount={amount}))", sq(merch)),
-                        )
-                    } else {
-                        let ph = split_phrase(
-                            pool,
-                            &["spent", "paid"],
-                            &["used", "blew"],
-                            &["put down", "dropped"],
-                            step,
-                        );
-                        RawSample::simple(
-                            Slice::S1,
-                            format!("{ph} {amount} on {cat}"),
-                            format!(
-                                "do(transaction.add(title={}, amount={amount}))",
-                                sq(&cap_first(cat))
-                            ),
-                        )
-                    }
-                }
-                _ => {
-                    let ph = split_phrase(
-                        pool,
-                        &["log", "record"],
-                        &["save", "enter"],
-                        &["track", "add"],
-                        step,
-                    );
-                    let tail = split_phrase(
-                        pool,
-                        &["steps today", "steps for today"],
-                        &["daily steps today", "walking steps today"],
-                        &["total steps today", "steps walked today"],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ph} {steps} {tail}"),
-                        format!(
-                            "do(measurement.log(value={steps}, metric='steps', day=at('today')))"
-                        ),
-                    )
-                }
-            },
-            4 => match step % 4 {
-                0 => {
-                    let ph = split_phrase(
-                        pool,
-                        &["biggest purchase in", "largest expense in"],
-                        &["highest spend in", "top purchase during"],
-                        &["costliest buy in", "priciest item in"],
-                        step,
-                    );
-                    let ex_word = split_phrase(
-                        pool,
-                        &["apart from", "excluding"],
-                        &["other than", "skipping"],
-                        &["without counting", "except for"],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S2,
-                        format!("{ph} {m_disp} {ex_word} {cat}"),
-                        "CLARIFY()".to_owned(),
-                    )
-                }
-                1 => {
-                    let ph = split_phrase(
-                        pool,
-                        &["all spending except", "everything I spent other than"],
-                        &["my expenses excluding", "all charges apart from"],
-                        &["total spend leaving out", "purchases minus"],
-                        step,
-                    );
-                    let tail = split_phrase(
-                        pool,
-                        &["in", "during"],
-                        &["for", "across"],
-                        &["throughout", "inside"],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S2,
-                        format!("{ph} {merch} {tail} {m_disp}"),
-                        "CLARIFY()".to_owned(),
-                    )
-                }
-                2 => {
-                    let ask = match step % 3 {
-                        0 => {
-                            let ph = split_phrase(
-                                pool,
-                                &["events that aren't with", "meetings not involving"],
-                                &["calendar items excluding", "appointments without"],
-                                &["events leaving out", "meetings other than"],
-                                step,
-                            );
-                            format!("{ph} {person}")
-                        }
-                        1 => split_phrase(
-                            pool,
-                            &["notes without a tag", "untagged notes"],
-                            &["notes missing tags", "notes that have no tag"],
-                            &["notes with zero tags", "notes lacking any tag"],
-                            step,
-                        )
-                        .to_owned(),
-                        _ => split_phrase(
-                            pool,
-                            &["reminders without a due date", "tasks with no due date"],
-                            &["reminders missing deadlines", "undated open reminders"],
-                            &["tasks lacking a due date", "reminders without deadlines"],
-                            step,
-                        )
-                        .to_owned(),
-                    };
-                    RawSample::simple(Slice::S2, ask, "CLARIFY()".to_owned())
-                }
-                _ => {
-                    let ph = split_phrase(
-                        pool,
-                        &["spending before", "transactions after"],
-                        &["expenses prior to", "purchases following"],
-                        &["what I spent ahead of", "charges past"],
-                        step,
-                    );
-                    RawSample::simple(Slice::S2, format!("{ph} {m_disp}"), "CLARIFY()".to_owned())
-                }
-            },
-            5 => match step % 3 {
-                0 => {
-                    let use_cat = step % 2 == 0;
-                    let term = if use_cat { cat } else { merch };
-                    let noun = split_phrase(
-                        pool,
-                        &["costs in", "expenses in"],
-                        &["charges in", "spending during"],
-                        &["bills for", "outgoings in"],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{} {noun} {m_disp}", cap_first(term)),
-                        select_where(
-                            "sum(amount)",
-                            "transactions",
-                            &format!(
-                                "flow = 'spending' AND about({}) AND during({})",
-                                sq(term),
-                                sq(m_canon)
-                            ),
-                        ),
-                    )
-                }
-                1 => {
-                    let ph = split_phrase(
-                        pool,
-                        &["biggest purchase in", "largest expense in"],
-                        &["highest transaction in", "most expensive buy in"],
-                        &["top spend during", "costliest purchase in"],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ph} {m_disp}"),
-                        format!(
-                            "{} ORDER BY amount DESC LIMIT 1",
+                            "{} ORDER BY posted DESC LIMIT 1",
                             select_where(
                                 "*",
                                 "transactions",
-                                &format!("flow = 'spending' AND during({})", sq(m_canon))
+                                &format!("flow = 'spending' AND about(@m{slot})"),
                             )
                         ),
-                    )
+                    );
+                    r.matches = matches;
+                    r
                 }
-                _ => {
+                1 => {
+                    let (matches, slot) = build_matches_with_target(
+                        pool,
+                        rng,
+                        make_vault_match("transaction", merch, "merchant"),
+                    );
                     let ph = split_phrase(
                         pool,
-                        &["how much did I spend on", "total spent on"],
-                        &["what was my spend for", "sum of spending at"],
-                        &["how much went toward", "spending total for"],
+                        &["how many times did I buy from", "count my visits to"],
+                        &["how often did I visit", "number of purchases at"],
+                        &["total trips to", "how many charges at"],
                         step,
                     );
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ph} {merch} in {m_disp}?"),
-                        select_where(
-                            "sum(amount)",
-                            "transactions",
-                            &format!(
-                                "flow = 'spending' AND about({}) AND during({})",
-                                sq(merch),
-                                sq(m_canon)
-                            ),
-                        ),
-                    )
-                }
-            },
-            6 => {
-                let ask = match step % 8 {
-                    0 => format!(
-                        "{} {person}",
-                        split_phrase(
-                            pool,
-                            &["check", "look into"],
-                            &["pull up stuff for", "review"],
-                            &["see about", "inspect"],
-                            step
-                        )
-                    ),
-                    1 => split_phrase(
-                        pool,
-                        &["anything important?", "anything I should know?"],
-                        &["anything urgent going on?", "what matters right now?"],
-                        &["anything critical today?", "any big updates?"],
-                        step,
-                    )
-                    .to_owned(),
-                    2 => split_phrase(
-                        pool,
-                        &["how am I doing?", "give me a quick check-in"],
-                        &["how are things looking?", "what is my status overall?"],
-                        &["how's everything going?", "status check please"],
-                        step,
-                    )
-                    .to_owned(),
-                    3 => split_phrase(
-                        pool,
-                        &["show me the usual", "same as always"],
-                        &["bring up my normal view", "give me the regular stuff"],
-                        &["pull the standard one", "show the usual items"],
-                        step,
-                    )
-                    .to_owned(),
-                    4 => split_phrase(
-                        pool,
-                        &["fix my schedule", "sort out my day"],
-                        &["reorganize my calendar", "clean up my schedule"],
-                        &["untangle my timetable", "tidy up my calendar"],
-                        step,
-                    )
-                    .to_owned(),
-                    5 => split_phrase(
-                        pool,
-                        &["clean up my vault", "organize everything"],
-                        &["tidy up my records", "declutter my app"],
-                        &["straighten out my data", "sort my vault items"],
-                        step,
-                    )
-                    .to_owned(),
-                    6 => format!(
-                        "{} {merch}",
-                        split_phrase(
-                            pool,
-                            &["check on", "look at"],
-                            &["review", "handle"],
-                            &["sort out", "deal with"],
-                            step
-                        )
-                    ),
-                    _ => split_phrase(
-                        pool,
-                        &["what's the status?", "any progress?"],
-                        &["how's that coming along?", "where do we stand?"],
-                        &["update me on it", "what's happening with that?"],
-                        step,
-                    )
-                    .to_owned(),
-                };
-                RawSample::simple(Slice::S2, ask, "CLARIFY()".to_owned())
-            }
-            7 => match step % 2 {
-                0 => {
-                    let ph = split_phrase(
-                        pool,
-                        &["how many times did I eat at", "how many times did I visit"],
-                        &["how often did I go to", "count my visits to"],
-                        &["number of times I visited", "how many trips to"],
-                        step,
-                    );
-                    RawSample::simple(
+                    let mut r = RawSample::simple(
                         Slice::S1,
                         format!("{ph} {merch} this year?"),
                         select_where(
                             "count(*)",
                             "transactions",
                             &format!(
-                                "flow = 'spending' AND about({}) AND during('this year')",
-                                sq(merch)
+                                "flow = 'spending' AND about(@m{slot}) AND during('this year')"
                             ),
                         ),
-                    )
+                    );
+                    r.matches = matches;
+                    r
                 }
-                _ => {
+                2 => {
+                    let ask = split_phrase(
+                        pool,
+                        &[
+                            "how much money do I have across all accounts?",
+                            "total balance of my accounts",
+                        ],
+                        &[
+                            "show all account balances",
+                            "what's sitting in my accounts combined?",
+                        ],
+                        &[
+                            "list balances across accounts",
+                            "combined balance of all my accounts",
+                        ],
+                        step,
+                    )
+                    .to_owned();
+                    let mut r =
+                        RawSample::simple(Slice::S1, ask, format!("{SELECT_KW} * FROM accounts"));
+                    r.matches = random_distractor_matches(pool, rng, &r.user_text);
+                    r
+                }
+                3 => {
                     let ph = split_phrase(
                         pool,
-                        &["how many purchases at", "count transactions at"],
-                        &["how often did I buy from", "number of charges at"],
-                        &["how many orders from", "count my buys at"],
+                        &["biggest purchase in", "largest spend in"],
+                        &["top expense during", "highest charge in"],
+                        &["priciest purchase in", "costliest buy during"],
+                        step,
+                    );
+                    let ex_kw = split_phrase(
+                        pool,
+                        &["apart from", "excluding"],
+                        &["other than", "except"],
+                        &["without counting", "skipping"],
                         step,
                     );
                     RawSample::simple(
                         Slice::S1,
-                        format!("{ph} {merch} in {m_disp}?"),
-                        select_where(
-                            "count(*)",
-                            "transactions",
-                            &format!(
-                                "flow = 'spending' AND about({}) AND during({})",
-                                sq(merch),
-                                sq(m_canon)
-                            ),
-                        ),
-                    )
-                }
-            },
-            8 => {
-                let ask = match step % 7 {
-                    0 => split_phrase(
-                        pool,
-                        &["export my transactions to CSV", "download spending as CSV"],
-                        &["save my ledger as spreadsheet", "export money to Excel"],
-                        &[
-                            "dump transactions into CSV",
-                            "export expenses as spreadsheet",
-                        ],
-                        step,
-                    )
-                    .to_owned(),
-                    1 => split_phrase(
-                        pool,
-                        &["sync with Google Calendar", "connect my Outlook calendar"],
-                        &["link Apple Calendar", "integrate external calendar"],
-                        &["mirror events to Google", "import from Outlook"],
-                        step,
-                    )
-                    .to_owned(),
-                    2 => {
-                        let ph = split_phrase(
-                            pool,
-                            &["share", "send a copy of"],
-                            &["collaborate on", "grant access to"],
-                            &["publish", "forward"],
-                            step,
-                        );
-                        format!("{ph} {note} with {person}")
-                    }
-                    3 => {
-                        let ph = split_phrase(
-                            pool,
-                            &["set up auto-pay for", "enable autopay on"],
-                            &["automate billing for", "turn on recurring payment for"],
-                            &["schedule bank autopay for", "auto-debit"],
-                            step,
-                        );
-                        format!("{ph} {merch}")
-                    }
-                    4 => {
-                        let ph = split_phrase(
-                            pool,
-                            &["merge", "combine contacts"],
-                            &["deduplicate", "join records for"],
-                            &["fuse", "collapse entries for"],
-                            step,
-                        );
-                        format!("{ph} {person} and {person2}")
-                    }
-                    5 => {
-                        let ph = split_phrase(
-                            pool,
-                            &["book a flight to", "reserve airfare to"],
-                            &["buy plane tickets to", "book hotel in"],
-                            &["purchase a trip to", "arrange travel tickets to"],
-                            step,
-                        );
-                        format!("{ph} {city}")
-                    }
-                    _ => {
-                        let ph = split_phrase(
-                            pool,
-                            &["pay my", "transfer money to"],
-                            &["settle my", "wire payment to"],
-                            &["submit payment for my", "send cash to"],
-                            step,
-                        );
-                        let tail = split_phrase(pool, &["bill"], &["invoice"], &["account"], step);
-                        format!("{ph} {merch} {tail}")
-                    }
-                };
-                RawSample::simple(Slice::S2, ask, "CLARIFY()".to_owned())
-            }
-            9 => match step % 2 {
-                0 => {
-                    let ask = if step % 4 == 0 {
-                        let ph = split_phrase(
-                            pool,
-                            &["what's my", "how much is my"],
-                            &["what does my", "show my monthly"],
-                            &["tell me my", "price of my"],
-                            step,
-                        );
-                        let tail = split_phrase(
-                            pool,
-                            &[
-                                "subscription costing each month?",
-                                "subscription per month?",
-                            ],
-                            &["monthly plan charge?", "plan cost monthly?"],
-                            &["recurring fee every month?", "subscription rate?"],
-                            step,
-                        );
-                        format!("{ph} {merch} {tail}")
-                    } else {
-                        let ph = split_phrase(
-                            pool,
-                            &["how much is my monthly", "latest monthly charge for"],
-                            &["what's the monthly bill for", "recent bill amount for"],
-                            &["cost per month for", "recurring cost of"],
-                            step,
-                        );
-                        format!("{ph} {merch}?")
-                    };
-                    RawSample::simple(
-                        Slice::S1,
-                        ask,
+                        format!("{ph} {m_disp} {ex_kw} {cat}"),
                         format!(
-                            "{} ORDER BY posted DESC LIMIT 1",
+                            "{} ORDER BY amount DESC LIMIT 1",
                             select_where(
                                 "*",
                                 "transactions",
-                                &format!("flow = 'spending' AND about({})", sq(merch))
+                                &format!(
+                                    "flow = 'spending' AND during({}) AND NOT about({})",
+                                    sq(m_canon),
+                                    sq(cat)
+                                ),
                             )
                         ),
                     )
@@ -6601,147 +5307,117 @@ fn build_v21_clarify_and_contrastives(pool: &SplitPool, count: usize, out: &mut 
                 _ => {
                     let ph = split_phrase(
                         pool,
-                        &["what did I spend on", "total spent at"],
-                        &["combined spending at", "sum of purchases at"],
-                        &["how much went to", "spending across"],
+                        &["what did I buy on the 21st?", "my spending on day 21"],
+                        &["purchases made on the 21st", "what I spent on the 21st?"],
+                        &["expenses from the 21st", "show spending on day 21"],
                         step,
-                    );
-                    let conj = split_phrase(pool, &["and"], &["or"], &["plus"], step);
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ph} {merch} {conj} {merch2} in {m_disp}?"),
-                        select_where(
-                            "sum(amount)",
-                            "transactions",
-                            &format!(
-                                "flow = 'spending' AND (about({}) OR about({})) AND during({})",
-                                sq(merch),
-                                sq(merch2),
-                                sq(m_canon)
-                            ),
-                        ),
                     )
+                    .to_owned();
+                    let mut r = RawSample::simple(
+                        Slice::S1,
+                        ph,
+                        select_where(
+                            "*",
+                            "transactions",
+                            "flow = 'spending' AND during('day 21')",
+                        ),
+                    );
+                    r.matches = random_distractor_matches(pool, rng, &r.user_text);
+                    r
                 }
             },
-            10 => {
-                let ask = match step % 6 {
-                    0 => split_phrase(
-                        pool,
-                        &["calculate the percentage", "compute the percent"],
-                        &["find the percentage share", "work out the percent"],
-                        &["give me the ratio in percent", "calculate percent change"],
-                        step,
-                    ),
-                    1 => split_phrase(
-                        pool,
-                        &["convert to miles", "change it to kilometers"],
-                        &["convert that into pounds", "switch units to meters"],
-                        &["express it in celsius", "turn that into hours"],
-                        step,
-                    ),
-                    2 => split_phrase(
-                        pool,
-                        &["how many days until then?", "how far away is that date?"],
-                        &["days left until that day?", "time remaining until then?"],
-                        &["how many weeks till then?", "count days to that deadline"],
-                        step,
-                    ),
-                    3 => split_phrase(
-                        pool,
-                        &["what's my blood pressure?", "show blood pressure readings"],
-                        &["my latest BP reading?", "check blood pressure trend"],
-                        &["average blood pressure this month", "systolic reading"],
-                        step,
-                    ),
-                    4 => split_phrase(
-                        pool,
-                        &["what's my calorie intake?", "how many calories did I eat?"],
-                        &["daily calories consumed?", "show food calories logged"],
-                        &["track my meal calories", "total dietary calories today"],
-                        step,
-                    ),
-                    _ => split_phrase(
-                        pool,
-                        &["what's my BMI?", "calculate my body mass index"],
-                        &["show my current BMI", "check body mass index"],
-                        &["my BMI reading?", "what is my body fat percentage?"],
-                        step,
-                    ),
-                };
-                RawSample::simple(Slice::S2, ask.to_owned(), "CLARIFY()".to_owned())
-            }
-            _ => match step % 3 {
-                0 => {
-                    let ph = split_phrase(
-                        pool,
-                        &["when is my next meeting with", "next event involving"],
-                        &["upcoming appointment with", "earliest meeting with"],
-                        &["when do I next see", "soonest event with"],
-                        step,
-                    );
-                    let conj = split_phrase(pool, &["or"], &["either"], &["/"], step);
-                    RawSample::simple(
-                        Slice::S1,
-                        format!("{ph} {person} {conj} {person2}?"),
-                        format!(
-                            "{} ORDER BY start ASC LIMIT 1",
-                            select_where(
-                                "*",
-                                "events",
-                                &format!(
-                                    "(about({}) OR about({})) AND start >= at('now')",
-                                    sq(person),
-                                    sq(person2)
-                                )
-                            )
+            22 => {
+                let (ask, target) = match step % 4 {
+                    0 => (
+                        split_phrase(
+                            pool,
+                            &["how many reminders are overdue?", "count my overdue tasks"],
+                            &["number of late reminders?", "how many tasks are past due?"],
+                            &["overdue task count?", "total unfinished late reminders"],
+                            step,
                         ),
-                    )
-                }
-                1 => {
-                    let ask = split_phrase(
-                        pool,
-                        &[
-                            "what's my average resting heart rate this week?",
-                            "mean resting heart rate this week",
-                        ],
-                        &[
-                            "average resting HR for this week",
-                            "how is my resting pulse averaging this week?",
-                        ],
-                        &[
-                            "resting heart rate average this week?",
-                            "this week's average resting BPM",
-                        ],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        ask.to_owned(),
+                        select_where("count(*)", "tasks", "status = 'open' AND during('overdue')"),
+                    ),
+                    1 => (
+                        split_phrase(
+                            pool,
+                            &[
+                                "how long did I sleep last night?",
+                                "last night's sleep total",
+                            ],
+                            &["my sleep duration last night?", "sleep time last night"],
+                            &["hours slept last night?", "total sleep recorded last night"],
+                            step,
+                        ),
                         select_where(
                             "avg(value)",
                             "daily_figures",
-                            "metric = 'resting_hr_bpm' AND during('this week')",
+                            "metric = 'sleep_min' AND during('last night')",
                         ),
-                    )
-                }
-                _ => {
-                    let ask = split_phrase(
-                        pool,
-                        &["what's my latest weight?", "most recent weight reading"],
-                        &["last recorded weight?", "newest weight entry"],
-                        &["show my latest body weight", "latest logged weight?"],
-                        step,
-                    );
-                    RawSample::simple(
-                        Slice::S1,
-                        ask.to_owned(),
+                    ),
+                    2 => (
+                        split_phrase(
+                            pool,
+                            &["what's my latest weight?", "most recent weight reading"],
+                            &["last logged weight?", "newest weight entry"],
+                            &["show my latest body weight", "latest recorded weight"],
+                            step,
+                        ),
                         format!(
                             "{} ORDER BY day DESC LIMIT 1",
                             select_where("*", "daily_figures", "metric = 'weight_kg'")
                         ),
-                    )
-                }
-            },
+                    ),
+                    _ => (
+                        split_phrase(
+                            pool,
+                            &["show my last 3 notes", "latest 3 notes"],
+                            &["my 3 newest notes", "recent 3 notes please"],
+                            &[
+                                "display the 3 most recent notes",
+                                "pull up my newest 3 notes",
+                            ],
+                            step,
+                        ),
+                        format!("{SELECT_KW} * FROM notes ORDER BY created DESC LIMIT 3"),
+                    ),
+                };
+                let mut r = RawSample::simple(Slice::S1, ask.to_owned(), target);
+                r.matches = random_distractor_matches(pool, rng, &r.user_text);
+                r
+            }
+            _ => {
+                let ask = split_phrase(
+                    pool,
+                    &[
+                        "delete it",
+                        "move that to tomorrow",
+                        "mark it done",
+                        "log an expense",
+                        "schedule a meeting",
+                        "export my transactions to CSV",
+                    ],
+                    &[
+                        "remove that item",
+                        "reschedule that for tomorrow",
+                        "tick that off",
+                        "add a purchase",
+                        "book an event",
+                        "save my ledger as spreadsheet",
+                    ],
+                    &[
+                        "erase that one",
+                        "bump that to tomorrow",
+                        "finish it now",
+                        "record a spend",
+                        "create an appointment",
+                        "dump transactions into CSV",
+                    ],
+                    step,
+                )
+                .to_owned();
+                RawSample::simple(Slice::S2, ask, "CLARIFY()".to_owned())
+            }
         };
         out.push(ex);
     }

@@ -28,6 +28,17 @@ pub struct CeixHit {
     pub line: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultMatch {
+    pub handle: String,
+    pub kind: String,
+    pub entity_id: String,
+    pub title: String,
+    pub detail: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overlap_words: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScreenFocus {
     pub app: Option<String>,

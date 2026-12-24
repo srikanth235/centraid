@@ -35,38 +35,27 @@ use crate::turn_eval::{
 };
 pub use crate::turn_guards::strip_wiki_links;
 use crate::turn_guards::{
-    capability_summary, classify_locker_secret_request, conflicting_exclusion_term,
-    explicit_kind_in_text, has_slot_type_mismatch, is_bare_hhmm, is_bare_weekday,
-    is_between_date_question, is_capability_question, is_compose_request, is_destructive_op,
-    is_external_send_request, is_live_internet_question, is_personal_vault_chat_query,
-    is_schema_attribute_term, month_name_for_num, open_guide_is_grounded,
-    parse_human_amount_to_minor, strip_markdown_noise, strip_thinking, ungrounded_daily_rate,
-    ungrounded_health_metric, ungrounded_money_flow, ungrounded_temporal,
-    unsupported_negation_or_missing_field, unsupported_open_date_range, unused_month,
-    user_asks_all_time, user_asks_to_remove, user_mentions_explicit_date, user_mentions_income,
-    vault_chat_search_query,
+    asks_to_restore, capability_summary, classify_locker_secret_request, explicit_kind_in_text,
+    has_slot_type_mismatch, is_bare_hhmm, is_bare_weekday, is_between_date_question,
+    is_capability_question, is_compose_request, is_destructive_op, is_external_send_request,
+    is_live_internet_question, month_name_for_num, normalized_words, open_guide_is_grounded,
+    parse_human_amount_to_minor, said_phrase, strip_markdown_noise, strip_thinking,
+    ungrounded_temporal, unused_month, user_asks_all_time, user_asks_for_destructive,
+    user_asks_to_remove, user_mentions_explicit_date, user_mentions_income, write_is_grounded,
 };
-use crate::turn_intent::{
-    Normalised, Ordinal, asks_for_a_change, asks_for_own_item, asks_to_delete, asks_to_restore,
-    asks_what_is_held, asks_what_is_held_too, asks_when, asks_who_this_is, capitalised,
-    content_words, correct_reading, deletes_the_pointed_one, invents_a_date, is_done_report,
-    normalise_do, ordinal_reference, pointed_ordinal, repeats_the_last_search, said_phrase,
-    says_the_same, searches_what_was_said, time_in_digits, whose_birthday,
-};
+use crate::turn_input::{Ordinal, ordinal_reference, pointed_ordinal, time_in_digits};
 use crate::turn_plan::ReadSniffer;
 pub use crate::turn_render::{active_page_set, page_chip_id};
 use crate::turn_render::{
-    clean_excerpt, finalize_trace, format_checklist_summary, format_query_summary, kind_label,
-    offered_page, plain_date_label, prob_to_bps, record_trace, requested_person_details,
-    singular_count, spoken_date, summarize_card, with_header,
+    capitalised, clean_excerpt, finalize_trace, format_checklist_summary, format_query_summary,
+    kind_label, offered_page, plain_date_label, prob_to_bps, record_trace,
+    requested_person_details, singular_count, spoken_date, summarize_card, with_header,
 };
 use centraid_domain::fold_like_index;
 
 pub const NOTHING_FOUND: &str = "Nothing in your vault answers that.";
 const ROUTER_MAX_TOKENS: u32 = 160;
 pub const FREE_TIME: &str = "free_time";
-const NAMED_KIND_PROB: f32 = 0.6;
-const NO_OPEN_TASK: &str = "I couldn't find an open reminder for that, so nothing changed.";
 const UNASKED_RESTORE: &str =
     "I only take something out of Trash when you ask me to restore it, so nothing changed.";
 const LOW_MARGIN_WRITE_PROB: f32 = 0.65;
@@ -83,45 +72,6 @@ const WHICH_RECORD: &str = "Which record do you mean? Tell me its name and I'll 
 const VAULT_FILTERS_UNSUPPORTED: &str = "I can't combine those conditions in a search across everything. Could you name one kind of record, like notes or events?";
 const BULK_ALTERNATIVES: &str =
     "I can't change alternatives in one go. Could you ask for one part at a time?";
-
-enum EitherChat {
-    Read(Box<TableSelect>),
-    Do(Vec<DoStep>),
-}
-
-fn clarify_is_truly_vague(words: &str) -> bool {
-    words.split_whitespace().all(|w| {
-        matches!(
-            w,
-            "something"
-                | "anything"
-                | "stuff"
-                | "thing"
-                | "things"
-                | "it"
-                | "that"
-                | "this"
-                | "one"
-                | "tomorrow"
-                | "today"
-                | "yesterday"
-                | "bit"
-                | "back"
-                | "later"
-                | "earlier"
-                | "soon"
-                | "move"
-                | "push"
-                | "change"
-                | "add"
-                | "delete"
-                | "remove"
-                | "update"
-                | "edit"
-                | "check"
-        )
-    })
-}
 
 fn has_past_tense_event_cue(user_text: &str) -> bool {
     let lower = format!(" {} ", user_text.to_ascii_lowercase());
@@ -211,7 +161,7 @@ pub enum TurnSource {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StarterRead {
-    Query(ReadPlan),
+    Query(Box<ReadPlan>),
     Summary { app: String, text: String },
 }
 
@@ -269,6 +219,15 @@ pub trait VaultDoor: Send + Sync {
         _allowed_kinds: &[&str],
         _state: &SessionState,
     ) -> Vec<CeixHit> {
+        Vec::new()
+    }
+
+    fn ground_matches(
+        &self,
+        _user_text: &str,
+        _state: &SessionState,
+        _tz: &str,
+    ) -> Vec<crate::ground::VaultMatch> {
         Vec::new()
     }
 
@@ -451,7 +410,7 @@ impl TurnEngine {
             }
         }
 
-        if vision.is_none() && ocr_lines.is_empty() && asks_who_this_is(user_text) {
+        if vision.is_none() && ocr_lines.is_empty() && is_capability_question(user_text) {
             trace.guard_status = Some("capability".to_owned());
             let text = capability_summary(&self.catalog);
             on_event(TurnEvent::Token(text.clone()));
@@ -496,6 +455,7 @@ impl TurnEngine {
                 let outcome = self.run_eval_program(
                     &prog,
                     user_text,
+                    &[],
                     &vault_now,
                     None,
                     door,
@@ -539,6 +499,11 @@ impl TurnEngine {
             });
         trace.focus_entity = active_focus.as_ref().map(|(k, t)| format!("{k}:{t}"));
 
+        let ground_matches = door.ground_matches(user_text, state, tz);
+        trace.grounded_entities = ground_matches
+            .iter()
+            .map(|m| format!("{}:{}:{}", m.handle, m.kind, m.title))
+            .collect();
         let extra_actions = self.runtime_extra_actions();
         let ocr_active = state.active_ocr_lines();
         let pending_summary = state.pending_proposal.as_ref().map(|p| p.op.as_str());
@@ -549,6 +514,7 @@ impl TurnEngine {
             pending: pending_summary,
             undo: state.last_undo_summary.as_deref(),
             extra_actions: &extra_actions,
+            matches: &ground_matches,
             ocr_lines: &ocr_active,
             user_text,
             image: vision.is_some(),
@@ -556,14 +522,20 @@ impl TurnEngine {
 
         let static_prefix = render_static_prefix();
         let (dynamic_prompt, prompt_head) = render_dynamic_prompt_with_head(&ctx);
-        let grammar = compile_gbnf(&self.schema, &lexed, &extra_actions, active_focus.is_some());
+        let grammar = compile_gbnf(
+            &self.schema,
+            &lexed,
+            &extra_actions,
+            active_focus.is_some(),
+            ground_matches.len(),
+        );
         let lora_mode = if model.has_adapter() {
             LoraMode::On
         } else {
             LoraMode::Off
         };
         let has_vision = vision.is_some();
-        let mut request = GenerateRequest {
+        let request = GenerateRequest {
             static_prefix: static_prefix.to_owned(),
             dynamic_prompt,
             prompt_head,
@@ -592,11 +564,8 @@ impl TurnEngine {
         trace.raw_primary_ir = Some(first.text.trim().to_owned());
         trace.primary_prob_bps = first.decision_prob.map(prob_to_bps);
 
-        let (mut stmt, mut prob) = match Self::parse_generation(first) {
-            Ok((mut stmt, prob)) => {
-                correct_reading(&mut stmt, user_text, &now);
-                (stmt, prob)
-            }
+        let (stmt, prob) = match Self::parse_generation(first) {
+            Ok((stmt, prob)) => (stmt, prob),
             Err(err) => {
                 trace.guard_status = Some("parse_error".to_owned());
                 let outcome = TurnOutcome::Refused {
@@ -613,41 +582,38 @@ impl TurnEngine {
             }
         };
 
-        if repeats_the_last_search(&stmt, state.prev_stmt.as_deref(), user_text) {
-            let (dynamic_prompt, prompt_head) = render_dynamic_prompt_with_head(&PromptContext {
-                prev_stmt: None,
-                ..ctx
-            });
-            let fresh = GenerateRequest {
-                dynamic_prompt,
-                prompt_head,
-                ..request.clone()
-            };
-            let again = model.generate(&fresh, &mut |_| {})?;
-            if cancel.is_cancelled() {
-                return Err(ModelError::Cancelled);
-            }
-            if let Ok((mut asked, asked_prob)) = Self::parse_generation(again) {
-                correct_reading(&mut asked, user_text, &now);
-                if searches_what_was_said(&asked, user_text) {
-                    (stmt, prob) = (asked, asked_prob);
-                    request = fresh;
-                }
-            }
-        }
-
         if let Err(err) = validate_statement(&stmt, &self.schema) {
             trace.selected_ir = Some(stmt.to_string());
             trace.guard_status = Some("schema_rejected".to_owned());
             let outcome = TurnOutcome::Answered {
-                text: format!("I can't run that directly ({err})."),
+                text: "I couldn't run that lookup directly. Could you rephrase it?".to_owned(),
                 cards: Vec::new(),
                 chips: Vec::new(),
                 guide: None,
                 pending: None,
             };
-            finalize_trace(&mut trace, &outcome, None);
-            record_trace(state, trace);
+            let mut err_trace = trace;
+            err_trace.failure_detail = Some(err.to_string());
+            finalize_trace(&mut err_trace, &outcome, None);
+            record_trace(state, err_trace);
+            return Ok(outcome);
+        }
+
+        if let Some(bad_handle) = find_out_of_bounds_match(&stmt, ground_matches.len()) {
+            trace.selected_ir = Some(stmt.to_string());
+            trace.guard_status = Some("ungrounded_match_handle".to_owned());
+            let outcome = TurnOutcome::Answered {
+                text: "I couldn't match that reference cleanly. Could you name the item?"
+                    .to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+            let mut err_trace = trace;
+            err_trace.failure_detail = Some(format!("out-of-bounds match handle @{bad_handle}"));
+            finalize_trace(&mut err_trace, &outcome, None);
+            record_trace(state, err_trace);
             return Ok(outcome);
         }
 
@@ -671,39 +637,9 @@ impl TurnEngine {
 
         if let Some(msg) = check_number_provenance(&stmt, &lexed) {
             trace.selected_ir = Some(stmt.to_string());
-            if matches!(stmt, Statement::Do(_))
-                && is_done_report(user_text)
-                && let Some(outcome) = self.run_done_report(user_text, 1, door, state, tz, on_event)
-            {
-                trace.guard_status = Some("done_report".to_owned());
-                finalize_trace(&mut trace, &outcome, None);
-                record_trace(state, trace);
-                return Ok(outcome);
-            }
             trace.guard_status = Some("number_provenance".to_owned());
             let outcome = TurnOutcome::Answered {
-                text: if matches!(stmt, Statement::Do(_)) && is_done_report(user_text) {
-                    NO_OPEN_TASK.to_owned()
-                } else {
-                    msg
-                },
-                cards: Vec::new(),
-                chips: Vec::new(),
-                guide: None,
-                pending: None,
-            };
-            finalize_trace(&mut trace, &outcome, None);
-            record_trace(state, trace);
-            return Ok(outcome);
-        }
-
-        if let Some(term) = conflicting_exclusion_term(&stmt, user_text) {
-            trace.selected_ir = Some(stmt.to_string());
-            trace.guard_status = Some("excluded_filter_unsupported".to_owned());
-            let outcome = TurnOutcome::Answered {
-                text: format!(
-                    "I can't exclude \"{term}\" cleanly in a lookup yet, so I stopped before returning the opposite. Try asking for the list or category without the exclusion."
-                ),
+                text: msg,
                 cards: Vec::new(),
                 chips: Vec::new(),
                 guide: None,
@@ -735,86 +671,6 @@ impl TurnEngine {
         }
 
         let prev_stmt_before = state.prev_stmt.clone();
-        let stmt = self.ask_for_the_subject(stmt, user_text, door, state);
-        if unsupported_negation_or_missing_field(&stmt, user_text) {
-            trace.selected_ir = Some(stmt.to_string());
-            trace.guard_status = Some("negation_unsupported".to_owned());
-            let outcome = TurnOutcome::Answered {
-                text: "I can't filter by exclusions or missing fields reliably yet. Try asking for the full list or naming what you want included.".to_owned(),
-                cards: Vec::new(),
-                chips: Vec::new(),
-                guide: None,
-                pending: None,
-            };
-            finalize_trace(&mut trace, &outcome, None);
-            record_trace(state, trace);
-            return Ok(outcome);
-        }
-
-        if unsupported_open_date_range(&stmt, user_text) {
-            trace.selected_ir = Some(stmt.to_string());
-            trace.guard_status = Some("open_range_unsupported".to_owned());
-            let outcome = TurnOutcome::Answered {
-                text: "I can look up a specific month or year, but open-ended 'since' ranges aren't supported yet. Which month or period would you like?".to_owned(),
-                cards: Vec::new(),
-                chips: Vec::new(),
-                guide: None,
-                pending: None,
-            };
-            finalize_trace(&mut trace, &outcome, None);
-            record_trace(state, trace);
-            return Ok(outcome);
-        }
-
-        if let Statement::Eval(ref prog) = stmt
-            && ungrounded_daily_rate(prog, user_text)
-        {
-            trace.selected_ir = Some(stmt.to_string());
-            trace.guard_status = Some("rate_ungrounded".to_owned());
-            let outcome = TurnOutcome::Answered {
-                text: "It sounds like you asked for a recurring or total amount rather than a daily average. Could you rephrase or name the month?".to_owned(),
-                cards: Vec::new(),
-                chips: Vec::new(),
-                guide: None,
-                pending: None,
-            };
-            finalize_trace(&mut trace, &outcome, None);
-            record_trace(state, trace);
-            return Ok(outcome);
-        }
-
-        if ungrounded_health_metric(&stmt, user_text, prev_stmt_before.as_deref()) {
-            trace.selected_ir = Some(stmt.to_string());
-            trace.guard_status = Some("metric_ungrounded".to_owned());
-            let outcome = TurnOutcome::Answered {
-                text: "I wasn't sure which vault app to check for that. Could you clarify what you're looking for?".to_owned(),
-                cards: Vec::new(),
-                chips: Vec::new(),
-                guide: None,
-                pending: None,
-            };
-            finalize_trace(&mut trace, &outcome, None);
-            record_trace(state, trace);
-            return Ok(outcome);
-        }
-
-        if matches!(stmt, Statement::Eval(_))
-            && ungrounded_money_flow(&stmt, user_text, prev_stmt_before.as_deref())
-        {
-            trace.selected_ir = Some(stmt.to_string());
-            trace.guard_status = Some("flow_ungrounded".to_owned());
-            let outcome = TurnOutcome::Answered {
-                text: "I wasn't sure whether you meant spending or income for that lookup. Could you clarify?".to_owned(),
-                cards: Vec::new(),
-                chips: Vec::new(),
-                guide: None,
-                pending: None,
-            };
-            finalize_trace(&mut trace, &outcome, None);
-            record_trace(state, trace);
-            return Ok(outcome);
-        }
-
         if matches!(
             stmt,
             Statement::Select(SelectStmt::FreeAt(_)) | Statement::Eval(_)
@@ -863,10 +719,7 @@ impl TurnEngine {
             alternate_raw = Some(generated.text.trim().to_owned());
             Ok(Self::parse_generation(generated)
                 .ok()
-                .map(|(mut stmt, _)| {
-                    correct_reading(&mut stmt, user_text, &now);
-                    stmt
-                })
+                .map(|(stmt, _)| stmt)
                 .filter(|stmt| unused_month(stmt, &lexed.months, now.date()).is_none()))
         };
 
@@ -951,112 +804,25 @@ impl TurnEngine {
                     self.preview_write(state.last_undo_calls.clone(), door, state, tz, on_event)
                 }
             }
-            Statement::Chat => {
-                let promoted = if prob.is_some_and(|p| p < LOW_MARGIN_WRITE_PROB)
-                    && let Some(other) = alternate()?
-                    && validate_statement(&other, &self.schema).is_ok()
-                {
-                    match other {
-                        Statement::Select(SelectStmt::Table(sel)) => Some(EitherChat::Read(sel)),
-                        Statement::Do(steps)
-                            if asks_for_a_change(&steps, user_text)
-                                && !steps.iter().any(|s| is_destructive_op(&s.op)) =>
-                        {
-                            Some(EitherChat::Do(steps))
-                        }
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
-                match promoted {
-                    Some(EitherChat::Read(sel)) => {
-                        guard_status = Some("low_margin_chat_to_read".to_owned());
-                        self.run_table_select(
-                            &sel,
-                            user_text,
-                            ocr_lines,
-                            prev_stmt_before.as_deref(),
-                            &now,
-                            door,
-                            state,
-                            tz,
-                            &mut guard_status,
-                            &mut executed_query,
-                            on_event,
-                        )?
-                    }
-                    Some(EitherChat::Do(steps)) => {
-                        guard_status = Some("low_margin_chat_to_do".to_owned());
-                        self.run_do(
-                            steps,
-                            user_text,
-                            ocr_lines,
-                            prev_stmt_before.as_deref(),
-                            has_vision,
-                            &lexed,
-                            &now,
-                            prob,
-                            &mut alternate,
-                            door,
-                            state,
-                            tz,
-                            &mut guard_status,
-                            on_event,
-                        )?
-                    }
-                    None if vision.is_none()
-                        && !is_compose_request(user_text)
-                        && asks_for_own_item(user_text)
-                        && !content_words(user_text).is_empty() =>
-                    {
-                        guard_status = Some("chat_to_search".to_owned());
-                        let search = about_select("vault", content_words(user_text));
-                        self.run_vault_select(
-                            &search,
-                            user_text,
-                            ocr_lines,
-                            prev_stmt_before.as_deref(),
-                            &now,
-                            door,
-                            state,
-                            tz,
-                            &mut guard_status,
-                            &mut executed_query,
-                            on_event,
-                        )
-                    }
-                    None => self.run_chat(
-                        model,
-                        door,
-                        state,
-                        user_text,
-                        ocr_lines,
-                        vision,
-                        cancel,
-                        &mut guard_status,
-                        on_event,
-                    )?,
-                }
-            }
+            Statement::Chat => self.run_chat(
+                model,
+                door,
+                state,
+                user_text,
+                ocr_lines,
+                vision,
+                cancel,
+                &mut guard_status,
+                on_event,
+            )?,
             Statement::Clarify => {
-                let words = content_words(user_text);
-                if !clarify_is_truly_vague(&words)
-                    && is_done_report(user_text)
-                    && let Some(outcome) =
-                        self.run_done_report(user_text, 2, door, state, tz, on_event)
-                {
-                    guard_status = Some("clarify_to_done_report".to_owned());
-                    outcome
-                } else {
-                    guard_status = Some("model_clarify".to_owned());
-                    TurnOutcome::Answered {
-                        text: "Could you clarify what you'd like me to look up or change? Name the app (such as Money, Calendar, Reminders, Notes, Documents, People, Photos, or Health) and any specific item or date.".to_owned(),
-                        cards: Vec::new(),
-                        chips: Vec::new(),
-                        guide: None,
-                        pending: None,
-                    }
+                guard_status = Some("model_clarify".to_owned());
+                TurnOutcome::Answered {
+                    text: "Could you clarify what you'd like me to look up or change? Name the app (such as Money, Calendar, Reminders, Notes, Documents, People, Photos, or Health) and any specific item or date.".to_owned(),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
                 }
             }
             Statement::Select(SelectStmt::FreeAt(t)) => Self::run_free_at(
@@ -1071,6 +837,7 @@ impl TurnEngine {
             Statement::Eval(prog) => self.run_eval_program(
                 &prog,
                 user_text,
+                &ground_matches,
                 &now,
                 prob,
                 door,
@@ -1079,61 +846,22 @@ impl TurnEngine {
                 &mut guard_status,
                 &mut executed_query,
             ),
-            Statement::Select(SelectStmt::Table(mut table_sel)) => {
-                if table_sel.table == "transactions"
-                    && (asks_what_is_held(user_text)
-                        || asks_what_is_held_too(
-                            user_text,
-                            state.recent_turns.last().map(|turn| turn.user.as_str()),
-                        ))
-                    && let Some(outcome) = self.run_balance_read(
-                        user_text,
-                        door,
-                        state,
-                        tz,
-                        &mut executed_query,
-                        on_event,
-                    )
-                {
-                    guard_status = Some("balance_to_accounts".to_owned());
-                    trace.guard_status.clone_from(&guard_status);
-                    finalize_trace(&mut trace, &outcome, None);
-                    record_trace(state, trace);
-                    return Ok(outcome);
-                }
-                let named = prob
-                    .filter(|p| *p < NAMED_KIND_PROB)
-                    .and_then(|_| self.unread_named_kind(&table_sel, user_text));
-                let mut decoded = None;
-                if let Some(named) = &named {
-                    let other = alternate()?;
-                    if !matches!(
-                        &other,
-                        Some(Statement::Select(SelectStmt::Table(o))) if o.table == *named
-                    ) {
-                        *table_sel = about_select(named, content_words(user_text));
-                        state.prev_stmt = Some(table_sel.to_string());
-                        trace.selected_ir.clone_from(&state.prev_stmt);
-                    }
-                    decoded = Some(other);
-                }
-                let replaced = named
-                    .as_ref()
-                    .is_some_and(|named| table_sel.table == *named);
-                let mut alternate = || match &decoded {
-                    Some(other) => Ok(other.clone()),
-                    None => alternate(),
-                };
+            Statement::Select(SelectStmt::Table(table_sel)) => {
                 let low_margin = prob.is_some_and(|p| p < LOW_MARGIN_READ_PROB);
-                if low_margin && !replaced {
-                    guard_status = Some("low_margin_read".to_owned());
-                    let other = match alternate() {
-                        Ok(Some(Statement::Select(SelectStmt::Table(other))))
-                            if other.table == table_sel.table =>
-                        {
+                if low_margin {
+                    let (alt_raw, alt_failed) = match alternate() {
+                        Ok(other) => (other, false),
+                        Err(ModelError::Cancelled) => return Err(ModelError::Cancelled),
+                        Err(_) => (None, true),
+                    };
+                    let other = match alt_raw.as_ref() {
+                        Some(Statement::Select(SelectStmt::Table(other))) => {
                             let alt_stmt =
-                                Statement::Select(SelectStmt::Table(Box::new((*other).clone())));
-                            if unused_month(&alt_stmt, &lexed.months, now.date()).is_none()
+                                Statement::Select(SelectStmt::Table(Box::new((**other).clone())));
+                            if validate_statement(&alt_stmt, &self.schema).is_ok()
+                                && find_out_of_bounds_match(&alt_stmt, ground_matches.len())
+                                    .is_none()
+                                && unused_month(&alt_stmt, &lexed.months, now.date()).is_none()
                                 && ungrounded_temporal(
                                     &alt_stmt,
                                     user_text,
@@ -1143,29 +871,93 @@ impl TurnEngine {
                                 )
                                 .is_none()
                             {
-                                Some(other)
+                                Some(other.as_ref())
                             } else {
                                 None
                             }
                         }
-                        Ok(_) => None,
-                        Err(ModelError::Cancelled) => return Err(ModelError::Cancelled),
-                        Err(_) => None,
+                        _ => None,
                     };
-                    self.clarify_low_margin_read(
-                        &table_sel,
-                        other.as_deref(),
-                        user_text,
-                        &now,
-                        door,
-                        state,
-                    )
+                    let agreed = if let Some(alt_sel) = other
+                        && alt_sel != table_sel.as_ref()
+                        && let Some(t1) = self.schema.table(&table_sel.table)
+                        && let Some(t2) = self.schema.table(&alt_sel.table)
+                        && let CompiledSelect::Single(q1, _) = compile_table_select(
+                            &table_sel,
+                            t1,
+                            user_text,
+                            &ground_matches,
+                            &now,
+                            door,
+                            state,
+                        )
+                        && let CompiledSelect::Single(q2, _) = compile_table_select(
+                            alt_sel,
+                            t2,
+                            user_text,
+                            &ground_matches,
+                            &now,
+                            door,
+                            state,
+                        ) {
+                        q1 == q2
+                    } else {
+                        false
+                    };
+                    if agreed {
+                        guard_status = Some("margin_agreed".to_owned());
+                        self.run_table_select(
+                            &table_sel,
+                            user_text,
+                            ocr_lines,
+                            prev_stmt_before.as_deref(),
+                            &ground_matches,
+                            &now,
+                            door,
+                            state,
+                            tz,
+                            &mut guard_status,
+                            &mut executed_query,
+                            on_event,
+                        )?
+                    } else if !alt_failed
+                        && alt_raw.is_none()
+                        && prob.is_some_and(|p| p >= LOW_MARGIN_WRITE_PROB)
+                    {
+                        guard_status = Some("passed".to_owned());
+                        self.run_table_select(
+                            &table_sel,
+                            user_text,
+                            ocr_lines,
+                            prev_stmt_before.as_deref(),
+                            &ground_matches,
+                            &now,
+                            door,
+                            state,
+                            tz,
+                            &mut guard_status,
+                            &mut executed_query,
+                            on_event,
+                        )?
+                    } else {
+                        guard_status = Some("low_margin_read".to_owned());
+                        self.clarify_low_margin_read(
+                            &table_sel,
+                            other,
+                            user_text,
+                            &ground_matches,
+                            &now,
+                            door,
+                            state,
+                        )
+                    }
                 } else {
                     self.run_table_select(
                         &table_sel,
                         user_text,
                         ocr_lines,
                         prev_stmt_before.as_deref(),
+                        &ground_matches,
                         &now,
                         door,
                         state,
@@ -1181,6 +973,7 @@ impl TurnEngine {
                 user_text,
                 ocr_lines,
                 prev_stmt_before.as_deref(),
+                &ground_matches,
                 has_vision,
                 &lexed,
                 &now,
@@ -1201,25 +994,36 @@ impl TurnEngine {
         Ok(outcome)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn clarify_low_margin_read(
         &self,
         primary: &TableSelect,
         alternate: Option<&TableSelect>,
         user_text: &str,
+        ground_matches: &[crate::ground::VaultMatch],
         now: &Zoned,
         door: &dyn VaultDoor,
         state: &mut SessionState,
     ) -> TurnOutcome {
         let chips = if let Some(alt_sel) = alternate
-            && let Some(table) = self.schema.table(&primary.table)
+            && let Some(t1) = self.schema.table(&primary.table)
+            && let Some(t2) = self.schema.table(&alt_sel.table)
             && let CompiledSelect::Single(q1, h1) =
-                compile_table_select(primary, table, user_text, now, door, state)
+                compile_table_select(primary, t1, user_text, ground_matches, now, door, state)
             && let CompiledSelect::Single(q2, h2) =
-                compile_table_select(alt_sel, table, user_text, now, door, state)
+                compile_table_select(alt_sel, t2, user_text, ground_matches, now, door, state)
             && q1 != q2
             && let (Some(l1), Some(l2)) = (
-                alt_read_chip_label(kind_label(&table.kind_id, 2), &q2, &q1, &h2, &h1),
-                alt_read_chip_label(kind_label(&table.kind_id, 2), &q1, &q2, &h1, &h2),
+                if t1.kind_id == t2.kind_id {
+                    alt_read_chip_label(kind_label(&t1.kind_id, 2), &q2, &q1, &h2, &h1)
+                } else {
+                    Some(format_cross_table_chip(&t1.kind_id, &h1))
+                },
+                if t1.kind_id == t2.kind_id {
+                    alt_read_chip_label(kind_label(&t1.kind_id, 2), &q1, &q2, &h1, &h2)
+                } else {
+                    Some(format_cross_table_chip(&t2.kind_id, &h2))
+                },
             )
             && l1 != l2
             && let (Ok(p1), Ok(p2)) = (serde_json::to_string(&q1), serde_json::to_string(&q2))
@@ -1767,9 +1571,10 @@ impl TurnEngine {
                             pending: None,
                         }
                     }
-                    Err(detail) => TurnOutcome::Refused {
+                    Err(_detail) => TurnOutcome::Refused {
                         reason: "query_failed".to_owned(),
-                        detail,
+                        detail: "I couldn't run that lookup cleanly. Could you try rephrasing it?"
+                            .to_owned(),
                     },
                 }
             }
@@ -1791,6 +1596,7 @@ impl TurnEngine {
         &self,
         prog: &EvalProgram,
         user_text: &str,
+        ground_matches: &[crate::ground::VaultMatch],
         now: &Zoned,
         prob: Option<f32>,
         door: &dyn VaultDoor,
@@ -1826,12 +1632,14 @@ impl TurnEngine {
             let Some(table) = self.schema.table(&sel.table) else {
                 return TurnOutcome::Refused {
                     reason: "unknown_table".to_owned(),
-                    detail: format!("Unknown table `{}`.", sel.table),
+                    detail: "I couldn't run that lookup directly. Could you rephrase it?"
+                        .to_owned(),
                 };
             };
             let query_and_header =
-                match compile_table_select(sel, table, user_text, now, door, state) {
-                    CompiledSelect::Single(q, header) => (q, header),
+                match compile_table_select(sel, table, user_text, ground_matches, now, door, state)
+                {
+                    CompiledSelect::Single(q, header) => (*q, header),
                     CompiledSelect::Error(detail) => {
                         return TurnOutcome::Answered {
                             text: detail,
@@ -1856,10 +1664,11 @@ impl TurnEngine {
             });
             let bound = match door.eval_binding(&query, select_col, state, tz) {
                 Ok(found) => found,
-                Err(detail) => {
+                Err(_detail) => {
                     return TurnOutcome::Refused {
                         reason: "query_failed".to_owned(),
-                        detail,
+                        detail: "I couldn't run that lookup cleanly. Could you try rephrasing it?"
+                            .to_owned(),
                     };
                 }
             };
@@ -1970,6 +1779,7 @@ impl TurnEngine {
         user_text: &str,
         ocr_lines: &[String],
         prev_stmt: Option<&str>,
+        ground_matches: &[crate::ground::VaultMatch],
         now: &Zoned,
         door: &dyn VaultDoor,
         state: &mut SessionState,
@@ -2004,23 +1814,14 @@ impl TurnEngine {
         let Some(table) = self.schema.table(&sel.table) else {
             return Ok(TurnOutcome::Refused {
                 reason: "unknown_table".to_owned(),
-                detail: format!("Unknown table `{}`.", sel.table),
+                detail: "I couldn't run that lookup directly. Could you rephrase it?".to_owned(),
             });
         };
 
-        let compiled = compile_table_select(sel, table, user_text, now, door, state);
+        let compiled =
+            compile_table_select(sel, table, user_text, ground_matches, now, door, state);
         if !matches!(compiled, CompiledSelect::Error(_)) {
             let sel_stmt = Statement::Select(SelectStmt::Table(Box::new(sel.clone())));
-            if ungrounded_money_flow(&sel_stmt, user_text, prev_stmt) {
-                *guard_status = Some("flow_ungrounded".to_owned());
-                return Ok(TurnOutcome::Answered {
-                    text: "I wasn't sure whether you meant spending or income for that lookup. Could you clarify?".to_owned(),
-                    cards: Vec::new(),
-                    chips: Vec::new(),
-                    guide: None,
-                    pending: None,
-                });
-            }
             if ungrounded_temporal(&sel_stmt, user_text, ocr_lines, prev_stmt, now).is_some() {
                 *guard_status = Some("temporal_ungrounded".to_owned());
                 return Ok(TurnOutcome::Answered {
@@ -2034,17 +1835,14 @@ impl TurnEngine {
         }
         Ok(match compiled {
             CompiledSelect::Single(query, header) => {
-                *executed_query = Some(sel.to_string());
-                let (mut outcome, total_opt) =
-                    self.run_query_with_total(&query, door, state, tz, Some(&header), on_event);
-                if total_opt == Some(0)
-                    && let Some((status, clarified)) =
-                        self.zero_result_sanity_check(&query, user_text, door, state)
+                if let Some(conserved) =
+                    check_dropped_match(&query, &header, table, user_text, ground_matches, state)
                 {
-                    *guard_status = Some(status.to_owned());
-                    *executed_query = None;
-                    return Ok(clarified);
+                    *guard_status = Some("match_conservation_chips".to_owned());
+                    return Ok(conserved);
                 }
+                *executed_query = Some(sel.to_string());
+                let mut outcome = self.run_query(&query, door, state, tz, Some(&header), on_event);
                 if sel.table == "people"
                     && query.aggregate.is_none()
                     && let TurnOutcome::Answered {
@@ -2077,10 +1875,10 @@ impl TurnEngine {
                 for (label, q) in branches {
                     let res = match door.execute_scoped_query(&q, state, tz) {
                         Ok(res) => res,
-                        Err(detail) => {
+                        Err(_detail) => {
                             return Ok(TurnOutcome::Refused {
                                 reason: "query_failed".to_owned(),
-                                detail,
+                                detail: "I couldn't run that lookup cleanly. Could you try rephrasing it?".to_owned(),
                             });
                         }
                     };
@@ -2377,63 +2175,6 @@ impl TurnEngine {
             .map_or_else(|| "vault".to_owned(), |r| r.app.clone())
     }
 
-    fn ask_for_the_subject(
-        &self,
-        stmt: Statement,
-        user_text: &str,
-        door: &dyn VaultDoor,
-        state: &SessionState,
-    ) -> Statement {
-        match stmt {
-            Statement::Select(SelectStmt::Table(_)) if deletes_the_pointed_one(user_text) => {
-                Statement::Do(vec![DoStep {
-                    op: "entity.trash".to_owned(),
-                    args: vec![(
-                        "id".to_owned(),
-                        DoValue::Ref(RefTarget::Name("that one".to_owned())),
-                    )],
-                }])
-            }
-            Statement::Eval(prog) if invents_a_date(&prog, user_text) => {
-                let Some(name) = whose_birthday(user_text) else {
-                    return Statement::Eval(prog);
-                };
-                let mut people = about_select("people", String::new());
-                people.filter = Some(BoolExpr::Ref(RefTarget::Name(name)));
-                Statement::Select(SelectStmt::Table(Box::new(people)))
-            }
-            Statement::Select(SelectStmt::Table(sel))
-                if matches!(sel.table.as_str(), "events" | "tasks")
-                    && sel.columns == [SelectItem::Wildcard]
-                    && !sel.filter.as_ref().is_some_and(names_an_item) =>
-            {
-                let found = asks_when(user_text).and_then(|subject| {
-                    let hit = door
-                        .resolve_mention(&subject, &["event", "task"], state)
-                        .into_iter()
-                        .find(|h| h.line.is_none())?;
-                    let table = self.schema.table_of_kind(&hit.kind)?;
-                    Some(about_select(&table.name, subject))
-                });
-                Statement::Select(SelectStmt::Table(found.map_or(sel, Box::new)))
-            }
-            other => other,
-        }
-    }
-
-    fn unread_named_kind(&self, sel: &TableSelect, user_text: &str) -> Option<String> {
-        let named = explicit_kind_in_text(user_text)?;
-        if sel.table == "vault"
-            || content_words(user_text).is_empty()
-            || self.schema.table(&sel.table)?.kind_id == named
-        {
-            return None;
-        }
-        self.schema
-            .table_of_kind(named)
-            .map(|table| table.name.clone())
-    }
-
     fn planned_app(&self, table: &str) -> Option<String> {
         if table == "vault" {
             return None;
@@ -2451,19 +2192,6 @@ impl TurnEngine {
         header: Option<&str>,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
-        self.run_query_with_total(query, door, state, tz, header, on_event)
-            .0
-    }
-
-    fn run_query_with_total(
-        &self,
-        query: &ReadPlan,
-        door: &dyn VaultDoor,
-        state: &mut SessionState,
-        tz: &str,
-        header: Option<&str>,
-        on_event: &mut dyn FnMut(TurnEvent),
-    ) -> (TurnOutcome, Option<u64>) {
         let effective_kind = if matches!(query.kind.as_str(), "aggregate" | "page") {
             query
                 .within
@@ -2490,16 +2218,13 @@ impl TurnEngine {
                         Some(h) if !h.is_empty() => format!("{h}\n\n{body}"),
                         _ => body,
                     };
-                    return (
-                        TurnOutcome::Answered {
-                            text,
-                            cards: Vec::new(),
-                            chips: Vec::new(),
-                            guide: None,
-                            pending: None,
-                        },
-                        None,
-                    );
+                    return TurnOutcome::Answered {
+                        text,
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
+                    };
                 }
 
                 let set_handle = state.register_working_set(result.working_set);
@@ -2619,140 +2344,47 @@ impl TurnEngine {
                     Some(h) if !h.is_empty() && !body.starts_with(h) => format!("{h}\n\n{body}"),
                     _ => body,
                 };
-                (
-                    TurnOutcome::Answered {
-                        text,
-                        cards: result.cards,
-                        chips,
-                        guide: None,
-                        pending: None,
-                    },
-                    Some(total),
-                )
+                TurnOutcome::Answered {
+                    text,
+                    cards: result.cards,
+                    chips,
+                    guide: None,
+                    pending: None,
+                }
             }
-            Err(detail) => (
-                TurnOutcome::Refused {
-                    reason: "query_failed".to_owned(),
-                    detail,
-                },
-                None,
-            ),
+            Err(_detail) => TurnOutcome::Refused {
+                reason: "query_failed".to_owned(),
+                detail: "I couldn't run that lookup cleanly. Could you try rephrasing it?"
+                    .to_owned(),
+            },
         }
     }
 
-    fn zero_result_sanity_check(
-        &self,
-        query: &ReadPlan,
-        user_text: &str,
-        door: &dyn VaultDoor,
-        state: &mut SessionState,
-    ) -> Option<(&'static str, TurnOutcome)> {
-        let Some(SlotValue::Text(term)) = query.filters.get("query") else {
-            return None;
-        };
-        if term.trim().is_empty() {
-            return None;
+    fn dedup_steps(steps: Vec<DoStep>) -> Vec<DoStep> {
+        if steps.iter().any(|s| {
+            s.args
+                .iter()
+                .any(|(_, v)| matches!(v, DoValue::Ref(RefTarget::Step(_))))
+        }) {
+            return steps;
         }
-        if is_schema_attribute_term(&query.kind, term) {
-            let label = kind_label(&query.kind, 2);
-            return Some((
-                "zero_result_clarify",
-                TurnOutcome::Answered {
-                    text: format!(
-                        "I searched for the literal text \"{term}\" and didn't find a match. Could you rephrase how you'd like to filter your {label}?"
-                    ),
-                    cards: Vec::new(),
-                    chips: Vec::new(),
-                    guide: None,
-                    pending: None,
-                },
-            ));
-        }
-        if query.kind == "vault"
-            || query.aggregate.is_some()
-            || explicit_kind_in_text(user_text) == Some(query.kind.as_str())
-        {
-            return None;
-        }
-        let term_folded = fold_like_index(term);
-        let term_words: Vec<&str> = term_folded
-            .split_whitespace()
-            .filter(|w| !matches!(*w, "a" | "an" | "the" | "my" | "to" | "for" | "of" | "in"))
-            .collect();
-        if term_words.is_empty() {
-            return None;
-        }
-        let hits = door.resolve_mention(term, &[], state);
-        let mut distinct_kinds = Vec::new();
-        for h in hits {
-            if h.kind == "locker_item" || h.kind == query.kind {
-                continue;
-            }
-            let title_folded = fold_like_index(&h.title);
-            let strong = h.exact
-                || title_folded == term_folded
-                || (term_words.len() >= 2
-                    && term_words
-                        .iter()
-                        .all(|tw| title_folded.split_whitespace().any(|hw| hw == *tw)));
-            if strong && !distinct_kinds.contains(&h.kind) {
-                distinct_kinds.push(h.kind);
-                if distinct_kinds.len() >= 3 {
-                    break;
-                }
+        let mut out = Vec::with_capacity(steps.len());
+        for step in steps {
+            if !out.contains(&step) {
+                out.push(step);
             }
         }
-        if distinct_kinds.is_empty() {
-            return None;
-        }
-        let mut chips = Vec::new();
-        let mut labels = Vec::new();
-        for kind in distinct_kinds {
-            let alt = ReadPlan {
-                kind: kind.clone(),
-                filters: BTreeMap::from([("query".to_owned(), SlotValue::Text(term.clone()))]),
-                page: Some(CARD_CAP as u32),
-                ..Default::default()
-            };
-            let Ok(payload) = serde_json::to_string(&alt) else {
-                continue;
-            };
-            let label = kind_label(&kind, 2).to_owned();
-            labels.push(label.clone());
-            chips.push(Chip {
-                id: format!("cross_table_{kind}"),
-                label: format!("Search {label}"),
-                kind: ChipKind::ResolveSlot,
-                payload: format!("run_query={payload}"),
-            });
-        }
-        if chips.is_empty() {
-            return None;
-        }
-        offer_query_chips(state, &chips);
-        Some((
-            "zero_result_cross_table",
-            TurnOutcome::Answered {
-                text: format!(
-                    "I didn't find \"{term}\" in {}, but I found matches in {}. Which did you mean?",
-                    kind_label(&query.kind, 2),
-                    labels.join(" or ")
-                ),
-                cards: Vec::new(),
-                chips,
-                guide: None,
-                pending: None,
-            },
-        ))
+        out
     }
 
     #[allow(clippy::too_many_arguments)]
     fn run_do(
         &self,
-        raw_steps: Vec<DoStep>,
+        steps: Vec<DoStep>,
         user_text: &str,
         ocr_lines: &[String],
         prev_stmt: Option<&str>,
+        ground_matches: &[crate::ground::VaultMatch],
         has_vision: bool,
         lexed: &LexedTurn,
         now: &Zoned,
@@ -2775,36 +2407,15 @@ impl TurnEngine {
             });
         }
 
-        let written = Statement::Do(raw_steps.clone());
-        let Normalised { steps, kinds } = normalise_do(raw_steps, user_text, now);
+        let steps = Self::dedup_steps(steps);
         if restores_unasked(&steps, user_text) {
-            *guard_status = Some("done_report".to_owned());
-            let reported = is_done_report(user_text);
-            let found = reported
-                .then(|| self.run_done_report(user_text, 1, door, state, tz, on_event))
-                .flatten();
-            return Ok(found.unwrap_or_else(|| {
-                plain_answer(if reported {
-                    NO_OPEN_TASK
-                } else {
-                    UNASKED_RESTORE
-                })
-            }));
-        }
-        if steps
-            .iter()
-            .all(|s| matches!(s.op.as_str(), "event.propose" | "task.add" | "workout.log"))
-            && is_done_report(user_text)
-            && !user_text.contains(|c: char| c.is_ascii_digit())
-            && let Some(outcome) = self.run_done_report(user_text, 2, door, state, tz, on_event)
-        {
-            *guard_status = Some("done_report".to_owned());
-            return Ok(outcome);
+            *guard_status = Some("unexpected_restore".to_owned());
+            return Ok(plain_answer(UNASKED_RESTORE));
         }
         if !has_vision
             && ocr_lines.is_empty()
             && state.pending_proposal.is_none()
-            && !asks_for_a_change(&steps, user_text)
+            && !write_is_grounded(&steps, user_text)
         {
             *guard_status = Some("write_ungrounded".to_owned());
             return Ok(TurnOutcome::Answered {
@@ -2825,7 +2436,7 @@ impl TurnEngine {
                 pending: None,
             });
         }
-        if steps.iter().any(|s| is_destructive_op(&s.op)) && !asks_to_delete(user_text) {
+        if steps.iter().any(|s| is_destructive_op(&s.op)) && !user_asks_for_destructive(user_text) {
             *guard_status = Some("unexpected_destructive".to_owned());
             return Ok(TurnOutcome::Answered {
                 text: "I wasn't sure you wanted to delete or cancel anything. Could you confirm what you'd like to change?".to_owned(),
@@ -2868,9 +2479,9 @@ impl TurnEngine {
         for (step_idx, step) in steps.iter().enumerate() {
             match lower_do_step(
                 step,
-                kinds[step_idx],
                 step_idx,
                 user_text,
+                ground_matches,
                 now,
                 door,
                 state,
@@ -2886,13 +2497,6 @@ impl TurnEngine {
         }
 
         if let Some(empty_group) = ambiguous_groups.iter().find(|g| g.candidates.is_empty()) {
-            if steps.iter().all(|s| s.op == "touch.log")
-                && is_done_report(user_text)
-                && let Some(outcome) = self.run_done_report(user_text, 1, door, state, tz, on_event)
-            {
-                *guard_status = Some("done_report".to_owned());
-                return Ok(outcome);
-            }
             *guard_status = Some("target_not_found".to_owned());
             return Ok(plain_answer(&format!(
                 "I couldn't find anything matching \"{}\" in your vault.",
@@ -2905,10 +2509,15 @@ impl TurnEngine {
             return Ok(self.offer_choice(calls, &ambiguous_groups, missing_slots, state, on_event));
         }
 
-        let unsaid = |stmt: &Statement| {
-            ungrounded_temporal(stmt, user_text, ocr_lines, prev_stmt, now).is_some()
-        };
-        if unsaid(&Statement::Do(steps.clone())) && unsaid(&written) {
+        if ungrounded_temporal(
+            &Statement::Do(steps.clone()),
+            user_text,
+            ocr_lines,
+            prev_stmt,
+            now,
+        )
+        .is_some()
+        {
             *guard_status = Some("temporal_ungrounded".to_owned());
             return Ok(TurnOutcome::Answered {
                 text: "I wasn't sure which date or time range to use for that. Could you specify the date or period?".to_owned(),
@@ -2930,27 +2539,16 @@ impl TurnEngine {
         {
             let (other, reads_instead) = match alternate()? {
                 Some(Statement::Do(alt_steps)) => (
-                    Some(normalise_do(alt_steps, user_text, now)).filter(|other| {
-                        !other.steps.is_empty() && !restores_unasked(&other.steps, user_text)
-                    }),
+                    Some(Self::dedup_steps(alt_steps))
+                        .filter(|s| !s.is_empty() && !restores_unasked(s, user_text)),
                     false,
                 ),
                 Some(_) => (None, true),
                 None => (None, false),
             };
-            if other
-                .as_ref()
-                .is_some_and(|other| says_the_same(&steps, &other.steps))
-            {
-                return Ok(self.preview_write(calls, door, state, tz, on_event));
-            }
             if destructive || p < 0.52 || other.is_some() || reads_instead {
                 *guard_status = Some("low_margin_write".to_owned());
-                if let Some(Normalised {
-                    steps: alt_steps,
-                    kinds: alt_kinds,
-                }) = other
-                {
+                if let Some(alt_steps) = other {
                     let mut alt_calls = Vec::new();
                     let mut alt_amb = Vec::new();
                     let mut alt_missing = Vec::new();
@@ -2958,9 +2556,9 @@ impl TurnEngine {
                     for (idx, step) in alt_steps.iter().enumerate() {
                         match lower_do_step(
                             step,
-                            alt_kinds[idx],
                             idx,
                             user_text,
+                            ground_matches,
                             now,
                             door,
                             state,
@@ -2975,6 +2573,7 @@ impl TurnEngine {
                         }
                     }
                     if alt_ok && alt_calls == calls {
+                        *guard_status = Some("passed".to_owned());
                         return Ok(self.preview_write(calls, door, state, tz, on_event));
                     }
                     if alt_ok
@@ -3083,7 +2682,7 @@ impl TurnEngine {
         door: &dyn VaultDoor,
         state: &mut SessionState,
         user_text: &str,
-        ocr_lines: &[String],
+        _ocr_lines: &[String],
         vision: Option<VisionInput>,
         cancel: CancelFlag,
         guard_status: &mut Option<String>,
@@ -3116,83 +2715,16 @@ impl TurnEngine {
         if guard_status.as_deref() != Some("open_ungrounded")
             && vision.is_none()
             && !is_compose_request(user_text)
+            && is_live_internet_question(user_text)
         {
-            if is_live_internet_question(user_text) {
-                *guard_status = Some("chat_live_boundary".to_owned());
-                return Ok(TurnOutcome::Answered {
-                    text: "Centraid runs offline with no live internet access, so I cannot check live weather, news, scores, or current market prices.".to_owned(),
-                    cards: Vec::new(),
-                    chips: Vec::new(),
-                    guide: None,
-                    pending: None,
-                });
-            }
-            if ocr_lines.is_empty() && state.focus_entity.is_none() {
-                let mut strong_hits: Vec<CeixHit> = Vec::new();
-                if let Some(search_q) = vault_chat_search_query(user_text) {
-                    let q_folded = fold_like_index(&search_q);
-                    let q_words: Vec<&str> = q_folded.split_whitespace().collect();
-                    let mut seen_kinds = BTreeSet::new();
-                    for h in door.resolve_mention(&search_q, &[], state) {
-                        if h.kind == "locker_item" || h.title.trim().len() < 4 {
-                            continue;
-                        }
-                        let t_folded = fold_like_index(&h.title);
-                        let matched = h.exact
-                            || q_words.iter().any(|qw| {
-                                qw.len() >= 4 && t_folded.split_whitespace().any(|tw| tw == *qw)
-                            });
-                        if matched && seen_kinds.insert(h.kind.clone()) {
-                            strong_hits.push(h);
-                            if strong_hits.len() >= 3 {
-                                break;
-                            }
-                        }
-                    }
-                }
-                if is_personal_vault_chat_query(user_text) || !strong_hits.is_empty() {
-                    let mut chips = Vec::new();
-                    let mut labels = Vec::new();
-                    for h in &strong_hits {
-                        let alt = ReadPlan {
-                            kind: h.kind.clone(),
-                            filters: BTreeMap::from([(
-                                "query".to_owned(),
-                                SlotValue::Text(h.title.clone()),
-                            )]),
-                            page: Some(CARD_CAP as u32),
-                            ..Default::default()
-                        };
-                        if let Ok(payload) = serde_json::to_string(&alt) {
-                            let label = kind_label(&h.kind, 2).to_owned();
-                            labels.push(label.clone());
-                            chips.push(Chip {
-                                id: format!("chat_vault_{}", h.kind),
-                                label: format!("Search {label}"),
-                                kind: ChipKind::ResolveSlot,
-                                payload: format!("run_query={payload}"),
-                            });
-                        }
-                    }
-                    let text = if chips.is_empty() {
-                        "I couldn't tell which vault records to check for that. Could you name the app or item you'd like me to look up?".to_owned()
-                    } else {
-                        offer_query_chips(state, &chips);
-                        format!(
-                            "That sounds like a question about your vault (matches in {}). Which would you like me to search?",
-                            labels.join(" or ")
-                        )
-                    };
-                    *guard_status = Some("chat_vault_clarify".to_owned());
-                    return Ok(TurnOutcome::Answered {
-                        text,
-                        cards: Vec::new(),
-                        chips,
-                        guide: None,
-                        pending: None,
-                    });
-                }
-            }
+            *guard_status = Some("chat_live_boundary".to_owned());
+            return Ok(TurnOutcome::Answered {
+                text: "Centraid runs offline with no live internet access, so I cannot check live weather, news, scores, or current market prices.".to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            });
         }
 
         let mut context_facts = Vec::new();
@@ -3351,7 +2883,7 @@ fn plain_expression(expr: &EvalExpr) -> Option<String> {
 }
 
 enum CompiledSelect {
-    Single(ReadPlan, String),
+    Single(Box<ReadPlan>, String),
     Compare(Vec<(String, ReadPlan)>, String),
     Error(String),
 }
@@ -3360,6 +2892,7 @@ fn compile_table_select(
     sel: &TableSelect,
     table: &TableDef,
     user_text: &str,
+    matches: &[crate::ground::VaultMatch],
     now: &Zoned,
     door: &dyn VaultDoor,
     state: &SessionState,
@@ -3391,10 +2924,14 @@ fn compile_table_select(
     let limit = sel.limit;
     let group_by = sel.group_by.clone();
     let (agg, agg_field) = extract_aggregate(&sel.columns);
-    let plan = |filters: BTreeMap<String, SlotValue>| ReadPlan {
+    let plan = |filters: BTreeMap<String, SlotValue>,
+                exclude_queries: Vec<String>,
+                exclude_ids: Vec<String>| ReadPlan {
         kind: table.kind_id.clone(),
         within: None,
         exclude: Vec::new(),
+        exclude_queries,
+        exclude_ids,
         filters,
         sort: sort_val_opt.clone(),
         limit,
@@ -3410,6 +2947,7 @@ fn compile_table_select(
         now,
         door,
         state,
+        matches,
     };
     let all_time = table.kind_id == "transaction" && agg.is_some() && user_asks_all_time(user_text);
 
@@ -3426,10 +2964,18 @@ fn compile_table_select(
 
     let compiled = (|| -> Result<CompiledSelect, String> {
         let mut filters = BTreeMap::new();
+        let mut exclude_queries = Vec::new();
+        let mut exclude_ids = Vec::new();
         match or_groups.as_slice() {
             [] => {
                 for expr in &conjuncts {
-                    ctx.apply(expr, &mut filters, &mut header_parts)?;
+                    ctx.apply(
+                        expr,
+                        &mut filters,
+                        &mut exclude_queries,
+                        &mut exclude_ids,
+                        &mut header_parts,
+                    )?;
                 }
             }
             [at] => {
@@ -3441,7 +2987,13 @@ fn compile_table_select(
                             ctx.insert(&mut filters, "day", SlotValue::Text(days.clone()))?;
                             header_parts.push(label.clone());
                         } else {
-                            ctx.apply(expr, &mut filters, &mut header_parts)?;
+                            ctx.apply(
+                                expr,
+                                &mut filters,
+                                &mut exclude_queries,
+                                &mut exclude_ids,
+                                &mut header_parts,
+                            )?;
                         }
                     }
                 } else {
@@ -3451,14 +3003,16 @@ fn compile_table_select(
                     let mut branches = Vec::new();
                     for disjunct in disjuncts {
                         let mut f = BTreeMap::new();
+                        let mut b_eq = Vec::new();
+                        let mut b_ei = Vec::new();
                         for (idx, expr) in conjuncts.iter().enumerate() {
                             let expr = if idx == *at { disjunct } else { expr };
-                            ctx.apply(expr, &mut f, &mut Vec::new())?;
+                            ctx.apply(expr, &mut f, &mut b_eq, &mut b_ei, &mut Vec::new())?;
                         }
                         if all_time && !f.contains_key("posted") {
                             f.insert("posted".to_owned(), all_time_window());
                         }
-                        branches.push((ctx.branch_label(disjunct)?, plan(f)));
+                        branches.push((ctx.branch_label(disjunct)?, plan(f, b_eq, b_ei)));
                     }
                     let undated = all_time
                         && branches
@@ -3466,7 +3020,13 @@ fn compile_table_select(
                             .all(|(_, q)| q.filters.get("posted") == Some(&all_time_window()));
                     for (idx, expr) in conjuncts.iter().enumerate() {
                         if idx != *at {
-                            ctx.apply(expr, &mut filters, &mut header_parts)?;
+                            ctx.apply(
+                                expr,
+                                &mut filters,
+                                &mut exclude_queries,
+                                &mut exclude_ids,
+                                &mut header_parts,
+                            )?;
                         }
                     }
                     if undated {
@@ -3482,7 +3042,7 @@ fn compile_table_select(
             header_parts.push("All time".to_owned());
         }
         Ok(CompiledSelect::Single(
-            plan(filters),
+            Box::new(plan(filters, exclude_queries, exclude_ids)),
             header_parts.join(" · "),
         ))
     })();
@@ -3501,25 +3061,6 @@ fn keep_the_said_date(conjuncts: &mut Vec<&BoolExpr>, user_text: &str) {
     let said: Vec<&String> = dates.iter().filter(|t| said_phrase(user_text, t)).collect();
     if let [only] = said.as_slice() {
         conjuncts.retain(|e| phrase(e).is_none_or(|t| t == **only));
-    }
-}
-
-fn names_an_item(expr: &BoolExpr) -> bool {
-    match expr {
-        BoolExpr::And(l, r) | BoolExpr::Or(l, r) => names_an_item(l) || names_an_item(r),
-        BoolExpr::About(_) | BoolExpr::Ref(_) => true,
-        _ => false,
-    }
-}
-
-fn about_select(table: &str, about: String) -> TableSelect {
-    TableSelect {
-        columns: vec![SelectItem::Wildcard],
-        table: table.to_owned(),
-        filter: (!about.is_empty()).then_some(BoolExpr::About(about)),
-        group_by: None,
-        order_by: None,
-        limit: None,
     }
 }
 
@@ -3551,6 +3092,7 @@ struct FilterContext<'a> {
     now: &'a Zoned,
     door: &'a dyn VaultDoor,
     state: &'a SessionState,
+    matches: &'a [crate::ground::VaultMatch],
 }
 
 impl FilterContext<'_> {
@@ -3681,12 +3223,54 @@ impl FilterContext<'_> {
         Some((days.join(","), labels.join(" & ")))
     }
 
+    fn match_by_num(&self, n: u8) -> Result<&crate::ground::VaultMatch, String> {
+        usize::from(n)
+            .checked_sub(1)
+            .and_then(|idx| self.matches.get(idx))
+            .ok_or_else(|| "That matched item is no longer available.".to_owned())
+    }
+
+    fn apply_about_match(
+        &self,
+        m: &crate::ground::VaultMatch,
+        filters: &mut BTreeMap<String, SlotValue>,
+        header_parts: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let link_key = match (self.table.kind_id.as_str(), m.kind.as_str()) {
+            ("photo", "album") => Some("in_album"),
+            ("note", "notebook") => Some("in_notebook"),
+            ("document", "folder") => Some("in_folder"),
+            ("task", "task_list") => Some("in_list"),
+            ("task" | "note", "person") => Some("about_person"),
+            ("event", "person") => Some("with_person"),
+            _ => None,
+        };
+        if let Some(key) = link_key {
+            let val = if m.entity_id.is_empty() {
+                m.title.clone()
+            } else {
+                m.entity_id.clone()
+            };
+            self.insert(filters, key, SlotValue::Text(val))?;
+        } else if m.kind == self.table.kind_id && !m.entity_id.is_empty() {
+            self.insert(filters, "id", SlotValue::Text(m.entity_id.clone()))?;
+        } else if self.table.kind_id == "budget" && m.kind == "category" {
+            self.insert(filters, "category", SlotValue::Text(m.title.clone()))?;
+        } else {
+            self.insert(filters, "query", SlotValue::Text(m.title.clone()))?;
+        }
+        header_parts.push(m.title.clone());
+        Ok(())
+    }
+
     fn branch_label(&self, expr: &BoolExpr) -> Result<String, String> {
         Ok(match expr {
             BoolExpr::And(l, r) => {
                 format!("{} & {}", self.branch_label(l)?, self.branch_label(r)?)
             }
             BoolExpr::About(term) => term.clone(),
+            BoolExpr::AboutMatch(n) => self.match_by_num(*n)?.title.clone(),
+            BoolExpr::Not(inner) => format!("excluding {}", self.branch_label(inner)?),
             BoolExpr::Cmp { column, op, value } => {
                 let shown = match value {
                     PredValue::Str(s) | PredValue::Number(s) => s.clone(),
@@ -3694,6 +3278,7 @@ impl FilterContext<'_> {
                     PredValue::At(t) => eval_temporal_filter(t, self.now)?.1,
                     PredValue::Ref(RefTarget::Name(n)) => n.clone(),
                     PredValue::Ref(RefTarget::It) => self.live_focus()?.title,
+                    PredValue::Ref(RefTarget::Match(n)) => self.match_by_num(*n)?.title.clone(),
                     PredValue::Ref(RefTarget::Step(_)) => return Err(WHICH_RECORD.to_owned()),
                 };
                 match op {
@@ -3707,7 +3292,13 @@ impl FilterContext<'_> {
             }
             BoolExpr::During(_) | BoolExpr::Ref(_) | BoolExpr::Or(_, _) => {
                 let mut header = Vec::new();
-                self.apply(expr, &mut BTreeMap::new(), &mut header)?;
+                self.apply(
+                    expr,
+                    &mut BTreeMap::new(),
+                    &mut Vec::new(),
+                    &mut Vec::new(),
+                    &mut header,
+                )?;
                 header.join(" & ")
             }
         })
@@ -3717,14 +3308,16 @@ impl FilterContext<'_> {
         &self,
         expr: &BoolExpr,
         filters: &mut BTreeMap<String, SlotValue>,
+        exclude_queries: &mut Vec<String>,
+        exclude_ids: &mut Vec<String>,
         header_parts: &mut Vec<String>,
     ) -> Result<(), String> {
         let (user_text, table, now, door, state) =
             (self.user_text, self.table, self.now, self.door, self.state);
         match expr {
             BoolExpr::And(l, r) => {
-                self.apply(l, filters, header_parts)?;
-                self.apply(r, filters, header_parts)?;
+                self.apply(l, filters, exclude_queries, exclude_ids, header_parts)?;
+                self.apply(r, filters, exclude_queries, exclude_ids, header_parts)?;
             }
             BoolExpr::Or(_, _) => return Err(TOO_MANY_ALTERNATIVES.to_owned()),
             BoolExpr::During(t) => {
@@ -3762,11 +3355,53 @@ impl FilterContext<'_> {
                 self.insert(filters, "query", SlotValue::Text(term.clone()))?;
                 header_parts.push(capitalised(term));
             }
+            BoolExpr::AboutMatch(n) => {
+                let m = self.match_by_num(*n)?;
+                self.apply_about_match(m, filters, header_parts)?;
+            }
+            BoolExpr::Not(inner) => match inner.as_ref() {
+                BoolExpr::About(term) => {
+                    exclude_queries.push(term.clone());
+                    header_parts.push(format!("excluding {}", capitalised(term)));
+                }
+                BoolExpr::AboutMatch(n) | BoolExpr::Ref(RefTarget::Match(n)) => {
+                    let m = self.match_by_num(*n)?;
+                    if m.kind == table.kind_id && !m.entity_id.is_empty() {
+                        exclude_ids.push(m.entity_id.clone());
+                    } else {
+                        exclude_queries.push(m.title.clone());
+                    }
+                    header_parts.push(format!("excluding {}", m.title));
+                }
+                BoolExpr::Ref(RefTarget::It) => {
+                    let focus = self.live_focus()?;
+                    if focus.kind == table.kind_id {
+                        exclude_ids.push(focus.entity_id);
+                    } else {
+                        exclude_queries.push(focus.title.clone());
+                    }
+                    header_parts.push(format!("excluding {}", focus.title));
+                }
+                BoolExpr::Ref(RefTarget::Name(name)) => {
+                    exclude_queries.push(name.clone());
+                    header_parts.push(format!("excluding {}", capitalised(name)));
+                }
+                _ => return Err("I can only exclude a named item or phrase.".to_owned()),
+            },
             BoolExpr::Ref(target) => match target {
                 RefTarget::It => {
                     let focus = self.live_focus()?;
                     self.insert(filters, "id", SlotValue::Text(focus.entity_id))?;
                     header_parts.push(focus.title);
+                }
+                RefTarget::Match(n) => {
+                    let m = self.match_by_num(*n)?;
+                    if m.kind == table.kind_id && !m.entity_id.is_empty() {
+                        self.insert(filters, "id", SlotValue::Text(m.entity_id.clone()))?;
+                    } else {
+                        self.insert(filters, "query", SlotValue::Text(m.title.clone()))?;
+                    }
+                    header_parts.push(m.title.clone());
                 }
                 RefTarget::Name(name) => {
                     let name_folded = fold_like_index(name);
@@ -3808,16 +3443,54 @@ impl FilterContext<'_> {
                 RefTarget::Step(_) => return Err(WHICH_RECORD.to_owned()),
             },
             BoolExpr::Cmp { column, op, value } => {
-                if column == "in_notebook" && table.kind_id == "note" {
-                    let notebook = match value {
-                        PredValue::Ref(RefTarget::Name(n)) | PredValue::Str(n) => n.clone(),
-                        PredValue::Ref(RefTarget::It) => self.live_focus()?.title,
+                let link_target_kind = match (table.kind_id.as_str(), column.as_str()) {
+                    ("photo", "in_album") => Some("album"),
+                    ("note", "in_notebook") => Some("notebook"),
+                    ("document", "in_folder") => Some("folder"),
+                    ("task", "in_list") => Some("task_list"),
+                    ("task", "parent_task") => Some("task"),
+                    ("task" | "note", "about_person") | ("event", "with_person") => Some("person"),
+                    _ => None,
+                };
+                if let Some(target_kind) = link_target_kind {
+                    if *op != CmpOp::Eq {
+                        return Err(FILTER_CONFLICT.to_owned());
+                    }
+                    let (resolved, label) = match value {
+                        PredValue::Ref(RefTarget::Match(n)) => {
+                            let m = self.match_by_num(*n)?;
+                            let val = if m.kind == target_kind && !m.entity_id.is_empty() {
+                                m.entity_id.clone()
+                            } else {
+                                m.title.clone()
+                            };
+                            (val, m.title.clone())
+                        }
+                        PredValue::Ref(RefTarget::It) => {
+                            let focus = self.live_focus()?;
+                            let val = if focus.kind == target_kind {
+                                focus.entity_id
+                            } else {
+                                focus.title.clone()
+                            };
+                            (val, focus.title)
+                        }
+                        PredValue::Ref(RefTarget::Name(n)) | PredValue::Str(n) => {
+                            let trimmed = n.trim();
+                            if trimmed.is_empty() {
+                                return Ok(());
+                            }
+                            let hits = named_hits(door, state, target_kind, trimmed);
+                            if hits.len() == 1 {
+                                (hits[0].entity_id.clone(), hits[0].title.clone())
+                            } else {
+                                (trimmed.to_owned(), capitalised(trimmed))
+                            }
+                        }
                         _ => return Err(WHICH_RECORD.to_owned()),
                     };
-                    if !notebook.trim().is_empty() {
-                        header_parts.push(capitalised(&notebook));
-                        self.insert(filters, "query", SlotValue::Text(notebook))?;
-                    }
+                    self.insert(filters, column, SlotValue::Text(resolved))?;
+                    header_parts.push(label);
                     return Ok(());
                 }
                 let base_key = match (table.kind_id.as_str(), column.as_str()) {
@@ -3875,6 +3548,14 @@ impl FilterContext<'_> {
                     }
                     PredValue::Ref(RefTarget::Name(n)) => SlotValue::Text(n.clone()),
                     PredValue::Ref(RefTarget::It) => SlotValue::Text(self.live_focus()?.entity_id),
+                    PredValue::Ref(RefTarget::Match(n)) => {
+                        let m = self.match_by_num(*n)?;
+                        if column == "id" && !m.entity_id.is_empty() {
+                            SlotValue::Text(m.entity_id.clone())
+                        } else {
+                            SlotValue::Text(m.title.clone())
+                        }
+                    }
                     PredValue::Ref(RefTarget::Step(_)) => return Err(WHICH_RECORD.to_owned()),
                 };
                 self.insert(filters, &filter_key, slot_val)?;
@@ -4005,6 +3686,7 @@ fn extract_vault_filters(
     match expr {
         BoolExpr::During(t) => set_once(during, t),
         BoolExpr::About(s) | BoolExpr::Ref(RefTarget::Name(s)) => set_once(about, s),
+        BoolExpr::AboutMatch(_) | BoolExpr::Ref(RefTarget::Match(_)) | BoolExpr::Not(_) => false,
         BoolExpr::Cmp {
             column,
             op: CmpOp::Eq,
@@ -4378,9 +4060,9 @@ fn maybe_duplicate_note_choice(
 #[allow(clippy::too_many_arguments)]
 fn lower_do_step(
     step: &DoStep,
-    hint: Option<&str>,
     step_idx: usize,
     user_text: &str,
+    ground_matches: &[crate::ground::VaultMatch],
     now: &Zoned,
     door: &dyn VaultDoor,
     state: &SessionState,
@@ -4400,9 +4082,9 @@ fn lower_do_step(
                         step_idx,
                         "note.edit",
                         "id",
-                        None,
                         target,
                         user_text,
+                        ground_matches,
                         door,
                         state,
                         ambiguous,
@@ -4459,7 +4141,16 @@ fn lower_do_step(
             DoValue::Ref(target) => {
                 let held = ambiguous.len();
                 let bound = resolve_ref_slot(
-                    step_idx, &step.op, k, hint, target, user_text, door, state, ambiguous, missing,
+                    step_idx,
+                    &step.op,
+                    k,
+                    target,
+                    user_text,
+                    ground_matches,
+                    door,
+                    state,
+                    ambiguous,
+                    missing,
                 );
                 if step.op == "transaction.add"
                     && k == "category_id"
@@ -4476,8 +4167,8 @@ fn lower_do_step(
                 let Some(t) = AssistSchema::compiled().table(&subq.table) else {
                     return Err(format!("Unknown table `{}` in subquery.", subq.table));
                 };
-                match compile_table_select(subq, t, user_text, now, door, state) {
-                    CompiledSelect::Single(q, _) => SlotValue::Find(Box::new(q)),
+                match compile_table_select(subq, t, user_text, ground_matches, now, door, state) {
+                    CompiledSelect::Single(q, _) => SlotValue::Find(q),
                     CompiledSelect::Compare(_, _) => return Err(BULK_ALTERNATIVES.to_owned()),
                     CompiledSelect::Error(e) => return Err(e),
                 }
@@ -4704,9 +4395,9 @@ fn resolve_ref_slot(
     step_idx: usize,
     op: &str,
     field: &str,
-    hint: Option<&str>,
     target: &RefTarget,
     user_text: &str,
+    ground_matches: &[crate::ground::VaultMatch],
     door: &dyn VaultDoor,
     state: &SessionState,
     ambiguous: &mut Vec<AmbiguousGroup>,
@@ -4714,6 +4405,31 @@ fn resolve_ref_slot(
 ) -> SlotValue {
     match target {
         RefTarget::Step(n) => SlotValue::Handle(Handle::ChainRef(*n)),
+        RefTarget::Match(n) => {
+            if let Some(m) = usize::from(*n)
+                .checked_sub(1)
+                .and_then(|idx| ground_matches.get(idx))
+            {
+                if !m.entity_id.is_empty() && reference_accepts(op, field, &m.kind) {
+                    return SlotValue::Handle(Handle::Entity(m.entity_id.clone()));
+                }
+                return resolve_ref_slot(
+                    step_idx,
+                    op,
+                    field,
+                    &RefTarget::Name(m.title.clone()),
+                    user_text,
+                    ground_matches,
+                    door,
+                    state,
+                    ambiguous,
+                    missing,
+                );
+            }
+            let amb_id = format!("@a{}", ambiguous.len() + 1);
+            missing.push(format!("{step_idx}:{field}"));
+            SlotValue::Handle(Handle::Ambiguous(amb_id))
+        }
         RefTarget::It => {
             if let Some(focus) = state.focus_entity.as_ref().filter(|f| !f.deleted)
                 && reference_accepts(op, field, &focus.kind)
@@ -4729,7 +4445,6 @@ fn resolve_ref_slot(
                 .iter()
                 .map(|k| k.id)
                 .filter(|k| *k != "locker_item" && reference_accepts(op, field, k))
-                .filter(|k| hint.is_none_or(|h| h == *k))
                 .collect();
             let surface_lower = surface.to_ascii_lowercase();
             let mut cands = write_candidates(surface, &allowed_kinds, op, field, door, state);
@@ -4881,6 +4596,363 @@ fn split_option_value<'a>(field_name: &'a str, value: &'a str) -> (&'a str, &'a 
         }
         _ => (field_name, value),
     }
+}
+
+fn find_out_of_bounds_match_in_bool(expr: &BoolExpr, match_count: usize) -> Option<u8> {
+    let bad = |n: u8| (n == 0 || usize::from(n) > match_count).then_some(n);
+    match expr {
+        BoolExpr::AboutMatch(n) | BoolExpr::Ref(RefTarget::Match(n)) => bad(*n),
+        BoolExpr::Cmp {
+            value: PredValue::Ref(RefTarget::Match(n)),
+            ..
+        } => bad(*n),
+        BoolExpr::Not(inner) => find_out_of_bounds_match_in_bool(inner, match_count),
+        BoolExpr::And(l, r) | BoolExpr::Or(l, r) => {
+            find_out_of_bounds_match_in_bool(l, match_count)
+                .or_else(|| find_out_of_bounds_match_in_bool(r, match_count))
+        }
+        _ => None,
+    }
+}
+
+fn find_out_of_bounds_match(stmt: &Statement, match_count: usize) -> Option<u8> {
+    let bad = |n: u8| (n == 0 || usize::from(n) > match_count).then_some(n);
+    match stmt {
+        Statement::Select(SelectStmt::Table(t)) => t
+            .filter
+            .as_ref()
+            .and_then(|f| find_out_of_bounds_match_in_bool(f, match_count)),
+        Statement::Eval(prog) => prog.bindings.iter().find_map(|t| {
+            t.filter
+                .as_ref()
+                .and_then(|f| find_out_of_bounds_match_in_bool(f, match_count))
+        }),
+        Statement::Do(steps) => steps.iter().find_map(|s| {
+            s.args.iter().find_map(|(_, v)| match v {
+                DoValue::Ref(RefTarget::Match(n)) => bad(*n),
+                DoValue::SelectIds(subq) => subq
+                    .filter
+                    .as_ref()
+                    .and_then(|f| find_out_of_bounds_match_in_bool(f, match_count)),
+                _ => None,
+            })
+        }),
+        _ => None,
+    }
+}
+
+fn format_cross_table_chip(kind_id: &str, header: &str) -> String {
+    let plural = capitalised(kind_label(kind_id, 2));
+    if header.is_empty() {
+        plural
+    } else {
+        format!("{plural} ({header})")
+    }
+}
+
+fn is_table_or_date_word(word: &str) -> bool {
+    matches!(
+        word,
+        "photo"
+            | "photos"
+            | "pic"
+            | "pics"
+            | "picture"
+            | "pictures"
+            | "image"
+            | "images"
+            | "snap"
+            | "snaps"
+            | "album"
+            | "albums"
+            | "note"
+            | "notes"
+            | "notebook"
+            | "notebooks"
+            | "task"
+            | "tasks"
+            | "reminder"
+            | "reminders"
+            | "todo"
+            | "todos"
+            | "list"
+            | "lists"
+            | "event"
+            | "events"
+            | "meeting"
+            | "meetings"
+            | "calendar"
+            | "appointment"
+            | "appointments"
+            | "document"
+            | "documents"
+            | "doc"
+            | "docs"
+            | "file"
+            | "files"
+            | "folder"
+            | "folders"
+            | "transaction"
+            | "transactions"
+            | "txn"
+            | "txns"
+            | "spending"
+            | "spend"
+            | "spent"
+            | "expense"
+            | "expenses"
+            | "purchase"
+            | "purchases"
+            | "income"
+            | "money"
+            | "budget"
+            | "budgets"
+            | "account"
+            | "accounts"
+            | "category"
+            | "categories"
+            | "contact"
+            | "contacts"
+            | "person"
+            | "people"
+            | "workout"
+            | "workouts"
+            | "health"
+            | "today"
+            | "tomorrow"
+            | "yesterday"
+            | "tonight"
+            | "morning"
+            | "afternoon"
+            | "evening"
+            | "night"
+            | "week"
+            | "weekend"
+            | "month"
+            | "year"
+            | "last"
+            | "this"
+            | "next"
+            | "overdue"
+            | "open"
+            | "done"
+            | "completed"
+            | "finished"
+            | "all"
+            | "every"
+            | "total"
+            | "sum"
+            | "count"
+            | "average"
+            | "avg"
+            | "monday"
+            | "tuesday"
+            | "wednesday"
+            | "thursday"
+            | "friday"
+            | "saturday"
+            | "sunday"
+            | "january"
+            | "february"
+            | "march"
+            | "april"
+            | "may"
+            | "june"
+            | "july"
+            | "august"
+            | "september"
+            | "october"
+            | "november"
+            | "december"
+            | "jan"
+            | "feb"
+            | "mar"
+            | "apr"
+            | "jun"
+            | "jul"
+            | "aug"
+            | "sep"
+            | "sept"
+            | "oct"
+            | "nov"
+            | "dec"
+    ) || word.chars().all(|c| c.is_ascii_digit())
+}
+
+fn check_dropped_match(
+    query: &ReadPlan,
+    header: &str,
+    table: &TableDef,
+    user_text: &str,
+    ground_matches: &[crate::ground::VaultMatch],
+    state: &mut SessionState,
+) -> Option<TurnOutcome> {
+    if ground_matches.is_empty()
+        || query.limit.is_some()
+        || query.group_by.is_some()
+        || !query.exclude_queries.is_empty()
+        || !query.exclude_ids.is_empty()
+        || [
+            "query",
+            "id",
+            "category",
+            "in_album",
+            "in_notebook",
+            "in_folder",
+            "in_list",
+            "parent_task",
+            "about_person",
+            "with_person",
+            "account",
+            "merchant",
+            "metric",
+        ]
+        .iter()
+        .any(|k| query.filters.contains_key(*k))
+    {
+        return None;
+    }
+
+    let kept_words: BTreeSet<String> = normalized_words(user_text)
+        .into_iter()
+        .filter(|w| {
+            w.chars().count() >= 2
+                && !is_table_or_date_word(w)
+                && !matches!(
+                    w.as_str(),
+                    "my" | "me"
+                        | "the"
+                        | "and"
+                        | "for"
+                        | "from"
+                        | "with"
+                        | "about"
+                        | "all"
+                        | "show"
+                        | "list"
+                        | "find"
+                        | "get"
+                        | "open"
+                        | "give"
+                        | "tell"
+                        | "what"
+                        | "whats"
+                        | "which"
+                        | "where"
+                        | "when"
+                        | "who"
+                        | "how"
+                        | "any"
+                        | "are"
+                        | "is"
+                        | "do"
+                        | "did"
+                        | "have"
+                        | "has"
+                        | "can"
+                        | "could"
+                        | "please"
+                        | "in"
+                        | "on"
+                        | "at"
+                        | "to"
+                        | "of"
+                )
+        })
+        .collect();
+    if kept_words.is_empty() {
+        return None;
+    }
+
+    let m = ground_matches.iter().find(|m| {
+        let relevant = m.kind == table.kind_id
+            || matches!(
+                (table.kind_id.as_str(), m.kind.as_str()),
+                ("photo", "album")
+                    | ("note", "notebook")
+                    | ("document", "folder")
+                    | ("task", "task_list")
+                    | ("transaction" | "budget", "category")
+                    | ("task" | "note" | "event", "person")
+            );
+        relevant
+            && m.overlap_words
+                .iter()
+                .any(|w| kept_words.contains(&w.to_ascii_lowercase()))
+    })?;
+
+    let mut narrowed = query.clone();
+    let link_key = match (table.kind_id.as_str(), m.kind.as_str()) {
+        ("photo", "album") => Some("in_album"),
+        ("note", "notebook") => Some("in_notebook"),
+        ("document", "folder") => Some("in_folder"),
+        ("task", "task_list") => Some("in_list"),
+        ("task" | "note", "person") => Some("about_person"),
+        ("event", "person") => Some("with_person"),
+        _ => None,
+    };
+    let (narrow_label, all_label) = {
+        let plural = kind_label(&table.kind_id, 2);
+        let plural_cap = capitalised(plural);
+        let all_lbl = if header.is_empty() {
+            format!("All {plural}")
+        } else {
+            format!("All {plural} ({header})")
+        };
+        if let Some(key) = link_key {
+            let val = if m.entity_id.is_empty() {
+                m.title.clone()
+            } else {
+                m.entity_id.clone()
+            };
+            narrowed
+                .filters
+                .insert(key.to_owned(), SlotValue::Text(val));
+            (format!("{plural_cap} in {}", m.title), all_lbl)
+        } else if m.kind == table.kind_id && !m.entity_id.is_empty() {
+            narrowed
+                .filters
+                .insert("id".to_owned(), SlotValue::Text(m.entity_id.clone()));
+            (format!("{plural_cap} matching {}", m.title), all_lbl)
+        } else if table.kind_id == "budget" && m.kind == "category" {
+            narrowed
+                .filters
+                .insert("category".to_owned(), SlotValue::Text(m.title.clone()));
+            (format!("{plural_cap} in {}", m.title), all_lbl)
+        } else {
+            narrowed
+                .filters
+                .insert("query".to_owned(), SlotValue::Text(m.title.clone()));
+            (format!("{plural_cap} matching {}", m.title), all_lbl)
+        }
+    };
+    if narrowed == *query || narrow_label == all_label {
+        return None;
+    }
+    let p_narrow = serde_json::to_string(&narrowed).ok()?;
+    let p_all = serde_json::to_string(query).ok()?;
+    let chips = vec![
+        Chip {
+            id: "match_conserved".to_owned(),
+            label: narrow_label,
+            kind: ChipKind::ResolveSlot,
+            payload: format!("run_query={p_narrow}"),
+        },
+        Chip {
+            id: "match_all".to_owned(),
+            label: all_label,
+            kind: ChipKind::ResolveSlot,
+            payload: format!("run_query={p_all}"),
+        },
+    ];
+    offer_query_chips(state, &chips);
+    Some(TurnOutcome::Answered {
+        text: "Did you mean just that match or everything?".to_owned(),
+        cards: Vec::new(),
+        chips,
+        guide: None,
+        pending: None,
+    })
 }
 
 #[cfg(test)]

@@ -100,6 +100,7 @@ pub(crate) fn collect_unproven_filter_numbers(
             collect_unproven_filter_numbers(l, lexed, bad);
             collect_unproven_filter_numbers(r, lexed, bad);
         }
+        BoolExpr::Not(inner) => collect_unproven_filter_numbers(inner, lexed, bad),
         BoolExpr::Cmp {
             column,
             value: PredValue::Number(n),

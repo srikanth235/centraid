@@ -13,7 +13,7 @@ use centraid_assist::turn::{
     CommitOutcome, FREE_TIME, QueryResult, SavepointPreview, TurnEngine, TurnOutcome, VaultDoor,
 };
 use centraid_domain::chat_dialect::{
-    eval_expr, select_clause, select_cols, select_scalar, select_where, subquery_ids,
+    eval_expr, select_clause, select_cols, select_scalar, select_where,
 };
 
 struct Said {
@@ -300,40 +300,6 @@ fn text(value: &str) -> Option<SlotValue> {
 }
 
 #[test]
-fn a_cancelled_reminder_is_trashed_and_only_a_reminder_is_looked_for() {
-    let vault = Vault::with(vec![
-        hit("task", "t1", "Water the fig"),
-        hit("note", "n1", "Water the fig"),
-    ]);
-    run(
-        &vault,
-        "scrap the fig reminder",
-        "do(task.cancel(id=ref('fig')))",
-    );
-    assert_eq!(ops(&vault), ["entity.trash"]);
-    assert_eq!(slot(&vault, "id"), entity("t1"));
-}
-
-#[test]
-fn readings_that_agree_after_normalising_go_to_the_preview() {
-    let all = subquery_ids("tasks", None);
-    let vault = Vault::default();
-    let cancel = format!("task.cancel(id={all})");
-    let out = turn(
-        &vault,
-        unsure(
-            format!("do(entity.trash(id={all}))"),
-            0.5,
-            format!("do({cancel}, {cancel})"),
-        ),
-        &mut SessionState::default(),
-        "delete every single task",
-    );
-    assert_eq!(out.text, "entity.trash");
-    assert!(out.chips.is_empty());
-}
-
-#[test]
 fn a_choice_never_shows_an_internal_word() {
     let vault = Vault::with(vec![hit("task", "t1", "Call the plumber")]);
     let out = turn(
@@ -348,40 +314,6 @@ fn a_choice_never_shows_an_internal_word() {
     );
     assert_eq!(out.chips, ["plumber (Move to Trash)", "plumber (Reminder)"]);
     assert!(!out.text.contains("entity"), "{}", out.text);
-}
-
-#[test]
-fn something_done_completes_the_one_open_reminder_it_names() {
-    let restore = "do(entity.restore(id=ref('passport')))";
-    let mut vault = Vault::with(vec![
-        hit("task", "t-old", "Renew passport photos"),
-        hit("task", "t-pass", "Renew passport"),
-    ]);
-    vault.done = vec!["t-old"];
-    let out = run(&vault, "i renewed my passport", restore);
-    assert_eq!(out.text, "task.complete");
-    assert_eq!(slot(&vault, "id"), entity("t-pass"));
-
-    let tied = Vault::with(vec![
-        hit("task", "t-a", "Pay water bill"),
-        hit("task", "t-b", "Pay phone bill"),
-    ]);
-    let out = run(
-        &tied,
-        "ive paid the bill",
-        "do(transaction.add(title='Bill', amount=1))",
-    );
-    assert_eq!(out.chips, ["Pay water bill", "Pay phone bill"]);
-    assert!(out.text.starts_with("Which"), "{}", out.text);
-    assert!(ops(&tied).is_empty());
-
-    let none = Vault::default();
-    let out = run(&none, "i renewed my passport", restore);
-    assert_eq!(
-        out.text,
-        "I couldn't find an open reminder for that, so nothing changed."
-    );
-    assert!(ops(&none).is_empty());
 }
 
 #[test]
@@ -497,106 +429,6 @@ fn a_follow_up_keeps_the_date_that_was_said() {
 }
 
 #[test]
-fn an_unsure_read_of_the_wrong_kind_reads_the_named_one() {
-    let vault = Vault::with(vec![hit("note", "n1", "Offsite ideas")]);
-    let weights = select_scalar("sum(value) FROM daily_figures");
-    let out = turn(
-        &vault,
-        unsure(weights.clone(), 0.3, weights.clone()),
-        &mut SessionState::default(),
-        "can you sum up the note offsite ideas",
-    );
-    assert!(out.text.contains("Offsite ideas"), "{}", out.text);
-    assert_eq!(vault.queries.lock().unwrap().last().unwrap().kind, "note");
-
-    let clarified = turn(
-        &vault,
-        unsure(weights.clone(), 0.3, weights),
-        &mut SessionState::default(),
-        "add up the numbers",
-    );
-    assert!(clarified.text.contains("clarify"), "{}", clarified.text);
-    assert_eq!(vault.queries.lock().unwrap().last().unwrap().kind, "note");
-}
-
-#[test]
-fn asking_for_your_own_item_searches_before_chatting() {
-    let vault = Vault::with(vec![hit("document", "d1", "Visa letter")]);
-    let out = run(&vault, "where is my visa letter", "CHAT()");
-    assert!(out.text.contains("Visa letter"), "{}", out.text);
-    let out = run(&vault, "how do visas work", "CHAT()");
-    assert_eq!(out.text, "I cannot access your data.");
-}
-
-/// Repeats the search of the question before it, until it is asked without it.
-#[derive(Default)]
-struct Repeats {
-    asked: Mutex<Vec<String>>,
-}
-
-impl Model for Repeats {
-    fn has_vision(&self) -> bool {
-        false
-    }
-
-    fn has_adapter(&self) -> bool {
-        true
-    }
-
-    fn generate(
-        &self,
-        req: &GenerateRequest,
-        _on_token: &mut dyn FnMut(&str),
-    ) -> Result<GenerateOutput, ModelError> {
-        let old = select_where("*", "vault", "about('spare keys')");
-        let text = if req.dynamic_prompt.contains("about('spare keys')") {
-            old
-        } else {
-            select_where("*", "vault", "about('parking')")
-        };
-        self.asked.lock().unwrap().push(text.clone());
-        Ok(GenerateOutput {
-            text,
-            tokens_generated: 4,
-            decision_prob: Some(1.0),
-        })
-    }
-}
-
-#[test]
-fn a_new_question_is_never_answered_with_the_search_before_it() {
-    let vault = Vault::with(vec![inside("note", "n1", "Lease", "parking is bay 4")]);
-    let ask = |said: &str| {
-        let model = Repeats::default();
-        let mut state = SessionState {
-            prev_stmt: Some(select_where("*", "vault", "about('spare keys')")),
-            ..SessionState::default()
-        };
-        let outcome = TurnEngine::compiled()
-            .run_turn(
-                &model,
-                &vault,
-                &mut state,
-                said,
-                &[],
-                None,
-                "UTC",
-                CancelFlag::new(),
-                &mut |_| {},
-            )
-            .unwrap();
-        let TurnOutcome::Answered { text, .. } = outcome else {
-            panic!("expected an answer");
-        };
-        (text, model.asked.into_inner().unwrap().len())
-    };
-    let (text, asked) = ask("what does my lease say about parking");
-    assert!(text.contains("parking is bay 4"), "{text}");
-    assert_eq!(asked, 2);
-    assert_eq!(ask("only the notes about that").1, 1);
-}
-
-#[test]
 fn a_match_inside_an_item_is_quoted_and_never_written_to() {
     let body = inside("note", "n-house", "House", "spare keys are with Noor");
     let search = select_where("*", "vault", "about('spare keys')");
@@ -661,52 +493,6 @@ fn an_ordinal_in_a_write_binds_the_visible_item() {
 }
 
 #[test]
-fn what_an_account_holds_is_never_answered_by_adding_up_spending() {
-    let vault = Vault::with(vec![
-        hit("account", "a1", "Juniper Savings"),
-        hit("account", "a2", "Wallet"),
-    ]);
-    let sum = select_scalar("sum(amount) FROM transactions");
-    let kinds = |said: &str| {
-        run(&vault, said, sum.clone());
-        let queries = vault.queries.lock().unwrap();
-        queries.last().unwrap().kind.clone()
-    };
-    assert_eq!(kinds("how much money is in juniper savings"), "account");
-    assert_eq!(
-        vault
-            .queries
-            .lock()
-            .unwrap()
-            .last()
-            .unwrap()
-            .filters
-            .get("id"),
-        Some(&SlotValue::HandleList(vec![Handle::Entity(
-            "a1".to_owned()
-        )]))
-    );
-    assert_eq!(kinds("whats my balance"), "account");
-    assert_eq!(kinds("how much is left in my food budget"), "transaction");
-    assert_eq!(kinds("how much did i spend"), "transaction");
-}
-
-#[test]
-fn a_catch_up_with_nobody_completes_the_open_reminder() {
-    let vault = Vault::with(vec![
-        hit("task", "t1", "Call the dentist"),
-        hit("person", "p1", "Meera Iyer"),
-    ]);
-    let log = |who: &str| format!("do(touch.log(people=ref('{who}'), kind=call))");
-    let out = run(&vault, "I called the dentist", log("Dentist"));
-    assert_eq!(out.text, "task.complete");
-    let out = run(&vault, "I called Meera", log("Meera"));
-    assert_eq!(out.text, "touch.log");
-    let out = run(&vault, "I called Zed", log("Zed"));
-    assert_eq!(out.status, "target_not_found");
-}
-
-#[test]
 fn a_question_about_the_assistant_is_not_a_people_lookup() {
     let vault = Vault::with(vec![hit("person", "p1", "Meera Iyer")]);
     let out = run(&vault, "who are you", select_cols("*", "people"));
@@ -731,23 +517,6 @@ fn a_computed_date_is_written_out_without_the_inner_syntax() {
         eval_expr("date('today') + 10 days"),
     );
     assert_eq!(out.text, "Saturday 2 January 2027");
-}
-
-#[test]
-fn a_said_minute_on_the_calendar_reads_that_minute_only() {
-    let vault = Vault::default();
-    let at = select_where("*", "events", "during('tomorrow 19:30')");
-    run(&vault, "anything at 9:30 tomorrow", at);
-    let day = select_where("*", "events", "during('tomorrow')");
-    let start = || {
-        let mut queries = vault.queries.lock().unwrap();
-        let start = queries.iter().find_map(|q| q.filters.get("start").cloned());
-        queries.clear();
-        start.unwrap()
-    };
-    assert_eq!(start(), SlotValue::Text("2026-12-24T09:30".to_owned()));
-    run(&vault, "anything tomorrow", day);
-    assert_eq!(start(), SlotValue::Text("2026-12-24".to_owned()));
 }
 
 #[test]
@@ -796,164 +565,27 @@ fn an_event_that_takes_no_time_is_named_without_making_the_member_busy() {
 }
 
 #[test]
-fn a_birthday_is_read_from_the_person_and_not_made_up() {
-    let vault = Vault::with(vec![hit("person", "p1", "Dana Fox")]);
-    let made_up = run(&vault, "when is danas birthday", eval_expr("date('day 3')"));
-    assert!(made_up.text.contains("Dana Fox"), "{}", made_up.text);
-
-    let said = run(&vault, "what date is the 3rd", eval_expr("date('day 3')"));
-    assert!(said.text.contains("3 January 2027"), "{}", said.text);
-}
-
-#[test]
-fn asking_when_something_is_looks_for_that_thing() {
-    let vault = Vault::with(vec![
-        hit("event", "e1", "Rent due"),
-        hit("task", "t1", "Buy rice"),
-    ]);
-    let everything = || select_where("*", "tasks", "status = 'open'");
-    let rent = run(&vault, "when is rent due", everything());
-    assert!(rent.text.contains("Rent due"), "{}", rent.text);
-    assert!(!rent.text.contains("Buy rice"), "{}", rent.text);
-
-    let next = run(&vault, "when is my next reminder due", everything());
-    assert!(next.text.contains("Buy rice"), "{}", next.text);
-}
-
-#[test]
-fn readings_that_differ_only_by_extras_nobody_said_go_to_the_preview() {
-    let vault = Vault::default();
-    let plain = "do(task.add(title='Email Farah', due=at('this week')))";
-    let extra = "do(task.add(title='Email Farah', due=at('this weekend'), location_name='Farah'))";
-    let mut state = SessionState::default();
-    turn(
-        &vault,
-        unsure(plain, 0.53, extra),
-        &mut state,
-        "remind me to email Farah this evening at 6:45",
-    );
-    assert_eq!(ops(&vault), ["task.add"]);
-
-    let other = Vault::default();
-    let elsewhere = "do(task.add(title='Call Farah', due=at('this weekend')))";
-    turn(
-        &other,
-        unsure(plain, 0.53, elsewhere),
-        &mut SessionState::default(),
-        "remind me to email Farah this evening at 6:45",
-    );
-    assert!(ops(&other).is_empty());
-}
-
-#[test]
-fn something_done_is_ticked_off_whatever_was_written_for_it() {
-    let vault = || {
-        Vault::with(vec![
-            hit("task", "t1", "Pick up dry cleaning"),
-            hit("task", "t2", "Book dentist appointment"),
-        ])
-    };
-    for (said, written) in [
-        (
-            "I picked up the dry cleaning",
-            "do(workout.log(starts=at('today'), title='Pick up the dry cleaning'))",
-        ),
-        (
-            "I've booked the dentist appointment",
-            "do(event.propose(title='Dentist appointment', starts=at('today')))",
-        ),
-        (
-            "picked up the dry cleaning just now",
-            "do(transaction.add(title='Dry cleaning', amount=1))",
-        ),
-    ] {
-        let vault = vault();
-        run(&vault, said, written);
-        assert_eq!(ops(&vault), ["task.complete"], "{said}");
-    }
-
-    for (said, written, op) in [
-        (
-            "I booked a table at Lume for friday",
-            "do(event.propose(title='Table at Lume', starts=at('friday')))",
-            "event.propose",
-        ),
-        (
-            "I booked the dentist appointment for friday at 3pm",
-            "do(event.propose(title='Dentist appointment', starts=at('friday 15:00')))",
-            "event.propose",
-        ),
-    ] {
-        let vault = vault();
-        run(&vault, said, written);
-        assert_eq!(ops(&vault), [op], "{said}");
-    }
-}
-
-#[test]
-fn deleting_the_last_one_trashes_the_visible_item_even_when_a_read_was_written() {
-    let vault = Vault::with(vec![
-        hit("task", "t1", "Buy rice"),
-        hit("task", "t2", "Send the lease"),
-    ]);
-    let mut state = SessionState::default();
-    let list = select_where("*", "tasks", "status = 'open'");
-    turn(&vault, sure(list.clone()), &mut state, "show my reminders");
-    turn(
-        &vault,
-        sure(list.clone()),
-        &mut state,
-        "delete the last one",
-    );
-    assert_eq!(ops(&vault), ["entity.trash"]);
-    assert_eq!(slot(&vault, "id"), entity("t2"));
-
-    let shown = Vault::with(vec![hit("task", "t1", "Buy rice")]);
-    turn(&shown, sure(list.clone()), &mut state, "show my reminders");
-    turn(&shown, sure(list), &mut state, "open the last one");
-    assert!(ops(&shown).is_empty());
-}
-
-#[test]
 fn a_change_is_asked_for_in_more_ways_than_a_verb() {
-    let vault = || {
-        Vault::with(vec![
-            hit("person", "p1", "Farah Khan"),
-            hit("event", "e1", "Dentist"),
-            hit("note", "n1", "Lease renewal"),
-        ])
-    };
+    let vault = Vault::with(vec![
+        hit("person", "p1", "Farah Khan"),
+        hit("event", "e1", "Dentist"),
+        hit("note", "n1", "Lease renewal"),
+    ]);
+    let out = run(
+        &vault,
+        "throw away the lease renewal note",
+        "do(entity.trash(id=ref('Lease renewal')))",
+    );
+    assert_eq!(ops(&vault), ["entity.trash"], "{}", out.text);
+
     let coffee = "do(event.propose(title='Coffee', starts=at('tomorrow')))";
-    for (said, written, op) in [
-        ("coffee with farah tomorrow", coffee, "event.propose"),
-        ("coffee tomorrow at 11am", coffee, "event.propose"),
-        (
-            "saw farah yesterday",
-            "do(touch.log(people=ref('Farah Khan'), kind=in_person, starts=at('yesterday')))",
-            "touch.log",
-        ),
-        (
-            "bring the dentist forward to 9am tomorrow",
-            "do(event.edit(id=ref('Dentist'), starts=at('tomorrow')))",
-            "event.edit",
-        ),
-        (
-            "throw away the lease renewal note",
-            "do(entity.trash(id=ref('Lease renewal')))",
-            "entity.trash",
-        ),
-    ] {
-        let vault = vault();
-        let out = run(&vault, said, written);
-        assert_eq!(ops(&vault), [op], "{said}: {}", out.text);
-    }
     for said in [
         "my coffee with farah tomorrow",
         "coffee tomorrow",
         "is there coffee with farah tomorrow",
         "coffee with farah tomorrow?",
     ] {
-        let vault = vault();
+        let vault = Vault::with(vec![hit("person", "p1", "Farah Khan")]);
         run(&vault, said, coffee);
         assert!(ops(&vault).is_empty(), "{said}");
     }

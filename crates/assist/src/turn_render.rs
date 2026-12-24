@@ -7,8 +7,14 @@ use crate::state::{SessionState, TurnTrace, WorkingSet};
 use crate::temporal::{EvaluatedTemporal, PeriodUnit, TemporalSpec, parse_month_name};
 use crate::turn::{NOTHING_FOUND, TurnOutcome};
 use crate::turn_guards::strip_wiki_links;
-use crate::turn_intent::capitalised;
 use jiff::civil::Date;
+
+pub(crate) fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
 
 fn short_date(date: Date, with_year: bool, with_weekday: bool) -> String {
     let weekday = if with_weekday {

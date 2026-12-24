@@ -189,10 +189,13 @@ fn assign_byte_weights(target: &str, byte_weights: &mut [f32]) {
             byte_weights[start..i].fill(w);
             continue;
         }
-        if ch == '$' {
+        if ch == '$' || ch == '@' {
             let start = i;
             i += 1;
-            while i < bytes.len() && bytes[i].is_ascii_digit() {
+            while i < bytes.len()
+                && ((ch == '$' && bytes[i].is_ascii_digit())
+                    || (ch == '@' && bytes[i].is_ascii_alphanumeric()))
+            {
                 i += 1;
             }
             byte_weights[start..i].fill(DECISION_WEIGHT);
@@ -389,7 +392,7 @@ mod tests {
 
         for (user_text, target, has_focus) in samples {
             let lexed = LexedTurn::extract(user_text, &[], None);
-            let grammar = compile_gbnf(schema, &lexed, &[], has_focus);
+            let grammar = compile_gbnf(schema, &lexed, &[], has_focus, 0);
             assert!(
                 gbnf_accepts(&grammar, &target),
                 "GBNF rejected valid target for {user_text:?}: {target}"
@@ -410,7 +413,7 @@ mod tests {
         }
 
         let lexed = LexedTurn::extract("empty trash and create album", &[], None);
-        let grammar = compile_gbnf(schema, &lexed, &[], false);
+        let grammar = compile_gbnf(schema, &lexed, &[], false, 0);
         for bad in [
             "do(entity.empty_trash(due_only=true, due_only=true))",
             "do(container.create(title='Tahoe Trip'))",

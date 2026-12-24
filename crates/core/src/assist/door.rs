@@ -1327,6 +1327,19 @@ impl VaultDoor for CoreDoor {
         .unwrap_or_default()
     }
 
+    fn ground_matches(
+        &self,
+        user_text: &str,
+        state: &SessionState,
+        tz: &str,
+    ) -> Vec<centraid_assist::ground::VaultMatch> {
+        self.with(|v| {
+            v.read(|conn| Ok(super::query::ground_matches(conn, v, user_text, state, tz)))
+                .map_err(|e| e.to_string())?
+        })
+        .unwrap_or_default()
+    }
+
     fn note_body(&self, id: &str) -> Option<String> {
         self.with(|v| {
             v.read(|conn| Ok(super::query::note_body(conn, id)))

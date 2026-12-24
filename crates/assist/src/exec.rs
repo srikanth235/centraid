@@ -61,6 +61,10 @@ pub struct ReadPlan {
     pub kind: String,
     pub within: Option<Handle>,
     pub exclude: Vec<Handle>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_queries: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_ids: Vec<String>,
     pub filters: BTreeMap<String, SlotValue>,
     pub sort: Option<String>,
     pub limit: Option<u32>,

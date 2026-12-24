@@ -13,7 +13,7 @@ mod hashes {
 #[path = "src/manifest.rs"]
 mod manifest;
 
-const PROTOCOL_SPEC: &str = "centraid-assist/v1|dialect:sql-select+eval+do+clarify|temporal:closed-v2|mentions:about+ref|escape:zwsp-v2";
+const PROTOCOL_SPEC: &str = "centraid-assist/v2|dialect:sql-select+not+eval+do+clarify|temporal:closed-v3|mentions:about+ref+matches|escape:zwsp-v2";
 
 fn main() {
     let protocol_hash = blake3::hash(PROTOCOL_SPEC.as_bytes()).to_hex().to_string();

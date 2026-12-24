@@ -25,10 +25,9 @@ For owner-approved validation on Kaggle with an existing manifest and separate c
 
 [The vault benchmark runner](src/vault_bench.rs) seeds a deterministic demo vault from [the demo world](../../mobile/scripts/demo-world.json) (anchored at `2026-12-21` in `UTC`, with the same synthetic health/workout series as [demo-vault.sh](../../mobile/scripts/demo-vault.sh)), runs turns through `TurnEngine` and `CoreDoor` without committing writes, and scores executed outcomes, card entities, formatted values, slot proposals, clarification chips, and Locker zero-leak isolation.
 
-Two checked-in suites live under `benchmarks/`:
+One checked-in suite lives under `benchmarks/`:
 
-- `regression_rounds.{inputs,gold}.jsonl`: 60 historical regression cases from rounds 1–12 (capitalized months, multi-filter queries, currency checks, `about()` category reads, date math, Locker boundaries, and write clarifications).
-- `human_blind.{inputs,gold}.jsonl`: 400 independent human-authored mobile prompts spanning all non-Locker apps, writes, calculations, Locker safety, and chat, tagged by `case_style` (`natural_cased`, `lowercase`, `terse_fragment`) and kept disjoint from `crates/datagen` templates and `regression_rounds`.
+- `human_blind.{inputs,gold}.jsonl`: 400 independent human-authored mobile prompts spanning all non-Locker apps, writes, calculations, Locker safety, and chat, tagged by `case_style` (`natural_cased`, `lowercase`, `terse_fragment`) and kept disjoint from `crates/datagen` templates.
 
 Replay predictions or run a live GGUF model and compare across protocol or adapter changes (`vault-compare` is intentionally `PROTOCOL_HASH`-agnostic):
 

@@ -3,17 +3,12 @@ use std::collections::BTreeMap;
 use centraid_domain::fold_like_index;
 
 use crate::ast::{BoolExpr, RefTarget, SelectItem, TableSelect};
-use crate::exec::{ActCall, Handle, ReadPlan, SlotValue};
-use crate::ground::{AmbiguousGroup, CeixHit};
+use crate::exec::{ReadPlan, SlotValue};
+use crate::ground::CeixHit;
 use crate::result::CARD_CAP;
-use crate::state::{EntityHandle, SessionState};
+use crate::state::SessionState;
 use crate::turn::{TurnEngine, TurnEvent, TurnOutcome, VaultDoor, plain_answer};
-use crate::turn_intent::{
-    Ordinal, account_score, balance_of_everything, done_score, done_search_words, pointed_ordinal,
-    said_phrase,
-};
-
-const DONE_CANDIDATES: u32 = 8;
+use crate::turn_input::{Ordinal, pointed_ordinal};
 
 fn titled(title: &str, name: &str) -> bool {
     let title = fold_like_index(title);
@@ -103,10 +98,11 @@ impl TurnEngine {
         if let Some((hit, is_task)) = container {
             match total(&hit.entity_id, state) {
                 Ok(n) => found = Some((hit, is_task, n)),
-                Err(detail) => {
+                Err(_detail) => {
                     return Some(TurnOutcome::Refused {
                         reason: "query_failed".to_owned(),
-                        detail,
+                        detail: "I couldn't run that lookup cleanly. Could you try rephrasing it?"
+                            .to_owned(),
                     });
                 }
             }
@@ -209,132 +205,6 @@ impl TurnEngine {
         let shown = state.visible_ids.clone();
         let outcome = self.run_query(&plan, door, state, tz, None, on_event);
         state.visible_ids = shown;
-        Some(outcome)
-    }
-
-    pub(crate) fn run_balance_read(
-        &self,
-        user_text: &str,
-        door: &dyn VaultDoor,
-        state: &mut SessionState,
-        tz: &str,
-        executed_query: &mut Option<String>,
-        on_event: &mut dyn FnMut(TurnEvent),
-    ) -> Option<TurnOutcome> {
-        let mut plan = ReadPlan {
-            kind: "account".to_owned(),
-            page: Some(CARD_CAP as u32),
-            ..Default::default()
-        };
-        let accounts = door.execute_scoped_query(&plan, state, tz).ok()?.cards;
-        let scored: Vec<(usize, &str)> = accounts
-            .iter()
-            .map(|c| {
-                let kind = c.subtitle.rsplit(',').next().unwrap_or_default();
-                (account_score(&c.title, kind, user_text), c.id.as_str())
-            })
-            .collect();
-        let best = scored.iter().map(|(score, _)| *score).max().unwrap_or(0);
-        if best > 0 {
-            let named = scored
-                .iter()
-                .filter(|(score, _)| *score == best)
-                .map(|(_, id)| Handle::Entity((*id).to_owned()))
-                .collect();
-            plan.filters
-                .insert("id".to_owned(), SlotValue::HandleList(named));
-        } else if !balance_of_everything(user_text) {
-            return None;
-        }
-        *executed_query = Some("accounts".to_owned());
-        Some(self.run_query(&plan, door, state, tz, None, on_event))
-    }
-
-    pub(crate) fn run_done_report(
-        &self,
-        user_text: &str,
-        least: usize,
-        door: &dyn VaultDoor,
-        state: &mut SessionState,
-        tz: &str,
-        on_event: &mut dyn FnMut(TurnEvent),
-    ) -> Option<TurnOutcome> {
-        let words = done_search_words(user_text);
-        if words.is_empty() {
-            return None;
-        }
-        let surface = words.join(" ");
-        let hits: Vec<CeixHit> = door
-            .resolve_mention(&surface, &["task"], state)
-            .into_iter()
-            .filter(|h| h.kind == "task" && h.line.is_none())
-            .collect();
-        if hits.is_empty() {
-            return None;
-        }
-        let ids = hits
-            .iter()
-            .map(|h| Handle::Entity(h.entity_id.clone()))
-            .collect();
-        let plan = ReadPlan {
-            kind: "task".to_owned(),
-            filters: BTreeMap::from([
-                ("status".to_owned(), SlotValue::Enum("open".to_owned())),
-                ("id".to_owned(), SlotValue::HandleList(ids)),
-            ]),
-            page: Some(DONE_CANDIDATES),
-            ..Default::default()
-        };
-        let open = door.execute_scoped_query(&plan, state, tz).ok()?.cards;
-        let scored: Vec<(usize, &CeixHit)> = hits
-            .iter()
-            .filter(|h| open.iter().any(|c| c.id == h.entity_id))
-            .map(|h| (done_score(&h.title, user_text), h))
-            .filter(|(score, _)| *score >= least)
-            .collect();
-        let best = scored.iter().map(|(score, _)| *score).max()?;
-        let best: Vec<&CeixHit> = scored
-            .iter()
-            .filter(|(score, _)| *score == best)
-            .map(|(_, h)| *h)
-            .collect();
-        let complete = |target: Handle| ActCall {
-            op: "task.complete".to_owned(),
-            slots: BTreeMap::from([("id".to_owned(), SlotValue::Handle(target))]),
-        };
-        if let [only] = best.as_slice() {
-            let call = complete(Handle::Entity(only.entity_id.clone()));
-            return Some(self.preview_write(vec![call], door, state, tz, on_event));
-        }
-        let handle = "@a1".to_owned();
-        let named: Vec<&str> = words
-            .iter()
-            .map(String::as_str)
-            .filter(|w| said_phrase(user_text, w))
-            .collect();
-        let group = AmbiguousGroup {
-            handle: handle.clone(),
-            surface: named.join(" "),
-            candidates: best
-                .iter()
-                .map(|h| EntityHandle {
-                    handle: String::new(),
-                    kind: h.kind.clone(),
-                    entity_id: h.entity_id.clone(),
-                    title: h.title.clone(),
-                    exact: false,
-                    last_committed: false,
-                    deleted: false,
-                })
-                .collect(),
-        };
-        let outcome = self.offer_choice(
-            vec![complete(Handle::Ambiguous(handle))],
-            &[group],
-            vec!["0:id".to_owned()],
-            state,
-            on_event,
-        );
         Some(outcome)
     }
 }

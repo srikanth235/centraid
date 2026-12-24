@@ -394,6 +394,7 @@ fn canonical_ref(target: &RefTarget) -> String {
         RefTarget::Name(n) => format!("ref({})", n.trim().to_ascii_lowercase()),
         RefTarget::It => "ref(it)".to_owned(),
         RefTarget::Step(n) => format!("${n}"),
+        RefTarget::Match(n) => format!("ref(@m{n})"),
     }
 }
 
@@ -449,6 +450,12 @@ fn collect_bool_atoms(
                 "about({})",
                 normalize_about_text(table, s, exec_mode)
             ));
+        }
+        BoolExpr::AboutMatch(n) => out.push(format!("about(@m{n})")),
+        BoolExpr::Not(inner) => {
+            let mut sub = Vec::new();
+            collect_bool_atoms(inner, table, exec_mode, "SINGLE", &mut sub);
+            out.push(format!("NOT({})", sub.join("")));
         }
         BoolExpr::Ref(r) => out.push(canonical_ref(r)),
         BoolExpr::Cmp { column, op, value } => {

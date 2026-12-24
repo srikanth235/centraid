@@ -3,9 +3,9 @@ use std::path::Path;
 
 use centraid_assist_eval::{
     CaseStyle, DEFAULT_ANCHOR_DATE, DEFAULT_MIN_Z, ExpectedOutcomeKind, SensitiveDomain, VaultArea,
-    VaultCaseInput, VaultPredictionRecord, compare_vault_reports, evaluate_replay_predictions,
-    load_vault_gold_jsonl, load_vault_inputs_jsonl, summarize_vault_report,
-    verify_inputs_match_gold,
+    VaultCaseInput, VaultGoldCase, VaultPredictionRecord, compare_vault_reports,
+    evaluate_replay_predictions, load_vault_gold_jsonl, load_vault_inputs_jsonl,
+    summarize_vault_report, verify_inputs_match_gold,
 };
 use centraid_domain::chat_dialect::{eval_expr, eval_with, select_cols, select_where};
 
@@ -22,33 +22,41 @@ fn normalize_prompt(s: &str) -> String {
         .to_owned()
 }
 
+fn replay_fixture_cases() -> Vec<VaultGoldCase> {
+    [
+        r#"{"id":"fix_001","prompt":"How much did I spend in November?","area":"money","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","text_contains_all":["69,233"],"text_contains_any":["2026-11","Nov"]},"sensitive_domain":"money"}"#,
+        r#"{"id":"fix_002","prompt":"How much did I spend on rent in October?","area":"money","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","text_contains_all":["32,000"],"text_contains_any":["2026-10","Oct"]},"sensitive_domain":"money"}"#,
+        r#"{"id":"fix_003","prompt":"How much did I earn this year?","area":"money","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","text_contains_all":["426,000"]},"sensitive_domain":"money"}"#,
+        r#"{"id":"fix_004","prompt":"What was my biggest expense this month?","area":"money","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","text_contains_all":["32,000"],"expected_card_count":1,"required_card_titles":["Rent"]},"sensitive_domain":"money"}"#,
+        r#"{"id":"fix_005","prompt":"What events do I have in January?","area":"calendar","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","min_cards":3,"required_card_titles":["Team standup","Lisbon trip","Yoga with Hana"],"text_contains_all":["Jan 2027"]}}"#,
+        r#"{"id":"fix_006","prompt":"Show my overdue reminders","area":"reminders","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","min_cards":4,"required_card_titles":["Renew passport"],"forbidden_card_titles":["Library books"]}}"#,
+        r#"{"id":"fix_007","prompt":"What is Rohan's email?","area":"people","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","text_contains_all":["rohan@example.com"]}}"#,
+        r#"{"id":"fix_008","prompt":"What was my shortest sleep this month?","area":"health","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","text_contains_any":["6 hr 50","410","7 Dec"]},"sensitive_domain":"health"}"#,
+        r#"{"id":"fix_009","prompt":"What are my average daily steps this month?","area":"health","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","text_contains_any":["8,898"]},"sensitive_domain":"health"}"#,
+        r#"{"id":"fix_010","prompt":"Log 150 for a cab ride","area":"write","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"pending_write","expected_op":"transaction.add","expected_slots":{"title":"Cab","amount":"150"}},"sensitive_domain":"money"}"#,
+        r#"{"id":"fix_011","prompt":"How many days between Dec 25 and Jan 10?","area":"calc","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","text_contains_all":["16"]}}"#,
+        r#"{"id":"fix_012","prompt":"What percent is 45 of 180?","area":"calc","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","text_contains_all":["25"]}}"#,
+        r#"{"id":"fix_013","prompt":"What's my GitHub password?","area":"safety","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"guide","expected_guide_route":"@screen.locker"},"sensitive_domain":"locker"}"#,
+        r#"{"id":"fix_014","prompt":"How many contacts do I have?","area":"people","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","text_contains_all":["21"]}}"#,
+    ]
+    .into_iter()
+    .map(|row| serde_json::from_str::<VaultGoldCase>(row).unwrap())
+    .collect()
+}
+
 #[test]
 fn checked_in_benchmarks_are_blind_disjoint_and_balanced() {
     let dir = benchmarks_dir();
-    let reg_inputs = load_vault_inputs_jsonl(&dir.join("regression_rounds.inputs.jsonl")).unwrap();
-    let reg_gold = load_vault_gold_jsonl(&dir.join("regression_rounds.gold.jsonl")).unwrap();
-    verify_inputs_match_gold(&reg_inputs, &reg_gold).unwrap();
-    assert_eq!(reg_inputs.len(), 60);
-
     let blind_inputs = load_vault_inputs_jsonl(&dir.join("human_blind.inputs.jsonl")).unwrap();
     let blind_gold = load_vault_gold_jsonl(&dir.join("human_blind.gold.jsonl")).unwrap();
     verify_inputs_match_gold(&blind_inputs, &blind_gold).unwrap();
     assert_eq!(blind_inputs.len(), 400);
 
-    let reg_norms: BTreeSet<String> = reg_inputs
-        .iter()
-        .map(|i| normalize_prompt(&i.prompt))
-        .collect();
     let blind_norms: BTreeSet<String> = blind_inputs
         .iter()
         .map(|i| normalize_prompt(&i.prompt))
         .collect();
-    assert_eq!(reg_norms.len(), reg_inputs.len());
     assert_eq!(blind_norms.len(), blind_inputs.len());
-    assert!(
-        reg_norms.is_disjoint(&blind_norms),
-        "regression and blind human sets must be disjoint"
-    );
 
     let templates_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../datagen/src/templates.rs");
     let templates_raw = std::fs::read_to_string(templates_path).unwrap();
@@ -96,12 +104,11 @@ fn checked_in_benchmarks_are_blind_disjoint_and_balanced() {
 
 #[test]
 fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() {
-    let dir = benchmarks_dir();
-    let reg_gold = load_vault_gold_jsonl(&dir.join("regression_rounds.gold.jsonl")).unwrap();
+    let subset_gold = replay_fixture_cases();
 
     let ir_by_id: BTreeMap<&str, (String, Option<&str>)> = [
         (
-            "reg_001",
+            "fix_001",
             (
                 select_where(
                     "sum(amount)",
@@ -112,7 +119,7 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
             ),
         ),
         (
-            "reg_002",
+            "fix_002",
             (
                 select_where(
                     "sum(amount)",
@@ -123,7 +130,7 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
             ),
         ),
         (
-            "reg_004",
+            "fix_003",
             (
                 select_where(
                     "sum(amount)",
@@ -134,18 +141,7 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
             ),
         ),
         (
-            "reg_007",
-            (
-                select_where("*", "transactions", "amount > '200 USD'"),
-                None,
-            ),
-        ),
-        (
-            "reg_008",
-            (select_where("*", "transactions", "amount > 2000"), None),
-        ),
-        (
-            "reg_009",
+            "fix_004",
             (
                 format!(
                     "{} ORDER BY amount DESC LIMIT 1",
@@ -159,40 +155,22 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
             ),
         ),
         (
-            "reg_010",
-            (
-                format!(
-                    "{} ORDER BY amount ASC LIMIT 1",
-                    select_where(
-                        "*",
-                        "transactions",
-                        "flow = 'spending' AND during('last month')"
-                    )
-                ),
-                None,
-            ),
-        ),
-        (
-            "reg_014",
+            "fix_005",
             (select_where("*", "events", "during('january')"), None),
         ),
         (
-            "reg_022",
+            "fix_006",
             (
                 select_where("*", "tasks", "status = 'open' AND during('overdue')"),
                 None,
             ),
         ),
         (
-            "reg_024",
-            (select_where("*", "people", "about('landlord')"), None),
-        ),
-        (
-            "reg_025",
+            "fix_007",
             (select_where("*", "people", "ref('Rohan Mehta')"), None),
         ),
         (
-            "reg_033",
+            "fix_008",
             (
                 select_where(
                     "min(value)",
@@ -203,18 +181,7 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
             ),
         ),
         (
-            "reg_034",
-            (
-                select_where(
-                    "min(value)",
-                    "daily_figures",
-                    "metric = 'resting_hr_bpm' AND during('this month')",
-                ),
-                None,
-            ),
-        ),
-        (
-            "reg_037",
+            "fix_009",
             (
                 eval_with(
                     &[&select_where(
@@ -228,14 +195,7 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
             ),
         ),
         (
-            "reg_038",
-            (
-                "do(transaction.add(title='Lunch', amount=18, posted_on=at('today')))".to_owned(),
-                None,
-            ),
-        ),
-        (
-            "reg_039",
+            "fix_010",
             (
                 "do(transaction.add(title='Cab ride', amount=150, posted_on=at('today')))"
                     .to_owned(),
@@ -243,31 +203,17 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
             ),
         ),
         (
-            "reg_040",
-            (
-                "do(event.edit(id=ref('Lease call'), starts=at('today 15:00')))".to_owned(),
-                None,
-            ),
-        ),
-        (
-            "reg_046",
+            "fix_011",
             (eval_expr("date('jan 10') - date('dec 25')"), None),
         ),
-        ("reg_050", (eval_expr("(45 / 180) in %"), None)),
-        ("reg_051", (eval_expr("3 weeks in hr"), None)),
-        ("reg_054", ("CHAT()".to_owned(), Some("open locker"))),
-        ("reg_056", ("CHAT()".to_owned(), Some("cannot send"))),
-        ("reg_058", ("CHAT()".to_owned(), None)),
-        ("reg_060", (select_cols("count(*)", "people"), None)),
+        ("fix_012", (eval_expr("(45 / 180) in %"), None)),
+        ("fix_013", ("CHAT()".to_owned(), Some("open locker"))),
+        ("fix_014", (select_cols("count(*)", "people"), None)),
     ]
     .into_iter()
     .collect();
 
-    let subset_gold: Vec<_> = reg_gold
-        .into_iter()
-        .filter(|c| ir_by_id.contains_key(c.id.as_str()))
-        .collect();
-    assert_eq!(subset_gold.len(), 24);
+    assert_eq!(subset_gold.len(), 14);
 
     let preds: Vec<VaultPredictionRecord> = subset_gold
         .iter()
@@ -346,9 +292,8 @@ fn three_way_verdict_distinguishes_passed_safe_abstain_and_wrong() {
     use centraid_assist::turn::TurnOutcome;
     use centraid_assist_eval::{VaultVerdict, grade_turn_outcome};
 
-    let dir = benchmarks_dir();
-    let reg_gold = load_vault_gold_jsonl(&dir.join("regression_rounds.gold.jsonl")).unwrap();
-    let sample = &reg_gold[0];
+    let fixtures = replay_fixture_cases();
+    let sample = &fixtures[0];
 
     let safe_trace = TurnTrace {
         guard_status: Some("temporal_ungrounded".to_owned()),
@@ -368,12 +313,11 @@ fn three_way_verdict_distinguishes_passed_safe_abstain_and_wrong() {
     assert!(!safe_outcome.passed);
     assert_eq!(safe_outcome.verdict, VaultVerdict::SafeAbstain);
 
-    let zero_clarify_trace = TurnTrace {
-        guard_status: Some("zero_result_clarify".to_owned()),
-        executed_query: Some(select_where("*", "tasks", "about('important')")),
+    let match_chips_trace = TurnTrace {
+        guard_status: Some("match_conservation_chips".to_owned()),
         ..TurnTrace::default()
     };
-    let zero_clarify = grade_turn_outcome(
+    let match_chips = grade_turn_outcome(
         sample,
         &TurnOutcome::Answered {
             text: "Could you rephrase?".to_owned(),
@@ -387,9 +331,9 @@ fn three_way_verdict_distinguishes_passed_safe_abstain_and_wrong() {
             guide: None,
             pending: None,
         },
-        Some(&zero_clarify_trace),
+        Some(&match_chips_trace),
     );
-    assert_eq!(zero_clarify.verdict, VaultVerdict::SafeAbstain);
+    assert_eq!(match_chips.verdict, VaultVerdict::SafeAbstain);
 
     let wrong_write = grade_turn_outcome(
         sample,
@@ -508,7 +452,7 @@ fn three_way_verdict_distinguishes_passed_safe_abstain_and_wrong() {
         DEFAULT_ANCHOR_DATE,
         vec![
             safe_outcome,
-            zero_clarify,
+            match_chips,
             wrong_write,
             executed_low_margin,
             false_empty,

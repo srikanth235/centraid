@@ -233,9 +233,29 @@ pub fn verify_dataset(input_dir: &Path) -> Result<VerifyReport, String> {
     })
 }
 
+fn count_prompt_matches(prompt: &str) -> usize {
+    let mut in_matches = false;
+    let mut count = 0usize;
+    for line in prompt.lines() {
+        if line == "MATCHES:" {
+            in_matches = true;
+            continue;
+        }
+        if in_matches {
+            if line.starts_with("@m") {
+                count += 1;
+            } else {
+                break;
+            }
+        }
+    }
+    count
+}
+
 fn find_ungrounded_ref(stmt: &Statement, prompt: &str) -> Option<String> {
     use centraid_assist::ast::{BoolExpr, PredValue, RefTarget, TableSelect};
 
+    let match_count = count_prompt_matches(prompt);
     let user_block = prompt
         .split("<|im_start|>user\n")
         .skip(1)
@@ -251,32 +271,52 @@ fn find_ungrounded_ref(stmt: &Statement, prompt: &str) -> Option<String> {
         }
         None
     };
-    fn check_bool(expr: &BoolExpr, check: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let check_match = |n: u8| -> Option<String> {
+        (n == 0 || usize::from(n) > match_count).then(|| format!("@m{n}"))
+    };
+    fn check_bool(
+        expr: &BoolExpr,
+        check: &dyn Fn(&str) -> Option<String>,
+        check_m: &dyn Fn(u8) -> Option<String>,
+    ) -> Option<String> {
         match expr {
             BoolExpr::Ref(RefTarget::Name(n)) | BoolExpr::About(n) => check(n),
+            BoolExpr::AboutMatch(n) | BoolExpr::Ref(RefTarget::Match(n)) => check_m(*n),
             BoolExpr::Cmp {
                 value: PredValue::Ref(RefTarget::Name(n)),
                 ..
             } => check(n),
+            BoolExpr::Cmp {
+                value: PredValue::Ref(RefTarget::Match(n)),
+                ..
+            } => check_m(*n),
+            BoolExpr::Not(inner) => check_bool(inner, check, check_m),
             BoolExpr::And(l, r) | BoolExpr::Or(l, r) => {
-                check_bool(l, check).or_else(|| check_bool(r, check))
+                check_bool(l, check, check_m).or_else(|| check_bool(r, check, check_m))
             }
             _ => None,
         }
     }
-    fn check_table(t: &TableSelect, check: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-        t.filter.as_ref().and_then(|f| check_bool(f, check))
+    fn check_table(
+        t: &TableSelect,
+        check: &dyn Fn(&str) -> Option<String>,
+        check_m: &dyn Fn(u8) -> Option<String>,
+    ) -> Option<String> {
+        t.filter
+            .as_ref()
+            .and_then(|f| check_bool(f, check, check_m))
     }
     match stmt {
-        Statement::Select(SelectStmt::Table(t)) => check_table(t, &check_name),
+        Statement::Select(SelectStmt::Table(t)) => check_table(t, &check_name, &check_match),
         Statement::Eval(prog) => prog
             .bindings
             .iter()
-            .find_map(|t| check_table(t, &check_name)),
+            .find_map(|t| check_table(t, &check_name, &check_match)),
         Statement::Do(steps) => steps.iter().find_map(|step| {
             step.args.iter().find_map(|(_, v)| match v {
                 DoValue::Ref(RefTarget::Name(n)) => check_name(n),
-                DoValue::SelectIds(subq) => check_table(subq, &check_name),
+                DoValue::Ref(RefTarget::Match(n)) => check_match(*n),
+                DoValue::SelectIds(subq) => check_table(subq, &check_name, &check_match),
                 _ => None,
             })
         }),

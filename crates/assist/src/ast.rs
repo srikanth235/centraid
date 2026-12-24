@@ -105,7 +105,9 @@ pub struct OrderSpec {
 pub enum BoolExpr {
     During(String),
     About(String),
+    AboutMatch(u8),
     Ref(RefTarget),
+    Not(Box<Self>),
     Cmp {
         column: String,
         op: CmpOp,
@@ -139,6 +141,7 @@ pub enum RefTarget {
     Name(String),
     It,
     Step(u8),
+    Match(u8),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,7 +335,9 @@ impl fmt::Display for BoolExpr {
         match self {
             Self::During(t) => write!(f, "during({})", fmt_sql_str(t)),
             Self::About(m) => write!(f, "about({})", fmt_sql_str(m)),
+            Self::AboutMatch(n) => write!(f, "about(@m{n})"),
             Self::Ref(r) => write!(f, "{r}"),
+            Self::Not(inner) => write!(f, "NOT {inner}"),
             Self::Cmp { column, op, value } => {
                 let sym = match op {
                     CmpOp::Eq => "=",
@@ -368,6 +373,7 @@ impl fmt::Display for RefTarget {
             Self::Name(s) => write!(f, "ref({})", fmt_sql_str(s)),
             Self::It => write!(f, "ref(it)"),
             Self::Step(n) => write!(f, "${n}"),
+            Self::Match(n) => write!(f, "ref(@m{n})"),
         }
     }
 }

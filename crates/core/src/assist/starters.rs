@@ -34,7 +34,7 @@ pub struct Starter {
 }
 
 fn read<const N: usize>(kind: &str, fields: [(&str, String); N]) -> StarterRead {
-    StarterRead::Query(ReadPlan {
+    StarterRead::Query(Box::new(ReadPlan {
         kind: kind.to_owned(),
         filters: fields
             .into_iter()
@@ -45,7 +45,7 @@ fn read<const N: usize>(kind: &str, fields: [(&str, String); N]) -> StarterRead 
         aggregate: None,
         page: None,
         ..Default::default()
-    })
+    }))
 }
 
 fn due_query(day: &str) -> Option<StarterRead> {
@@ -68,11 +68,11 @@ fn general_read(app: &str, day: &str) -> Option<StarterRead> {
             Some(read("event", [("start", format!("{start}..{end}"))]))
         }
         "people" => Some(read("person", [])),
-        "photos" => Some(StarterRead::Query(ReadPlan {
+        "photos" => Some(StarterRead::Query(Box::new(ReadPlan {
             kind: "photo".to_owned(),
             sort: Some("newest".to_owned()),
             ..Default::default()
-        })),
+        }))),
         _ => None,
     }
 }

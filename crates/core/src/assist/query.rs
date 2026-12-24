@@ -213,6 +213,27 @@ fn prepare<'s>(
                 _ => return Err("Choose a record or set to exclude.".into()),
             }
         }
+        for id in &query.exclude_ids {
+            p.omitted.push(hex::encode(row_key(kind, id)?));
+        }
+        for term in &query.exclude_queries {
+            let trimmed = term.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if p.except.len() >= 8 {
+                return Err("This search excludes too many items at once.".into());
+            }
+            p.except.push(Predicate {
+                kind: kind.id.into(),
+                fields: vec![Filter {
+                    name: "query".to_owned(),
+                    value: trimmed.to_owned(),
+                    zone: tz.to_owned(),
+                }],
+                ..Default::default()
+            });
+        }
     }
     Ok((p, base))
 }
@@ -2737,6 +2758,753 @@ pub(super) fn resolve_mentions(
     Ok(hits)
 }
 
+const GROUND_FILLER_WORDS: &[&str] = &[
+    "all",
+    "any",
+    "been",
+    "before",
+    "after",
+    "between",
+    "bigger",
+    "biggest",
+    "buy",
+    "bought",
+    "calendar",
+    "check",
+    "compare",
+    "cost",
+    "costs",
+    "count",
+    "day",
+    "days",
+    "delete",
+    "doc",
+    "docs",
+    "document",
+    "documents",
+    "done",
+    "due",
+    "edit",
+    "email",
+    "event",
+    "events",
+    "every",
+    "exclude",
+    "excluding",
+    "except",
+    "expense",
+    "expenses",
+    "find",
+    "finish",
+    "finished",
+    "folder",
+    "folders",
+    "free",
+    "give",
+    "going",
+    "had",
+    "has",
+    "help",
+    "highest",
+    "hours",
+    "into",
+    "item",
+    "items",
+    "just",
+    "know",
+    "last",
+    "late",
+    "largest",
+    "list",
+    "lists",
+    "log",
+    "look",
+    "lowest",
+    "make",
+    "many",
+    "mark",
+    "meeting",
+    "meetings",
+    "minute",
+    "minutes",
+    "money",
+    "month",
+    "months",
+    "more",
+    "most",
+    "move",
+    "much",
+    "need",
+    "needs",
+    "next",
+    "none",
+    "note",
+    "notes",
+    "notebook",
+    "notebooks",
+    "not",
+    "now",
+    "number",
+    "off",
+    "one",
+    "only",
+    "open",
+    "other",
+    "out",
+    "over",
+    "overdue",
+    "paid",
+    "pay",
+    "people",
+    "person",
+    "photo",
+    "photos",
+    "plan",
+    "planned",
+    "please",
+    "purchase",
+    "purchases",
+    "put",
+    "read",
+    "record",
+    "records",
+    "reminder",
+    "reminders",
+    "remove",
+    "rename",
+    "schedule",
+    "search",
+    "see",
+    "set",
+    "show",
+    "since",
+    "some",
+    "sort",
+    "spend",
+    "spending",
+    "spent",
+    "still",
+    "sum",
+    "task",
+    "tasks",
+    "tell",
+    "than",
+    "them",
+    "then",
+    "things",
+    "this",
+    "tick",
+    "time",
+    "times",
+    "today",
+    "todo",
+    "todos",
+    "tomorrow",
+    "total",
+    "transaction",
+    "transactions",
+    "trash",
+    "under",
+    "until",
+    "update",
+    "week",
+    "weeks",
+    "were",
+    "when",
+    "with",
+    "work",
+    "year",
+    "years",
+    "yesterday",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+    "jan",
+    "feb",
+    "mar",
+    "apr",
+    "jun",
+    "jul",
+    "aug",
+    "sep",
+    "sept",
+    "oct",
+    "nov",
+    "dec",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "mon",
+    "tue",
+    "wed",
+    "thu",
+    "fri",
+    "sat",
+    "sun",
+    "album",
+    "albums",
+    "account",
+    "accounts",
+    "budget",
+    "budgets",
+    "category",
+    "categories",
+    "contact",
+    "contacts",
+    "apart",
+    "without",
+    "plus",
+    "minus",
+    "also",
+    "very",
+    "here",
+    "there",
+    "really",
+    "actually",
+    "please",
+    "want",
+    "would",
+    "could",
+    "should",
+    "did",
+    "does",
+    "done",
+    "got",
+    "going",
+    "went",
+    "costing",
+    "average",
+    "avg",
+    "mean",
+    "sum",
+    "top",
+    "best",
+    "worst",
+    "new",
+    "old",
+    "oldest",
+    "newest",
+    "latest",
+    "recent",
+    "first",
+    "second",
+    "third",
+    "both",
+    "either",
+    "neither",
+    "anything",
+    "something",
+    "everything",
+    "nothing",
+    "else",
+    "about",
+    "around",
+    "along",
+    "back",
+    "down",
+    "from",
+    "like",
+    "made",
+    "much",
+    "many",
+    "near",
+    "same",
+    "such",
+    "that",
+    "their",
+    "these",
+    "those",
+    "very",
+    "well",
+    "your",
+    "mine",
+    "ours",
+    "self",
+    "morning",
+    "afternoon",
+    "evening",
+    "night",
+    "tonight",
+    "weekend",
+];
+
+fn fold_quotes(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\u{2018}' | '\u{2019}' => '\'',
+            '\u{201C}' | '\u{201D}' => '"',
+            other => other,
+        })
+        .collect()
+}
+
+fn compact_detail(raw: &str) -> String {
+    let single: String = raw
+        .replace(['\n', '\r', '\t'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if single.chars().count() <= 48 {
+        single
+    } else {
+        let mut out: String = single.chars().take(47).collect();
+        out.push('…');
+        out
+    }
+}
+
+fn damerau_levenshtein_le_1(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    let ac: Vec<char> = a.chars().collect();
+    let bc: Vec<char> = b.chars().collect();
+    let (al, bl) = (ac.len(), bc.len());
+    if al.abs_diff(bl) > 1 {
+        return false;
+    }
+    if al == bl {
+        let mut diffs = Vec::with_capacity(2);
+        for i in 0..al {
+            if ac[i] != bc[i] {
+                diffs.push(i);
+                if diffs.len() > 2 {
+                    return false;
+                }
+            }
+        }
+        return match diffs.as_slice() {
+            [_] => true,
+            [i, j] => *j == *i + 1 && ac[*i] == bc[*j] && ac[*j] == bc[*i],
+            _ => false,
+        };
+    }
+    let (short, long) = if al < bl { (&ac, &bc) } else { (&bc, &ac) };
+    let (mut i, mut j, mut skipped) = (0usize, 0usize, false);
+    while i < short.len() && j < long.len() {
+        if short[i] == long[j] {
+            i += 1;
+            j += 1;
+        } else if !skipped {
+            skipped = true;
+            j += 1;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+fn token_matches_word(word: &str, target: &str) -> bool {
+    target == word || (word.chars().count() >= 3 && target.starts_with(word))
+}
+
+pub(super) fn ground_matches(
+    conn: &Connection,
+    vault: &centraid_vault::Vault,
+    user_text: &str,
+    state: &SessionState,
+    _tz: &str,
+) -> Result<Vec<centraid_assist::ground::VaultMatch>, String> {
+    use centraid_assist::ground::VaultMatch;
+    use centraid_search::{Principal, Search, SearchRequest, SqliteDoor};
+
+    let non_locker_kinds: Vec<centraid_vault::model::Kind> = centraid_vault::index::SEARCHABLE
+        .iter()
+        .copied()
+        .filter(|k| {
+            !matches!(k, centraid_vault::model::Kind::LockerItem)
+                && !k.as_str().starts_with("locker")
+                && catalog(k.as_str()).is_ok()
+        })
+        .collect();
+    if non_locker_kinds.is_empty() {
+        return Ok(Vec::new());
+    }
+    let non_locker_mask: i64 = non_locker_kinds
+        .iter()
+        .fold(0_i64, |acc, k| acc | centraid_vault::index::kind_mask(*k));
+
+    let cleaned = fold_quotes(user_text);
+    let raw_tokens: Vec<String> = centraid_ontology::text::search_words(&cleaned)
+        .into_iter()
+        .filter(|w| {
+            let len = w.chars().count();
+            (len >= 2 || w.chars().any(centraid_ontology::text::segmented))
+                && !w.chars().all(|c| c.is_ascii_digit())
+                && !SEARCH_STOP_WORDS.contains(&w.as_str())
+                && !GROUND_FILLER_WORDS.contains(&w.as_str())
+        })
+        .take(12)
+        .collect();
+    if raw_tokens.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let words_idx = vault.words();
+    let mut effective_tokens: Vec<(String, String)> =
+        raw_tokens.iter().map(|t| (t.clone(), t.clone())).collect();
+    let mut expansions = 0usize;
+    for tok in &raw_tokens {
+        if expansions >= 2 {
+            break;
+        }
+        let tlen = tok.chars().count();
+        if tlen < 3 {
+            continue;
+        }
+        if words_idx
+            .has_prefix_in(conn, tok, non_locker_mask)
+            .map_err(|e| e.to_string())?
+        {
+            continue;
+        }
+        if tlen >= 4 {
+            let cands = words_idx
+                .candidates(conn, tok, non_locker_mask)
+                .map_err(|e| e.to_string())?;
+            let first = tok.chars().next();
+            let best = cands
+                .into_iter()
+                .filter(|(c, docs)| {
+                    *docs > 0
+                        && !SEARCH_STOP_WORDS.contains(&c.as_str())
+                        && damerau_levenshtein_le_1(tok, c)
+                        && (c.chars().next() == first || tlen >= 5)
+                })
+                .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)));
+            if let Some((expanded, _)) = best
+                && !effective_tokens.iter().any(|(e, _)| e == &expanded)
+            {
+                effective_tokens.push((expanded, tok.clone()));
+                expansions += 1;
+            }
+        } else {
+            let chars: Vec<char> = tok.chars().collect();
+            let mut best: Option<(String, u64)> = None;
+            for pos in 1..chars.len() {
+                for vowel in ['a', 'e', 'i', 'o', 'u'] {
+                    let mut attempt = String::with_capacity(tlen + 1);
+                    for &c in &chars[..pos] {
+                        attempt.push(c);
+                    }
+                    attempt.push(vowel);
+                    for &c in &chars[pos..] {
+                        attempt.push(c);
+                    }
+                    if SEARCH_STOP_WORDS.contains(&attempt.as_str()) {
+                        continue;
+                    }
+                    let docs = words_idx
+                        .docs_in(conn, &attempt, non_locker_mask)
+                        .map_err(|e| e.to_string())?;
+                    if docs > 0
+                        && best
+                            .as_ref()
+                            .is_none_or(|(bw, bd)| docs > *bd || (docs == *bd && attempt < *bw))
+                    {
+                        best = Some((attempt, docs));
+                    }
+                }
+            }
+            if let Some((expanded, _)) = best
+                && !effective_tokens.iter().any(|(e, _)| e == &expanded)
+            {
+                effective_tokens.push((expanded, tok.clone()));
+                expansions += 1;
+            }
+        }
+    }
+
+    let query_words: Vec<String> = effective_tokens.iter().map(|(e, _)| e.clone()).collect();
+    let search_kinds: Vec<String> = non_locker_kinds
+        .iter()
+        .map(|k| k.as_str().to_owned())
+        .collect();
+    let cleaned_folded = centraid_ontology::text::fold_like_index(&cleaned);
+    let scope = state.scope_app.as_deref();
+
+    struct RawHit {
+        kind: String,
+        entity_id: String,
+        title: String,
+        detail: String,
+        overlap: BTreeSet<String>,
+        exact_phrase: bool,
+        title_hits: usize,
+        is_boosted_kind: bool,
+        scope_match: bool,
+        snippet_only: bool,
+    }
+
+    let mut raw_hits: Vec<RawHit> = Vec::new();
+    let push_hit = |raw_hits: &mut Vec<RawHit>,
+                    kind: String,
+                    entity_id: String,
+                    title: String,
+                    detail: String,
+                    snippet: &str,
+                    snippet_only: bool| {
+        if kind.starts_with("locker") || title.trim().is_empty() {
+            return;
+        }
+        let title_folded = centraid_ontology::text::fold_like_index(&fold_quotes(&title));
+        let title_words = centraid_ontology::text::search_index_words(&fold_quotes(&title));
+        let snip_words = if snippet.is_empty() {
+            Vec::new()
+        } else {
+            centraid_ontology::text::search_index_words(&fold_quotes(snippet))
+        };
+        let mut overlap = BTreeSet::new();
+        let mut title_hits = 0usize;
+        for (eff, orig) in &effective_tokens {
+            let in_title = title_words.iter().any(|tw| token_matches_word(eff, tw))
+                || (eff.chars().count() >= 3
+                    && title_words
+                        .iter()
+                        .any(|tw| damerau_levenshtein_le_1(eff, tw)));
+            let in_snip = !in_title && snip_words.iter().any(|sw| token_matches_word(eff, sw));
+            if in_title {
+                title_hits += 1;
+                overlap.insert(eff.clone());
+                overlap.insert(orig.clone());
+            } else if in_snip {
+                overlap.insert(eff.clone());
+                overlap.insert(orig.clone());
+            }
+        }
+        if overlap.is_empty() {
+            return;
+        }
+        let exact_phrase = !title_folded.is_empty()
+            && (title_folded == cleaned_folded
+                || contains_whole_phrase(&cleaned_folded, &title_folded));
+        let is_boosted_kind = matches!(
+            kind.as_str(),
+            "album"
+                | "notebook"
+                | "task_list"
+                | "folder"
+                | "category"
+                | "account"
+                | "person"
+                | "task"
+        );
+        let scope_match = catalog(&kind).ok().is_some_and(|c| scope == Some(c.app));
+        raw_hits.push(RawHit {
+            kind,
+            entity_id,
+            title,
+            detail: compact_detail(&detail),
+            overlap,
+            exact_phrase,
+            title_hits,
+            is_boosted_kind,
+            scope_match,
+            snippet_only: snippet_only && title_hits == 0,
+        });
+    };
+
+    let search = SqliteDoor::open(conn, words_idx).map_err(|e| e.to_string())?;
+    let request = SearchRequest::across(search_kinds, query_words.join(" "), 32).any_words();
+    let answer = match search.query(&Principal::Owner, &request) {
+        Ok(a) => Some(a),
+        Err(centraid_search::SearchError::NoSearchableWords { .. }) => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    if let Some(targets) = answer.as_ref().and_then(|a| a.targets()) {
+        for t in targets {
+            if t.in_earlier_version || t.entity.starts_with("locker") {
+                continue;
+            }
+            let Ok(cat) = catalog(&t.entity) else {
+                continue;
+            };
+            let title_words = centraid_ontology::text::search_index_words(&fold_quotes(&t.title));
+            let title_has_match = effective_tokens
+                .iter()
+                .any(|(eff, _)| title_words.iter().any(|tw| token_matches_word(eff, tw)));
+            let is_txn = cat.id == "transaction";
+            let (entity_id, detail, snippet_only) = if is_txn {
+                (String::new(), "merchant".to_owned(), false)
+            } else if !title_has_match && !t.snippet.is_empty() {
+                (t.id.clone(), t.snippet.clone(), true)
+            } else {
+                (t.id.clone(), String::new(), false)
+            };
+            push_hit(
+                &mut raw_hits,
+                cat.id.to_owned(),
+                entity_id,
+                t.title.clone(),
+                detail,
+                &t.snippet,
+                snippet_only,
+            );
+        }
+    }
+
+    for gkind in ["album", "notebook", "task_list"] {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT c.id, e.title FROM grouping c INDEXED BY grouping_by_kind \
+                 JOIN entity e ON e.id = c.id \
+                 WHERE c.kind = ?1 AND e.deleted_at IS NULL \
+                 ORDER BY c.id ASC LIMIT 200",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([gkind], |r| {
+                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (raw_id, title) = row.map_err(|e| e.to_string())?;
+            let id = centraid_vault::id::format_id_bytes(&raw_id).map_err(|e| e.to_string())?;
+            push_hit(
+                &mut raw_hits,
+                gkind.to_owned(),
+                id,
+                title,
+                String::new(),
+                "",
+                false,
+            );
+        }
+    }
+
+    for ekind in ["folder", "category", "account"] {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT e.id, e.title FROM entity e INDEXED BY entity_by_updated \
+                 WHERE e.kind = ?1 AND e.deleted_at IS NULL \
+                 ORDER BY e.updated_at DESC LIMIT 200",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([ekind], |r| {
+                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (raw_id, title) = row.map_err(|e| e.to_string())?;
+            let id = centraid_vault::id::format_id_bytes(&raw_id).map_err(|e| e.to_string())?;
+            push_hit(
+                &mut raw_hits,
+                ekind.to_owned(),
+                id,
+                title,
+                String::new(),
+                "",
+                false,
+            );
+        }
+    }
+
+    {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT e.id, e.title FROM entity e INDEXED BY entity_by_updated \
+                 JOIN task t ON t.id = e.id \
+                 WHERE e.kind = 'task' AND e.deleted_at IS NULL AND t.done_at IS NULL \
+                 ORDER BY e.updated_at DESC LIMIT 100",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (raw_id, title) = row.map_err(|e| e.to_string())?;
+            let id = centraid_vault::id::format_id_bytes(&raw_id).map_err(|e| e.to_string())?;
+            push_hit(
+                &mut raw_hits,
+                "task".to_owned(),
+                id,
+                title,
+                "open".to_owned(),
+                "",
+                false,
+            );
+        }
+    }
+
+    raw_hits.sort_by(|a, b| {
+        b.exact_phrase
+            .cmp(&a.exact_phrase)
+            .then_with(|| b.title_hits.cmp(&a.title_hits))
+            .then_with(|| b.overlap.len().cmp(&a.overlap.len()))
+            .then_with(|| b.is_boosted_kind.cmp(&a.is_boosted_kind))
+            .then_with(|| b.scope_match.cmp(&a.scope_match))
+            .then_with(|| a.snippet_only.cmp(&b.snippet_only))
+            .then_with(|| a.kind.cmp(&b.kind))
+            .then_with(|| a.title.cmp(&b.title))
+            .then_with(|| a.entity_id.cmp(&b.entity_id))
+    });
+
+    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut deduped = Vec::new();
+    for h in raw_hits {
+        let key = if h.kind == "transaction" {
+            (
+                "transaction".to_owned(),
+                centraid_ontology::text::fold_like_index(&fold_quotes(&h.title)),
+            )
+        } else {
+            (h.kind.clone(), h.entity_id.clone())
+        };
+        if seen.insert(key) {
+            deduped.push(h);
+        }
+    }
+
+    let mut per_kind: BTreeMap<String, usize> = BTreeMap::new();
+    let mut picked = Vec::with_capacity(8);
+    let mut deferred = Vec::new();
+    for h in deduped {
+        let count = per_kind.entry(h.kind.clone()).or_insert(0);
+        if *count < 3 && picked.len() < 8 {
+            *count += 1;
+            picked.push(h);
+        } else {
+            deferred.push(h);
+        }
+    }
+    for h in deferred {
+        if picked.len() >= 8 {
+            break;
+        }
+        picked.push(h);
+    }
+
+    Ok(picked
+        .into_iter()
+        .enumerate()
+        .map(|(idx, h)| VaultMatch {
+            handle: format!("@m{}", idx + 1),
+            kind: h.kind,
+            entity_id: h.entity_id,
+            title: h.title,
+            detail: h.detail,
+            overlap_words: h.overlap.into_iter().collect(),
+        })
+        .collect())
+}
+
 const TEXT_CANDIDATES: usize = 20;
 const TEXT_HITS: usize = 3;
 const LINE_CHARS: usize = 160;
@@ -4460,5 +5228,327 @@ mod tests {
         assert!(steps_preview.proposal.ready, "{:?}", steps_preview.proposal);
         let steps_commit = door.commit_pending(&steps_preview.proposal, "UTC").unwrap();
         assert!(matches!(steps_commit, CommitOutcome::Applied { .. }));
+    }
+
+    #[test]
+    fn vault_first_ground_matches_and_excludes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+        let run = |action: &str, input: serde_json::Value, key: &str| {
+            let out = handle.command(action, &input, key).unwrap();
+            out.output["id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{action} ({key}) failed: {out:?}"))
+                .to_owned()
+        };
+        let account = run(
+            "account.add",
+            serde_json::json!({"title": "Primary", "type": "checking", "currency": "INR"}),
+            "acc-p",
+        );
+        run(
+            "txn.add",
+            serde_json::json!({
+                "title": "Nature's Basket",
+                "amount_minor": -240_000,
+                "posted_on": "2026-11-10",
+                "account_id": account,
+                "category_id": "category:food.groceries"
+            }),
+            "nb-1",
+        );
+        run(
+            "txn.add",
+            serde_json::json!({
+                "title": "Nature's Basket",
+                "amount_minor": -300_000,
+                "posted_on": "2026-11-15",
+                "account_id": account,
+                "category_id": "category:food.groceries"
+            }),
+            "nb-2",
+        );
+        run(
+            "txn.add",
+            serde_json::json!({
+                "title": "Rent",
+                "amount_minor": -3_200_000,
+                "posted_on": "2026-11-01",
+                "account_id": account,
+                "category_id": "category:housing.rent"
+            }),
+            "rent-1",
+        );
+        run(
+            "txn.add",
+            serde_json::json!({
+                "title": "Uber",
+                "amount_minor": -61_000,
+                "posted_on": "2026-11-18",
+                "account_id": account,
+                "category_id": "category:transport.transit"
+            }),
+            "uber-1",
+        );
+        run(
+            "txn.add",
+            serde_json::json!({
+                "title": "Indian Oil",
+                "amount_minor": -340_000,
+                "posted_on": "2026-11-14",
+                "account_id": account,
+                "category_id": "category:transport.fuel"
+            }),
+            "fuel-1",
+        );
+        run(
+            "note.create",
+            serde_json::json!({
+                "title": "Plant care",
+                "body": "Water the snake plant only when soil is dry. Average sleep note."
+            }),
+            "note-plant",
+        );
+        run(
+            "task.add",
+            serde_json::json!({"title": "Groceries checklist"}),
+            "task-groc",
+        );
+
+        handle
+            .with_vault(|vault| {
+                vault.commit(|tx| {
+                    let id = "00000000-0000-0000-0000-000000000099";
+                    let raw = centraid_vault::id::parse_id_bytes(id)?;
+                    tx.insert_entity(
+                        id,
+                        centraid_vault::model::Kind::LockerItem,
+                        "SecretVaultTitle",
+                        "2026-12-01T10:00:00.000Z",
+                    )?;
+                    tx.connection().execute(
+                        "INSERT INTO locker_item (id, type) VALUES (?1, 'login')",
+                        [raw.as_slice()],
+                    )?;
+                    let fid = "00000000-0000-0000-0000-000000000100";
+                    let fraw = centraid_vault::id::parse_id_bytes(fid)?;
+                    tx.connection().execute(
+                        "INSERT INTO locker_item_field (id, item_id, item_type, label, kind, value_text, created_at, updated_at) \
+                         VALUES (?1, ?2, 'login', 'Note', 'text', 'TopSecretPhrase99', 1764583200000, 1764583200000)",
+                        centraid_vault::rusqlite::params![fraw.as_slice(), raw.as_slice()],
+                    )?;
+                    Ok(())
+                })?;
+                Ok(())
+            })
+            .expect("locker item seeded");
+
+        let door = handle.assist_door();
+        let state = crate::assist::SessionState::default();
+
+        let nb_matches = door.ground_matches("Nature\u{2019}s Basket", &state, "Asia/Kolkata");
+        let nb_txns: Vec<_> = nb_matches
+            .iter()
+            .filter(|m| m.kind == "transaction" && m.title == "Nature's Basket")
+            .collect();
+        assert_eq!(nb_txns.len(), 1, "{nb_matches:?}");
+        assert!(nb_txns[0].entity_id.is_empty(), "{nb_txns:?}");
+
+        let plant_matches = door.ground_matches("snake plant", &state, "Asia/Kolkata");
+        assert!(
+            plant_matches
+                .iter()
+                .any(|m| m.kind == "note" && m.title == "Plant care"),
+            "{plant_matches:?}"
+        );
+
+        let ubr_matches = door.ground_matches("ubr", &state, "Asia/Kolkata");
+        assert!(
+            ubr_matches.iter().any(|m| m.title == "Uber"),
+            "{ubr_matches:?}"
+        );
+
+        let groc_matches = door.ground_matches("grocereis", &state, "Asia/Kolkata");
+        assert!(
+            groc_matches
+                .iter()
+                .any(|m| m.title.to_ascii_lowercase().contains("groceries")),
+            "{groc_matches:?}"
+        );
+
+        let avg_matches = door.ground_matches("avrage slep", &state, "Asia/Kolkata");
+        assert!(
+            avg_matches.iter().any(|m| m.title == "Plant care"),
+            "{avg_matches:?}"
+        );
+
+        for secret_query in ["SecretVaultTitle", "TopSecretPhrase99"] {
+            let leaks = door.ground_matches(secret_query, &state, "Asia/Kolkata");
+            assert!(
+                leaks.iter().all(|m| !m.kind.starts_with("locker")
+                    && !m.title.contains("SecretVaultTitle")
+                    && !m.detail.contains("TopSecretPhrase99")),
+                "{secret_query}: {leaks:?}"
+            );
+            assert!(leaks.is_empty(), "{secret_query}: {leaks:?}");
+        }
+
+        let apostrophe_res = door
+            .execute_scoped_query(
+                &ReadPlan {
+                    kind: "transaction".to_owned(),
+                    filters: BTreeMap::from([
+                        (
+                            "query".to_owned(),
+                            SlotValue::Text("Nature\u{2019}s Basket".to_owned()),
+                        ),
+                        ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
+                        (
+                            "posted".to_owned(),
+                            SlotValue::Text("2026-11-01..2026-11-30".to_owned()),
+                        ),
+                    ]),
+                    aggregate: Some("sum".to_owned()),
+                    agg_field: Some("amount".to_owned()),
+                    ..Default::default()
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert!(
+            apostrophe_res
+                .summary
+                .as_deref()
+                .unwrap_or_default()
+                .contains("5,400"),
+            "{apostrophe_res:?}"
+        );
+
+        let top_nov = door
+            .execute_scoped_query(
+                &ReadPlan {
+                    kind: "transaction".to_owned(),
+                    filters: BTreeMap::from([
+                        ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
+                        (
+                            "posted".to_owned(),
+                            SlotValue::Text("2026-11-01..2026-11-30".to_owned()),
+                        ),
+                    ]),
+                    sort: Some("amount_desc".to_owned()),
+                    limit: Some(1),
+                    ..Default::default()
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(top_nov.cards[0].title, "Rent");
+
+        let excl_q = door
+            .execute_scoped_query(
+                &ReadPlan {
+                    kind: "transaction".to_owned(),
+                    exclude_queries: vec!["Rent".to_owned()],
+                    filters: BTreeMap::from([
+                        ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
+                        (
+                            "posted".to_owned(),
+                            SlotValue::Text("2026-11-01..2026-11-30".to_owned()),
+                        ),
+                    ]),
+                    sort: Some("amount_desc".to_owned()),
+                    limit: Some(1),
+                    ..Default::default()
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(excl_q.cards[0].title, "Indian Oil");
+
+        let rent_res = door
+            .execute_scoped_query(
+                &ReadPlan {
+                    kind: "transaction".to_owned(),
+                    filters: BTreeMap::from([
+                        ("query".to_owned(), SlotValue::Text("Rent".to_owned())),
+                        (
+                            "posted".to_owned(),
+                            SlotValue::Text("2026-11-01..2026-11-30".to_owned()),
+                        ),
+                    ]),
+                    ..Default::default()
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        let rent_id = rent_res.cards[0].id.clone();
+
+        let excl_id = door
+            .execute_scoped_query(
+                &ReadPlan {
+                    kind: "transaction".to_owned(),
+                    exclude_ids: vec![rent_id],
+                    filters: BTreeMap::from([
+                        ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
+                        (
+                            "posted".to_owned(),
+                            SlotValue::Text("2026-11-01..2026-11-30".to_owned()),
+                        ),
+                    ]),
+                    sort: Some("amount_desc".to_owned()),
+                    limit: Some(1),
+                    ..Default::default()
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(excl_id.cards[0].title, "Indian Oil");
+
+        handle
+            .with_vault(|vault| {
+                Ok(vault.read(|conn| {
+                    for (sql, param) in [
+                        (
+                            "EXPLAIN QUERY PLAN SELECT c.id, e.title FROM grouping c INDEXED BY grouping_by_kind \
+                             JOIN entity e ON e.id = c.id WHERE c.kind = ?1 AND e.deleted_at IS NULL ORDER BY c.id ASC LIMIT 200",
+                            Some("album"),
+                        ),
+                        (
+                            "EXPLAIN QUERY PLAN SELECT e.id, e.title FROM entity e INDEXED BY entity_by_updated \
+                             WHERE e.kind = ?1 AND e.deleted_at IS NULL ORDER BY e.updated_at DESC LIMIT 200",
+                            Some("category"),
+                        ),
+                        (
+                            "EXPLAIN QUERY PLAN SELECT e.id, e.title FROM entity e INDEXED BY entity_by_updated \
+                             JOIN task t ON t.id = e.id WHERE e.kind = 'task' AND e.deleted_at IS NULL AND t.done_at IS NULL \
+                             ORDER BY e.updated_at DESC LIMIT 100",
+                            None,
+                        ),
+                    ] {
+                        let mut stmt = conn.prepare(sql)?;
+                        let rows = match param {
+                            Some(p) => stmt
+                                .query_map([p], |r| r.get::<_, String>(3))?
+                                .collect::<Result<Vec<_>, _>>()?,
+                            None => stmt
+                                .query_map([], |r| r.get::<_, String>(3))?
+                                .collect::<Result<Vec<_>, _>>()?,
+                        };
+                        let joined = rows.join(" | ");
+                        assert!(!joined.contains("SCAN "), "scan in plan: {joined}");
+                    }
+                    Ok(())
+                })?)
+            })
+            .expect("query plans indexed");
     }
 }

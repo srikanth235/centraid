@@ -620,12 +620,17 @@ fn validate_bool_expr(expr: &BoolExpr, table: &crate::schema::TableDef) -> Resul
             TemporalSpec::parse(t).map_err(|e| ParseError::Schema(e.to_string()))?;
             Ok(())
         }
-        BoolExpr::About(_) => {
+        BoolExpr::About(_) | BoolExpr::AboutMatch(_) => {
             if !table.searchable {
                 return Err(ParseError::Schema(format!(
                     "table `{}` does not support about()",
                     table.name
                 )));
+            }
+            if let BoolExpr::AboutMatch(n) = expr
+                && !(1..=8).contains(n)
+            {
+                return Err(ParseError::Schema(format!("invalid match handle `@m{n}`")));
             }
             Ok(())
         }
@@ -635,8 +640,21 @@ fn validate_bool_expr(expr: &BoolExpr, table: &crate::schema::TableDef) -> Resul
                     "step ref not valid in {SELECT_KW}"
                 )));
             }
+            if let RefTarget::Match(n) = r
+                && !(1..=8).contains(n)
+            {
+                return Err(ParseError::Schema(format!("invalid match handle `@m{n}`")));
+            }
             Ok(())
         }
+        BoolExpr::Not(inner) => match inner.as_ref() {
+            BoolExpr::About(_) | BoolExpr::AboutMatch(_) | BoolExpr::Ref(_) => {
+                validate_bool_expr(inner, table)
+            }
+            _ => Err(ParseError::Schema(
+                "NOT only supports about(...) or ref(...)".to_owned(),
+            )),
+        },
         BoolExpr::And(a, b) | BoolExpr::Or(a, b) => {
             validate_bool_expr(a, table)?;
             validate_bool_expr(b, table)
@@ -723,6 +741,11 @@ fn validate_do_step(
                         "invalid step reference `${n}` in step {}",
                         step_idx + 1
                     )));
+                }
+            }
+            DoValue::Ref(RefTarget::Match(n)) => {
+                if !(1..=8).contains(n) {
+                    return Err(ParseError::Schema(format!("invalid match handle `@m{n}`")));
                 }
             }
             DoValue::SelectIds(sel) => {
@@ -1054,6 +1077,22 @@ impl<'a> Parser<'a> {
             self.expect_char(')')?;
             return Ok(inner);
         }
+        if self.starts_with_ci_kw("not") {
+            self.eat_kw("not");
+            self.skip_ws();
+            let inner = if self.starts_with_ci_kw("about") {
+                self.eat_kw("about");
+                self.expect_char('(')?;
+                let expr = self.parse_about_arg()?;
+                self.expect_char(')')?;
+                expr
+            } else if self.starts_with_ci_kw("ref") {
+                BoolExpr::Ref(self.parse_ref_target()?)
+            } else {
+                return Err(self.err("about(...) or ref(...) after NOT"));
+            };
+            return Ok(BoolExpr::Not(Box::new(inner)));
+        }
         if self.starts_with_ci_kw("during") {
             self.eat_kw("during");
             self.expect_char('(')?;
@@ -1064,9 +1103,9 @@ impl<'a> Parser<'a> {
         if self.starts_with_ci_kw("about") {
             self.eat_kw("about");
             self.expect_char('(')?;
-            let m = self.parse_single_str()?;
+            let expr = self.parse_about_arg()?;
             self.expect_char(')')?;
-            return Ok(BoolExpr::About(m));
+            return Ok(expr);
         }
         if self.starts_with_ci_kw("ref") {
             let r = self.parse_ref_target()?;
@@ -1081,6 +1120,31 @@ impl<'a> Parser<'a> {
             op,
             value: val,
         })
+    }
+
+    fn parse_about_arg(&mut self) -> Result<BoolExpr, ParseError> {
+        self.skip_ws();
+        if let Some(n) = self.try_parse_match_handle() {
+            Ok(BoolExpr::AboutMatch(n))
+        } else {
+            Ok(BoolExpr::About(self.parse_single_str()?))
+        }
+    }
+
+    fn try_parse_match_handle(&mut self) -> Option<u8> {
+        let rest = self.rest();
+        let after = rest.strip_prefix("@m")?;
+        let digits_len = after.bytes().take_while(u8::is_ascii_digit).count();
+        if digits_len == 0 {
+            return None;
+        }
+        let n: u8 = after[..digits_len].parse().ok()?;
+        let next = after.as_bytes().get(digits_len);
+        if next.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_') {
+            return None;
+        }
+        self.pos += 2 + digits_len;
+        Some(n)
     }
 
     fn parse_cmp_op(&mut self) -> Result<CmpOp, ParseError> {
@@ -1136,6 +1200,8 @@ impl<'a> Parser<'a> {
         self.skip_ws();
         let target = if self.eat_kw("it") {
             RefTarget::It
+        } else if let Some(n) = self.try_parse_match_handle() {
+            RefTarget::Match(n)
         } else {
             RefTarget::Name(self.parse_single_str()?)
         };

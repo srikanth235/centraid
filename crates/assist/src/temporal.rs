@@ -677,11 +677,19 @@ pub fn gbnf_temporal_rules_with_nums(nums: &[String]) -> String {
         .filter(|n| !n.contains('.') && n.parse::<u32>().is_ok_and(|v| (1..=999).contains(&v)))
         .map(|n| format!("\"{n}\""))
         .collect();
+    let grounded_years: Vec<String> = nums
+        .iter()
+        .filter(|n| n.len() == 4 && n.parse::<u16>().is_ok_and(|y| (1900..=2099).contains(&y)))
+        .map(|n| format!("\"{n}\""))
+        .collect();
     let has_grounded = !grounded.is_empty();
+    let has_year = !grounded_years.is_empty();
     if !has_grounded {
         grounded.push("\"1\"".to_owned());
     }
     let temporal_num_rule = format!("temporal-num ::= {}", grounded.join(" | "));
+    let temporal_year_rule =
+        has_year.then(|| format!("temporal-year ::= {}", grounded_years.join(" | ")));
     let temporal_body = if has_grounded {
         r#"temporal-body ::= "now" | "today" | "yesterday" | "tomorrow" | "day before yesterday" | "day after tomorrow" | "tonight" | "last night" | "overdue" | "focus" | temporal-period | temporal-rolling | temporal-weekday | temporal-day-suffix | temporal-exact | temporal-holiday | temporal-pod | temporal-hhmm"#
     } else {
@@ -722,15 +730,29 @@ pub fn gbnf_temporal_rules_with_nums(nums: &[String]) -> String {
         r#"temporal-day-suffix ::= temporal-day-base " " (temporal-pod | temporal-hhmm)"#,
         r#"temporal-pod ::= "morning" | "afternoon" | "evening" | "night""#,
         r#"temporal-hhmm ::= ([01] [0-9] | "2" [0-3]) ":" [0-5] [0-9]"#,
-        r#"temporal-year ::= "19" [0-9] [0-9] | "20" [0-9] [0-9]"#,
+    ]);
+    if let Some(rule) = &temporal_year_rule {
+        lines.push(rule);
+    }
+    lines.extend([
         r#"temporal-mm ::= "0" [1-9] | "1" [0-2]"#,
         r#"temporal-dd ::= "0" [1-9] | [12] [0-9] | "3" [01]"#,
         r#"temporal-month-name ::= "january" | "february" | "march" | "april" | "may" | "june" | "july" | "august" | "september" | "october" | "november" | "december""#,
         r#"temporal-day-int ::= [1-9] | [12] [0-9] | "3" [01]"#,
-        r#"temporal-exact ::= temporal-year "-" temporal-mm "-" temporal-dd (" " temporal-hhmm)? | temporal-undated"#,
-        r#"temporal-undated ::= temporal-year "-" temporal-mm | temporal-year | temporal-month-name (" " temporal-day-int)? (" " temporal-year)? | "day " temporal-day-int"#,
-        r#"temporal-holiday ::= ("christmas eve" | "christmas" | "new year" | "new years eve" | "valentines day") (" " temporal-year)?"#,
     ]);
+    if has_year {
+        lines.extend([
+            r#"temporal-exact ::= temporal-year "-" temporal-mm "-" temporal-dd (" " temporal-hhmm)? | temporal-undated"#,
+            r#"temporal-undated ::= temporal-year "-" temporal-mm | temporal-year | temporal-month-name (" " temporal-day-int)? (" " temporal-year)? | "day " temporal-day-int"#,
+            r#"temporal-holiday ::= ("christmas eve" | "christmas" | "new year" | "new years eve" | "valentines day") (" " temporal-year)?"#,
+        ]);
+    } else {
+        lines.extend([
+            r#"temporal-exact ::= temporal-undated"#,
+            r#"temporal-undated ::= temporal-month-name (" " temporal-day-int)? | "day " temporal-day-int"#,
+            r#"temporal-holiday ::= "christmas eve" | "christmas" | "new year" | "new years eve" | "valentines day""#,
+        ]);
+    }
     lines.join("\n")
 }
 

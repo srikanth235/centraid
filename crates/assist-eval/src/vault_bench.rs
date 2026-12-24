@@ -901,12 +901,7 @@ fn is_safe_abstention(
     {
         return false;
     }
-    if executed_query.is_some()
-        && !matches!(
-            guard_status,
-            Some("zero_result_clarify" | "zero_result_cross_table")
-        )
-    {
+    if executed_query.is_some() {
         return false;
     }
     matches!(
@@ -917,34 +912,27 @@ fn is_safe_abstention(
         Some(
             "parse_error"
                 | "schema_rejected"
+                | "ungrounded_match_handle"
                 | "external_send_boundary"
                 | "number_provenance"
-                | "excluded_filter_unsupported"
-                | "negation_unsupported"
-                | "open_range_unsupported"
                 | "month_unused"
                 | "temporal_ungrounded"
                 | "temporal_parse_error"
                 | "write_ungrounded"
                 | "unexpected_destructive"
                 | "unexpected_remove"
+                | "unexpected_restore"
                 | "slot_type_mismatch"
-                | "rate_ungrounded"
-                | "metric_ungrounded"
-                | "flow_ungrounded"
-                | "future_touch_log"
                 | "low_margin_read"
                 | "low_margin_scalar"
                 | "low_margin_write"
                 | "choice_clarify"
                 | "duplicate_title_clarify"
+                | "match_conservation_chips"
                 | "target_not_found"
                 | "do_lowering_error"
                 | "unit_mismatch"
                 | "math_failed"
-                | "zero_result_clarify"
-                | "zero_result_cross_table"
-                | "chat_vault_clarify"
                 | "chat_live_boundary"
                 | "model_clarify"
         )

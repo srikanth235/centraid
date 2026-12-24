@@ -76,6 +76,51 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
         out.push(("related category".into(), filter(kind, "related", "fuel")));
         out.push(("related titles".into(), filter(kind, "related", "pharmacy")));
     }
+    if kind.id == "budget" {
+        out.push(("category".into(), filter(kind, "category", "Food")));
+    }
+    if kind.id == "photo" {
+        out.push((
+            "in_album id".into(),
+            filter(kind, "in_album", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push(("in_album title".into(), filter(kind, "in_album", "Goa")));
+    }
+    if kind.id == "note" {
+        out.push((
+            "in_notebook id".into(),
+            filter(kind, "in_notebook", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push((
+            "in_notebook title".into(),
+            filter(kind, "in_notebook", "Travel"),
+        ));
+        out.push((
+            "about_person id".into(),
+            filter(kind, "about_person", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push((
+            "about_person title".into(),
+            filter(kind, "about_person", "Ada"),
+        ));
+    }
+    if kind.id == "document" {
+        out.push((
+            "in_folder id".into(),
+            filter(kind, "in_folder", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push(("in_folder title".into(), filter(kind, "in_folder", "Tax")));
+    }
+    if kind.id == "event" {
+        out.push((
+            "with_person id".into(),
+            filter(kind, "with_person", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push((
+            "with_person title".into(),
+            filter(kind, "with_person", "Ada"),
+        ));
+    }
     if kind.id == "daily_figure" {
         let mut weighed = filter(kind, "metric", "weight_kg");
         out.push(("reading".into(), weighed.clone()));
@@ -89,6 +134,27 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
         due.fields
             .extend(filter(kind, "due_before", "2026-11-05").fields);
         out.push(("open and due by".into(), due));
+        out.push((
+            "in_list id".into(),
+            filter(kind, "in_list", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push(("in_list title".into(), filter(kind, "in_list", "Work")));
+        out.push((
+            "parent_task id".into(),
+            filter(kind, "parent_task", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push((
+            "parent_task title".into(),
+            filter(kind, "parent_task", "Trip"),
+        ));
+        out.push((
+            "about_person id".into(),
+            filter(kind, "about_person", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push((
+            "about_person title".into(),
+            filter(kind, "about_person", "Ada"),
+        ));
     }
     out.push((
         "only".into(),

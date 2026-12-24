@@ -173,7 +173,7 @@ impl AssistSchema {
                 .to_owned(),
             centraid_domain::chat_dialect::READS_SYNTAX_GUIDE.to_owned(),
             centraid_domain::chat_dialect::SCALAR_SYNTAX_GUIDE.to_owned(),
-            "PREDICATES: during(t) primary date, about('text') fuzzy match, ref('name'|it) exact item. Use 'last monday' for past weekdays, 'day after tomorrow', 'this year', 'overdue'."
+            "PREDICATES: during(t) primary date, about('text'|@mN) fuzzy match, NOT about('text'|@mN) exclude, ref('name'|@mN|it) exact item, NOT ref('name'|@mN). Use @mN from MATCHES when an item fits; ignore unrelated MATCHES. Use 'last monday' for past weekdays, 'day after tomorrow', 'this year', 'overdue'."
                 .to_owned(),
             centraid_domain::chat_dialect::WRITES_SYNTAX_GUIDE.to_owned(),
             "OTHER: OPEN(\"id\") | MORE() | CHAT() | CLARIFY() | UNDO() | CANCEL()".to_owned(),
@@ -264,8 +264,9 @@ fn table_from_kind(kind: &ChatKind) -> TableDef {
     }
 
     for link in kind.links {
-        let col_name = link_col_name(link.via, link.kind);
-        push_col(col_name, ColType::LinkRef(link.kind), None);
+        if let Some(col_name) = executable_link_col_name(kind.id, link.via, link.kind) {
+            push_col(col_name.to_owned(), ColType::LinkRef(link.kind), None);
+        }
     }
 
     let searchable = kind.id != "daily_figure";
@@ -312,16 +313,16 @@ fn vault_search_table() -> TableDef {
     }
 }
 
-fn link_col_name(via: &str, target_kind: &str) -> String {
-    match (via, target_kind) {
-        ("attendee", "person") => "with_person".to_owned(),
-        ("about", "person") => "about_person".to_owned(),
-        ("subtask", "task") => "parent_task".to_owned(),
-        ("list_column", "list") => "in_list".to_owned(),
-        ("folder_column", "folder") => "in_folder".to_owned(),
-        ("entry", "notebook") => "in_notebook".to_owned(),
-        ("entry", "album") => "in_album".to_owned(),
-        _ => format!("linked_{target_kind}"),
+fn executable_link_col_name(kind_id: &str, via: &str, target_kind: &str) -> Option<&'static str> {
+    match (kind_id, via, target_kind) {
+        ("event", "attendee", "person") => Some("with_person"),
+        ("task" | "note", "about", "person") => Some("about_person"),
+        ("task", "subtask", "task") => Some("parent_task"),
+        ("task", "list_column", "list") => Some("in_list"),
+        ("document", "folder_column", "folder") => Some("in_folder"),
+        ("note", "entry", "notebook") => Some("in_notebook"),
+        ("photo", "entry", "album") => Some("in_album"),
+        _ => None,
     }
 }
 

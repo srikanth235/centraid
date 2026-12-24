@@ -264,6 +264,7 @@ mod tests {
             &LexedTurn::extract(text, &[], None),
             &[],
             false,
+            0,
         )
     }
 
@@ -301,5 +302,49 @@ mod tests {
         let any = grammar("open my locker");
         assert!(!gbnf_accepts(&any, "OPEN(\"locker.wall\")"));
         assert!(gbnf_accepts(&any, "OPEN(\"locker.create\")"));
+    }
+
+    #[test]
+    fn match_handles_not_integer_limit_and_grounded_years() {
+        let g = compile_gbnf(
+            AssistSchema::compiled(),
+            &LexedTurn::extract("add brunch on new year's day", &[], None),
+            &[],
+            false,
+            3,
+        );
+        assert!(gbnf_accepts(
+            &g,
+            &select_where("*", "transactions", "about(@m1)")
+        ));
+        assert!(gbnf_accepts(
+            &g,
+            &select_where("*", "transactions", "NOT about(@m2)")
+        ));
+        assert!(gbnf_accepts(
+            &g,
+            &select_where("*", "photos", "in_album = ref(@m3)")
+        ));
+        assert!(!gbnf_accepts(
+            &g,
+            &select_where("*", "transactions", "about(@m4)")
+        ));
+        assert!(gbnf_accepts(
+            &g,
+            "do(event.propose(title='Brunch', starts=at('new year')))"
+        ));
+        assert!(!gbnf_accepts(
+            &g,
+            "do(event.propose(title='Brunch', starts=at('1970-01-01')))"
+        ));
+        let g_float = compile_gbnf(
+            AssistSchema::compiled(),
+            &LexedTurn::extract("show top 2.5 notes", &[], None),
+            &[],
+            false,
+            0,
+        );
+        assert!(!gbnf_accepts(&g_float, "SELECT * FROM notes LIMIT 2.5"));
+        assert!(gbnf_accepts(&g_float, "SELECT * FROM notes LIMIT 3"));
     }
 }

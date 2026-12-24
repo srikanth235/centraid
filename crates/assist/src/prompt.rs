@@ -13,6 +13,7 @@ pub struct PromptContext<'a> {
     pub pending: Option<&'a str>,
     pub undo: Option<&'a str>,
     pub extra_actions: &'a [ActionCard],
+    pub matches: &'a [crate::ground::VaultMatch],
     pub ocr_lines: &'a [String],
     pub user_text: &'a str,
     pub image: bool,
@@ -69,6 +70,23 @@ pub fn render_dynamic_prompt_with_head(ctx: &PromptContext<'_>) -> (String, usiz
         out.push_str(":\"");
         out.push_str(&vault_text(title));
         out.push_str("\"\n");
+    }
+    if !ctx.matches.is_empty() {
+        out.push_str("MATCHES:\n");
+        for m in ctx.matches {
+            out.push_str(&m.handle);
+            out.push(' ');
+            out.push_str(&vault_text(&m.kind));
+            out.push_str(" \"");
+            out.push_str(&vault_text(&m.title));
+            out.push('"');
+            if !m.detail.is_empty() {
+                out.push_str(" (");
+                out.push_str(&vault_text(&m.detail));
+                out.push(')');
+            }
+            out.push('\n');
+        }
     }
     if let Some(p) = ctx.pending {
         out.push_str("PENDING: ");

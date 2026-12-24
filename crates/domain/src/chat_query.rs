@@ -345,6 +345,13 @@ fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
             unit: None,
         });
     }
+    if kind.id == "budget" && key == "category" {
+        return Ok(Field {
+            expr: source.title.to_owned(),
+            ty: "text",
+            unit: None,
+        });
+    }
     if source.readings && matches!(key, "day" | "date") {
         return Ok(Field {
             expr: "t.at".to_owned(),
@@ -692,10 +699,79 @@ fn predicate_sql(
             ));
             continue;
         }
+        if name == "in_album" && kind.id == "photo" {
+            if let Ok(id) = centraid_vault::id::parse_id_bytes(val) {
+                let p = bind(values, Bind::Blob(id.to_vec()));
+                clauses.push(format!(
+                    "EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse JOIN entity ae ON ae.id=ax.from_id AND ae.deleted_at IS NULL JOIN grouping ag ON ag.id=ae.id AND ag.kind='album' WHERE ax.to_id=e.id AND ax.rel='contains' AND ax.from_id={p})"
+                ));
+            } else {
+                let p = bind(values, Bind::Text(val.clone()));
+                clauses.push(format!(
+                    "EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse JOIN entity ae ON ae.id=ax.from_id AND ae.deleted_at IS NULL JOIN grouping ag ON ag.id=ae.id AND ag.kind='album' WHERE ax.to_id=e.id AND ax.rel='contains' AND instr(lower(replace(replace(ae.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0)"
+                ));
+            }
+            continue;
+        }
+        if matches!(
+            (kind.id, name.as_str()),
+            ("note", "in_notebook")
+                | ("document", "in_folder")
+                | ("task", "in_list")
+                | ("task", "parent_task")
+        ) {
+            let parent_kind = match (kind.id, name.as_str()) {
+                ("note", "in_notebook") => "notebook",
+                ("document", "in_folder") => "folder",
+                ("task", "in_list") => "task_list",
+                ("task", "parent_task") => "task",
+                _ => unreachable!(),
+            };
+            if let Ok(id) = centraid_vault::id::parse_id_bytes(val) {
+                let p = bind(values, Bind::Blob(id.to_vec()));
+                clauses.push(format!(
+                    "EXISTS (SELECT 1 FROM entity pe WHERE pe.id=e.parent_id AND pe.kind='{parent_kind}' AND pe.deleted_at IS NULL AND pe.id={p})"
+                ));
+            } else {
+                let p = bind(values, Bind::Text(val.clone()));
+                clauses.push(format!(
+                    "EXISTS (SELECT 1 FROM entity pe WHERE pe.id=e.parent_id AND pe.kind='{parent_kind}' AND pe.deleted_at IS NULL AND instr(lower(replace(replace(pe.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0)"
+                ));
+            }
+            continue;
+        }
+        if name == "about_person" && matches!(kind.id, "task" | "note") {
+            if let Ok(id) = centraid_vault::id::parse_id_bytes(val) {
+                let p = bind(values, Bind::Blob(id.to_vec()));
+                clauses.push(format!(
+                    "EXISTS (SELECT 1 FROM edge px JOIN entity pe ON pe.id=px.to_id AND pe.kind='person' AND pe.deleted_at IS NULL WHERE px.from_id=e.id AND px.rel='about' AND px.to_id={p})"
+                ));
+            } else {
+                let p = bind(values, Bind::Text(val.clone()));
+                clauses.push(format!(
+                    "EXISTS (SELECT 1 FROM edge px JOIN entity pe ON pe.id=px.to_id AND pe.kind='person' AND pe.deleted_at IS NULL WHERE px.from_id=e.id AND px.rel='about' AND instr(lower(replace(replace(pe.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0)"
+                ));
+            }
+            continue;
+        }
+        if name == "with_person" && kind.id == "event" {
+            if let Ok(id) = centraid_vault::id::parse_id_bytes(val) {
+                let p = bind(values, Bind::Blob(id.to_vec()));
+                clauses.push(format!(
+                    "EXISTS (SELECT 1 FROM event_guest g WHERE g.event_id=e.id AND g.person_id={p})"
+                ));
+            } else {
+                let p = bind(values, Bind::Text(val.clone()));
+                clauses.push(format!(
+                    "EXISTS (SELECT 1 FROM event_guest g WHERE g.event_id=e.id AND (instr(lower(replace(replace(coalesce(g.name,''),'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0 OR EXISTS (SELECT 1 FROM entity pe WHERE pe.id=g.person_id AND pe.deleted_at IS NULL AND instr(lower(replace(replace(pe.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0)))"
+                ));
+            }
+            continue;
+        }
         if matches!(name.as_str(), "query" | "text") && kind.id == "photo" {
             let p = bind(values, Bind::Text(normalize_query_text(kind, val)));
             clauses.push(format!(
-                "(instr(lower(e.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM derivative d WHERE d.blob=t.blob AND d.variant IN ('caption','text') AND instr(lower(d.text),lower({p}))>0) OR EXISTS (SELECT 1 FROM edge tx JOIN entity te ON te.id=tx.to_id AND te.deleted_at IS NULL WHERE tx.from_id=e.id AND tx.rel='tagged' AND instr(lower(te.title),lower({p}))>0) OR EXISTS (SELECT 1 FROM edge dx JOIN entity de ON de.id=dx.to_id AND de.deleted_at IS NULL WHERE dx.from_id=e.id AND dx.rel='depicts' AND instr(lower(de.title),lower({p}))>0) OR EXISTS (SELECT 1 FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL AND (instr(lower(pe.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM place pl WHERE pl.id=pe.id AND (instr(lower(coalesce(pl.locality,'')),lower({p}))>0 OR instr(lower(coalesce(pl.address,'')),lower({p}))>0)))) OR EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse JOIN entity ae ON ae.id=ax.from_id AND ae.deleted_at IS NULL WHERE ax.to_id=e.id AND ax.rel='contains' AND instr(lower(ae.title),lower({p}))>0))"
+                "(instr(lower(replace(replace(e.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0 OR EXISTS (SELECT 1 FROM derivative d WHERE d.blob=t.blob AND d.variant IN ('caption','text') AND instr(lower(replace(replace(d.text,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0) OR EXISTS (SELECT 1 FROM edge tx JOIN entity te ON te.id=tx.to_id AND te.deleted_at IS NULL WHERE tx.from_id=e.id AND tx.rel='tagged' AND instr(lower(replace(replace(te.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0) OR EXISTS (SELECT 1 FROM edge dx JOIN entity de ON de.id=dx.to_id AND de.deleted_at IS NULL WHERE dx.from_id=e.id AND dx.rel='depicts' AND instr(lower(replace(replace(de.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0) OR EXISTS (SELECT 1 FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL AND (instr(lower(replace(replace(pe.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0 OR EXISTS (SELECT 1 FROM place pl WHERE pl.id=pe.id AND (instr(lower(replace(replace(coalesce(pl.locality,''),'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0 OR instr(lower(replace(replace(coalesce(pl.address,''),'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0)))) OR EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse JOIN entity ae ON ae.id=ax.from_id AND ae.deleted_at IS NULL WHERE ax.to_id=e.id AND ax.rel='contains' AND instr(lower(replace(replace(ae.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0))"
             ));
             continue;
         }
@@ -1055,7 +1131,10 @@ fn predicate_sql(
             let normalized = normalize_query_text(kind, mapped);
             let tokens: Vec<&str> = normalized.split_whitespace().take(4).collect();
             let token_match = |tok: &str, values: &mut Vec<Bind>| -> String {
-                let p = bind(values, Bind::Text(tok.to_owned()));
+                let folded_tok = tok
+                    .replace(['\u{2019}', '\u{2018}'], "'")
+                    .replace(['\u{201D}', '\u{201C}'], "\"");
+                let p = bind(values, Bind::Text(folded_tok));
                 if tok.len() <= 3 && tok.bytes().all(|b| b.is_ascii_alphabetic()) {
                     format!(
                         "instr(' ' || lower(replace(replace(replace(replace(replace({expr}, '''', ' '), '’', ' '), ',', ' '), '-', ' '), '.', ' ')) || ' ', ' ' || lower({p}) || ' ')>0"
@@ -1097,6 +1176,11 @@ fn predicate_sql(
                 clauses.push(format!("{currency}={code_bind}"));
                 Bind::Int(minor_value(number, crate::money::minor_units(code))?)
             }
+            "text" => Bind::Text(
+                mapped
+                    .replace(['\u{2019}', '\u{2018}'], "'")
+                    .replace(['\u{201D}', '\u{201C}'], "\""),
+            ),
             _ => Bind::Text(mapped.into()),
         };
         let p = bind(values, arg);
@@ -1110,10 +1194,13 @@ fn predicate_sql(
         };
         let cond = match f.ty {
             "text" => {
+                let needle = format!(
+                    "lower(replace(replace(replace(replace({expr}, '’', ''''), '‘', ''''), '”', '\"'), '“', '\"'))"
+                );
                 if op == "!=" {
-                    format!("instr(lower({expr}),lower({p}))=0")
+                    format!("instr({needle},lower({p}))=0")
                 } else {
-                    format!("instr(lower({expr}),lower({p}))>0")
+                    format!("instr({needle},lower({p}))>0")
                 }
             }
             "date" if mapped.len() == 10 => format!("substr({expr},1,10){op}{p}"),

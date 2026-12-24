@@ -2,8 +2,7 @@ use jiff::Zoned;
 use jiff::civil::{Date, Weekday};
 
 use crate::ast::{
-    ArithOp, BoolExpr, CmpOp, DoStep, DoValue, EvalExpr, EvalProgram, PredValue, RefTarget,
-    SelectStmt, Statement, TableSelect,
+    BoolExpr, DoStep, DoValue, EvalExpr, PredValue, SelectStmt, Statement, TableSelect,
 };
 use crate::lex::LexedTurn;
 use crate::manifest::CatalogManifest;
@@ -361,11 +360,13 @@ fn secret_position(words: &str) -> Option<usize> {
         " password ",
         " pin ",
         " login ",
-        " connect ",
-        " get on ",
+        " credentials ",
+        " type in ",
+        " enter to ",
     ]
     .iter()
-    .any(|cue| words.contains(cue));
+    .any(|cue| words.contains(cue))
+        || (words.contains(" get onto ") && words.contains(" type "));
     let non_secret_wifi = [" bill ", " plan ", " router ", " speed "]
         .iter()
         .any(|cue| words.contains(cue));
@@ -578,9 +579,19 @@ pub(crate) fn is_external_send_request(user_text: &str) -> bool {
     if words.is_empty() {
         return false;
     }
-    if matches!(
-        words.first().map(String::as_str),
-        Some(
+    let lower = user_text.to_ascii_lowercase();
+    if lower.contains("don't send") || lower.contains("do not send") {
+        return false;
+    }
+    let first_send_pos = words.iter().position(|w| {
+        matches!(
+            w.as_str(),
+            "send" | "email" | "text" | "sms" | "whatsapp" | "dm" | "message" | "mail" | "reply"
+        )
+    });
+    let first_manage_pos = words.iter().position(|w| {
+        matches!(
+            w.as_str(),
             "log"
                 | "record"
                 | "note"
@@ -588,7 +599,9 @@ pub(crate) fn is_external_send_request(user_text: &str) -> bool {
                 | "recorded"
                 | "mark"
                 | "complete"
+                | "completed"
                 | "finish"
+                | "finished"
                 | "tick"
                 | "check"
                 | "delete"
@@ -598,20 +611,25 @@ pub(crate) fn is_external_send_request(user_text: &str) -> bool {
                 | "snooze"
                 | "postpone"
                 | "reschedule"
+                | "remind"
+                | "reminder"
+                | "reminders"
+                | "task"
+                | "todo"
         )
-    ) || matches!(
-        words.last().map(String::as_str),
-        Some("done" | "finished" | "completed" | "sorted")
-    ) || words.iter().any(|w| {
-        matches!(
-            w.as_str(),
-            "remind" | "reminder" | "reminders" | "task" | "todo" | "logged" | "recorded"
-        )
-    }) {
+    });
+    if let (Some(manage), Some(send)) = (first_manage_pos, first_send_pos)
+        && manage < send
+    {
         return false;
     }
-    let lower = user_text.to_ascii_lowercase();
-    if lower.contains("don't send") || lower.contains("do not send") {
+    let spaced = normalize_spaced_words(user_text);
+    if spaced.contains(" i ve sent ")
+        || spaced.contains(" i sent ")
+        || spaced.contains(" already sent ")
+        || spaced.contains(" just sent ")
+        || spaced.contains(" ive sent ")
+    {
         return false;
     }
     let tells_person = words.first().map(String::as_str) == Some("tell")
@@ -680,11 +698,29 @@ pub(crate) fn is_compose_request(user_text: &str) -> bool {
 
 pub(crate) fn is_capability_question(user_text: &str) -> bool {
     let words = normalize_spaced_words(user_text);
-    words.contains(" what can you help ")
+    if words.contains(" what can you help ")
         || words.contains(" what can you do ")
         || words.contains(" how can you help ")
         || words.contains(" what do you do ")
         || words.contains(" what apps can ")
+    {
+        return true;
+    }
+    let mut rest = words.trim();
+    for greeting in ["hi ", "hello ", "hey ", "so "] {
+        rest = rest.strip_prefix(greeting).unwrap_or(rest);
+    }
+    matches!(
+        rest.trim_end_matches(" exactly")
+            .trim_end_matches(" please"),
+        "who are you"
+            | "who r u"
+            | "who are u"
+            | "what are you"
+            | "what is your name"
+            | "whats your name"
+            | "what s your name"
+    )
 }
 
 pub(crate) fn capability_summary(catalog: &CatalogManifest) -> String {
@@ -840,121 +876,6 @@ pub(crate) fn open_guide_is_grounded(guide_id: &str, user_text: &str) -> bool {
         }),
         _ => true,
     }
-}
-
-fn collect_positive_filter_terms(stmt: &Statement, out: &mut Vec<String>) {
-    fn walk_bool(expr: &BoolExpr, out: &mut Vec<String>) {
-        match expr {
-            BoolExpr::And(a, b) | BoolExpr::Or(a, b) => {
-                walk_bool(a, out);
-                walk_bool(b, out);
-            }
-            BoolExpr::About(term) | BoolExpr::Ref(RefTarget::Name(term)) => {
-                out.push(term.clone());
-            }
-            _ => {}
-        }
-    }
-    fn walk_table(table: &TableSelect, out: &mut Vec<String>) {
-        if let Some(filter) = &table.filter {
-            walk_bool(filter, out);
-        }
-    }
-    match stmt {
-        Statement::Select(SelectStmt::Table(table)) => walk_table(table, out),
-        Statement::Eval(prog) => {
-            for table in &prog.bindings {
-                walk_table(table, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn significant_exclusion_tokens(raw: &str) -> Vec<String> {
-    raw.split(|c: char| !c.is_alphanumeric())
-        .map(str::to_lowercase)
-        .filter(|w| {
-            !w.is_empty()
-                && !matches!(
-                    w.as_str(),
-                    "a" | "an" | "the" | "my" | "any" | "some" | "all"
-                )
-        })
-        .collect()
-}
-
-pub(crate) fn conflicting_exclusion_term(stmt: &Statement, user_text: &str) -> Option<String> {
-    let mut terms = Vec::new();
-    collect_positive_filter_terms(stmt, &mut terms);
-    if terms.is_empty() {
-        return None;
-    }
-
-    let cleaned = user_text
-        .replace(['\u{2018}', '\u{2019}'], "'")
-        .replace(['\u{201C}', '\u{201D}'], "\"")
-        .to_lowercase();
-    const CUES: &[&str] = &[
-        "apart from ",
-        "other than ",
-        "except for ",
-        "except ",
-        "excluding ",
-        "not counting ",
-        "not including ",
-        "besides ",
-        "without ",
-    ];
-    let mut excluded_phrases: Vec<Vec<String>> = Vec::new();
-    for cue in CUES {
-        let mut search_from = 0usize;
-        while let Some(rel) = cleaned[search_from..].find(cue) {
-            let start = search_from + rel;
-            let at_boundary = start == 0
-                || cleaned[..start]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| !c.is_alphanumeric());
-            if at_boundary {
-                let tail = &cleaned[start + cue.len()..];
-                let end = tail
-                    .find([',', '.', ';', '?', '!', '\n'])
-                    .unwrap_or(tail.len());
-                let mut phrase = &tail[..end];
-                for stop in [
-                    " and ", " or ", " in ", " on ", " for ", " from ", " during ", " with ",
-                    " this ", " last ", " next ", " that ", " to ",
-                ] {
-                    if let Some(pos) = phrase.find(stop) {
-                        phrase = &phrase[..pos];
-                    }
-                }
-                let toks = significant_exclusion_tokens(phrase);
-                if !toks.is_empty() {
-                    excluded_phrases.push(toks);
-                }
-            }
-            search_from = start + cue.len();
-        }
-    }
-    if excluded_phrases.is_empty() {
-        return None;
-    }
-
-    for raw_term in terms {
-        let term_toks = significant_exclusion_tokens(&raw_term);
-        if term_toks.is_empty() {
-            continue;
-        }
-        if excluded_phrases
-            .iter()
-            .any(|phrase_toks| term_toks.iter().all(|t| phrase_toks.contains(t)))
-        {
-            return Some(raw_term);
-        }
-    }
-    None
 }
 
 pub(crate) fn ungrounded_temporal(
@@ -1177,6 +1098,7 @@ fn temporal_is_grounded(spec: &TemporalSpec, words: &[String], spaced: &str, tod
             if *d == today {
                 return true;
             }
+            let y_ok = year_grounded(d.year(), d.month(), words, today);
             let m_ok = has_month_num(words, d.month())
                 || has_relative_month_matching(spaced, today.month(), d.month())
                 || has_numeric_month_in_date(spaced, d.month());
@@ -1187,7 +1109,7 @@ fn temporal_is_grounded(spec: &TemporalSpec, words: &[String], spaced: &str, tod
                 || has(" first ")
                 || has(" last ")
                 || has(" end of ");
-            m_ok && d_ok
+            y_ok && m_ok && d_ok
         }
         TemporalSpec::ExactYear(y) => {
             let ys = y.to_string();
@@ -1199,18 +1121,27 @@ fn temporal_is_grounded(spec: &TemporalSpec, words: &[String], spaced: &str, tod
                 || has(" ytd ")
                 || has_word("year")
         }
-        TemporalSpec::MonthOnly { month, .. } | TemporalSpec::ExactMonth(_, month) => {
-            has_month_num(words, *month)
-                || has_relative_month_matching(spaced, today.month(), *month)
+        TemporalSpec::MonthOnly { month, year } => {
+            let y_ok = year.is_none_or(|y| year_grounded(y, *month, words, today));
+            y_ok && (has_month_num(words, *month)
+                || has_relative_month_matching(spaced, today.month(), *month))
         }
-        TemporalSpec::MonthDay { month, day, .. } => {
-            (has_month_num(words, *month)
+        TemporalSpec::ExactMonth(y, month) => {
+            year_grounded(*y, *month, words, today)
+                && (has_month_num(words, *month)
+                    || has_relative_month_matching(spaced, today.month(), *month))
+        }
+        TemporalSpec::MonthDay { month, day, year } => {
+            let y_ok = year.is_none_or(|y| year_grounded(y, *month, words, today));
+            y_ok && (has_month_num(words, *month)
                 || has_relative_month_matching(spaced, today.month(), *month)
                 || has_numeric_month_in_date(spaced, *month))
                 && has_day_num(words, spaced, *day)
         }
         TemporalSpec::DayOfMonth(day) => has_day_num(words, spaced, *day),
-        TemporalSpec::Holiday { kind, .. } => holiday_grounded(*kind, words, spaced),
+        TemporalSpec::Holiday { kind, year } => {
+            year.is_none_or(|y| has_word(&y.to_string())) && holiday_grounded(*kind, words, spaced)
+        }
         TemporalSpec::Yesterday
         | TemporalSpec::DayBeforeYesterday
         | TemporalSpec::DayAfterTomorrow
@@ -1250,6 +1181,14 @@ fn temporal_is_grounded(spec: &TemporalSpec, words: &[String], spaced: &str, tod
                 || has_word("incomplete")
         }
     }
+}
+
+fn year_grounded(y: i16, month: i8, words: &[String], today: jiff::civil::Date) -> bool {
+    let ys = y.to_string();
+    words.contains(&ys)
+        || y == today.year()
+        || (y == today.year() + 1 && month < today.month())
+        || (y == today.year() - 1 && month > today.month())
 }
 
 fn has_past_cue(spaced: &str) -> bool {
@@ -1433,393 +1372,6 @@ fn holiday_grounded(kind: HolidayKind, words: &[String], spaced: &str) -> bool {
     }
 }
 
-pub(crate) fn unsupported_negation_or_missing_field(stmt: &Statement, user_text: &str) -> bool {
-    fn has_ne(expr: &BoolExpr) -> bool {
-        match expr {
-            BoolExpr::And(a, b) | BoolExpr::Or(a, b) => has_ne(a) || has_ne(b),
-            BoolExpr::Cmp { op: CmpOp::Ne, .. } => true,
-            _ => false,
-        }
-    }
-    let filters_have_ne = match stmt {
-        Statement::Select(SelectStmt::Table(t)) => t.filter.as_ref().is_some_and(has_ne),
-        Statement::Eval(prog) if !prog.bindings.is_empty() => prog
-            .bindings
-            .iter()
-            .any(|t| t.filter.as_ref().is_some_and(has_ne)),
-        _ => return false,
-    };
-    if filters_have_ne {
-        return false;
-    }
-    let cleaned = user_text
-        .replace(['\u{2018}', '\u{2019}'], "'")
-        .replace(['\u{201C}', '\u{201D}'], "\"")
-        .to_lowercase();
-    let padded = format!(" {cleaned} ");
-    const EXCLUSION_CUES: &[&str] = &[
-        " apart from ",
-        " other than ",
-        " except for ",
-        " except ",
-        " excluding ",
-        " not counting ",
-        " not including ",
-    ];
-    const MISSING_FIELD_CUES: &[&str] = &[
-        "without a due date",
-        "without due date",
-        "no due date",
-        "without a phone",
-        "without phone",
-        "without an email",
-        "without email",
-        "without a category",
-        "uncategorized",
-        "untagged",
-        "with no due",
-        "with no phone",
-        "with no email",
-        "with no tag",
-        "with no category",
-    ];
-    EXCLUSION_CUES.iter().any(|c| padded.contains(c))
-        || MISSING_FIELD_CUES.iter().any(|c| cleaned.contains(c))
-}
-
-pub(crate) fn unsupported_open_date_range(stmt: &Statement, user_text: &str) -> bool {
-    fn has_during(expr: &BoolExpr) -> bool {
-        match expr {
-            BoolExpr::And(a, b) | BoolExpr::Or(a, b) => has_during(a) || has_during(b),
-            BoolExpr::During(_) => true,
-            _ => false,
-        }
-    }
-    let uses_during = match stmt {
-        Statement::Select(SelectStmt::Table(t)) => t.filter.as_ref().is_some_and(has_during),
-        Statement::Eval(prog) if !prog.bindings.is_empty() => prog
-            .bindings
-            .iter()
-            .any(|t| t.filter.as_ref().is_some_and(has_during)),
-        _ => return false,
-    };
-    if !uses_during {
-        return false;
-    }
-    let spaced = normalize_spaced_words(user_text);
-    if [
-        " days since ",
-        " weeks since ",
-        " months since ",
-        " how long since ",
-        " long since ",
-    ]
-    .iter()
-    .any(|c| spaced.contains(c))
-    {
-        return false;
-    }
-    let words: Vec<&str> = spaced.split_whitespace().collect();
-    let is_anchor = |w: &str| {
-        parse_month_name(w).is_some()
-            || (w.len() == 4
-                && w.bytes().all(|b| b.is_ascii_digit())
-                && w.parse::<u16>().is_ok_and(|y| (1900..=2099).contains(&y)))
-            || matches!(
-                w,
-                "monday"
-                    | "tuesday"
-                    | "wednesday"
-                    | "thursday"
-                    | "friday"
-                    | "saturday"
-                    | "sunday"
-                    | "last"
-                    | "yesterday"
-            )
-    };
-    for (idx, w) in words.iter().enumerate() {
-        if *w == "since"
-            && let Some(next) = words.get(idx + 1)
-            && is_anchor(next)
-        {
-            return true;
-        }
-        if *w == "from"
-            && let Some(anchor) = words.get(idx + 1)
-            && is_anchor(anchor)
-            && words
-                .get(idx + 2)
-                .is_some_and(|n| matches!(*n, "onwards" | "onward"))
-        {
-            return true;
-        }
-    }
-    false
-}
-
-pub(crate) fn ungrounded_daily_rate(prog: &EvalProgram, user_text: &str) -> bool {
-    fn divides_by_days_in(expr: &EvalExpr) -> bool {
-        match expr {
-            EvalExpr::Binary {
-                op: ArithOp::Div,
-                right,
-                ..
-            } => matches!(right.as_ref(), EvalExpr::DaysIn(_)),
-            EvalExpr::Sqrt(inner)
-            | EvalExpr::Neg(inner)
-            | EvalExpr::Weekday(inner)
-            | EvalExpr::InUnit { expr: inner, .. } => divides_by_days_in(inner),
-            EvalExpr::Binary { left, right, .. } => {
-                divides_by_days_in(left) || divides_by_days_in(right)
-            }
-            _ => false,
-        }
-    }
-    if !divides_by_days_in(&prog.expr) {
-        return false;
-    }
-    let spaced = normalize_spaced_words(user_text);
-    let has_daily = [
-        " per day ",
-        " a day ",
-        " daily ",
-        " each day ",
-        " every day ",
-    ]
-    .iter()
-    .any(|c| spaced.contains(c));
-    if has_daily {
-        return false;
-    }
-    let has_non_daily = [
-        " each month ",
-        " per month ",
-        " monthly ",
-        " a month ",
-        " each week ",
-        " per week ",
-        " weekly ",
-        " a week ",
-        " per year ",
-        " yearly ",
-        " annual ",
-        " annually ",
-    ]
-    .iter()
-    .any(|c| spaced.contains(c));
-    if has_non_daily {
-        return true;
-    }
-    let queries_transactions = prog.bindings.iter().any(|b| b.table == "transactions");
-    let has_avg = spaced.contains(" average ") || spaced.contains(" avg ");
-    queries_transactions && !has_avg
-}
-
-pub(crate) fn ungrounded_health_metric(
-    stmt: &Statement,
-    user_text: &str,
-    prev_stmt: Option<&str>,
-) -> bool {
-    if prev_stmt.is_some_and(|p| p.contains("daily_figures")) {
-        return false;
-    }
-    fn collect_metrics(expr: &BoolExpr, out: &mut Vec<String>) {
-        match expr {
-            BoolExpr::And(a, b) | BoolExpr::Or(a, b) => {
-                collect_metrics(a, out);
-                collect_metrics(b, out);
-            }
-            BoolExpr::Cmp {
-                column,
-                value: PredValue::Str(v),
-                ..
-            } if column == "metric" => {
-                if !out.contains(v) {
-                    out.push(v.clone());
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut metrics = Vec::new();
-    match stmt {
-        Statement::Select(SelectStmt::Table(t)) if t.table == "daily_figures" => {
-            if let Some(f) = &t.filter {
-                collect_metrics(f, &mut metrics);
-            }
-        }
-        Statement::Eval(prog) => {
-            for b in &prog.bindings {
-                if b.table == "daily_figures"
-                    && let Some(f) = &b.filter
-                {
-                    collect_metrics(f, &mut metrics);
-                }
-            }
-        }
-        _ => return false,
-    }
-    if metrics.is_empty() {
-        return false;
-    }
-    let words = normalized_words(user_text);
-    let has_any = |cues: &[&str]| {
-        words
-            .iter()
-            .any(|w| cues.iter().any(|cue| fuzzy_word_eq(w, cue)))
-    };
-    let has_general = has_any(&[
-        "health", "fitness", "figure", "figures", "metric", "metrics", "vitals",
-    ]);
-    if metrics.len() > 2
-        && !has_any(&["all", "summary", "overview", "health", "figures", "metrics"])
-    {
-        return true;
-    }
-    if has_general {
-        return false;
-    }
-    metrics.iter().any(|metric| {
-        let cues: &[&str] = match metric.as_str() {
-            "steps" => &["step", "steps", "walk", "walked", "walking", "pedometer"],
-            "sleep_min" => &[
-                "sleep", "slept", "sleeping", "bed", "nap", "rest", "rested", "night", "hours",
-            ],
-            "active_energy_kcal" => &[
-                "calorie", "calories", "kcal", "energy", "burn", "burned", "active",
-            ],
-            "exercise_min" => &[
-                "exercise",
-                "exercised",
-                "workout",
-                "workouts",
-                "active",
-                "training",
-                "move",
-                "moving",
-                "minutes",
-            ],
-            "resting_hr_bpm" => &["heart", "hr", "rhr", "bpm", "pulse", "resting"],
-            "weight_kg" => &[
-                "weight", "weigh", "weighed", "kg", "lb", "lbs", "pound", "pounds", "bmi", "scale",
-            ],
-            _ => return false,
-        };
-        !has_any(cues)
-    })
-}
-
-pub(crate) fn ungrounded_money_flow(
-    stmt: &Statement,
-    user_text: &str,
-    prev_stmt: Option<&str>,
-) -> bool {
-    if prev_stmt.is_some_and(|p| p.contains("transactions")) {
-        return false;
-    }
-    fn expr_flow_and_about(expr: &BoolExpr, flows: &mut Vec<String>, has_about: &mut bool) {
-        match expr {
-            BoolExpr::And(a, b) | BoolExpr::Or(a, b) => {
-                expr_flow_and_about(a, flows, has_about);
-                expr_flow_and_about(b, flows, has_about);
-            }
-            BoolExpr::Cmp {
-                column,
-                value: PredValue::Str(v),
-                ..
-            } if column == "flow" => flows.push(v.clone()),
-            BoolExpr::About(_) => *has_about = true,
-            _ => {}
-        }
-    }
-    let mentions_income = user_mentions_income(user_text);
-    let spaced = normalize_spaced_words(user_text);
-    let words = normalized_words(user_text);
-    let has_spending_alloc = [
-        " went to ",
-        " spent on ",
-        " spending ",
-        " toward ",
-        " towards ",
-    ]
-    .iter()
-    .any(|c| spaced.contains(c));
-    let has_spending_cue = spaced.contains(" went to ")
-        || words.iter().any(|w| {
-            matches!(
-                w.as_str(),
-                "spend"
-                    | "spent"
-                    | "spending"
-                    | "paid"
-                    | "pay"
-                    | "cost"
-                    | "costs"
-                    | "bought"
-                    | "buy"
-                    | "purchase"
-                    | "purchases"
-                    | "expense"
-                    | "expenses"
-                    | "bill"
-                    | "bills"
-                    | "rent"
-                    | "groceries"
-                    | "food"
-                    | "coffee"
-                    | "taxi"
-                    | "net"
-                    | "save"
-                    | "saved"
-                    | "savings"
-                    | "left"
-            )
-        });
-
-    match stmt {
-        Statement::Select(SelectStmt::Table(t)) if t.table == "transactions" => {
-            let Some(f) = &t.filter else {
-                return false;
-            };
-            let mut flows = Vec::new();
-            let mut has_about = false;
-            expr_flow_and_about(f, &mut flows, &mut has_about);
-            let wants_income = flows.iter().any(|v| v == "income" || v == "inflow");
-            let wants_spending = flows.iter().any(|v| v == "spending" || v == "outflow");
-            (wants_income && !mentions_income)
-                || (wants_spending && mentions_income && !has_spending_cue)
-        }
-        Statement::Eval(prog) => {
-            let txn_bindings: Vec<&TableSelect> = prog
-                .bindings
-                .iter()
-                .filter(|b| b.table == "transactions")
-                .collect();
-            if txn_bindings.is_empty() {
-                return false;
-            }
-            for b in &txn_bindings {
-                let Some(f) = &b.filter else {
-                    continue;
-                };
-                let mut flows = Vec::new();
-                let mut has_about = false;
-                expr_flow_and_about(f, &mut flows, &mut has_about);
-                let wants_income = flows.iter().any(|v| v == "income" || v == "inflow");
-                if wants_income && !mentions_income {
-                    return true;
-                }
-                if txn_bindings.len() >= 2 && has_about && wants_income && has_spending_alloc {
-                    return true;
-                }
-            }
-            false
-        }
-        _ => false,
-    }
-}
-
 pub(crate) fn write_has_mutation_cue(user_text: &str) -> bool {
     let words = normalized_words(user_text);
     const SINGLE_CUES: &[&str] = &[
@@ -1987,11 +1539,74 @@ pub(crate) fn write_has_mutation_cue(user_text: &str) -> bool {
     PHRASE_CUES.iter().any(|p| spaced.contains(p))
 }
 
+pub(crate) fn said_phrase(user_text: &str, phrase: &str) -> bool {
+    normalize_spaced_words(user_text).contains(&normalize_spaced_words(phrase))
+}
+
+pub(crate) fn asks_to_restore(user_text: &str) -> bool {
+    let spaced = normalize_spaced_words(user_text);
+    [
+        "restore",
+        "restored",
+        "undelete",
+        "untrash",
+        "unbin",
+        "undo",
+        "recover",
+        "recovered",
+        "trash",
+        "trashed",
+        "bin",
+        "binned",
+        "deleted",
+        "bring back",
+        "get back",
+        "put back",
+    ]
+    .iter()
+    .any(|p| spaced.contains(&format!(" {p} ")))
+        || ((spaced.contains(" bring ") || spaced.contains(" put ") || spaced.contains(" get "))
+            && (spaced.contains(" back ") || spaced.contains(" out of ")))
+}
+
+pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
+    let spaced = normalize_spaced_words(user_text);
+    let every = |op: &str| steps.iter().all(|s| s.op == op);
+    write_has_mutation_cue(user_text)
+        || user_asks_for_destructive(user_text)
+        || (every("measurement.log")
+            && !user_text.contains('?')
+            && user_text.chars().any(|c| c.is_ascii_digit())
+            && [
+                " kg", " lb", " lbs", " bpm", " mmhg", " cm", " scales", " scale", " weighed",
+                " weight", " pulse", " resting",
+            ]
+            .iter()
+            .any(|cue| user_text.to_ascii_lowercase().contains(cue)))
+        || (every("transaction.add")
+            && !user_text.contains('?')
+            && user_text.chars().any(|c| c.is_ascii_digit())
+            && [
+                " went on ",
+                " went to ",
+                " went towards ",
+                " cost me ",
+                " spent ",
+                " paid ",
+            ]
+            .iter()
+            .any(|cue| spaced.contains(cue)))
+        || spaced.starts_with(" ping me ")
+}
+
 pub(crate) fn user_asks_for_destructive(user_text: &str) -> bool {
     let words = normalized_words(user_text);
     const SINGLE_CUES: &[&str] = &[
         "delete",
+        "deleted",
+        "deleting",
         "remove",
+        "removing",
         "trash",
         "cancel",
         "drop",
@@ -2000,6 +1615,8 @@ pub(crate) fn user_asks_for_destructive(user_text: &str) -> bool {
         "wipe",
         "discard",
         "rid",
+        "bin",
+        "scrap",
         "unschedule",
         "scratch",
         "empty",
@@ -2019,6 +1636,12 @@ pub(crate) fn user_asks_for_destructive(user_text: &str) -> bool {
         "cross off",
         "take off",
         "clean out",
+        "clear out",
+        "get rid of",
+        "throw away",
+        "throw out",
+        "throw it away",
+        "throw it out",
         "no longer",
         "never mind",
         "don't need",
@@ -2128,87 +1751,6 @@ pub(crate) fn has_slot_type_mismatch(steps: &[DoStep], user_text: &str, lexed: &
     has_person_add && !has_save_contact && mentions_contact_detail
 }
 
-pub(crate) fn is_schema_attribute_term(kind: &str, term: &str) -> bool {
-    let norm = normalize_spaced_words(term).trim().to_owned();
-    const UNIVERSAL: &[&str] = &[
-        "all",
-        "recent",
-        "latest",
-        "pinned",
-        "starred",
-        "recurring",
-        "repeating",
-    ];
-    if UNIVERSAL.contains(&norm.as_str()) {
-        return true;
-    }
-    match kind {
-        "task" => matches!(
-            norm.as_str(),
-            "important"
-                | "urgent"
-                | "critical"
-                | "high priority"
-                | "top priority"
-                | "priority"
-                | "overdue"
-                | "late"
-                | "open"
-                | "completed"
-                | "done"
-                | "finished"
-                | "pending"
-                | "unticked"
-                | "unchecked"
-                | "remaining"
-        ),
-        "event" => matches!(
-            norm.as_str(),
-            "first"
-                | "first event"
-                | "next"
-                | "next event"
-                | "last"
-                | "last event"
-                | "upcoming"
-                | "busy"
-                | "free"
-                | "all day"
-        ),
-        "transaction" => matches!(
-            norm.as_str(),
-            "biggest"
-                | "largest"
-                | "cheapest"
-                | "smallest"
-                | "priciest"
-                | "expensive"
-                | "most"
-                | "least"
-                | "spending"
-                | "spent"
-                | "income"
-                | "earned"
-                | "subscription"
-                | "subscriptions"
-        ),
-        "person" => matches!(
-            norm.as_str(),
-            "reconnect"
-                | "birthday"
-                | "birthdays"
-                | "phone"
-                | "email"
-                | "number"
-                | "address"
-                | "contact"
-                | "contacts"
-        ),
-        "note" => matches!(norm.as_str(), "unticked" | "unchecked" | "remaining"),
-        _ => false,
-    }
-}
-
 pub(crate) fn is_live_internet_question(user_text: &str) -> bool {
     let spaced = normalize_spaced_words(user_text);
     const LIVE_CUES: &[&str] = &[
@@ -2231,152 +1773,6 @@ pub(crate) fn is_live_internet_question(user_text: &str) -> bool {
         " who is winning ",
     ];
     LIVE_CUES.iter().any(|c| spaced.contains(c))
-}
-
-pub(crate) fn is_personal_vault_chat_query(user_text: &str) -> bool {
-    let spaced = normalize_spaced_words(user_text);
-    const EXPLANATION_CUES: &[&str] = &[
-        " what is a ",
-        " what is an ",
-        " explain ",
-        " how does ",
-        " define ",
-        " difference between ",
-    ];
-    if EXPLANATION_CUES.iter().any(|c| spaced.contains(c)) {
-        return false;
-    }
-    const PERSONAL_CUES: &[&str] = &[
-        " my ",
-        " did i ",
-        " have i ",
-        " do i have ",
-        " am i ",
-        " how much did i ",
-        " when is my ",
-        " where is my ",
-        " what is my ",
-        " whats my ",
-        " what s my ",
-    ];
-    if !PERSONAL_CUES.iter().any(|c| spaced.contains(c)) {
-        return false;
-    }
-    const DOMAIN_TERMS: &[&str] = &[
-        " reminder ",
-        " reminders ",
-        " task ",
-        " tasks ",
-        " todo ",
-        " note ",
-        " notes ",
-        " document ",
-        " documents ",
-        " doc ",
-        " docs ",
-        " event ",
-        " events ",
-        " meeting ",
-        " meetings ",
-        " calendar ",
-        " schedule ",
-        " spending ",
-        " spent ",
-        " expense ",
-        " expenses ",
-        " transaction ",
-        " transactions ",
-        " budget ",
-        " budgets ",
-        " account ",
-        " accounts ",
-        " income ",
-        " salary ",
-        " rent ",
-        " groceries ",
-        " subscription ",
-        " contact ",
-        " contacts ",
-        " phone number ",
-        " email ",
-        " birthday ",
-        " photo ",
-        " photos ",
-        " steps ",
-        " sleep ",
-        " workout ",
-        " workouts ",
-        " heart rate ",
-        " weight ",
-        " packing list ",
-        " shopping list ",
-        " trip ",
-        " flight ",
-        " lease ",
-        " insurance ",
-        " receipt ",
-    ];
-    DOMAIN_TERMS.iter().any(|c| spaced.contains(c))
-}
-
-pub(crate) fn vault_chat_search_query(user_text: &str) -> Option<String> {
-    let spaced = normalize_spaced_words(user_text);
-    const EXPLANATION_CUES: &[&str] = &[
-        " what is a ",
-        " what is an ",
-        " explain ",
-        " how does ",
-        " define ",
-        " difference between ",
-    ];
-    if EXPLANATION_CUES.iter().any(|c| spaced.contains(c)) {
-        return None;
-    }
-    const PERSONAL_OR_IMPLICIT: &[&str] = &[
-        " my ",
-        " did i ",
-        " have i ",
-        " do i have ",
-        " am i ",
-        " how much did i ",
-        " when is my ",
-        " where is my ",
-        " what is my ",
-        " whats my ",
-        " what s my ",
-        "is the ",
-        "how often should i ",
-        "when is the ",
-        "how many weeks until the ",
-        "how many days until the ",
-    ];
-    let trimmed = spaced.trim_start();
-    let matches_cue = PERSONAL_OR_IMPLICIT.iter().any(|c| {
-        if c.starts_with(' ') {
-            spaced.contains(c)
-        } else {
-            trimmed.starts_with(c)
-        }
-    });
-    if !matches_cue {
-        return None;
-    }
-    const STOP: &[&str] = &[
-        "a", "an", "the", "my", "is", "are", "was", "were", "did", "do", "does", "have", "has",
-        "had", "am", "i", "me", "to", "for", "of", "in", "on", "at", "by", "with", "from", "and",
-        "or", "what", "whats", "when", "where", "who", "how", "much", "many", "often", "should",
-        "can", "will", "yet", "still", "any", "some", "about", "until", "till", "days", "weeks",
-        "months", "years", "it", "this", "that", "there", "be", "s",
-    ];
-    let terms: Vec<&str> = spaced
-        .split_whitespace()
-        .filter(|w| w.len() >= 3 && !STOP.contains(w))
-        .collect();
-    if terms.is_empty() {
-        None
-    } else {
-        Some(terms.join(" "))
-    }
 }
 
 #[cfg(test)]

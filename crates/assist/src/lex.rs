@@ -128,6 +128,7 @@ fn typed_months(text: &str) -> Vec<i8> {
                         | "through"
                 )
             })
+            || (prev == Some("than") && !(word == "may" && next == Some("be")))
             || prev.is_some_and(is_day_or_year)
             || next.is_some_and(is_day_or_year)
             || (capitalised[idx]

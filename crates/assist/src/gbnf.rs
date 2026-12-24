@@ -12,6 +12,7 @@ pub fn compile_gbnf(
     lexed: &LexedTurn,
     extra_actions: &[ActionCard],
     has_focus: bool,
+    match_count: usize,
 ) -> String {
     let mut rules = Vec::new();
     let mut root_alts = Vec::new();
@@ -34,6 +35,21 @@ pub fn compile_gbnf(
         lexed.numbers.iter().map(|n| gbnf_str(n)).collect()
     };
     rules.push(format!("num-lit ::= {}", num_alts.join(" | ")));
+
+    let mut limit_vals: BTreeSet<u32> = [1, 3, 5, 10].into_iter().collect();
+    for n in &lexed.numbers {
+        if !n.contains('.')
+            && let Ok(v) = n.parse::<u32>()
+            && (1..=50).contains(&v)
+        {
+            limit_vals.insert(v);
+        }
+    }
+    let limit_alts: Vec<String> = limit_vals
+        .into_iter()
+        .map(|v| gbnf_str(&v.to_string()))
+        .collect();
+    rules.push(format!("limit-lit ::= {}", limit_alts.join(" | ")));
 
     let money_alts: Vec<String> = if lexed.money.is_empty() {
         vec!["num-lit".to_owned()]
@@ -69,11 +85,25 @@ pub fn compile_gbnf(
     push_during_lit_rules(lexed, &mut rules);
     rules.push(r#"sql-str ::= "'" [^'\n\r\\{}]+ "'""#.to_owned());
     rules.push(r#"str-list ::= "[" sql-str (", " sql-str)* "]""#.to_owned());
-    if has_focus {
-        rules.push(r#"ref-expr ::= "ref(" (sql-str | "it") ")""#.to_owned());
+    let capped_matches = match_count.min(8);
+    let mut ref_alts = vec!["sql-str"];
+    if capped_matches > 0 {
+        let mh_alts: Vec<String> = (1..=capped_matches)
+            .map(|i| gbnf_str(&format!("@m{i}")))
+            .collect();
+        rules.push(format!("match-handle ::= {}", mh_alts.join(" | ")));
+        rules.push("about-arg ::= sql-str | match-handle".to_owned());
+        ref_alts.push("match-handle");
     } else {
-        rules.push(r#"ref-expr ::= "ref(" sql-str ")""#.to_owned());
+        rules.push("about-arg ::= sql-str".to_owned());
     }
+    if has_focus {
+        ref_alts.push("\"it\"");
+    }
+    rules.push(format!(
+        "ref-expr ::= \"ref(\" ({}) \")\"",
+        ref_alts.join(" | ")
+    ));
     rules.push(r#"at-expr ::= "at(" at-temporal-lit ")""#.to_owned());
     rules.push(r#"bool-lit ::= "true" | "false""#.to_owned());
     rules.push(r#"cmp-eq ::= " = " | " != ""#.to_owned());
@@ -132,7 +162,7 @@ pub fn compile_gbnf(
                 "(\" ORDER BY \" order-{rid} (\" ASC\" | \" DESC\"))?"
             ));
         }
-        clauses.push("(\" LIMIT \" num-lit)?".to_owned());
+        clauses.push("(\" LIMIT \" limit-lit)?".to_owned());
 
         let rname = format!("select-{rid}");
         rules.push(format!("{rname} ::= {}", clauses.join(" ")));
@@ -149,7 +179,7 @@ pub fn compile_gbnf(
                     "(\" ORDER BY \" order-{rid} (\" ASC\" | \" DESC\"))?"
                 ));
             }
-            bclauses.push("(\" LIMIT \" num-lit)?".to_owned());
+            bclauses.push("(\" LIMIT \" limit-lit)?".to_owned());
             let bname = format!("bselect-{rid}");
             rules.push(format!("{bname} ::= {}", bclauses.join(" ")));
             bind_select_alts.push(bname);
@@ -391,8 +421,10 @@ pub(crate) fn build_where_rules(
         atoms.push("\"during(\" during-lit \")\"".to_owned());
     }
     if table.searchable {
-        atoms.push("\"about(\" sql-str \")\"".to_owned());
+        atoms.push("\"about(\" about-arg \")\"".to_owned());
+        atoms.push("\"NOT about(\" about-arg \")\"".to_owned());
         atoms.push("ref-expr".to_owned());
+        atoms.push("\"NOT \" ref-expr".to_owned());
     }
     for col in &table.columns {
         match col.ty {
@@ -604,13 +636,16 @@ mod tests {
     fn gbnf_compiles_with_valid_rules_and_root() {
         let schema = AssistSchema::compiled();
         let lexed = LexedTurn::extract("what is 18 percent of 2450", &[], None);
-        let gbnf = compile_gbnf(schema, &lexed, &[], false);
+        let gbnf = compile_gbnf(schema, &lexed, &[], false, 2);
         assert!(gbnf.contains("root ::="));
         assert!(gbnf.contains("select-tasks ::="));
         assert!(gbnf.contains("eval-stmt ::="));
         assert!(gbnf.contains("do-call ::="));
         assert!(gbnf.contains("temporal-lit ::="));
         assert!(gbnf.contains("interval-lit ::="));
+        assert!(gbnf.contains("limit-lit ::="));
+        assert!(gbnf.contains("match-handle ::= \"@m1\" | \"@m2\""));
+        assert!(gbnf.contains("\"NOT about(\" about-arg \")\""));
         assert!(gbnf.contains("\"18\""));
         assert!(gbnf.contains("\"2450\""));
     }

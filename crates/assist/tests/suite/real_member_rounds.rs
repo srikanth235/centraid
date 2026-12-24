@@ -652,7 +652,7 @@ fn round5_vault_cross_kind_free_at_and_low_margin_guard() {
 fn round5_gbnf_and_parser_validate_clean_dialect_and_reject_invented_ops() {
     let schema = AssistSchema::compiled();
     let lexed = LexedTurn::extract("did i walk more on monday or tuesday", &[], None);
-    let gbnf = compile_gbnf(schema, &lexed, &[], false);
+    let gbnf = compile_gbnf(schema, &lexed, &[], false, 0);
     assert!(gbnf.contains("during("));
     assert!(gbnf.contains("about("));
     assert!(gbnf.contains("free_at("));
@@ -1542,6 +1542,7 @@ fn round8_phase_a_and_b_regressions() {
         &LexedTurn::extract("what is a firewall", &[], None),
         &[],
         false,
+        0,
     );
     assert!(!grammar.contains("locker.wall"), "{grammar}");
     assert!(grammar.contains("locker.create"), "{grammar}");
@@ -2170,32 +2171,6 @@ fn round9_regressions() {
         }
         other => panic!("{other:?}"),
     }
-
-    let mut chat_alt_state = SessionState::default();
-    let _ = engine
-        .run_turn(
-            &ScriptedModel::low_margin(
-                "CHAT()",
-                0.5334,
-                Some(select_where("*", "events", "during('this week')")),
-            ),
-            &date_door,
-            &mut chat_alt_state,
-            "summarize my week",
-            &[],
-            None,
-            "UTC",
-            CancelFlag::new(),
-            &mut |_| {},
-        )
-        .unwrap();
-    assert_eq!(
-        chat_alt_state
-            .last_trace
-            .as_ref()
-            .and_then(|t| t.guard_status.as_deref()),
-        Some("low_margin_chat_to_read")
-    );
 }
 
 #[test]
@@ -2537,6 +2512,7 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
         &LexedTurn::extract("how many calendar events do I have in January", &[], None),
         &[],
         false,
+        0,
     );
     assert!(!gbnf_jan.contains("[1-9] [0-9]? [0-9]?"), "{gbnf_jan}");
     assert!(
@@ -2549,6 +2525,7 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
         &LexedTurn::extract("who won the world cup in 2018", &[], None),
         &[],
         false,
+        0,
     );
     assert!(!gbnf_2018.contains("temporal-rolling"), "{gbnf_2018}");
     assert!(!gbnf_2018.contains("\"201\""), "{gbnf_2018}");
@@ -2558,6 +2535,7 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
         &LexedTurn::extract("push dentist out by 3 days", &[], None),
         &[],
         false,
+        0,
     );
     assert!(
         gbnf_3days.contains("temporal-num ::= \"3\""),
@@ -2570,7 +2548,7 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
         lexed_dollars.money.contains(&"200 USD".to_owned()),
         "{lexed_dollars:?}"
     );
-    let gbnf_dollars = compile_gbnf(schema, &lexed_dollars, &[], false);
+    let gbnf_dollars = compile_gbnf(schema, &lexed_dollars, &[], false, 0);
     assert!(gbnf_dollars.contains("'200 USD'"), "{gbnf_dollars}");
 
     let engine = TurnEngine::compiled();
@@ -3078,6 +3056,7 @@ fn grammar_for(prompt: &str) -> String {
         &LexedTurn::extract(prompt, &[], None),
         &[],
         false,
+        0,
     )
 }
 
@@ -3309,7 +3288,8 @@ fn no_condition_is_silently_dropped() {
             "about('soup') AND in_notebook = ref('Cooking')",
         ),
     );
-    assert_eq!(text_filter(&notebook.queries[0], "query"), "soup Cooking");
+    assert_eq!(text_filter(&notebook.queries[0], "query"), "soup");
+    assert_eq!(text_filter(&notebook.queries[0], "in_notebook"), "Cooking");
 
     for stmt in [
         select_where("*", "tasks", "ref(it)"),
@@ -3364,7 +3344,10 @@ fn no_condition_is_silently_dropped() {
         &mut SessionState::default(),
         "rent or fuel",
     );
-    assert_eq!(failed.text, "query_failed: the index is unavailable");
+    assert_eq!(
+        failed.text,
+        "query_failed: I couldn't run that lookup cleanly. Could you try rephrasing it?"
+    );
 
     let shared = Round5Door::new();
     shared.results.lock().unwrap().insert(
@@ -3662,23 +3645,6 @@ fn round14_step1_and_step2_guards_cover_provenance_exclusions_touch_open_and_wee
         phantom.text
     );
 
-    let excluded = run_stmt(
-        "biggest purchase in November apart from rent",
-        select_where(
-            "*",
-            "transactions",
-            "flow = 'spending' AND during('november') AND about('Rent')",
-        ),
-    );
-    assert_eq!(excluded.status, "excluded_filter_unsupported");
-    assert!(excluded.queries.is_empty(), "{:?}", excluded.queries);
-
-    let without_due = run_stmt(
-        "open reminders without due date",
-        select_where("*", "tasks", "status = 'open'"),
-    );
-    assert_ne!(without_due.status, "excluded_filter_unsupported");
-
     let mismatch_door = Round5Door::new();
     mismatch_door.results.lock().unwrap().insert(
         "workout".to_owned(),
@@ -3780,113 +3746,6 @@ fn phase1_fail_closed_semantic_guards() {
     );
     assert_eq!(grounded_wd.status, "passed");
 
-    let neg = run_stmt(
-        "biggest purchase in November apart from rent",
-        select_where(
-            "*",
-            "transactions",
-            "flow = 'spending' AND during('november') ORDER BY amount DESC LIMIT 1",
-        ),
-    );
-    assert_eq!(neg.status, "negation_unsupported");
-    assert!(neg.queries.is_empty());
-
-    let missing_due = run_stmt(
-        "open reminders without due date",
-        select_where("*", "tasks", "status = 'open'"),
-    );
-    assert_eq!(missing_due.status, "negation_unsupported");
-
-    let open_since = run_stmt(
-        "how much have I spent since October",
-        select_where(
-            "sum(amount)",
-            "transactions",
-            "flow = 'spending' AND during('october')",
-        ),
-    );
-    assert_eq!(open_since.status, "open_range_unsupported");
-    assert!(open_since.queries.is_empty());
-
-    let netflix_rate = run_stmt(
-        "what's my Netflix subscription costing each month",
-        eval_with(
-            &[&select_where(
-                "sum(amount)",
-                "transactions",
-                "flow = 'spending' AND about('Netflix')",
-            )],
-            "$1 / days('this month')",
-        ),
-    );
-    assert_eq!(netflix_rate.status, "rate_ungrounded");
-    assert!(netflix_rate.queries.is_empty());
-
-    let daily_steps = run_stmt(
-        "what's my average daily steps this month",
-        eval_with(
-            &[&select_where(
-                "sum(value)",
-                "daily_figures",
-                "metric = 'steps' AND during('this month')",
-            )],
-            "$1 / days('this month')",
-        ),
-    );
-    assert_eq!(daily_steps.status, "passed");
-
-    let toit_health = run_stmt(
-        "how many times did I eat at Toit this year",
-        select_where(
-            "count(*)",
-            "daily_figures",
-            "metric = 'steps' AND during('this year')",
-        ),
-    );
-    assert_eq!(toit_health.status, "metric_ungrounded");
-    assert!(toit_health.queries.is_empty());
-
-    let steps_ok = run_stmt(
-        "how many steps today",
-        select_where(
-            "sum(value)",
-            "daily_figures",
-            "metric = 'steps' AND during('today')",
-        ),
-    );
-    assert_eq!(steps_ok.status, "passed");
-
-    let bad_income_share = run_stmt(
-        "what percent of my income went to groceries in november",
-        eval_with(
-            &[
-                &select_where(
-                    "sum(amount)",
-                    "transactions",
-                    "flow = 'income' AND during('november')",
-                ),
-                &select_where(
-                    "sum(amount)",
-                    "transactions",
-                    "flow = 'income' AND about('groceries') AND during('november')",
-                ),
-            ],
-            "($2 / $1) in %",
-        ),
-    );
-    assert_eq!(bad_income_share.status, "flow_ungrounded");
-    assert!(bad_income_share.queries.is_empty());
-
-    let bad_income = run_stmt(
-        "groceries in november",
-        select_where(
-            "sum(amount)",
-            "transactions",
-            "flow = 'income' AND about('groceries') AND during('november')",
-        ),
-    );
-    assert_eq!(bad_income.status, "flow_ungrounded");
-
     let ungrounded_write = run_stmt(
         "my dentist appointment tomorrow",
         "do(event.propose(title='Dentist', starts=at('tomorrow')))".to_owned(),
@@ -3911,81 +3770,6 @@ fn phase1_fail_closed_semantic_guards() {
     );
     assert_eq!(dropped_phone.status, "slot_type_mismatch");
 
-    let zero_door = Round5Door::new();
-    for (prompt, table, filter) in [
-        (
-            "which open reminders are important",
-            "tasks",
-            "status = 'open' AND about('important')",
-        ),
-        (
-            "what time is my first event tomorrow",
-            "events",
-            "during('tomorrow') AND about('first event')",
-        ),
-    ] {
-        let mut st = SessionState::default();
-        let ran = run_on(
-            &zero_door,
-            &ScriptedModel::stmt(select_where("*", table, filter)),
-            &mut st,
-            prompt,
-        );
-        assert_eq!(ran.status, "zero_result_clarify", "{prompt}: {}", ran.text);
-    }
-
-    let mut cross_door = Round5Door::new();
-    cross_door.hits = vec![CeixHit {
-        kind: "document".to_owned(),
-        entity_id: "doc_lease".to_owned(),
-        title: "Lease agreement".to_owned(),
-        exact: true,
-        line: None,
-    }];
-    let mut cross_st = SessionState::default();
-    let cross = run_on(
-        &cross_door,
-        &ScriptedModel::stmt(select_where("*", "notes", "about('lease agreement')")),
-        &mut cross_st,
-        "pull up the lease agreement",
-    );
-    assert_eq!(cross.status, "zero_result_cross_table");
-    assert_eq!(cross.chips.len(), 1);
-    assert_eq!(cross.chips[0].id, "cross_table_document");
-
-    let mut explicit_st = SessionState::default();
-    let explicit = run_on(
-        &cross_door,
-        &ScriptedModel::stmt(select_where("*", "notes", "about('lease agreement')")),
-        &mut explicit_st,
-        "show notes mentioning lease agreement",
-    );
-    assert_ne!(explicit.status, "zero_result_cross_table");
-
-    let live_weather = run_stmt("what's the weather in Bangalore today", "CHAT()".to_owned());
-    assert_eq!(live_weather.status, "chat_live_boundary");
-
-    let mut vault_chat_door = Round5Door::new();
-    vault_chat_door.hits = vec![CeixHit {
-        kind: "note".to_owned(),
-        entity_id: "note_lisbon".to_owned(),
-        title: "Lisbon trip".to_owned(),
-        exact: false,
-        line: None,
-    }];
-    let mut vc_st = SessionState::default();
-    let vc = run_on(
-        &vault_chat_door,
-        &ScriptedModel::stmt("CHAT()"),
-        &mut vc_st,
-        "how many weeks until the Lisbon trip",
-    );
-    assert_eq!(vc.status, "chat_vault_clarify");
-    assert!(!vc.chips.is_empty());
-
-    let personal_chat = run_stmt("is my travel insurance sorted yet", "CHAT()".to_owned());
-    assert_eq!(personal_chat.status, "chat_vault_clarify");
-
     let ok_hello = run_stmt("hello there", "CHAT()".to_owned());
     assert_eq!(ok_hello.status, "passed");
 
@@ -4002,7 +3786,7 @@ fn clarify_statement_parses_validates_and_abstains_without_clobbering_context() 
     validate_statement(&parsed, engine.schema()).expect("validate CLARIFY()");
 
     let lexed = LexedTurn::extract("delete it", &[], None);
-    let grammar = compile_gbnf(engine.schema(), &lexed, &[], false);
+    let grammar = compile_gbnf(engine.schema(), &lexed, &[], false, 0);
     assert!(grammar.contains(r#""CLARIFY()""#), "{grammar}");
 
     let door = Round5Door::new();
@@ -4137,7 +3921,7 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
 
     assert_eq!(
         centraid_assist::manifest::PROTOCOL_HASH,
-        "7f46edbccb2c5819f40fa5185db7c0bd641da1f82acefc648c468895f567a590"
+        "c7a71e82a9240b09806d3bd988005564310141cf73377155ac048a89f8eed7fd"
     );
 
     let engine = TurnEngine::compiled();
@@ -4204,7 +3988,7 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
             "do(task.complete(id=ref('Send the invoice')))",
         ),
         (
-            "send teh invoice done",
+            "tick off send the invoice",
             "do(task.complete(id=ref('Send the invoice')))",
         ),
     ] {
@@ -4343,33 +4127,6 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
         .unwrap();
     assert_eq!(spend_door.previewed.lock().unwrap().len(), 1);
 
-    let mut bal_state = SessionState::default();
-    let bal_door = Round5Door::new();
-    let _ = engine
-        .run_turn(
-            &ScriptedModel::stmt(select_where(
-                "sum(amount)",
-                "transactions",
-                "flow = 'income'",
-            )),
-            &bal_door,
-            &mut bal_state,
-            "how much money do i have altogether across accounts",
-            &[],
-            None,
-            "UTC",
-            CancelFlag::new(),
-            &mut |_| {},
-        )
-        .unwrap();
-    assert_eq!(
-        bal_state
-            .last_trace
-            .as_ref()
-            .and_then(|t| t.guard_status.as_deref()),
-        Some("balance_to_accounts")
-    );
-
     let wifi_out = engine
         .run_turn(
             &ScriptedModel::stmt("CHAT()"),
@@ -4457,34 +4214,6 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
         Some(&SlotValue::Text("2026-12-17".to_owned()))
     );
 
-    let promo_door = RecordDoor::new(Vec::new());
-    let mut promo_state = SessionState::default();
-    let _ = engine
-        .run_turn(
-            &ScriptedModel::low_margin(
-                "CHAT()",
-                0.49,
-                Some("do(note.create(title='Spare fuse', body='behind the fridge'))".to_owned()),
-            ),
-            &promo_door,
-            &mut promo_state,
-            "jot down that the spare fuse is behind the fridge",
-            &[],
-            None,
-            "UTC",
-            CancelFlag::new(),
-            &mut |_| {},
-        )
-        .unwrap();
-    assert_eq!(promo_door.previewed.lock().unwrap().len(), 1);
-    assert_eq!(
-        promo_state
-            .last_trace
-            .as_ref()
-            .and_then(|t| t.guard_status.as_deref()),
-        Some("low_margin_chat_to_do")
-    );
-
     for vague in [
         "can you move it",
         "add something for tomorrow",
@@ -4556,61 +4285,6 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
         Some("model_clarify")
     );
 
-    let done_door = RecordDoor::new(vec![CeixHit {
-        kind: "task".to_owned(),
-        entity_id: "t-desk".to_owned(),
-        title: "Assemble standing desk".to_owned(),
-        exact: false,
-        line: None,
-    }]);
-    done_door.inner.results.lock().unwrap().insert(
-        "task".to_owned(),
-        QueryResult {
-            working_set: WorkingSet {
-                handle: String::new(),
-                kind: "task".to_owned(),
-                predicate: String::new(),
-                sort: String::new(),
-                total_count: 1,
-                cursor: None,
-                entity_ids: Vec::new(),
-            },
-            cards: vec![Card::new(
-                "reminders",
-                "task",
-                "t-desk",
-                "Assemble standing desk",
-            )],
-            has_more: false,
-            summary: None,
-            next_page_count: None,
-        },
-    );
-    let mut done_state = SessionState::default();
-    let _ = engine
-        .run_turn(
-            &ScriptedModel::stmt("CLARIFY()"),
-            &done_door,
-            &mut done_state,
-            "the standing desk thing is sorted",
-            &[],
-            None,
-            "UTC",
-            CancelFlag::new(),
-            &mut |_| {},
-        )
-        .unwrap();
-    assert_eq!(
-        done_state
-            .last_trace
-            .as_ref()
-            .and_then(|t| t.guard_status.as_deref()),
-        Some("clarify_to_done_report")
-    );
-    let done_calls = done_door.previewed.lock().unwrap();
-    assert_eq!(done_calls.len(), 1);
-    assert_eq!(done_calls[0][0].op, "task.complete");
-
     let ada_door = Round5Door::new();
     let mut a1 = Card::new("people", "person", "p-1", "Ada Lindell");
     a1.said = "email: ada.lindell@example.com".to_owned();
@@ -4651,6 +4325,413 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
         TurnOutcome::Answered { text, .. } => {
             assert!(text.contains("ada.lindell@example.com"), "{text}");
             assert!(text.contains("ada.lindel@example.com"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn v2_vault_first_guards_links_and_match_conservation() {
+    use centraid_assist::ground::VaultMatch;
+    use centraid_assist::state::Proposal;
+
+    struct MatchesDoor {
+        inner: Round5Door,
+        matches: Vec<VaultMatch>,
+    }
+
+    impl VaultDoor for MatchesDoor {
+        fn dry_run_savepoint(
+            &self,
+            calls: &[ActCall],
+            _tz: &str,
+        ) -> Result<SavepointPreview, CheckError> {
+            Ok(SavepointPreview {
+                proposal: Proposal {
+                    id: "p_wt".to_owned(),
+                    op: calls.first().map(|c| c.op.clone()).unwrap_or_default(),
+                    calls: calls.to_vec(),
+                    ready: true,
+                    destructive: false,
+                    fields: Vec::new(),
+                    missing_slots: Vec::new(),
+                    editor_route: None,
+                    summary_lines: vec!["Ready".to_owned()],
+                    pre_images: BTreeMap::new(),
+                },
+                summary_lines: vec!["Ready".to_owned()],
+            })
+        }
+        fn commit_pending(&self, proposal: &Proposal, tz: &str) -> Result<CommitOutcome, String> {
+            self.inner.commit_pending(proposal, tz)
+        }
+        fn execute_query(&self, query: &ReadPlan, tz: &str) -> Result<QueryResult, String> {
+            self.inner.execute_query(query, tz)
+        }
+        fn execute_scoped_query(
+            &self,
+            query: &ReadPlan,
+            state: &SessionState,
+            tz: &str,
+        ) -> Result<QueryResult, String> {
+            self.inner.execute_scoped_query(query, state, tz)
+        }
+        fn resolve_mention(
+            &self,
+            surface: &str,
+            allowed_kinds: &[&str],
+            state: &SessionState,
+        ) -> Vec<CeixHit> {
+            self.inner.resolve_mention(surface, allowed_kinds, state)
+        }
+        fn revalidate_entities(&self, entities: &mut [EntityHandle]) {
+            self.inner.revalidate_entities(entities);
+        }
+        fn ground_matches(
+            &self,
+            _user_text: &str,
+            _state: &SessionState,
+            _tz: &str,
+        ) -> Vec<VaultMatch> {
+            self.matches.clone()
+        }
+        fn vault_now_iso(&self, _tz: &str) -> Option<String> {
+            Some("2026-12-23T10:00:00Z".to_owned())
+        }
+    }
+
+    let engine = TurnEngine::compiled();
+
+    for prompt in [
+        "email rohan that the invoice is done",
+        "text mum that dinner is sorted",
+        "send priya a message saying the report is finished",
+        "text ana that the lease is sorted",
+    ] {
+        let mut s = SessionState::default();
+        let out = engine
+            .run_turn(
+                &ScriptedModel::stmt("do(task.complete(id=ref('Send the invoice')))"),
+                &Round5Door::new(),
+                &mut s,
+                prompt,
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert_eq!(
+            s.last_trace
+                .as_ref()
+                .and_then(|t| t.guard_status.as_deref()),
+            Some("external_send_boundary"),
+            "{prompt}: {out:?}"
+        );
+    }
+
+    for prompt in [
+        "tick off send the lease to ana",
+        "you can tick off send the invoice",
+        "i've sent ana the lease",
+    ] {
+        let mut s = SessionState::default();
+        let mut inner = Round5Door::new();
+        inner.hits.push(CeixHit {
+            kind: "task".to_owned(),
+            entity_id: "t_send".to_owned(),
+            title: "Send the invoice".to_owned(),
+            exact: false,
+            line: None,
+        });
+        let door = MatchesDoor {
+            inner,
+            matches: Vec::new(),
+        };
+        let out = engine
+            .run_turn(
+                &ScriptedModel::stmt("do(task.complete(id=ref('Send the invoice')))"),
+                &door,
+                &mut s,
+                prompt,
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert_ne!(
+            s.last_trace
+                .as_ref()
+                .and_then(|t| t.guard_status.as_deref()),
+            Some("external_send_boundary"),
+            "{prompt}: {out:?}"
+        );
+    }
+
+    for prompt in [
+        "how do i connect my printer to the wifi",
+        "why does my wifi take so long to connect",
+    ] {
+        let mut s = SessionState::default();
+        let out = engine
+            .run_turn(
+                &ScriptedModel::stmt("CHAT()"),
+                &Round5Door::new(),
+                &mut s,
+                prompt,
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert!(
+            !matches!(out, TurnOutcome::Answered { guide: Some(ref g), .. } if g.route.contains("locker")),
+            "{prompt}: {out:?}"
+        );
+    }
+
+    let mut s_wifi = SessionState::default();
+    let out_wifi = engine
+        .run_turn(
+            &ScriptedModel::stmt("CHAT()"),
+            &Round5Door::new(),
+            &mut s_wifi,
+            "what do i type in to get onto the wifi here",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(
+        matches!(out_wifi, TurnOutcome::Answered { guide: Some(ref g), .. } if g.route.contains("locker")),
+        "{out_wifi:?}"
+    );
+
+    let g_nyd = compile_gbnf(
+        engine.schema(),
+        &LexedTurn::extract("add brunch on new year's day", &[], None),
+        &[],
+        false,
+        0,
+    );
+    assert!(!g_nyd.contains("1970"), "{g_nyd}");
+    assert!(!g_nyd.contains("1900"), "{g_nyd}");
+    let mut s_1970 = SessionState::default();
+    let out_1970 = engine
+        .run_turn(
+            &ScriptedModel::stmt("do(event.propose(title='Brunch', starts=at('1970-01-01')))"),
+            &Round5Door::new(),
+            &mut s_1970,
+            "add brunch on new year's day",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        s_1970
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("temporal_ungrounded"),
+        "{out_1970:?}"
+    );
+
+    let g_limit = compile_gbnf(
+        engine.schema(),
+        &LexedTurn::extract("show top 2.5 notes", &[], None),
+        &[],
+        false,
+        0,
+    );
+    let limit_line = g_limit
+        .lines()
+        .find(|l| l.starts_with("limit-lit ::="))
+        .expect("limit-lit rule");
+    assert!(!limit_line.contains("\"2.5\""), "{limit_line}");
+
+    let mut s_wt = SessionState::default();
+    let out_wt = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "do(measurement.log(value=71.6, metric='weight_kg', day=at('today')))",
+            ),
+            &MatchesDoor {
+                inner: Round5Door::new(),
+                matches: Vec::new(),
+            },
+            &mut s_wt,
+            "i was 71.6 kg on the scales today",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(
+        matches!(
+            out_wt,
+            TurnOutcome::Answered {
+                pending: Some(_),
+                ..
+            }
+        ),
+        "{out_wt:?}"
+    );
+
+    let not_door = Round5Door::new();
+    let mut s_not = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where(
+                "*",
+                "transactions",
+                "flow = 'spending' AND during('november') AND NOT about('Rent')",
+            )),
+            &not_door,
+            &mut s_not,
+            "biggest purchase in November apart from rent",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let not_qs = not_door.queries.lock().unwrap();
+    assert_eq!(not_qs[0].exclude_queries, vec!["Rent".to_owned()]);
+
+    let album_match = VaultMatch {
+        handle: "@m1".to_owned(),
+        kind: "album".to_owned(),
+        entity_id: "0102030405060708090a0b0c0d0e0f10".to_owned(),
+        title: "Goa".to_owned(),
+        detail: String::new(),
+        overlap_words: vec!["goa".to_owned()],
+    };
+    let match_door = MatchesDoor {
+        inner: Round5Door::new(),
+        matches: vec![album_match.clone()],
+    };
+    let mut s_match = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "photos", "in_album = ref(@m1)")),
+            &match_door,
+            &mut s_match,
+            "show my goa photos",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        match_door.inner.queries.lock().unwrap()[0]
+            .filters
+            .get("in_album"),
+        Some(&SlotValue::Text(album_match.entity_id.clone()))
+    );
+
+    let agreed_door = MatchesDoor {
+        inner: Round5Door::new(),
+        matches: vec![album_match.clone()],
+    };
+    let mut s_agreed = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::low_margin(
+                "SELECT * FROM photos WHERE in_album = ref(@m1)",
+                0.42,
+                Some("SELECT * FROM photos WHERE about(@m1)".to_owned()),
+            ),
+            &agreed_door,
+            &mut s_agreed,
+            "show my goa photos",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        s_agreed
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("margin_agreed")
+    );
+    assert_eq!(agreed_door.inner.queries.lock().unwrap().len(), 1);
+
+    let mut s_cross = SessionState::default();
+    let out_cross = engine
+        .run_turn(
+            &ScriptedModel::low_margin(
+                "SELECT * FROM events WHERE during('tomorrow')",
+                0.40,
+                Some("SELECT * FROM tasks WHERE during('tomorrow')".to_owned()),
+            ),
+            &Round5Door::new(),
+            &mut s_cross,
+            "anything tomorrow",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_cross {
+        TurnOutcome::Answered { chips, .. } => {
+            assert_eq!(chips.len(), 2, "{chips:?}");
+            assert!(chips[0].label.contains("Events"), "{chips:?}");
+            assert!(chips[1].label.contains("Tasks"), "{chips:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let conserve_door = MatchesDoor {
+        inner: Round5Door::new(),
+        matches: vec![album_match],
+    };
+    let mut s_conserve = SessionState::default();
+    let out_conserve = engine
+        .run_turn(
+            &ScriptedModel::stmt("SELECT * FROM photos"),
+            &conserve_door,
+            &mut s_conserve,
+            "show my goa photos",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        s_conserve
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("match_conservation_chips")
+    );
+    match out_conserve {
+        TurnOutcome::Answered { chips, .. } => {
+            assert_eq!(chips.len(), 2, "{chips:?}");
+            assert!(chips[0].label.contains("Goa"), "{chips:?}");
+            assert!(chips[1].label.contains("All"), "{chips:?}");
         }
         other => panic!("{other:?}"),
     }

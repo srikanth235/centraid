@@ -200,11 +200,12 @@ const TRASH: &str = "do(entity.trash(id=ref('Passport')))";
 
 #[test]
 fn an_unused_alternate_is_never_computed() {
-    let cases: [(&str, &str, f32); 8] = [
+    let cases: [(&str, &str, f32); 9] = [
         ("what is open", &select_scalar(OPEN_TASKS), 0.85),
         ("work out 5 plus 100 for me", "EVAL 5 + 100", 0.4),
         ("mumble", "not a statement", 0.1),
         ("hello there", "CHAT()", 0.85),
+        ("hello there", "CHAT()", 0.5),
         ("add stretch at 7", ADD_TASK, 0.85),
         ("trash my passport", TRASH, 0.82),
         ("never mind", "CANCEL()", 0.2),
@@ -220,8 +221,7 @@ fn an_unused_alternate_is_never_computed() {
 
 #[test]
 fn each_path_that_needs_the_alternate_computes_it_once() {
-    let cases: [(&str, &str, f32); 5] = [
-        ("hello there", "CHAT()", 0.5),
+    let cases: [(&str, &str, f32); 4] = [
         ("add stretch at 7", ADD_TASK, 0.6),
         ("trash my passport", TRASH, 0.75),
         ("show 7 reminders", &select_scalar(ALL_TASKS), 0.4),
