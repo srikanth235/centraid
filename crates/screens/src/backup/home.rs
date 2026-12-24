@@ -47,6 +47,9 @@ const PROGRESS_TIMER: &str = PROGRESS_TIMER_NAME;
 
 /// The name of the timer that re-reads a run that goes on.
 pub const PROGRESS_TIMER_NAME: &str = "backup.progress";
+/// The page says how long ago things happened, so it is drawn again while it stays open.
+const CLOCK_EVERY: Duration = Duration::from_secs(60);
+pub const CLOCK_TIMER: &str = "backup.clock";
 
 /// The registry factory.
 #[must_use]
@@ -423,6 +426,7 @@ impl Backup {
         self.foreground = true;
         self.found = false;
         self.read(ctx);
+        ctx.start_timer(CLOCK_TIMER, CLOCK_EVERY);
         let mut effects = self.run(Job::Load);
         effects.extend(self.rediscover());
         effects.push(wire::Effect {
@@ -1298,6 +1302,15 @@ impl Screen for Backup {
                 if self.backing_up_now {
                     self.read(ctx);
                     ctx.start_timer(PROGRESS_TIMER, PROGRESS_EVERY);
+                }
+                Vec::new()
+            }
+            Some(E::TimerFired(fired)) if fired.timer == CLOCK_TIMER => {
+                if self.foreground {
+                    if let (Some(standing), Some(now)) = (&mut self.standing, ctx.now_ms()) {
+                        standing.now_ms = now;
+                    }
+                    ctx.start_timer(CLOCK_TIMER, CLOCK_EVERY);
                 }
                 Vec::new()
             }
