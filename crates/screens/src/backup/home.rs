@@ -938,7 +938,7 @@ impl Backup {
         if built.action() == wire::BackupCardAction::BackUpNow && !self.can_back_up_now() {
             built.action = wire::BackupCardAction::None as i32;
         }
-        built.action_label = card::action_label(locale, built.action());
+        built.action_label = card::action_label(locale, reading, built.action());
         built
     }
 
@@ -951,6 +951,7 @@ impl Backup {
         let key = self.key(ctx);
         let notify_ask = self.notify_ask(ctx);
         let unpaired = !frozen && destinations.is_empty();
+        let record_damaged = self.reading().is_some_and(|reading| reading.record_damaged);
         // THE KEY SECTION: nothing at all on a phone holding no key, and a warning until the member
         // says they saved a copy.
         let (key_heading, key_line, key_warning, key_show_label, key_sync_label) =
@@ -1037,7 +1038,7 @@ impl Backup {
             },
             apps: class_rows,
             card: Some(card),
-            setup: unpaired.then(|| wire::BackupSetupRow {
+            setup: (unpaired && !record_damaged).then(|| wire::BackupSetupRow {
                 title: backup_home::setup_row(locale),
                 detail: backup_home::setup_row_detail(locale),
                 open: Some(routes::setup_guide(self.from_settings)),

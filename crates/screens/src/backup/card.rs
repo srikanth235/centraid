@@ -31,8 +31,9 @@ fn warning(title: String, sentence: String, action: Act) -> wire::BackupCard {
 
 /// The label of the card's button; empty with none.
 #[must_use]
-pub fn action_label(locale: Locale, action: Act) -> String {
+pub fn action_label(locale: Locale, reading: &Reading, action: Act) -> String {
     match action {
+        Act::Pair if reading.record_damaged => backup_home::card_record_damaged_action(locale),
         Act::BackUpNow => words::backup_now(locale),
         Act::Pair => backup_home::unpaired_action(locale),
         Act::PairAgain => words::backup_card_pair_again(locale),
@@ -81,6 +82,13 @@ pub fn status(
             "AlertCircle",
             Tone::Urgent,
             Act::None,
+        );
+    }
+    if reading.record_damaged {
+        return warning(
+            backup_home::card_record_damaged(locale),
+            backup_home::card_record_damaged_reason(locale),
+            Act::Pair,
         );
     }
     if let Some(sentence) = reading

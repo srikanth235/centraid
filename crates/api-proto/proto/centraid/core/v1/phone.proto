@@ -805,6 +805,9 @@ message BackupStatusResponse {
   uint64 absent_photos = 28;
   uint64 absent_videos = 29;
   uint64 absent_files = 30;
+  // THE RECORD OF THE BACKUP ON THIS PHONE IS DAMAGED, the vault is not: nothing else is said but
+  // `first_item_ms`, and pairing starts a new record.
+  bool record_damaged = 31;
 }
 
 message ForgottenGateway {

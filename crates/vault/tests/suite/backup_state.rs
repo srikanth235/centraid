@@ -1479,3 +1479,92 @@ fn a_terminal_restore_attempt_keeps_unavailable_bytes_unconfirmed() {
     assert_eq!(status.tiers[2].held, 0);
     assert_eq!(status.tiers[2].local_count, 0);
 }
+
+fn overwrite(path: &std::path::Path, from: usize, to: usize) {
+    let mut bytes = std::fs::read(path).expect("reads");
+    let to = to.min(bytes.len());
+    bytes[from..to].fill(0xa5);
+    std::fs::write(path, bytes).expect("writes");
+}
+
+fn closed_record(dir: &std::path::Path) -> std::path::PathBuf {
+    let path = dir.join("vault.state.db");
+    let state = DeviceState::open(&path).expect("opens");
+    for seed in 0..200_u8 {
+        state
+            .put_node(&name(seed), &[seed; 900])
+            .expect("something to damage");
+    }
+    path
+}
+
+#[test]
+fn only_a_record_that_is_broken_for_good_is_damaged() {
+    use centraid_vault::file::protection::Protection;
+    let dir = tempfile::tempdir().expect("a directory");
+    let missing = dir.path().join("vault.state.db");
+    assert!(!DeviceState::is_damaged(&missing));
+    assert!(!missing.exists(), "asking makes none");
+
+    let whole = closed_record(dir.path());
+    assert!(!DeviceState::is_damaged(&whole));
+    let busy = Connection::open(&whole).expect("opens");
+    busy.execute_batch("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT")
+        .expect("another program has it");
+    assert!(!DeviceState::is_damaged(&whole));
+    drop(busy);
+    Connection::open(&whole)
+        .expect("opens")
+        .pragma_update(None, "user_version", 99)
+        .expect("a newer build wrote it");
+    assert!(!DeviceState::is_damaged(&whole));
+
+    for (from, to) in [(0, 4096), (40 * 4096, usize::MAX)] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let broken = closed_record(dir.path());
+        overwrite(&broken, from, to);
+        assert!(DeviceState::is_damaged(&broken), "from {from}");
+    }
+
+    let root = tempfile::tempdir().expect("a directory");
+    let guard = Protection::mount(root.path(), [7; 32]).expect("mounts");
+    let home = root.path().join("vault-0");
+    std::fs::create_dir(&home).expect("a home");
+    let sealed = closed_record(&home);
+    assert!(!DeviceState::is_damaged(&sealed));
+    drop(guard);
+    assert!(
+        !DeviceState::is_damaged(&sealed),
+        "a phone that has not handed over its key says nothing of the file"
+    );
+    let _guard = Protection::mount(root.path(), [7; 32]).expect("mounts");
+    overwrite(&sealed, 30 * 4096, 31 * 4096);
+    assert!(DeviceState::is_damaged(&sealed));
+}
+
+#[test]
+fn a_record_set_aside_is_kept_whole_and_overwrites_no_earlier_one() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join("vault.state.db");
+    let beside = dir.path().join("vault.db");
+    std::fs::write(&beside, b"the vault").expect("writes");
+    for (record, log) in [(b"first", b"1 log"), (b"other", b"2 log")] {
+        std::fs::write(&path, record).expect("writes");
+        std::fs::write(dir.path().join("vault.state.db-wal"), log).expect("writes");
+        DeviceState::set_aside(&path).expect("moves");
+        assert!(!path.exists());
+    }
+    let read = |name: &str| std::fs::read(dir.path().join(name)).expect("it is there");
+    assert_eq!(read("vault.state.db.damaged"), b"first");
+    assert_eq!(read("vault.state.db.damaged-wal"), b"1 log");
+    assert_eq!(read("vault.state.db.damaged2"), b"other");
+    assert_eq!(read("vault.state.db.damaged2-wal"), b"2 log");
+    std::fs::write(&path, b"the new one").expect("writes");
+    DeviceState::drop_asides(&path).expect("drops");
+    let mut left: Vec<_> = std::fs::read_dir(dir.path())
+        .expect("lists")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["vault.db", "vault.state.db"]);
+}

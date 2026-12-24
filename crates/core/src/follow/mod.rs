@@ -246,6 +246,13 @@ impl crate::handle::HandleState {
             && state.library_read().map_err(crate::phone::plane_error)? != LibraryRead::Whole)
     }
 
+    pub(crate) fn follow_library_again(&self) {
+        self.follower.lock().current.remove(&Store::CameraRoll);
+        if let Err(error) = self.follow_trigger(&[Store::CameraRoll]) {
+            tracing::warn!(%error, "the photo library is read again at the next trigger");
+        }
+    }
+
     fn follow_library_landed(&self, from_start: bool, whole: bool) -> Result<()> {
         let state = self.plane().state()?;
         let before = state.library_read().map_err(crate::phone::plane_error)?;

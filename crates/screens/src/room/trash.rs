@@ -662,7 +662,8 @@ fn locker_fields(b: &mut Build<'_>, id: &str) -> Result<Vec<wire::RoomBlock>, Re
 }
 
 fn paired(door: &dyn Door) -> bool {
-    super::shell::the_line(door).is_ok_and(|(_, reading, _)| !reading.destinations.is_empty())
+    super::shell::the_line(door)
+        .is_ok_and(|(_, reading, _)| !reading.destinations.is_empty() || reading.record_damaged)
 }
 
 fn forever(door: &dyn Door, goes: Option<String>) -> String {

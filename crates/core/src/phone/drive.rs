@@ -830,6 +830,14 @@ pub(crate) fn flush_now(
     })
 }
 
+fn is_whole(status: &wire::BackupStatusResponse) -> bool {
+    status.acked_at_ms.is_some()
+        && status
+            .destinations
+            .first()
+            .is_some_and(|gateway| !gateway.records_behind && gateway.behind_files == 0)
+}
+
 fn status_of(handle: &Handle, keyring: &Keyring) -> Result<wire::BackupStatusResponse> {
     handle.with_vault(|vault| {
         status::backup_status(handle.plane(), Some(vault), Some(keyring), &|state| {
@@ -1258,6 +1266,12 @@ fn pass(
     let (need, plan) = need_bytes(handle, &state, &conditions, can_upload)?;
     handle.plan_library(plan);
     let status = status_of(handle, keyring)?;
+    if let Ok(reached) = &outcome
+        && is_whole(&status)
+        && !handle.photo_library_unread(&state)?
+    {
+        super::pair::let_go(plane, &state, &reached.gateway.gateway_id)?;
+    }
     let stopped = if deadline_hit {
         wire::DrainStop::Deadline
     } else if let Some(stop) = stop_of(&stops) {

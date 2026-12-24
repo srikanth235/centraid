@@ -178,11 +178,16 @@ impl HandleState {
                 detail: "a derivative names a content hash".to_owned(),
             })?;
         self.with_vault(|vault| Ok(vault.stage_derivative(&derivative)?))?;
-        let ledger = self.plane().state()?;
-        let sources = ledger
-            .discovery_sources_for_hash(&parent)
-            .map_err(plane_error)?;
-        self.publish_camera_candidates(&ledger, &sources)
+        let published = self.plane().state().and_then(|ledger| {
+            let sources = ledger
+                .discovery_sources_for_hash(&parent)
+                .map_err(plane_error)?;
+            self.publish_camera_candidates(&ledger, &sources)
+        });
+        match published {
+            Err(error) if self.plane().blames_the_record(&error) => Ok(()),
+            published => published,
+        }
     }
 
     fn settle_if_whole(&self) -> Result<()> {

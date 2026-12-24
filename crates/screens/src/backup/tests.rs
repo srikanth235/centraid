@@ -2264,6 +2264,33 @@ fn what_no_copy_exists_of_is_one_quiet_line_under_backed_up() {
 }
 
 #[test]
+fn a_damaged_backup_record_asks_to_set_up_backup_again_everywhere() {
+    let page = Page::open(wire::BackupStatusResponse {
+        record_damaged: true,
+        first_item_ms: Some(NOW - 40 * DAY),
+        ..Default::default()
+    });
+    let card = page.card();
+    assert_eq!(card.title, "Set up backup again");
+    assert_eq!(
+        card.sentence,
+        "This phone can’t read its backup record. Your vault is fine."
+    );
+    assert_eq!(card.tone(), wire::BackupMarkTone::Attention);
+    assert_eq!(card.action(), wire::BackupCardAction::Pair);
+    assert_eq!(card.action_label, "Set up backup");
+    let data = page.data();
+    assert!(data.add_destination.is_some(), "the button opens pairing");
+    assert!(data.setup.is_none() && data.options.is_none());
+    assert!(data.check_label.is_empty() && data.apps.is_empty());
+    let line = page.line();
+    assert_eq!(line.sentence, "Backup needs attention");
+    assert_eq!(line.status, "Backup needs attention");
+    assert_eq!(line.detail, "Set up backup again");
+    assert_eq!(line.tone(), Tone::Attention);
+}
+
+#[test]
 fn videos_left_out_are_the_originals_rows_note() {
     let data = Page::open(wire::BackupStatusResponse {
         left_out_items: 37,

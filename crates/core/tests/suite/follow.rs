@@ -46,7 +46,7 @@ fn call(handle: &Handle, request: wire::FollowRequest) -> wire::FollowResponse {
     }
 }
 
-fn enrol_store(handle: &Handle, system: &str) -> wire::ShellEffect {
+pub(crate) fn enrol_store(handle: &Handle, system: &str) -> wire::ShellEffect {
     assert_eq!(
         call(
             handle,
@@ -99,7 +99,7 @@ fn enrol(handle: &Handle) -> wire::ShellEffect {
     enrol_store(handle, "contacts")
 }
 
-fn drain_events(handle: &Handle) {
+pub(crate) fn drain_events(handle: &Handle) {
     while handle
         .next_event(Duration::ZERO)
         .expect("the event queue reads")
@@ -120,7 +120,7 @@ fn next_effect(handle: &Handle) -> wire::ShellEffect {
     }
 }
 
-fn next_store_read(handle: &Handle, system: &str) -> wire::ShellEffect {
+pub(crate) fn next_store_read(handle: &Handle, system: &str) -> wire::ShellEffect {
     loop {
         let effect = next_effect(handle);
         if let Some(wire::shell_effect::Kind::StoreRead(read)) = effect.kind.as_ref()
@@ -145,7 +145,7 @@ fn pass(handle: &Handle, ask: &wire::ShellEffect, input_json: String) -> wire::F
     )
 }
 
-fn pass_store(
+pub(crate) fn pass_store(
     handle: &Handle,
     system: &str,
     ask: &wire::ShellEffect,

@@ -560,6 +560,68 @@ fn a_state_that_cannot_be_read_counts_as_not_backed_up() {
     assert!(!phone.dir.join(JOURNAL).exists());
 }
 
+fn backup_card(phone: &mut Phone) -> wire::BackupCard {
+    let at = phone
+        .driver
+        .push("home", centraid_screens::backup::routes::home());
+    until(phone, |phone| match &phone.driver.view(at).kind {
+        Some(wire::view_state::Kind::BackupHome(wire::BackupHomeState {
+            body: Some(wire::backup_home_state::Body::Data(data)),
+            ..
+        })) => Look::Ready(data.card.clone().expect("a card")),
+        Some(wire::view_state::Kind::BackupHome(_)) => Look::Busy,
+        other => panic!("not the backup page: {other:?}"),
+    })
+}
+
+#[test]
+fn a_damaged_backup_record_stops_another_vaults_restore_until_backup_is_set_up_again() {
+    let gateway = gateway();
+    their_backup(&gateway);
+    let dir = scratch();
+    let phone = mine(&gateway, &dir);
+    let (id, core) = front(&phone);
+    let record = home_of(&core).join("vault.state.db");
+    let shell = phone.shell.clone();
+    drop((core, phone));
+    let mut bytes = std::fs::read(&record).expect("the record");
+    bytes[..4096].fill(0xa5);
+    std::fs::write(&record, &bytes).expect("it is damaged");
+
+    let mut phone = relaunched(&dir, &id, shell);
+    let card = backup_card(&mut phone);
+    assert_eq!(card.title, "Set up backup again");
+    assert_eq!(
+        card.sentence,
+        "This phone can’t read its backup record. Your vault is fine."
+    );
+    assert_eq!(card.action_label, "Set up backup");
+    let (_, stopped) = restore_typed(&mut phone, &words_b(), &gateway.payload());
+    let stopped = stopped.expect("it stops");
+    assert_eq!(
+        stopped.body,
+        "The vault on this phone has no backup. Set one up, then start the restore again."
+    );
+    assert_ne!(stopped.primary_label, "Replace anyway");
+    let theirs = phone.dir.join("vault-elsewhere");
+    let refused = phone.shelf.make_room(&theirs, &id).expect("it answers");
+    assert_eq!(refused.expect("it stops").stop(), Stop::NoBackup);
+    assert!(!phone.dir.join(JOURNAL).exists());
+    assert_eq!(std::fs::read(&record).expect("reads"), bytes);
+
+    pair(&mut phone, &gateway.payload());
+    back_up(&mut phone);
+    let (still, core) = front(&phone);
+    assert_eq!(still, id);
+    assert!(holds(&core, "Mine") && holds(&core, "Mine too"));
+    assert_eq!(backup_card(&mut phone).title, "Backed up");
+    let here = phone
+        .shelf
+        .vault_here(std::slice::from_ref(&theirs))
+        .expect("it asks");
+    assert_eq!(here.stop(), Stop::Unspecified, "it may be replaced now");
+}
+
 #[test]
 fn a_change_after_the_question_stops_the_restore_before_the_claim() {
     let gateway = gateway();

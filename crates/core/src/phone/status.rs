@@ -424,6 +424,7 @@ impl BackupHealth {
             absent_photos: counts.absent.photos,
             absent_videos: counts.absent.videos,
             absent_files: counts.absent.files,
+            record_damaged: false,
         }
     }
 }

@@ -1206,7 +1206,7 @@ impl HandleState {
             let mut session = self.lock_session();
             session.begin(kind)
         };
-        let answer = self.dispatch(request, request_id, kind);
+        let answer = self.answered(request, request_id, kind);
         {
             let mut session = self.lock_session();
             session.settle(request_id);
@@ -1227,6 +1227,25 @@ impl HandleState {
             file_generation: Some(self.file_generation.load(Ordering::SeqCst)),
             pass: false,
             check: false,
+        }
+    }
+
+    /// [`Self::dispatch`], where a damaged backup record is never told as a damaged vault. A pass
+    /// has no gateway until the member sets the backup up again.
+    fn answered(
+        &self,
+        request: &wire::Request,
+        request_id: u64,
+        kind: RequestKind,
+    ) -> Result<wire::Response> {
+        match self.dispatch(request, request_id, kind) {
+            Err(error) if self.plane.blames_the_record(&error) => Err(match request.kind {
+                Some(wire::request::Kind::Drain(_)) => CoreError::Unpaired,
+                _ => CoreError::Refused {
+                    sentence: "This phone can’t read its backup record.".to_owned(),
+                },
+            }),
+            answer => answer,
         }
     }
 
@@ -1295,7 +1314,7 @@ impl HandleState {
         request_id: u64,
         kind: RequestKind,
     ) -> Result<wire::Response> {
-        let answer = self.dispatch(request, request_id, kind);
+        let answer = self.answered(request, request_id, kind);
         {
             let mut session = self.lock_session();
             session.settle(request_id);
@@ -1934,6 +1953,17 @@ impl HandleState {
         answer
     }
 
+    fn start_record_over(&self) -> Result<()> {
+        self.with_vault_if_any(|_| self.plane.start_record_over())?;
+        let root = self
+            .owned_bytes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|door| door.store().root().to_path_buf());
+        root.map_or(Ok(()), |root| self.open_own_bytes(root))
+    }
+
     /// The backup's standing as the ledger and the vault say it: the one
     /// reading behind the `backup_status` door and the shell's `backup-status`
     /// query. It dials nobody.
@@ -1942,15 +1972,30 @@ impl HandleState {
     /// The ledger's refusal, or a vault that will not read.
     pub(crate) fn backup_standing(&self) -> Result<wire::BackupStatusResponse> {
         self.with_vault_if_any(|vault| {
-            let unread = |state: &DeviceState| self.photo_library_unread(state);
-            let mut status =
-                crate::phone::backup_status(&self.plane, vault, self.keys.as_ref(), &unread)?;
-            if vault.is_some() && self.bytes().is_some() {
-                status.restoring = crate::phone::restore_progress(&self.plane, &unread)?;
+            let damaged = || wire::BackupStatusResponse {
+                record_damaged: true,
+                first_item_ms: vault.and_then(crate::phone::first_item_ms),
+                ..Default::default()
+            };
+            if self.plane.record_damaged() {
+                return Ok(damaged());
             }
-            status.checking = Some(self.check_progress.read()).filter(|check| check.running);
-            Ok(status)
+            match self.record_standing(vault) {
+                Err(error) if self.plane.blames_the_record(&error) => Ok(damaged()),
+                read => read,
+            }
         })
+    }
+
+    fn record_standing(&self, vault: Option<&Vault>) -> Result<wire::BackupStatusResponse> {
+        let unread = |state: &DeviceState| self.photo_library_unread(state);
+        let mut status =
+            crate::phone::backup_status(&self.plane, vault, self.keys.as_ref(), &unread)?;
+        if vault.is_some() && self.bytes().is_some() {
+            status.restoring = crate::phone::restore_progress(&self.plane, &unread)?;
+        }
+        status.checking = Some(self.check_progress.read()).filter(|check| check.running);
+        Ok(status)
     }
 
     /// Whether this core holds a copy of the vault.
@@ -2226,15 +2271,23 @@ impl HandleState {
                 let own = self.with_vault_if_any(|vault| {
                     vault.map(crate::phone::pair::History::of).transpose()
                 })?;
-                Ok(response(wire::response::Kind::PairPhone(
-                    crate::phone::pair::pair(
-                        &self.plane,
-                        self.keys.as_ref(),
-                        own.as_ref(),
-                        request,
-                        &runtime,
-                    )?,
-                )))
+                let started_over = std::cell::Cell::new(false);
+                let paired = crate::phone::pair::pair(
+                    &self.plane,
+                    self.keys.as_ref(),
+                    own.as_ref(),
+                    request,
+                    &runtime,
+                    &|| {
+                        self.start_record_over()?;
+                        started_over.set(true);
+                        Ok(())
+                    },
+                )?;
+                if started_over.get() {
+                    self.follow_library_again();
+                }
+                Ok(response(wire::response::Kind::PairPhone(paired)))
             }
             // NOR DOES A RESTORE, and for the same reason with more force: the
             // vault it is about does not exist on this device yet. That is the
@@ -3536,9 +3589,9 @@ impl HandleState {
         } else {
             None
         };
-        let seal = if export.is_some() {
-            None
-        } else if let Some(keys) = self.keys.as_ref() {
+        let from_library =
+            wire::StageSource::try_from(begin.source) == Ok(wire::StageSource::OsLibrary);
+        let seal = if let Some(keys) = self.keys.as_ref().filter(|_| from_library) {
             let planned = self.take_planned(&begin.os_ref);
             let state = self.plane.state()?;
             let video = if !begin.source_key.is_empty() {

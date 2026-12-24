@@ -146,6 +146,7 @@ pub struct Plane {
     /// Optional Pkarr relay override (`CoreConfig::pkarr_relays`).
     pkarr_relays: Option<Vec<String>>,
     pairing: pair::Attempts,
+    record_damaged: std::sync::atomic::AtomicBool,
 }
 
 impl Plane {
@@ -169,6 +170,7 @@ impl Plane {
             snapshot_ready: std::sync::Condvar::new(),
             pkarr_relays: None,
             pairing: pair::Attempts::default(),
+            record_damaged: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -322,6 +324,39 @@ impl Plane {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         self.set_snapshot_owed(false);
+        self.set_record_damaged(false);
+    }
+
+    pub(crate) fn record_damaged(&self) -> bool {
+        self.record_damaged
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn set_record_damaged(&self, damaged: bool) {
+        self.record_damaged
+            .store(damaged, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub(crate) fn blames_the_record(&self, error: &CoreError) -> bool {
+        if !matches!(
+            error,
+            CoreError::Vault(centraid_vault::VaultError::Damaged { .. })
+        ) {
+            return false;
+        }
+        if !self.record_damaged() && DeviceState::is_damaged(&self.state_path()) {
+            tracing::error!(%error, "the backup's record is damaged; the member has to set it up again");
+            self.set_record_damaged(true);
+        }
+        self.record_damaged()
+    }
+
+    pub(crate) fn start_record_over(&self) -> Result<()> {
+        let retired = self.ledgers.retire();
+        DeviceState::set_aside(&self.state_path()).map_err(plane_error)?;
+        drop(retired);
+        self.set_record_damaged(false);
+        self.state().map(drop)
     }
 
     /// The gateway tokens held in memory.
@@ -859,7 +894,13 @@ pub fn gateway_tokens(
     };
     let mut held = read(&request.tokens)?;
     let mut pending = read(&request.pending)?;
-    let paired = plane.state()?.paired_gateway().map_err(plane_error)?;
+    let paired = match plane
+        .state()
+        .and_then(|state| state.paired_gateway().map_err(plane_error))
+    {
+        Err(error) if plane.blames_the_record(&error) => None,
+        read => read?,
+    };
     if let Some(row) = &paired
         && let Some(token) = pending.get(&row.gateway_id).copied()
         && row.writer_token == Some(*token.hash().as_bytes())

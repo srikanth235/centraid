@@ -111,6 +111,9 @@ catalog! {
     plain card_unsettled_reason = ("A restore didn’t finish, so this phone is read-only until it answers.", "A restore didn’t finish, so this phone is read-only until it answers.");
     plain card_restoring = ("Restoring", "Restoring");
     plain card_damaged = ("Your vault needs restoring", "Your vault needs restoring");
+    plain card_record_damaged = ("Set up backup again", "Set up backup again");
+    plain card_record_damaged_reason = ("This phone can’t read its backup record. Your vault is fine.", "This phone can’t read its backup record. Your vault is fine.");
+    plain card_record_damaged_action = ("Set up backup", "Set up backup");
     plain card_newest_damaged = ("Your newest backup is damaged", "Your newest backup is damaged");
     plain card_newest_damaged_reason = ("Your vault isn’t affected. Back up again to replace it.", "Your vault isn’t affected. Back up again to replace it.");
     plain card_unknown_reason = ("{name} doesn’t recognize this phone any more.", "{name} doesn’t recognize this phone any more.");
