@@ -885,6 +885,8 @@ impl Retry {
 pub struct Contact {
     tries: usize,
     reach: Retry,
+    /// A gateway that answers and takes nothing, paused or busy, is asked again in its turn too.
+    held: Retry,
     /// Writing the gateway's address where a new phone finds it. The relays that keep it can be
     /// out of reach while the gateway itself answers.
     pub address: Retry,
@@ -900,6 +902,7 @@ impl Contact {
 
     pub fn try_now(&mut self) {
         self.reach = Retry::default();
+        self.held = Retry::default();
         self.address = Retry::default();
     }
 
@@ -912,7 +915,16 @@ impl Contact {
     }
 
     pub fn retry_after(&self) -> Option<std::time::Duration> {
-        self.reach.after()
+        self.reach.after().or_else(|| self.held.after())
+    }
+
+    /// A pass ended. One wait is one miss, however many passes met it.
+    pub fn ended(&mut self, held: bool) {
+        if !held {
+            self.held = Retry::default();
+        } else if self.held.due() {
+            self.held.missed();
+        }
     }
 
     fn answered(&mut self, gateway_id: &str, client: &Client) {

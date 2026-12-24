@@ -361,6 +361,33 @@ fn photos_come_in_while_the_backup_device_is_off_and_it_is_tried_once() {
 }
 
 #[test]
+fn a_paused_backup_device_is_asked_again_until_it_takes_the_change() {
+    use centraid_gateway::server::operator::{self, Verb};
+    let home = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    pair(&phone, &home);
+    assert_eq!(drain(&phone, at_home()).retry_after_ms, 0);
+    let shared = home.spawned.shared();
+    operator::run(shared, &vault_id(), Verb::Freeze, false).expect("freezes");
+    discover(&phone, 1);
+    import(&phone, &drain(&phone, at_home()).need_bytes[0], 512);
+    let refused = drain(&phone, at_home());
+    assert!(refused.retry_after_ms > 0, "{refused:?}");
+    assert!(standing(&phone).destinations[0].reach_state == wire::DestinationReach::Frozen as i32);
+    operator::run(shared, &vault_id(), Verb::Unfreeze, false).expect("unfreezes");
+    let taken = drain(
+        &phone,
+        wire::DrainRequest {
+            reach_now: false,
+            ..at_home()
+        },
+    );
+    assert_eq!(taken.stopped, wire::DrainStop::Empty as i32, "{taken:?}");
+    assert_eq!(taken.retry_after_ms, 0);
+}
+
+#[test]
 fn a_phone_that_does_not_know_whether_its_backup_device_answers_brings_photos_in_first() {
     let home = gateway();
     let dir = tempfile::tempdir().expect("a directory");
