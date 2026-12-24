@@ -251,6 +251,11 @@ pub(super) fn uncertain(status: &wire::FollowStatus) -> bool {
         || status.blocked != 0
 }
 
+/// A reading that ended without everything; one still under way has not fallen short.
+pub(super) fn fell_short(status: &wire::FollowStatus) -> bool {
+    status.incomplete && (!status.more || status.limited)
+}
+
 /// The sentence a partial or doubted pass leaves, in the words every store shares.
 #[must_use]
 pub fn partial(status: &wire::FollowStatus, system: &str) -> Option<String> {
@@ -259,7 +264,7 @@ pub fn partial(status: &wire::FollowStatus, system: &str) -> Option<String> {
             &words::doubted_status(EN),
             &[("source", &source(system))],
         ))
-    } else if status.incomplete {
+    } else if fell_short(status) {
         Some(fill(
             &words::incomplete_status(EN),
             &[("source", &source(system))],

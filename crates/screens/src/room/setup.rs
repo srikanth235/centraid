@@ -205,7 +205,7 @@ pub(super) fn link_of(status: Option<&wire::FollowStatus>, store: &str, has: boo
     );
     let following = status.is_some_and(|status| status.enrolled) && !refused;
     let doubted = status.is_some_and(|status| {
-        status.incomplete
+        follow::fell_short(status)
             || status.doubted > 0
             || (store == "health" && (!status.refused.is_empty() || status.background_refused))
     });
@@ -776,6 +776,18 @@ mod tests {
             ..wire::FollowStatus::default()
         };
         assert_eq!(link_of(Some(&health), "health", false), Some(Link::Partly));
+        let mut photos = wire::FollowStatus {
+            enrolled: true,
+            incomplete: true,
+            more: true,
+            ..wire::FollowStatus::default()
+        };
+        assert_eq!(
+            link_of(Some(&photos), "photos", false),
+            Some(Link::Connected)
+        );
+        photos.more = false;
+        assert_eq!(link_of(Some(&photos), "photos", false), Some(Link::Partly));
         assert_eq!(link_of(None, "calendar", true), Some(Link::Held));
         assert_eq!(link_of(None, "calendar", false), Some(Link::Off));
         let refused = wire::FollowStatus {

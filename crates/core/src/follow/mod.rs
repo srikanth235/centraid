@@ -111,6 +111,7 @@ struct Report {
     refused: Vec<String>,
     background_refused: bool,
     limited: bool,
+    more: bool,
     /// Record count across pages in the active Camera Roll traversal.
     camera_roll_pages: Option<u32>,
 }
@@ -937,6 +938,7 @@ impl crate::handle::HandleState {
             background_refused: report.background_refused,
             asking,
             limited: report.limited,
+            more: report.more,
         }
     }
 
@@ -1320,13 +1322,15 @@ impl crate::handle::HandleState {
         if landed && !camera_roll_has_more && !files_has_more {
             self.follow_read(store, request.ask_id)?;
         }
-        if camera_roll_has_more && !response.declined {
-            self.follower.lock().queued.insert(store);
-        }
-        if files_has_more && !response.declined {
-            self.follower.lock().queued.insert(store);
-        }
-        let queued = self.follower.lock().queued.remove(&store);
+        let queued = {
+            let mut inner = self.follower.lock();
+            let more = (camera_roll_has_more || files_has_more) && !response.declined;
+            inner.reports.entry(store).or_default().more = more;
+            if more {
+                inner.queued.insert(store);
+            }
+            inner.queued.remove(&store)
+        };
         if queued && self.follow_enrolled(store) {
             let ask = self.follow_ask(store, false)?;
             self.follow_push(ask);

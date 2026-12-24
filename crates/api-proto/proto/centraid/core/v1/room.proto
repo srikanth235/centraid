@@ -2838,6 +2838,8 @@ message FollowStatus {
   bool asking = 9;
   // The member lets Centraid see only some of the store (`FOLLOW_GRANT_LIMITED`).
   bool limited = 10;
+  // The reading has not ended: its next page is asked for. `incomplete` then means "not yet".
+  bool more = 11;
 }
 
 // THE SHARE-IN DRAIN (app-plane §10, D2): file what the share extension and the receiver left in
