@@ -905,6 +905,7 @@ public fun ProgressStatusLine(
         }
         if (permille != null) {
             KitProgressBar(
+                label = sentence,
                 fraction = permille.coerceIn(0, 1000) / 1000f,
                 ink = "textSoft",
                 modifier = Modifier.padding(top = 4.dp),

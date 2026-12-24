@@ -79,6 +79,7 @@ public fun BackupCheckScreen(
                         }
                         if (running) {
                             KitProgressBar(
+                                label = state.heading,
                                 fraction = state.fraction,
                                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp).testTag(BackupCheckControls.BAR),
                                 height = 6.dp,

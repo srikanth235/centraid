@@ -310,7 +310,7 @@ struct BackupHomeView: View {
             }
             if card.running {
                 if card.progressKnown {
-                    KitProgressBar(fraction: Double(card.progressFraction), height: 6, fill: Surface.ink)
+                    KitProgressBar(label: card.title, fraction: Double(card.progressFraction), height: 6, fill: Surface.ink)
                         .accessibilityIdentifier("backup-progress")
                 } else {
                     KitSpinner(label: "")

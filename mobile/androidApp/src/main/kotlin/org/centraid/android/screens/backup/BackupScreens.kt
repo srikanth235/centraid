@@ -383,7 +383,7 @@ private fun StatusCard(card: BackupCard, model: BackupHomeData, onEvent: (Backup
         }
         if (card.running) {
             if (card.progress_known) {
-                Box(Modifier.testTag("backup-progress")) { KitProgressBar(card.progress_fraction, height = 6.dp, fill = Surface.ink) }
+                Box(Modifier.testTag("backup-progress")) { KitProgressBar(card.title, card.progress_fraction, height = 6.dp, fill = Surface.ink) }
             } else {
                 KitSpinner("")
             }
