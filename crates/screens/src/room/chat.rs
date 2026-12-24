@@ -501,8 +501,9 @@ fn thread_hits(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
         }
     }
     let mut rows = Vec::new();
-    for hit in &hits {
-        let Some(thread) = threads.get(&hit.id) else {
+    let mut today = Vec::new();
+    for hit in hits {
+        let Some(thread) = threads.remove(&hit.id) else {
             continue;
         };
         let row = blocks::row(
@@ -511,19 +512,48 @@ fn thread_hits(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
             &thread.title,
             Handler::OpenSearchResult(format!("chat/{}", hit.id)),
         )
-        .meta(&ago(b.door, &thread.at))
         .build();
-        let row = search_view::explained(row, hit);
-        rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(row))));
+        rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(
+            dated_hit(b.door, &row, &thread.at, &hit),
+        ))));
+        if day_section(b.door, &thread.at) == 0 {
+            today.push((row, thread.at, hit));
+        }
     }
     if rows.is_empty() {
         return Vec::new();
+    }
+    if !today.is_empty() {
+        b.clock(move |door, room| {
+            for (row, at, hit) in &today {
+                if let Some(drawn) = blocks::row_of(room, &row.selector_id) {
+                    let said = dated_hit(door, row, at, hit);
+                    drawn.meta = said.meta;
+                    drawn.meta_highlights = said.meta_highlights;
+                }
+            }
+        });
     }
     let mut section = blocks::section(&mut b.sel, "search/section/rows", "").blocks(rows);
     if b.ui.search_next().is_some() {
         section = section.next_page(&mut b.sel, "search/more");
     }
     vec![section.into_block()]
+}
+
+fn dated_hit(
+    door: &dyn Door,
+    row: &wire::RoomRow,
+    at: &str,
+    hit: &centraid_search::Target,
+) -> wire::RoomRow {
+    search_view::explained(
+        wire::RoomRow {
+            meta: ago(door, at),
+            ..row.clone()
+        },
+        hit,
+    )
 }
 
 /// CHAT'S LIST OF CHATS, drawn over the current conversation: search, New chat, then the chats by
@@ -1558,7 +1588,8 @@ mod scope_tests {
         let mut ui = super::super::ui::Ui::default();
         let mut build = Build::new(&mut ui, &NoReader, 1);
         history.load(&mut build, "thread", i64::MAX, 1).unwrap();
-        let (_, reads, _, failed) = build.into_parts();
+        let parts = build.into_parts();
+        let (reads, failed) = (parts.reads, parts.read_failed);
         assert!(!failed);
         for table in ["message", "message_part", "entity"] {
             assert!(reads.intersects([table]));

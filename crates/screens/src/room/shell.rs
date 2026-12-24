@@ -118,13 +118,24 @@ pub(super) type Line = (wire::BackupLine, reading::Reading, i64);
 
 pub(super) fn the_line(door: &dyn super::door::Door) -> Result<Line, String> {
     let status = status_of(door)?;
-    let reading = reading::Reading::from_wire(&status);
+    Ok(line_now(door, reading::Reading::from_wire(&status)))
+}
+
+/// The line `reading` makes now.
+pub(super) fn line_now(door: &dyn super::door::Door, reading: reading::Reading) -> Line {
     let now = door.now_ms();
-    Ok((
+    (
         line::line(EN, Some(&reading), reading.frozen, false, now),
         reading,
         now,
-    ))
+    )
+}
+
+/// Whether `said` tells how long ago the last backup was.
+pub(super) fn tells_ago(said: &str, (_, reading, now): &Line) -> bool {
+    reading
+        .last_ack_ms
+        .is_some_and(|at| said.contains(&line::ago(EN, at, *now)))
 }
 
 /// "21 of 156 photos" while photos still come in, the same count Home and Backup say.
@@ -141,6 +152,7 @@ pub(super) fn tone_of(tone: i32) -> wire::RoomTone {
     }
 }
 
+const BACKUP_ROW: &str = "row/backup";
 const CHOICE_WORD_MAX: usize = 12;
 const CHOICE_SEGMENTS_MAX: usize = 3;
 
@@ -280,12 +292,22 @@ impl RoomScreen for Settings {
         .chevron()
         .trailing(&details_value, wire::RoomTone::Unspecified)
         .into_block();
-        let backup_meta = the_line(b.door)
-            .map(|(line, ..)| line.sentence)
+        let backup_line = the_line(b.door).ok();
+        let backup_meta = backup_line
+            .as_ref()
+            .map(|(line, ..)| line.sentence.clone())
             .unwrap_or_default();
+        if let Some(line) = backup_line.filter(|line| tells_ago(&backup_meta, line)) {
+            b.clock(move |door, room| {
+                let (line, ..) = line_now(door, line.1.clone());
+                if let Some(row) = blocks::row_of(room, BACKUP_ROW) {
+                    row.meta = line.sentence;
+                }
+            });
+        }
         let backup_row = blocks::row(
             &mut b.sel,
-            "row/backup",
+            BACKUP_ROW,
             &settings_words::settings_backup(EN),
             Handler::Tag(OPEN_BACKUP.to_owned()),
         )
@@ -646,7 +668,244 @@ fn open_backup_page(route: wire::Route) -> Outcome {
 
 #[cfg(test)]
 mod tests {
-    use super::choice_needs_menu;
+    use std::cell::{Cell, RefCell};
+
+    use super::super::around::tests::{made, vault};
+    use super::super::door::{Done, Door, Refused};
+    use super::super::rooms::Rooms;
+    use super::super::selector::Act;
+    use super::*;
+
+    const MINUTE_MS: i64 = 60_000;
+
+    struct Phone {
+        path: std::path::PathBuf,
+        now: Cell<i64>,
+        acked: i64,
+        found: String,
+        asked: RefCell<Vec<&'static str>>,
+    }
+
+    impl Phone {
+        fn new(handle: &centraid_core::Handle) -> Self {
+            let (path, now) = handle
+                .with_vault(|vault| Ok((vault.path().to_owned(), vault.clock().now_ms())))
+                .expect("a vault");
+            Self {
+                path,
+                now: Cell::new(now + 2 * MINUTE_MS),
+                acked: now,
+                found: String::new(),
+                asked: RefCell::default(),
+            }
+        }
+    }
+
+    impl Door for Phone {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _: &Act) -> Result<Done, Refused> {
+            unreachable!("looking does not act")
+        }
+
+        fn undo(&self) -> Result<Done, Refused> {
+            unreachable!("looking does not undo")
+        }
+
+        fn now_ms(&self) -> i64 {
+            self.now.get()
+        }
+
+        fn device_get(&self, _: &str) -> Option<String> {
+            self.asked.borrow_mut().push("device");
+            None
+        }
+
+        fn reader(&self) -> Result<centraid_domain::read::Reader, Refused> {
+            self.asked.borrow_mut().push("vault");
+            centraid_domain::read::Reader::open(&self.path).map_err(Refused::unread)
+        }
+
+        fn call(&self, request: &wire::Request) -> Result<wire::Response, Refused> {
+            self.asked.borrow_mut().push("core");
+            let Some(wire::request::Kind::BackupStatus(_)) = &request.kind else {
+                return Err(Refused("not asked here".to_owned()));
+            };
+            Ok(wire::Response {
+                kind: Some(wire::response::Kind::BackupStatus(
+                    wire::BackupStatusResponse {
+                        acked_at_ms: Some(self.acked),
+                        destinations: vec![wire::Destination {
+                            gateway_id: "study".to_owned(),
+                            label: "Study computer".to_owned(),
+                            last_seen_ms: self.acked,
+                            last_ack_ms: self.acked,
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    },
+                )),
+            })
+        }
+
+        fn search_latest(
+            &self,
+            _: &centraid_search::runner::Job,
+        ) -> Option<centraid_search::runner::Status> {
+            self.asked.borrow_mut().push("search");
+            Some(centraid_search::runner::Status::Ready(Ok(
+                centraid_search::runner::Batch {
+                    page: centraid_search::Page {
+                        rows: vec![centraid_search::Target {
+                            entity: "thread".to_owned(),
+                            id: self.found.clone(),
+                            ..Default::default()
+                        }],
+                        next: None,
+                    },
+                    corrected: String::new(),
+                    indexing: false,
+                    scope: String::new(),
+                },
+            )))
+        }
+    }
+
+    fn minute() -> wire::RoomEvent {
+        wire::RoomEvent {
+            kind: Some(wire::room_event::Kind::Minute(wire::RoomMinute {})),
+        }
+    }
+
+    /// Opens `key`, lets the minutes pass that turn `says` into each of `then`, and checks that
+    /// only those are drawn and that nothing is read again for any of them.
+    fn ages(
+        rooms: &mut Rooms,
+        phone: &Phone,
+        opened: &wire::RoomShown,
+        says: &str,
+        then: &[(i64, &str)],
+    ) {
+        let text = |shown: &wire::RoomShown| format!("{:?}", shown.room);
+        assert!(text(opened).contains(says), "{}", text(opened));
+        assert!(opened.room.as_ref().is_some_and(|room| room.tells_time));
+        phone.asked.borrow_mut().clear();
+        let mut tick = |after: i64| {
+            phone.now.set(phone.now.get() + after);
+            rooms
+                .event(phone, opened.instance, &minute())
+                .expect("the minute is taken")
+                .map(|shown| text(&shown.wire()))
+        };
+        assert_eq!(tick(1), None, "no word changed");
+        for (after, said) in then {
+            let shown = tick(*after).expect("the words changed");
+            assert!(shown.contains(said) && !shown.contains(says), "{shown}");
+            assert_eq!(tick(1), None, "said once");
+        }
+        assert_eq!(*phone.asked.borrow(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_page_says_how_long_ago_the_backup_was_each_minute_without_reading_again() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let handle = vault(dir.path(), "aging");
+        made(
+            &handle,
+            "note.create",
+            serde_json::json!({ "title": "Plans", "body": "" }),
+        );
+        for (key, registry) in [
+            (HOME, super::super::home::registry()),
+            (SETTINGS, registry()),
+            (
+                super::super::setup::COURTYARD,
+                super::super::setup::registry(),
+            ),
+        ] {
+            let phone = Phone::new(&handle);
+            let mut rooms = Rooms::new(registry);
+            let opened = rooms.open(&phone, key, "main", true).expect(key).wire();
+            ages(
+                &mut rooms,
+                &phone,
+                &opened,
+                "Backed up 2 minutes ago",
+                &[
+                    (MINUTE_MS, "Backed up 3 minutes ago"),
+                    (57 * MINUTE_MS, "Backed up 1 hour ago"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn a_chat_found_by_search_says_how_long_ago_it_was_each_minute() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let handle = vault(dir.path(), "aging-chat");
+        let saved = handle
+            .command(
+                "thread.save_turn",
+                &serde_json::json!({ "turn": {
+                    "question": { "text": "plan the trip" },
+                    "answer": { "outcome": "answered", "text": "ok" }
+                } }),
+                "turn",
+            )
+            .expect("a chat");
+        let phone = Phone {
+            found: saved.output["thread_id"]
+                .as_str()
+                .expect("its id")
+                .to_owned(),
+            ..Phone::new(&handle)
+        };
+        let mut rooms = Rooms::new(super::super::chat::registry());
+        let shown = rooms
+            .open(&phone, super::super::chat::THREADS, "main", true)
+            .expect("the chats")
+            .wire();
+        assert!(!shown.room.as_ref().is_some_and(|room| room.tells_time));
+        let mut send = |shown: &wire::RoomShown, kind| {
+            rooms
+                .event(
+                    &phone,
+                    shown.instance,
+                    &wire::RoomEvent { kind: Some(kind) },
+                )
+                .expect("taken")
+                .expect("shown")
+                .wire()
+        };
+        let field = |shown: &wire::RoomShown| {
+            let room = shown.room.as_ref().expect("a room");
+            room.search.as_ref().expect("a search").selector_id.clone()
+        };
+        let opened = send(
+            &shown,
+            wire::room_event::Kind::Tap(wire::RoomTap {
+                selector_id: field(&shown),
+                ..Default::default()
+            }),
+        );
+        let found = send(
+            &opened,
+            wire::room_event::Kind::Change(wire::RoomChange {
+                selector_id: field(&opened),
+                seq: 1,
+                value: Some(wire::room_change::Value::Text("trip".to_owned())),
+            }),
+        );
+        ages(
+            &mut rooms,
+            &phone,
+            &found,
+            "2 min ago",
+            &[(MINUTE_MS, "3 min ago"), (57 * MINUTE_MS, "1 hr ago")],
+        );
+    }
 
     fn options(texts: &[&str]) -> Vec<(&'static str, String)> {
         texts.iter().map(|text| ("v", (*text).to_owned())).collect()

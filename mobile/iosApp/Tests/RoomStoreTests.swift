@@ -9,6 +9,7 @@ import PDFKit
 import Photos
 import UIKit
 import XCTest
+import os
 @testable import CentraidApp
 
 @MainActor
@@ -1493,6 +1494,34 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertNil(store.sheet)
         XCTAssertEqual(store.currentStack.map(\.room.key), ["locker"])
         XCTAssertNil(store.lockTimer)
+    }
+
+    func testTheFrontRoomThatSaysHowLongAgoIsAskedWhenItComesInFrontAndEachMinuteAfter() async {
+        var home = shown(instance: 1, depth: 1, key: "home", secure: false, transition: .replace, revision: 1)
+        home.room.tellsTime = true
+        let note = shown(instance: 2, depth: 2, key: "notes/a", secure: false, transition: .push, revision: 2)
+        let sent = OSAllocatedUnfairLock(initialState: [UInt64]())
+        let core = RoomEffectTestCore { request in
+            if case .send(let send)? = request.kind, case .minute? = send.event.kind {
+                sent.withLock { $0.append(send.instance) }
+            }
+            return .init()
+        }
+        let store = RoomStore(core: core)
+        store.apply(home)
+        XCTAssertEqual(store.agingInstance, 1)
+
+        let waits = OSAllocatedUnfairLock(initialState: 0)
+        store.waitForMinute = {
+            let count = waits.withLock { $0 += 1; return $0 }
+            if count == 3 { throw CancellationError() }
+        }
+        await store.keepTime(of: 1)
+        XCTAssertEqual(sent.withLock { $0 }, [1, 1, 1])
+        XCTAssertNil(store.notice)
+
+        store.apply(note)
+        XCTAssertNil(store.agingInstance, "the page over it says no such time")
     }
 
     func testBackgroundDismissesPresentationsBeforeCoreLifecycleReturns() {

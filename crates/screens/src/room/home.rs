@@ -893,20 +893,20 @@ impl Home {
 }
 
 /// Where the vault stands, said under its name: the words, their tone and the one verb.
-fn backup_status(line: Option<shell::Line>) -> (String, wire::RoomTone, String) {
+fn backup_status(line: Option<&shell::Line>) -> (String, wire::RoomTone, String) {
     let none = (String::new(), wire::RoomTone::Neutral, String::new());
     let Some((line, reading, now)) = line else {
         return none;
     };
     if !reading.destinations.is_empty() {
         let tone = status_tone(line.tone, reading.restoring.as_ref());
-        return (line.status, tone, String::new());
+        return (line.status.clone(), tone, String::new());
     }
-    let stopped = crate::backup::line::kept_copy(&reading).is_some();
-    if stopped || crate::backup::line::pair_owed(&reading, now) {
+    let stopped = crate::backup::line::kept_copy(reading).is_some();
+    if stopped || crate::backup::line::pair_owed(reading, *now) {
         (
             if stopped {
-                line.status
+                line.status.clone()
             } else {
                 home_words::home_backup_unpaired_status(EN)
             },
@@ -1081,7 +1081,18 @@ impl RoomScreen for Home {
             .as_ref()
             .filter(|_| day_one)
             .and_then(|state| setup::card(b, state));
-        let (status, status_tone, status_verb) = backup_status(line);
+        let (status, status_tone, status_verb) = backup_status(line.as_ref());
+        if let Some(line) = line.filter(|line| shell::tells_ago(&status, line)) {
+            b.clock(move |door, room| {
+                let line = shell::line_now(door, line.1.clone());
+                if let Some(lockup) = room.header.as_mut().and_then(|h| h.lockup.as_mut()) {
+                    let (status, tone, verb) = backup_status(Some(&line));
+                    lockup.status = status;
+                    lockup.status_tone = tone as i32;
+                    lockup.status_verb = verb;
+                }
+            });
+        }
         let mut lockup = wire::RoomLockup {
             status_selector_id: if status.is_empty() {
                 String::new()
@@ -1247,7 +1258,7 @@ mod tests {
                 ..Default::default()
             });
             let line = crate::backup::line::line(EN, Some(&reading), false, false, 2_000);
-            backup_status(Some((line, reading, 2_000)))
+            backup_status(Some(&(line, reading, 2_000)))
         };
         assert_eq!(
             said(Some(1_000)),

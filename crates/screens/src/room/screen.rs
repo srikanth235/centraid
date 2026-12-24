@@ -199,6 +199,19 @@ pub struct Build<'a> {
     reads: ReadContext,
     watched: std::collections::BTreeSet<&'static str>,
     read_failed: bool,
+    clocks: Vec<Clock>,
+}
+
+/// Says one time on a built room again, as of the door's now.
+pub(super) type Clock = Box<dyn Fn(&dyn Door, &mut wire::Room) + Send>;
+
+/// What a build leaves the runtime beside the room.
+pub(super) struct Parts {
+    pub sel: Sel,
+    pub reads: ReadContext,
+    pub watched: BTreeSet<&'static str>,
+    pub read_failed: bool,
+    pub clocks: Vec<Clock>,
 }
 
 #[derive(Clone, Copy)]
@@ -253,7 +266,14 @@ impl<'a> Build<'a> {
             reads: ReadContext::new(),
             watched: std::collections::BTreeSet::new(),
             read_failed: false,
+            clocks: Vec::new(),
         }
+    }
+
+    /// The room says how long ago something was. `say` puts it on the built room again each minute,
+    /// from what this build read, so it must not read the vault.
+    pub fn clock(&mut self, say: impl Fn(&dyn Door, &mut wire::Room) + Send + 'static) {
+        self.clocks.push(Box::new(say));
     }
 
     /// What the back key names: the page below this one, else `fallback` (a page opened alone).
@@ -383,15 +403,14 @@ impl<'a> Build<'a> {
         self.watched.extend(tables.iter().copied());
     }
 
-    pub(super) fn into_parts(
-        self,
-    ) -> (
-        Sel,
-        ReadContext,
-        std::collections::BTreeSet<&'static str>,
-        bool,
-    ) {
-        (self.sel, self.reads, self.watched, self.read_failed)
+    pub(super) fn into_parts(self) -> Parts {
+        Parts {
+            sel: self.sel,
+            reads: self.reads,
+            watched: self.watched,
+            read_failed: self.read_failed,
+            clocks: self.clocks,
+        }
     }
 }
 

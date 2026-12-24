@@ -12,7 +12,9 @@ use wire::room_event::Kind as E;
 use zeroize::Zeroize;
 
 use super::door::Door;
-use super::screen::{Build, Event, Input, Nav, Offer, Outcome, Registry, RoomScreen, Status};
+use super::screen::{
+    Build, Clock, Event, Input, Nav, Offer, Outcome, Parts, Registry, RoomScreen, Status,
+};
 use super::selector::{Handler, HandlerMap, RoomError};
 use super::ui::{Place, Scroll, Ui};
 
@@ -260,6 +262,8 @@ struct Entry {
     offer: Option<(u64, Offer)>,
     preserve_status_on_read_failure: bool,
     last: Option<wire::Room>,
+    /// The times `last` says.
+    clocks: Vec<Clock>,
     pending: BTreeMap<u64, String>,
     deferred_effect_results: Vec<wire::ShellEffectResult>,
     outbox: Vec<wire::ShellEffect>,
@@ -464,6 +468,7 @@ impl Rooms {
             offer: None,
             preserve_status_on_read_failure: false,
             last: None,
+            clocks: Vec::new(),
             pending: BTreeMap::new(),
             deferred_effect_results: Vec::new(),
             outbox: Vec::new(),
@@ -700,6 +705,9 @@ impl Rooms {
             }
             return Ok(None);
         }
+        if let Some(E::Minute(_)) = &event.kind {
+            return Ok(self.minute(door, &tab));
+        }
         let undo_generation = door.undo_generation();
         let (prior_status, prior_status_generation, undo_tap) = {
             let entry = &self.stacks[&tab][at];
@@ -817,6 +825,23 @@ impl Rooms {
             Then::Go(Nav::Stay) => Ok(None),
             Then::Go(nav) => self.navigate(door, &tab, at, nav).map(Some),
         }
+    }
+
+    /// The times on `tab`'s top room, said again from what it last read.
+    fn minute(&mut self, door: &dyn Door, tab: &str) -> Option<Shown> {
+        let entry = self.stacks.get_mut(tab)?.last_mut()?;
+        let last = entry.last.as_mut()?;
+        // The member has moved about the page since it came back to its place.
+        last.restore = None;
+        let mut told = last.clone();
+        for clock in &entry.clocks {
+            clock(door, &mut told);
+        }
+        if told == *last {
+            return None;
+        }
+        *last = told;
+        Some(self.shown(tab, Move::Reload))
     }
 
     /// Where an event in a room opened from Home's plus leads: Locker's wall opens the new item it
@@ -1639,7 +1664,7 @@ fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
             ),
             None => Then::Nothing,
         },
-        None => Then::Nothing,
+        Some(E::Minute(_)) | None => Then::Nothing,
     }
 }
 
@@ -2257,6 +2282,7 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         room.hue_key.clone_from(&entry.hue_key);
         entry.handlers = handlers;
         entry.last = Some(room);
+        entry.clocks.clear();
         return Ok(());
     }
     let mut build = Build::new(&mut entry.ui, door, entry.depth);
@@ -2265,7 +2291,13 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
     if room.hue_key.is_empty() {
         room.hue_key.clone_from(&entry.hue_key);
     }
-    let (mut sel, reads, mut watched, read_failed) = build.into_parts();
+    let Parts {
+        mut sel,
+        reads,
+        mut watched,
+        read_failed,
+        clocks,
+    } = build.into_parts();
     super::selecting::dress(&mut room, &sel, &entry.ui);
     // No vault is in front yet, so a read that failed has not been answered: the room loads until the
     // shelf says one is, and is then built again.
@@ -2442,7 +2474,9 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
     entry.handlers = handlers;
     entry.reads = reads;
     entry.watched = watched;
+    room.tells_time = !clocks.is_empty();
     entry.last = Some(room);
+    entry.clocks = clocks;
     Ok(())
 }
 
@@ -2911,6 +2945,104 @@ mod hue_tests {
             assert!(matches!(room.state, Some(wire::room::State::Ready(_))));
             let shown = field(&room);
             assert_eq!((shown.term.as_str(), shown.accepted_seq), ("coffee", 4));
+        }
+    }
+
+    struct Dated;
+
+    impl RoomScreen for Dated {
+        fn key(&self) -> String {
+            "dated".to_owned()
+        }
+
+        fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+            b.clock(|door, room| {
+                if let Some(header) = room.header.as_mut() {
+                    header.subtitle = format!("{} hours", door.now_ms() / 3_600_000);
+                }
+            });
+            crate::room::frame::room(wire::RoomKind::AppPlace, &self.key())
+                .subtitle(&format!("{} hours", b.door.now_ms() / 3_600_000))
+                .ready(Vec::new())
+                .build()
+        }
+    }
+
+    struct Undated;
+
+    impl RoomScreen for Undated {
+        fn key(&self) -> String {
+            "undated".to_owned()
+        }
+
+        fn build(&mut self, _: &mut Build<'_>) -> wire::Room {
+            crate::room::frame::room(wire::RoomKind::AppPlace, &self.key())
+                .ready(Vec::new())
+                .build()
+        }
+    }
+
+    #[derive(Default)]
+    struct WallClock(std::cell::Cell<i64>);
+
+    impl Door for WallClock {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _: &Act) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn undo(&self) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn now_ms(&self) -> i64 {
+            self.0.get()
+        }
+    }
+
+    #[test]
+    fn a_minute_moves_only_the_times_of_the_page_on_top_and_never_the_page() {
+        let mut rooms = Rooms::new(
+            Registry::new()
+                .exact("dated", || Box::new(Dated))
+                .exact("undated", || Box::new(Undated)),
+        );
+        let door = WallClock::default();
+        let minute = wire::RoomEvent {
+            kind: Some(wire::room_event::Kind::Minute(wire::RoomMinute {})),
+        };
+        let dated = rooms.open(&door, "dated", "main", true).expect("open");
+        assert!(dated.room.tells_time);
+        let entry = &mut rooms.stacks.get_mut("main").expect("a stack")[0];
+        entry.last.as_mut().expect("drawn").restore = Some(wire::RoomPlace::default());
+
+        door.0.set(3_600_000);
+        let shown = rooms
+            .event(&door, dated.instance, &minute)
+            .expect("taken")
+            .expect("the time moved");
+        assert_eq!(shown.room.header.expect("a header").subtitle, "1 hours");
+        assert_eq!(shown.room.restore, None, "the page stays where it is");
+        assert!(
+            rooms
+                .event(&door, dated.instance, &minute)
+                .expect("taken")
+                .is_none()
+        );
+
+        let undated = rooms.open(&door, "undated", "main", false).expect("open");
+        assert!(!undated.room.tells_time);
+        door.0.set(7_200_000);
+        for instance in [dated.instance, undated.instance] {
+            assert!(
+                rooms
+                    .event(&door, instance, &minute)
+                    .expect("taken")
+                    .is_none()
+            );
         }
     }
 
