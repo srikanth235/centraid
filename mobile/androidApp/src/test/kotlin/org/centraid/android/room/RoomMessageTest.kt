@@ -4,12 +4,15 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.Room
@@ -21,6 +24,8 @@ import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomStatusLine
 import centraid.core.v1.RoomTab
+import centraid.core.v1.StatusKind
+import org.centraid.design.CentraidGeometry
 import org.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -118,6 +123,44 @@ class RoomMessageTest {
         val foot = rule.onNodeWithTag("room-scroll-content").getUnclippedBoundsInRoot().bottom
         val message = rule.onNodeWithTag("room-status-line").getUnclippedBoundsInRoot()
         assertTrue(message.bottom <= foot && message.bottom >= foot - 48.dp)
+    }
+
+    @Test
+    fun aMessageThatWentStaysGoneWhenAPageOverItsRoomClosesAndANewOneShows() {
+        var covered by mutableStateOf(false)
+        var status by mutableStateOf(RoomStatusLine(sentence = "Note added", kind = StatusKind.STATUS_KIND_DONE, seq = 1))
+        rule.setContent {
+            val places = rememberSaveableStateHolder()
+            CentraidTheme(dark = false) {
+                if (!covered) {
+                    places.SaveableStateProvider("rooms") {
+                        RoomView(room = page.copy(status_line = status), onTap = {}, onChange = {})
+                    }
+                }
+            }
+        }
+        val message = rule.onNodeWithTag("room-status-line")
+        fun coverAndReturn() {
+            covered = true
+            rule.waitForIdle()
+            covered = false
+            rule.waitForIdle()
+        }
+
+        message.assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(CentraidGeometry.STATUS_FADE_SECONDS * 1000L + 1000L)
+        message.assertDoesNotExist()
+        coverAndReturn()
+        message.assertDoesNotExist()
+
+        status = RoomStatusLine(sentence = "Couldn’t add the note.", refused = true, seq = 2)
+        message.assertIsDisplayed()
+        coverAndReturn()
+        message.assertIsDisplayed()
+        message.performTouchInput { swipe(center, center + Offset(0f, 200f)) }
+        message.assertDoesNotExist()
+        coverAndReturn()
+        message.assertDoesNotExist()
     }
 
     @Test
