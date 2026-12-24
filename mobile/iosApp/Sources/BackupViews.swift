@@ -292,8 +292,11 @@ struct BackupHomeView: View {
     /// WHERE THE BACKUP STANDS: a mark, a title, one sentence, the run's bar and at most one button.
     private func statusCard(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
         let card = model.card
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
+            layout {
                 CentraidIconView(iconKey: card.mark, tint: tint(card.tone), size: 20 * markScale)
                     .frame(width: 40 * markScale, height: 40 * markScale)
                     .background(ground(card.tone), in: Circle())
@@ -305,6 +308,9 @@ struct BackupHomeView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     sentence(card.sentence, id: "backup-card-sentence")
+                    if !card.note.isEmpty {
+                        sentence(card.note, id: "backup-card-note").padding(.top, 4)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

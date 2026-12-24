@@ -132,6 +132,53 @@ fn a_seed_that_arrived_from_elsewhere_is_sent_to_restore_first_and_the_restore_o
 }
 
 #[test]
+fn a_new_vault_beside_a_key_from_elsewhere_gets_its_own_key_and_leaves_the_other_alone() {
+    let mut phone = make_phone("ios");
+    let elsewhere = "ab".repeat(64);
+    phone
+        .shell
+        .synced
+        .insert(secrets::SEED_KEY.to_owned(), elsewhere.clone());
+    phone.serve();
+    let state = phone.make();
+    assert_eq!(state.phase, Phase::RestoreFirst as i32);
+    assert_eq!(state.make_new_label, "Make a new vault");
+    assert_eq!(state.restore_label, "Restore my vault");
+    phone.send_make(K::MakeNew(wire::WordsMakeNewTapped {}));
+    phone.serve();
+    let state = phone.make();
+    assert!(state.finished, "{state:?}");
+    assert_eq!(phone.shell.synced.get(secrets::SEED_KEY), Some(&elsewhere));
+    assert!(!phone.shell.device.contains_key(secrets::SEED_SETTLED));
+    let log = phone.keeper.log();
+    let [made] = log.as_slice() else {
+        panic!("one vault is made: {log:?}")
+    };
+    assert!(!made.contains("own=None"), "{made}");
+    let own = phone
+        .shell
+        .synced
+        .iter()
+        .chain(phone.shell.device.iter())
+        .filter(|(key, _)| key.starts_with(secrets::OWN_SEED_PREFIX))
+        .count();
+    assert!(own > 0);
+}
+
+#[test]
+fn a_new_vault_is_made_only_when_restore_first_was_shown() {
+    let mut phone = no_keychain_phone();
+    phone.driver.start();
+    phone.send_make(K::MakeNew(wire::WordsMakeNewTapped {}));
+    phone.serve();
+    assert_eq!(phone.make().make_new_label, "");
+    assert_eq!(
+        phone.keeper.log(),
+        vec!["found own=None name=My vault seed=true".to_owned()]
+    );
+}
+
+#[test]
 fn a_founding_that_is_refused_says_so_and_try_again_founds_on_the_same_words() {
     let mut phone = no_keychain_phone();
     phone

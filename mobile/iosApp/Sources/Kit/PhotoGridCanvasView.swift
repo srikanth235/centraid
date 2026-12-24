@@ -1143,7 +1143,7 @@ private struct PhotoViewerView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
             }
-            if viewer.hasOriginalLoad, !viewer.originalNote.isEmpty {
+            if !viewer.originalNote.isEmpty {
                 let layout = dynamicTypeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
                     : AnyLayout(HStackLayout(spacing: 12))
@@ -1153,17 +1153,19 @@ private struct PhotoViewerView: View {
                         .foregroundStyle(Surface.meta)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Button { callbacks.tap(viewer.originalLoad.selectorID) } label: {
-                        Text(viewer.originalLoad.label)
-                            .kitType(.meta)
-                            .kitStrong()
-                            .foregroundStyle(Surface.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                            .contentShape(Rectangle())
+                    if viewer.hasOriginalLoad {
+                        Button { callbacks.tap(viewer.originalLoad.selectorID) } label: {
+                            Text(viewer.originalLoad.label)
+                                .kitType(.meta)
+                                .kitStrong()
+                                .foregroundStyle(Surface.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(viewer.originalLoad.selectorID)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier(viewer.originalLoad.selectorID)
                 }
                 .padding(.horizontal, CentraidGeometry.pageMargin)
             }

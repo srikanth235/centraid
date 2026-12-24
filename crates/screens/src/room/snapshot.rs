@@ -1592,8 +1592,10 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 if let Some(menu) = &viewer.menu {
                     menu_of(out, depth + 2, menu);
                 }
-                if let Some(load) = &viewer.original_load {
+                if !viewer.original_note.is_empty() {
                     out.line(depth + 2, "original", &[("", q(&viewer.original_note))]);
+                }
+                if let Some(load) = &viewer.original_load {
                     action_of(out, depth + 3, "load", load);
                 }
                 if !viewer.original_error.is_empty() {

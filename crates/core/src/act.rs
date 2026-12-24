@@ -58,7 +58,8 @@ pub(crate) struct Ctx<'a> {
 
 /// Why this vault takes no writes, as the ledger remembers it, so a frozen vault
 /// stays frozen across restarts. A phone that never paired has no ledger and is
-/// never frozen — and asking does not make one.
+/// never frozen — and asking does not make one. A damaged record freezes nothing either: the
+/// vault is whole, and what the member writes in it must be kept.
 ///
 /// # Errors
 /// The ledger's refusal.
@@ -66,7 +67,13 @@ pub(crate) fn read_only(plane: &Plane) -> Result<Option<ReadOnly>> {
     if !plane.state_path().exists() {
         return Ok(None);
     }
-    crate::phone::read_only(&*plane.state()?)
+    match plane
+        .state()
+        .and_then(|state| crate::phone::read_only(&state))
+    {
+        Err(error) if plane.blames_the_record(&error) => Ok(None),
+        read => read,
+    }
 }
 
 /// What a vault that takes no writes answers every one of them with.

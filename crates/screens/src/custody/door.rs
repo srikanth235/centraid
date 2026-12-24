@@ -361,33 +361,6 @@ impl RestoreAnswer {
             credentials_to_store: self.credentials_to_store.clone(),
         }
     }
-
-    /// One answer out of several.
-    #[must_use]
-    pub fn merged(mut answers: Vec<Self>) -> Self {
-        if answers.len() == 1 {
-            return answers.remove(0);
-        }
-        Self {
-            vaults: answers.iter().flat_map(|a| a.vaults.clone()).collect(),
-            gap_scanned: answers.iter().map(|a| a.gap_scanned).sum(),
-            unclaimed: answers.iter().flat_map(|a| a.unclaimed.clone()).collect(),
-            offers: answers.iter().flat_map(|a| a.offers.clone()).collect(),
-            unproven: answers.iter().flat_map(|a| a.unproven.clone()).collect(),
-            unsent: answers.iter().flat_map(|a| a.unsent.clone()).collect(),
-            here: answers.iter().find_map(|a| a.here.clone()),
-            device: answers
-                .iter()
-                .map(|a| a.device.clone())
-                .find(|device| !device.is_empty())
-                .unwrap_or_default(),
-            tokens: answers.iter().flat_map(|a| a.tokens.clone()).collect(),
-            credentials_to_store: answers
-                .iter()
-                .flat_map(|a| a.credentials_to_store.clone())
-                .collect(),
-        }
-    }
 }
 
 /// What a restore asks with: the words (as typed) or the seed this phone holds.

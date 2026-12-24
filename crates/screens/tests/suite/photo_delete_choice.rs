@@ -261,6 +261,38 @@ fn a_video_the_phone_cannot_produce_says_so_under_the_photo() {
 }
 
 #[test]
+fn a_photo_no_backup_has_says_so_and_offers_no_second_try() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-in-no-backup");
+    let photo = add_photo(&handle, None, "photo");
+    let ledger = centraid_vault::backup::state::DeviceState::open_beside(handle.path())
+        .expect("the ledger opens");
+    let hash = centraid_vault::backup::naming::PlaintextHash::of(TINY_PNG);
+    ledger
+        .mark_restore_sources()
+        .expect("this phone has no copy");
+    let said = |handle: &Handle| {
+        let viewer = viewer_of(handle, &photo, true);
+        rendered(&last(send(
+            handle,
+            &viewer,
+            tap("viewer/original-unavailable"),
+        )))
+    };
+    let asking = said(&handle);
+    assert!(asking.contains("Try again"), "{asking}");
+    assert!(!asking.contains("in the backup"), "{asking}");
+
+    ledger
+        .mark_bytestore_missing(&hash)
+        .expect("the gateway has none");
+    let gone = said(&handle);
+    assert!(gone.contains("This photo wasn’t in the backup."), "{gone}");
+    assert!(!gone.contains("Try again"), "{gone}");
+    assert!(!gone.contains("viewer/original-load"), "{gone}");
+}
+
+#[test]
 fn a_trashed_photo_is_a_tile_with_its_days_left_and_opens_to_restore() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "photo-trash-grid");

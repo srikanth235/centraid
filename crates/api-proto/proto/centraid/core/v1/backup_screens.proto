@@ -355,6 +355,8 @@ message BackupCard {
   bool running = 7;
   bool progress_known = 8;
   float progress_fraction = 9;
+  // A quiet second line under the sentence; empty for none.
+  string note = 10;
 }
 
 enum BackupCardAction {

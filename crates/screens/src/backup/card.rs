@@ -31,8 +31,9 @@ fn warning(title: String, sentence: String, action: Act) -> wire::BackupCard {
 
 /// The label of the card's button; empty with none.
 #[must_use]
-pub fn action_label(locale: Locale, action: Act) -> String {
+pub fn action_label(locale: Locale, reading: &Reading, action: Act) -> String {
     match action {
+        Act::Pair if reading.record_damaged => backup_home::card_record_damaged_action(locale),
         Act::BackUpNow => words::backup_now(locale),
         Act::Pair => backup_home::unpaired_action(locale),
         Act::PairAgain => words::backup_card_pair_again(locale),
@@ -81,6 +82,13 @@ pub fn status(
             "AlertCircle",
             Tone::Urgent,
             Act::None,
+        );
+    }
+    if reading.record_damaged {
+        return warning(
+            backup_home::card_record_damaged(locale),
+            backup_home::card_record_damaged_reason(locale),
+            Act::Pair,
         );
     }
     if let Some(sentence) = reading
@@ -214,13 +222,31 @@ pub fn status(
             &[("total", &bytes(reading.total_bytes)), ("when", &when)],
         )
     };
-    card(
+    let mut built = card(
         backup_home::card_backed_up(locale),
         sentence,
         "Check",
         Tone::Good,
         Act::None,
-    )
+    );
+    built.note = absent(locale, reading);
+    built
+}
+
+fn absent(locale: Locale, reading: &Reading) -> String {
+    let words = match (
+        reading.absent_photos,
+        reading.absent_videos,
+        reading.absent_files,
+    ) {
+        (0, 0, 0) => return String::new(),
+        (photos, 0, 0) => backup_home::card_absent_photos(locale, photos),
+        (0, videos, 0) => backup_home::card_absent_videos(locale, videos),
+        (photos, videos, 0) => backup_home::card_absent_both(locale, photos + videos),
+        (photos, videos, files) => backup_home::card_absent_files(locale, photos + videos + files),
+    };
+    let count = reading.absent_photos + reading.absent_videos + reading.absent_files;
+    fill(&words, &[("count", &line::grouped(count))])
 }
 
 fn checking(locale: Locale, name: &str, (done, total): (u64, u64)) -> wire::BackupCard {

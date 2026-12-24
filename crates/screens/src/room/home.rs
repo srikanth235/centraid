@@ -898,7 +898,7 @@ fn backup_status(line: Option<&shell::Line>) -> (String, wire::RoomTone, String)
     let Some((line, reading, now)) = line else {
         return none;
     };
-    if !reading.destinations.is_empty() {
+    if !reading.destinations.is_empty() || reading.record_damaged {
         let tone = status_tone(line.tone, reading.restoring.as_ref());
         return (line.status.clone(), tone, String::new());
     }

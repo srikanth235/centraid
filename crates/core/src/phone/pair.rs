@@ -63,16 +63,16 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_gateway::client::pkarr::{
     default_pkarr_client, pkarr_client_with_relays, resolve_short_code, resolve_short_code_mdns,
 };
-use centraid_gateway::client::{Client, ClientError, generate_token};
+use centraid_gateway::client::{Client, ClientError, HeadState, generate_token};
 use centraid_gateway::rules::code::Refusal;
 use centraid_gateway::rules::ids::{GatewayId, Nonce, Token};
 use centraid_gateway::rules::payload::{PAYLOAD_VERSION, PairPayload, PayloadError};
 use centraid_gateway::rules::short_code::ShortCode;
-use centraid_gateway::rules::signing::{sign_claim, sign_pair, sign_read};
+use centraid_gateway::rules::signing::{sign_claim, sign_pair, sign_read, verify_claim};
 use centraid_gateway::rules::wire::{ClaimBody, PairKind, PairRequest, ReadBody, SecretBody};
 use centraid_media::sealed::{self, Class, Name as PlaneName};
 use centraid_vault::Vault;
-use centraid_vault::backup::state::{Gateway, Reach};
+use centraid_vault::backup::state::{DeviceState, Gateway, Reach};
 use centraid_vault::backup::tree::Node;
 
 use super::{Keyring, Plane, now_ms, plane_error, wire_destination};
@@ -346,20 +346,49 @@ pub(super) fn writer_token(
     Ok((new_token()?, false))
 }
 
+fn standing_of(
+    client: &Client,
+    keyring: &Keyring,
+    gateway: &GatewayId,
+    token: Token,
+    runtime: &tokio::runtime::Handle,
+) -> std::result::Result<HeadState, ClientError> {
+    let probe = client.sibling();
+    probe.set_token(token);
+    runtime.block_on(probe.head_state(&keyring.vault_id(), gateway))
+}
+
 fn existing_writer(
     client: &Client,
     keyring: &Keyring,
     gateway: &GatewayId,
     token: Token,
     runtime: &tokio::runtime::Handle,
-) -> Option<centraid_gateway::client::HeadState> {
-    let probe = client.sibling();
-    probe.set_token(token);
-    let state = runtime
-        .block_on(probe.head_state(&keyring.vault_id(), gateway))
-        .ok()?;
+) -> Option<HeadState> {
+    let state = standing_of(client, keyring, gateway, token, runtime).ok()?;
     (state.writer == Some(token.hash()) || (state.epoch == 1 && state.writer.is_none()))
         .then_some(state)
+}
+
+/// The epoch another phone took the vault over at, when the gateway proves that with its claim.
+fn proven_takeover(
+    answer: &std::result::Result<HeadState, ClientError>,
+    keyring: &Keyring,
+    gateway: &GatewayId,
+) -> Option<u64> {
+    let Err(ClientError::Refused(Refusal::Moved { claim, .. })) = answer else {
+        return None;
+    };
+    verify_claim(
+        gateway,
+        &keyring.vault_id(),
+        claim.epoch,
+        claim.head_seen.as_ref(),
+        &claim.nonce,
+        &claim.token_hash,
+        &claim.signature,
+    )
+    .then_some(claim.epoch)
 }
 
 /// A read-only grant for this vault: a token at epoch 0 that reads the head
@@ -603,12 +632,15 @@ pub(crate) fn take_over(
 /// gateway that did not answer; [`CoreError::GatewayRefused`] for a gateway
 /// that answered and refused, or a machine that is not the gateway the code
 /// names.
+///
+/// `start_record_over` puts a damaged record aside, once the gateway has answered.
 pub fn pair(
     plane: &Plane,
     keyring: Option<&Keyring>,
     own: Option<&History>,
     request: &wire::PairRequest,
     runtime: &tokio::runtime::Handle,
+    start_record_over: &dyn Fn() -> Result<()>,
 ) -> Result<wire::PairResponse> {
     let payload = plane.pairing().run(
         request.attempt,
@@ -629,15 +661,25 @@ pub fn pair(
     // A SUPERSEDED PHONE PAIRS NOTHING (the module header's "superseded").
     // Asked of the ledger before anything is dialled, claimed or cleared:
     // clearing this gateway's row below would clear the mark that freezes it.
-    let ledger = plane.state()?;
     let gateway_hex = payload.gw.hex();
     // AT THIS GATEWAY (E4): a takeover another gateway proved says nothing of
     // this one, whose own claim decides.
-    let before = ledger.gateway(&gateway_hex).map_err(plane_error)?;
+    let before = match plane
+        .state()
+        .and_then(|ledger| ledger.gateway(&gateway_hex).map_err(plane_error))
+    {
+        Err(error) if plane.blames_the_record(&error) => None,
+        read => read?,
+    };
     if let Some(epoch) = before.as_ref().and_then(Gateway::superseded) {
         return Err(superseded(epoch));
     }
-    let slot = super::allocate_discovery_slot(&ledger, Some(&gateway_hex))?;
+    let damaged = plane.record_damaged();
+    let slot = if damaged {
+        0
+    } else {
+        super::allocate_discovery_slot(&*plane.state()?, Some(&gateway_hex))?
+    };
     let (secret_token, durable) = writer_token(
         request.credentials.as_ref(),
         &keyring.vault_hex(),
@@ -682,6 +724,48 @@ pub fn pair(
         claim: None,
         read: None,
     };
+    let row = |gateway_id: String, epoch: u64, now: u64| {
+        Gateway::paired(
+            gateway_id,
+            payload.addrs.clone(),
+            payload.relay.clone(),
+            payload
+                .relay_custom
+                .unwrap_or_else(|| super::is_custom_relay_url(payload.relay.as_deref())),
+            label_of(&payload),
+            epoch,
+            now,
+        )
+    };
+    let freeze = |epoch: u64| -> Result<CoreError> {
+        if damaged {
+            start_record_over()?;
+        }
+        let ledger = plane.state()?;
+        if damaged {
+            ledger
+                .add_gateway(&row(gateway_hex.clone(), epoch.saturating_sub(1), now_ms()))
+                .map_err(plane_error)?;
+        }
+        if ledger.gateway(&gateway_hex).map_err(plane_error)?.is_some() {
+            ledger
+                .set_reach(&gateway_hex, Reach::Moved, Some(epoch), now_ms())
+                .map_err(plane_error)?;
+        }
+        Ok(superseded(epoch))
+    };
+    // A PHONE WITHOUT ITS RECORD can still hold the token it wrote with, and the gateway knows
+    // what became of that one.
+    if held.is_none()
+        && let Some(saved) = plane.tokens().get(&gateway_hex).copied()
+        && let Some(epoch) = proven_takeover(
+            &standing_of(&client, keyring, &payload.gw, saved, runtime),
+            keyring,
+            &payload.gw,
+        )
+    {
+        return Err(freeze(epoch)?);
+    }
     let existing = existing_writer(&client, keyring, &payload.gw, secret_token, runtime);
     let (paired, head) = if let Some(state) = existing {
         client.set_token(secret_token);
@@ -719,19 +803,8 @@ pub fn pair(
                     own,
                     runtime,
                 ) {
-                    // LEARNED HERE, AS A PASS WOULD HAVE: the phone freezes.
                     Err(CoreError::VaultMoved { current_epoch, .. }) => {
-                        if ledger.gateway(&gateway_hex).map_err(plane_error)?.is_some() {
-                            ledger
-                                .set_reach(
-                                    &gateway_hex,
-                                    Reach::Moved,
-                                    Some(current_epoch),
-                                    now_ms(),
-                                )
-                                .map_err(plane_error)?;
-                        }
-                        return Err(superseded(current_epoch));
+                        return Err(freeze(current_epoch)?);
                     }
                     taken => taken?,
                 }
@@ -747,29 +820,29 @@ pub fn pair(
     plane.set_tokens(held_tokens);
     let gateway_id = paired.gateway_id.hex();
     let now = now_ms();
-    let mut destination = Gateway::paired(
-        gateway_id.clone(),
-        payload.addrs.clone(),
-        payload.relay.clone(),
-        payload
-            .relay_custom
-            .unwrap_or_else(|| super::is_custom_relay_url(payload.relay.as_deref())),
-        label_of(&payload),
-        paired.epoch,
-        now,
-    );
+    let mut destination = row(gateway_id.clone(), paired.epoch, now);
     destination.reach_ms = Some(now);
     destination.discovery_slot = Some(slot);
     destination.discovery_dirty = true;
     destination.writer_token = Some(*token.hash().as_bytes());
-    // The head the claim named is where the engine's first pass reads from: the pass learns the
-    // gateway's head itself, so nothing of it is kept here.
-    let _ = head;
+    if damaged {
+        start_record_over()?;
+    }
+    let ledger = plane.state()?;
     // A PAIRING STARTS THIS GATEWAY'S RECORD OVER (#1080, the sweep's B3 and
     // R-1080-C17).
     ledger.remove_gateway(&gateway_id).map_err(plane_error)?;
     ledger.add_gateway(&destination).map_err(plane_error)?;
     if let Some(head_name) = head {
+        // THE BACKUP ALREADY THERE STAYS WHOLE until this phone's own is complete
+        // ([`let_go`]): it may be the only good one.
+        ledger
+            .pin_checkpoint(
+                &gateway_id,
+                &PlaneName::from_bytes(*head_name.as_bytes()),
+                i64::try_from(now).unwrap_or(i64::MAX),
+            )
+            .map_err(plane_error)?;
         match super::link::GatewayStore::for_gateway(
             &destination,
             token,
@@ -823,6 +896,19 @@ pub fn pair(
             token: token.hex(),
         }],
     })
+}
+
+/// The gateway holds a complete backup of this phone's own: the one a pairing found there is kept
+/// like any other from now on, and a damaged record set aside is no longer wanted.
+pub(crate) fn let_go(plane: &Plane, ledger: &DeviceState, gateway_id: &str) -> Result<()> {
+    if !ledger
+        .pinned_checkpoints(gateway_id)
+        .map_err(plane_error)?
+        .is_empty()
+    {
+        ledger.unpin_paired(gateway_id).map_err(plane_error)?;
+    }
+    DeviceState::drop_asides(&plane.state_path()).map_err(plane_error)
 }
 
 /// The digits a member compares with the gateway's terminal.

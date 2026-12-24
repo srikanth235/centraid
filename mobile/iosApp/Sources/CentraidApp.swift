@@ -122,6 +122,7 @@ private struct BackupPlaceView: View {
         if store.navigation?.selectedTab == RustScreens.backupTab,
            let instance = store.entries(of: RustScreens.backupTab).first?.instance {
             RustScreenView(shell: shell, store: store, instance: instance, entry: nil)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Surface.page.ignoresSafeArea())
                 .overlay(alignment: .bottom) {
                     HomeBand(

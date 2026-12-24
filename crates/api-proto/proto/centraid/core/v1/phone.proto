@@ -283,6 +283,8 @@ message RestoreStateResponse {
   // order asked and without repeats. One the member freed on purpose, or the OS library holds, is
   // not listed: a restore does not owe it.
   repeated bytes not_back = 2;
+  // Of the same hashes, those neither the gateway nor this phone has, restore or no restore.
+  repeated bytes absent = 3;
 }
 
 // WHICH GATEWAYS HOLD ONE ORIGINAL WHOLE (#1209, R4). The delete warning asks before a photo
@@ -454,9 +456,10 @@ message RestoreRequest {
   //
   // Derivation indices, as `UnclaimedVault.index` named them: a vault that
   // stayed with the old phone when a claim failed after another landed, asked
-  // for again on its own. Empty is the ordinary restore — every index, scanned
-  // upward to the gap limit. Set, the core probes exactly these and no others,
-  // skips any this phone already holds, and answers `gap_scanned` 0.
+  // for again on its own. Empty is the ordinary restore: index 0, because one key
+  // makes one vault and a phone gives its next vault a key of its own. Set, the core
+  // probes exactly these and no others, skips any this phone already holds, and
+  // answers `gap_scanned` 0.
   repeated uint32 indices = 5;
   // OPTIONAL GATEWAY OVERRIDE: a v3 QR pairing payload or 8-char short code,
   // used for air-gapped `--relay off` gateways or when targeting a specific
@@ -595,8 +598,7 @@ message RestoreResponse {
   // vaults, and a shell that drew an error would tell a member their words
   // were wrong when they were right.
   repeated RestoredVault vaults = 1;
-  // How many derivation indices were tried past the last one that answered.
-  // The gap limit, reported, so "we looked" is checkable.
+  // 1 when index 0 answered nothing, so "we looked" is checkable; else 0.
   uint32 gap_scanned = 2;
   // VAULTS THAT CHECKED AND WHOSE WRITER EPOCH WOULD NOT MOVE (#1047 M1).
   //
@@ -797,6 +799,15 @@ message BackupStatusResponse {
   uint64 photos_held = 26;
   // The gateway last forgotten, while none is paired: it still keeps what it was sent.
   optional ForgottenGateway forgotten = 27;
+  // ORIGINALS NO COPY EXISTS OF: the gateway answered that it has none and this phone has none
+  // either. No other count of this message includes them. Photos and videos once each, files by
+  // their content.
+  uint64 absent_photos = 28;
+  uint64 absent_videos = 29;
+  uint64 absent_files = 30;
+  // THE RECORD OF THE BACKUP ON THIS PHONE IS DAMAGED, the vault is not: nothing else is said but
+  // `first_item_ms`, and pairing starts a new record.
+  bool record_damaged = 31;
 }
 
 message ForgottenGateway {

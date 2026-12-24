@@ -247,6 +247,40 @@ fn save_zoom(door: &dyn Door, zoom: wire::RoomPhotoZoom) {
     let _ = door.device_put(VIEW_PREF_KEY, &payload);
 }
 
+fn restore_state(
+    door: &dyn Door,
+    content_hashes: Vec<Vec<u8>>,
+) -> Option<wire::RestoreStateResponse> {
+    match door
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::RestoreState(
+                wire::RestoreStateRequest { content_hashes },
+            )),
+        })
+        .ok()?
+        .kind
+    {
+        Some(wire::response::Kind::RestoreState(answer)) => Some(answer),
+        _ => None,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Away {
+    Coming,
+    Absent,
+}
+
+fn away(door: &dyn Door, blob: &str) -> Option<Away> {
+    let hash = centraid_vault::blob::decode_hash(blob)?;
+    let answer = restore_state(door, vec![hash.to_vec()])?;
+    if !answer.absent.is_empty() {
+        return Some(Away::Absent);
+    }
+    crate::backup::line::restore_sentence(EN, &answer.progress?)?;
+    (!answer.not_back.is_empty()).then_some(Away::Coming)
+}
+
 struct Restoring {
     sentence: String,
     coming: BTreeSet<String>,
@@ -262,20 +296,7 @@ fn restoring<'a>(
             owners.entry(hash).or_default().push(id);
         }
     }
-    let answer = match door
-        .call(&wire::Request {
-            kind: Some(wire::request::Kind::RestoreState(
-                wire::RestoreStateRequest {
-                    content_hashes: owners.keys().map(|hash| hash.to_vec()).collect(),
-                },
-            )),
-        })
-        .ok()?
-        .kind
-    {
-        Some(wire::response::Kind::RestoreState(answer)) => answer,
-        _ => return None,
-    };
+    let answer = restore_state(door, owners.keys().map(|hash| hash.to_vec()).collect())?;
     let sentence = crate::backup::line::restore_sentence(EN, &answer.progress?)?;
     let coming = answer
         .not_back
@@ -1830,13 +1851,13 @@ impl RoomScreen for PhotoViewer {
             },
         ];
 
-        let coming = restoring(
-            b.door,
-            std::iter::once((photo.id.as_str(), photo.blob.as_str())),
-        )
-        .is_some_and(|restoring| restoring.coming.contains(&photo.id));
-        let (original_note, original_load) = if coming {
-            (
+        let away = away(b.door, &photo.blob);
+        let original_error = match away {
+            Some(Away::Absent) => String::new(),
+            _ => self.original_error.clone().unwrap_or_default(),
+        };
+        let (original_note, original_load) = match away {
+            Some(Away::Coming) => (
                 words::original_coming_note(EN),
                 Some(blocks::action(
                     &mut b.sel,
@@ -1845,9 +1866,10 @@ impl RoomScreen for PhotoViewer {
                     "",
                     Handler::Tag("original:load".to_owned()),
                 )),
-            )
-        } else {
-            (String::new(), None)
+            ),
+            Some(Away::Absent) if photo.form == "video" => (words::original_absent_video(EN), None),
+            Some(Away::Absent) => (words::original_absent_photo(EN), None),
+            None => (String::new(), None),
         };
         let tile_selector_id = format!("tile/{}", self.id);
         b.sel
@@ -1868,7 +1890,7 @@ impl RoomScreen for PhotoViewer {
             info: Some(info::build(b, &self.id, &photo, &local, self.details_open)),
             original_note,
             original_load,
-            original_error: self.original_error.clone().unwrap_or_default(),
+            original_error,
             details_open: self.details_open,
             slideshow: false,
             slideshow_interval_ms: 0,
@@ -4502,7 +4524,11 @@ mod restoring_tests {
 
     fn door(progress: Option<wire::RestoreProgress>, not_back: Vec<Vec<u8>>) -> RestoreDoor {
         RestoreDoor {
-            answer: wire::RestoreStateResponse { progress, not_back },
+            answer: wire::RestoreStateResponse {
+                progress,
+                not_back,
+                absent: Vec::new(),
+            },
             asked: Mutex::new(Vec::new()),
         }
     }
@@ -4592,5 +4618,19 @@ mod restoring_tests {
         };
         assert!(each(&door(originals(1_282), Vec::new())), "all back");
         assert!(each(&door(None, Vec::new())), "no restore");
+    }
+
+    #[test]
+    fn an_original_no_backup_has_is_never_said_to_be_coming() {
+        let blob = "11".repeat(32);
+        let mut gone = door(None, Vec::new());
+        gone.answer.absent = vec![vec![0x11; 32]];
+        assert_eq!(away(&gone, &blob), Some(Away::Absent), "with no restore");
+        gone.answer.progress = originals(410);
+        assert_eq!(away(&gone, &blob), Some(Away::Absent), "and during one");
+        let owed = door(originals(410), vec![vec![0x11; 32]]);
+        assert_eq!(away(&owed, &blob), Some(Away::Coming));
+        assert_eq!(away(&door(None, Vec::new()), &blob), None);
+        assert_eq!(away(&owed, "not a hash"), None);
     }
 }

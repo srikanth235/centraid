@@ -213,6 +213,16 @@ pub fn line(
             ..Default::default()
         });
     }
+    if reading.record_damaged {
+        let sentence = words_home::line_needs_attention(locale);
+        return finish(wire::BackupLine {
+            status: sentence.clone(),
+            sentence,
+            detail: words_home::card_record_damaged(locale),
+            tone: Tone::Attention as i32,
+            ..Default::default()
+        });
+    }
     if let Some(device) = problem_device(reading).filter(|d| d.footing() == Footing::Unsettled) {
         let sentence = problem_title(locale, device);
         return finish(wire::BackupLine {

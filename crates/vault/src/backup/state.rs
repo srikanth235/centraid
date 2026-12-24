@@ -319,6 +319,17 @@ pub fn opens_on_this_thread() -> usize {
 
 const IDLE_LEDGERS: usize = 2;
 
+const ASIDE: &str = "damaged";
+
+/// The file itself first: SQLite drops a log it finds beside no database.
+fn sidecars(path: &Path) -> [PathBuf; 4] {
+    ["", "-wal", "-shm", "-journal"].map(|suffix| {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        PathBuf::from(file)
+    })
+}
+
 #[derive(Clone, Debug)]
 pub struct LedgerPool(Arc<Mutex<Idle>>);
 
@@ -534,6 +545,70 @@ impl DeviceState {
         Self::open(Self::path_for(vault_path))
     }
 
+    /// Whether the record at `path` is broken for good. A file that is busy, locked by the phone
+    /// or on a full disk is not.
+    #[must_use]
+    pub fn is_damaged(path: &Path) -> bool {
+        if !path.exists() {
+            return false;
+        }
+        let checked = Self::open(path)
+            .and_then(|state| Ok(crate::file::quick_check(&state.connection)?))
+            .err();
+        matches!(
+            checked,
+            Some(super::PlaneError::Vault(
+                crate::error::VaultError::Damaged { .. }
+            ))
+        )
+    }
+
+    /// Give the record at `path` a name of its own, so a new one can start. Nothing is deleted
+    /// and no earlier one is overwritten.
+    ///
+    /// # Errors
+    /// The filesystem's refusal.
+    pub fn set_aside(path: &Path) -> Result<()> {
+        let taken = |aside: &Path| {
+            sidecars(aside)
+                .iter()
+                .any(|file| file.symlink_metadata().is_ok())
+        };
+        let mut aside = path.with_added_extension(ASIDE);
+        let mut next = 2_u32;
+        while taken(&aside) {
+            aside = path.with_added_extension(format!("{ASIDE}{next}"));
+            next += 1;
+        }
+        for (from, to) in sidecars(path).iter().zip(sidecars(&aside)) {
+            match std::fs::rename(from, to) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(error.into());
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Delete what [`Self::set_aside`] kept beside `path`.
+    ///
+    /// # Errors
+    /// The filesystem's refusal.
+    pub fn drop_asides(path: &Path) -> Result<()> {
+        let Some((dir, name)) = path.parent().zip(path.file_name()) else {
+            return Ok(());
+        };
+        let kept = format!("{}.{ASIDE}", name.to_string_lossy());
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy().starts_with(&kept) {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
@@ -616,9 +691,19 @@ impl DeviceState {
             ],
         )?;
         if previous_epoch != Some(gateway.epoch) {
-            self.connection
-                .execute("UPDATE blob_state SET gateway_confirmed=0", [])?;
+            self.unconfirm_blobs()?;
         }
+        Ok(())
+    }
+
+    fn unconfirm_blobs(&self) -> Result<()> {
+        self.connection.execute(
+            "UPDATE blob_state SET gateway_confirmed=0,
+             restore_pending=CASE WHEN wait_reason=5 AND must_backup=0 THEN 1 ELSE restore_pending END,
+             attempts=attempts*must_backup,
+             wait_reason=CASE WHEN wait_reason=5 THEN 0 ELSE wait_reason END",
+            [],
+        )?;
         Ok(())
     }
 
@@ -713,10 +798,7 @@ impl DeviceState {
             state
                 .connection
                 .execute("DELETE FROM gateway WHERE gateway_id=?1", [gateway_id])?;
-            state
-                .connection
-                .execute("UPDATE blob_state SET gateway_confirmed=0", [])?;
-            Ok(())
+            state.unconfirm_blobs()
         })
     }
 
@@ -771,10 +853,7 @@ impl DeviceState {
                 "UPDATE gateway SET conf=NULL,conf_ms=NULL,acked_writes=0,checked_ms=NULL,checked_head=NULL,checked_bytes=0 WHERE gateway_id=?1",
                 [gateway_id],
             )?;
-            state
-                .connection
-                .execute("UPDATE blob_state SET gateway_confirmed=0", [])?;
-            Ok(())
+            state.unconfirm_blobs()
         })
     }
 
@@ -906,6 +985,16 @@ impl DeviceState {
              VALUES (?1, ?2, ?3)
              ON CONFLICT (gateway_id, root_name) DO UPDATE SET noted_ms = excluded.noted_ms",
             params![gateway_id, root.as_bytes().as_slice(), now_ms],
+        )?;
+        Ok(())
+    }
+
+    /// Let go of the checkpoint a pairing found at the gateway ([`Gateway::paired_ms`]).
+    pub fn unpin_paired(&self, gateway_id: &str) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM pinned_checkpoint WHERE gateway_id = ?1
+             AND noted_ms = (SELECT paired_ms FROM gateway WHERE gateway_id = ?1)",
+            [gateway_id],
         )?;
         Ok(())
     }
@@ -1163,7 +1252,7 @@ impl DeviceState {
                 i64::from(local.edited)
             ],
         )?;
-        transaction.execute("UPDATE blob_state SET source_kind=CASE WHEN EXISTS(SELECT 1 FROM local_bytes WHERE hash=?1 AND source='store') THEN 0 ELSE 1 END,os_locator=(SELECT ref FROM local_bytes WHERE hash=?1 AND source='os' ORDER BY seq DESC LIMIT 1) WHERE hash=?1",[local.hash.as_bytes().as_slice()])?;
+        transaction.execute("UPDATE blob_state SET source_kind=CASE WHEN EXISTS(SELECT 1 FROM local_bytes WHERE hash=?1 AND source='store') THEN 0 ELSE 1 END,os_locator=(SELECT ref FROM local_bytes WHERE hash=?1 AND source='os' ORDER BY seq DESC LIMIT 1),wait_reason=CASE WHEN source_kind=2 AND wait_reason IN (3,5) THEN 0 ELSE wait_reason END WHERE hash=?1",[local.hash.as_bytes().as_slice()])?;
         Ok(())
     }
 

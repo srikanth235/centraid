@@ -46,7 +46,7 @@ fn call(handle: &Handle, request: wire::FollowRequest) -> wire::FollowResponse {
     }
 }
 
-fn enrol_store(handle: &Handle, system: &str) -> wire::ShellEffect {
+pub(crate) fn enrol_store(handle: &Handle, system: &str) -> wire::ShellEffect {
     assert_eq!(
         call(
             handle,
@@ -99,7 +99,7 @@ fn enrol(handle: &Handle) -> wire::ShellEffect {
     enrol_store(handle, "contacts")
 }
 
-fn drain_events(handle: &Handle) {
+pub(crate) fn drain_events(handle: &Handle) {
     while handle
         .next_event(Duration::ZERO)
         .expect("the event queue reads")
@@ -120,7 +120,7 @@ fn next_effect(handle: &Handle) -> wire::ShellEffect {
     }
 }
 
-fn next_store_read(handle: &Handle, system: &str) -> wire::ShellEffect {
+pub(crate) fn next_store_read(handle: &Handle, system: &str) -> wire::ShellEffect {
     loop {
         let effect = next_effect(handle);
         if let Some(wire::shell_effect::Kind::StoreRead(read)) = effect.kind.as_ref()
@@ -145,7 +145,7 @@ fn pass(handle: &Handle, ask: &wire::ShellEffect, input_json: String) -> wire::F
     )
 }
 
-fn pass_store(
+pub(crate) fn pass_store(
     handle: &Handle,
     system: &str,
     ask: &wire::ShellEffect,
@@ -749,6 +749,71 @@ fn camera_roll_pages_merge_then_continue_from_the_committed_cursor() {
     assert!(status.read);
     assert_eq!(status.count, 1);
     assert!(!status.incomplete);
+}
+
+#[test]
+fn a_new_backup_record_reads_the_photo_library_from_its_beginning_once() {
+    use centraid_vault::backup::state::{DeviceState, LibraryRead};
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let path = dir.path().join("vault.sqlite3");
+    let handle = open(&path);
+    let page = |cursor: &str, complete: bool| {
+        json!({
+            "origin": {"ref": "camera-roll", "label": "Camera roll", "cursor": cursor},
+            "records": [],
+            "metadata_only": true,
+            "complete": complete
+        })
+    };
+    let asked = |effect: &wire::ShellEffect| match effect.kind.as_ref().expect("a kind") {
+        wire::shell_effect::Kind::StoreRead(read) => read.cursor.clone(),
+        other => panic!("unexpected effect {other:?}"),
+    };
+    let trigger = || {
+        drain_events(&handle);
+        let request = wire::FollowRequest {
+            verb: wire::FollowVerb::Trigger as i32,
+            system: "camera_roll".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(call(&handle, request).asked, 1);
+        next_store_read(&handle, "camera_roll")
+    };
+    let read = || {
+        DeviceState::open_beside(&path)
+            .expect("the ledger")
+            .library_read()
+            .expect("reads")
+    };
+    let first = enrol_store(&handle, "camera_roll");
+    assert_eq!(asked(&first), "");
+    assert!(!pass_store(&handle, "camera_roll", &first, page("now", true)).declined);
+    assert_eq!(read(), LibraryRead::Whole);
+    let in_flight = trigger();
+    assert_eq!(asked(&in_flight), "now", "only what changed is read");
+
+    let ledger = DeviceState::path_for(&path);
+    for suffix in ["", "-wal", "-shm"] {
+        let mut file = ledger.clone().into_os_string();
+        file.push(suffix);
+        let _ = std::fs::remove_file(file);
+    }
+    assert!(!pass_store(&handle, "camera_roll", &in_flight, page("later", true)).declined);
+    assert_eq!(
+        read(),
+        LibraryRead::Never,
+        "a page of changes is not a full read"
+    );
+
+    let again = trigger();
+    assert_eq!(asked(&again), "", "the new record has not seen the library");
+    assert!(!pass_store(&handle, "camera_roll", &again, page("half", false)).declined);
+    assert_eq!(read(), LibraryRead::Begun);
+    let rest = next_store_read(&handle, "camera_roll");
+    assert_eq!(asked(&rest), "half", "it goes on from there");
+    assert!(!pass_store(&handle, "camera_roll", &rest, page("end", true)).declined);
+    assert_eq!(read(), LibraryRead::Whole);
+    assert_eq!(asked(&trigger()), "end");
 }
 
 #[test]

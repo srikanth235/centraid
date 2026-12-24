@@ -111,6 +111,9 @@ catalog! {
     plain card_unsettled_reason = ("A restore didn’t finish, so this phone is read-only until it answers.", "A restore didn’t finish, so this phone is read-only until it answers.");
     plain card_restoring = ("Restoring", "Restoring");
     plain card_damaged = ("Your vault needs restoring", "Your vault needs restoring");
+    plain card_record_damaged = ("Set up backup again", "Set up backup again");
+    plain card_record_damaged_reason = ("This phone can’t read its backup record. Your vault is fine.", "This phone can’t read its backup record. Your vault is fine.");
+    plain card_record_damaged_action = ("Set up backup", "Set up backup");
     plain card_newest_damaged = ("Your newest backup is damaged", "Your newest backup is damaged");
     plain card_newest_damaged_reason = ("Your vault isn’t affected. Back up again to replace it.", "Your vault isn’t affected. Back up again to replace it.");
     plain card_unknown_reason = ("{name} doesn’t recognize this phone any more.", "{name} doesn’t recognize this phone any more.");
@@ -118,6 +121,10 @@ catalog! {
     plain card_all = ("All {total} was backed up {when}.", "All {total} was backed up {when}.");
     plain card_all_left_out = ("All {total} was backed up {when}, with {size} of videos left out.", "All {total} was backed up {when}, with {size} of videos left out.");
     plain card_everything = ("Everything was backed up {when}.", "Everything was backed up {when}.");
+    counted card_absent_photos = ("{count} photo wasn’t in this backup.", "{count} photos weren’t in this backup.");
+    counted card_absent_videos = ("{count} video wasn’t in this backup.", "{count} videos weren’t in this backup.");
+    counted card_absent_both = ("{count} photos and videos weren’t in this backup.", "{count} photos and videos weren’t in this backup.");
+    counted card_absent_files = ("{count} file wasn’t in this backup.", "{count} files weren’t in this backup.");
     plain card_last = ("Last backup {when}.", "Last backup {when}.");
     plain card_running = ("Sending your vault to {name}.", "Sending your vault to {name}.");
     plain card_running_left = ("{size} to go.", "{size} to go.");

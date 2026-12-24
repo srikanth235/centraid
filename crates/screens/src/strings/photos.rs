@@ -42,6 +42,8 @@ catalog! {
     plain viewer_next = ("Next photo", "Next photo");
     plain original_coming_note = ("This photo is still coming back. Showing its preview.", "This photo is still coming back. Showing its preview.");
     plain original_coming_load = ("Load the original", "Load the original");
+    plain original_absent_photo = ("This photo wasn’t in the backup.", "This photo wasn’t in the backup.");
+    plain original_absent_video = ("This video wasn’t in the backup.", "This video wasn’t in the backup.");
     plain original_coming_tile = ("Original still coming back", "Original still coming back");
     plain photo_counter = ("{index} of {count}", "{index} of {count}");
     plain kind_photo = ("Photo", "Photo");

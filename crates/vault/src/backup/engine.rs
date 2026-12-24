@@ -1752,12 +1752,17 @@ pub fn housekeeping(env: &Env<'_>, extra_roots: &[RecordsRef]) -> Result<(usize,
         }
         for (name, reference) in roots {
             cursor = Some(name);
+            let pinned = reference.is_none();
             let Some(root) = reference.or(env.node_ref(&name)?) else {
                 continue;
             };
-            tree::visit_records(env, &root, tree::WalkMode::Nodes, &mut |reference| {
+            match tree::visit_records(env, &root, tree::WalkMode::Nodes, &mut |reference| {
                 window.insert(reference)
-            })?;
+            }) {
+                // The gateway has what this phone does not hold of a checkpoint it keeps.
+                Err(super::PlaneError::NodeMissing(_)) if pinned => {}
+                walked => walked?,
+            }
         }
     }
     Ok((0, window.prune_nodes()?))

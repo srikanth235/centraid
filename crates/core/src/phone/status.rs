@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use centraid_api_proto::core_v1 as wire;
 use centraid_media::sealed::{self, Name, PlaintextHash, RecordsRef};
 use centraid_vault::Vault;
-use centraid_vault::backup::state::{BlobStatus, DeviceState, Gateway, Reach};
+use centraid_vault::backup::state::{Absent, BlobStatus, DeviceState, Gateway, Reach};
 use centraid_vault::backup::tree;
 
 use super::drive::Conditions;
@@ -85,15 +85,28 @@ pub(crate) fn unheld(
     Ok(missing)
 }
 
-pub(crate) fn restore_progress(
-    plane: &Plane,
-    _vault: &Vault,
-    _bytes: &centraid_blobs::ByteStore,
-) -> Result<Option<wire::RestoreProgress>> {
-    progress_of(&*plane.state()?)
+pub(crate) type LibraryUnread<'a> = &'a dyn Fn(&DeviceState) -> Result<bool>;
+
+/// The ledger's counts, those of originals no copy exists of apart: they are in no other count.
+fn counts_of(state: &DeviceState, library_unread: LibraryUnread<'_>) -> Result<BlobStatus> {
+    let mut counts = state.blob_status().map_err(plane_error)?;
+    if counts.absent != Absent::default() && library_unread(state)? {
+        counts.absent = Absent::default();
+    }
+    Ok(counts.without_absent())
 }
 
-fn progress_of(state: &DeviceState) -> Result<Option<wire::RestoreProgress>> {
+pub(crate) fn restore_progress(
+    plane: &Plane,
+    library_unread: LibraryUnread<'_>,
+) -> Result<Option<wire::RestoreProgress>> {
+    progress_of(&*plane.state()?, library_unread)
+}
+
+fn progress_of(
+    state: &DeviceState,
+    library_unread: LibraryUnread<'_>,
+) -> Result<Option<wire::RestoreProgress>> {
     if state
         .restore_blob_page(None, 1)
         .map_err(plane_error)?
@@ -101,7 +114,7 @@ fn progress_of(state: &DeviceState) -> Result<Option<wire::RestoreProgress>> {
     {
         return Ok(None);
     }
-    let counts = state.blob_status().map_err(plane_error)?;
+    let counts = counts_of(state, library_unread)?;
     Ok(Some(wire::RestoreProgress {
         previews_total: counts.tiers[0].total,
         previews_back: counts.tiers[0].local_count,
@@ -114,27 +127,36 @@ fn progress_of(state: &DeviceState) -> Result<Option<wire::RestoreProgress>> {
 
 pub(crate) fn restore_state(
     plane: &Plane,
+    library_unread: LibraryUnread<'_>,
     request: &wire::RestoreStateRequest,
 ) -> Result<wire::RestoreStateResponse> {
     let state = plane.state()?;
-    let Some(progress) = progress_of(&state)? else {
-        return Ok(wire::RestoreStateResponse::default());
-    };
     let asked = request
         .content_hashes
         .iter()
         .take(MAX_RESTORE_STATE_HASHES)
         .map(|raw| super::hash_of(raw))
         .collect::<Result<Vec<_>>>()?;
-    let not_back = state
-        .originals_not_back(&asked)
-        .map_err(plane_error)?
-        .into_iter()
-        .map(|hash| hash.as_bytes().to_vec())
-        .collect();
+    let raw = |hashes: Vec<PlaintextHash>| {
+        hashes
+            .into_iter()
+            .map(|hash| hash.as_bytes().to_vec())
+            .collect::<Vec<_>>()
+    };
+    let mut absent = state.originals_absent(&asked).map_err(plane_error)?;
+    if !absent.is_empty() && library_unread(&state)? {
+        absent.clear();
+    }
+    let progress = progress_of(&state, library_unread)?;
+    let not_back = if progress.is_some() {
+        state.originals_not_back(&asked).map_err(plane_error)?
+    } else {
+        Vec::new()
+    };
     Ok(wire::RestoreStateResponse {
-        progress: Some(progress),
-        not_back,
+        progress,
+        not_back: raw(not_back),
+        absent: raw(absent),
     })
 }
 
@@ -149,11 +171,12 @@ pub fn backup_status(
     plane: &Plane,
     vault: Option<&Vault>,
     keys: Option<&Keyring>,
+    library_unread: LibraryUnread<'_>,
 ) -> Result<wire::BackupStatusResponse> {
     let state = plane.state()?;
     let _snapshot = state.check_read_snapshot().map_err(plane_error)?;
     let paired = state.paired_gateway().map_err(plane_error)?;
-    let counts = state.blob_status().map_err(plane_error)?;
+    let counts = counts_of(&state, library_unread)?;
     let mut conditions = Conditions::remembered(plane, plane.asking());
     // Until a pass has read the link, nothing may be said to wait for Wi-Fi.
     conditions.metered &= plane.remembered().is_some();
@@ -398,6 +421,10 @@ impl BackupHealth {
             gateway_tries: 0,
             checking: None,
             forgotten: None,
+            absent_photos: counts.absent.photos,
+            absent_videos: counts.absent.videos,
+            absent_files: counts.absent.files,
+            record_damaged: false,
         }
     }
 }

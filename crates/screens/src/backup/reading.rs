@@ -215,6 +215,11 @@ pub struct Reading {
     /// The videos the member left out, and their bytes.
     pub left_out_items: u64,
     pub left_out_bytes: u64,
+    /// Originals no copy exists of, in no other count here: photos, videos and files.
+    pub absent_photos: u64,
+    pub absent_videos: u64,
+    pub absent_files: u64,
+    pub record_damaged: bool,
     /// THIS PHONE'S VAULT IS DAMAGED (#1191, V21): the quick check at open or before a head found
     /// it, so no new backup is made and the restore door is offered.
     pub damaged: bool,
@@ -341,6 +346,10 @@ impl Reading {
             confirmed_bytes: status.confirmed_bytes,
             left_out_items: status.left_out_items,
             left_out_bytes: status.left_out_bytes,
+            absent_photos: status.absent_photos,
+            absent_videos: status.absent_videos,
+            absent_files: status.absent_files,
+            record_damaged: status.record_damaged,
             // A DAMAGED VAULT IS NOT IN THE STATUS: it is the open error `VAULT_DAMAGED`, and the
             // vault does not open, so no reading is made of it.
             damaged: false,

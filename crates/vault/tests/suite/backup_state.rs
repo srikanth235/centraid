@@ -842,6 +842,187 @@ fn summary_counters_follow_blob_size_tier_confirmation_exclusion_and_deletion() 
     );
 }
 
+fn local(hash: &PlaintextHash, source: LocalSource, reference: Option<&str>) -> LocalBytes {
+    LocalBytes {
+        hash: *hash,
+        source,
+        os_ref: reference.map(str::to_owned),
+        edited: false,
+    }
+}
+
+fn insert_original(state: &DeviceState, hash: &PlaintextHash, owner: u8, kind: u8, video: bool) {
+    insert_blob(state, hash, 10, 1, 100);
+    state
+        .connection()
+        .execute(
+            "INSERT INTO blob_owner(owner_id,slot,hash,owner_kind,media_type,is_video,is_sealed,priority_ts_ms) VALUES(?1,'blob',?2,?3,'',?4,0,100)",
+            rusqlite::params![[owner; 16].as_slice(), hash.as_bytes().as_slice(), kind, video],
+        )
+        .expect("an owner");
+    if kind == 2 {
+        state
+            .connection()
+            .execute(
+                "UPDATE blob_state SET photos=1 WHERE hash=?1",
+                [hash.as_bytes().as_slice()],
+            )
+            .expect("counted as a photo");
+    }
+}
+
+#[test]
+fn an_original_no_copy_exists_of_is_counted_apart_until_it_turns_up_or_another_gateway_is_asked() {
+    let (_dir, state) = open();
+    state.add_gateway(&paired(GATEWAY, 1)).expect("pairs");
+    let clip = PlaintextHash::of(b"clip");
+    let shot = PlaintextHash::of(b"shot");
+    let paper = PlaintextHash::of(b"paper");
+    let held = PlaintextHash::of(b"held");
+    insert_original(&state, &clip, 1, 2, true);
+    insert_original(&state, &shot, 2, 2, false);
+    insert_original(&state, &paper, 3, 0, false);
+    insert_original(&state, &held, 4, 2, false);
+    state.mark_blob_confirmed(&held, true).expect("held");
+    let counts = || state.blob_status().expect("status");
+    let absent = || {
+        let absent = counts().absent;
+        (absent.photos, absent.videos, absent.files)
+    };
+    assert_eq!(absent(), (0, 0, 0), "the gateway was not asked yet");
+    assert_eq!(state.originals_absent(&[clip]).expect("reads"), Vec::new());
+
+    for hash in [&clip, &shot, &paper] {
+        state
+            .mark_bytestore_missing(hash)
+            .expect("asked, not there");
+    }
+    assert_eq!(absent(), (1, 1, 1));
+    assert_eq!(counts().tiers[1].total, 4, "what was counted still is");
+    let left = counts().without_absent().tiers[1];
+    assert_eq!((left.total, left.held), (1, 1));
+    assert_eq!((left.photos, left.photos_held), (1, 1));
+    assert_eq!((left.total_bytes, left.held_bytes), (10, 10));
+    assert_eq!(left.oldest_pending_ms, None);
+    assert_eq!(
+        state.originals_absent(&[clip, held, clip]).expect("reads"),
+        vec![clip]
+    );
+    assert_eq!(
+        state.originals_not_back(&[clip, shot]).expect("reads"),
+        Vec::new()
+    );
+
+    state
+        .put_local(&local(&clip, LocalSource::Os, Some("library-1")))
+        .expect("found in the photo library");
+    state
+        .put_local(&local(&shot, LocalSource::Store, None))
+        .expect("brought by another device");
+    assert_eq!(absent(), (0, 0, 1));
+    assert_eq!(counts().without_absent().tiers[1].total, 3);
+    for hash in [&clip, &shot] {
+        assert_eq!(
+            state
+                .blob_row(hash)
+                .expect("reads")
+                .expect("a row")
+                .wait_reason,
+            0,
+            "it is sent now"
+        );
+    }
+
+    state.withdraw(GATEWAY).expect("the gateway lost its store");
+    assert_eq!(absent(), (0, 0, 0), "it is asked again");
+    state.mark_bytestore_missing(&paper).expect("asked again");
+    assert_eq!(absent(), (0, 0, 1));
+    state.remove_gateway(GATEWAY).expect("forgets");
+    state.add_gateway(&paired(GATEWAY, 1)).expect("pairs again");
+    assert_eq!(absent(), (0, 0, 0), "the new pairing was not asked yet");
+}
+
+#[test]
+fn a_video_left_out_that_no_copy_exists_of_is_absent_once_the_gateway_was_asked() {
+    let (_dir, state) = open();
+    state.add_gateway(&paired(GATEWAY, 1)).expect("pairs");
+    let gone = PlaintextHash::of(b"gone");
+    let there = PlaintextHash::of(b"there");
+    for (owner, hash) in [(1, &gone), (2, &there)] {
+        insert_original(&state, hash, owner, 2, true);
+    }
+    state
+        .connection()
+        .execute("UPDATE blob_state SET must_backup=0", [])
+        .expect("left out");
+    let left_out = || {
+        let counts = state.blob_status().expect("status").without_absent();
+        (
+            counts.excluded_count,
+            counts.excluded_bytes,
+            counts.absent.videos,
+        )
+    };
+    assert!(
+        state.excluded_unasked().expect("reads").is_empty(),
+        "only a restore leaves this unknown"
+    );
+    state.mark_restore_sources().expect("a restore");
+    assert_eq!(state.excluded_unasked().expect("reads").len(), 2);
+    assert_eq!(left_out(), (2, 20, 0), "the gateway was not asked yet");
+    state.note_excluded_asked(&gone, false).expect("notes");
+    state.note_excluded_asked(&there, true).expect("notes");
+    state
+        .connection()
+        .execute("UPDATE blob_state SET must_backup=1", [])
+        .expect("included again");
+    assert_eq!(
+        state
+            .eligible_restore_blobs(true, true, 9)
+            .expect("reads")
+            .iter()
+            .map(|row| row.hash)
+            .collect::<Vec<_>>(),
+        vec![there],
+        "what the gateway has comes back"
+    );
+    state
+        .connection()
+        .execute("UPDATE blob_state SET must_backup=0", [])
+        .expect("left out again");
+    assert!(state.excluded_unasked().expect("reads").is_empty());
+    assert_eq!(left_out(), (1, 10, 1));
+    assert_eq!(
+        state.originals_absent(&[gone, there]).expect("reads"),
+        vec![gone]
+    );
+
+    state.withdraw(GATEWAY).expect("the gateway lost its store");
+    assert_eq!(left_out(), (2, 20, 0));
+    assert_eq!(
+        state.excluded_unasked().expect("reads").len(),
+        2,
+        "it is asked again"
+    );
+    state.note_excluded_asked(&gone, false).expect("notes");
+    state
+        .put_local(&local(&gone, LocalSource::Os, Some("library-1")))
+        .expect("found in the photo library");
+    assert_eq!(left_out(), (2, 20, 0), "it is left out, not missing");
+}
+
+#[test]
+fn a_file_on_this_phone_that_does_not_match_its_name_is_not_called_absent() {
+    let (_dir, state) = open();
+    state.add_gateway(&paired(GATEWAY, 1)).expect("pairs");
+    let shot = PlaintextHash::of(b"shot");
+    insert_original(&state, &shot, 2, 2, false);
+    state.set_blob_wait(&shot, 3, 0).expect("it did not match");
+    let counts = state.blob_status().expect("status");
+    assert_eq!(counts.absent.photos, 0);
+    assert_eq!(counts.without_absent().tiers[1].total, 1);
+}
+
 #[test]
 fn a_photo_is_counted_once_whatever_it_is_made_of() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -1045,6 +1226,18 @@ fn queue_restore_retry_discovery_and_owner_reads_use_indexes_without_sorting() {
         (
             "SELECT media_type FROM blob_owner WHERE hash=zeroblob(32) AND is_sealed=0 AND owner_kind=7 LIMIT 1",
             "blob_owner_by_media",
+        ),
+        (
+            centraid_vault::backup::state::ABSENT_TIERS_SQL,
+            "idx_blob_absent",
+        ),
+        (
+            centraid_vault::backup::state::ABSENT_FILES_SQL,
+            "idx_blob_absent",
+        ),
+        (
+            centraid_vault::backup::state::EXCLUDED_UNASKED_SQL,
+            "idx_restore_pending",
         ),
     ] {
         let plan: Vec<String> = state
@@ -1285,4 +1478,93 @@ fn a_terminal_restore_attempt_keeps_unavailable_bytes_unconfirmed() {
     assert_eq!(status.tiers[2].total, 1);
     assert_eq!(status.tiers[2].held, 0);
     assert_eq!(status.tiers[2].local_count, 0);
+}
+
+fn overwrite(path: &std::path::Path, from: usize, to: usize) {
+    let mut bytes = std::fs::read(path).expect("reads");
+    let to = to.min(bytes.len());
+    bytes[from..to].fill(0xa5);
+    std::fs::write(path, bytes).expect("writes");
+}
+
+fn closed_record(dir: &std::path::Path) -> std::path::PathBuf {
+    let path = dir.join("vault.state.db");
+    let state = DeviceState::open(&path).expect("opens");
+    for seed in 0..200_u8 {
+        state
+            .put_node(&name(seed), &[seed; 900])
+            .expect("something to damage");
+    }
+    path
+}
+
+#[test]
+fn only_a_record_that_is_broken_for_good_is_damaged() {
+    use centraid_vault::file::protection::Protection;
+    let dir = tempfile::tempdir().expect("a directory");
+    let missing = dir.path().join("vault.state.db");
+    assert!(!DeviceState::is_damaged(&missing));
+    assert!(!missing.exists(), "asking makes none");
+
+    let whole = closed_record(dir.path());
+    assert!(!DeviceState::is_damaged(&whole));
+    let busy = Connection::open(&whole).expect("opens");
+    busy.execute_batch("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT")
+        .expect("another program has it");
+    assert!(!DeviceState::is_damaged(&whole));
+    drop(busy);
+    Connection::open(&whole)
+        .expect("opens")
+        .pragma_update(None, "user_version", 99)
+        .expect("a newer build wrote it");
+    assert!(!DeviceState::is_damaged(&whole));
+
+    for (from, to) in [(0, 4096), (40 * 4096, usize::MAX)] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let broken = closed_record(dir.path());
+        overwrite(&broken, from, to);
+        assert!(DeviceState::is_damaged(&broken), "from {from}");
+    }
+
+    let root = tempfile::tempdir().expect("a directory");
+    let guard = Protection::mount(root.path(), [7; 32]).expect("mounts");
+    let home = root.path().join("vault-0");
+    std::fs::create_dir(&home).expect("a home");
+    let sealed = closed_record(&home);
+    assert!(!DeviceState::is_damaged(&sealed));
+    drop(guard);
+    assert!(
+        !DeviceState::is_damaged(&sealed),
+        "a phone that has not handed over its key says nothing of the file"
+    );
+    let _guard = Protection::mount(root.path(), [7; 32]).expect("mounts");
+    overwrite(&sealed, 30 * 4096, 31 * 4096);
+    assert!(DeviceState::is_damaged(&sealed));
+}
+
+#[test]
+fn a_record_set_aside_is_kept_whole_and_overwrites_no_earlier_one() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join("vault.state.db");
+    let beside = dir.path().join("vault.db");
+    std::fs::write(&beside, b"the vault").expect("writes");
+    for (record, log) in [(b"first", b"1 log"), (b"other", b"2 log")] {
+        std::fs::write(&path, record).expect("writes");
+        std::fs::write(dir.path().join("vault.state.db-wal"), log).expect("writes");
+        DeviceState::set_aside(&path).expect("moves");
+        assert!(!path.exists());
+    }
+    let read = |name: &str| std::fs::read(dir.path().join(name)).expect("it is there");
+    assert_eq!(read("vault.state.db.damaged"), b"first");
+    assert_eq!(read("vault.state.db.damaged-wal"), b"1 log");
+    assert_eq!(read("vault.state.db.damaged2"), b"other");
+    assert_eq!(read("vault.state.db.damaged2-wal"), b"2 log");
+    std::fs::write(&path, b"the new one").expect("writes");
+    DeviceState::drop_asides(&path).expect("drops");
+    let mut left: Vec<_> = std::fs::read_dir(dir.path())
+        .expect("lists")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["vault.db", "vault.state.db"]);
 }

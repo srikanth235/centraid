@@ -174,6 +174,12 @@ fn restore_typed(
             payload: payload.to_owned(),
         }),
     );
+    let stopped = started(phone, at);
+    (at, stopped)
+}
+
+/// Start the restore on page `at`, past the owner check, and wait for it.
+fn started(phone: &mut Phone, at: u64) -> Option<wire::WordsEnterState> {
     tap(phone, at, K::Primary(wire::WordsPrimary {}));
     let asked = phone
         .driver
@@ -193,8 +199,7 @@ fn restore_typed(
         .driver
         .answer_effect(owner_checked(wire::owner_checked::Outcome::Succeeded));
     phone.driver.serve(&mut phone.shell);
-    let stopped = answered(phone, at);
-    (at, stopped)
+    answered(phone, at)
 }
 
 fn agree(phone: &mut Phone, at: u64) -> Option<wire::WordsEnterState> {
@@ -259,6 +264,33 @@ fn relaunched(dir: &Path, id: &str, shell: FakeShell) -> Phone {
         }
     });
     phone
+}
+
+/// The app deleted and installed again: nothing on disk, the phone's key stores as they were.
+fn reinstalled(dir: &Path, shell: FakeShell) -> Phone {
+    let mut phone = Phone::standard(dir);
+    phone.shell = shell;
+    phone.launch();
+    phone
+}
+
+/// "Get started" on the welcome page, and the launch after it.
+fn get_started(mut phone: Phone, dir: &Path) -> Phone {
+    phone.driver.push("home", routes::make());
+    phone.driver.serve(&mut phone.shell);
+    let (id, _) = front(&phone);
+    let shell = phone.shell.clone();
+    drop(phone);
+    relaunched(dir, &id, shell)
+}
+
+fn words_of_the_vault_here(phone: &Phone) -> Vec<String> {
+    let (id, _) = front(phone);
+    match phone.secrets.own_seed_of(&id) {
+        Some(own) => phone.secrets.own_words(&own),
+        None => phone.secrets.words(),
+    }
+    .expect("its words are on the phone")
 }
 
 fn copied(from: &Path, to: &Path) {
@@ -526,6 +558,68 @@ fn a_state_that_cannot_be_read_counts_as_not_backed_up() {
     let refused = phone.shelf.make_room(&theirs, &id).expect("it answers");
     assert_eq!(refused.expect("it stops").stop(), Stop::Unsent);
     assert!(!phone.dir.join(JOURNAL).exists());
+}
+
+fn backup_card(phone: &mut Phone) -> wire::BackupCard {
+    let at = phone
+        .driver
+        .push("home", centraid_screens::backup::routes::home());
+    until(phone, |phone| match &phone.driver.view(at).kind {
+        Some(wire::view_state::Kind::BackupHome(wire::BackupHomeState {
+            body: Some(wire::backup_home_state::Body::Data(data)),
+            ..
+        })) => Look::Ready(data.card.clone().expect("a card")),
+        Some(wire::view_state::Kind::BackupHome(_)) => Look::Busy,
+        other => panic!("not the backup page: {other:?}"),
+    })
+}
+
+#[test]
+fn a_damaged_backup_record_stops_another_vaults_restore_until_backup_is_set_up_again() {
+    let gateway = gateway();
+    their_backup(&gateway);
+    let dir = scratch();
+    let phone = mine(&gateway, &dir);
+    let (id, core) = front(&phone);
+    let record = home_of(&core).join("vault.state.db");
+    let shell = phone.shell.clone();
+    drop((core, phone));
+    let mut bytes = std::fs::read(&record).expect("the record");
+    bytes[..4096].fill(0xa5);
+    std::fs::write(&record, &bytes).expect("it is damaged");
+
+    let mut phone = relaunched(&dir, &id, shell);
+    let card = backup_card(&mut phone);
+    assert_eq!(card.title, "Set up backup again");
+    assert_eq!(
+        card.sentence,
+        "This phone can’t read its backup record. Your vault is fine."
+    );
+    assert_eq!(card.action_label, "Set up backup");
+    let (_, stopped) = restore_typed(&mut phone, &words_b(), &gateway.payload());
+    let stopped = stopped.expect("it stops");
+    assert_eq!(
+        stopped.body,
+        "The vault on this phone has no backup. Set one up, then start the restore again."
+    );
+    assert_ne!(stopped.primary_label, "Replace anyway");
+    let theirs = phone.dir.join("vault-elsewhere");
+    let refused = phone.shelf.make_room(&theirs, &id).expect("it answers");
+    assert_eq!(refused.expect("it stops").stop(), Stop::NoBackup);
+    assert!(!phone.dir.join(JOURNAL).exists());
+    assert_eq!(std::fs::read(&record).expect("reads"), bytes);
+
+    pair(&mut phone, &gateway.payload());
+    back_up(&mut phone);
+    let (still, core) = front(&phone);
+    assert_eq!(still, id);
+    assert!(holds(&core, "Mine") && holds(&core, "Mine too"));
+    assert_eq!(backup_card(&mut phone).title, "Backed up");
+    let here = phone
+        .shelf
+        .vault_here(std::slice::from_ref(&theirs))
+        .expect("it asks");
+    assert_eq!(here.stop(), Stop::Unspecified, "it may be replaced now");
 }
 
 #[test]
@@ -796,4 +890,94 @@ fn a_vault_that_cannot_be_read_stays_on_the_phone_and_the_restored_one_opens() {
     drop(core);
     drop(phone);
     relaunched(&dir, &theirs, shell);
+}
+
+#[test]
+fn a_vault_made_after_the_app_was_deleted_has_a_key_of_its_own_that_brings_it_back() {
+    let gateway = gateway();
+    let phone = mine(&gateway, &scratch());
+    let kept = phone.shell.clone();
+    drop(phone);
+
+    let dir = scratch();
+    let mut phone = get_started(reinstalled(&dir, kept), &dir);
+    note(&front(&phone).1, "Made after");
+    pair(&mut phone, &gateway.payload());
+    back_up(&mut phone);
+    assert!(
+        phone.secrets.needs_a_saved_copy(),
+        "the older key was saved, this one was not"
+    );
+    let words = words_of_the_vault_here(&phone);
+    assert!(words != words_a(), "one key brings one vault back");
+    drop(phone);
+
+    for (words, title) in [(words, "Made after"), (words_a(), "Mine")] {
+        let mut empty = reinstalled(&scratch(), FakeShell::default());
+        let (at, asked) = restore_typed(&mut empty, &words, &gateway.payload());
+        if asked.is_some() {
+            let after = agree(&mut empty, at);
+            assert!(after.is_none(), "{after:?}");
+        }
+        assert!(holds(&front(&empty).1, title), "{title}");
+    }
+}
+
+#[test]
+fn two_keys_found_on_an_empty_phone_bring_back_the_vault_it_last_had_and_no_second_one() {
+    let gateway = gateway();
+    let phone = mine(&gateway, &scratch());
+    let kept = phone.shell.clone();
+    drop(phone);
+    let dir = scratch();
+    let mut phone = get_started(reinstalled(&dir, kept), &dir);
+    note(&front(&phone).1, "Made after");
+    pair(&mut phone, &gateway.payload());
+    back_up(&mut phone);
+    let kept = phone.shell.clone();
+    drop(phone);
+
+    let mut phone = reinstalled(&scratch(), kept);
+    let at = phone.driver.push("home", routes::restore());
+    phone.driver.serve(&mut phone.shell);
+    tap(
+        &mut phone,
+        at,
+        K::Scanned(wire::WordsScanned {
+            payload: gateway.payload(),
+        }),
+    );
+    if started(&mut phone, at).is_some() {
+        let after = agree(&mut phone, at);
+        assert!(after.is_none(), "{after:?}");
+    }
+    assert_eq!(phone.ids().len(), 1, "one vault is on the phone");
+    assert!(holds(&front(&phone).1, "Made after"));
+}
+
+#[test]
+fn the_restore_page_goes_by_the_key_of_the_vault_here_not_by_one_that_left() {
+    let gateway = gateway();
+    their_backup(&gateway);
+    let dir = scratch();
+    let mut phone = mine(&gateway, &dir);
+    let (at, asked) = restore_typed(&mut phone, &words_b(), &gateway.payload());
+    assert!(asked.is_some());
+    let after = agree(&mut phone, at);
+    assert!(after.is_none(), "{after:?}");
+    settle(&mut phone);
+    assert!(
+        phone.shell.synced.contains_key(secrets::SEED_KEY),
+        "the key of the vault that left is still in the synchronised store"
+    );
+
+    let at = phone.driver.push("home", routes::restore());
+    phone.driver.serve(&mut phone.shell);
+    let page = page(&phone, at);
+    assert!(
+        page.body
+            .contains("has your backup, so you don’t need a code."),
+        "{}",
+        page.body
+    );
 }

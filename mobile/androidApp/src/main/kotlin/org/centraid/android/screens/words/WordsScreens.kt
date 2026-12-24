@@ -109,6 +109,7 @@ import centraid.core.v1.WordsWordTyped
 import centraid.core.v1.WordsEnterEvent
 import centraid.core.v1.WordsEnterState
 import centraid.core.v1.WordsMakeEvent
+import centraid.core.v1.WordsMakeNewTapped
 import centraid.core.v1.WordsMakeState
 import centraid.core.v1.WordsPrimary
 import centraid.core.v1.WordsRestoreTapped
@@ -176,6 +177,11 @@ internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -
                     testTag = "words-make-primary",
                     enabled = state.primary_enabled,
                 ) { onEvent(WordsMakeEvent(primary = WordsPrimary())) }
+            }
+            if (state.make_new_label.isNotEmpty()) {
+                WordsLink(state.make_new_label, testTag = "words-make-new") {
+                    onEvent(WordsMakeEvent(make_new = WordsMakeNewTapped()))
+                }
             }
             if (state.restore_label.isNotEmpty()) {
                 InkButton(label = state.restore_label, testTag = "words-make-restore") {
