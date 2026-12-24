@@ -127,7 +127,6 @@ pub const DEVICE_KEYS: &[KeyDecl] = &[
     key("vault-index-high-water", "D8", Shell, Keychain, Opaque),
     key("vault-seeds", "D8", Shell, Keychain, Opaque),
     key("vault-seeds.this-device", "D8", Shell, Keychain, Opaque),
-    key("vault-seeds.to-file", "D8", Shell, Keychain, Opaque),
     family("vault-index.", "D8", Shell, Keychain, Opaque),
     family("vault-seed.", "D8", Shell, Keychain, Opaque),
     family("vault-words.this-device.", "D8", Shell, Keychain, Opaque),

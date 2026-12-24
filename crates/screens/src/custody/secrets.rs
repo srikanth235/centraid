@@ -65,8 +65,6 @@ pub const INDEX_HIGH_WATER: &str = "vault-index-high-water";
 pub const LOCAL_SEED: &str = "recovery-seed.this-device";
 /// Device-only: the 24 words, space-separated.
 pub const LOCAL_WORDS: &str = "recovery-words.this-device";
-/// Device-only: vaults' own keys still to be filed in Locker, `<id>\t<name>` per line.
-pub const PENDING_FILINGS: &str = "vault-seeds.to-file";
 /// Device-only: the member saved a copy of their key.
 pub const WORDS_SAVED: &str = "recovery-words-saved";
 /// Device-only: this phone's seed is its own to make vaults from.
@@ -1101,52 +1099,7 @@ impl VaultSecrets {
             .filter(|(entry, _)| entry != id)
             .collect();
         ops.push(set_device(LOCAL_OWN_INDEX, &write_index(&kept)));
-        ops.extend(self.clear_pending_filing(id));
         ops
-    }
-
-    /// A vault's own key still to be filed in the main vault's Locker
-    /// (R-ONBOARD-10): `(id, vault name)`. The core seals a Locker secret only
-    /// while that Locker is unlocked, which it never is when a vault is made, so
-    /// the filing waits for the member's next unlock of the main vault.
-    #[must_use]
-    pub fn pending_filings(&self) -> Vec<(String, String)> {
-        read_index(self.device_get(PENDING_FILINGS).as_deref())
-    }
-
-    /// Record entry `id`, made as `name`, as still to be filed.
-    #[must_use]
-    pub fn add_pending_filing(&self, id: &str, name: &str) -> wire::SecretOp {
-        let mut entries: Vec<_> = self
-            .pending_filings()
-            .into_iter()
-            .filter(|(entry, _)| entry != id)
-            .collect();
-        entries.push((id.to_owned(), clean_label(name)));
-        set_device(PENDING_FILINGS, &write_index(&entries))
-    }
-
-    /// Entry `id` was filed, or forgotten: nothing left to file for it.
-    #[must_use]
-    pub fn clear_pending_filing(&self, id: &str) -> Vec<wire::SecretOp> {
-        let kept: Vec<_> = self
-            .pending_filings()
-            .into_iter()
-            .filter(|(entry, _)| entry != id)
-            .collect();
-        vec![set_device(PENDING_FILINGS, &write_index(&kept))]
-    }
-
-    /// Every entry in `ids` was filed, or forgotten: one write, so a batch
-    /// clearing several does not leave the last one's list standing.
-    #[must_use]
-    pub fn clear_pending_filings(&self, ids: &[String]) -> Vec<wire::SecretOp> {
-        let kept: Vec<_> = self
-            .pending_filings()
-            .into_iter()
-            .filter(|(entry, _)| !ids.contains(entry))
-            .collect();
-        vec![set_device(PENDING_FILINGS, &write_index(&kept))]
     }
 
     /// Entry `id`'s 24 words, device-only, so Settings can show them again.

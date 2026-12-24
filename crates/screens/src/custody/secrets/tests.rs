@@ -289,18 +289,12 @@ fn forgetting_an_entry_removes_every_trace() {
     let answers = vec![ok(), ok()];
     secrets.absorb(&write.first(), &answers);
     apply(&secrets, &[VaultSecrets::remember_own_words(&id, &words())]);
-    apply(&secrets, &[secrets.add_pending_filing(&id, "Joint")]);
     assert_eq!(secrets.own_words(&id), Some(words()));
-    assert_eq!(
-        secrets.pending_filings(),
-        vec![(id.clone(), "Joint".to_owned())]
-    );
     apply(&secrets, &VaultSecrets::bind_own_vault("j", &id, 0));
     apply(&secrets, &secrets.forget_own_vault("j"));
     assert_eq!(secrets.own_seed(&id), None);
     assert!(secrets.own_seeds().is_empty());
     assert_eq!(secrets.own_words(&id), None);
-    assert!(secrets.pending_filings().is_empty());
     assert_eq!(secrets.own_seed_of("j"), None);
 }
 
@@ -340,34 +334,6 @@ fn a_saved_copy_is_a_claim_kept_apart_from_the_key() {
     assert!(!secrets.words_saved());
     assert_eq!(secrets.words(), None);
     assert_eq!(secrets.seed(), None);
-}
-
-#[test]
-fn a_vaults_own_key_waits_to_be_filed_until_it_is_filed_or_forgotten() {
-    let secrets = VaultSecrets::new();
-    assert!(secrets.pending_filings().is_empty());
-    apply(
-        &secrets,
-        &[secrets.add_pending_filing("0123456789abcdef", "Family")],
-    );
-    apply(
-        &secrets,
-        &[secrets.add_pending_filing("fedcba9876543210", "Work")],
-    );
-    assert_eq!(secrets.pending_filings().len(), 2);
-    // Filing two at once leaves neither standing, not the last one's list.
-    apply(
-        &secrets,
-        &secrets
-            .clear_pending_filings(&["0123456789abcdef".to_owned(), "fedcba9876543210".to_owned()]),
-    );
-    assert!(secrets.pending_filings().is_empty());
-    apply(
-        &secrets,
-        &[secrets.add_pending_filing("0123456789abcdef", "Family")],
-    );
-    apply(&secrets, &secrets.clear_pending_filing("0123456789abcdef"));
-    assert!(secrets.pending_filings().is_empty());
 }
 
 #[test]

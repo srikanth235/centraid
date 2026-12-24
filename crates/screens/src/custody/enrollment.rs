@@ -9,9 +9,10 @@
 //!
 //! * **Making a vault** ([`Job::keep`], then [`Job::make`]): the words are
 //!   minted, THEN their seed is stored and settled, THEN the vault
-//!   is founded at the next index, keyed from its first commit. A crash between
+//!   is founded, keyed from its first commit. A crash between
 //!   the store and the found leaves a phone that makes its vault from the same
-//!   words next time.
+//!   words next time. A phone that already made or restored a vault gives the next one a key of
+//!   its own ([`Job::keep_own`]): a restore looks for one vault per key (#1301).
 //! * **Restoring** ([`Job::restore`]): the words are judged and seeded BEFORE
 //!   the gateway is dialled; a phone already holding different words for vaults
 //!   it keys treats them as a vault on its own words; the seed is stored only
@@ -64,8 +65,10 @@ pub enum Standing {
     Unavailable,
     /// No seed: mint the words.
     NoSeed,
-    /// A seed this phone may make vaults from: no words, the next index.
+    /// A seed this phone may make its vault from: no words needed.
     Settled,
+    /// This phone's key already has a vault: the next one is made on a key of its own.
+    Spent,
     /// A seed that arrived from elsewhere, with no record of its indices:
     /// restore first.
     Unsettled,
@@ -594,11 +597,7 @@ impl Job {
         }))
     }
 
-    /// Found a vault at the next index, or on entry `own`'s seed; the seed is
-    /// already stored. A vault on its own key is recorded as STILL TO BE FILED
-    /// in the main vault's Locker (R-ONBOARD-10): the core seals a Locker
-    /// secret only while that Locker is unlocked, so `filing` files it on the
-    /// member's next unlock there.
+    /// Found a vault on the member's seed, or on entry `own`'s; the seed is already stored.
     #[must_use]
     pub fn make(own: Option<String>, name: Option<&str>) -> Self {
         let name = name
@@ -817,6 +816,8 @@ impl Assess {
         }
         let standing = if !env.secrets.loaded() {
             Standing::Unavailable
+        } else if env.secrets.any_vault_index() {
+            Standing::Spent
         } else if env.secrets.seed().is_none() {
             Standing::NoSeed
         } else if env.secrets.seed_settled() {
@@ -887,9 +888,6 @@ impl Make {
             .unwrap_or_else(|| words::default_vault_name(env.ctx.locale()));
         let done = env.keeper.found(self.own.as_deref(), &name);
         let mut ops = done.writes;
-        if let (Some(own), Found::Made(vault_name)) = (&self.own, &done.value) {
-            ops.push(env.secrets.add_pending_filing(own, vault_name));
-        }
         // The shelf recorded the vault's index: read the stores again.
         ops.extend(VaultSecrets::load_ops());
         self.found = Some(done.value);

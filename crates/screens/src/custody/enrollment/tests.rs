@@ -240,12 +240,10 @@ fn kept_words_are_stored_and_settled_before_the_vault_is_founded() {
     assert!(phone.secrets.seed_settled());
     let made = phone.run(Job::make(None, None));
     assert_eq!(made, Out::Made(Found::Made("My vault".to_owned())));
-    // A VAULT ON THE MEMBER'S KEY files nothing.
     assert_eq!(
         phone.keeper.log(),
         vec!["found own=None name=My vault seed=true".to_owned()]
     );
-    assert!(phone.secrets.pending_filings().is_empty());
     assert!(!phone.secrets.words_saved(), "nobody has seen them");
 }
 
@@ -561,12 +559,6 @@ fn own_words_are_kept_under_an_entry_of_their_own_never_the_members_slot() {
     assert_eq!(
         log.last().map(String::as_str),
         Some(format!("found own=Some(\"{id}\") name=Family seed=true").as_str())
-    );
-    // MADE, THEN RECORDED to be filed in the main vault's Locker on its next
-    // unlock, under the made vault's name (R-ONBOARD-10).
-    assert_eq!(
-        phone.secrets.pending_filings(),
-        vec![(id.clone(), "Family".to_owned())]
     );
     let labels: Vec<String> = phone
         .secrets

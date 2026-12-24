@@ -3,7 +3,9 @@
 //! The order is [`super::enrollment`]'s: what this phone already holds is read
 //! first; a phone with no seed MINTS the words (the core's CSPRNG) and has the
 //! core turn them into the seed that is stored and settled; the vault is
-//! founded after that, keyed from its first commit.
+//! founded after that, keyed from its first commit. On a phone whose key already has a vault (an
+//! iPhone keeps its keys when the app is deleted) the new one gets a key of its own, because one key
+//! brings one vault back.
 //!
 //! **THE KEY IS ASKED FOR AFTER THE FIRST BACKUP, ON BOTH PLATFORMS (owner, 2026-11-18).** The
 //! seed is kept without a word at creation: in the synchronised store (iCloud Keychain, Google's
@@ -50,6 +52,9 @@ pub struct Make {
     started: bool,
     finished: bool,
     phrase: Vec<String>,
+    /// The new vault gets a key of its own, and the entry that key was kept under.
+    own: bool,
+    entry: Option<String>,
     notice: String,
     retry: Retry,
 }
@@ -74,6 +79,8 @@ impl Make {
             started: false,
             finished: false,
             phrase: Vec::new(),
+            own: false,
+            entry: None,
             notice: String::new(),
             retry: Retry::None,
         }
@@ -130,7 +137,10 @@ impl Make {
             Out::Assessed(assessed) => self.standing(assessed, ctx),
             Out::Kept(refusal) => self.kept(refusal, ctx),
             Out::OwnKept(Err(why)) => self.kept(Some(why), ctx),
-            Out::OwnKept(Ok(_)) => self.kept(None, ctx),
+            Out::OwnKept(Ok(entry)) => {
+                self.entry = Some(entry);
+                self.kept(None, ctx)
+            }
             Out::Made(found) => self.made(found, ctx.locale()),
             Out::Restored(_) | Out::Rekeyed(_) | Out::Done => Vec::new(),
         }
@@ -147,6 +157,10 @@ impl Make {
             }
             // NO WORDS YET: mint them now.
             Standing::NoSeed => self.mint(ctx),
+            Standing::Spent => {
+                self.own = true;
+                self.mint(ctx)
+            }
             Standing::Settled => {
                 self.phase = Phase::Making;
                 self.make(ctx)
@@ -171,8 +185,8 @@ impl Make {
         // the first backup (`RecoveryKeyPrompt`), where it is worth something. The synchronised
         // store takes it when it can, else this phone alone does, and the Backup tab says which.
         self.phase = Phase::Making;
-        self.phrase.clone_from(&minted);
-        self.begin(Job::keep(minted, true), ctx)
+        self.phrase = minted;
+        self.keep(ctx)
     }
 
     fn kept(&mut self, refusal: Option<Refusal>, ctx: &Ctx) -> Vec<wire::Effect> {
@@ -209,7 +223,7 @@ impl Make {
     }
 
     fn make(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
-        self.begin(Job::make(None, None), ctx)
+        self.begin(Job::make(self.entry.clone(), None), ctx)
     }
 
     fn made(&mut self, found: Found, locale: Locale) -> Vec<wire::Effect> {
@@ -240,10 +254,14 @@ impl Make {
         self.retry = retry;
     }
 
-    /// Keep the words the store refused, again.
     fn keep(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
         let phrase = self.phrase.clone();
-        self.begin(Job::keep(phrase, true), ctx)
+        let job = if self.own {
+            Job::keep_own(phrase, "")
+        } else {
+            Job::keep(phrase, true)
+        };
+        self.begin(job, ctx)
     }
 
     fn primary(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
@@ -280,6 +298,8 @@ impl Make {
     fn reset(&mut self) {
         self.phase = Phase::Checking;
         self.phrase.clear();
+        self.own = false;
+        self.entry = None;
         self.notice.clear();
         self.retry = Retry::None;
     }

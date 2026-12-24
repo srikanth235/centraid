@@ -261,6 +261,33 @@ fn relaunched(dir: &Path, id: &str, shell: FakeShell) -> Phone {
     phone
 }
 
+/// The app deleted and installed again: nothing on disk, the phone's key stores as they were.
+fn reinstalled(dir: &Path, shell: FakeShell) -> Phone {
+    let mut phone = Phone::standard(dir);
+    phone.shell = shell;
+    phone.launch();
+    phone
+}
+
+/// "Get started" on the welcome page, and the launch after it.
+fn get_started(mut phone: Phone, dir: &Path) -> Phone {
+    phone.driver.push("home", routes::make());
+    phone.driver.serve(&mut phone.shell);
+    let (id, _) = front(&phone);
+    let shell = phone.shell.clone();
+    drop(phone);
+    relaunched(dir, &id, shell)
+}
+
+fn words_of_the_vault_here(phone: &Phone) -> Vec<String> {
+    let (id, _) = front(phone);
+    match phone.secrets.own_seed_of(&id) {
+        Some(own) => phone.secrets.own_words(&own),
+        None => phone.secrets.words(),
+    }
+    .expect("its words are on the phone")
+}
+
 fn copied(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).expect("a directory");
     for entry in std::fs::read_dir(from).expect("a listing").flatten() {
@@ -797,4 +824,35 @@ fn a_vault_that_cannot_be_read_stays_on_the_phone_and_the_restored_one_opens() {
     drop(core);
     drop(phone);
     relaunched(&dir, &theirs, shell);
+}
+
+#[test]
+fn a_vault_made_after_the_app_was_deleted_has_a_key_of_its_own_that_brings_it_back() {
+    let gateway = gateway();
+    let phone = mine(&gateway, &scratch());
+    let kept = phone.shell.clone();
+    drop(phone);
+
+    let dir = scratch();
+    let mut phone = get_started(reinstalled(&dir, kept), &dir);
+    note(&front(&phone).1, "Made after");
+    pair(&mut phone, &gateway.payload());
+    back_up(&mut phone);
+    assert!(
+        phone.secrets.needs_a_saved_copy(),
+        "the older key was saved, this one was not"
+    );
+    let words = words_of_the_vault_here(&phone);
+    assert!(words != words_a(), "one key brings one vault back");
+    drop(phone);
+
+    for (words, title) in [(words, "Made after"), (words_a(), "Mine")] {
+        let mut empty = reinstalled(&scratch(), FakeShell::default());
+        let (at, asked) = restore_typed(&mut empty, &words, &gateway.payload());
+        if asked.is_some() {
+            let after = agree(&mut empty, at);
+            assert!(after.is_none(), "{after:?}");
+        }
+        assert!(holds(&front(&empty).1, title), "{title}");
+    }
 }
