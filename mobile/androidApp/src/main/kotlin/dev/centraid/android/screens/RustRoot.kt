@@ -250,6 +250,7 @@ internal class RustRoot(private val lastAppearance: String) {
         }
         val navigation by runtime.navigation.collectAsStateWithLifecycle()
         val views by runtime.views.collectAsStateWithLifecycle()
+        val places = rememberSaveableStateHolder()
         val stack = screenStack(runtime)
         val tab = stack.tab
         val entries = stack.entries
@@ -259,7 +260,8 @@ internal class RustRoot(private val lastAppearance: String) {
         val view = stack.page
         if (top == null || root == null || view == null) {
             if (roomClient != null) {
-                RoomHost(roomClient)
+                // A page over the rooms takes them out of the composition; they come back scrolled as they were.
+                places.SaveableStateProvider("rooms") { RoomHost(roomClient) }
             } else {
                 Box(Modifier.fillMaxSize().background(Surface.page))
             }
