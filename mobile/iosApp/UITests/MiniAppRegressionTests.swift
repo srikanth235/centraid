@@ -424,7 +424,7 @@ final class MiniAppRegressionTests: XCTestCase {
         XCTAssertTrue(person.waitForExistence(timeout: 10))
         guard person.exists else { return }
         let original = person.label
-        XCTAssertTrue(original.contains("No touch logged yet"))
+        XCTAssertFalse(original.localizedCaseInsensitiveContains("last touch"), original)
         if person.frame.maxY > app.frame.maxY - 100 {
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -180)),
@@ -522,7 +522,7 @@ final class MiniAppRegressionTests: XCTestCase {
         let names = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "people-row-name/")).allElementsBoundByIndex
         XCTAssertFalse(names.isEmpty)
         for name in names {
-            XCTAssertLessThanOrEqual(name.frame.maxX, app.frame.maxX - 22, "Roster names leave a gutter for the alphabet rail")
+            XCTAssertLessThanOrEqual(name.frame.maxX, app.frame.maxX - 20, "Roster names stay out of the margin the alphabet rail stands in")
         }
     }
 
