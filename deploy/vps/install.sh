@@ -264,7 +264,7 @@ if [ "$with_service" -eq 0 ]; then
 fi
 
 service_cmd=("$gateway" install "--data-dir=$data_dir")
-enable_cmd="systemctl --user enable --now dev.centraid.gateway"
+enable_cmd="systemctl --user enable --now org.centraid.gateway"
 
 if [ "$assume_yes" -eq 0 ]; then
   say ""

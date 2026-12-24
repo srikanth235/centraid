@@ -93,11 +93,11 @@ actor Core {
     private let raw: Raw
     /// THE SCREEN RUNTIME'S LANE: one request at a time, in the order sent, so a
     /// push is never overtaken by the event it opened the screen for.
-    private let calls = CoreLane("dev.centraid.core.call")
+    private let calls = CoreLane("org.centraid.core.call")
     /// THE BYTES' LANE: a stage streams a photograph or a document in many
     /// calls, and none of them may hold a tap behind it. The core serialises
     /// what must be serial itself.
-    private let bulk = CoreLane("dev.centraid.core.bulk")
+    private let bulk = CoreLane("org.centraid.core.bulk")
     private var closed = false
     private let pendingCalls = DispatchGroup()
     private let stoppingPump = OSAllocatedUnfairLock(initialState: false)
@@ -289,7 +289,7 @@ actor Core {
             notifySink.finish()
             restoreSink.finish()
         }
-        thread.name = "dev.centraid.core.events"
+        thread.name = "org.centraid.core.events"
         thread.stackSize = CoreLane.stackBytes
         thread.start()
     }

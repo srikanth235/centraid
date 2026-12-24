@@ -13,7 +13,7 @@
 # A FRESH INSTALL WITH NO KEY HELD. `clearState` does not clear the simulator keychain, and a phone
 # that already holds a seed makes the next vault from it without showing anything. Reset it first:
 #   xcrun simctl keychain <udid> reset
-appId: dev.centraid.Centraid
+appId: org.centraid.Centraid
 name: onboarding
 ---
 # EVERY GRANT DENIED. Maestro grants all by default; with none, Home stays uninterrupted and People

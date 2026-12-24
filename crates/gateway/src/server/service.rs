@@ -39,7 +39,7 @@ impl Platform {
 /// Everything a unit is rendered from.
 #[derive(Debug, Clone)]
 pub struct UnitSpec {
-    /// `dev.centraid.gateway`.
+    /// `org.centraid.gateway`.
     pub label: String,
     /// The absolute path to this binary.
     pub program: PathBuf,
@@ -52,7 +52,7 @@ pub struct UnitSpec {
 }
 
 /// The default unit label, the reverse-DNS name launchd wants.
-pub const DEFAULT_LABEL: &str = "dev.centraid.gateway";
+pub const DEFAULT_LABEL: &str = "org.centraid.gateway";
 
 /// Render a systemd unit.
 ///
@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn the_launchd_agent_names_the_binary_and_runs_at_load() {
         let plist = launchd_plist(&spec());
-        assert!(plist.contains("<string>dev.centraid.gateway</string>"));
+        assert!(plist.contains("<string>org.centraid.gateway</string>"));
         assert!(plist.contains("<string>/usr/local/bin/centraid-gateway</string>"));
         assert!(plist.contains("<key>RunAtLoad</key>"));
     }

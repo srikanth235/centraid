@@ -8,7 +8,7 @@
 #
 # THE ASSISTANT NEEDS A MODEL for the question to be answered; opening the Chat room does not.
 # Ids are Home's and Locker's room selector ids.
-appId: dev.centraid.Centraid
+appId: org.centraid.Centraid
 name: search-ask-apps
 ---
 - evalScript: ${output.run = 'maestro-' + Date.now()}

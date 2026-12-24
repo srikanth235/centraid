@@ -181,7 +181,7 @@ final class ScreenStore: ObservableObject {
     func lifecycle(foreground: Bool) {
         #if os(iOS)
         // Keep the app alive until the core finishes its background pass.
-        if !foreground, backgroundGrace == nil { backgroundGrace = ForegroundGrace(name: "dev.centraid.pass.background") }
+        if !foreground, backgroundGrace == nil { backgroundGrace = ForegroundGrace(name: "org.centraid.pass.background") }
         #endif
         var lifecycle = Centraid_Core_V1_AppLifecycle()
         lifecycle.foreground = foreground
@@ -715,7 +715,7 @@ final class ScreenStore: ObservableObject {
     private nonisolated static func keychain(_ operation: Centraid_Core_V1_KeychainOp) -> Centraid_Core_V1_EffectResult.OneOf_Outcome {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "dev.centraid.screens",
+            kSecAttrService as String: "org.centraid.screens",
             kSecAttrAccount as String: operation.key,
         ]
         switch operation.op {

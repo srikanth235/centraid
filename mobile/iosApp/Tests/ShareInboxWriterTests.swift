@@ -22,7 +22,7 @@ final class ShareInboxWriterTests: XCTestCase {
         XCTAssertEqual(writer.remainingBytes, 2)
         XCTAssertThrowsError(try writer.writeFile(at: file, utiOrMime: "image/png"))
         XCTAssertThrowsError(try writer.writeData(Data([4, 5, 6]), kind: .file, utiOrMime: "image/png"))
-        let url = try XCTUnwrap(URL(string: "https://centraid.dev"))
+        let url = try XCTUnwrap(URL(string: "https://centraid.org"))
         XCTAssertThrowsError(try writer.writeURL(url))
         XCTAssertThrowsError(try writer.writeText("abc"))
         let last = try writer.writeText("ok")

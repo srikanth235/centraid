@@ -1,6 +1,6 @@
 # Home's search: one field over every app, grouped by app, a row opening in its own app.
 # Requires the starter note “This note is yours” in the open vault.
-appId: dev.centraid.Centraid
+appId: org.centraid.Centraid
 name: home-search
 ---
 - evalScript: ${output.run = 'maestro-' + Date.now()}

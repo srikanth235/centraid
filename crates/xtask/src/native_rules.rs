@@ -660,7 +660,7 @@ pub fn status_line_no_close_key(root: &Path) -> RuleReport {
             }
         }
     }
-    let rooms = root.join("mobile/androidApp/src/main/kotlin/dev/centraid/android/kit/Rooms.kt");
+    let rooms = root.join("mobile/androidApp/src/main/kotlin/org/centraid/android/kit/Rooms.kt");
     if scan.exists(&rooms) {
         scanned += 1;
         let code = without_line_comments(&scan.read(&rooms));
@@ -695,7 +695,7 @@ pub fn one_keyboard_toolbar(root: &Path) -> RuleReport {
     const NAME: &str = "one-keyboard-toolbar";
     const SWIFT_HOME: &str = "mobile/iosApp/Sources/Kit/Controls.swift";
     const KOTLIN_HOME: &str =
-        "mobile/androidApp/src/main/kotlin/dev/centraid/android/room/NoteEditorCanvas.kt";
+        "mobile/androidApp/src/main/kotlin/org/centraid/android/room/NoteEditorCanvas.kt";
     let swift = swift_sources(root, &mut scan);
     let compose = compose_sources(root, &mut scan);
     if swift.is_empty() && compose.is_empty() {
@@ -809,7 +809,7 @@ pub fn skeleton_is_neutral(root: &Path) -> RuleReport {
             vec!["struct RowSkeleton"],
         ),
         (
-            "mobile/androidApp/src/main/kotlin/dev/centraid/android/kit/ReadState.kt",
+            "mobile/androidApp/src/main/kotlin/org/centraid/android/kit/ReadState.kt",
             vec!["fun RowSkeleton(", "fun SkeletonBar("],
         ),
     ];

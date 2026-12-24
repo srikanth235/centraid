@@ -29,7 +29,7 @@ enum NotificationStartupTrace {
     }
 
     #if DEBUG
-    private static let logger = Logger(subsystem: "dev.centraid.Centraid", category: "NotificationStartup")
+    private static let logger = Logger(subsystem: "org.centraid.Centraid", category: "NotificationStartup")
     #endif
 
     nonisolated static func mark(_ phase: Phase, count: Int = 0, succeeded: Bool = true) {

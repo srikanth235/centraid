@@ -4,10 +4,10 @@
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>dev.centraid.sync-pass</string>
-		<string>dev.centraid.upload-pass</string>
-		<string>dev.centraid.nudge-pass</string>
-		<string>dev.centraid.continued-pass</string>
+		<string>org.centraid.sync-pass</string>
+		<string>org.centraid.upload-pass</string>
+		<string>org.centraid.nudge-pass</string>
+		<string>org.centraid.continued-pass</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
@@ -29,7 +29,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>dev.centraid.Centraid.open</string>
+			<string>org.centraid.Centraid.open</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>centraid</string>
@@ -93,7 +93,7 @@
 			<key>UTTypeDescription</key>
 			<string>OFX bank statement</string>
 			<key>UTTypeIdentifier</key>
-			<string>dev.centraid.ofx</string>
+			<string>org.centraid.ofx</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
@@ -115,7 +115,7 @@
 			<key>UTTypeDescription</key>
 			<string>QFX bank statement</string>
 			<key>UTTypeIdentifier</key>
-			<string>dev.centraid.qfx</string>
+			<string>org.centraid.qfx</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>

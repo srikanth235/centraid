@@ -38,7 +38,7 @@ val coreLibraryDir: java.io.File = run {
 if (androidEnabled) {
     pluginManager.apply("com.android.kotlin.multiplatform.library")
     (kotlin as ExtensionAware).extensions.getByName("androidLibrary").withGroovyBuilder {
-        setProperty("namespace", "dev.centraid.core")
+        setProperty("namespace", "org.centraid.core")
         setProperty("compileSdk", 36)
         setProperty("minSdk", 24)
         // The host-test variant is what the JNA actual's own tests run on.

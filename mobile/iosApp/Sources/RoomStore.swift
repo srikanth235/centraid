@@ -133,7 +133,7 @@ final class RoomStore: ObservableObject {
     /// lands here: it is logged, and the app that owns it says how it stands.
     @Published private(set) var notice: Centraid_Core_V1_RoomStatusLine?
     private var noticeSeq: UInt64 = 0
-    private static let logger = Logger(subsystem: "dev.centraid.Centraid", category: "Rooms")
+    private static let logger = Logger(subsystem: "org.centraid.Centraid", category: "Rooms")
 
     private var presentedRoom: Centraid_Core_V1_RoomShown? { sheet ?? stage ?? drawer ?? topRoom }
     var frontInstance: UInt64? { presentedRoom?.instance }

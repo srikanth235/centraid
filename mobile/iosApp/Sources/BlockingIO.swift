@@ -5,7 +5,7 @@ actor BlockingIO {
     private nonisolated let queue: DispatchSerialQueue
 
     init(_ label: String) {
-        queue = DispatchSerialQueue(label: "dev.centraid.\(label)", qos: .utility)
+        queue = DispatchSerialQueue(label: "org.centraid.\(label)", qos: .utility)
     }
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }

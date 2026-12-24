@@ -45,7 +45,7 @@ Connect a disposable device or start an emulator matching the debug build. Check
 ```sh
 "$ANDROID_HOME/platform-tools/adb" devices
 (cd mobile && ./gradlew -Pcentraid.android=true :androidApp:installDebug)
-"$ANDROID_HOME/platform-tools/adb" shell am start -n dev.centraid/dev.centraid.android.MainActivity
+"$ANDROID_HOME/platform-tools/adb" shell am start -n org.centraid/org.centraid.android.MainActivity
 ```
 
 Use a fresh installation to check first launch. To exercise populated screens instead, see [demo data](#demo-data-and-device-checks).
@@ -109,4 +109,4 @@ The script marks its sample directory and supplies a development seed at launch.
 
 ## Finding the implementation
 
-Start at the [Android session](androidApp/src/main/kotlin/dev/centraid/android/session/AppSession.kt) or [iOS shell](iosApp/Sources/ShellModel.swift). The [Kotlin binding](core/src/jnaMain) and [Swift binding](iosApp/Sources/Core.swift) call the same [C ABI](../crates/core-ffi/CONTRACT.md). Keep vault writes in Rust and platform-specific effects in the native app.
+Start at the [Android session](androidApp/src/main/kotlin/org/centraid/android/session/AppSession.kt) or [iOS shell](iosApp/Sources/ShellModel.swift). The [Kotlin binding](core/src/jnaMain) and [Swift binding](iosApp/Sources/Core.swift) call the same [C ABI](../crates/core-ffi/CONTRACT.md). Keep vault writes in Rust and platform-specific effects in the native app.

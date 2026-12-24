@@ -6,8 +6,8 @@
 #
 # With no board named, every board in design/board-rooms.toml whose `reach` is "launch" and whose
 # `platforms` include this one. Per board it relaunches the debug app with the room, events and
-# world the map names (iOS `CENTRAID_DEV_ROOM`, `CENTRAID_DEV_EVENTS`; Android `dev.centraid.DEV_ROOM`,
-# `dev.centraid.DEV_EVENTS`), waits until four consecutive screenshots, a second apart, are identical (at most
+# world the map names (iOS `CENTRAID_DEV_ROOM`, `CENTRAID_DEV_EVENTS`; Android `org.centraid.DEV_ROOM`,
+# `org.centraid.DEV_EVENTS`), waits until four consecutive screenshots, a second apart, are identical (at most
 # $CENTRAID_SETTLE_TRIES, default 40, and only after the app has reported its room and events open and, on Android, a labelled element of the app is on screen),
 # screenshots it, writes `<outdir>/<Board>.pair.png` (pair-image.py) and scores it (score-board.py).
 # `<outdir>/scores.tsv` holds board, mean, worst band, its y in pt, status; worst mean first. A board
@@ -122,15 +122,15 @@ launch() {
     env+=(SIMCTL_CHILD_CENTRAID_DEV_FAIL="${CENTRAID_DEV_FAIL:-}")
     [ "$events" = - ] || env+=(SIMCTL_CHILD_CENTRAID_DEV_EVENTS="$events")
     [ -z "$console_pid" ] || kill "$console_pid" 2>/dev/null || true
-    env "${env[@]}" xcrun simctl launch --console --terminate-running-process "$udid" dev.centraid.Centraid > "$ready_log" 2>&1 &
+    env "${env[@]}" xcrun simctl launch --console --terminate-running-process "$udid" org.centraid.Centraid > "$ready_log" 2>&1 &
     console_pid=$!
   else
-    local -a extras=(--es dev.centraid.DEV_SEED "$seed" --es dev.centraid.MOCK_MODEL 1)
-    extras+=(--es dev.centraid.DEV_ROOM "$room" --es dev.centraid.DEV_OWNER "${CENTRAID_DEV_OWNER:-0}")
-    [ -z "${CENTRAID_DEV_FAIL:-}" ] || extras+=(--es dev.centraid.DEV_FAIL "$CENTRAID_DEV_FAIL")
-    [ "$events" = - ] || extras+=(--es dev.centraid.DEV_EVENTS "'$events'")
+    local -a extras=(--es org.centraid.DEV_SEED "$seed" --es org.centraid.MOCK_MODEL 1)
+    extras+=(--es org.centraid.DEV_ROOM "$room" --es org.centraid.DEV_OWNER "${CENTRAID_DEV_OWNER:-0}")
+    [ -z "${CENTRAID_DEV_FAIL:-}" ] || extras+=(--es org.centraid.DEV_FAIL "$CENTRAID_DEV_FAIL")
+    [ "$events" = - ] || extras+=(--es org.centraid.DEV_EVENTS "'$events'")
     "$adb" logcat -c </dev/null
-    "$adb" shell am start -S -n dev.centraid/dev.centraid.android.MainActivity "${extras[@]}" >/dev/null </dev/null
+    "$adb" shell am start -S -n org.centraid/org.centraid.android.MainActivity "${extras[@]}" >/dev/null </dev/null
   fi
 }
 
@@ -158,7 +158,7 @@ room_up() {
   [ "$platform" = ios ] && return 0
   "$adb" shell rm -f /sdcard/capture-ui.xml </dev/null
   "$adb" shell uiautomator dump /sdcard/capture-ui.xml </dev/null >/dev/null 2>&1 || return 1
-  "$adb" shell cat /sdcard/capture-ui.xml </dev/null | grep 'package="dev.centraid"' | grep -qE '(text|content-desc)="[^"]'
+  "$adb" shell cat /sdcard/capture-ui.xml </dev/null | grep 'package="org.centraid"' | grep -qE '(text|content-desc)="[^"]'
 }
 
 settle() {

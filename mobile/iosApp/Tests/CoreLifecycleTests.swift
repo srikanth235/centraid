@@ -65,7 +65,7 @@ final class CoreLifecycleTests: XCTestCase {
     }
 
     func testALaneRunsInOrderOnAStackAsLargeAsRustsOwnThreads() async {
-        let lane = CoreLane("dev.centraid.test.lane")
+        let lane = CoreLane("org.centraid.test.lane")
         let order = OSAllocatedUnfairLock(initialState: [Int]())
         for index in 0..<200 {
             lane.async { order.withLock { $0.append(index) } }

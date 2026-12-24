@@ -2,7 +2,7 @@
 # leading edge, a saved chat opened from that list and Chat settings. It never sends a turn, so it needs no model.
 #
 # THE DEMO VAULT (`mobile/scripts/demo-vault.sh`), as `home.yaml`.
-appId: dev.centraid.Centraid
+appId: org.centraid.Centraid
 name: chat
 ---
 - evalScript: ${output.run = 'maestro-' + Date.now()}

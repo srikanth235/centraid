@@ -15,8 +15,8 @@
   "assets": {
     "directory": "./dist/site"
   },
-  // Bind the apex once centraid.dev's DNS lives in this Cloudflare account:
-  // "routes": [{ "pattern": "centraid.dev", "custom_domain": true }],
+  // Bind the apex once centraid.org's DNS lives in this Cloudflare account:
+  // "routes": [{ "pattern": "centraid.org", "custom_domain": true }],
   "observability": {
     "enabled": true
   }

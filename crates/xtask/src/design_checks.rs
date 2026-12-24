@@ -41,8 +41,8 @@ fn emitted_text(path: &str) -> String {
 
 const THEME_SWIFT: &str = "mobile/iosApp/Design/Theme.swift";
 const CATALOG_SWIFT: &str = "mobile/iosApp/Design/Catalog.swift";
-const TOKENS_KT: &str = "mobile/androidApp/src/main/kotlin/dev/centraid/android/design/Tokens.kt";
-const CATALOG_KT: &str = "mobile/androidApp/src/main/kotlin/dev/centraid/android/design/Catalog.kt";
+const TOKENS_KT: &str = "mobile/androidApp/src/main/kotlin/org/centraid/android/design/Tokens.kt";
+const CATALOG_KT: &str = "mobile/androidApp/src/main/kotlin/org/centraid/android/design/Catalog.kt";
 
 /// Icons the band, the lockup and the shell's chrome name outside the catalogue.
 const SHELL_ICONS: [&str; 6] = ["Home", "Sparkle", "Backup", "Search", "NewChat", "Settings"];

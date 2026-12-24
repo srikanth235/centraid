@@ -80,7 +80,7 @@ final class ImageCache {
     static let shared = ImageCache()
 
     private let cache = NSCache<NSString, UIImage>()
-    private let files = DispatchQueue(label: "dev.centraid.image-files", qos: .userInitiated)
+    private let files = DispatchQueue(label: "org.centraid.image-files", qos: .userInitiated)
     private var generation = 0
 
     private init() {

@@ -15,7 +15,7 @@ import Security
 //   and the seeds of vaults on their own words.
 //
 enum SecretStores {
-    private static let queue = DispatchQueue(label: "dev.centraid.keychain")
+    private static let queue = DispatchQueue(label: "org.centraid.keychain")
 
     static func serialized<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in

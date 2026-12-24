@@ -21,7 +21,7 @@ enum LockerClipboardLeaseDisposition: Equatable {
 }
 
 enum LockerClipboardLeaseStore {
-    static let markerType = "dev.centraid.locker-clipboard-owner"
+    static let markerType = "org.centraid.locker-clipboard-owner"
     private static let fileName = "locker-clipboard-lease-v1.plist"
 
     static func disposition(

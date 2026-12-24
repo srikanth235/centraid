@@ -18,8 +18,8 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 [ -d "$app" ] || { echo "error: no app bundle at $app" >&2; exit 1; }
 staging="${CENTRAID_DEMO_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/centraid-demo.XXXXXX")}"
 
-xcrun simctl terminate "$udid" dev.centraid.Centraid 2>/dev/null || true
-xcrun simctl uninstall "$udid" dev.centraid.Centraid 2>/dev/null || true
+xcrun simctl terminate "$udid" org.centraid.Centraid 2>/dev/null || true
+xcrun simctl uninstall "$udid" org.centraid.Centraid 2>/dev/null || true
 xcrun simctl install "$udid" "$app"
 
 mkdir -p -- "$staging"
@@ -34,5 +34,5 @@ seed="$(sed -n 's/^CENTRAID_DEMO_SEED=//p' "$staging/seed.log")"
 # A simulator cannot hold the real model, so Chat answers from the core's mock engine unless
 # CENTRAID_MOCK_MODEL=0 is set.
 SIMCTL_CHILD_CENTRAID_DEV_SEED="$seed" SIMCTL_CHILD_CENTRAID_MOCK_MODEL="${CENTRAID_MOCK_MODEL:-1}" \
-  xcrun simctl launch --terminate-running-process "$udid" dev.centraid.Centraid >/dev/null
+  xcrun simctl launch --terminate-running-process "$udid" org.centraid.Centraid >/dev/null
 echo "==> $udid seeded from $staging; CENTRAID_DEMO_SEED=$seed"

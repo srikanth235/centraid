@@ -7,7 +7,7 @@
 #   mobile/iosApp/Design/{Theme,Catalog,Words,DesignScale}.swift
 #   mobile/iosApp/Resources/Assets.xcassets/Colors/*.colorset
 #   mobile/iosApp/Resources/Fonts/*.ttf
-#   mobile/androidApp/src/main/kotlin/dev/centraid/android/design/{Tokens,Catalog,Words}.kt
+#   mobile/androidApp/src/main/kotlin/org/centraid/android/design/{Tokens,Catalog,Words}.kt
 #   mobile/androidApp/src/main/res/values/{colors,dimens}.xml
 #   mobile/androidApp/src/main/res/values-night/colors.xml
 #   mobile/androidApp/src/main/res/font/*.ttf

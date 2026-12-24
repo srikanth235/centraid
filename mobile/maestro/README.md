@@ -6,7 +6,7 @@ Use a **disposable device or simulator with no personal data**. First launch and
 
 ## Android
 
-Choose an arm64 device with `adb devices` and use the same serial for ADB and Maestro. The [Android runner](run-android.sh) stages the flows with `dev.centraid`, or `ANDROID_APP_ID` for a separate installation. The demo seeder targets `dev.centraid`.
+Choose an arm64 device with `adb devices` and use the same serial for ADB and Maestro. The [Android runner](run-android.sh) stages the flows with `org.centraid`, or `ANDROID_APP_ID` for a separate installation. The demo seeder targets `org.centraid`.
 
 ```sh
 export ANDROID_SERIAL="your-device-serial"
@@ -18,7 +18,7 @@ mobile/maestro/run-android.sh --demo
 
 The default group starts with first launch and onboarding. The demo group expects the seeded calendar and photos.
 
-Chat answers from the core's test model on a debug build launched with `--es dev.centraid.MOCK_MODEL 1` (and `--es dev.centraid.MOCK_MODEL_PACE_MS <ms>` to slow the stream), the Android twin of iOS's `CENTRAID_MOCK_MODEL`. The device facts extra `dev.centraid.DEBUG_FACTS` must carry `memory=`, or Chat reads "isn't available".
+Chat answers from the core's test model on a debug build launched with `--es org.centraid.MOCK_MODEL 1` (and `--es org.centraid.MOCK_MODEL_PACE_MS <ms>` to slow the stream), the Android twin of iOS's `CENTRAID_MOCK_MODEL`. The device facts extra `org.centraid.DEBUG_FACTS` must carry `memory=`, or Chat reads "isn't available".
 
 ## iOS
 

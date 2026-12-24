@@ -2,7 +2,7 @@ import SwiftUI
 import WidgetKit
 
 struct RemindersWidget: Widget {
-    static let kind = "dev.centraid.widget.reminders"
+    static let kind = "org.centraid.widget.reminders"
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Self.kind, provider: GlanceProvider()) { entry in

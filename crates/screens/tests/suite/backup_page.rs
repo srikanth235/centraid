@@ -337,7 +337,7 @@ fn a_damaged_vault_says_so_and_is_never_called_backed_up() {
 fn a_vault_damaged_at_launch_says_the_same_words_on_both_shells() {
     let case = &fixture()["vault_damaged_at_launch"];
     let kotlin = include_str!(
-        "../../../../mobile/androidApp/src/main/kotlin/dev/centraid/android/design/Words.kt"
+        "../../../../mobile/androidApp/src/main/kotlin/org/centraid/android/design/Words.kt"
     );
     let swift = include_str!("../../../../mobile/iosApp/Design/Words.swift");
     for (name, key) in [

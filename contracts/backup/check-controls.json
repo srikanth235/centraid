@@ -1,5 +1,5 @@
 {
-  "about": "What the Check my backup page draws for a state, and what a tap sends (#1188, B13). A frozen golden: both shells' tests read it (mobile/iosApp/Tests/BackupCheckControlsTests.swift, mobile/androidApp/src/test/kotlin/dev/centraid/android/kit/BackupCheckControlsTest.kt). `shown` is the selector ids top to bottom; `taps` is the event each tappable selector sends; `ink` is how each row's second line is coloured. Words and the bar's fraction are the state's, so they are not here.",
+  "about": "What the Check my backup page draws for a state, and what a tap sends (#1188, B13). A frozen golden: both shells' tests read it (mobile/iosApp/Tests/BackupCheckControlsTests.swift, mobile/androidApp/src/test/kotlin/org/centraid/android/kit/BackupCheckControlsTest.kt). `shown` is the selector ids top to bottom; `taps` is the event each tappable selector sends; `ink` is how each row's second line is coloured. Words and the bar's fraction are the state's, so they are not here.",
   "cases": [
     {
       "name": "idle, nothing checked yet: the intro and Start",

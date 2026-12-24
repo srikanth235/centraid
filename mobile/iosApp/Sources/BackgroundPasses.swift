@@ -10,9 +10,9 @@ import UIKit
 /// 1. `ForegroundGrace` (`UIApplication.shared.beginBackgroundTask`): ~25-30s on
 ///    swipe-home so an in-flight QUIC pass finishes cleanly.
 /// 2. `BGProcessingTask` / `BGAppRefreshTask`: overnight charger + Wi-Fi multi-GB
-///    passes (`dev.centraid.upload-pass`), one-off nudges (`dev.centraid.nudge-pass`),
-///    and short periodic refreshes (`dev.centraid.sync-pass`).
-/// 3. `BGContinuedProcessingTask` (`#available(iOS 26.0, *)`, `dev.centraid.continued-pass`):
+///    passes (`org.centraid.upload-pass`), one-off nudges (`org.centraid.nudge-pass`),
+///    and short periodic refreshes (`org.centraid.sync-pass`).
+/// 3. `BGContinuedProcessingTask` (`#available(iOS 26.0, *)`, `org.centraid.continued-pass`):
 ///    registered at launch and submitted on foreground "Back up now" / long backup
 ///    passes with live progress updates so QUIC streams continuously even when the
 ///    member locks the phone.
@@ -33,17 +33,17 @@ enum BackgroundPasses {
     /// All four identifiers are the `BGTaskSchedulerPermittedIdentifiers` array
     /// in `project.yml` too: one fact in two files, and a submit of an identifier
     /// the plist does not list terminates the app.
-    static let refreshIdentifier = "dev.centraid.sync-pass"
+    static let refreshIdentifier = "org.centraid.sync-pass"
 
     /// The night shift: minutes, on power, with a network.
-    static let processingIdentifier = "dev.centraid.upload-pass"
+    static let processingIdentifier = "org.centraid.upload-pass"
 
     /// The one-off nudge after a capture or an import: minutes, with a network, and no
     /// charger to wait for. Its own identifier, or it would replace the night shift.
-    static let nudgeIdentifier = "dev.centraid.nudge-pass"
+    static let nudgeIdentifier = "org.centraid.nudge-pass"
 
     /// User-initiated long backup run (`BGContinuedProcessingTask`, iOS 26+).
-    static let continuedIdentifier = "dev.centraid.continued-pass"
+    static let continuedIdentifier = "org.centraid.continued-pass"
 
     /// Rust's window names (`crates/screens/src/passes/windows.rs`).
     static let periodicWindow = "centraid-sync-pass"

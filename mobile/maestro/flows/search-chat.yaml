@@ -1,7 +1,7 @@
 # Find a saved chat from the list of chats and open it: it replaces the Chat tab's root and keeps the band.
 #
 # THE DEMO VAULT (`mobile/scripts/demo-vault.sh`). The seed holds "Who am I meeting?".
-appId: dev.centraid.Centraid
+appId: org.centraid.Centraid
 name: search-chat
 ---
 - evalScript: ${output.run = 'maestro-' + Date.now()}

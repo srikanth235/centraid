@@ -507,7 +507,7 @@ fn header() -> Vec<String> {
 pub fn kotlin(words: &KitWords) -> String {
     let mut lines = header();
     lines.extend([
-        "package dev.centraid.design".to_owned(),
+        "package org.centraid.design".to_owned(),
         String::new(),
         "public object KitWords {".to_owned(),
     ]);
