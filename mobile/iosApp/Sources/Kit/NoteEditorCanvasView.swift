@@ -1020,6 +1020,7 @@ struct NoteEditorCanvasView: View {
             .readableColumn()
             .keepsPlace()
         }
+        .modifier(OptionalIdentifier(identifier: editor.selectorID))
         .pageFades()
         .scrollDismissesKeyboard(.interactively)
         .onTapGesture(coordinateSpace: .global) { point in
@@ -1038,7 +1039,6 @@ struct NoteEditorCanvasView: View {
             }
         }
         .overlay(alignment: .topLeading) { suggestionOverlay }
-        .modifier(OptionalIdentifier(identifier: editor.selectorID))
         .onAppear {
             if editor.focused && !editor.readOnly {
                 if localTitle.isEmpty && !editor.bodyOnly {
