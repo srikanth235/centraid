@@ -344,7 +344,8 @@ mod tests {
             false,
             0,
         );
-        assert!(!gbnf_accepts(&g_float, "SELECT * FROM notes LIMIT 2.5"));
-        assert!(gbnf_accepts(&g_float, "SELECT * FROM notes LIMIT 3"));
+        let notes_q = centraid_domain::chat_dialect::select_cols("*", "notes");
+        assert!(!gbnf_accepts(&g_float, &format!("{notes_q} LIMIT 2.5")));
+        assert!(gbnf_accepts(&g_float, &format!("{notes_q} LIMIT 3")));
     }
 }
