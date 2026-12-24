@@ -69,6 +69,74 @@ final class StatusLineDismissActionTests: XCTestCase {
 }
 
 @MainActor
+final class StatusLineReturnTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        AccessibilityTree.turnOn()
+    }
+
+    private final class Shown: ObservableObject {
+        @Published var status: Centraid_Core_V1_StatusLine
+        init(_ status: Centraid_Core_V1_StatusLine) { self.status = status }
+    }
+
+    private struct Page: View {
+        @ObservedObject var shown: Shown
+        var body: some View { StatusLineView(status: shown.status) }
+    }
+
+    private func line(_ seq: UInt64) -> Centraid_Core_V1_StatusLine {
+        var status = Centraid_Core_V1_StatusLine()
+        status.sentence = "Paired with Study computer"
+        status.kind = .done
+        status.seq = seq
+        return status
+    }
+
+    private func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
+
+    private func dismissAction(in root: UIView) -> UIAccessibilityCustomAction? {
+        var seen = Set<ObjectIdentifier>()
+        func walk(_ object: Any?, depth: Int = 0) -> UIAccessibilityCustomAction? {
+            guard depth < 12, let object = object as? NSObject, seen.insert(ObjectIdentifier(object)).inserted else { return nil }
+            if let action = (object.accessibilityCustomActions ?? []).first(where: { $0.name == KitWords.DISMISS }) { return action }
+            var children: [Any?] = (object as? UIView)?.subviews ?? []
+            children += object.accessibilityElements ?? []
+            let count = object.accessibilityElementCount()
+            children += (0..<(count == NSNotFound ? 0 : max(0, count))).map { object.accessibilityElement(at: $0) }
+            for child in children { if let found = walk(child, depth: depth + 1) { return found } }
+            return nil
+        }
+        return walk(root)
+    }
+
+    func testAMessageThatWentStaysGoneWhenItsPageComesBackAndANewOneShows() throws {
+        let shown = Shown(line(1))
+        let page = UIHostingController(rootView: Page(shown: shown))
+        let stack = UINavigationController(rootViewController: page)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = stack
+        window.makeKeyAndVisible()
+        settle()
+
+        let dismiss = try XCTUnwrap(dismissAction(in: page.view))
+        _ = dismiss.actionHandler?(dismiss)
+        settle()
+        XCTAssertNil(dismissAction(in: page.view))
+
+        stack.pushViewController(UIViewController(), animated: false)
+        settle()
+        stack.popViewController(animated: false)
+        settle()
+        XCTAssertNil(dismissAction(in: page.view))
+
+        shown.status = line(2)
+        settle()
+        XCTAssertNotNil(dismissAction(in: page.view))
+    }
+}
+
+@MainActor
 final class StatusLineVerbTests: XCTestCase {
     override func setUp() {
         super.setUp()
