@@ -90,8 +90,6 @@ catalog! {
     plain restore_scanned = ("Code scanned", "Code scanned");
     plain restore_held_found = ("Recovery key found", "Recovery key found");
     plain restore_held_here = ("On this phone", "On this phone");
-    plain restore_held_own_prompt = ("This vault has its own recovery key and comes back too:", "This vault has its own recovery key and comes back too:");
-    plain restore_held_own_unnamed = ("A vault with its own recovery key", "A vault with its own recovery key");
     plain restore_held_title = ("Restore your vault", "Restore your vault");
     plain restore_held_words = ("Type another recovery key", "Type another recovery key");
     plain restore_nothing_held = ("{device} has no backup for that recovery key. Check it’s the right one.", "{device} has no backup for that recovery key. Check it’s the right one.");
