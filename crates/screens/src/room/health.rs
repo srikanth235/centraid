@@ -4439,12 +4439,7 @@ impl RoomScreen for WorkoutKindsRoom {
                         Handler::Open(format!("health/kind/{}/merge", kind.id)),
                     );
                 let menu = if kind.used == 0 {
-                    menu.own(
-                        "delete",
-                        &shared::kit_delete(EN),
-                        "Trash",
-                        Handler::Open(format!("health/kind/{}/delete", kind.id)),
-                    )
+                    menu.delete(Handler::Open(format!("health/kind/{}/delete", kind.id)))
                 } else {
                     menu
                 };

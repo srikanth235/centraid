@@ -7761,12 +7761,7 @@ impl RoomScreen for CategoriesRoom {
                             "GitBranch",
                             Handler::Open(format!("money/category/{}/merge", c.id)),
                         )
-                        .own(
-                            "delete",
-                            &shared::kit_delete(EN),
-                            "Trash",
-                            Handler::Open(format!("money/category/{}/delete", c.id)),
-                        )
+                        .delete(Handler::Open(format!("money/category/{}/delete", c.id)))
                         .build();
                     blocks::still_row(&mut b.sel, &format!("cat/{}", c.id), &c.title)
                         .mark(blocks::tinted_glyph_mark(
