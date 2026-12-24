@@ -363,11 +363,9 @@ impl Backup {
                 // THE PASS SERVICE READS THE SAME CACHE, so it is folded in
                 // before it is told. A rule that stuck is a new constraint on
                 // every window the OS holds: the service asks for them again
-                // and decides a pass, in this call, with no help from the
-                // shell. "Include videos" is read at the next pass and needs no
-                // ask.
+                // and starts a pass, in this call, with no help from the shell.
                 self.secrets.absorb(&ops, answers);
-                if matches!(job, Job::Rule(_)) && answers.iter().all(|answer| answer.ok) {
+                if answers.iter().all(|answer| answer.ok) {
                     self.secrets
                         .conductor()
                         .ask(ctx, wire::pass_asked::Ask::RuleChanged);

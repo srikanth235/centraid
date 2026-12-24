@@ -1295,6 +1295,10 @@ fn the_rule_and_the_videos_bit_are_written_as_the_member_set_them() {
             .map(String::as_str),
         Some("excluded")
     );
+    assert_eq!(
+        page.service_takes_the_ask(),
+        [wire::pass_asked::Ask::RuleChanged]
+    );
     page.say(wire::backup_home_event::Kind::RuleChosen(
         wire::backup_home_event::RuleChosen {
             stored: "manual".to_owned(),

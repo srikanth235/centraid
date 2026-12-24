@@ -965,11 +965,13 @@ fn registration_is_worded_for_what_the_os_took() {
 }
 
 #[test]
-fn changing_the_rule_asks_for_the_windows_again() {
-    let conductor = Conductor::default();
-    let actions = conductor.rule_changed();
+fn changing_the_rule_starts_a_pass_and_asks_for_the_windows_again() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    let actions = sim.conductor.rule_changed();
     assert!(actions.contains(&Action::Schedule));
     assert!(actions.contains(&Action::Changed));
+    sim.run(actions);
+    assert_eq!(sim.seen.len(), 1);
 }
 
 #[test]
@@ -1092,6 +1094,7 @@ fn every_reason_a_pass_is_named_for_has_a_trigger() {
             Box::new(|c| c.trigger(Reason::Restored, 0)),
         ),
         (Reason::Paired, Box::new(|c| c.trigger(Reason::Paired, 0))),
+        (Reason::RuleChanged, Box::new(|c| c.rule_changed())),
     ];
     assert_eq!(entries.len(), Reason::ALL.len());
     for (reason, start) in entries {

@@ -24,10 +24,12 @@ pub enum Reason {
     EnteredBackground,
     Restored,
     Paired,
+    /// The member changed what is backed up, or over which network.
+    RuleChanged,
 }
 
 impl Reason {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::SessionOpened,
         Self::BecameActive,
         Self::AfterCommit,
@@ -39,6 +41,7 @@ impl Reason {
         Self::EnteredBackground,
         Self::Restored,
         Self::Paired,
+        Self::RuleChanged,
     ];
 
     #[must_use]
@@ -65,6 +68,7 @@ impl Reason {
                 | Self::BackUpNow
                 | Self::Restored
                 | Self::Paired
+                | Self::RuleChanged
         )
     }
 
