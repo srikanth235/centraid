@@ -368,7 +368,7 @@ struct BackupHomeView: View {
         } else {
             Spacer().frame(height: 20)
         }
-        VStack(spacing: 0) { content() }
+        VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
             .kitCard()
             .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
