@@ -1457,7 +1457,7 @@ final class AccessibilityAuditTests: XCTestCase {
         let navigationBottom = navigationBar.map { $0.frame.maxY } ?? scrollFrame.minY
         let top = max(scrollFrame.minY, navigationBottom)
         let bar = app.el("band/home")
-        let bottom = bar.exists ? min(scrollFrame.maxY, bar.frame.minY - Self.fadeAboveBar) : scrollFrame.maxY
+        let bottom = bar.exists && app.hittable(bar) ? min(scrollFrame.maxY, bar.frame.minY - Self.fadeAboveBar) : scrollFrame.maxY
         return CGRect(
             x: scrollFrame.minX,
             y: top,
@@ -1591,8 +1591,9 @@ final class AccessibilityAuditTests: XCTestCase {
         let travel = min((distance + Self.dragSlop) / max(scroll.frame.height, 1), 0.5)
         let startY: CGFloat = contentUp ? 0.75 : 0.25
         let endY = contentUp ? startY - travel : startY + travel
-        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
-        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
+        let margin = 12 / max(scroll.frame.width, 1)
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: margin, dy: startY))
+        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: margin, dy: endY))
         start.press(forDuration: 0.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
     }
 

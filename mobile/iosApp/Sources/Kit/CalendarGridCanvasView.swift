@@ -823,7 +823,7 @@ struct CalendarGridCanvasView: View {
                             Text(item.detail.isEmpty ? item.timeLabel : "\(item.timeLabel) · \(item.detail)")
                                 .centraidType((pageScrolls ? KitType.meta : KitType.badge).role)
                                 .dynamicTypeSize(...(pageScrolls ? DynamicTypeSize.accessibility5 : Theme.reflowSize))
-                                .foregroundStyle(item.done ? Surface.meta : words.opacity(0.85))
+                                .foregroundStyle(item.done ? Surface.meta : words)
                                 .lineLimit(pageScrolls ? nil : 1)
                         }
                     }

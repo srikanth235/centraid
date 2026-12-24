@@ -187,6 +187,7 @@ struct RoomView: View {
     }
 
     @Environment(\.roomsCovered) private var covered
+    @State private var chromeHeight: CGFloat = 0
 
     private var lockedUp: Bool { room.hasHeader && room.header.hasLockup }
 
@@ -449,11 +450,16 @@ struct RoomView: View {
         // above the foot and shows through the clear gaps around the band's glass, never a page-coloured strip.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // VoiceOver reads the bar after the page, and a touch on a key finds the key, not the row under it.
-            roomBottomChrome
-                .readableColumn()
-                .accessibilityElement(children: .contain)
-                .accessibilitySortPriority(-1)
-                .accessibilityHidden(covered)
+            // Glass ignores accessibilityHidden, so a covered page keeps only its bar's height.
+            if covered {
+                Color.clear.frame(height: chromeHeight)
+            } else {
+                roomBottomChrome
+                    .readableColumn()
+                    .accessibilityElement(children: .contain)
+                    .accessibilitySortPriority(-1)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chromeHeight = $0 }
+            }
         }
         .background { CoveredPageReading(covered: moreMenuPresented) }
         #if DEBUG

@@ -988,7 +988,7 @@ private fun CalendarTimedBlock(
                 Text(
                     text = if (item.detail.isEmpty()) item.time_label else "${item.time_label} · ${item.detail}",
                     style = kitTextStyle(KitType.Badge),
-                    color = if (item.overdue) StateColor.Red.text else calendarHueText(item).copy(alpha = 0.85f),
+                    color = if (item.overdue) StateColor.Red.text else calendarHueText(item),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
