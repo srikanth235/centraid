@@ -8164,6 +8164,15 @@ impl RoomScreen for RuleEditForm {
             ]))
             .into_block(),
         );
+        let mut delete = blocks::destructive(
+            &mut b.sel,
+            "rule/delete",
+            &words::rule_delete(EN),
+            "",
+            Handler::Act(Act::new("rule.delete", json!({ "id": self.id })).then_back()),
+        );
+        delete.link = true;
+        blocks_out.push(blocks::action_stack(vec![delete]));
         room(wire::RoomKind::Editor, &self.key())
             .title(&words::rule_edit_title(EN))
             .subtitle(&words::rule_edit_subtitle(EN))

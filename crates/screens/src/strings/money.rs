@@ -305,7 +305,7 @@ catalog! {
     plain field_rule_position = ("Rule order", "Rule order");
     plain rule_move_earlier = ("Move earlier", "Move earlier");
     plain rule_move_later = ("Move later", "Move later");
-    plain rule_deleted = ("Rule deleted", "Rule deleted");
+    plain rule_delete = ("Delete rule", "Delete rule");
     plain rule_applied = ("Rules applied", "Rules applied");
     plain apply_rules = ("Apply to earlier rows", "Apply to earlier rows");
 

@@ -148,6 +148,12 @@ fn rules_are_listed_with_the_deciding_rule_first_and_counted_from_one() {
     tap(&handle, form.instance, "form/save");
     let drawn = text(&open(&handle, "money/rules", false));
     assert_eq!(listed(&drawn), ["EXACT", "SECOND", "FIRST"], "{drawn}");
+
+    let form = open(&handle, &format!("money/rule/{books_rule}/edit"), false);
+    let gone = tap(&handle, form.instance, "rule/delete");
+    assert!(format!("{gone:?}").contains("Rule deleted"), "{gone:?}");
+    let drawn = text(&open(&handle, "money/rules", false));
+    assert!(!drawn.contains("FIRST"), "{drawn}");
 }
 
 #[test]
