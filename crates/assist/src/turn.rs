@@ -31,7 +31,8 @@ use crate::state::{EntityHandle, Proposal, SessionState, TurnTrace, WorkingSet};
 use crate::temporal::{EvaluatedTemporal, IntervalSpec, TemporalSpec, apply_interval_shift};
 use crate::turn_eval::{
     check_number_provenance, eval_eval_expr, eval_expr_is_date_math, eval_expr_needs_scalar_guard,
-    eval_temporal_filter, eval_temporal_zoned, resolve_now, temporal_start_str, zero_quantity_like,
+    eval_temporal_filter, eval_temporal_spec_zoned, eval_temporal_zoned, resolve_now,
+    temporal_start_str, zero_quantity_like,
 };
 pub use crate::turn_guards::strip_wiki_links;
 use crate::turn_guards::{
@@ -79,14 +80,53 @@ fn has_past_tense_event_cue(user_text: &str) -> bool {
         && [
             " did i ",
             " what did ",
+            " what was ",
+            " who did ",
+            " who was ",
+            " where did ",
+            " where was ",
+            " was i ",
+            " were we ",
+            " were you ",
+            " i had ",
+            " we had ",
             " had on ",
             " was on ",
             " were on ",
             " last ",
             " ago ",
+            " earlier ",
         ]
         .iter()
         .any(|cue| lower.contains(cue))
+}
+
+fn normalize_past_weekday(raw: &str, user_text: &str) -> String {
+    if has_past_tense_event_cue(user_text)
+        && matches!(
+            TemporalSpec::parse(raw),
+            Ok(TemporalSpec::Weekday { shift: None, .. })
+        )
+    {
+        format!("last {}", raw.trim().to_ascii_lowercase())
+    } else {
+        raw.to_owned()
+    }
+}
+
+fn with_inserted_year(raw: &str, year: i16) -> String {
+    let parts: Vec<&str> = raw.split_whitespace().collect();
+    if let Some((last, rest)) = parts.split_last()
+        && !rest.is_empty()
+        && (matches!(
+            last.to_ascii_lowercase().as_str(),
+            "morning" | "afternoon" | "evening" | "night"
+        ) || (last.len() == 5 && last.as_bytes()[2] == b':'))
+    {
+        format!("{} {year} {last}", rest.join(" "))
+    } else {
+        format!("{raw} {year}")
+    }
 }
 
 fn has_past_tense_weekday_cue(user_text: &str) -> bool {
@@ -568,10 +608,13 @@ impl TurnEngine {
             Ok((stmt, prob)) => (stmt, prob),
             Err(err) => {
                 trace.guard_status = Some("parse_error".to_owned());
-                let outcome = TurnOutcome::Refused {
-                    reason: "parse_error".to_owned(),
-                    detail: "I couldn't understand that request cleanly. Could you rephrase it?"
+                let outcome = TurnOutcome::Answered {
+                    text: "I couldn't understand that request cleanly. Could you rephrase it?"
                         .to_owned(),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
                 };
                 let mut err_trace = trace;
                 err_trace.failure_reason = Some("parse_error".to_owned());
@@ -1571,11 +1614,18 @@ impl TurnEngine {
                             pending: None,
                         }
                     }
-                    Err(_detail) => TurnOutcome::Refused {
-                        reason: "query_failed".to_owned(),
-                        detail: "I couldn't run that lookup cleanly. Could you try rephrasing it?"
-                            .to_owned(),
-                    },
+                    Err(_detail) => {
+                        *guard_status = Some("query_failed".to_owned());
+                        TurnOutcome::Answered {
+                            text:
+                                "I couldn't run that lookup cleanly. Could you try rephrasing it?"
+                                    .to_owned(),
+                            cards: Vec::new(),
+                            chips: Vec::new(),
+                            guide: None,
+                            pending: None,
+                        }
+                    }
                 }
             }
             Err(e) => {
@@ -1665,10 +1715,14 @@ impl TurnEngine {
             let bound = match door.eval_binding(&query, select_col, state, tz) {
                 Ok(found) => found,
                 Err(_detail) => {
-                    return TurnOutcome::Refused {
-                        reason: "query_failed".to_owned(),
-                        detail: "I couldn't run that lookup cleanly. Could you try rephrasing it?"
+                    *guard_status = Some("query_failed".to_owned());
+                    return TurnOutcome::Answered {
+                        text: "I couldn't run that lookup cleanly. Could you try rephrasing it?"
                             .to_owned(),
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
                     };
                 }
             };
@@ -1876,9 +1930,13 @@ impl TurnEngine {
                     let res = match door.execute_scoped_query(&q, state, tz) {
                         Ok(res) => res,
                         Err(_detail) => {
-                            return Ok(TurnOutcome::Refused {
-                                reason: "query_failed".to_owned(),
-                                detail: "I couldn't run that lookup cleanly. Could you try rephrasing it?".to_owned(),
+                            *guard_status = Some("query_failed".to_owned());
+                            return Ok(TurnOutcome::Answered {
+                                text: "I couldn't run that lookup cleanly. Could you try rephrasing it?".to_owned(),
+                                cards: Vec::new(),
+                                chips: Vec::new(),
+                                guide: None,
+                                pending: None,
                             });
                         }
                     };
@@ -1974,7 +2032,8 @@ impl TurnEngine {
             && kind_filter.is_none()
             && let Some(raw_during) = during_term
         {
-            return self.run_vault_digest(&raw_during, now, door, state, tz, on_event);
+            let normalized_during = normalize_past_weekday(&raw_during, user_text);
+            return self.run_vault_digest(&normalized_during, now, door, state, tz, on_event);
         }
         let allowed_slice = kind_filter.as_deref().map(|k| [k]);
         let allowed: &[&str] = match &allowed_slice {
@@ -2352,10 +2411,12 @@ impl TurnEngine {
                     pending: None,
                 }
             }
-            Err(_detail) => TurnOutcome::Refused {
-                reason: "query_failed".to_owned(),
-                detail: "I couldn't run that lookup cleanly. Could you try rephrasing it?"
-                    .to_owned(),
+            Err(_detail) => TurnOutcome::Answered {
+                text: "I couldn't run that lookup cleanly. Could you try rephrasing it?".to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
             },
         }
     }
@@ -3117,20 +3178,19 @@ impl FilterContext<'_> {
                 Ok(TemporalSpec::Holiday { year: None, .. }
                     | TemporalSpec::MonthDay { year: None, .. })
             )
-            && let Ok(EvaluatedTemporal::Date(iso)) = eval_temporal_zoned(raw, now)
-            && let Ok(parsed) = iso.parse::<jiff::civil::Date>()
+            && let Ok(eval) = eval_temporal_zoned(raw, now)
+            && let Some(parsed) = temporal_start_str(&eval)
+                .get(..10)
+                .and_then(|d| d.parse::<jiff::civil::Date>().ok())
             && parsed < now.date()
         {
-            return format!("{raw} {}", now.date().year() + 1);
+            return with_inserted_year(raw, now.date().year() + 1);
         }
-        if table.kind_id == "event"
-            && has_past_tense_event_cue(self.user_text)
-            && matches!(
-                TemporalSpec::parse(raw),
-                Ok(TemporalSpec::Weekday { shift: None, .. })
-            )
-        {
-            return format!("last {}", raw.trim().to_ascii_lowercase());
+        if table.kind_id == "event" {
+            let past_wd = normalize_past_weekday(raw, self.user_text);
+            if past_wd != raw {
+                return past_wd;
+            }
         }
         if matches!(
             table.kind_id.as_str(),
@@ -3139,19 +3199,28 @@ impl FilterContext<'_> {
             TemporalSpec::parse(raw),
             Ok(TemporalSpec::Holiday { year: None, .. }
                 | TemporalSpec::MonthDay { year: None, .. })
-        ) && let Ok(EvaluatedTemporal::Date(iso)) = eval_temporal_zoned(raw, now)
-            && let Ok(parsed) = iso.parse::<jiff::civil::Date>()
+        ) && let Ok(eval) = eval_temporal_zoned(raw, now)
+            && let Some(parsed) = temporal_start_str(&eval)
+                .get(..10)
+                .and_then(|d| d.parse::<jiff::civil::Date>().ok())
             && parsed > now.date()
         {
-            return format!("{raw} {}", now.date().year() - 1);
+            return with_inserted_year(raw, now.date().year() - 1);
         }
         if matches!(
             table.kind_id.as_str(),
             "photo" | "transaction" | "daily_figure" | "workout"
-        ) && let Ok(TemporalSpec::DayOfMonth(day)) = TemporalSpec::parse(raw)
+        ) && let Ok(TemporalSpec::DayOfMonth { day, suffix }) = TemporalSpec::parse(raw)
             && let Some(date) = latest_day_of_month(now.date(), day)
         {
-            return date.to_string();
+            return match suffix {
+                None => date.to_string(),
+                Some(crate::temporal::DaySuffix::Time(_)) => raw
+                    .split_whitespace()
+                    .last()
+                    .map_or_else(|| date.to_string(), |t| format!("{date} {t}")),
+                Some(crate::temporal::DaySuffix::Part(_)) => raw.to_owned(),
+            };
         }
         if matches!(
             table.kind_id.as_str(),
@@ -4174,22 +4243,23 @@ fn lower_do_step(
                 }
             }
             DoValue::At(t) => {
-                let mut eval = eval_temporal_zoned(t, now)?;
+                let spec = TemporalSpec::parse(t).map_err(|e| e.to_string())?;
+                let mut eval = eval_temporal_spec_zoned(&spec, now)?;
                 let is_forward_field = (step.op.starts_with("task.")
                     || step.op.starts_with("event."))
                     && matches!(k.as_str(), "due" | "starts" | "ends");
                 if is_forward_field
                     && matches!(
-                        TemporalSpec::parse(t),
-                        Ok(TemporalSpec::Holiday { year: None, .. }
-                            | TemporalSpec::MonthDay { year: None, .. })
+                        spec,
+                        TemporalSpec::Holiday { year: None, .. }
+                            | TemporalSpec::MonthDay { year: None, .. }
                     )
                     && let Some(parsed) = temporal_start_str(&eval)
                         .get(..10)
                         .and_then(|d| d.parse::<jiff::civil::Date>().ok())
                     && parsed < now.date()
                     && let Ok(rolled) =
-                        eval_temporal_zoned(&format!("{t} {}", now.date().year() + 1), now)
+                        eval_temporal_spec_zoned(&spec.with_year(now.date().year() + 1), now)
                 {
                     eval = rolled;
                 }
@@ -4745,6 +4815,18 @@ fn is_table_or_date_word(word: &str) -> bool {
             | "count"
             | "average"
             | "avg"
+            | "star"
+            | "starred"
+            | "pin"
+            | "pinned"
+            | "flag"
+            | "flagged"
+            | "important"
+            | "urgent"
+            | "busy"
+            | "available"
+            | "place"
+            | "places"
             | "monday"
             | "tuesday"
             | "wednesday"
@@ -4779,6 +4861,28 @@ fn is_table_or_date_word(word: &str) -> bool {
     ) || word.chars().all(|c| c.is_ascii_digit())
 }
 
+fn title_word_matches_kept(word: &str, kept: &BTreeSet<String>) -> bool {
+    if kept.contains(word) {
+        return true;
+    }
+    let inflect = |short: &str, long: &str| {
+        if short.chars().count() < 3 {
+            return false;
+        }
+        if let Some(rest) = long.strip_prefix(short) {
+            return matches!(rest, "s" | "es" | "ed" | "ing");
+        }
+        if let Some(stem) = short.strip_suffix('y')
+            && stem.chars().count() >= 3
+            && let Some(rest) = long.strip_prefix(stem)
+        {
+            return rest == "ies";
+        }
+        false
+    };
+    kept.iter().any(|k| inflect(word, k) || inflect(k, word))
+}
+
 fn check_dropped_match(
     query: &ReadPlan,
     header: &str,
@@ -4806,6 +4910,12 @@ fn check_dropped_match(
             "account",
             "merchant",
             "metric",
+            "starred",
+            "pinned",
+            "flagged",
+            "priority",
+            "tag",
+            "location",
         ]
         .iter()
         .any(|k| query.filters.contains_key(*k))
@@ -4879,6 +4989,9 @@ fn check_dropped_match(
             && m.overlap_words
                 .iter()
                 .any(|w| kept_words.contains(&w.to_ascii_lowercase()))
+            && normalized_words(&m.title)
+                .iter()
+                .any(|tw| title_word_matches_kept(tw, &kept_words))
     })?;
 
     let mut narrowed = query.clone();

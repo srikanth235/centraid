@@ -3346,7 +3346,7 @@ fn no_condition_is_silently_dropped() {
     );
     assert_eq!(
         failed.text,
-        "query_failed: I couldn't run that lookup cleanly. Could you try rephrasing it?"
+        "I couldn't run that lookup cleanly. Could you try rephrasing it?"
     );
 
     let shared = Round5Door::new();
@@ -4735,4 +4735,156 @@ fn v2_vault_first_guards_links_and_match_conservation() {
         }
         other => panic!("{other:?}"),
     }
+
+    assert_eq!(
+        centraid_assist::manifest::PROTOCOL_HASH,
+        "c7a71e82a9240b09806d3bd988005564310141cf73377155ac048a89f8eed7fd"
+    );
+
+    let sunday_door = MatchesDoor {
+        inner: Round5Door::new(),
+        matches: Vec::new(),
+    };
+    let mut s_sunday = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "events", "during('sunday night')")),
+            &sunday_door,
+            &mut s_sunday,
+            "what was i doing on sunday night",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let sunday_qs = sunday_door.inner.queries.lock().unwrap();
+    assert_eq!(
+        sunday_qs[0].filters.get("start"),
+        Some(&SlotValue::Text(
+            "2026-12-20T20:00..2026-12-20T23:59".to_owned()
+        ))
+    );
+
+    let nyd_door = MatchesDoor {
+        inner: Round5Door::new(),
+        matches: Vec::new(),
+    };
+    let mut s_nyd = SessionState::default();
+    let out_nyd = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "do(event.propose(title='Dinner with Priya', starts=at('new year 19:00')))",
+            ),
+            &nyd_door,
+            &mut s_nyd,
+            "set up dinner with priya on New Year's Day at 7pm",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_nyd {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert_eq!(
+                p.calls[0].slots.get("starts"),
+                Some(&SlotValue::Text("2027-01-01T19:00".to_owned()))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let jan_door = MatchesDoor {
+        inner: Round5Door::new(),
+        matches: Vec::new(),
+    };
+    let mut s_jan = SessionState::default();
+    let out_jan = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "do(event.propose(title='Team lunch', starts=at('january 8 12:00')))",
+            ),
+            &jan_door,
+            &mut s_jan,
+            "put a team lunch on 8 january at noon",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_jan {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert_eq!(
+                p.calls[0].slots.get("starts"),
+                Some(&SlotValue::Text("2027-01-08T12:00".to_owned()))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut s_parse = SessionState::default();
+    let out_parse = engine
+        .run_turn(
+            &ScriptedModel::stmt("NOT VALID DSL ((("),
+            &MatchesDoor {
+                inner: Round5Door::new(),
+                matches: Vec::new(),
+            },
+            &mut s_parse,
+            "show my notes",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_parse {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(!text.contains("parse_error"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let parse_trace = s_parse.last_trace.as_ref().unwrap();
+    assert_eq!(parse_trace.guard_status.as_deref(), Some("parse_error"));
+    assert_eq!(parse_trace.failure_reason.as_deref(), Some("parse_error"));
+
+    let star_door = MatchesDoor {
+        inner: Round5Door::new(),
+        matches: vec![VaultMatch {
+            handle: "@m1".to_owned(),
+            kind: "note".to_owned(),
+            entity_id: "0102030405060708090a0b0c0d0e0f11".to_owned(),
+            title: "A quiet start".to_owned(),
+            detail: String::new(),
+            overlap_words: vec!["starred".to_owned()],
+        }],
+    };
+    let mut s_star = SessionState::default();
+    let out_star = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "notes", "starred = true")),
+            &star_door,
+            &mut s_star,
+            "show my starred notes",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(
+        matches!(out_star, TurnOutcome::Answered { ref chips, .. } if chips.is_empty()),
+        "{out_star:?}"
+    );
 }

@@ -281,15 +281,17 @@ impl DimUnit {
             "%" | "percent" | "pct" => Some(Self::Percent),
             "m" | "meter" | "meters" | "metre" | "metres" => Some(Self::M),
             "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" => Some(Self::Km),
-            "cm" | "centimeter" | "centimeters" => Some(Self::Cm),
+            "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => Some(Self::Cm),
             "in" | "inch" | "inches" => Some(Self::In),
             "ft" | "foot" | "feet" => Some(Self::Ft),
             "mi" | "mile" | "miles" => Some(Self::Mi),
-            "g" | "gram" | "grams" => Some(Self::G),
-            "kg" | "kilogram" | "kilograms" | "kilo" | "kilos" => Some(Self::Kg),
+            "g" | "gram" | "grams" | "gramme" | "grammes" => Some(Self::G),
+            "kg" | "kilogram" | "kilograms" | "kilogramme" | "kilogrammes" | "kilo" | "kilos" => {
+                Some(Self::Kg)
+            }
             "oz" | "ounce" | "ounces" => Some(Self::Oz),
             "lb" | "lbs" | "pound" | "pounds" => Some(Self::Lb),
-            "ml" | "milliliter" | "milliliters" => Some(Self::Ml),
+            "ml" | "milliliter" | "milliliters" | "millilitre" | "millilitres" => Some(Self::Ml),
             "l" | "liter" | "liters" | "litre" | "litres" => Some(Self::L),
             "cup" | "cups" => Some(Self::Cup),
             "fl_oz" | "fl oz" | "floz" | "fluid ounce" | "fluid ounces" => Some(Self::FlOz),

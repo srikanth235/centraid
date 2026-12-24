@@ -235,6 +235,10 @@ fn parse_direct_unit_conversion(question: &str) -> Option<EvalExpr> {
             .split_once(" are there in ")
             .or_else(|| rest.split_once(" are in "))
             .or_else(|| rest.split_once(" is in "))
+            .or_else(|| rest.split_once(" equals "))
+            .or_else(|| rest.split_once(" equal "))
+            .or_else(|| rest.split_once(" is "))
+            .or_else(|| rest.split_once(" are "))
             .or_else(|| rest.split_once(" in "))
         && let Some(to_unit) = DimUnit::parse(to_raw.trim())
         && to_unit != DimUnit::Percent
@@ -298,9 +302,9 @@ fn normalize_calc_temporal(raw: &str) -> Option<String> {
         | TemporalSpec::DayAfterTomorrow
         | TemporalSpec::Weekday { part: None, .. }
         | TemporalSpec::ExactDate(_)
-        | TemporalSpec::MonthDay { .. }
-        | TemporalSpec::DayOfMonth(_)
-        | TemporalSpec::Holiday { .. } => Some(normalized),
+        | TemporalSpec::MonthDay { suffix: None, .. }
+        | TemporalSpec::DayOfMonth { suffix: None, .. }
+        | TemporalSpec::Holiday { suffix: None, .. } => Some(normalized),
         TemporalSpec::Now
         | TemporalSpec::Today
         | TemporalSpec::Tonight
@@ -311,6 +315,15 @@ fn normalize_calc_temporal(raw: &str) -> Option<String> {
         | TemporalSpec::Rolling { .. }
         | TemporalSpec::DayNamedWithSuffix { .. }
         | TemporalSpec::Weekday { part: Some(_), .. }
+        | TemporalSpec::MonthDay {
+            suffix: Some(_), ..
+        }
+        | TemporalSpec::DayOfMonth {
+            suffix: Some(_), ..
+        }
+        | TemporalSpec::Holiday {
+            suffix: Some(_), ..
+        }
         | TemporalSpec::ExactDateWithTime(_, _)
         | TemporalSpec::ExactMonth(_, _)
         | TemporalSpec::MonthOnly { .. }
@@ -1773,5 +1786,25 @@ mod tests {
             validate_statement(&parsed, schema)
                 .unwrap_or_else(|e| panic!("expected validation ok for {good}: {e}"));
         }
+    }
+
+    #[test]
+    fn direct_unit_conversion_handles_is_are_and_ignores_vault_questions() {
+        let now = crate::turn_eval::resolve_now(Some("2026-12-23T10:00:00"), "UTC");
+        let miles = calculation("how many kilometres is 26 miles?").expect("miles expr");
+        assert_eq!(
+            crate::turn_eval::eval_eval_expr(&miles, &[], &now, false)
+                .unwrap()
+                .format_human(),
+            "41.84 km"
+        );
+        let km = calculation("how many miles are 10 km?").expect("km expr");
+        assert_eq!(
+            crate::turn_eval::eval_eval_expr(&km, &[], &now, false)
+                .unwrap()
+                .format_human(),
+            "6.21 mi"
+        );
+        assert!(calculation("how many photos are in lisbon?").is_none());
     }
 }

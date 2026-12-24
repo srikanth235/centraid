@@ -20,12 +20,19 @@ pub(crate) fn temporal_start_str(eval: &EvaluatedTemporal) -> &str {
     }
 }
 
-pub(crate) fn eval_temporal_zoned(raw: &str, now: &Zoned) -> Result<EvaluatedTemporal, String> {
-    let spec = TemporalSpec::parse(raw).map_err(|e| e.to_string())?;
+pub(crate) fn eval_temporal_spec_zoned(
+    spec: &TemporalSpec,
+    now: &Zoned,
+) -> Result<EvaluatedTemporal, String> {
     let now_iso = now.timestamp().to_string();
     let tz = now.time_zone().iana_name().unwrap_or("UTC");
     spec.eval(Some(&now_iso), tz, None)
         .map_err(|e| e.to_string())
+}
+
+pub(crate) fn eval_temporal_zoned(raw: &str, now: &Zoned) -> Result<EvaluatedTemporal, String> {
+    let spec = TemporalSpec::parse(raw).map_err(|e| e.to_string())?;
+    eval_temporal_spec_zoned(&spec, now)
 }
 
 pub(crate) fn eval_temporal_filter(raw: &str, now: &Zoned) -> Result<(String, String), String> {
@@ -199,7 +206,8 @@ pub(crate) fn eval_eval_expr(
                 TemporalSpec::parse(raw),
                 Ok(TemporalSpec::Holiday {
                     kind: HolidayKind::NewYear,
-                    year: None
+                    year: None,
+                    ..
                 })
             );
             if !has_year

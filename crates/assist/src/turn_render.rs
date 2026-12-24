@@ -97,7 +97,7 @@ pub(crate) fn plain_date_label(raw: &str, evaluated: &EvaluatedTemporal, today: 
             TemporalSpec::ExactDate(_)
             | TemporalSpec::ExactDateWithTime(_, _)
             | TemporalSpec::MonthDay { .. }
-            | TemporalSpec::DayOfMonth(_),
+            | TemporalSpec::DayOfMonth { .. },
         ) => absolute(),
         Ok(TemporalSpec::ExactMonth(..) | TemporalSpec::MonthOnly { .. }) => month(start),
         Ok(TemporalSpec::ExactYear(year)) => year.to_string(),

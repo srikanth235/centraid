@@ -44,11 +44,16 @@ pub enum TemporalSpec {
         month: i8,
         day: i8,
         year: Option<i16>,
+        suffix: Option<DaySuffix>,
     },
-    DayOfMonth(i8),
+    DayOfMonth {
+        day: i8,
+        suffix: Option<DaySuffix>,
+    },
     Holiday {
         kind: HolidayKind,
         year: Option<i16>,
+        suffix: Option<DaySuffix>,
     },
     TimeOnly(Time),
     PartOfDayOnly(PartOfDay),
@@ -170,12 +175,6 @@ impl TemporalSpec {
                 "tonight" => return Ok(Self::Tonight),
                 "overdue" => return Ok(Self::Overdue),
                 "focus" => return Ok(Self::Focus),
-                "christmas" => {
-                    return Ok(Self::Holiday {
-                        kind: HolidayKind::Christmas,
-                        year: None,
-                    });
-                }
                 tok => {
                     if let Some(pod) = parse_pod(tok) {
                         return Ok(Self::PartOfDayOnly(pod));
@@ -212,38 +211,47 @@ impl TemporalSpec {
         if tokens.as_slice() == ["day", "after", "tomorrow"] {
             return Ok(Self::DayAfterTomorrow);
         }
-        if tokens.as_slice() == ["christmas", "eve"] {
-            return Ok(Self::Holiday {
-                kind: HolidayKind::ChristmasEve,
-                year: None,
-            });
-        }
-        if tokens.as_slice() == ["new", "year"] {
-            return Ok(Self::Holiday {
-                kind: HolidayKind::NewYear,
-                year: None,
-            });
-        }
-        if tokens.as_slice() == ["new", "years", "eve"] {
-            return Ok(Self::Holiday {
-                kind: HolidayKind::NewYearsEve,
-                year: None,
-            });
-        }
 
-        if let ["valentines", "day", rest @ ..] = tokens.as_slice()
-            && rest.len() <= 1
-        {
-            let year = match rest.first() {
-                Some(tok) => Some(
-                    parse_year(tok)
-                        .ok_or_else(|| TemporalError::InvalidTemporal(raw.to_owned()))?,
-                ),
-                None => None,
-            };
+        let (base_tokens, opt_suffix) = match tokens.split_last() {
+            Some((last, rest)) if !rest.is_empty() => match parse_day_suffix(last) {
+                Some(suffix) => (rest, Some(suffix)),
+                None => (tokens.as_slice(), None),
+            },
+            _ => (tokens.as_slice(), None),
+        };
+
+        if let Some((kind, year)) = match base_tokens {
+            ["christmas"] => Some((HolidayKind::Christmas, None)),
+            ["christmas", "eve"] => Some((HolidayKind::ChristmasEve, None)),
+            ["christmas", y] => Some((
+                HolidayKind::Christmas,
+                Some(parse_year(y).ok_or_else(|| TemporalError::InvalidTemporal(raw.to_owned()))?),
+            )),
+            ["christmas", "eve", y] => Some((
+                HolidayKind::ChristmasEve,
+                Some(parse_year(y).ok_or_else(|| TemporalError::InvalidTemporal(raw.to_owned()))?),
+            )),
+            ["new", "year"] => Some((HolidayKind::NewYear, None)),
+            ["new", "year", y] => Some((
+                HolidayKind::NewYear,
+                Some(parse_year(y).ok_or_else(|| TemporalError::InvalidTemporal(raw.to_owned()))?),
+            )),
+            ["new", "years", "eve"] => Some((HolidayKind::NewYearsEve, None)),
+            ["new", "years", "eve", y] => Some((
+                HolidayKind::NewYearsEve,
+                Some(parse_year(y).ok_or_else(|| TemporalError::InvalidTemporal(raw.to_owned()))?),
+            )),
+            ["valentines", "day"] => Some((HolidayKind::ValentinesDay, None)),
+            ["valentines", "day", y] => Some((
+                HolidayKind::ValentinesDay,
+                Some(parse_year(y).ok_or_else(|| TemporalError::InvalidTemporal(raw.to_owned()))?),
+            )),
+            _ => None,
+        } {
             return Ok(Self::Holiday {
-                kind: HolidayKind::ValentinesDay,
+                kind,
                 year,
+                suffix: opt_suffix,
             });
         }
 
@@ -254,52 +262,14 @@ impl TemporalSpec {
             return Ok(Self::ExactDateWithTime(d, t));
         }
 
-        if tokens.len() == 2
-            && tokens[0] == "day"
-            && let Ok(dom) = tokens[1].parse::<i8>()
+        if base_tokens.len() == 2
+            && base_tokens[0] == "day"
+            && let Ok(dom) = base_tokens[1].parse::<i8>()
             && (1..=31).contains(&dom)
         {
-            return Ok(Self::DayOfMonth(dom));
-        }
-
-        if tokens.len() == 2
-            && tokens[0] == "christmas"
-            && let Some(y) = parse_year(tokens[1])
-        {
-            return Ok(Self::Holiday {
-                kind: HolidayKind::Christmas,
-                year: Some(y),
-            });
-        }
-        if tokens.len() == 3
-            && tokens[0] == "christmas"
-            && tokens[1] == "eve"
-            && let Some(y) = parse_year(tokens[2])
-        {
-            return Ok(Self::Holiday {
-                kind: HolidayKind::ChristmasEve,
-                year: Some(y),
-            });
-        }
-        if tokens.len() == 3
-            && tokens[0] == "new"
-            && tokens[1] == "year"
-            && let Some(y) = parse_year(tokens[2])
-        {
-            return Ok(Self::Holiday {
-                kind: HolidayKind::NewYear,
-                year: Some(y),
-            });
-        }
-        if tokens.len() == 4
-            && tokens[0] == "new"
-            && tokens[1] == "years"
-            && tokens[2] == "eve"
-            && let Some(y) = parse_year(tokens[3])
-        {
-            return Ok(Self::Holiday {
-                kind: HolidayKind::NewYearsEve,
-                year: Some(y),
+            return Ok(Self::DayOfMonth {
+                day: dom,
+                suffix: opt_suffix,
             });
         }
 
@@ -358,21 +328,26 @@ impl TemporalSpec {
             return Ok(Self::ExactMonth(y, month));
         }
 
-        if (2..=3).contains(&tokens.len())
-            && let Some(month) = parse_month_name(tokens[0])
-            && let Ok(day) = tokens[1].parse::<i8>()
+        if (2..=3).contains(&base_tokens.len())
+            && let Some(month) = parse_month_name(base_tokens[0])
+            && let Ok(day) = base_tokens[1].parse::<i8>()
             && (1..=31).contains(&day)
         {
-            let year = if tokens.len() == 3 {
+            let year = if base_tokens.len() == 3 {
                 Some(
-                    parse_year(tokens[2])
+                    parse_year(base_tokens[2])
                         .ok_or_else(|| TemporalError::InvalidTemporal(raw.to_owned()))?,
                 )
             } else {
                 None
             };
             if Date::new(year.unwrap_or(2024), month, day).is_ok() {
-                return Ok(Self::MonthDay { month, day, year });
+                return Ok(Self::MonthDay {
+                    month,
+                    day,
+                    year,
+                    suffix: opt_suffix,
+                });
             }
         }
 
@@ -529,15 +504,20 @@ impl TemporalSpec {
                 start: format!("{y:04}-01-01"),
                 end: format!("{y:04}-12-31"),
             }),
-            Self::MonthDay { month, day, year } => {
+            Self::MonthDay {
+                month,
+                day,
+                year,
+                suffix,
+            } => {
                 let d = resolve_month_day(today, *month, *day, *year, &label)?;
-                Ok(EvaluatedTemporal::Date(format_date(d)))
+                eval_date_with_optional_suffix(d, *suffix)
             }
-            Self::DayOfMonth(dom) => {
-                let d = resolve_day_of_month(today, *dom, &label)?;
-                Ok(EvaluatedTemporal::Date(format_date(d)))
+            Self::DayOfMonth { day, suffix } => {
+                let d = resolve_day_of_month(today, *day, &label)?;
+                eval_date_with_optional_suffix(d, *suffix)
             }
-            Self::Holiday { kind, year } => {
+            Self::Holiday { kind, year, suffix } => {
                 let y = year.unwrap_or(today.year());
                 let (m, d) = match kind {
                     HolidayKind::Christmas => (12, 25),
@@ -548,7 +528,7 @@ impl TemporalSpec {
                 };
                 let date =
                     Date::new(y, m, d).map_err(|_| TemporalError::Overflow(label.clone()))?;
-                Ok(EvaluatedTemporal::Date(format_date(date)))
+                eval_date_with_optional_suffix(date, *suffix)
             }
             Self::TimeOnly(t) => Ok(EvaluatedTemporal::Instant(format_dt(today.to_datetime(*t)))),
             Self::PartOfDayOnly(pod) => {
@@ -562,6 +542,30 @@ impl TemporalSpec {
     }
 
     #[must_use]
+    pub fn with_year(self, target_year: i16) -> Self {
+        match self {
+            Self::MonthOnly { month, .. } => Self::MonthOnly {
+                month,
+                year: Some(target_year),
+            },
+            Self::MonthDay {
+                month, day, suffix, ..
+            } => Self::MonthDay {
+                month,
+                day,
+                year: Some(target_year),
+                suffix,
+            },
+            Self::Holiday { kind, suffix, .. } => Self::Holiday {
+                kind,
+                year: Some(target_year),
+                suffix,
+            },
+            other => other,
+        }
+    }
+
+    #[must_use]
     pub fn is_subday(&self) -> bool {
         matches!(
             self,
@@ -572,6 +576,18 @@ impl TemporalSpec {
                 | Self::ExactDateWithTime(_, _)
                 | Self::DayNamedWithSuffix { .. }
                 | Self::Weekday { part: Some(_), .. }
+                | Self::MonthDay {
+                    suffix: Some(_),
+                    ..
+                }
+                | Self::DayOfMonth {
+                    suffix: Some(_),
+                    ..
+                }
+                | Self::Holiday {
+                    suffix: Some(_),
+                    ..
+                }
                 | Self::Rolling {
                     unit: RollingUnit::Minute | RollingUnit::Hour,
                     ..
@@ -743,14 +759,14 @@ pub fn gbnf_temporal_rules_with_nums(nums: &[String]) -> String {
     if has_year {
         lines.extend([
             r#"temporal-exact ::= temporal-year "-" temporal-mm "-" temporal-dd (" " temporal-hhmm)? | temporal-undated"#,
-            r#"temporal-undated ::= temporal-year "-" temporal-mm | temporal-year | temporal-month-name (" " temporal-day-int)? (" " temporal-year)? | "day " temporal-day-int"#,
-            r#"temporal-holiday ::= ("christmas eve" | "christmas" | "new year" | "new years eve" | "valentines day") (" " temporal-year)?"#,
+            r#"temporal-undated ::= temporal-year "-" temporal-mm | temporal-year | temporal-month-name (" " temporal-year)? | temporal-month-name " " temporal-day-int (" " temporal-year)? (" " (temporal-pod | temporal-hhmm))? | "day " temporal-day-int (" " (temporal-pod | temporal-hhmm))?"#,
+            r#"temporal-holiday ::= ("christmas eve" | "christmas" | "new year" | "new years eve" | "valentines day") (" " temporal-year)? (" " (temporal-pod | temporal-hhmm))?"#,
         ]);
     } else {
         lines.extend([
             r#"temporal-exact ::= temporal-undated"#,
-            r#"temporal-undated ::= temporal-month-name (" " temporal-day-int)? | "day " temporal-day-int"#,
-            r#"temporal-holiday ::= "christmas eve" | "christmas" | "new year" | "new years eve" | "valentines day""#,
+            r#"temporal-undated ::= temporal-month-name (" " temporal-day-int (" " (temporal-pod | temporal-hhmm))?)? | "day " temporal-day-int (" " (temporal-pod | temporal-hhmm))?"#,
+            r#"temporal-holiday ::= ("christmas eve" | "christmas" | "new year" | "new years eve" | "valentines day") (" " (temporal-pod | temporal-hhmm))?"#,
         ]);
     }
     lines.join("\n")
@@ -1269,6 +1285,55 @@ mod tests {
         assert_eq!(
             IntervalSpec::parse("-30 minutes").unwrap().total_minutes(),
             -30
+        );
+    }
+
+    #[test]
+    fn suffix_on_holidays_month_days_and_day_of_month_preserves_time() {
+        let now = Some("2026-12-23T10:00:00");
+        let tz = "Asia/Kolkata";
+        for (expr, expected) in [
+            (
+                "new year 13:00",
+                EvaluatedTemporal::Instant("2026-01-01T13:00".into()),
+            ),
+            (
+                "new year 2027 19:00",
+                EvaluatedTemporal::Instant("2027-01-01T19:00".into()),
+            ),
+            (
+                "january 8 12:00",
+                EvaluatedTemporal::Instant("2026-01-08T12:00".into()),
+            ),
+            (
+                "january 8 afternoon",
+                EvaluatedTemporal::DateTimeRange {
+                    start: "2026-01-08T12:00".into(),
+                    end: "2026-01-08T17:00".into(),
+                },
+            ),
+            (
+                "day 8 12:00",
+                EvaluatedTemporal::Instant("2027-01-08T12:00".into()),
+            ),
+        ] {
+            let parsed = TemporalSpec::parse(expr).unwrap_or_else(|e| panic!("{expr}: {e}"));
+            assert!(parsed.is_subday(), "{expr}");
+            assert_eq!(parsed.eval(now, tz, None).unwrap(), expected, "{expr}");
+        }
+        let rolled = TemporalSpec::parse("new year 19:00")
+            .unwrap()
+            .with_year(2027)
+            .eval(now, tz, None)
+            .unwrap();
+        assert_eq!(
+            rolled,
+            EvaluatedTemporal::Instant("2027-01-01T19:00".into())
+        );
+        let rules = gbnf_temporal_rules_with_nums(&["2026".to_owned()]);
+        assert!(
+            rules.contains(r#"temporal-month-name (" " temporal-year)?"#),
+            "{rules}"
         );
     }
 }

@@ -3039,6 +3039,37 @@ const GROUND_FILLER_WORDS: &[&str] = &[
     "night",
     "tonight",
     "weekend",
+    "star",
+    "starred",
+    "pin",
+    "pinned",
+    "flag",
+    "flagged",
+    "important",
+    "urgent",
+    "favorite",
+    "favourite",
+    "favorites",
+    "favourites",
+    "picture",
+    "pictures",
+    "pic",
+    "pics",
+    "snap",
+    "snaps",
+    "shot",
+    "shots",
+    "image",
+    "images",
+    "taken",
+    "took",
+    "busy",
+    "available",
+    "upcoming",
+    "recurring",
+    "repeating",
+    "cancelled",
+    "canceled",
 ];
 
 fn fold_quotes(text: &str) -> String {
@@ -3108,8 +3139,28 @@ fn damerau_levenshtein_le_1(a: &str, b: &str) -> bool {
     true
 }
 
+fn inflection_pair(short: &str, long: &str) -> bool {
+    let slen = short.chars().count();
+    if slen < 3 {
+        return false;
+    }
+    if let Some(rest) = long.strip_prefix(short) {
+        return matches!(rest, "s" | "es" | "ed" | "ing");
+    }
+    if let Some(stem) = short.strip_suffix('y')
+        && stem.chars().count() >= 3
+        && let Some(rest) = long.strip_prefix(stem)
+    {
+        return rest == "ies";
+    }
+    false
+}
+
 fn token_matches_word(word: &str, target: &str) -> bool {
-    target == word || (word.chars().count() >= 3 && target.starts_with(word))
+    target == word
+        || (word.chars().count() >= 5 && target.starts_with(word))
+        || inflection_pair(word, target)
+        || inflection_pair(target, word)
 }
 
 pub(super) fn ground_matches(
@@ -3137,6 +3188,8 @@ pub(super) fn ground_matches(
     let non_locker_mask: i64 = non_locker_kinds
         .iter()
         .fold(0_i64, |acc, k| acc | centraid_vault::index::kind_mask(*k));
+    let words_mask =
+        non_locker_mask | centraid_vault::index::kind_mask(centraid_vault::model::Kind::Place);
 
     let cleaned = fold_quotes(user_text);
     let raw_tokens: Vec<String> = centraid_ontology::text::search_words(&cleaned)
@@ -3167,14 +3220,14 @@ pub(super) fn ground_matches(
             continue;
         }
         if words_idx
-            .has_prefix_in(conn, tok, non_locker_mask)
+            .has_prefix_in(conn, tok, words_mask)
             .map_err(|e| e.to_string())?
         {
             continue;
         }
         if tlen >= 4 {
             let cands = words_idx
-                .candidates(conn, tok, non_locker_mask)
+                .candidates(conn, tok, words_mask)
                 .map_err(|e| e.to_string())?;
             let first = tok.chars().next();
             let best = cands
@@ -3182,6 +3235,7 @@ pub(super) fn ground_matches(
                 .filter(|(c, docs)| {
                     *docs > 0
                         && !SEARCH_STOP_WORDS.contains(&c.as_str())
+                        && !GROUND_FILLER_WORDS.contains(&c.as_str())
                         && damerau_levenshtein_le_1(tok, c)
                         && (c.chars().next() == first || tlen >= 5)
                 })
@@ -3194,6 +3248,9 @@ pub(super) fn ground_matches(
             }
         } else {
             let chars: Vec<char> = tok.chars().collect();
+            if matches!(chars[1], 'a' | 'e' | 'i' | 'o' | 'u' | 'y') {
+                continue;
+            }
             let mut best: Option<(String, u64)> = None;
             for pos in 1..chars.len() {
                 for vowel in ['a', 'e', 'i', 'o', 'u'] {
@@ -3205,11 +3262,13 @@ pub(super) fn ground_matches(
                     for &c in &chars[pos..] {
                         attempt.push(c);
                     }
-                    if SEARCH_STOP_WORDS.contains(&attempt.as_str()) {
+                    if SEARCH_STOP_WORDS.contains(&attempt.as_str())
+                        || GROUND_FILLER_WORDS.contains(&attempt.as_str())
+                    {
                         continue;
                     }
                     let docs = words_idx
-                        .docs_in(conn, &attempt, non_locker_mask)
+                        .docs_in(conn, &attempt, words_mask)
                         .map_err(|e| e.to_string())?;
                     if docs > 0
                         && best
@@ -3271,11 +3330,12 @@ pub(super) fn ground_matches(
         let mut overlap = BTreeSet::new();
         let mut title_hits = 0usize;
         for (eff, orig) in &effective_tokens {
+            let eff_first = eff.chars().next();
             let in_title = title_words.iter().any(|tw| token_matches_word(eff, tw))
-                || (eff.chars().count() >= 3
-                    && title_words
-                        .iter()
-                        .any(|tw| damerau_levenshtein_le_1(eff, tw)));
+                || (eff.chars().count() >= 5
+                    && title_words.iter().any(|tw| {
+                        tw.chars().next() == eff_first && damerau_levenshtein_le_1(eff, tw)
+                    }));
             let in_snip = !in_title && snip_words.iter().any(|sw| token_matches_word(eff, sw));
             if in_title {
                 title_hits += 1;
@@ -3301,6 +3361,7 @@ pub(super) fn ground_matches(
                 | "category"
                 | "account"
                 | "person"
+                | "place"
                 | "task"
         );
         let scope_match = catalog(&kind).ok().is_some_and(|c| scope == Some(c.app));
@@ -3417,6 +3478,51 @@ pub(super) fn ground_matches(
     {
         let mut stmt = conn
             .prepare_cached(
+                "SELECT e.title, coalesce(p.locality, '') FROM entity e INDEXED BY entity_by_updated \
+                 JOIN place p ON p.id = e.id \
+                 WHERE e.kind = 'place' AND e.deleted_at IS NULL \
+                 ORDER BY e.updated_at DESC LIMIT 200",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (title, locality) = row.map_err(|e| e.to_string())?;
+            let locality_trimmed = locality.trim();
+            let distinct_locality =
+                !locality_trimmed.is_empty() && !locality_trimmed.eq_ignore_ascii_case(&title);
+            let detail = if distinct_locality {
+                locality_trimmed.to_owned()
+            } else {
+                String::new()
+            };
+            push_hit(
+                &mut raw_hits,
+                "place".to_owned(),
+                String::new(),
+                title,
+                detail,
+                "",
+                false,
+            );
+            if distinct_locality {
+                push_hit(
+                    &mut raw_hits,
+                    "place".to_owned(),
+                    String::new(),
+                    locality_trimmed.to_owned(),
+                    String::new(),
+                    "",
+                    false,
+                );
+            }
+        }
+    }
+
+    {
+        let mut stmt = conn
+            .prepare_cached(
                 "SELECT e.id, e.title FROM entity e INDEXED BY entity_by_updated \
                  JOIN task t ON t.id = e.id \
                  WHERE e.kind = 'task' AND e.deleted_at IS NULL AND t.done_at IS NULL \
@@ -3446,11 +3552,11 @@ pub(super) fn ground_matches(
     raw_hits.sort_by(|a, b| {
         b.exact_phrase
             .cmp(&a.exact_phrase)
+            .then_with(|| a.snippet_only.cmp(&b.snippet_only))
             .then_with(|| b.title_hits.cmp(&a.title_hits))
             .then_with(|| b.overlap.len().cmp(&a.overlap.len()))
             .then_with(|| b.is_boosted_kind.cmp(&a.is_boosted_kind))
             .then_with(|| b.scope_match.cmp(&a.scope_match))
-            .then_with(|| a.snippet_only.cmp(&b.snippet_only))
             .then_with(|| a.kind.cmp(&b.kind))
             .then_with(|| a.title.cmp(&b.title))
             .then_with(|| a.entity_id.cmp(&b.entity_id))
@@ -3459,9 +3565,9 @@ pub(super) fn ground_matches(
     let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
     let mut deduped = Vec::new();
     for h in raw_hits {
-        let key = if h.kind == "transaction" {
+        let key = if matches!(h.kind.as_str(), "transaction" | "place") {
             (
-                "transaction".to_owned(),
+                h.kind.clone(),
                 centraid_ontology::text::fold_like_index(&fold_quotes(&h.title)),
             )
         } else {
@@ -5533,6 +5639,12 @@ mod tests {
                              ORDER BY e.updated_at DESC LIMIT 100",
                             None,
                         ),
+                        (
+                            "EXPLAIN QUERY PLAN SELECT e.title, coalesce(p.locality, '') FROM entity e INDEXED BY entity_by_updated \
+                             JOIN place p ON p.id = e.id WHERE e.kind = 'place' AND e.deleted_at IS NULL \
+                             ORDER BY e.updated_at DESC LIMIT 200",
+                            None,
+                        ),
                     ] {
                         let mut stmt = conn.prepare(sql)?;
                         let rows = match param {
@@ -5550,5 +5662,217 @@ mod tests {
                 })?)
             })
             .expect("query plans indexed");
+    }
+
+    #[test]
+    fn ground_matches_avoids_short_noise_and_grounds_photo_places() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+
+        handle
+            .command(
+                "note.create",
+                &serde_json::json!({"title": "A quiet start", "body": "Morning routine notes"}),
+                "n-start",
+            )
+            .unwrap();
+        handle
+            .command(
+                "note.create",
+                &serde_json::json!({"title": "Cupboard list", "body": "Spare mugs"}),
+                "n-cup",
+            )
+            .unwrap();
+        handle
+            .command(
+                "account.add",
+                &serde_json::json!({"title": "Primary", "type": "checking", "currency": "INR"}),
+                "acc-1",
+            )
+            .unwrap();
+        let acc_id = handle
+            .command(
+                "account.add",
+                &serde_json::json!({"title": "Secondary", "type": "checking", "currency": "INR"}),
+                "acc-2",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "title": "Uber",
+                    "amount_minor": -50_000,
+                    "posted_on": "2026-11-18",
+                    "account_id": acc_id,
+                    "category_id": "category:transport.transit"
+                }),
+                "tx-uber",
+            )
+            .unwrap();
+        handle
+            .command(
+                "task.add",
+                &serde_json::json!({"title": "Groceries checklist"}),
+                "t-groc",
+            )
+            .unwrap();
+        handle
+            .command(
+                "person.add",
+                &serde_json::json!({"title": "Ana Diaz", "notes": "Lives in Goa near the beach"}),
+                "p-ana",
+            )
+            .unwrap();
+        let place_id = handle
+            .command(
+                "place.add",
+                &serde_json::json!({"title": "Baga Beach"}),
+                "pl-baga",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "place.locate",
+                &serde_json::json!({"id": place_id, "locality": "Goa"}),
+                "pl-baga-loc",
+            )
+            .unwrap();
+
+        let door = handle.assist_door();
+        let state = crate::assist::SessionState::default();
+
+        let starred = door.ground_matches("starred notes", &state, "Asia/Kolkata");
+        assert!(
+            !starred.iter().any(|m| m.title == "A quiet start"),
+            "{starred:?}"
+        );
+
+        let cub = door.ground_matches("cub", &state, "Asia/Kolkata");
+        assert!(cub.is_empty(), "{cub:?}");
+
+        let ubr = door.ground_matches("ubr", &state, "Asia/Kolkata");
+        assert!(ubr.iter().any(|m| m.title == "Uber"), "{ubr:?}");
+
+        let groc = door.ground_matches("grocereis", &state, "Asia/Kolkata");
+        assert!(
+            groc.iter()
+                .any(|m| m.title.to_ascii_lowercase().contains("groceries")),
+            "{groc:?}"
+        );
+
+        let goa = door.ground_matches("photos in Goa", &state, "Asia/Kolkata");
+        assert!(!goa.is_empty(), "{goa:?}");
+        assert_eq!(goa[0].kind, "place", "{goa:?}");
+        assert_eq!(goa[0].title, "Goa", "{goa:?}");
+        assert!(goa[0].entity_id.is_empty(), "{goa:?}");
+
+        let baga = door.ground_matches("photos at Baga Beach", &state, "Asia/Kolkata");
+        assert!(!baga.is_empty(), "{baga:?}");
+        assert_eq!(baga[0].kind, "place", "{baga:?}");
+        assert_eq!(baga[0].title, "Baga Beach", "{baga:?}");
+        assert!(baga[0].entity_id.is_empty(), "{baga:?}");
+    }
+
+    #[test]
+    fn transactions_sort_by_posted_on_not_updated_at() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+        let acc_id = handle
+            .command(
+                "account.add",
+                &serde_json::json!({"title": "Primary", "type": "checking", "currency": "INR"}),
+                "acc-sort",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let older_id = handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "title": "Truffles",
+                    "amount_minor": -100_000,
+                    "posted_on": "2026-10-06",
+                    "account_id": acc_id,
+                    "category_id": "category:food.groceries"
+                }),
+                "tx-oct",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "title": "Truffles",
+                    "amount_minor": -120_000,
+                    "posted_on": "2026-11-24",
+                    "account_id": acc_id,
+                    "category_id": "category:food.groceries"
+                }),
+                "tx-nov",
+            )
+            .unwrap();
+        handle
+            .with_vault(|vault| {
+                vault.commit(|tx| {
+                    let raw = centraid_vault::id::parse_id_bytes(&older_id)?;
+                    tx.connection().execute(
+                        "UPDATE entity SET updated_at = updated_at + 60000 WHERE id = ?1",
+                        [raw.as_slice()],
+                    )?;
+                    Ok(())
+                })?;
+                Ok(())
+            })
+            .unwrap();
+
+        let door = handle.assist_door();
+        let res = door
+            .execute_query(
+                &ReadPlan {
+                    kind: "transaction".to_owned(),
+                    filters: BTreeMap::from([(
+                        "query".to_owned(),
+                        SlotValue::Text("Truffles".to_owned()),
+                    )]),
+                    ..Default::default()
+                },
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(res.cards.len(), 2, "{:?}", res.cards);
+        assert!(
+            res.cards[0].meta.contains("24 Nov") || res.cards[0].subtitle.contains("24 Nov"),
+            "{:?}",
+            res.cards
+        );
+        assert!(
+            res.cards[1].meta.contains("6 Oct") || res.cards[1].subtitle.contains("6 Oct"),
+            "{:?}",
+            res.cards
+        );
     }
 }

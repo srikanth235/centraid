@@ -604,6 +604,16 @@ pub(crate) fn is_external_send_request(user_text: &str) -> bool {
                 | "finished"
                 | "tick"
                 | "check"
+                | "change"
+                | "edit"
+                | "update"
+                | "set"
+                | "replace"
+                | "fix"
+                | "correct"
+                | "save"
+                | "store"
+                | "add"
                 | "delete"
                 | "remove"
                 | "rename"
@@ -1131,16 +1141,27 @@ fn temporal_is_grounded(spec: &TemporalSpec, words: &[String], spaced: &str, tod
                 && (has_month_num(words, *month)
                     || has_relative_month_matching(spaced, today.month(), *month))
         }
-        TemporalSpec::MonthDay { month, day, year } => {
+        TemporalSpec::MonthDay {
+            month,
+            day,
+            year,
+            suffix,
+        } => {
             let y_ok = year.is_none_or(|y| year_grounded(y, *month, words, today));
             y_ok && (has_month_num(words, *month)
                 || has_relative_month_matching(spaced, today.month(), *month)
                 || has_numeric_month_in_date(spaced, *month))
                 && has_day_num(words, spaced, *day)
+                && suffix.is_none_or(|s| day_suffix_grounded(s, words, spaced))
         }
-        TemporalSpec::DayOfMonth(day) => has_day_num(words, spaced, *day),
-        TemporalSpec::Holiday { kind, year } => {
-            year.is_none_or(|y| has_word(&y.to_string())) && holiday_grounded(*kind, words, spaced)
+        TemporalSpec::DayOfMonth { day, suffix } => {
+            has_day_num(words, spaced, *day)
+                && suffix.is_none_or(|s| day_suffix_grounded(s, words, spaced))
+        }
+        TemporalSpec::Holiday { kind, year, suffix } => {
+            year.is_none_or(|y| has_word(&y.to_string()))
+                && holiday_grounded(*kind, words, spaced)
+                && suffix.is_none_or(|s| day_suffix_grounded(s, words, spaced))
         }
         TemporalSpec::Yesterday
         | TemporalSpec::DayBeforeYesterday
@@ -1422,11 +1443,14 @@ pub(crate) fn write_has_mutation_cue(user_text: &str) -> bool {
         "increase",
         "decrease",
         "mark",
+        "marked",
         "complete",
         "finish",
         "done",
         "check",
+        "checked",
         "tick",
+        "ticked",
         "untick",
         "uncheck",
         "toggle",
@@ -1437,9 +1461,11 @@ pub(crate) fn write_has_mutation_cue(user_text: &str) -> bool {
         "delete",
         "remove",
         "trash",
+        "trashed",
         "cancel",
         "drop",
         "clear",
+        "cleared",
         "archive",
         "unarchive",
         "star",
@@ -1520,11 +1546,25 @@ pub(crate) fn write_has_mutation_cue(user_text: &str) -> bool {
         "copy",
         "swap",
         "flip",
+        "moved",
+        "shifted",
+        "pushed",
+        "renamed",
+        "updated",
+        "changed",
+        "edited",
+        "rescheduled",
+        "postponed",
+        "snoozed",
+        "deferred",
+        "bumped",
+        "extended",
     ];
-    if words
-        .iter()
-        .any(|w| SINGLE_CUES.iter().any(|cue| fuzzy_word_eq(w, cue)))
-    {
+    if words.iter().any(|w| {
+        SINGLE_CUES
+            .iter()
+            .any(|cue| fuzzy_word_eq(w, cue) || dropped_vowel_4_eq(w, cue))
+    }) {
         return true;
     }
     let spaced = normalize_spaced_words(user_text);
@@ -1535,8 +1575,44 @@ pub(crate) fn write_has_mutation_cue(user_text: &str) -> bool {
         " follow up ",
         " catch up ",
         " hold on ",
+        " pencil in ",
+        " set up ",
+        " put down ",
+        " jot down ",
+        " tick off ",
     ];
     PHRASE_CUES.iter().any(|p| spaced.contains(p))
+}
+
+fn dropped_vowel_4_eq(word: &str, cue: &str) -> bool {
+    if word.len() != 3 || cue.len() != 4 || !word.is_ascii() || !cue.is_ascii() {
+        return false;
+    }
+    let wb = word.as_bytes();
+    let cb = cue.as_bytes();
+    if wb[0] != cb[0] || matches!(wb[1], b'a' | b'e' | b'i' | b'o' | b'u' | b'y') {
+        return false;
+    }
+    for skip in 1..4 {
+        if matches!(cb[skip], b'a' | b'e' | b'i' | b'o' | b'u') {
+            let mut matched = true;
+            let mut wi = 1usize;
+            for (ci, &ch) in cb.iter().enumerate().skip(1) {
+                if ci == skip {
+                    continue;
+                }
+                if wb[wi] != ch {
+                    matched = false;
+                    break;
+                }
+                wi += 1;
+            }
+            if matched {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub(crate) fn said_phrase(user_text: &str, phrase: &str) -> bool {
@@ -1574,6 +1650,7 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
     let every = |op: &str| steps.iter().all(|s| s.op == op);
     write_has_mutation_cue(user_text)
         || user_asks_for_destructive(user_text)
+        || asks_to_restore(user_text)
         || (every("measurement.log")
             && !user_text.contains('?')
             && user_text.chars().any(|c| c.is_ascii_digit())
@@ -1809,5 +1886,57 @@ mod tests {
         assert!(!names_a_secret("pin code for delivery 560001"));
         assert!(!names_a_secret("pin this please"));
         assert!(names_a_secret("what is the pin"));
+    }
+
+    #[test]
+    fn contact_email_edits_are_not_blocked_as_external_sends() {
+        assert!(!is_external_send_request(
+            "change farah's email to farah@studionine.com"
+        ));
+        assert!(!is_external_send_request(
+            "update leo's email to leo@example.com"
+        ));
+        assert!(!is_external_send_request("add farah's email"));
+        assert!(is_external_send_request(
+            "email rohan that the invoice is done"
+        ));
+        assert!(is_external_send_request(
+            "text ana that the lease is sorted"
+        ));
+        assert!(is_external_send_request(
+            "send priya a message saying the report is finished"
+        ));
+    }
+
+    #[test]
+    fn write_grounding_accepts_restore_participles_and_short_typos() {
+        let step = |op: &str| DoStep {
+            op: op.to_owned(),
+            args: Vec::new(),
+        };
+        assert!(write_is_grounded(
+            &[step("task.restore")],
+            "bring back the library books reminder"
+        ));
+        assert!(write_is_grounded(
+            &[step("task.complete")],
+            "that reminder can be ticked off"
+        ));
+        assert!(write_is_grounded(
+            &[step("event.edit")],
+            "mve the desgn reveiw to 4pm"
+        ));
+        assert!(write_is_grounded(
+            &[step("event.propose")],
+            "pencil in lunch with mum on new year's day at 1pm"
+        ));
+        assert!(!write_is_grounded(
+            &[step("task.add")],
+            "when do i need to renew my passport by"
+        ));
+        assert!(!write_is_grounded(
+            &[step("event.propose")],
+            "could i fit in a call at 5pm on friday"
+        ));
     }
 }

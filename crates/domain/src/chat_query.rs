@@ -1117,7 +1117,11 @@ fn predicate_sql(
                             Some('!') => "!=",
                             _ => "=",
                         };
-                        if kind.id == "budget" && text_prefix_len == 7 {
+                        if (kind.id == "budget" && text_prefix_len == 7)
+                            || (kind.id == "transaction"
+                                && base_name == "posted"
+                                && text_prefix_len == 10)
+                        {
                             clauses.push(format!("({expr}){op}{m_b}"));
                         } else {
                             clauses.push(format!("substr({expr},1,{text_prefix_len}){op}{m_b}"));
@@ -1264,6 +1268,7 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
             || named("date_after")
             || named("upcoming"));
     let by_photo = kind.id == "photo";
+    let by_txn = kind.id == "transaction";
     if by_due {
         source.stamp = "t.due";
         source.tie = "t.id";
@@ -1272,6 +1277,9 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
         source.tie = "t.id";
     } else if by_photo {
         source.stamp = "t.effective_at";
+        source.tie = "t.id";
+    } else if by_txn {
+        source.stamp = "t.posted_on";
         source.tie = "t.id";
     }
     let by_parent = kind.id == "task" && named("parent");
@@ -1289,6 +1297,8 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
         "event t INDEXED BY event_by_start CROSS JOIN entity e ON e.id=t.id".to_owned()
     } else if by_photo {
         "photo t INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=t.id".to_owned()
+    } else if by_txn {
+        "txn t INDEXED BY txn_by_day CROSS JOIN entity e ON e.id=t.id".to_owned()
     } else if source.entity {
         source.from.replacen(
             "entity e JOIN",
