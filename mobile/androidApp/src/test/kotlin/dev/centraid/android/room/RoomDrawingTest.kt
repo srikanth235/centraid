@@ -8,10 +8,12 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
 import androidx.core.view.drawToBitmap
@@ -24,12 +26,17 @@ import centraid.core.v1.RoomFieldGroup
 import centraid.core.v1.RoomForm
 import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomMoney
+import centraid.core.v1.RoomPhotoGrid
+import centraid.core.v1.RoomPhotoSection
+import centraid.core.v1.RoomPhotoTile
+import centraid.core.v1.RoomPhotoTileKind
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomRepeat
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomText
 import centraid.core.v1.RoomTextKind
 import centraid.core.v1.RoomThumb
+import dev.centraid.android.kit.Surface
 import dev.centraid.android.theme.CentraidTheme
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -48,6 +55,7 @@ class RoomDrawingTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     private lateinit var view: View
+    private var quiet = Color.Unspecified
 
     private fun page(vararg blocks: RoomBlock) =
         Room(kind = RoomKind.ROOM_KIND_PUSHED_PAGE, key = "page", ready = RoomReady(blocks = blocks.toList()))
@@ -56,6 +64,7 @@ class RoomDrawingTest {
         rule.setContent {
             view = LocalView.current
             CentraidTheme(dark = false) {
+                quiet = Surface.meta
                 CompositionLocalProvider(LocalRoomPhotoContentResolver provides resolver) {
                     RoomView(room = room(), onTap = {}, onChange = {})
                 }
@@ -113,5 +122,23 @@ class RoomDrawingTest {
         rule.waitUntil(10_000) { Color.Red in drawn("page") && Color.Red in drawn("picture") }
         assertTrue("the page's first lines are there", Color.Blue in drawn("page"))
         assertTrue("a picture is cropped to fill", Color.Blue !in drawn("picture"))
+    }
+
+    @Test
+    fun aVideosLengthIsQuietInkUntilItsPictureComes() {
+        val video = RoomPhotoTile(
+            selector_id = "video",
+            kind = RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_VIDEO,
+            duration_label = "0:03",
+            thumb = RoomThumb(ref = "coming"),
+        )
+        show { page(RoomBlock(photo_grid = RoomPhotoGrid(sections = listOf(RoomPhotoSection(tiles = listOf(video)))))) }
+        val layouts = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithText("0:03", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action!!(layouts)
+        assertEquals(quiet, layouts.single().layoutInput.style.color)
+        assertEquals(null, layouts.single().layoutInput.style.shadow)
     }
 }

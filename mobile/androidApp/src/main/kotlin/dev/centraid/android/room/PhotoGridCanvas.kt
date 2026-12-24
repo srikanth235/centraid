@@ -737,6 +737,7 @@ private fun PhotoTileCell(
         }
 
         if (tile.kind == RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_VIDEO && tile.duration_label.isNotEmpty()) {
+            val pictured = fromLibrary || !imagePath.isNullOrEmpty()
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
@@ -746,9 +747,9 @@ private fun PhotoTileCell(
                     tile.duration_label,
                     style = kitTextStyle(KitType.Badge).copy(
                         fontWeight = FontWeight.SemiBold,
-                        shadow = Shadow(Color.Black.copy(alpha = 0.5f), Offset(0f, 2f), 6f),
+                        shadow = Shadow(Color.Black.copy(alpha = 0.5f), Offset(0f, 2f), 6f).takeIf { pictured },
                     ),
-                    color = Color.White,
+                    color = if (pictured) Color.White else Surface.meta,
                     maxLines = 1,
                 )
             }
