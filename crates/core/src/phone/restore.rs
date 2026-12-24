@@ -708,6 +708,11 @@ fn discard(file: &Path) {
     discard_node_cache(file);
 }
 
+/// Delete the copy a restore laid down beside the vault at `kept` and never put in its place.
+pub(crate) fn discard_unplaced(kept: &Path) {
+    discard(&kept.with_file_name(RESTORING));
+}
+
 fn discard_node_cache(file: &Path) {
     let cache = centraid_vault::backup::state::DeviceState::path_for(file);
     for suffix in ["", "-wal", "-shm", "-journal"] {
