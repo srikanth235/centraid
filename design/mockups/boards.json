@@ -418,6 +418,7 @@
             {"name": "FirstHome", "title": "2 · Home on first run, imports first"},
             {"name": "PermissionPhotos", "title": "3 · Asking for photos"},
             {"name": "BackupFailed", "title": "4 · Backup needs attention"},
+            {"name": "BackupUnsettled", "title": "4 · A stopped restore waits for the backup device (#1301)"},
             {"name": "StatusLine", "title": "5 · Status line, not a toast"},
             {"name": "RestoreUnfinished", "title": "Restore, a claim landed but the vault could not be kept (#1188)"}
           ]

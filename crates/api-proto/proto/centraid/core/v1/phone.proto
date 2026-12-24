@@ -409,6 +409,10 @@ message WriterCredentials {
 // in-memory set for the vault with these.
 message GatewayTokensRequest {
   repeated GatewayToken tokens = 1;
+  // Tokens saved before a claim, where the shell also keeps another for that
+  // gateway: a phone stopped mid-claim never learnt which of the two stands, and
+  // the gateway says.
+  repeated GatewayToken pending = 2;
 }
 
 message GatewayTokensResponse {
@@ -971,6 +975,9 @@ enum DestinationReach {
   DESTINATION_REACH_REPAIRING = 9;
   // The gateway is busy and said when to ask again (#1209).
   DESTINATION_REACH_BUSY = 10;
+  // A restore on this phone asked for the vault here and stopped before it finished. The phone
+  // is read-only until the gateway says whose the vault is.
+  DESTINATION_REACH_UNSETTLED = 11;
 }
 
 // UNDO THE DELETES A GATEWAY IS HOLDING (#1191, E6): lift every hold on this vault at that

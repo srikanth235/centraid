@@ -291,7 +291,7 @@ fn discover_slot_candidates(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_controlled(
+pub(super) fn run_controlled(
     vault_file: &Path,
     request: &wire::RestoreRequest,
     runtime: &tokio::runtime::Handle,
@@ -1448,6 +1448,7 @@ impl Scan<'_> {
             self.preserve_sibling_checkpoints(staged)
                 .map_err(ClaimFailure::Claim)?;
             self.make_room(staged)?;
+            self.note_claim(staged);
             match pair::try_claim(
                 staged.store.client(),
                 staged.writer_tokens[&staged.gateway.hex()],
@@ -1543,6 +1544,39 @@ impl Scan<'_> {
                 staged.index
             ),
         }))
+    }
+
+    /// Tells the copy this restore replaces that a claim is on its way, before it is sent: if the
+    /// restore stops here, that copy comes back and must not write until the gateway has said
+    /// whose claim stands (`drive::settle_claim`). A copy another phone took over stays so.
+    fn note_claim(&self, staged: &Staged) {
+        let kept = staged.file.with_file_name(HELD);
+        if !kept.exists() {
+            return;
+        }
+        let gateway = staged.gateway.hex();
+        let note = |plane: &Plane| -> Result<()> {
+            if !plane.state_path().exists() {
+                return Ok(());
+            }
+            let ledger = plane.state()?;
+            if ledger
+                .gateway(&gateway)
+                .map_err(plane_error)?
+                .is_some_and(|row| row.superseded().is_none())
+            {
+                ledger.set_claim_sent(&gateway, true).map_err(plane_error)?;
+                plane.hold_pending(&gateway, staged.writer_tokens[&gateway]);
+            }
+            Ok(())
+        };
+        let noted = match self.owner.and_then(|owner| owner.core_over(&kept)) {
+            Some(core) => note(core.plane()),
+            None => note(&Plane::of(&kept)),
+        };
+        if let Err(error) = noted {
+            tracing::warn!(%error, "the copy being replaced was not told of the claim");
+        }
     }
 
     fn adopt_retrying(
@@ -1693,6 +1727,7 @@ impl Scan<'_> {
         row.reach_ms = Some(now);
         row.discovery_slot = Some(staged.slot.unwrap_or(0));
         row.discovery_dirty = true;
+        row.writer_token = Some(*paired.token.hash().as_bytes());
         ledger.add_gateway(&row).map_err(plane_error)?;
         ledger
             .observe_gateway_incarnation(&gateway_id, &staged.incarnation)
@@ -1848,7 +1883,7 @@ fn reset_device_files(plane: &Plane) {
 
 #[cfg(test)]
 #[path = "../../tests/common/writer.rs"]
-mod test_writer;
+pub(super) mod test_writer;
 
 #[cfg(test)]
 mod cancellation_tests {

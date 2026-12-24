@@ -21,6 +21,7 @@ pub(crate) fn next_locker_epoch() -> u64 {
     NEXT_LOCKER_EPOCH.fetch_add(1, Ordering::SeqCst)
 }
 use crate::events::{EventQueue, Next};
+use crate::phone::{ReadOnly, UNSETTLED};
 
 /// The capabilities this build requires of a peer.
 ///
@@ -1736,7 +1737,7 @@ impl HandleState {
 
     /// The open core over `path`, woken if it rests. Found by its file: the shelf knows a vault by
     /// its owner's person row, never by the identity a restore works under.
-    fn core_over(&self, path: &std::path::Path) -> Option<Handle> {
+    pub(crate) fn core_over(&self, path: &std::path::Path) -> Option<Handle> {
         if self.path == path {
             return Handle::of(self);
         }
@@ -2024,7 +2025,7 @@ impl HandleState {
         if let Some(front) = self.foreground_if_shelved() {
             return front.command_as(name, input, invoke_key, quiet);
         }
-        self.refuse_if_moved()?;
+        self.refuse_if_read_only()?;
         let call = crate::api::Invocation {
             name: name.to_owned(),
             input: serde_json::to_vec(input).map_err(|error| CoreError::Invariant {
@@ -2044,21 +2045,25 @@ impl HandleState {
         })
     }
 
-    /// Whether another phone took this vault over and this phone has heard it (#1301): the one
-    /// check every member or background write goes through.
-    pub(crate) fn moved_here(&self) -> bool {
-        matches!(crate::act::moved_epoch(&self.plane), Ok(Some(_)))
+    /// Whether another phone took this vault over, or may have (#1301): the one check every
+    /// member or background write goes through.
+    pub(crate) fn is_read_only(&self) -> bool {
+        matches!(crate::act::read_only(&self.plane), Ok(Some(_)))
     }
 
-    /// The refusal a write gets once this phone knows the vault moved.
+    /// The refusal a write gets while this vault takes none.
     ///
     /// # Errors
-    /// [`CoreError::VaultMoved`] once the ledger knows; the ledger's own refusal.
-    pub(crate) fn refuse_if_moved(&self) -> Result<()> {
-        match crate::act::moved_epoch(&self.plane)? {
-            Some(epoch) => Err(CoreError::VaultMoved {
+    /// [`CoreError::VaultMoved`] once the ledger knows; [`CoreError::Refused`] while a claim
+    /// of this phone's own is unsettled; the ledger's own refusal.
+    pub(crate) fn refuse_if_read_only(&self) -> Result<()> {
+        match crate::act::read_only(&self.plane)? {
+            Some(ReadOnly::Moved(epoch)) => Err(CoreError::VaultMoved {
                 current_epoch: epoch,
                 moved_at_ms: 0,
+            }),
+            Some(ReadOnly::Unsettled) => Err(CoreError::Refused {
+                sentence: UNSETTLED.to_owned(),
             }),
             None => Ok(()),
         }

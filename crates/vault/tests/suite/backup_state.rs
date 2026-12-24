@@ -132,6 +132,8 @@ fn every_gateway_constraint_is_enforced_with_raw_updates() {
         "manifest_unreadable=2",
         "discovery_slot=1",
         "claim_owed=2",
+        "claim_sent=2",
+        "writer_token=x'01'",
         "checked_bytes=-1",
         "checked_head=x'01'",
     ] {

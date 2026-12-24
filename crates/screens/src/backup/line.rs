@@ -213,6 +213,16 @@ pub fn line(
             ..Default::default()
         });
     }
+    if let Some(device) = problem_device(reading).filter(|d| d.footing() == Footing::Unsettled) {
+        let sentence = problem_title(locale, device);
+        return finish(wire::BackupLine {
+            status: sentence.clone(),
+            sentence,
+            detail: words::backup_detail_frozen(locale),
+            tone: Tone::Attention as i32,
+            ..Default::default()
+        });
+    }
     // A RESTORE IS BRINGING THE PHOTOS BACK (#1209, R3): the vault is open, and the line says how
     // far, previews first, then the originals. Counts only, never a time.
     if let Some(sentence) = reading
@@ -511,6 +521,7 @@ pub fn problem_title(locale: Locale, device: &super::reading::Destination) -> St
         Footing::Paused => words_home::device_paused(locale),
         Footing::TooOld => words_home::device_too_old(locale),
         Footing::Moved => words_home::device_moved(locale),
+        Footing::Unsettled => words_home::device_waiting(locale),
         _ => words_home::card_unreachable(locale),
     };
     fill(&title, &[("name", &device_name(locale, device))])
@@ -580,6 +591,7 @@ pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64)
             &[("name", &name)],
         ),
         Footing::Moved => fill(&words_home::device_moved_reason(locale), &[("name", &name)]),
+        Footing::Unsettled => words_home::card_unsettled_reason(locale),
         Footing::Full => words_home::device_full_reason(locale),
         Footing::TooLarge => fill(
             &words_home::device_too_large_reason(locale),

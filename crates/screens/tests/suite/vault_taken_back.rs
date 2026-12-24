@@ -91,6 +91,7 @@ pub(crate) fn taken_by_another_phone(dir: &Path, payload: &str) {
         kind: Some(wire::request::Kind::GatewayTokens(
             wire::GatewayTokensRequest {
                 tokens: answer.tokens,
+                ..Default::default()
             },
         )),
     })

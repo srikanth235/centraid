@@ -848,6 +848,27 @@ impl VaultSecrets {
         grants.into_values().collect()
     }
 
+    /// The tokens saved before a claim this phone never heard the end of, where another is kept for
+    /// that gateway: the core asks the gateway which of the two stands.
+    #[must_use]
+    pub fn pending_for(&self, vault_id: &str) -> Vec<wire::GatewayToken> {
+        let cache = self.cache();
+        let prefix = format!("{PENDING_GATEWAY_PREFIX}{vault_id}.");
+        cache
+            .device
+            .iter()
+            .filter_map(|(key, token)| {
+                let gateway_id = key.strip_prefix(&prefix)?;
+                let kept = cache.device.get(&token_key(vault_id, gateway_id))?;
+                (kept != token).then(|| wire::GatewayToken {
+                    vault_id: vault_id.to_owned(),
+                    gateway_id: gateway_id.to_owned(),
+                    token: token.clone(),
+                })
+            })
+            .collect()
+    }
+
     /// Whether the acknowledged cache already contains this metadata write.
     /// Restore uses this after explicit readback, before changing foreground.
     pub(crate) fn confirms_op(&self, op: &wire::SecretOp) -> bool {

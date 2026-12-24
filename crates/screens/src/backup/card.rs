@@ -129,6 +129,13 @@ pub fn status(
     if run == Run::Connecting {
         return connecting(locale, &name, when.as_deref());
     }
+    if device.footing() == Footing::Unsettled {
+        return warning(
+            line::problem_title(locale, device),
+            backup_home::card_unsettled_reason(locale),
+            Act::BackUpNow,
+        );
+    }
     if run == Run::Going
         && let Some(progress) = reading.checking
     {

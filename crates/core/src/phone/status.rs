@@ -61,7 +61,7 @@ pub(crate) fn holders(
         .paired_gateway()
         .map_err(plane_error)?
         .into_iter()
-        .filter(|gateway| gateway.moved_epoch.is_none() && gateway.conf.is_some())
+        .filter(|gateway| gateway.is_writer() && gateway.conf.is_some())
         .map(|gateway| gateway.gateway_id)
         .collect())
 }
@@ -74,7 +74,7 @@ pub(crate) fn unheld(
     let paired = state
         .paired_gateway()
         .map_err(plane_error)?
-        .is_some_and(|gateway| gateway.moved_epoch.is_none() && gateway.conf.is_some());
+        .is_some_and(|gateway| gateway.is_writer() && gateway.conf.is_some());
     let mut seen = BTreeSet::new();
     let mut missing = Vec::new();
     for hash in hashes {
@@ -204,7 +204,7 @@ impl BackupHealth {
             .unwrap_or_default();
         let frozen = destination
             .as_ref()
-            .is_some_and(|gateway| gateway.moved_epoch.is_some());
+            .is_some_and(|gateway| gateway.superseded().is_some());
         let gateway = destination.as_ref().filter(|_| !frozen);
         let paired = gateway.is_some();
         let checkpoint = gateway.is_some_and(|gateway| gateway.conf.is_some());
@@ -342,7 +342,9 @@ impl BackupHealth {
             row.sample_checked = u32::try_from(notes.sample_checked).unwrap_or(u32::MAX);
             row.sample_of = u32::try_from(notes.sample_of).unwrap_or(u32::MAX);
             row.manifest_unreadable = notes.manifest_unreadable;
-            row.reach_state = if refusal.is_some() {
+            row.reach_state = if gateway.claim_sent && gateway.reach != Reach::TooOld {
+                wire::DestinationReach::Unsettled
+            } else if refusal.is_some() {
                 wire::DestinationReach::Refused
             } else {
                 reach_state_of(gateway.reach, notes.damaged)

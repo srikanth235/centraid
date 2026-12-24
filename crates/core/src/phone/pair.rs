@@ -634,7 +634,7 @@ pub fn pair(
     // AT THIS GATEWAY (E4): a takeover another gateway proved says nothing of
     // this one, whose own claim decides.
     let before = ledger.gateway(&gateway_hex).map_err(plane_error)?;
-    if let Some(epoch) = before.as_ref().and_then(|row| row.moved_epoch) {
+    if let Some(epoch) = before.as_ref().and_then(Gateway::superseded) {
         return Err(superseded(epoch));
     }
     let slot = super::allocate_discovery_slot(&ledger, Some(&gateway_hex))?;
@@ -685,6 +685,11 @@ pub fn pair(
     let existing = existing_writer(&client, keyring, &payload.gw, secret_token, runtime);
     let (paired, head) = if let Some(state) = existing {
         client.set_token(secret_token);
+        if let (Some(head), Some(own)) = (&state.head, own)
+            && head_is_ahead(&client, keyring, head, own, runtime)?
+        {
+            return Err(superseded(state.epoch));
+        }
         (
             GrantedToken {
                 token: secret_token,
@@ -756,6 +761,7 @@ pub fn pair(
     destination.reach_ms = Some(now);
     destination.discovery_slot = Some(slot);
     destination.discovery_dirty = true;
+    destination.writer_token = Some(*token.hash().as_bytes());
     // The head the claim named is where the engine's first pass reads from: the pass learns the
     // gateway's head itself, so nothing of it is kept here.
     let _ = head;

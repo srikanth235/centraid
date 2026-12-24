@@ -35,6 +35,8 @@ CREATE TABLE gateway (
   discovery_dirty     INTEGER NOT NULL DEFAULT 1 CHECK (discovery_dirty IN (0, 1)),
   discovery_published_ms INTEGER CHECK (discovery_published_ms IS NULL OR discovery_published_ms >= 0),
   claim_owed          INTEGER NOT NULL DEFAULT 0 CHECK (claim_owed IN (0, 1)),
+  claim_sent          INTEGER NOT NULL DEFAULT 0 CHECK (claim_sent IN (0, 1)),
+  writer_token        BLOB CHECK (writer_token IS NULL OR length(writer_token) = 32),
   checked_ms          INTEGER CHECK (checked_ms IS NULL OR checked_ms >= 0),
   checked_head        BLOB CHECK (checked_head IS NULL OR length(checked_head) = 32),
   checked_bytes       INTEGER NOT NULL DEFAULT 0 CHECK (checked_bytes >= 0),

@@ -626,6 +626,7 @@ fn run_restore_drill(
         &phone,
         wire::request::Kind::GatewayTokens(wire::GatewayTokensRequest {
             tokens: restored.tokens.clone(),
+            ..Default::default()
         }),
     );
     // R3, PHASES 2 & 3: the pass after the restore brings the thumbnails (batched) and originals

@@ -8,8 +8,8 @@
 //! | Rule | Where |
 //! |---|---|
 //! | The same `invoke_key` runs once | the commit records the key in the vault's `action_key` table; a second delivery, after a restart too, answers `replayed` and runs nothing |
-//! | A frozen (moved) vault writes nothing | [`moved_epoch`], checked before anything runs |
-//! | A refusal names the check that failed | [`wire::ActRefusal`]: `vault_moved`, `input_schema`, or the vault's own predicate |
+//! | A vault that moved, or may have, writes nothing | [`read_only`], checked before anything runs |
+//! | A refusal names the check that failed | [`wire::ActRefusal`]: `vault_moved`, `vault_unsettled`, `input_schema`, or the vault's own predicate |
 //!
 //! # THE ORDER
 //!
@@ -19,7 +19,7 @@
 //!    replaying a write that landed is not a write. The vault holds the key
 //!    (`action_key`, written in the commit it names), so the memory is as
 //!    durable as the write and no second copy of it lives here;
-//! 3. a frozen vault refuses `vault_moved`;
+//! 3. a frozen vault refuses `vault_moved`, and one whose claim is unsettled `vault_unsettled`;
 //! 4. the input is decoded by the manifest's schema and validated against it;
 //! 5. [`crate::api::command`] runs the command, the one write path the chat's
 //!    confirmed card and [`crate::Handle::command`] take too: a Locker secret
@@ -43,7 +43,7 @@ use serde_json::{Map, Value};
 use crate::catalog;
 use crate::error::{CoreError, Result, sentence_for_code};
 use crate::events::ChangeFeed;
-use crate::phone::Plane;
+use crate::phone::{Plane, ReadOnly, UNSETTLED};
 
 /// What an act runs against. Borrowed from the handle for one call.
 pub(crate) struct Ctx<'a> {
@@ -56,26 +56,41 @@ pub(crate) struct Ctx<'a> {
     pub actor: Option<&'static str>,
 }
 
-/// The writer epoch another phone holds this vault at, when this phone was
-/// told so: the ledger remembers the refusal a pass heard, so a frozen vault
+/// Why this vault takes no writes, as the ledger remembers it, so a frozen vault
 /// stays frozen across restarts. A phone that never paired has no ledger and is
 /// never frozen — and asking does not make one.
 ///
 /// # Errors
 /// The ledger's refusal.
-pub(crate) fn moved_epoch(plane: &Plane) -> Result<Option<u64>> {
+pub(crate) fn read_only(plane: &Plane) -> Result<Option<ReadOnly>> {
     if !plane.state_path().exists() {
         return Ok(None);
     }
-    crate::phone::moved_epoch(&*plane.state()?)
+    crate::phone::read_only(&*plane.state()?)
 }
 
-/// The refusal a frozen vault answers every write with.
-pub(crate) fn vault_moved(epoch: u64) -> wire::ActRefusal {
-    wire::ActRefusal {
-        check: "vault_moved".to_owned(),
-        detail: format!("this vault moved to another phone at epoch {epoch}"),
-    }
+/// What a vault that takes no writes answers every one of them with.
+fn refused_read_only(why: ReadOnly) -> wire::ActResponse {
+    let (check, detail, reason) = match why {
+        ReadOnly::Moved(epoch) => (
+            "vault_moved",
+            format!("this vault moved to another phone at epoch {epoch}"),
+            sentence_for_code(wire::ErrorCode::VaultMoved),
+        ),
+        ReadOnly::Unsettled => (
+            "vault_unsettled",
+            "a restore claimed this vault and never finished; the gateway has not said whose it is"
+                .to_owned(),
+            UNSETTLED,
+        ),
+    };
+    refused(
+        wire::ActRefusal {
+            check: check.to_owned(),
+            detail,
+        },
+        reason.to_owned(),
+    )
 }
 
 /// Run one action.
@@ -127,11 +142,8 @@ pub(crate) fn act(ctx: &Ctx<'_>, request: &wire::ActRequest) -> Result<wire::Act
         return replayed(&request.invoke_key, &earlier, &asked);
     }
 
-    if let Some(epoch) = moved_epoch(ctx.plane)? {
-        return Ok(refused(
-            vault_moved(epoch),
-            sentence_for_code(wire::ErrorCode::VaultMoved).to_owned(),
-        ));
+    if let Some(why) = read_only(ctx.plane)? {
+        return Ok(refused_read_only(why));
     }
 
     let input = match decode_input(&entry.input, &request.input) {
@@ -291,11 +303,8 @@ pub(crate) fn command_keyed(
     if let Some(earlier) = ctx.vault.recall_key(key)? {
         return replayed(key, &earlier, &asked);
     }
-    if let Some(epoch) = moved_epoch(ctx.plane)? {
-        return Ok(refused(
-            vault_moved(epoch),
-            sentence_for_code(wire::ErrorCode::VaultMoved).to_owned(),
-        ));
+    if let Some(why) = read_only(ctx.plane)? {
+        return Ok(refused_read_only(why));
     }
     let request = crate::api::Invocation {
         name: command.to_owned(),

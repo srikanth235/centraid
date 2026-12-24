@@ -364,7 +364,10 @@ pub fn hand_over_tokens(handle: &Handle) {
         .collect();
     ask(
         handle,
-        wire::request::Kind::GatewayTokens(wire::GatewayTokensRequest { tokens }),
+        wire::request::Kind::GatewayTokens(wire::GatewayTokensRequest {
+            tokens,
+            ..Default::default()
+        }),
     );
 }
 

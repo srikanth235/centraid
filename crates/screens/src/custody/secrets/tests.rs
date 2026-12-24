@@ -441,6 +441,37 @@ fn a_gateway_token_is_written_to_the_device_store_handed_back_per_vault_and_dele
 }
 
 #[test]
+fn a_core_is_told_of_a_token_saved_for_a_claim_only_where_another_is_in_use() {
+    let secrets = VaultSecrets::new();
+    let (vault, other) = ("a1".repeat(32), "c3".repeat(32));
+    let (killed, finished, first) = ("b2".repeat(32), "d4".repeat(32), "e5".repeat(32));
+    secrets.absorb(
+        &[device(wire::secret_op::Op::List, "", "")],
+        &[listing(&[
+            (&format!("gateway-token.{vault}.{killed}"), "t1"),
+            (&format!("gateway-pending.{vault}.{killed}"), "t2"),
+            (&format!("gateway-token.{vault}.{finished}"), "t3"),
+            (&format!("gateway-pending.{vault}.{finished}"), "t3"),
+            (&format!("gateway-pending.{vault}.{first}"), "t4"),
+            (&format!("gateway-token.{other}.{killed}"), "t5"),
+            (&format!("gateway-pending.{other}.{killed}"), "t6"),
+        ])],
+    );
+    let pending = secrets.pending_for(&vault);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(
+        (pending[0].gateway_id.as_str(), pending[0].token.as_str()),
+        (killed.as_str(), "t2")
+    );
+    let used: Vec<_> = secrets
+        .tokens_for(&vault)
+        .into_iter()
+        .map(|token| token.token)
+        .collect();
+    assert_eq!(used, ["t1", "t3", "t4"]);
+}
+
+#[test]
 fn a_refused_token_write_is_rolled_back_and_a_refused_delete_puts_the_token_back() {
     let secrets = VaultSecrets::new();
     let vault = "a1".repeat(32);

@@ -1078,6 +1078,9 @@ reach = "manual: needs a system text-size setting, not a launch"
 [LargeTextForm]
 reach = "manual: needs a system text-size setting, not a launch"
 
+[BackupUnsettled]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
 [BackupMovedOn]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 

@@ -628,6 +628,7 @@ fn a_gateway_older_than_this_build_is_told_to_be_updated() {
                 gateway_id: stub.gateway_id.hex(),
                 token: token.hex(),
             }],
+            ..Default::default()
         }),
     );
     // A vault with something to back up, so a pass would have work for a gateway.

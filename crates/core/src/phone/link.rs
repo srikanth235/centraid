@@ -840,6 +840,8 @@ pub enum ConnectionFailure {
     Untrusted,
     TooOld,
     PairAgain,
+    /// Another writer stands there. The ledger says at which epoch.
+    Moved,
     Refused,
 }
 
@@ -955,7 +957,7 @@ pub fn reach(
     let Some(gateway) = state
         .paired_gateway()
         .map_err(super::plane_error)?
-        .filter(|gateway| gateway.reach != Reach::Moved)
+        .filter(|gateway| gateway.superseded().is_none())
     else {
         return Ok(Err(ConnectionFailure::Silent));
     };
@@ -1005,6 +1007,7 @@ pub fn reach(
                             super::now_ms(),
                         )
                         .map_err(super::plane_error)?;
+                    return Ok(Err(ConnectionFailure::Moved));
                 }
                 return Err(super::plane_error(error));
             }
