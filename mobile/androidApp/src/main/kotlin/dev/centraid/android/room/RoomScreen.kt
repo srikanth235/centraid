@@ -67,6 +67,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import dev.centraid.android.session.AppSession
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -319,7 +320,8 @@ private fun RoomStandardLayout(
     val showBand = !isEditor && room.band != null && room.selection?.on != true && room.search?.open_ != true
     val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null ||
         room.ready?.blocks.orEmpty().any { it.section?.pinned == true && it.section?.ruled != true }
-    val listState = rememberRoomListState()
+    val walled = room.ready?.blocks?.firstOrNull()?.wall != null
+    val listState = key(walled) { rememberRoomListState() }
     val photoAway = remember(room.key) { mutableStateOf(false) }
     val photoDate = remember(room.key) { mutableStateOf("") }
     var photoHeaderInset by remember { mutableStateOf(PHOTO_HEADER_INSET) }

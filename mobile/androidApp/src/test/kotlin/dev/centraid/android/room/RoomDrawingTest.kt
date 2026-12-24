@@ -4,15 +4,20 @@ import android.graphics.Bitmap
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
@@ -36,6 +41,7 @@ import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomText
 import centraid.core.v1.RoomTextKind
 import centraid.core.v1.RoomThumb
+import centraid.core.v1.RoomWall
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.theme.CentraidTheme
 import java.io.File
@@ -140,5 +146,15 @@ class RoomDrawingTest {
             .action!!(layouts)
         assertEquals(quiet, layouts.single().layoutInput.style.color)
         assertEquals(null, layouts.single().layoutInput.style.shadow)
+    }
+
+    @Test
+    fun anOpenedLockerStartsAtItsTop() {
+        val rows = (0 until 40).map { RoomBlock(row = RoomRow(selector_id = "row/$it", title = "Row $it")) }
+        var locked by mutableStateOf(true)
+        show { if (locked) page(RoomBlock(wall = RoomWall(title = "Locker is locked")), *rows.toTypedArray()) else page(*rows.toTypedArray()) }
+        rule.onNodeWithTag("room-scroll-content").performScrollToIndex(20)
+        rule.runOnIdle { locked = false }
+        rule.onNodeWithText("Row 0").assertIsDisplayed()
     }
 }
