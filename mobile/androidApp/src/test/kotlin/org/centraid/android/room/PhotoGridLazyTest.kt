@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -376,6 +377,39 @@ class PhotoGridLazyTest {
             scrollBy(0f, 100_000f)
         }
         rule.runOnIdle { assertEquals("the oldest of many", false, PhotoLibraryChrome.underHeader) }
+    }
+
+    @Test
+    fun theDateSkipsAMonthCompletelyHiddenBehindTheHeader() {
+        val date = mutableStateOf("")
+        val sections = listOf("July", "August").map { month ->
+            RoomPhotoSection(
+                heading = month,
+                date = month,
+                tiles = listOf(RoomPhotoTile(selector_id = "tile/$month")),
+            )
+        }
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(
+                    LocalPhotoScrollDate provides date,
+                    LocalPhotoHeaderInset provides 84.dp,
+                ) {
+                    PhotoGridCanvas(
+                        grid = RoomPhotoGrid(library = true, zoom = RoomPhotoZoom.ROOM_PHOTO_ZOOM_MONTHS, sections = sections),
+                        onTap = {},
+                        onChange = {},
+                        onCanvas = {},
+                        modifier = Modifier.height(200.dp),
+                    )
+                }
+            }
+        }
+        rule.runOnIdle { assertEquals("August", date.value) }
+        rule.onNodeWithTag("photo-grid-lazy-list").performSemanticsAction(SemanticsActions.ScrollBy) { scrollBy ->
+            scrollBy(0f, 100_000f)
+        }
+        rule.runOnIdle { assertEquals("July", date.value) }
     }
 
     @Test

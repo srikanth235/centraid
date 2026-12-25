@@ -377,10 +377,14 @@ internal fun PhotoGridCanvas(
                     snapshotFlow { state.layoutInfo.reachesUnder(headerInsetPx) }
                         .collect { PhotoLibraryChrome.underHeader = it }
                 }
-                LaunchedEffect(state, rows) {
-                    snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-                        .distinctUntilChanged()
-                        .collect { last -> rows.getOrNull(last)?.date?.let { dateState?.value = it } }
+                LaunchedEffect(state, rows, headerInsetPx) {
+                    snapshotFlow {
+                        // The library is reversed. Skip rows whose bottom is behind the header.
+                        val info = state.layoutInfo
+                        val edge = info.viewportEndOffset - headerInsetPx
+                        val first = info.visibleItemsInfo.lastOrNull { it.offset < edge }
+                        first?.let { rows.getOrNull(it.index)?.date }.orEmpty()
+                    }.collect { dateState?.value = it }
                 }
             }
             val nextPage = rememberNextPageAsk(grid.next_page_selector_id, grid.next_page_failed, onTap)
