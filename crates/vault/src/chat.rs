@@ -37,16 +37,21 @@ pub const ATTACH_TEXT_MAX_BYTES: usize = 1024 * 1024;
 pub const ATTACH_ORIGINAL_MAX_BYTES: i64 = 40 * 1024 * 1024;
 
 /// A thread's title from the words that name it: whitespace collapsed to single spaces, trimmed,
-/// and cut to [`TITLE_CHARS`] characters with an ellipsis. Empty when there are no words, which is
-/// how a caller refuses it.
+/// and cut after the last word that fits [`TITLE_CHARS`] characters, with an ellipsis. Empty when
+/// there are no words, which is how a caller refuses it.
 #[must_use]
 pub fn title_of(text: &str) -> String {
     let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.chars().count() <= TITLE_CHARS {
         return collapsed;
     }
-    let cut: String = collapsed.chars().take(TITLE_CHARS).collect();
-    format!("{}…", cut.trim_end())
+    let mut cut: String = collapsed.chars().take(TITLE_CHARS).collect();
+    if collapsed.chars().nth(TITLE_CHARS) != Some(' ')
+        && let Some(end) = cut.rfind(' ')
+    {
+        cut.truncate(end);
+    }
+    format!("{}…", cut.trim_end_matches([' ', ',', ';', ':']))
 }
 
 /// One thread, as the drawer lists it.

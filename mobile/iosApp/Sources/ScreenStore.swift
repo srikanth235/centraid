@@ -79,6 +79,13 @@ final class ScreenStore: ObservableObject {
         vaultIssue = nil
         answer(request, .done(.init()))
     }
+    func restoreSeparateVaultCopy() {
+        guard vaultIssue == .unavailable, let request = pendingVault else { return }
+        pendingVault = nil
+        vaultIssue = nil
+        answer(request, .vaultRestoreChosen(.init()))
+    }
+
     /// Receives routes opened by the core.
     var onOpenRoute: ((Centraid_Core_V1_Route) -> Void)?
     /// Called once Home is on the navigation stack.
@@ -174,7 +181,7 @@ final class ScreenStore: ObservableObject {
     func lifecycle(foreground: Bool) {
         #if os(iOS)
         // Keep the app alive until the core finishes its background pass.
-        if !foreground, backgroundGrace == nil { backgroundGrace = ForegroundGrace(name: "dev.centraid.pass.background") }
+        if !foreground, backgroundGrace == nil { backgroundGrace = ForegroundGrace(name: "org.centraid.pass.background") }
         #endif
         var lifecycle = Centraid_Core_V1_AppLifecycle()
         lifecycle.foreground = foreground
@@ -380,12 +387,12 @@ final class ScreenStore: ObservableObject {
             #if os(iOS)
             if case let .backupHome(home)? = view.kind,
                case let .data(data)? = home.body,
-               data.condition == .running,
-               data.progressKnown
+               data.card.running,
+               data.card.progressKnown
             {
                 BackgroundPasses.updateLongRunProgress(
-                    fraction: Double(data.progressFraction),
-                    subtitle: data.progress
+                    fraction: Double(data.card.progressFraction),
+                    subtitle: data.card.sentence
                 )
             }
             #endif
@@ -449,6 +456,81 @@ final class ScreenStore: ObservableObject {
         #endif
     }
 
+    #if os(iOS)
+    private func streamLibrary(_ stream: Centraid_Core_V1_StreamLibrary) async -> Centraid_Core_V1_LibraryStreamed {
+        var landed: UInt32 = 0
+        var progressedBytes: UInt64 = 0
+        var drawing: Task<Void, Never>?
+        for need in stream.needs {
+            if Task.isCancelled { break }
+            if need.derivativesOnly {
+                let derivatives = Centraid_Core_V1_LibraryDerivatives.with {
+                    $0.ref = need.osRef
+                    $0.forHash = need.contentHash
+                    $0.tiers = ["thumb", "preview"]
+                }
+                if await PhoneLibrary.derivatives(derivatives, core: core, ownerVaultID: stream.vaultID,
+                                                  version: need.versionToken) {
+                    landed += 1
+                } else {
+                    await StageDoor.failed(core, owner: stream.vaultID, sourceKey: need.sourceKey,
+                        versionToken: need.versionToken, pairedRole: need.pairedRole, contentHash: need.contentHash, cloudOnly: false)
+                }
+                continue
+            }
+            let ask = Centraid_Core_V1_LibraryStage.with {
+                $0.ref = need.osRef
+                $0.mediaType = need.mediaType
+                $0.byteSize = need.size
+                $0.allowNetwork = need.allowNetwork
+                $0.sourceKey = need.sourceKey
+                $0.versionToken = need.versionToken
+                $0.pairedRole = need.pairedRole
+                $0.resumeOffset = need.resumeOffset
+                $0.prefixHash = need.prefixHash
+                $0.boundaryHash = need.boundaryHash
+                $0.quantumBytes = need.quantumBytes
+                $0.streamLane = need.streamLane
+            }
+            let result: LibraryStageOutcome
+            if (0...2).contains(ask.streamLane), ask.quantumBytes > 0 {
+                result = await PhoneLibrary.retainedStage(ask, core: core, ownerVaultID: stream.vaultID, expectedHash: need.contentHash, cursors: libraryCursors)
+            } else if ask.streamLane == 0, ask.quantumBytes == 0 {
+                result = await PhoneLibrary.stage(ask, core: core, ownerVaultID: stream.vaultID)
+            } else {
+                result = LibraryStageOutcome()
+            }
+            progressedBytes += result.progressedBytes
+            if result.yielded { break }
+            if case .ready = result.outcome, need.contentHash.isEmpty || result.contentHash == need.contentHash {
+                landed += 1
+                if PhoneLibrary.previewsOwed(sourceKey: need.sourceKey, pairedRole: need.pairedRole, held: result.derivativesHeld) {
+                    let derivatives = Centraid_Core_V1_LibraryDerivatives.with {
+                        $0.ref = need.osRef
+                        $0.forHash = result.contentHash
+                        $0.tiers = ["thumb", "preview"]
+                    }
+                    await drawing?.value
+                    drawing = Task {
+                        _ = await PhoneLibrary.derivatives(derivatives, core: core, ownerVaultID: stream.vaultID,
+                                                           version: need.versionToken)
+                    }
+                }
+            } else {
+                await libraryCursors.invalidate(LibraryCursors.key(owner: stream.vaultID, source: need.sourceKey,
+                    ref: need.osRef, version: need.versionToken, role: need.pairedRole, expectedHash: need.contentHash),
+                    allRoles: !need.sourceKey.isEmpty)
+                let cloudOnly: Bool
+                if case .inCloud = result.outcome { cloudOnly = true } else { cloudOnly = false }
+                await StageDoor.failed(core, owner: stream.vaultID, sourceKey: need.sourceKey,
+                    versionToken: need.versionToken, pairedRole: need.pairedRole, contentHash: need.contentHash, cloudOnly: cloudOnly)
+            }
+        }
+        await drawing?.value
+        return .with { $0.landed = landed; $0.progressedBytes = progressedBytes }
+    }
+    #endif
+
     /// Performs an effect and answers by `effect_id`. Callback-based work does
     /// not block later effects; late answers for closed screens are ignored.
     private func perform(_ request: Centraid_Core_V1_EffectRequest) async {
@@ -473,7 +555,7 @@ final class ScreenStore: ObservableObject {
             }
         case .exportOriginals(let export)?:
             // Offer selected originals to the share sheet or photo library.
-            answer(request, await ShelfCopyExport.run(export, core: core))
+            answer(request, await ShelfCopyExport.archiveOriginal(export, core: core))
         case .cameraRoll(let roll)?:
             answer(request, Self.cameraRoll(roll))
         case .openNotificationSettings?:
@@ -485,62 +567,7 @@ final class ScreenStore: ObservableObject {
             #endif
             answer(request, done)
         case .streamLibrary(let stream)?:
-            var landed: UInt32 = 0
-            var progressedBytes: UInt64 = 0
-            for need in stream.needs {
-                if Task.isCancelled { break }
-                if need.derivativesOnly {
-                    let derivatives = Centraid_Core_V1_LibraryDerivatives.with {
-                        $0.ref = need.osRef
-                        $0.forHash = need.contentHash
-                        $0.tiers = ["thumb", "preview"]
-                    }
-                    if await PhoneLibrary.derivatives(derivatives, core: core, ownerVaultID: stream.vaultID,
-                                                      version: need.versionToken) {
-                        landed += 1
-                    } else {
-                        await StageDoor.failed(core, owner: stream.vaultID, sourceKey: need.sourceKey,
-                            versionToken: need.versionToken, pairedRole: need.pairedRole, contentHash: need.contentHash, cloudOnly: false)
-                    }
-                    continue
-                }
-                let ask = Centraid_Core_V1_LibraryStage.with {
-                    $0.ref = need.osRef
-                    $0.mediaType = need.mediaType
-                    $0.byteSize = need.size
-                    $0.allowNetwork = need.allowNetwork
-                    $0.sourceKey = need.sourceKey
-                    $0.versionToken = need.versionToken
-                    $0.pairedRole = need.pairedRole
-                    $0.resumeOffset = need.resumeOffset
-                    $0.prefixHash = need.prefixHash
-                    $0.boundaryHash = need.boundaryHash
-                    $0.quantumBytes = need.quantumBytes
-                    $0.streamLane = need.streamLane
-                }
-                let result: LibraryStageOutcome
-                if (0...2).contains(ask.streamLane), ask.quantumBytes > 0 {
-                    result = await PhoneLibrary.retainedStage(ask, core: core, ownerVaultID: stream.vaultID, expectedHash: need.contentHash, cursors: libraryCursors)
-                } else if ask.streamLane == 0, ask.quantumBytes == 0 {
-                    result = await PhoneLibrary.stage(ask, core: core, ownerVaultID: stream.vaultID)
-                } else {
-                    result = LibraryStageOutcome()
-                }
-                progressedBytes += result.progressedBytes
-                if result.yielded { continue }
-                if case .ready = result.outcome, need.contentHash.isEmpty || result.contentHash == need.contentHash {
-                    landed += 1
-                } else {
-                    await libraryCursors.invalidate(LibraryCursors.key(owner: stream.vaultID, source: need.sourceKey,
-                        ref: need.osRef, version: need.versionToken, role: need.pairedRole, expectedHash: need.contentHash),
-                        allRoles: !need.sourceKey.isEmpty)
-                    let cloudOnly: Bool
-                    if case .inCloud = result.outcome { cloudOnly = true } else { cloudOnly = false }
-                    await StageDoor.failed(core, owner: stream.vaultID, sourceKey: need.sourceKey,
-                        versionToken: need.versionToken, pairedRole: need.pairedRole, contentHash: need.contentHash, cloudOnly: cloudOnly)
-                }
-            }
-            answer(request, .libraryStreamed(.with { $0.landed = landed; $0.progressedBytes = progressedBytes }))
+            answer(request, .libraryStreamed(await streamLibrary(stream)))
         #endif
         // Read the device-only and synchronized secret stores.
         case .secrets(let batch)?:
@@ -688,7 +715,7 @@ final class ScreenStore: ObservableObject {
     private nonisolated static func keychain(_ operation: Centraid_Core_V1_KeychainOp) -> Centraid_Core_V1_EffectResult.OneOf_Outcome {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "dev.centraid.screens",
+            kSecAttrService as String: "org.centraid.screens",
             kSecAttrAccount as String: operation.key,
         ]
         switch operation.op {
@@ -753,17 +780,12 @@ final class ScreenStore: ObservableObject {
         var items: [Any] = []
         if !share.text.isEmpty { items.append(share.text) }
         if let url = URL(string: share.url), !share.url.isEmpty { items.append(url) }
-        guard !items.isEmpty,
-            let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-            var top = scene.windows.first(where: \.isKeyWindow)?.rootViewController
-        else { return }
-        while let next = top.presentedViewController { top = next }
+        guard !items.isEmpty else { return }
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         // Recovery words must not be copied by the system share sheet.
         sheet.excludedActivityTypes = [.copyToPasteboard]
         if !share.subject.isEmpty { sheet.setValue(share.subject, forKey: "subject") }
-        sheet.popoverPresentationController?.sourceView = top.view
-        top.present(sheet, animated: true)
+        FrontPage.present(sheet)
     }
     #endif
 }

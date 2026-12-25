@@ -3,6 +3,7 @@ use serde_json::Value;
 
 use super::door::Door;
 use super::screen::{Event, Input, Outcome};
+use crate::effect_reason;
 use crate::strings::{Locale, shared};
 
 const EN: Locale = Locale::En;
@@ -32,42 +33,79 @@ pub fn share(title: &str, noun: &str, text: Option<&str>, done_words: &str) -> O
         name: title.to_owned(),
         media_type: "text/plain".to_owned(),
         text: payload,
-        path: String::new(),
+        ..Default::default()
     };
-    let tag = format!("{SHARE}{}", done_words);
+    share_items(vec![item], title, done_words, &[], false)
+}
+
+fn share_items(
+    mut items: Vec<wire::ShellShareItem>,
+    subject: &str,
+    done_words: &str,
+    staged: &[&str],
+    closes: bool,
+) -> Outcome {
+    for item in items.iter_mut().filter(|item| item.text.is_empty()) {
+        item.name = item.name.replace(['/', '\\', ':'], "-");
+    }
+    let tag = format!(
+        "{SHARE}{}",
+        serde_json::json!({ "paths": staged, "done_words": done_words, "closes": closes })
+    );
     Outcome::effect(
         &tag,
-        wire::shell_effect::Kind::Share(wire::ShellShare {
-            items: vec![item],
-            subject: title.to_owned(),
-        }),
-    )
-}
-
-/// Hand a staged file to the system share sheet.
-pub fn share_file(name: &str, media_type: &str, path: &str, subject: &str) -> Outcome {
-    Outcome::effect(
-        SHARE,
-        wire::shell_effect::Kind::Share(wire::ShellShare {
-            items: vec![wire::ShellShareItem {
-                name: name.to_owned(),
-                media_type: media_type.to_owned(),
-                text: String::new(),
-                path: path.to_owned(),
-            }],
-            subject: subject.to_owned(),
-        }),
-    )
-}
-
-/// Hand several staged files to the system share sheet at once.
-pub fn share_files(items: Vec<wire::ShellShareItem>, subject: &str) -> Outcome {
-    Outcome::effect(
-        SHARE,
         wire::shell_effect::Kind::Share(wire::ShellShare {
             items,
             subject: subject.to_owned(),
         }),
+    )
+}
+
+/// Hand several originals to the system share sheet at once, from where this phone keeps them. The
+/// page that asked closes once they are sent, when it is there only to ask.
+pub fn share_files(items: Vec<wire::ShellShareItem>, subject: &str, closes: bool) -> Outcome {
+    share_items(items, subject, "", &[], closes)
+}
+
+/// Hand one person to the share sheet as a contact card, with nothing the member wrote about them.
+pub fn share_contact(e: &mut Event<'_>, id: &str, done_words: &str) -> Outcome {
+    let card = e.door.command_result(
+        "person.export_vcf",
+        &serde_json::json!({ "person_id": id, "to_share": true }),
+    );
+    let Ok(card) = card else {
+        return Outcome::refuse(&shared::share_failed(EN));
+    };
+    if card.get("count") == Some(&Value::from(0)) {
+        return Outcome::refuse(&crate::strings::people::not_found(EN));
+    }
+    let content = card
+        .get("content")
+        .and_then(Value::as_str)
+        .and_then(|text| {
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, text).ok()
+        });
+    let (Some(name), Some(media_type), Some(content)) = (
+        card.get("name").and_then(Value::as_str),
+        card.get("media_type").and_then(Value::as_str),
+        content,
+    ) else {
+        return Outcome::refuse(&shared::share_failed(EN));
+    };
+    let Ok(path) = e.door.stage_export(&content) else {
+        return Outcome::refuse(&shared::export_prepare_failed(EN));
+    };
+    share_items(
+        vec![wire::ShellShareItem {
+            name: name.to_owned(),
+            media_type: media_type.to_owned(),
+            path: path.clone(),
+            ..Default::default()
+        }],
+        name.trim_end_matches(".vcf"),
+        done_words,
+        &[&path],
+        false,
     )
 }
 
@@ -110,11 +148,27 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
             _ => Outcome::refuse(&shared::copy_failed(EN)),
         });
     }
-    if let Some(done_words) = tag.strip_prefix(SHARE) {
+    if let Some(shared_as) = tag.strip_prefix(SHARE) {
+        let shared_as: Value = serde_json::from_str(shared_as).unwrap_or_default();
+        for path in shared_as["paths"].as_array().into_iter().flatten() {
+            e.door.remove_export(path.as_str().unwrap_or_default());
+        }
+        let done_words = shared_as["done_words"].as_str().unwrap_or_default();
         return Some(match effect_outcome(input) {
+            Some(wire::shell_effect_result::Outcome::Done(_)) if shared_as["closes"] == true => {
+                Outcome::pop()
+            }
+            Some(wire::shell_effect_result::Outcome::Done(_)) if done_words.is_empty() => {
+                Outcome::default()
+            }
             Some(wire::shell_effect_result::Outcome::Done(_)) => Outcome::say(done_words),
             Some(wire::shell_effect_result::Outcome::Failed(failed)) if failed.cancelled => {
                 Outcome::default()
+            }
+            Some(wire::shell_effect_result::Outcome::Failed(failed))
+                if failed.reason == effect_reason::LOCATION =>
+            {
+                Outcome::refuse(&crate::strings::photos::send_location_stays(EN))
             }
             Some(wire::shell_effect_result::Outcome::Failed(_)) => {
                 Outcome::refuse(&shared::share_failed(EN))
@@ -124,21 +178,21 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
     }
     if let Some(spec) = tag.strip_prefix(OWNER) {
         let Some(outcome) = effect_outcome(input) else {
-            return Some(Outcome::refuse(&shared::export_unverified(EN)));
+            return Some(Outcome::refuse(&shared::owner_not_confirmed(EN)));
         };
         let wire::shell_effect_result::Outcome::Owner(owner) = outcome else {
             return Some(match outcome {
                 wire::shell_effect_result::Outcome::Failed(failed) if failed.cancelled => {
                     Outcome::default()
                 }
-                _ => Outcome::refuse(&shared::export_unverified(EN)),
+                _ => Outcome::refuse(&shared::owner_not_confirmed(EN)),
             });
         };
         if owner.cancelled {
             return Some(Outcome::default());
         }
         if !owner.passed && !owner.no_passcode {
-            return Some(Outcome::refuse(&shared::export_unverified(EN)));
+            return Some(Outcome::refuse(&shared::owner_not_confirmed(EN)));
         }
         let Some((command, tail)) = spec.split_once(':') else {
             return Some(Outcome::refuse(&shared::export_unavailable(EN)));

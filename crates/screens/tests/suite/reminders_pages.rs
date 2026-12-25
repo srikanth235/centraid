@@ -1,0 +1,431 @@
+//! Reminders' list pages: the bar and + every page carries, the last row of a card, a section's own
+//! menu, the day a reminder was done, and what Catch up does with everything overdue.
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_domain::apps::reminders::{IN_LIST, LISTS_OPEN, OPEN_BY_DUE, SMART_COUNTS, day_args};
+use centraid_domain::read::Args;
+use serde_json::{Value, json};
+
+use crate::promise_support::{
+    command, last, open, phone, push, read, rendered, send, tap, text_change,
+};
+
+fn add(handle: &centraid_core::Handle, input: Value) -> String {
+    let key = input["title"].as_str().expect("a title").to_owned();
+    command(handle, "task.add", input, &key)["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned()
+}
+
+fn list(handle: &centraid_core::Handle, title: &str) -> String {
+    command(
+        handle,
+        "container.create",
+        json!({ "kind": "task_list", "title": title }),
+        title,
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned()
+}
+
+fn sections(shown: &wire::RoomShown) -> Vec<&wire::RoomSection> {
+    match &shown.room.as_ref().expect("a room").state {
+        Some(wire::room::State::Ready(ready)) => ready
+            .blocks
+            .iter()
+            .filter_map(|block| match &block.kind {
+                Some(wire::room_block::Kind::Section(section)) => Some(section),
+                _ => None,
+            })
+            .collect(),
+        other => panic!("not ready: {other:?}"),
+    }
+}
+
+fn row(block: &wire::RoomBlock) -> Option<&wire::RoomRow> {
+    match &block.kind {
+        Some(wire::room_block::Kind::Row(row)) => Some(row),
+        _ => None,
+    }
+}
+
+fn header(shown: &wire::RoomShown) -> &wire::RoomHeader {
+    shown
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .expect("a header")
+}
+
+fn status(shown: &wire::RoomShown) -> &wire::RoomStatusLine {
+    shown
+        .room
+        .as_ref()
+        .and_then(|room| room.status_line.as_ref())
+        .expect("a status")
+}
+
+#[test]
+fn a_reminder_done_today_says_when_it_was_done_not_when_it_was_due() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "done-today");
+    let id = add(&handle, json!({ "title": "Pay rent", "due": "2026-11-21" }));
+    command(&handle, "task.complete", json!({ "id": id }), "done");
+    for key in ["reminders/smart/completed", "reminders/smart/today"] {
+        let page = rendered(&push(&handle, key));
+        assert!(page.contains("meta=\"Completed today\""), "{key}: {page}");
+        assert!(!page.contains("days ago"), "{key}: {page}");
+    }
+}
+
+#[test]
+fn a_tick_on_any_page_says_what_was_done_and_can_be_undone_a_repeating_one_too() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "tick-anywhere");
+    let home = list(&handle, "Home");
+    let once = add(
+        &handle,
+        json!({ "title": "Buy paint", "parent_id": home, "due": "2026-11-20" }),
+    );
+    let often = add(
+        &handle,
+        json!({ "title": "Water plants", "parent_id": home, "due": "2026-11-20", "rule": "FREQ=WEEKLY" }),
+    );
+    let open_now = || {
+        read(&handle, &OPEN_BY_DUE, &Args::new())
+            .into_iter()
+            .map(|task| (task.title, task.due))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let before = open_now();
+    for (key, prefix) in [
+        (format!("reminders/list/{home}"), "list-task"),
+        ("reminders/smart/today".to_owned(), "task"),
+        ("reminders/smart/all".to_owned(), "task"),
+        ("reminders/catch-up".to_owned(), "task"),
+    ] {
+        for (id, title) in [(&once, "Buy paint"), (&often, "Water plants")] {
+            let shown = push(&handle, &key);
+            let done = last(send(&handle, &shown, tap(&format!("{prefix}/{id}/check"))));
+            let said = status(&done);
+            assert!(
+                said.sentence.starts_with(&format!("“{title}” completed")),
+                "{key}: {}",
+                said.sentence
+            );
+            assert_ne!(open_now(), before, "{key}");
+            send(&handle, &done, tap("status/undo"));
+            assert_eq!(open_now(), before, "{key}");
+        }
+    }
+}
+
+#[test]
+fn every_list_page_carries_the_same_bar_and_its_more() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "same-bar");
+    let home = list(&handle, "Home");
+    add(&handle, json!({ "title": "Buy paint", "parent_id": home }));
+    add(&handle, json!({ "title": "Call Leo" }));
+    for key in [
+        "reminders/smart/today".to_owned(),
+        "reminders/smart/scheduled".to_owned(),
+        "reminders/smart/completed".to_owned(),
+        "reminders/inbox".to_owned(),
+        "reminders/catch-up".to_owned(),
+        format!("reminders/list/{home}"),
+    ] {
+        let shown = push(&handle, &key);
+        let band = shown
+            .room
+            .as_ref()
+            .and_then(|room| room.band.as_ref())
+            .unwrap_or_else(|| panic!("{key} has no bar"));
+        assert!(band.more.is_some(), "{key}");
+        assert!(header(&shown).back.is_some(), "{key}");
+        let root = last(send(&handle, &shown, tap("tab/reminders")));
+        assert_eq!(
+            root.room.as_ref().map(|room| room.key.as_str()),
+            Some("reminders"),
+            "{key}"
+        );
+        let shown = push(&handle, &key);
+        let searching = last(send(&handle, &shown, tap("band/search")));
+        let field = searching
+            .room
+            .as_ref()
+            .and_then(|room| room.search.as_ref())
+            .map(|search| search.selector_id.clone())
+            .unwrap_or_else(|| panic!("{key} cannot search"));
+        let found = last(send(&handle, &searching, text_change(&field, 1, "paint")));
+        let page = rendered(&found);
+        assert!(
+            page.contains("Searching…") || page.contains("search/section/"),
+            "{key}: {page}"
+        );
+        assert!(!page.contains("Call Leo"), "{key}: {page}");
+    }
+}
+
+#[test]
+fn a_list_has_a_plus_in_its_header_and_new_reminder_is_the_last_row_of_its_card() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "last-row");
+    let home = list(&handle, "Home");
+    add(&handle, json!({ "title": "Buy paint", "parent_id": home }));
+    add(&handle, json!({ "title": "Call Leo", "due": "2026-11-26" }));
+    for (key, new_row) in [
+        (format!("reminders/list/{home}"), "list/new"),
+        ("reminders/smart/today".to_owned(), "today/new"),
+        ("reminders/inbox".to_owned(), "inbox/new"),
+    ] {
+        let shown = push(&handle, &key);
+        assert!(
+            header(&shown)
+                .keys
+                .iter()
+                .any(|key| key.role == wire::RoomKeyRole::Add as i32),
+            "{key}"
+        );
+        let holding = sections(&shown)
+            .into_iter()
+            .find(|section| {
+                section
+                    .blocks
+                    .last()
+                    .and_then(row)
+                    .is_some_and(|row| row.selector_id == new_row)
+            })
+            .unwrap_or_else(|| panic!("{key}: {}", rendered(&shown)));
+        assert!(holding.blocks.len() > 1, "{key}: the row joins the card");
+    }
+}
+
+#[test]
+fn completed_things_have_one_menu_in_a_list_and_no_page_before_anything_is_done() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "completed-menu");
+    let home = list(&handle, "Home");
+    let id = add(&handle, json!({ "title": "Buy paint", "parent_id": home }));
+    assert!(!rendered(&open(&handle, "reminders")).contains("smart/completed"));
+    command(&handle, "task.complete", json!({ "id": id }), "done");
+    assert!(rendered(&open(&handle, "reminders")).contains("smart/completed"));
+    let shown = push(&handle, &format!("reminders/list/{home}"));
+    let completed = sections(&shown)
+        .into_iter()
+        .find(|section| section.selector_id == "section/completed")
+        .expect("the completed heading");
+    assert!(completed.trailing.is_none());
+    let offered: Vec<&str> = completed
+        .menu
+        .as_ref()
+        .expect("its menu")
+        .sections
+        .iter()
+        .flat_map(|section| &section.items)
+        .map(|item| item.label.as_str())
+        .collect();
+    assert_eq!(offered, ["Show completed", "Clear completed"]);
+    let shown = last(send(&handle, &shown, tap("completed/show")));
+    assert!(
+        rendered(&shown).contains("Buy paint"),
+        "{}",
+        rendered(&shown)
+    );
+}
+
+#[test]
+fn a_section_is_renamed_and_removed_from_its_heading_and_its_reminders_stay() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "section-menu");
+    let home = list(&handle, "Home");
+    let section = command(
+        &handle,
+        "task_list.section_add",
+        json!({ "id": home, "title": "Paint" }),
+        "section",
+    )["section_id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let paint = add(&handle, json!({ "title": "Buy paint", "parent_id": home }));
+    command(
+        &handle,
+        "task.edit",
+        json!({ "id": paint, "section_id": section }),
+        "place",
+    );
+    let key = format!("reminders/list/{home}");
+    let shown = push(&handle, &key);
+    let form = last(send(
+        &handle,
+        &shown,
+        tap(&format!("section/s/{section}/rename")),
+    ));
+    assert!(
+        rendered(&form).contains("Rename section"),
+        "{}",
+        rendered(&form)
+    );
+    let typed = last(send(&handle, &form, text_change("field/title", 1, "Walls")));
+    let renamed = last(send(&handle, &typed, tap("form/save")));
+    assert!(
+        sections(&renamed)
+            .iter()
+            .any(|section| section.heading == "Walls"),
+        "{}",
+        rendered(&renamed)
+    );
+    let removed = last(send(
+        &handle,
+        &renamed,
+        tap(&format!("section/s/{section}/remove")),
+    ));
+    assert!(status(&removed).action_selector_id == "status/undo");
+    assert!(
+        !sections(&removed)
+            .iter()
+            .any(|section| section.heading == "Walls")
+    );
+    let tasks = read(&handle, &IN_LIST, &Args::new().text("list_id", &home));
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].section_id, None);
+    let back = last(send(&handle, &removed, tap("status/undo")));
+    assert!(
+        sections(&back)
+            .iter()
+            .any(|section| section.heading == "Walls")
+    );
+    assert_eq!(
+        read(&handle, &IN_LIST, &Args::new().text("list_id", &home))[0].section_id,
+        Some(section)
+    );
+}
+
+#[test]
+fn catch_up_moves_everything_overdue_to_today_and_a_repeat_keeps_its_own_day() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "move-today");
+    add(
+        &handle,
+        json!({ "title": "Buy paint", "due": "2026-11-20" }),
+    );
+    add(
+        &handle,
+        json!({ "title": "Call Leo", "due": "2026-11-21T09:30" }),
+    );
+    let rent = add(
+        &handle,
+        json!({ "title": "Pay rent", "due": "2026-11-01", "rule": "FREQ=MONTHLY" }),
+    );
+    let dues = || {
+        read(&handle, &OPEN_BY_DUE, &Args::new())
+            .into_iter()
+            .map(|task| (task.title, task.due.unwrap_or_default()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = dues();
+    let done = last(send(
+        &handle,
+        &push(&handle, "reminders/catch-up"),
+        tap("catch-up/move-today"),
+    ));
+    let after = dues();
+    assert_eq!(after["Buy paint"], "2026-11-26");
+    assert_eq!(after["Call Leo"], "2026-11-26T09:30");
+    assert_eq!(after["Pay rent"], "2026-11-26");
+    assert_eq!(status(&done).sentence, "3 reminders moved to today");
+    send(&handle, &done, tap("status/undo"));
+    assert_eq!(dues(), before);
+    let again = last(send(
+        &handle,
+        &push(&handle, "reminders/catch-up"),
+        tap("catch-up/move-today"),
+    ));
+    drop(again);
+    command(&handle, "task.complete", json!({ "id": rent }), "paid");
+    assert_eq!(dues()["Pay rent"], "2026-12-01");
+}
+
+#[test]
+fn catch_up_with_nothing_overdue_says_so_kindly() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "caught-up");
+    let page = rendered(&push(&handle, "reminders/catch-up"));
+    assert!(page.contains("You’re all caught up."), "{page}");
+    assert!(!page.contains("catch-up/complete-all"), "{page}");
+}
+
+#[test]
+fn all_and_inbox_wear_different_glyphs() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "glyphs");
+    add(&handle, json!({ "title": "Call Leo" }));
+    let shown = open(&handle, "reminders");
+    let Some(wire::room::State::Ready(ready)) = &shown.room.as_ref().expect("a room").state else {
+        panic!("not ready");
+    };
+    let tiles = ready
+        .blocks
+        .iter()
+        .find_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::CategoryGrid(grid)) => Some(&grid.tiles),
+            _ => None,
+        })
+        .expect("the tiles");
+    let all = tiles
+        .iter()
+        .find(|tile| tile.label == "All")
+        .and_then(|tile| tile.glyph.as_ref())
+        .expect("All");
+    assert_ne!(all.icon, "Inbox");
+}
+
+#[test]
+fn every_open_circle_counts_once_so_the_lists_add_up_to_all() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "lists-add-up");
+    let errands = list(&handle, "Errands");
+    let groceries = add(
+        &handle,
+        json!({ "title": "Groceries", "parent_id": errands }),
+    );
+    let rice = add(&handle, json!({ "title": "Rice", "parent_id": groceries }));
+    add(
+        &handle,
+        json!({ "title": "Lemons", "parent_id": groceries }),
+    );
+    let parcel = add(&handle, json!({ "title": "Ask about the parcel" }));
+    add(
+        &handle,
+        json!({ "title": "Find the number", "parent_id": parcel }),
+    );
+    command(&handle, "task.complete", json!({ "id": rice }), "rice");
+
+    let zone = centraid_vault::time::FireZone::named("UTC").expect("UTC");
+    let day = day_args(&zone, "2026-11-21").expect("a day");
+    let all = read(&handle, &SMART_COUNTS, &day);
+    assert_eq!((all[0].all, all[0].inbox), (4, 2));
+    let lists = read(&handle, &LISTS_OPEN, &Args::new());
+    assert_eq!(lists[0].open, 2);
+    let page = open(&handle, &format!("reminders/list/{errands}"));
+    assert_eq!(header(&page).subtitle, "2 to do");
+}
+
+#[test]
+fn today_runs_by_the_hour_and_offers_no_order_it_cannot_keep() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "today-by-hour");
+    for (title, due) in [
+        ("Later", "2026-11-21T11:00"),
+        ("Sooner", "2026-11-21T09:30"),
+    ] {
+        add(&handle, json!({ "title": title, "due": due }));
+    }
+    let page = rendered(&open(&handle, "reminders/smart/today"));
+    let at = |title: &str| page.find(&format!("\"{title}\"")).expect(title);
+    assert!(at("Sooner") < at("Later"), "{page}");
+    assert!(!page.contains("sort-manual"), "{page}");
+}

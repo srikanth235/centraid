@@ -43,6 +43,12 @@ final class ChatShellTests: XCTestCase {
         XCTAssertNil(some.pendingCap)
     }
 
+    @MainActor func testOnlyChatTrashLeavesTheCompactBar() {
+        XCTAssertTrue(RoomView.compactChatPage("chat/settings"))
+        XCTAssertFalse(RoomView.compactChatPage("chat/trash"))
+        XCTAssertFalse(RoomView.compactChatPage("notes/trash"))
+    }
+
     private func answer(_ build: (inout Centraid_Core_V1_RoomChatMessage) -> Void) -> Centraid_Core_V1_RoomChatMessage {
         var message = Centraid_Core_V1_RoomChatMessage()
         message.key = "msg/1"
@@ -235,15 +241,6 @@ final class ChatShellTests: XCTestCase {
         dictation.start(onText: { _ in }, onFailure: { failed.fulfill() })
         await fulfillment(of: [failed], timeout: 2)
         XCTAssertFalse(dictation.listening)
-    }
-
-    func testAFieldDrawnAgainResumesAfterTheCoresCountAndOnlyATakenSendEmptiesIt() {
-        var sync = RoomTextSync()
-        XCTAssertEqual(ChatDraft.appear(remote: "half a thought", acceptedSeq: 9, sync: &sync), "half a thought")
-        XCTAssertEqual(sync.nextSeq(), 10)
-
-        XCTAssertEqual(ChatDraft.afterSend(draft: "half a thought", streaming: false), "")
-        XCTAssertEqual(ChatDraft.afterSend(draft: "half a thought", streaming: true), "half a thought")
     }
 
     func testASetupCardDrawsAChoiceSideBySideAndLowStorageAsOneOutlinedKey() {

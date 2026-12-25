@@ -100,17 +100,37 @@ final class TypedTextTests: XCTestCase {
         XCTAssertTrue(t.edited(next: "loaded!"))
     }
 
-    func testAFormattedAnswerIsAdoptedAndALateShorterEchoIsNot() {
+    func testACodeStaysAsTypedWhileItsAnswersComeIn() {
         let t = TypedText(initial: "")
-        XCTAssertTrue(t.edited(next: "k"))
-        XCTAssertTrue(t.edited(next: "k7"))
-        XCTAssertTrue(t.edited(next: "k7q"))
-        XCTAssertNil(t.answerFormatted(value: "K", shown: "k7q"))
-        XCTAssertNil(t.answerFormatted(value: "K7", shown: "k7q"))
-        XCTAssertEqual(t.answerFormatted(value: "K7Q", shown: "k7q"), "K7Q")
-        XCTAssertFalse(t.edited(next: "K7Q"))
-        XCTAssertTrue(t.edited(next: "K7QM4"))
-        XCTAssertEqual(t.answerFormatted(value: "K7QM-4", shown: "K7QM4"), "K7QM-4")
-        XCTAssertEqual(t.answerFormatted(value: "K01M-1", shown: "k0im1"), "K01M-1")
+        for code in ["k", "k7", "k7q", "k7qm", "k7qm4"] { XCTAssertTrue(t.edited(next: code)) }
+        XCTAssertNil(t.answerCode(value: "K7", shown: "k7qm4", slots: 8))
+        XCTAssertNil(t.answerCode(value: "K7QM-4", shown: "k7qm4", slots: 8))
+        XCTAssertTrue(t.edited(next: "k7qm"))
+        XCTAssertNil(t.answerCode(value: "K7QM-4", shown: "k7qm", slots: 8))
+        XCTAssertNil(t.answerCode(value: "K7QM", shown: "k7qm", slots: 8))
+        XCTAssertNil(t.answerCode(value: "K01M-1", shown: "koim1", slots: 8))
+    }
+
+    func testAFastDeleteIsNotUndoneByAnEarlierAnswer() {
+        let t = TypedText(initial: "")
+        XCTAssertTrue(t.edited(next: "k7qm4xpd"))
+        XCTAssertNil(t.answerCode(value: "K7QM-4XPD", shown: "k7qm4xpd", slots: 8))
+        for code in ["k7qm4xp", "k7qm4x", "k7qm4"] { XCTAssertTrue(t.edited(next: code)) }
+        XCTAssertNil(t.answerCode(value: "K7QM-4XP", shown: "k7qm4", slots: 8))
+        XCTAssertNil(t.answerCode(value: "K7QM-4", shown: "k7qm4", slots: 8))
+    }
+
+    func testWhatRunsPastAFullCodeGoes() {
+        let t = TypedText(initial: "")
+        XCTAssertTrue(t.edited(next: "k7qm4xpd99"))
+        XCTAssertEqual(t.answerCode(value: "K7QM-4XPD", shown: "k7qm4xpd99", slots: 8), "K7QM-4XPD")
+        XCTAssertFalse(t.edited(next: "K7QM-4XPD"))
+    }
+
+    func testACodeClearedByTheMachineIsCleared() {
+        let t = TypedText(initial: "")
+        XCTAssertTrue(t.edited(next: "k7qm4xpd"))
+        XCTAssertNil(t.answerCode(value: "K7QM-4XPD", shown: "k7qm4xpd", slots: 8))
+        XCTAssertEqual(t.answerCode(value: "", shown: "k7qm4xpd", slots: 8), "")
     }
 }

@@ -16,7 +16,7 @@ final class PhotoVideoModel: ObservableObject {
     private var bag: Set<AnyCancellable> = []
     private var ended = false
 
-    static func playerItem(for location: PhotoContentLocation) async -> AVPlayerItem? {
+    nonisolated static func playerItem(for location: PhotoContentLocation) async -> AVPlayerItem? {
         if let path = location.path, !path.isEmpty {
             return AVPlayerItem(url: URL(fileURLWithPath: path))
         }
@@ -25,6 +25,7 @@ final class PhotoVideoModel: ObservableObject {
         else { return nil }
         return await withCheckedContinuation { continuation in
             PHImageManager.default().requestPlayerItem(forVideo: asset, options: nil) { item, _ in
+                nonisolated(unsafe) let item = item
                 continuation.resume(returning: item)
             }
         }
@@ -133,7 +134,6 @@ struct PhotoVideoSurface: UIViewRepresentable {
 /// The foot of a video: the play or pause key, the scrubber and "0:25 / 1:00".
 struct PhotoVideoTransport: View {
     @ObservedObject var video: PhotoVideoModel
-    let label: String
 
     var body: some View {
         HStack(spacing: 8) {
@@ -143,8 +143,7 @@ struct PhotoVideoTransport: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(label)
-            .accessibilityValue(video.clock)
+            .accessibilityLabel(video.playing ? KitWords.PAUSE : KitWords.PLAY)
             .accessibilityIdentifier("photo-video-toggle")
 
             PhotoVideoScrubber(
@@ -156,7 +155,7 @@ struct PhotoVideoTransport: View {
                     video.scrubbing = nil
                 }
             )
-            .accessibilityLabel(label)
+            .accessibilityLabel(KitWords.VIDEO_POSITION)
             .accessibilityValue(video.clock)
             .accessibilityIdentifier("photo-video-scrubber")
 

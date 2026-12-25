@@ -79,8 +79,12 @@ fn the_album_picker_says_its_sentence_once_whether_or_not_something_is_chosen() 
         .to_owned();
     open(&handle, "photos");
     let picker = push(&handle, &format!("photos/album/{album}/add"));
-    let sentence = "An album points to a photo where it lives.";
-    assert_eq!(rendered(&picker).matches(sentence).count(), 1);
+    let sentence = "Photos stay in your library too.";
+    let note = |shown: &centraid_api_proto::core_v1::RoomShown| {
+        shown.room.as_ref().expect("a room").foot_note.clone()
+    };
+    assert_eq!(note(&picker), sentence);
+    assert_eq!(rendered(&picker).matches(sentence).count(), 0);
     let chosen = last(send(&handle, &picker, tap(&format!("tile/{first}"))));
     assert_eq!(rendered(&chosen).matches(sentence).count(), 0);
     let room = chosen.room.as_ref().expect("a room");

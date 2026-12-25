@@ -64,7 +64,7 @@ fn a_revision_is_never_rewritten_and_goes_with_its_entity_alone() {
             outcome.status,
             CommandStatus::Executed,
             "{name}: {:?}",
-            outcome.reason
+            outcome.detail
         );
     };
     run("entity.retitle", json!({"id": id, "title": "Second"}));

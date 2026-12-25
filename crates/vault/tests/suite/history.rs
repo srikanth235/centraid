@@ -114,7 +114,7 @@ impl World {
             outcome.status,
             CommandStatus::Executed,
             "{name}: {:?}",
-            outcome.reason
+            outcome.detail
         );
         outcome.output
     }
@@ -126,7 +126,7 @@ impl World {
             CommandStatus::Executed,
             "{}: {:?}",
             command.name,
-            outcome.reason
+            outcome.detail
         );
         outcome.output
     }
@@ -134,7 +134,7 @@ impl World {
     fn refused(&self, name: &str, input: Value) -> String {
         let outcome = self.run(name, input);
         assert_eq!(outcome.status, CommandStatus::Failed, "{name} not refused");
-        outcome.reason.expect("a sentence")
+        crate::common::said(&outcome).expect("a sentence")
     }
 
     fn id_of(&self, name: &str, input: Value) -> String {
@@ -1393,7 +1393,7 @@ fn restore_many_refuses_the_whole_batch_before_writing_any_record() {
                 { "id": second, "seq": 99, "expected_rev": second_latest }
             ] })
         ),
-        "That version is not in this record's history."
+        "That version is no longer here."
     );
     assert_eq!(w.revision_count(), before.0);
     assert_eq!(w.home(&first), before.1);
@@ -1430,7 +1430,7 @@ fn restore_many_checks_every_expected_revision_inside_its_single_preflight() {
                 { "id": second, "seq": 1, "expected_rev": second_latest + 1 }
             ] })
         ),
-        "This can no longer be undone: it has changed since."
+        "This has changed since, so it can’t be undone."
     );
     assert_eq!(w.revision_count(), before.0);
     assert_eq!(w.home(&first), before.1);
@@ -1457,7 +1457,7 @@ fn restore_many_mixes_restored_and_created_items_in_one_undo() {
                 "trash_items": [{"id": created, "expected_rev": created_rev + 1}]
             })
         ),
-        "This can no longer be undone: it has changed since."
+        "This has changed since, so it can’t be undone."
     );
     assert_eq!(w.revision_count(), before.0);
     assert_eq!(w.one::<i64>("SELECT writes FROM vault"), before.1);
@@ -1506,7 +1506,7 @@ fn restore_many_preflights_more_than_one_chunk_before_any_write() {
 
     assert_eq!(
         w.refused("history.restore_many", json!({"trash_items": stale})),
-        "This can no longer be undone: it has changed since."
+        "This has changed since, so it can’t be undone."
     );
     assert_eq!(w.revision_count(), before.0);
     assert_eq!(w.one::<i64>("SELECT writes FROM vault"), before.1);
@@ -1578,7 +1578,7 @@ fn a_restore_refuses_a_version_that_is_not_there_and_a_trashed_record() {
     w.ok("entity.retitle", json!({"id": note, "title": "Two"}));
     assert_eq!(
         w.refused("history.restore_version", json!({"id": note, "seq": 9})),
-        "That version is not in this record's history."
+        "That version is no longer here."
     );
     w.ok("entity.trash", json!({"id": note}));
     w.refused("history.restore_version", json!({"id": note, "seq": 1}));
@@ -1620,7 +1620,7 @@ fn undoing_the_last_change_and_a_named_one_that_nothing_has_changed_again() {
     let before = w.revision_count();
     assert_eq!(
         w.refused("history.undo", json!({"id": other, "seq": 1})),
-        "This can no longer be undone: it has changed since."
+        "This has changed since, so it can’t be undone."
     );
     assert_eq!(w.revision_count(), before);
 }

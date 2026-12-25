@@ -182,7 +182,6 @@ fn a_full_gateway_is_named_and_pending_items_resume_when_space_returns() {
         row(&backed, &id).reach,
         wire::WaitReason::Unspecified as i32
     );
-    assert_eq!(row(&backed, &id).refused_limit_bytes, 0);
 }
 
 #[test]
@@ -205,17 +204,30 @@ fn a_refusal_is_read_as_the_reason_the_gateway_gave() {
         wire::WaitReason::TooLarge as i32,
         "a size limit is its own reason: {refused:?}"
     );
-    assert_eq!(
-        row(&refused, &id).refused_limit_bytes,
-        centraid_gateway::rules::limits::MAX_OBJECT_BYTES,
-        "the limit the gateway refuses at is the protocol's largest object"
-    );
     assert!(
         waiting(&refused, wire::WaitReason::TooLarge) > 0,
         "{:?}",
         refused.waiting
     );
     assert_eq!(waiting(&refused, wire::WaitReason::Refused), 0);
+
+    backup.cable().cut();
+    drain(&phone, at_home());
+    let silent = status(&phone);
+    assert_eq!(
+        row(&silent, &id).reach,
+        wire::WaitReason::Gateway as i32,
+        "the newest try got no answer, so that is the reason: {silent:?}"
+    );
+    assert_eq!(waiting(&silent, wire::WaitReason::TooLarge), 0);
+    backup.cable().mend();
+    backup.spawned.refuse_as_too_large(false);
+    let taken = drain(&phone, at_home());
+    assert_eq!(taken.stopped, wire::DrainStop::Empty as i32, "{taken:?}");
+    assert_eq!(
+        row(&status(&phone), &id).reach,
+        wire::WaitReason::Unspecified as i32
+    );
 }
 
 /// **THE DELETES A GATEWAY HOLDS ARE READ BACK AFTER A COLLECTION** (#1191, E6): the count and

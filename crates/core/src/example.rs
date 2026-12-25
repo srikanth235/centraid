@@ -36,7 +36,10 @@ impl Seeder<'_> {
         match self.vault.execute(self.registry, self.principal, command) {
             Ok(outcome) if outcome.status == CommandStatus::Executed => Some(outcome.output),
             Ok(outcome) => {
-                let why = outcome.reason.unwrap_or_else(|| "no reason".to_owned());
+                let why = outcome
+                    .detail
+                    .or(outcome.reason)
+                    .unwrap_or_else(|| "no reason".to_owned());
                 tracing::warn!(command = name, %why, "a starter command was refused");
                 self.report.refused.push(format!("{name}: {why}"));
                 None

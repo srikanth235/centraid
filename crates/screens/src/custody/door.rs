@@ -85,6 +85,35 @@ pub enum Judged {
     TooMany,
 }
 
+/// What this phone already has for a key.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Here {
+    /// Its vault is on this phone, so a restore replaces it.
+    pub vault: bool,
+    /// The device that vault is paired with; a restore reaches it without a code.
+    pub device: Option<String>,
+    /// That vault never had a backup device: its key opens no backup.
+    pub never_paired: bool,
+}
+
+/// What this phone has for the words, or for the seed it holds.
+#[must_use]
+pub fn here(ctx: &Ctx, source: &Source) -> Here {
+    let (words, seed) = match source {
+        Source::Words(words) => (words.clone(), None),
+        Source::Seed(seed) => (Vec::new(), from_hex(seed)),
+    };
+    let op = wire::phrase_request::Op::Here(wire::PhraseHere { words, seed });
+    match phrase(ctx, op).and_then(|response| response.answer) {
+        Some(wire::phrase_response::Answer::Found(found)) => Here {
+            vault: found.vault,
+            device: found.device.filter(|name| !name.is_empty()),
+            never_paired: found.never_paired,
+        },
+        _ => Here::default(),
+    }
+}
+
 /// Each cell and the phrase judged, or `None`.
 #[must_use]
 pub fn check(ctx: &Ctx, words: &[String]) -> Option<Verdict> {
@@ -126,6 +155,12 @@ pub fn check(ctx: &Ctx, words: &[String]) -> Option<Verdict> {
 /// with no vaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RestoreRefusal {
+    /// `PAIRING_CODE_EXPIRED`, `INVALID_REQUEST`: the device no longer takes that code, or it is
+    /// not one.
+    WrongCode,
+    /// `PAIRING_CODE_NOT_FOUND`: nothing answered to that code. It may be wrong, or this phone or
+    /// the device may be offline: the core cannot tell which.
+    CodeNotFound,
     /// `PEER_UNREACHABLE` and everything unrecognised: the gateway did not
     /// answer. The one refusal whose remedy, trying again, is never harmful.
     Unreachable,
@@ -151,6 +186,10 @@ impl RestoreRefusal {
             wire::ErrorCode::BackupUnreadable => Self::CantOpen,
             wire::ErrorCode::BackupFromNewerBuild => Self::NewerBuild,
             wire::ErrorCode::Unauthorized => Self::NotTaken,
+            wire::ErrorCode::PairingCodeNotFound => Self::CodeNotFound,
+            wire::ErrorCode::PairingCodeExpired | wire::ErrorCode::InvalidRequest => {
+                Self::WrongCode
+            }
             _ => Self::Unreachable,
         }
     }
@@ -183,11 +222,13 @@ pub struct UnclaimedVaultAt {
     /// The claim LANDED but keeping the vault on this phone failed: the old phone is already
     /// stopped and restoring again finishes it. False: the old phone is still the writer.
     pub claimed: bool,
+    /// This phone's copy holds changes the backup does not, so nothing was asked of the device.
+    pub newer_here: bool,
 }
 
 /// What a restore answered. `Debug` carries counts only: a path or a safety
 /// number is not a log line's to keep.
-#[derive(Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Default)]
 pub struct RestoreAnswer {
     pub vaults: Vec<RestoredVaultAt>,
     pub gap_scanned: u32,
@@ -201,6 +242,9 @@ pub struct RestoreAnswer {
     /// A vault whose copy on this phone holds changes no backup has, and that this restore would
     /// replace (#1301). When set, nothing was restored or claimed; the member decides.
     pub unsent: Vec<UnsentAt>,
+    /// The vault in front, when this restore would remove it (#1301). When set, nothing was restored
+    /// or claimed; the member decides, or is stopped.
+    pub here: Option<Box<wire::VaultHere>>,
     /// The backup device the restore reached, as its pairing code names it.
     pub device: String,
     /// The tokens the restore's claims minted. The shell keeps them in the device store (#1191 E12);
@@ -219,14 +263,22 @@ pub struct MintedToken {
 }
 
 /// The newest backup a restore could read for a vault, when it cannot prove it holds the newest.
-#[derive(Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Default)]
 pub struct UnprovenAt {
     pub consent: Option<wire::RestoreConsent>,
     pub index: u32,
     /// When it was taken, the backup device's record.
     pub taken_at_ms: i64,
-    /// What the backup is called, as the member sees it.
+    /// The backup device it is on.
     pub label: String,
+    /// Records and files in bytes; 0 when it could not be read.
+    pub bytes: u64,
+    /// The other known devices that were silent (0) or hold a newer backup (when it was set).
+    pub elsewhere: Vec<(String, i64)>,
+    /// It replaces a vault on this phone.
+    pub replaces: bool,
+    /// It is another vault than the one in front, which it would remove.
+    pub here: Option<Box<wire::VaultHere>>,
 }
 
 /// A vault this phone holds changes for that no backup has, and that the restore would replace.
@@ -256,12 +308,13 @@ impl fmt::Debug for RestoreAnswer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "RestoreAnswer(vaults={}, unclaimed={}, offers={}, unproven={}, unsent={}, gap_scanned={})",
+            "RestoreAnswer(vaults={}, unclaimed={}, offers={}, unproven={}, unsent={}, here={}, gap_scanned={})",
             self.vaults.len(),
             self.unclaimed.len(),
             self.offers.len(),
             self.unproven.len(),
             self.unsent.len(),
+            self.here.is_some(),
             self.gap_scanned
         )
     }
@@ -302,35 +355,10 @@ impl RestoreAnswer {
             offers: self.offers.clone(),
             unproven: self.unproven.clone(),
             unsent: self.unsent.clone(),
+            here: self.here.clone(),
             device: self.device.clone(),
             tokens: self.tokens.clone(),
             credentials_to_store: self.credentials_to_store.clone(),
-        }
-    }
-
-    /// One answer out of several.
-    #[must_use]
-    pub fn merged(mut answers: Vec<Self>) -> Self {
-        if answers.len() == 1 {
-            return answers.remove(0);
-        }
-        Self {
-            vaults: answers.iter().flat_map(|a| a.vaults.clone()).collect(),
-            gap_scanned: answers.iter().map(|a| a.gap_scanned).sum(),
-            unclaimed: answers.iter().flat_map(|a| a.unclaimed.clone()).collect(),
-            offers: answers.iter().flat_map(|a| a.offers.clone()).collect(),
-            unproven: answers.iter().flat_map(|a| a.unproven.clone()).collect(),
-            unsent: answers.iter().flat_map(|a| a.unsent.clone()).collect(),
-            device: answers
-                .iter()
-                .map(|a| a.device.clone())
-                .find(|device| !device.is_empty())
-                .unwrap_or_default(),
-            tokens: answers.iter().flat_map(|a| a.tokens.clone()).collect(),
-            credentials_to_store: answers
-                .iter()
-                .flat_map(|a| a.credentials_to_store.clone())
-                .collect(),
         }
     }
 }
@@ -373,6 +401,7 @@ pub fn restore_request(source: &Source, payload: &str) -> Option<wire::RestoreRe
 /// The answer a restore response is.
 #[must_use]
 pub fn restore_answer(response: &wire::RestoreResponse) -> RestoreAnswer {
+    let here = response.vault_here.clone().map(Box::new);
     RestoreAnswer {
         credentials_to_store: response.credentials_to_store.clone(),
         device: response.device.clone(),
@@ -425,8 +454,17 @@ pub fn restore_answer(response: &wire::RestoreResponse) -> RestoreAnswer {
                 index: newest.index,
                 taken_at_ms: newest.taken_at_ms,
                 label: newest.label.clone(),
+                bytes: newest.bytes,
+                elsewhere: newest
+                    .elsewhere
+                    .iter()
+                    .map(|other| (other.name.clone(), other.newer_ms))
+                    .collect(),
+                replaces: newest.replaces,
+                here: here.clone(),
             })
             .collect(),
+        here: here.clone(),
         unsent: response
             .unsent_local
             .iter()
@@ -447,6 +485,7 @@ pub fn restore_answer(response: &wire::RestoreResponse) -> RestoreAnswer {
                 vault_id: vault.vault_id.clone(),
                 own: None,
                 claimed: vault.claimed,
+                newer_here: vault.newer_here,
             })
             .collect(),
     }

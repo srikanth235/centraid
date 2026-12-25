@@ -2,7 +2,7 @@
 #
 # THE DEMO VAULT (`mobile/scripts/demo-vault.sh`), as `home.yaml`. The flow adds "Flow task" first, as
 # `agenda-todo.yaml` does, in the run's own copy of the vault (`centraidUiTestRun`). Ids are Home's and Reminders' room selector ids.
-appId: dev.centraid.Centraid
+appId: org.centraid.Centraid
 name: agenda-task-from-search
 ---
 - evalScript: ${output.run = 'maestro-' + Date.now()}

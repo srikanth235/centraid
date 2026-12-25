@@ -40,7 +40,7 @@ pub const OTHER_SOURCES: [(&str, &str); 10] = [
 
 /// Member name to the Rust key. Exactly the words a native kit view reads; a
 /// word nothing native draws stays Rust's alone.
-const CONSTANTS: [(&str, &str); 99] = [
+const CONSTANTS: [(&str, &str); 108] = [
     ("ADD_ATTACHMENT", "kit_add_attachment"),
     ("ALL_DAY", "all_day"),
     ("BACK", "back"),
@@ -55,11 +55,11 @@ const CONSTANTS: [(&str, &str); 99] = [
         "CALENDAR_STATE_TENTATIVE",
         "calendar::calendar_state_tentative",
     ),
-    ("CAMERA_ROLL_LABEL", "follow::store_camera_roll"),
+    ("CAMERA_ROLL_LABEL", "follow::held_photos"),
     ("CLEAR_FILTERS", "kit_clear_filters"),
     ("CLEAR_SEARCH", "kit_clear_search"),
     ("CLOSE_SEARCH", "kit_close_search"),
-    ("CONTACTS_LABEL", "follow::store_contacts"),
+    ("CONTACTS_LABEL", "follow::held_contacts"),
     ("CORE_REQUEST_FAILED", "core_request_failed"),
     ("DELETE", "kit_delete"),
     ("DETAILS", "kit_details"),
@@ -91,7 +91,7 @@ const CONSTANTS: [(&str, &str); 99] = [
     ("NOTE_FORMAT_HEADING", "notes::format_heading"),
     ("NOTE_FORMAT_BULLET_LIST", "notes::format_bullet_list"),
     ("NOTE_FORMAT_CHECKLIST", "notes::format_checklist"),
-    ("NOTE_FORMAT_CODE", "notes::format_code"),
+    ("NOTE_FORMAT_NUMBER_LIST", "notes::format_number_list"),
     ("NOTE_FORMAT_ITALIC", "notes::format_italic"),
     ("NOTE_FORMAT_LINK", "notes::format_link"),
     ("NOTE_FORMAT_MENTION", "notes::format_mention"),
@@ -106,6 +106,7 @@ const CONSTANTS: [(&str, &str); 99] = [
     ("OPEN_CENTRAID", "room::widget_open_centraid"),
     ("OPEN_DAY_PROMPT", "room::open_day_prompt"),
     ("OPENING", "kit_opening"),
+    ("PAUSE", "kit_pause"),
     ("PENDING", "kit_pending"),
     ("PHOTO_ALL", "photos::zoom_all"),
     ("PHOTO_MONTHS", "photos::zoom_months"),
@@ -115,6 +116,7 @@ const CONSTANTS: [(&str, &str); 99] = [
     ("PHOTO_KIND_PHOTO", "photos::kind_photo"),
     ("PHOTO_KIND_SCAN", "photos::kind_scan"),
     ("PHOTO_KIND_VIDEO", "photos::kind_video"),
+    ("PLAY", "kit_play"),
     ("PREVIOUS", "kit_previous"),
     ("RETRY", "kit_retry"),
     ("REMINDERS_LABEL", "home::app_reminders"),
@@ -124,11 +126,11 @@ const CONSTANTS: [(&str, &str); 99] = [
     ("SELECT", "kit_select"),
     ("SELECTION_LIMIT", "selection_limit"),
     ("SHARE", "kit_share"),
+    ("VIDEO_POSITION", "photos::video_position"),
     ("VIEWER_CANT_DRAW", "viewer_cant_draw"),
     ("VIEWER_UNREADABLE", "viewer_unreadable"),
     ("VIEWER_CUT", "viewer_cut"),
     ("SHARE_IN_FAILED_ONE", "share_in_failed_one"),
-    ("SHOW_MORE", "kit_show_more"),
     ("SNOOZE", "room::notify_snooze"),
     ("TODAY", "today"),
     ("TRASH_PURGE", "trash_purge"),
@@ -152,9 +154,17 @@ const CONSTANTS: [(&str, &str); 99] = [
     ),
     // THE LAUNCH SCREEN FOR A DAMAGED VAULT (#1191): no core is open, so no Rust screen can carry
     // these words. They are the Backup screen's own sentences, said once.
+    ("VAULT_SETTING_UP_TITLE", "backup::vault_setting_up_title"),
+    ("VAULT_OPENING_TITLE", "backup::vault_opening_title"),
+    ("VAULT_LOADING_LINE", "backup::vault_lives_here"),
+    ("VAULT_STILL_WORKING", "backup::vault_still_working"),
     ("VAULT_KEY_MISSING_TITLE", "backup::key_missing_title"),
     ("VAULT_KEY_MISSING_LINE", "backup::key_missing_line"),
     ("VAULT_PARTIAL_DAMAGE", "backup::partial_damage_line"),
+    (
+        "VAULT_PARTIAL_UNAVAILABLE_TITLE",
+        "backup::partial_unavailable_title",
+    ),
     (
         "VAULT_PARTIAL_UNAVAILABLE",
         "backup::partial_unavailable_line",
@@ -168,6 +178,8 @@ const CONSTANTS: [(&str, &str); 99] = [
         "VAULT_STORAGE_UNAVAILABLE_LINE",
         "backup::storage_unavailable_line",
     ),
+    ("VAULT_RESTORE_COPY_TITLE", "backup::restore_copy_title"),
+    ("VAULT_RESTORE_COPY_LINE", "backup::restore_copy_line"),
     ("VAULT_DAMAGED_TITLE", "backup::backup_status_damaged"),
     ("VAULT_DAMAGED_LINE", "backup::backup_line_damaged"),
     ("VAULT_DAMAGED_SAFE", "backup::backup_detail_damaged"),
@@ -495,7 +507,7 @@ fn header() -> Vec<String> {
 pub fn kotlin(words: &KitWords) -> String {
     let mut lines = header();
     lines.extend([
-        "package dev.centraid.design".to_owned(),
+        "package org.centraid.design".to_owned(),
         String::new(),
         "public object KitWords {".to_owned(),
     ]);
@@ -912,9 +924,12 @@ mod tests {
             "HEALTH_CONNECT_RATIONALE_CONTINUE".to_owned(),
             "Continue".to_owned()
         )));
-        assert!(words.constants.contains(&(
-            "FOLLOW_HEALTH_NOTE".to_owned(),
-            "Connect your phone’s health data to read it here.".to_owned()
-        )));
+        assert!(
+            words.constants.contains(&(
+                "FOLLOW_HEALTH_NOTE".to_owned(),
+                "Health copies what you allow into your vault on this phone. Nothing is sent back."
+                    .to_owned()
+            ))
+        );
     }
 }

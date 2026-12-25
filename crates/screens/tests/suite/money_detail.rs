@@ -1,6 +1,9 @@
 use serde_json::json;
 
-use super::room_support::{command, open, phone, text};
+use centraid_domain::apps::money as reads;
+use centraid_domain::read::Args;
+
+use super::room_support::{command, first, open, phone, reader, status_of, tap, text};
 
 fn seeded_transaction(handle: &centraid_core::Handle) -> String {
     let account = command(
@@ -33,43 +36,37 @@ fn lines_under<'a>(rendered: &'a str, header: &str) -> Vec<&'a str> {
 }
 
 #[test]
-fn a_transaction_keeps_its_verbs_in_the_action_bar_and_the_menu_ends_with_trash() {
+fn a_transaction_wears_more_and_edit_with_its_verbs_inside() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let handle = phone(dir.path(), "money-detail-bar");
     let id = seeded_transaction(&handle);
-    let rendered = text(&open(&handle, &format!("money/txn/{id}"), false));
+    let shown = open(&handle, &format!("money/txn/{id}"), false);
+    let rendered = text(&shown);
 
-    let bar = lines_under(&rendered, "action_bar");
-    let ids: Vec<&str> = bar
+    let keys: Vec<String> = shown
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .expect("header")
+        .keys
         .iter()
-        .filter_map(|line| line.split('#').nth(1))
-        .filter_map(|id| id.split_whitespace().next())
+        .map(|key| key.selector_id.clone())
         .collect();
-    assert_eq!(
-        ids,
-        ["bar/share", "bar/star", "bar/category", "bar/trash"],
-        "{rendered}"
-    );
-    assert!(
-        bar.last().is_some_and(|line| line.contains("destructive")),
-        "{rendered}"
-    );
-    assert!(!rendered.contains("actions stacked"), "{rendered}");
+    assert_eq!(keys, ["key/menu", "key/edit"], "{rendered}");
+    assert!(!rendered.contains("action_bar"), "{rendered}");
 
     let menu: Vec<&str> = rendered
         .lines()
-        .filter(|line| line.contains("#menu/"))
+        .filter_map(|line| line.split(" #menu/").nth(1))
+        .filter_map(|id| id.split_whitespace().next())
         .collect();
-    assert!(
-        menu.last().is_some_and(|line| line.contains("#menu/trash")),
+    assert_eq!(
+        menu,
+        [
+            "share", "star", "tag", "link-to", "transfer", "versions", "trash"
+        ],
         "{rendered}"
     );
-    for kept in ["#menu/rename", "#menu/with"] {
-        assert!(
-            menu.iter().any(|line| line.contains(kept)),
-            "{kept} is in the menu:\n{rendered}"
-        );
-    }
 }
 
 #[test]
@@ -94,16 +91,192 @@ fn a_new_transaction_opens_on_the_amount_and_an_edit_does_not() {
 }
 
 #[test]
-fn the_funnel_offers_select_first_and_selecting_offers_the_bulk_verbs() {
+fn the_filter_key_opens_the_filters_and_the_more_key_holds_select() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let handle = phone(dir.path(), "money-select");
     seeded_transaction(&handle);
     let rendered = text(&open(&handle, "money", true));
 
-    let funnel = lines_under(&rendered, "menu #money/filter");
-    let section = funnel
-        .iter()
-        .find(|line| line.contains("item "))
-        .unwrap_or_else(|| panic!("no funnel item:\n{rendered}"));
-    assert!(section.contains("#filter/select"), "{rendered}");
+    for old in ["#filter/select", "#filter/open"] {
+        assert!(!rendered.contains(old), "{rendered}");
+    }
+    assert!(rendered.contains("show=\"Show 1\""), "{rendered}");
+    assert!(rendered.contains("#menu/select"), "{rendered}");
+    for one_name in ["Uncategorized", "Need a category"] {
+        assert!(!rendered.contains(one_name), "{rendered}");
+    }
+}
+
+#[test]
+fn rules_are_listed_with_the_deciding_rule_first_and_counted_from_one() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-rule-order");
+    let category = |title: &str| {
+        command(&handle, "category.add", json!({ "title": title }), title)["id"]
+            .as_str()
+            .expect("a category")
+            .to_owned()
+    };
+    let (apples, books) = (category("Apples"), category("Books"));
+    let rule = |mode: &str, words: &str, category: &str| {
+        command(
+            &handle,
+            "rule.add",
+            json!({ "match": mode, "text": words, "category_id": category }),
+            words,
+        )["id"]
+            .as_str()
+            .expect("a rule")
+            .to_owned()
+    };
+    rule("is", "EXACT", &apples);
+    let books_rule = rule("contains", "FIRST", &books);
+    rule("contains", "SECOND", &apples);
+    let listed = |drawn: &str| {
+        let mut words =
+            ["EXACT", "FIRST", "SECOND"].map(|word| (drawn.find(word).expect("listed"), word));
+        words.sort_unstable();
+        words.map(|(_, word)| word)
+    };
+    let drawn = text(&open(&handle, "money/rules", false));
+    assert_eq!(listed(&drawn), ["EXACT", "FIRST", "SECOND"], "{drawn}");
+
+    let form = open(&handle, &format!("money/rule/{books_rule}/edit"), false);
+    assert!(text(&form).contains("2 · Earlier rules"), "{}", text(&form));
+    let moved = text(&first(tap(&handle, form.instance, "rule/position-down")));
+    assert!(moved.contains("3 · Earlier rules"), "{moved}");
+    tap(&handle, form.instance, "form/save");
+    let drawn = text(&open(&handle, "money/rules", false));
+    assert_eq!(listed(&drawn), ["EXACT", "SECOND", "FIRST"], "{drawn}");
+
+    let form = open(&handle, &format!("money/rule/{books_rule}/edit"), false);
+    let gone = tap(&handle, form.instance, "rule/delete");
+    assert!(format!("{gone:?}").contains("Rule deleted"), "{gone:?}");
+    let drawn = text(&open(&handle, "money/rules", false));
+    assert!(!drawn.contains("FIRST"), "{drawn}");
+}
+
+#[test]
+fn spending_and_cash_flow_add_and_cash_flow_follows_the_account_and_month() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-headers");
+    let account = |title: &str| {
+        command(
+            &handle,
+            "account.add",
+            json!({ "title": title, "type": "checking", "currency": "USD" }),
+            title,
+        )["id"]
+            .as_str()
+            .expect("an account")
+            .to_owned()
+    };
+    let (cash, bank) = (account("Cash"), account("Bank"));
+    for (key, account, day, amount) in [
+        ("a", &cash, "2026-11-10", -1100),
+        ("b", &bank, "2026-11-11", -2200),
+        ("c", &cash, "2026-10-12", -3300),
+    ] {
+        command(
+            &handle,
+            "txn.add",
+            json!({ "account_id": account, "posted_on": day, "amount_minor": amount }),
+            key,
+        );
+    }
+    let spending = text(&open(&handle, "money/spending", true));
+    assert!(spending.contains("#key/add"), "{spending}");
+
+    let shown = open(&handle, "money/cashflow", true);
+    let drawn = text(&shown);
+    for wanted in ["#key/add", "#month", "#filter/account/all", "Net · -$33.00"] {
+        assert!(drawn.contains(wanted), "{wanted}: {drawn}");
+    }
+    let one = text(&first(tap(
+        &handle,
+        shown.instance,
+        &format!("filter/account/{cash}"),
+    )));
+    assert!(
+        one.contains("Net · -$11.00") && !one.contains("$22.00"),
+        "{one}"
+    );
+    let october = text(&first(super::room_support::change_option(
+        &handle,
+        shown.instance,
+        "month",
+        "2026-10",
+    )));
+    assert!(
+        october.contains("Net · -$33.00") && !october.contains("$11.00"),
+        "{october}"
+    );
+}
+
+#[test]
+fn categorize_asks_first_and_files_the_whole_selection_with_one_undo() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-categorize");
+    let first_txn = seeded_transaction(&handle);
+    let account = reader(&handle)
+        .run(&reads::TXN_BY_ID, &Args::new().text("id", &first_txn))
+        .expect("the transaction")
+        .rows[0]
+        .account_id
+        .clone();
+    let second_txn = command(
+        &handle,
+        "txn.add",
+        json!({ "account_id": account, "posted_on": "2026-11-23", "amount_minor": -300, "title": "Coffee" }),
+        "coffee",
+    )["id"]
+        .as_str()
+        .expect("a transaction")
+        .to_owned();
+    let category = |title: &str| {
+        command(&handle, "category.add", json!({ "title": title }), title)["id"]
+            .as_str()
+            .expect("a category")
+            .to_owned()
+    };
+    category("Clothes");
+    let records = category("Records");
+    let filed = |txn: &str| {
+        reader(&handle)
+            .run(&reads::TXN_SPLITS, &Args::new().text("txn", txn))
+            .expect("splits")
+            .rows
+            .into_iter()
+            .map(|row| row.category_id)
+            .collect::<Vec<_>>()
+    };
+
+    let list = open(&handle, "money", true).instance;
+    let selecting = text(&first(tap(&handle, list, "menu/select")));
+    let key = selecting
+        .lines()
+        .find(|line| line.contains("#selection/categorize"))
+        .unwrap_or_else(|| panic!("no Categorize:\n{selecting}"));
+    assert!(key.contains("disabled"), "{key}");
+    for txn in [&first_txn, &second_txn] {
+        tap(&handle, list, &format!("row/{txn}"));
+    }
+    let sheet = first(tap(&handle, list, "selection/categorize"));
+    assert!(
+        filed(&first_txn).is_empty() && filed(&second_txn).is_empty(),
+        "nothing is written before a choice"
+    );
+    let back = first(tap(&handle, sheet.instance, &format!("pick/{records}")));
+    assert_eq!(filed(&first_txn), std::slice::from_ref(&records));
+    assert_eq!(filed(&second_txn), [records]);
+    let said = status_of(&back).expect("it says what it did");
+    assert_eq!(said.sentence, "Filed under Records");
+    let undo = said.action_selector_id.clone();
+    assert!(
+        !text(&back).contains("selection/categorize"),
+        "{}",
+        text(&back)
+    );
+    tap(&handle, back.instance, &undo);
+    assert!(filed(&first_txn).is_empty() && filed(&second_txn).is_empty());
 }

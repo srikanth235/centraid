@@ -6,4 +6,5 @@ Respect the member’s civil time, device and vault zones. Preserve printed stat
 - Imported dates stay silent until requested. Count leads for a person's date or Locker expiry from 09:00. Always mask Locker notifications and open behind the wall (2026-11-26).
 - Say when and where, relative to the firing day. Omit times for all-day items. Respect lock-screen detail preferences. Keep platform annotations on the Show details board out of member copy (2026-12-02).
 - Every alert offers Snooze. Only tasks offer Done. Dismissing an alert writes nothing. Snooze changes that alert alone and clears on rescheduling, changing its lead or completing the task.
+- When the phone holds notifications back, say so with Open Settings where the member expects an alert: the page and the editor of an item with an alert still to come, and Settings, Notifications (#1301, 2026-12-23).
 - Link to the live item. Remove pending and delivered alerts when an item leaves. Refresh widgets at launch and on changes, including trash and purge. Both phones share the [notification plan](../../../../crates/core/src/notify), widgets and shortcuts.

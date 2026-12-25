@@ -35,7 +35,9 @@
 //! every write path counts: a command, an import, a follow, the enricher. A takeover compares the
 //! counter to tell which of two copies of the vault is ahead. The bump is muted in the census: it
 //! is not a change a screen re-reads, and a commit that changed nothing else is not made a change
-//! by it.
+//! by it. How far this phone read a followed store, and when, is muted the same way
+//! ([`CommitTx::unnoted`]): it is no edit of the member's, so a launch that finds nothing new leaves
+//! the backup up to date.
 //!
 //! The hook counts nothing else. A backup counts rows on its own scratch copy
 //! of the file, off the request path
@@ -185,6 +187,18 @@ impl<'conn> CommitTx<'conn> {
         let producer = producer.into();
         self.pending.borrow_mut().producer.clone_from(&producer);
         *self.producer.borrow_mut() = producer;
+    }
+
+    /// Run `write` without counting it as a change: for what the phone notes about its own work.
+    pub(crate) fn unnoted<T>(&self, write: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        if let Some(census) = self.census {
+            set_muted(census, true);
+        }
+        let written = write(self.connection);
+        if let Some(census) = self.census {
+            set_muted(census, false);
+        }
+        written
     }
 
     /// Mark this commit as a QUIET save: an editor's autosave, a write the screen makes with no
@@ -392,7 +406,7 @@ struct PreparedCommit<T> {
 struct Tally {
     tables: BTreeSet<String>,
     rows: usize,
-    /// While the guard writes the write counter: the bump is not a change to report.
+    /// While the write counter or the phone's own notes are written: neither is a change to report.
     muted: bool,
     /// Row-level mutations on history / auto-touch tracked tables during this commit.
     touched_rows: Vec<(Action, &'static str, i64)>,
@@ -630,20 +644,21 @@ impl Vault {
                 let tally = hook.take(&census)?;
                 // The index file is written from what the commit queued. The hook is off, so
                 // none of it is a screen's change, and it never fails a commit that is durable.
-                if let Ok(state) = crate::backup::state::DeviceState::open_beside(self.path())
+                if let Ok(state) = self.ledgers.take()
                     && let Err(error) = state.apply_backup_delta(&backup_delta)
                 {
                     tracing::warn!(%error,"backup ledger will reconcile");
                 }
-                crate::index::after_commit(&self.connection(), self.clock().now_ms());
+                let searched =
+                    crate::index::after_commit(&self.connection(), self.clock().now_ms());
                 let rows = tally.rows;
-                let tables: Vec<String> = tally.tables.into_iter().collect();
+                let tables: BTreeSet<String> = tally.tables.into_iter().chain(searched).collect();
                 tracing::debug!(rows, tables = tables.len(), "commit");
                 Ok(CommitResult {
                     value,
                     settled_entities,
                     rows,
-                    tables,
+                    tables: tables.into_iter().collect(),
                 })
             }
             Err(error) => {

@@ -18,13 +18,13 @@ pub enum Refusal {
     Unreachable,
     /// `INVALID_REQUEST`: not a pairing code, or a version this build cannot read.
     NotACode,
-    /// `PAIRING_CODE_EXPIRED`: the code's hour ran out by the phone's clock.
-    Expired,
-    /// `PAIRING_CODE_NOT_FOUND`: no gateway answered to the code on Pkarr or the network.
+    /// `PAIRING_CODE_NOT_FOUND`: nothing answered to the code, by either way of looking.
     NotFound,
-    /// `UNAUTHORIZED`: the gateway answered and did not take the code (spent,
-    /// or never minted).
+    /// The code does not work: `PAIRING_CODE_EXPIRED`, its hour ran out; `UNAUTHORIZED`, the gateway
+    /// did not take it (spent, or never minted).
     NotTaken,
+    /// `CANCELLED`: the member stopped the attempt.
+    Stopped,
     /// `VAULT_MOVED`: another phone holds this vault now, and pairing would
     /// have taken it over with this phone's older copy. The way back is a
     /// restore from the words, never a pairing.
@@ -36,6 +36,7 @@ pub enum Refusal {
 /// screen hands to the device store (#1191 E12). It has no `Debug`.
 #[derive(Clone, Default, PartialEq)]
 pub struct Answer {
+    pub gateway_id: String,
     pub safety_number: String,
     pub label: String,
     pub address: String,
@@ -65,7 +66,7 @@ pub enum Source {
 
 /// Ask the core to pair with the gateway the code names. Answered as
 /// `OffThreadDone` under [`super::laptop::PAIR_TAG`].
-pub fn pair(ctx: &Ctx, source: &Source, saved: Vec<wire::GatewayToken>) {
+pub fn pair(ctx: &Ctx, attempt: u64, source: &Source, saved: Vec<wire::GatewayToken>) {
     let (payload, short_code) = match source {
         Source::Code(code) => (String::new(), code.clone()),
         Source::Text(text) => (text.clone(), String::new()),
@@ -76,8 +77,20 @@ pub fn pair(ctx: &Ctx, source: &Source, saved: Vec<wire::GatewayToken>) {
             credentials: Some(wire::WriterCredentials { saved }),
             payload,
             short_code,
+            attempt,
+            stop: false,
         }),
     );
+}
+
+/// Stop a pairing. Its own answer comes back under [`super::laptop::PAIR_TAG`]: cancelled, or
+/// paired when the code had already been sent.
+pub fn stop(attempt: u64) -> VaultRequest {
+    VaultRequest::PairPhone(wire::PairRequest {
+        attempt,
+        stop: true,
+        ..Default::default()
+    })
 }
 
 /// The verdict in a pairing's off-thread answer. Anything this build does not
@@ -94,6 +107,7 @@ pub fn verdict(done: &wire::OffThreadDone) -> Verdict {
     }
     let destination = paired.destination.unwrap_or_default();
     Verdict::Paired(Answer {
+        gateway_id: destination.gateway_id,
         safety_number: paired.safety_number,
         label: destination.label,
         address: destination.addrs.into_iter().next().unwrap_or_default(),
@@ -120,9 +134,9 @@ fn refusal_of(done: &wire::OffThreadDone) -> Refusal {
     };
     match error.code() {
         wire::ErrorCode::InvalidRequest => Refusal::NotACode,
-        wire::ErrorCode::PairingCodeExpired => Refusal::Expired,
         wire::ErrorCode::PairingCodeNotFound => Refusal::NotFound,
-        wire::ErrorCode::Unauthorized => Refusal::NotTaken,
+        wire::ErrorCode::PairingCodeExpired | wire::ErrorCode::Unauthorized => Refusal::NotTaken,
+        wire::ErrorCode::Cancelled => Refusal::Stopped,
         wire::ErrorCode::VaultMoved => Refusal::Moved,
         _ => Refusal::Unreachable,
     }
@@ -171,4 +185,37 @@ pub fn refreshed(done: &wire::OffThreadDone) -> bool {
         response_of(done).and_then(|response| response.kind),
         Some(wire::response::Kind::RefreshDestination(answer)) if answer.refreshed
     )
+}
+
+/// What forgetting a device the member did not recognise came to.
+pub struct Forgot {
+    pub forgotten: bool,
+    pub revoked: bool,
+    pub forget_token: Option<(String, String)>,
+}
+
+/// Forget this pairing on the phone, and revoke its token on the device when it answers. Answered
+/// as `OffThreadDone` under [`super::laptop::FORGET_TAG`].
+pub fn forget(ctx: &Ctx, gateway_id: &str) {
+    ctx.vault_async(
+        super::laptop::FORGET_TAG,
+        VaultRequest::ForgetDestination(wire::ForgetDestinationRequest {
+            gateway_id: gateway_id.to_owned(),
+        }),
+    );
+}
+
+/// No answer, or a refusal, is not forgotten.
+pub fn forgot(done: &wire::OffThreadDone) -> Forgot {
+    let answer = response_of(done).and_then(|response| match response.kind {
+        Some(wire::response::Kind::ForgetDestination(answer)) => Some(answer),
+        _ => None,
+    });
+    Forgot {
+        forgotten: answer.as_ref().is_some_and(|a| a.forgotten),
+        revoked: answer.as_ref().is_some_and(|a| a.revoked),
+        forget_token: answer
+            .and_then(|a| a.forget_token)
+            .map(|token| (token.vault_id, token.gateway_id)),
+    }
 }

@@ -25,6 +25,8 @@ pub const NOT_WATCHED: &str = "not_watched";
 pub const NO_WINDOW: &str = "no_window";
 /// The shell does not perform this effect, operation or version.
 pub const UNSUPPORTED: &str = "unsupported";
+/// The location could not be taken out of a photo or video, so nothing was handed over.
+pub const LOCATION: &str = "location";
 /// The member dismissed the prompt. Sent with `cancelled = true`.
 pub const CANCELLED: &str = "cancelled";
 /// The effect did not complete and there is nothing more to say.

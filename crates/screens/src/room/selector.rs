@@ -130,12 +130,16 @@ pub enum Handler {
     Filter(String),
     /// Clear every filter item.
     FilterClear,
+    /// Clear every filter item, then tell the screen the tag.
+    ClearKept(String),
     /// Choose the root lens (view, zoom, list).
     Lens(String),
     /// A text field: its edits land in the field state under this name.
     Field(String),
     /// Answer the status line's Undo.
     Undo,
+    /// Take up what the status line offers (`screen::Offer`).
+    Offer,
     /// The next page of the section or canvas that carries this selector.
     NextPage(String),
 }
@@ -147,6 +151,7 @@ pub struct Sel {
     handlers: BTreeMap<String, Handler>,
     errors: Vec<RoomError>,
     rows: Vec<String>,
+    pub(super) page_turns: BTreeMap<String, u32>,
 }
 
 impl Sel {
@@ -172,21 +177,57 @@ impl Sel {
         id
     }
 
-    /// Keep only handlers that cannot write data while a build is showing its read-failure state.
-    pub fn fail_closed(&mut self) {
+    /// Claim the selector of `section`'s next page. Every page has its own, so a tap that arrives
+    /// twice asks once.
+    pub fn next_page(&mut self, id: &str, section: &str) -> String {
+        let id = match self.page_turns.get(section) {
+            Some(turn) => format!("{id}/{turn}"),
+            None => id.to_owned(),
+        };
+        self.on(id, Handler::NextPage(section.to_owned()))
+    }
+
+    /// Claim `id` for `handler`, or hand an id already claimed to it.
+    pub fn rebind(&mut self, id: &str, handler: Handler) -> String {
+        if !self.used.contains(id) {
+            return self.on(id, handler);
+        }
+        self.handlers.insert(id.to_owned(), handler);
+        id.to_owned()
+    }
+
+    /// Keep only handlers that cannot write data while a build is showing its read-failure state,
+    /// and the More sheet's own rows, which no read fills.
+    pub fn fail_closed(&mut self, more: &BTreeSet<String>) {
         self.rows.clear();
-        self.handlers.retain(|_, handler| {
-            matches!(
+        self.handlers.retain(|id, handler| {
+            more.contains(id)
+                || matches!(
                 handler,
                 Handler::Back
                     | Handler::SearchOpen
-                    | Handler::SearchClose
                     | Handler::SearchTerm
+                    | Handler::SearchClose
                     | Handler::Filter(_)
                     | Handler::FilterClear
                     | Handler::Lens(_)
             ) || matches!(handler, Handler::Tag(tag) if tag.starts_with("tab:") || tag.starts_with("nav:"))
+                || matches!(handler, Handler::Open(route) if route == super::shell::SETTINGS || route == super::setup::COURTYARD)
         });
+    }
+
+    /// What a tap on `id` picks, while the room is selecting.
+    #[must_use]
+    pub fn picks(&self, id: &str) -> Option<&str> {
+        match self.handlers.get(id) {
+            Some(Handler::Pick(target)) => Some(target),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn handles(&self, id: &str) -> bool {
+        self.handlers.contains_key(id)
     }
 
     /// Claim `id` for something that is addressed but does nothing on its own (a scroll anchor, a
@@ -250,6 +291,12 @@ impl HandlerMap {
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&Handler> {
         self.handlers.get(id)
+    }
+
+    pub(super) fn way_out(&mut self) -> String {
+        let id = "system/back".to_owned();
+        self.handlers.insert(id.clone(), Handler::Back);
+        id
     }
 
     /// Whether the room holds this selector at all (handler or not).

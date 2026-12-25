@@ -103,11 +103,11 @@ fn a_person_is_added_edited_and_found_by_what_is_known_of_them() {
     // The sentences, each also the database's (tests/schema_rules.rs).
     assert!(
         w.refused("person.add", json!({ "title": "  " }))
-            .contains("needs a name")
+            .contains("Enter a name.")
     );
     assert!(
         w.refused("person.edit", json!({ "id": id, "title": " " }))
-            .contains("needs a name")
+            .contains("Enter a name.")
     );
     assert!(
         w.refused("person.add", json!({ "id": id, "title": "Again" }))
@@ -139,14 +139,14 @@ fn a_person_is_trashed_and_restored_and_the_owner_never_is() {
     ));
     assert!(
         w.refused("person.edit", json!({ "id": id, "nickname": "B" }))
-            .contains("trash"),
+            .contains("Restore “Bea” from Trash first."),
         "a trashed person is not edited"
     );
     w.ok("entity.restore", json!({ "id": id }));
     w.ok("person.edit", json!({ "id": id, "nickname": "B" }));
     // The owner is a person nothing trashes, purges or merges away.
     let owner = common::self_person(w.vault()).expect("the owner");
-    let owner_refusal = "this is you; a vault cannot do without its owner";
+    let owner_refusal = "You can’t delete your own card.";
     assert_eq!(
         w.refused("entity.trash", json!({ "id": owner })),
         owner_refusal
@@ -157,7 +157,7 @@ fn a_person_is_trashed_and_restored_and_the_owner_never_is() {
     );
     assert_eq!(
         w.refused("person.merge", json!({ "from": owner, "into": id })),
-        "this is you; merge the other person into you instead"
+        "This is you. Merge the other person into your card instead."
     );
 }
 
@@ -539,7 +539,7 @@ fn a_person_has_one_birthday_and_any_number_of_other_dates_with_or_without_a_yea
                 "person.add_date",
                 json!({ "id": ada, "kind": "other", "date": bad })
             )
-            .contains("not a day"),
+            .contains("Enter a real date, with or without a year."),
             "{bad}"
         );
     }
@@ -799,14 +799,14 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
     );
     assert!(
         w.refused("touch.log", json!({ "people": [ada], "kind": "Call", "starts": "2026-02-01T10:00:00Z", "ends": "2026-02-01T09:00:00Z" }))
-            .contains("before it starts")
+            .contains("The end can’t be before the start.")
     );
     assert!(
         w.refused(
             "touch.log",
             json!({ "people": [ada], "kind": "Call", "starts": "tuesday" })
         )
-        .contains("not a time")
+        .contains("Enter a real time.")
     );
     assert!(
         w.refused(
@@ -821,7 +821,7 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
     );
     assert!(
         w.refused("touch.edit", json!({ "id": id, "people": [] }))
-            .contains("with someone")
+            .contains("Choose who it was with.")
     );
     // Trash and restore are the shared verbs; a trashed touch is nobody's last contact.
     w.ok("entity.trash", json!({ "id": id }));
@@ -1095,7 +1095,7 @@ fn a_relationship_is_a_labelled_edge_to_a_person_the_vault_may_already_know() {
             "person.add_note",
             json!({ "id": ada, "title": "  ", "body": "" })
         )
-        .contains("nothing written")
+        .contains("Write something first.")
     );
 }
 
@@ -1237,7 +1237,7 @@ fn social_im_points_tier2_person_fields_department_orgs_and_merge() {
             "person.save_contact_point",
             json!({ "id": &a, "kind": "social", "value": "a" })
         )
-        .contains("valid handle")
+        .contains("Enter a username with 2 to 100 characters and no spaces.")
     );
 
     let org_id = id_of(

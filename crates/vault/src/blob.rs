@@ -244,8 +244,8 @@ pub struct StagedDerivative {
     pub variant_of: String,
 }
 
-/// How large a surface draws a picture, which decides the derivative that stands in for an absent
-/// original: a tile takes the thumbnail, anything larger the preview.
+/// How large a surface draws a picture, which decides the derivative that is answered for it: a
+/// tile takes the thumbnail, anything larger the preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PictureSize {
     Full,
@@ -277,6 +277,9 @@ pub struct BlobLocation {
     /// The derivative answered in place of the item's own bytes (`preview`,
     /// `poster` or `thumb`), only ever from [`Vault::picture_location`].
     pub stand_in: Option<String>,
+    /// The derivative kept here of a photograph the operating system's library holds, for a
+    /// surface to draw when the library does not answer.
+    pub kept: Option<std::path::PathBuf>,
 }
 
 /// Claim these bytes, if they are not claimed already. Returns whether a row
@@ -649,6 +652,21 @@ pub fn collect_up_to(connection: &Connection, limit: usize) -> Result<Vec<String
 }
 
 impl Vault {
+    /// Whether a person's photo names these bytes at this size.
+    ///
+    /// # Errors
+    /// SQLite's refusal.
+    pub fn holds_avatar(&self, hash: &[u8; 32], size: i64) -> Result<bool> {
+        self.read(|connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS (SELECT 1 FROM person p JOIN blob b ON b.hash = p.avatar
+                  WHERE p.avatar = ?1 AND b.size = ?2)",
+                rusqlite::params![hash.as_slice(), size],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
     /// Claim bytes this device now HOLDS, so the command that names them can
     /// point a row at them.
     ///
@@ -702,48 +720,71 @@ impl Vault {
     /// [`VaultError::InvalidInput`] for a variant whose lookup row is not a file (`has_out`), a
     /// malformed hash, an original not held yet, or a sealed file.
     pub fn stage_derivative(&self, derivative: &StagedDerivative) -> Result<()> {
-        // A staged derivative is a picture the shell rendered, so its variant is one whose
-        // lookup row says it is a file (`has_out`): the table says which, not a list kept here.
+        self.stage_import(&[], std::slice::from_ref(derivative))
+    }
+
+    /// [`Self::stage_bytes`] and [`Self::stage_derivative`] for one group, in one commit: all of
+    /// it is claimed or none.
+    ///
+    /// # Errors
+    /// As those two.
+    pub fn stage_import(
+        &self,
+        staged: &[NeededBytes],
+        derivatives: &[StagedDerivative],
+    ) -> Result<()> {
+        for derivative in derivatives {
+            self.require_picture(&derivative.variant)?;
+        }
+        let now = self.clock().now_text();
+        self.commit(|tx| {
+            tx.set_producer(if staged.is_empty() {
+                "derivative.write"
+            } else {
+                "blob.stage"
+            });
+            for need in staged {
+                stage(tx.connection(), &need.hash, need.byte_size)?;
+            }
+            for derivative in derivatives {
+                write_derivative(
+                    tx.connection(),
+                    &now,
+                    &derivative.variant_of,
+                    &derivative.variant,
+                    Some((
+                        &derivative.hash,
+                        derivative.byte_size,
+                        &derivative.media_type,
+                    )),
+                    None,
+                )?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    // A staged derivative is a picture the shell rendered, so its variant is one whose
+    // lookup row says it is a file (`has_out`): the table says which, not a list kept here.
+    fn require_picture(&self, variant: &str) -> Result<()> {
         let is_file: bool = self.read(|connection| {
             Ok(connection
                 .query_row(
                     "SELECT has_out = 1 FROM derivative_variant WHERE code = ?1",
-                    [&derivative.variant],
+                    [variant],
                     |row| row.get(0),
                 )
                 .optional()?
                 .unwrap_or(false))
         })?;
-        if !is_file {
-            return Err(VaultError::InvalidInput {
-                name: "tier".to_owned(),
-                detail: format!(
-                    "`{}` is not a kind of picture a derivative holds",
-                    derivative.variant
-                ),
-            });
+        if is_file {
+            return Ok(());
         }
-        let now = self.clock().now_text();
-        self.commit(|tx| {
-            tx.set_producer("derivative.write");
-            write_derivative(
-                tx.connection(),
-                &now,
-                &derivative.variant_of,
-                &derivative.variant,
-                Some((
-                    &derivative.hash,
-                    derivative.byte_size,
-                    &derivative.media_type,
-                )),
-                None,
-            )?;
-            for owner in owners_of_blob(tx.connection(), &derivative.variant_of)? {
-                tx.mark_for_index(&owner);
-            }
-            Ok(())
-        })?;
-        Ok(())
+        Err(VaultError::InvalidInput {
+            name: "tier".to_owned(),
+            detail: format!("`{variant}` is not a kind of picture a derivative holds"),
+        })
     }
 
     /// Collect the blobs nothing names ([`collect`]), in a commit of their own.
@@ -768,14 +809,14 @@ impl Vault {
         self.locate_item(id, None)
     }
 
-    /// [`Self::content_location`] for a surface that draws a picture: when a
-    /// photograph's own bytes are not on this device (a restore brings its
-    /// derivatives back before its original), a derivative is answered in their
-    /// place and named by [`BlobLocation::stand_in`]: for a [`PictureSize::Full`]
-    /// its preview, else its poster, else its thumbnail; for a
-    /// [`PictureSize::Tile`] its thumbnail first. A reader that hands the bytes
-    /// on (an export, a share) asks [`Self::content_location`], which never
-    /// answers a stand-in.
+    /// [`Self::content_location`] for a surface that draws a picture. A derivative is answered in
+    /// place of the item's own bytes and named by [`BlobLocation::stand_in`] when the surface is a
+    /// [`PictureSize::Tile`], when the bytes are a video, or when they are not on this device (a
+    /// restore brings the derivatives back before the original): for a tile the thumbnail first,
+    /// else the preview, else the poster, else the thumbnail. A photograph the operating system's
+    /// library holds is still answered there for a [`PictureSize::Full`], with the derivative in
+    /// [`BlobLocation::kept`]. A reader that hands the bytes on (an export, a share) asks
+    /// [`Self::content_location`], which never answers a derivative.
     pub fn picture_location(&self, id: &str, size: PictureSize) -> Result<BlobLocation> {
         self.locate_item(id, Some(size))
     }
@@ -855,20 +896,29 @@ impl Vault {
                 embeddable: false,
                 absent_reason: "Centraid does not have this item.".to_owned(),
                 stand_in: None,
+                kept: None,
             });
         };
-        let mut location = self.place(&encode_hash(&hash), &media_type, size);
-        if location.path.is_none()
-            && location.os_ref.is_none()
-            && let (Some(out), Some(out_type), Some(variant)) =
-                (stand_out, stand_type, stand_variant)
-        {
-            let stand = self.place(&encode_hash(&out), &out_type, stand_size);
-            if stand.path.is_some() {
-                location = BlobLocation {
+        let mut drawn = match (stand_out, stand_type, stand_variant) {
+            (Some(out), Some(out_type), Some(variant)) => {
+                let stand = self.place(&encode_hash(&out), &out_type, stand_size);
+                stand.path.is_some().then_some(BlobLocation {
                     stand_in: Some(variant),
                     ..stand
-                };
+                })
+            }
+            _ => None,
+        };
+        let small = picture == Some(PictureSize::Tile) || media_type.starts_with("video/");
+        let mut location = match drawn.take_if(|_| small) {
+            Some(drawn) => drawn,
+            None => self.place(&encode_hash(&hash), &media_type, size),
+        };
+        if let Some(drawn) = drawn {
+            if location.os_ref.is_some() {
+                location.kept = drawn.path;
+            } else if location.path.is_none() {
+                location = drawn;
             }
         }
         location.hash = id.to_owned();
@@ -912,6 +962,7 @@ impl Vault {
             embeddable,
             absent_reason: reason.to_owned(),
             stand_in: None,
+            kept: None,
         };
         let Some(byte_size) = size else {
             // "Not in this vault" rather than "not on this device": a phone
@@ -932,6 +983,7 @@ impl Vault {
             embeddable,
             absent_reason: String::new(),
             stand_in: None,
+            kept: None,
         };
         match blobs.locate(hash) {
             Ok(Located::Store(path)) => held(Some(path), None),

@@ -98,11 +98,9 @@ pub(crate) fn current(
 ) -> Result<Map<String, Json>> {
     let mut out = Map::new();
     let id_bytes = crate::id::parse_id_bytes(id)?;
-    let title: String = connection.query_row(
-        "SELECT title FROM entity WHERE id = ?1",
-        [id_bytes.as_slice()],
-        |row| row.get(0),
-    )?;
+    let title: String = connection
+        .prepare_cached("SELECT title FROM entity WHERE id = ?1")?
+        .query_row([id_bytes.as_slice()], |row| row.get(0))?;
     out.insert("title".to_owned(), Json::String(title));
     for child in map.children {
         out.insert(child.name.to_owned(), (child.read)(connection, id)?);
@@ -117,13 +115,13 @@ pub(crate) fn current(
         .map(|field| crate::log::quoted(field))
         .collect::<Vec<_>>()
         .join(", ");
-    connection.query_row(
-        &format!(
-            "SELECT {columns} FROM {} WHERE id = ?1",
-            crate::log::quoted(host)
-        ),
-        [id_bytes.as_slice()],
-        |row| {
+    let select = format!(
+        "SELECT {columns} FROM {} WHERE id = ?1",
+        crate::log::quoted(host)
+    );
+    connection
+        .prepare_cached(&select)?
+        .query_row([id_bytes.as_slice()], |row| {
             for (index, field) in map.fields.iter().enumerate() {
                 let value = match row.get_ref(index)? {
                     rusqlite::types::ValueRef::Null => Json::Null,
@@ -155,8 +153,7 @@ pub(crate) fn current(
                 out.insert((*field).to_owned(), value);
             }
             Ok(())
-        },
-    )?;
+        })?;
     Ok(out)
 }
 
@@ -223,7 +220,7 @@ fn set_home(connection: &Connection, origin: &str, home: &str) -> Result<()> {
     let home_bytes = crate::id::parse_id_bytes(home)?;
     connection.execute(
         "UPDATE origin SET fills = ?2, fills_kind = (SELECT kind FROM entity WHERE id = ?2)
-          WHERE id = ?1",
+          WHERE id = ?1 AND fills IS NOT ?2",
         [origin_bytes.as_slice(), home_bytes.as_slice()],
     )?;
     Ok(())
@@ -255,6 +252,47 @@ fn found_container(
         rusqlite::params![id_bytes.as_slice(), kind.as_str(), color],
     )?;
     Ok(Some(id))
+}
+
+/// The first pass founds the container, titled `named(label)`; later passes keep it: the colour
+/// follows the phone's, and so does the name unless the member renamed it (its title is no longer
+/// what the phone last called it).
+pub(crate) fn keep_home(
+    ctx: &CommandCtx<'_, '_>,
+    kind: crate::model::Kind,
+    home: &Home<'_>,
+    named: fn(&str) -> String,
+) -> Result<String> {
+    let connection = ctx.connection();
+    let title = named(home.label);
+    let Some(held) = home.fills else {
+        let id = ctx.insert_entity(kind, &title)?;
+        connection.execute(
+            "INSERT INTO grouping (id, kind, color) VALUES (?1, ?2, ?3)",
+            rusqlite::params![crate::id::parse_id_bytes(&id)?, kind.as_str(), home.color],
+        )?;
+        return Ok(id);
+    };
+    let bytes = crate::id::parse_id_bytes(held)?;
+    if let Some(color) = home.color {
+        connection.execute(
+            "UPDATE grouping SET color = ?2 WHERE id = ?1 AND color IS NOT ?2",
+            rusqlite::params![bytes, color],
+        )?;
+    }
+    if let Some(was) = home.was
+        && title != was
+    {
+        let now: Option<String> = connection
+            .query_row("SELECT title FROM entity WHERE id = ?1", [bytes], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        if now.is_some_and(|now| now != title && (now == was || now == named(was))) {
+            crate::commands::entity::rename(ctx, held, &title)?;
+        }
+    }
+    Ok(held.to_owned())
 }
 
 fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap, input: &Json) -> Result<OriginRow> {
@@ -301,9 +339,8 @@ fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap, input: &Json) -> Res
             .zip(fills.as_ref())
             .is_some_and(|(old, new)| old != new)
     {
-        return Err(VaultError::InvalidInput {
-            name: "origin.fills".to_owned(),
-            detail: "that store already fills another home; stop it first".to_owned(),
+        return Err(crate::error::VaultError::Refused {
+            sentence: "That’s already connected somewhere else. Disconnect it first.".to_owned(),
         });
     }
     let label_was = known.as_ref().map(|known| known.label.clone());
@@ -325,7 +362,9 @@ fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap, input: &Json) -> Res
                     config = COALESCE(?4, config),
                     cursor = CASE WHEN device_id IS ?3 THEN cursor END,
                     device_id = ?3, retired_at = NULL
-              WHERE id = ?1",
+              WHERE id = ?1
+                AND (label IS NOT ?2 OR device_id IS NOT ?3 OR retired_at IS NOT NULL
+                     OR config IS NOT COALESCE(?4, config))",
             rusqlite::params![id_bytes.as_slice(), label, device, config],
         )?;
         if let Some(home) = &fills {
@@ -516,9 +555,11 @@ fn statement_at(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Json
 fn source_of(connection: &Connection, origin: &str, record: &Record) -> Result<Option<SourceRow>> {
     let origin_bytes = crate::id::parse_id_bytes(origin)?;
     Ok(connection
-        .query_row(
+        .prepare_cached(
             "SELECT id, entity_id, stated, stated_shape, gone_at FROM source
               WHERE origin_id = ?1 AND external_id = ?2 AND ifnull(device_id, '') = ?3",
+        )?
+        .query_row(
             rusqlite::params![
                 origin_bytes.as_slice(),
                 record.external_id,
@@ -689,7 +730,6 @@ fn add(
     }
     (map.settle)(ctx, &id)?;
     merge_children(ctx, map, &id, None, &record.fields)?;
-    (map.named)(ctx, &id)?;
     Ok(id)
 }
 
@@ -1516,6 +1556,7 @@ fn settle_absent(
     origin: &OriginRow,
     seen: &[(String, Option<String>)],
     since: Option<&str>,
+    proven: bool,
     tally: &mut Tally,
 ) -> Result<()> {
     let connection = ctx.connection();
@@ -1556,7 +1597,7 @@ fn settle_absent(
                 continue;
             };
             if other_phone(row)
-                || before_window(connection, map, entity_id, since)?
+                || (!(proven && absent(row)) && before_window(connection, map, entity_id, since)?)
                 || entity::require(connection, entity_id)?.deleted_at.is_some()
             {
                 continue;
@@ -1588,7 +1629,7 @@ fn settle_absent(
             }
             continue;
         };
-        if before_window(connection, map, entity_id, since)? {
+        if !proven && before_window(connection, map, entity_id, since)? {
             continue;
         }
         // Another phone's record is forgotten and the row kept, for the new
@@ -1682,6 +1723,7 @@ fn forget_gone(
             origin,
             &seen,
             input.get("since").and_then(Json::as_str),
+            true,
             tally,
         );
     }
@@ -1784,7 +1826,7 @@ pub fn apply_input_with_home(
         .and_then(|origin| origin.get("cursor"))
         .and_then(Json::as_str)
     {
-        origin_cursor::move_to(ctx.connection(), &origin.id, cursor)?;
+        origin_cursor::move_to(ctx, &origin.id, cursor)?;
     }
     let on_device = system_row(ctx.connection(), map.system)?.is_some_and(|row| row.on_device);
     let (records, refused) = records_of(ctx, map, on_device, input)?;
@@ -1822,6 +1864,9 @@ pub fn apply_input_with_home(
         merge_record(ctx, map, &origin, record, &mut tally, new_home, ambiguous)?;
         seen.push((record.external_id.clone(), record.device_id.clone()));
     }
+    if let Some(added) = map.added {
+        added(ctx, &tally.added_ids)?;
+    }
     keep_in_a_trashed_home(ctx, &origin)?;
     forget_gone(ctx, map, &origin, &mut tally, input)?;
     let complete = input
@@ -1837,6 +1882,7 @@ pub fn apply_input_with_home(
             &origin,
             &seen,
             input.get("since").and_then(Json::as_str),
+            false,
             &mut tally,
         )?;
     }

@@ -2,12 +2,13 @@
 //! checked filter items, the root lens, how far the room is scrolled and its text fields. The
 //! builder reads it; events change it; keep-my-place saves and restores part of it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::action::MAX_TARGETS;
-use centraid_search::Target;
 use centraid_search::page::PageCursor;
+use centraid_search::runner::{Batch, Job};
+use centraid_search::{SearchRequest, Target};
 
 use super::field::Fields;
 
@@ -52,15 +53,21 @@ pub struct Ui {
     pub search_pending: bool,
     pub search_indexing: bool,
     pub search_scope: String,
+    pub search_today: String,
     pub search_private: bool,
     pub search_channel: u64,
     search_generation: u64,
+    search_job: Option<Job>,
+    search_run: u64,
+    search_stale: bool,
+    search_kinds: Vec<String>,
     term: String,
     search_query: String,
     search_applied: String,
     search_after: Option<PageCursor>,
     search_next: Option<PageCursor>,
     search_page_loaded: bool,
+    pub search_page_failed: bool,
     search_hits: Vec<Target>,
     search_corrected: String,
     selecting: bool,
@@ -70,7 +77,9 @@ pub struct Ui {
     lens: Option<String>,
     scroll: Option<Scroll>,
     pub fields: Fields,
-    pub around_loaded: usize,
+    pub around_all: bool,
+    pub linked_loaded: usize,
+    pub(super) page_turns: BTreeMap<String, u32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -80,6 +89,7 @@ pub(super) struct ChatOrigin {
 }
 
 pub(super) fn detail_entity_id(route: &str) -> Option<&str> {
+    let route = route.split_once("/in/").map_or(route, |(photo, _)| photo);
     let (kind, id) = route.rsplit_once('/')?;
     if !matches!(
         kind,
@@ -241,15 +251,62 @@ impl Ui {
         self.search_after = None;
         self.search_next = None;
         self.search_page_loaded = false;
+        self.search_page_failed = false;
         self.search_hits.clear();
     }
 
-    pub fn accept_search(&mut self, batch: centraid_search::runner::Batch) {
+    /// The search this room is waiting for, or the one it has to ask for now. `None` when the
+    /// results shown are those of the last finished search and nothing it covers has changed.
+    pub fn next_search(&mut self, home: bool, kinds: &[&str], page: usize) -> Option<Job> {
+        if self.search_job.is_none() && (!self.search_page_loaded || self.search_stale) {
+            let refresh = self.search_page_loaded;
+            if refresh {
+                self.search_after = None;
+            }
+            self.search_stale = false;
+            self.search_kinds = kinds.iter().map(|kind| (*kind).to_owned()).collect();
+            self.search_run += 1;
+            let limit = if refresh {
+                page.max(self.search_hits.len())
+            } else {
+                page
+            };
+            let mut request =
+                SearchRequest::across(self.search_kinds.clone(), &self.search_applied, limit);
+            request.page.after.clone_from(&self.search_after);
+            self.search_job = Some(Job {
+                channel: self.search_channel,
+                run: self.search_run,
+                refresh,
+                request,
+                home,
+            });
+        }
+        self.search_job.clone()
+    }
+
+    /// The job is over; true when it only checked results that were already shown.
+    pub fn finish_search(&mut self) -> bool {
+        self.search_pending = false;
+        self.search_job.take().is_some_and(|job| job.refresh)
+    }
+
+    /// Something was written: true when the open search looks through it and has to be asked again
+    /// now. One already running is asked once more when it ends, however much is written meanwhile.
+    pub fn search_changed(&mut self, change: &str) -> bool {
+        let covered = self.search_open
+            && !self.search_query.is_empty()
+            && centraid_vault::index::search_covers(&self.search_kinds, change);
+        self.search_stale |= covered;
+        covered && self.search_job.is_none()
+    }
+
+    pub fn accept_search(&mut self, batch: Batch) {
+        let shown = self.finish_search();
         if self.search_after.is_none() {
             self.search_hits.clear();
         }
-        self.search_pending = false;
-        self.search_indexing = batch.indexing;
+        self.search_indexing = batch.indexing && (self.search_indexing || !shown);
         self.search_scope = batch.scope;
         self.search_corrected = batch.corrected;
         self.append_search_page(batch.page.rows, batch.page.next);
@@ -271,20 +328,25 @@ impl Ui {
         };
         self.search_after = Some(next);
         self.search_page_loaded = false;
+        self.search_page_failed = false;
+        self.search_stale |= self.search_job.take().is_some();
         true
     }
 
-    /// Invalidate cached FTS pages after any committed write while retaining the typed query.
-    pub fn refresh_search(&mut self) {
-        if !self.term.trim().is_empty() {
-            self.search_query.clear();
-            self.search_applied.clear();
-            self.search_after = None;
-            self.search_next = None;
-            self.search_page_loaded = false;
-            self.search_hits.clear();
-            self.search_corrected.clear();
+    /// A page after the first could not be read: the results stay and the same page is offered again.
+    pub fn keep_after_failed_page(&mut self) -> bool {
+        if self.search_after.is_none() {
+            return false;
         }
+        self.search_next.clone_from(&self.search_after);
+        self.search_page_loaded = true;
+        self.search_page_failed = true;
+        true
+    }
+
+    /// Search for the typed words again from nothing: what "Try again" does.
+    pub fn restart_search(&mut self) {
+        self.clear_search_results();
     }
 
     fn clear_search_results(&mut self) {
@@ -293,11 +355,14 @@ impl Ui {
         self.search_after = None;
         self.search_next = None;
         self.search_page_loaded = false;
+        self.search_page_failed = false;
         self.search_hits.clear();
         self.search_corrected.clear();
         self.search_pending = false;
         self.search_indexing = false;
         self.search_scope.clear();
+        self.search_job = None;
+        self.search_stale = false;
     }
 
     pub fn close_search(&mut self) {
@@ -440,7 +505,7 @@ mod tests {
         ui.search_private = true;
         ui.begin_search("travel");
         ui.select_mode(true);
-        ui.refresh_search();
+        ui.restart_search();
         ui.begin_search("travel");
         ui.append_search_page(
             vec![Target {

@@ -4,10 +4,10 @@
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>dev.centraid.sync-pass</string>
-		<string>dev.centraid.upload-pass</string>
-		<string>dev.centraid.nudge-pass</string>
-		<string>dev.centraid.continued-pass</string>
+		<string>org.centraid.sync-pass</string>
+		<string>org.centraid.upload-pass</string>
+		<string>org.centraid.nudge-pass</string>
+		<string>org.centraid.continued-pass</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
@@ -29,7 +29,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>dev.centraid.Centraid.open</string>
+			<string>org.centraid.Centraid.open</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>centraid</string>
@@ -47,23 +47,25 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Centraid copies your calendar's events into Calendar, in your own vault on this phone.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Centraid uses the camera to scan paper documents into Docs, and to read the square your laptop shows when you pair it.</string>
+	<string>Centraid uses the camera to take a photo into Photos, to scan paper into Docs, and to read the QR code when you pair a backup device.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Centraid copies the contacts you choose into People, in your own vault on this phone.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Centraid uses Face ID to unlock Locker.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Centraid reads the daily totals and workouts you choose from Apple Health into Health, in your own vault on this phone, and never writes anything back.</string>
+	<string>Centraid reads the daily totals, readings and workouts you choose from Apple Health into Health, in your own vault on this phone, and never writes anything back.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Centraid finds and reaches your laptop on this network to back up your vault and to bring it back.</string>
+	<string>Centraid finds your backup device on this network, to back up your vault and to restore it.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Centraid listens while you dictate a question to Chat, and the words are made on this phone and never leave it.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Centraid backs up your photos into your own vault.</string>
+	<string>Centraid copies the photos you allow into Photos, in your own vault on this phone. They go to a backup device only if you pair one.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Centraid copies your open reminders into Reminders, in your own vault on this phone.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Centraid turns your dictated question into words with the speech recognition built into this phone, which works without a connection.</string>
+	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+	<true/>
 	<key>UIAppFonts</key>
 	<array>
 		<string>InstrumentSans_470Book.ttf</string>
@@ -91,7 +93,7 @@
 			<key>UTTypeDescription</key>
 			<string>OFX bank statement</string>
 			<key>UTTypeIdentifier</key>
-			<string>dev.centraid.ofx</string>
+			<string>org.centraid.ofx</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
@@ -113,7 +115,7 @@
 			<key>UTTypeDescription</key>
 			<string>QFX bank statement</string>
 			<key>UTTypeIdentifier</key>
-			<string>dev.centraid.qfx</string>
+			<string>org.centraid.qfx</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>

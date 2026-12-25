@@ -65,7 +65,8 @@ fn the_subtask_row_on_a_details_page_pins_its_keys_at_the_page_not_in_the_subtas
         .as_str()
         .expect("an id")
         .to_owned();
-    let shown = push(&handle, &format!("reminders/task/{task}"));
+    let shown = push(&handle, &format!("reminders/task/{task}/edit"));
+    let shown = expanded(&handle, &shown);
     let shown = last(send(&handle, &shown, tap("subtasks/add")));
     let top: Vec<&wire::RoomSection> = blocks(&shown).iter().filter_map(section).collect();
     assert_eq!(top.iter().filter(|s| s.pinned).count(), 1);
@@ -91,7 +92,7 @@ fn a_date_typed_into_the_title_is_worded_like_a_due_row_and_lights_the_date_key(
     let shown = typed(&handle, &shown, 1, "Get passport photos tomorrow 10am");
     let page = rendered(&shown);
     assert!(
-        page.contains("note=\"Tomorrow, 10:00 · understood from “tomorrow 10am”\""),
+        page.contains("note=\"Tomorrow 10:00, from “tomorrow 10am”\""),
         "{page}"
     );
     assert!(
@@ -100,7 +101,7 @@ fn a_date_typed_into_the_title_is_worded_like_a_due_row_and_lights_the_date_key(
     );
     let shown = typed(&handle, &shown, 2, "Get passport photos 2026-12-01");
     assert!(
-        rendered(&shown).contains("Review before adding · due Tue 1 December"),
+        rendered(&shown).contains("Tue 1 Dec, from “"),
         "{}",
         rendered(&shown)
     );
@@ -195,6 +196,50 @@ fn a_day_a_time_and_a_star_are_shown_in_the_preview_and_put_on_the_reminder() {
         "{row:?}"
     );
     assert!(row.starred_at.is_some(), "{row:?}");
+}
+
+#[test]
+fn a_day_and_a_time_are_picked_with_the_phones_own_pickers_and_the_times_name_their_day() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "capture-picked");
+    let picked = |shown: &wire::RoomShown, field: &str, value: &str| {
+        last(send(
+            &handle,
+            shown,
+            wire::room_event::Kind::Change(wire::RoomChange {
+                selector_id: field.to_owned(),
+                seq: 1,
+                value: Some(wire::room_change::Value::Moment(value.to_owned())),
+            }),
+        ))
+    };
+    let shown = open(&handle, ROOM);
+    let shown = typed(&handle, &shown, 1, "Call the plumber");
+    let shown = tapped(&handle, &shown, "capture/key/remind");
+    assert!(
+        rendered(&shown).contains("Remind me today"),
+        "{}",
+        rendered(&shown)
+    );
+    let shown = tapped(&handle, &shown, "capture/key/date");
+    assert!(
+        rendered(&shown).contains("Pick a date"),
+        "{}",
+        rendered(&shown)
+    );
+    let shown = picked(&shown, "field/capture_day", "2026-12-03");
+    let shown = tapped(&handle, &shown, "capture/key/remind");
+    let page = rendered(&shown);
+    assert!(page.contains("Remind me Thu 3 Dec"), "{page}");
+    assert!(page.contains("Pick a time"), "{page}");
+    let shown = picked(&shown, "field/capture_time", "07:45");
+    let page = rendered(&shown);
+    assert!(page.contains("Remind at 07:45"), "{page}");
+    let _ = added(&handle, &shown);
+    assert_eq!(
+        task(&handle, "Call the plumber").due.as_deref(),
+        Some("2026-12-03T07:45")
+    );
 }
 
 #[test]
@@ -460,7 +505,7 @@ fn a_photo_and_a_link_staged_together_are_both_attached_after_return() {
 }
 
 #[test]
-fn the_add_tag_chip_on_a_reminders_details_opens_the_tag_field() {
+fn the_editors_more_details_holds_the_tag_field_and_details_only_reads() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "details-tag");
     let id = command(&handle, "task.add", json!({ "title": "Pay rent" }), "rent")["id"]
@@ -468,11 +513,113 @@ fn the_add_tag_chip_on_a_reminders_details_opens_the_tag_field() {
         .expect("an id")
         .to_owned();
     let shown = open(&handle, &format!("reminders/task/{id}"));
-    assert!(rendered(&shown).contains("Add a tag"));
+    let page = rendered(&shown);
+    assert!(!page.contains("Add a tag"), "{page}");
+    assert!(page.contains("#key/edit"), "{page}");
+    let shown = open(&handle, &format!("reminders/task/{id}/edit"));
+    let shown = expanded(&handle, &shown);
     let shown = tapped(&handle, &shown, "tag-field/open");
     assert!(
         rendered(&shown).contains("Find or create a tag"),
         "{}",
         rendered(&shown)
+    );
+}
+
+fn expanded(handle: &centraid_core::Handle, shown: &wire::RoomShown) -> wire::RoomShown {
+    last(send_all(
+        handle,
+        shown.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "field/more".to_owned(),
+            seq: 1,
+            value: Some(wire::room_change::Value::Flag(true)),
+        }),
+    ))
+}
+
+#[test]
+fn details_reads_the_facts_and_the_editor_saves_the_star_and_two_alerts() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "details-read");
+    let id = command(
+        &handle,
+        "task.add",
+        json!({ "title": "Pay rent", "due": "2020-01-03T09:00", "reminders": [1440] }),
+        "rent",
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let page = rendered(&open(&handle, &format!("reminders/task/{id}")));
+    for drawn in ["Due", "Repeat", "Alert", "1 day before", "Priority"] {
+        assert!(page.contains(drawn), "{drawn}:\n{page}");
+    }
+    assert!(!page.contains("Second alert"), "{page}");
+
+    let editor = open(&handle, &format!("reminders/task/{id}/edit"));
+    let shown = last(send_all(
+        &handle,
+        editor.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "field/star".to_owned(),
+            seq: 1,
+            value: Some(wire::room_change::Value::Flag(true)),
+        }),
+    ));
+    let shown = last(send_all(
+        &handle,
+        shown.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "field/alert2/choice".to_owned(),
+            seq: 2,
+            value: Some(wire::room_change::Value::Option("60".to_owned())),
+        }),
+    ));
+    tapped(&handle, &shown, "form/save");
+
+    let page = rendered(&open(&handle, &format!("reminders/task/{id}")));
+    assert!(page.contains("Second alert"), "{page}");
+    assert!(page.contains("starred"), "{page}");
+}
+
+#[test]
+fn the_date_row_holds_a_day_and_a_time_and_all_day_takes_the_time_away() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "date-row");
+    let id = command(
+        &handle,
+        "task.add",
+        json!({ "title": "Pay rent", "due": "2026-11-27T09:00" }),
+        "rent",
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let editor = open(&handle, &format!("reminders/task/{id}/edit"));
+    let page = rendered(&editor);
+    assert!(
+        page.contains(
+            "moment #field/due \"Date\" \"Tomorrow · 09:00\" day=\"Tomorrow\" time=\"09:00\""
+        ),
+        "{page}"
+    );
+    let all_day = last(send_all(
+        &handle,
+        editor.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "field/all_day".to_owned(),
+            seq: 1,
+            value: Some(wire::room_change::Value::Flag(true)),
+        }),
+    ));
+    let page = rendered(&all_day);
+    assert!(
+        page.contains("moment #field/due \"Date\" \"Tomorrow\" day=\"Tomorrow\" value"),
+        "{page}"
+    );
+    assert!(
+        page.contains("toggle #field/all_day \"All day\" on"),
+        "{page}"
     );
 }

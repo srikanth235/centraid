@@ -131,6 +131,7 @@ impl Phone {
             instance,
             wire::room_event::Kind::Tap(wire::RoomTap {
                 selector_id: selector_id.to_owned(),
+                ..Default::default()
             }),
         )
     }
@@ -324,7 +325,7 @@ fn without_a_model_the_chat_offers_the_download_on_wifi_or_mobile_data() {
     let composer = drawn.composer.expect("a disabled composer under the card");
     assert!(!composer.enabled);
     assert_eq!(composer.placeholder, "Ready after the download");
-    let mobile = action(&setup.actions, "Use mobile data instead")
+    let mobile = action(&setup.actions, "Use cellular instead")
         .selector_id
         .clone();
     action(&setup.actions, "Download on Wi‑Fi");
@@ -335,12 +336,12 @@ fn without_a_model_the_chat_offers_the_download_on_wifi_or_mobile_data() {
         .setup
         .expect("still setting up");
     assert_eq!(setup.phase(), wire::RoomChatPhase::AskMobileData);
-    assert_eq!(setup.title, "Use mobile data?");
+    assert_eq!(setup.title, "Use cellular?");
     assert!(!setup.size_label.is_empty());
     assert_eq!(
         setup.body,
         format!(
-            "The model is {}. Downloading it now uses that much of your mobile data.",
+            "The model is {}. Downloading it now uses that much of your cellular plan.",
             setup.size_label
         )
     );
@@ -424,7 +425,7 @@ fn a_question_streams_in_and_settles_with_the_row_under_the_latest_answer_and_a_
     let items: Vec<_> = menu.sections.iter().flat_map(|s| &s.items).collect();
     assert_eq!(
         items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
-        ["Rename", "Pin", "Delete"]
+        ["Rename", "Pin", "Move to trash"]
     );
     assert!(items[2].destructive);
 }
@@ -699,7 +700,7 @@ fn waiting_for_wifi_never_lets_the_transfer_use_mobile_data() {
     let setup = thread(shown.room.as_ref().expect("room"))
         .setup
         .expect("the offer shows");
-    let mobile = action(&setup.actions, "Use mobile data instead")
+    let mobile = action(&setup.actions, "Use cellular instead")
         .selector_id
         .clone();
     let asked = phone.tap(shown.instance, &mobile);
@@ -803,17 +804,20 @@ fn a_phone_holding_a_model_the_release_cannot_use_says_chat_needs_a_newer_one() 
     assert_eq!(setup.phase(), wire::RoomChatPhase::UpdateNeeded);
     assert_eq!(setup.title, "Chat needs a newer model");
     assert!(
-        setup
-            .body
-            .starts_with("This version can\u{2019}t use the model on this phone any more."),
+        setup.body.starts_with("This version needs a new model, "),
         "{}",
         setup.body
     );
     assert!(setup.size_label.is_empty());
-    assert!(setup.body.contains("The new one is "), "{}", setup.body);
-    assert!(setup.body.contains("MB;"), "{}", setup.body);
+    assert!(
+        setup
+            .body
+            .ends_with(" MB. The old one goes once it arrives."),
+        "{}",
+        setup.body
+    );
     action(&setup.actions, "Download on Wi\u{2011}Fi");
-    action(&setup.actions, "Use mobile data instead");
+    action(&setup.actions, "Use cellular instead");
 }
 
 /// Puts a working model on the phone, with a newer one on offer when `newer`; returns the file
@@ -995,7 +999,7 @@ fn a_repeating_events_card_names_the_day_the_answer_means() {
     let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
     let shown = phone.ask(&shown, "When is the plumber?");
     let metas: Vec<String> = answer(&shown).items.into_iter().map(|i| i.meta).collect();
-    assert_eq!(metas, ["Tue 1 December · 09:00–10:00"]);
+    assert_eq!(metas, ["Tue 1 Dec · 09:00–10:00"]);
 }
 
 #[test]
@@ -1051,11 +1055,11 @@ fn a_reopened_source_card_says_when_as_its_own_app_does() {
     assert_eq!(
         metas,
         [
-            "Tue 5 March",
-            "Tue 5 March · 17:00",
+            "5 Mar 2030",
+            "5 Mar 2030 · 17:00",
             "",
-            "Tue 5 March · 11:15–12:30 · Café Lume",
-            "Tue 5 March",
+            "5 Mar 2030 · 11:15–12:30 · Café Lume",
+            "5 Mar 2030",
             "Weekly · 07:00–08:00",
         ]
     );
@@ -1452,7 +1456,7 @@ fn the_drawer_lists_chats_by_date_marks_the_current_one_and_opens_by_replacing()
             .iter()
             .map(|i| i.label.as_str())
             .collect::<Vec<_>>(),
-        ["Rename", "Pin", "Delete"]
+        ["Rename", "Pin"]
     );
 
     let chat = open(h, "chat", true);
@@ -1518,12 +1522,12 @@ fn deleting_the_open_chat_leaves_for_a_new_one_and_offers_undo() {
     );
     let id = saved["thread_id"].as_str().unwrap();
     let detail = open(h, &format!("chat/{id}"), true);
-    let gone = first(tap(h, detail.instance, "thread/menu/delete"));
+    let gone = first(tap(h, detail.instance, "thread/menu/trash"));
     assert_eq!(gone.room.as_ref().unwrap().key, "chat");
     assert!(status_of(&gone).is_some_and(|line| !line.action_selector_id.is_empty()));
     assert_eq!(
         status_of(&gone).map(|line| line.sentence.clone()),
-        Some("Leave dates moved to trash".to_owned())
+        Some("“Leave dates” moved to trash".to_owned())
     );
     assert!(h.with_vault(|v| Ok(v.chat_threads(1)?)).unwrap().is_empty());
 }
@@ -1558,7 +1562,7 @@ fn the_drawer_keeps_chat_settings_at_the_foot_when_empty_and_when_full() {
 }
 
 #[test]
-fn the_empty_drawer_says_so_and_empty_chat_settings_say_so_too() {
+fn the_empty_drawer_says_so_and_empty_chat_settings_keep_the_trash_row() {
     use crate::room_support::{open, text};
     let phone = phone(false);
     let drawer = open(&phone.handle, "chat/threads", true);
@@ -1570,7 +1574,10 @@ fn the_empty_drawer_says_so_and_empty_chat_settings_say_so_too() {
     );
     let settings = open(&phone.handle, "chat/settings", false);
     let drawn = text(&settings);
-    assert!(drawn.contains("Nothing to manage yet."), "{drawn}");
+    assert!(
+        drawn.contains("Trash") && !drawn.contains("Delete all chats"),
+        "{drawn}"
+    );
     assert_eq!(
         settings.room.as_ref().unwrap().kind(),
         wire::RoomKind::PushedPage
@@ -1578,7 +1585,7 @@ fn the_empty_drawer_says_so_and_empty_chat_settings_say_so_too() {
 }
 
 #[test]
-fn unsent_draft_stays_in_the_open_room() {
+fn an_unsent_question_waits_in_its_chat() {
     let mut phone = phone(true);
     let _ = phone.open();
     let shown = phone.facts(wire::AssistNetwork::Wifi).unwrap();
@@ -1606,7 +1613,46 @@ fn unsent_draft_stays_in_the_open_room() {
         .unwrap()
         .draft
         .unwrap();
-    assert!(draft.value.is_empty());
+    assert_eq!(draft.value, "Unsent question");
+}
+
+#[test]
+fn chat_opens_on_the_chat_with_unsent_words() {
+    use crate::room_support::{command, open};
+    let phone = phone(true);
+    let id = command(
+        &phone.handle,
+        "thread.save_turn",
+        serde_json::json!({"turn":{"question":{"text":"Hello"},"answer":{"outcome":"answered","text":"Hi"}}}),
+        "saved",
+    )["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let _ = phone.facts(wire::AssistNetwork::Wifi);
+    let key = format!("chat/{id}");
+    let type_in = |shown: &wire::RoomShown, seq: u64, text: &str| {
+        let composer = thread(shown.room.as_ref().unwrap()).composer.unwrap();
+        phone.event(
+            shown.instance,
+            wire::room_event::Kind::Change(wire::RoomChange {
+                selector_id: composer.text_selector_id,
+                seq,
+                value: Some(wire::room_change::Value::Text(text.to_owned())),
+            }),
+        );
+    };
+    let shown = open(&phone.handle, &key, true);
+    type_in(&shown, 1, "And then");
+
+    let shown = open(&phone.handle, "chat", true);
+    assert_eq!(shown.room.as_ref().unwrap().key, key);
+    let composer = thread(shown.room.as_ref().unwrap()).composer.unwrap();
+    assert_eq!(composer.draft.unwrap().value, "And then");
+
+    type_in(&shown, 2, "");
+    let shown = open(&phone.handle, "chat", true);
+    assert_eq!(shown.room.as_ref().unwrap().key, "chat", "nothing waits");
 }
 
 #[test]
@@ -1768,12 +1814,8 @@ fn chat_settings_shows_the_model_only_with_one_and_the_chats_only_with_chats() {
     let phone = phone(false);
     let _ = phone.facts(wire::AssistNetwork::Wifi);
     let nothing = open(&phone.handle, "chat/settings", false);
-    assert!(section_labels(nothing.room.as_ref().unwrap()).is_empty());
-    assert!(
-        text(&nothing).contains("Nothing to manage yet."),
-        "{}",
-        text(&nothing)
-    );
+    assert_eq!(section_labels(nothing.room.as_ref().unwrap()), ["Chats"]);
+    assert!(!text(&nothing).contains("Delete all chats"));
 
     command(
         &phone.handle,
@@ -1785,7 +1827,8 @@ fn chat_settings_shows_the_model_only_with_one_and_the_chats_only_with_chats() {
     assert_eq!(section_labels(chats.room.as_ref().unwrap()), ["Chats"]);
     let drawn = text(&chats);
     assert!(
-        drawn.contains("Delete all chats") && drawn.contains("They move to Trash."),
+        drawn.contains("Delete all chats")
+            && drawn.contains("Deleted chats stay in Trash for 30 days."),
         "{drawn}"
     );
     assert!(!drawn.contains("Remove model"));

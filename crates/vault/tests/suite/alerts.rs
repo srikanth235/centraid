@@ -57,7 +57,7 @@ impl World {
         if outcome.status == CommandStatus::Executed {
             Ok(outcome.output)
         } else {
-            Err(outcome.reason.unwrap_or_default())
+            Err(crate::common::said(&outcome).unwrap_or_default())
         }
     }
 
@@ -277,8 +277,8 @@ fn a_reminder_goes_on_an_event_a_task_a_persons_date_or_a_locker_date_and_nowher
     let other = w.person(30, "Bob");
     refused(w.add(&other, Some(&birthday), None, 5), "not one of");
     refused(w.add(&item, None, None, 5), "names one of its date fields");
-    refused(w.add(&item, None, Some(&text), 5), "is not a date field");
-    refused(w.add(&item, None, Some(&sealed), 5), "is not a date field");
+    refused(w.add(&item, None, Some(&text), 5), "isn’t a date field");
+    refused(w.add(&item, None, Some(&sealed), 5), "isn’t a date field");
     refused(
         w.add(&item, Some(&birthday), None, 5),
         "not a person's date",
@@ -645,7 +645,7 @@ fn a_snooze_is_refused_where_there_is_no_alert_to_move() {
     );
     refused(
         json!({ "entity_id": event, "until": "2025-01-01T00:00:00Z" }),
-        "future",
+        "Choose a time later than now.",
     );
     refused(json!({ "entity_id": event, "until": "tomorrow" }), "until");
     w.sql(&format!(
@@ -653,7 +653,7 @@ fn a_snooze_is_refused_where_there_is_no_alert_to_move() {
     ));
     refused(json!({ "entity_id": task, "until": until }), "open task");
     w.ok("entity.trash", json!({ "id": event }));
-    refused(json!({ "entity_id": event, "until": until }), "trash");
+    refused(json!({ "entity_id": event, "until": until }), "Trash");
     assert_eq!(w.snoozes(), 0);
 }
 

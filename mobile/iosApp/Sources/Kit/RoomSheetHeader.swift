@@ -20,6 +20,7 @@ struct RoomSheetHeader: View {
             } else {
                 ViewThatFits(in: .horizontal) {
                     compactHeader
+                    betweenHeader
                     expandedHeader
                 }
             }
@@ -29,30 +30,26 @@ struct RoomSheetHeader: View {
         .padding(.bottom, 8)
     }
 
-    @ViewBuilder private var compactHeader: some View {
-        if let mark {
-            HStack(spacing: 12) {
-                CourtyardMark(mark, size: 40)
-                headerTitle.lineLimit(1)
-                Spacer(minLength: 0)
-                cancelButton
-            }
-        } else {
-            centredHeader
+    private var compactHeader: some View {
+        CenteredEditorHeader {
+            ZStack { cancelButton }
+            headline.lineLimit(1)
+            ZStack { saveButton }
         }
     }
 
-    private var centredHeader: some View {
-        CenteredEditorHeader {
-            ZStack { cancelButton }
-            headerTitle.lineLimit(1)
-            ZStack { saveButton }
+    /// A wide Save leaves no middle of the page for the title, which then stands in the middle of what is left.
+    private var betweenHeader: some View {
+        HStack(spacing: 6) {
+            cancelButton
+            headline.lineLimit(1).frame(maxWidth: .infinity)
+            saveKey(padding: 14)
         }
     }
 
     private var expandedHeader: some View {
         VStack(alignment: .leading, spacing: 12) {
-            headerTitle
+            headline
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 12) {
@@ -60,6 +57,13 @@ struct RoomSheetHeader: View {
                 Spacer(minLength: 0)
                 saveButton
             }
+        }
+    }
+
+    private var headline: some View {
+        HStack(spacing: 10) {
+            if let mark { CourtyardMark(mark, size: 32) }
+            headerTitle
         }
     }
 
@@ -88,13 +92,15 @@ struct RoomSheetHeader: View {
         }
     }
 
-    @ViewBuilder private var saveButton: some View {
+    private var saveButton: some View { saveKey(padding: 18) }
+
+    @ViewBuilder private func saveKey(padding: CGFloat) -> some View {
         if !save.saveLabel.isEmpty {
             Button { onTap(save.saveSelectorID) } label: {
                 Text(save.saveLabel)
                     .multilineTextAlignment(.center)
                     .kitType(.key)
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, padding)
                     .padding(.vertical, 8)
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
             }

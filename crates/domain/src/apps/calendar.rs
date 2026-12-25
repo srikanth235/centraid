@@ -297,15 +297,14 @@ impl CalendarRow {
 
 pub const TRASH: Read<Trashed> = trash!("calendar.trash", "'event', 'calendar'");
 
-/// The events that went to the trash with one calendar: the count its Trash row names.
-pub const TRASHED_CALENDAR_EVENTS: Read<i64> = read(
+/// Whether an imported file's event was already taken in, by its retry key.
+pub const ICS_SEEN: Read<i64> = read(
     ReadDecl {
-        name: "calendar.trashed_calendar_events",
+        name: "calendar.ics_seen",
         shape: Shape::Aggregate,
-        sql: "SELECT count(*) AS count FROM entity e INDEXED BY entity_by_home \
-              WHERE e.parent_id = :calendar_id AND e.kind = 'event' AND e.trashed_by = :calendar_id",
-        params: &[param("calendar_id", ParamTy::Id)],
-        reads: &["entity"],
+        sql: "SELECT count(*) AS count FROM action_key WHERE key = :key",
+        params: &[param("key", ParamTy::Text)],
+        reads: &["action_key"],
         across: &[],
         bound: 1,
         cursor: &[],
@@ -662,16 +661,16 @@ pub const PERSON_DATE_COUNTS_BY_MD: Read<PersonDateCount> = read(
 pub const CALENDARS: Read<CalendarRow> = read(
     ReadDecl {
         name: "calendar.calendars",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.id, e.title, c.color, c.icon \
               FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
-              WHERE c.kind = 'calendar' AND e.deleted_at IS NULL \
-              ORDER BY c.id ASC LIMIT 101",
+              WHERE c.kind = 'calendar' AND e.deleted_at IS NULL AND c.id > :after_id \
+              ORDER BY c.id ASC LIMIT :n",
         params: &[],
         reads: &[],
         across: &["grouping", "entity"],
-        bound: 100,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "after_id")],
     },
     CalendarRow::of,
 );
@@ -697,7 +696,7 @@ pub const CALENDAR_BY_ID: Read<CalendarRow> = read(
 pub const READS: &[ReadDecl] = &[
     EVENT_START.decl,
     TRASH.decl,
-    TRASHED_CALENDAR_EVENTS.decl,
+    ICS_SEEN.decl,
     TODAY_SHORT.decl,
     TODAY_LONG.decl,
     RANGE_SHORT.decl,

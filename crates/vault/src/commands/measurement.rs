@@ -222,7 +222,7 @@ fn origin_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         )
         .optional()?;
     Ok(match retired {
-        Some(true) => Some("That health store is not followed now.".to_owned()),
+        Some(true) => Some("That health app isn’t connected now.".to_owned()),
         None if origin_input(ctx, "cursor").is_none() => {
             Some(format!("There is no store `{reference}`: follow it first."))
         }
@@ -234,13 +234,11 @@ fn pre_record(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     if origin_input(ctx, "cursor").is_some() && origin_input(ctx, "device_id").is_none() {
         return Ok(Some(
-            "A cursor comes with the install that read it.".to_owned(),
+            "A `cursor` comes with the install that read it.".to_owned(),
         ));
     }
     if !is_live_person(connection, &subject(ctx)?)? {
-        return Ok(Some(
-            "There is no such person to record days for.".to_owned(),
-        ));
+        return Ok(Some("That person is no longer here.".to_owned()));
     }
     if let Some(sentence) = origin_refusal(ctx)? {
         return Ok(Some(sentence));
@@ -248,7 +246,7 @@ fn pre_record(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let mut seen = BTreeSet::new();
     for (day, metric, _) in days_of(ctx) {
         if !is_day(connection, &day)? {
-            return Ok(Some(format!("`{day}` is not a calendar day.")));
+            return Ok(Some("Enter a real date.".to_string()));
         }
         if let Some(sentence) = total_refusal(connection, &metric)? {
             return Ok(Some(sentence));
@@ -391,16 +389,16 @@ fn named_parts(
 fn pre_log(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     let Some((day, metric)) = named(ctx) else {
-        return Ok(Some("Name the day and the metric.".to_owned()));
+        return Ok(Some("Name the `day` and the `metric`.".to_owned()));
     };
     if let Some(sentence) = total_refusal(connection, &metric)? {
         return Ok(Some(sentence));
     }
     if !is_day(connection, &day)? {
-        return Ok(Some(format!("`{day}` is not a calendar day.")));
+        return Ok(Some("Enter a real date.".to_string()));
     }
     if !is_live_person(connection, &subject(ctx)?)? {
-        return Ok(Some("There is no such person.".to_owned()));
+        return Ok(Some("That person is no longer here.".to_owned()));
     }
     Ok(None)
 }
@@ -478,14 +476,14 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 fn pre_clear(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     let Some((day, metric)) = named(ctx) else {
-        return Ok(Some("Name the day and the metric.".to_owned()));
+        return Ok(Some("Name the `day` and the `metric`.".to_owned()));
     };
     let held: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3)",
         rusqlite::params![crate::id::parse_id_bytes(&subject(ctx)?)?, day, metric],
         |row| row.get(0),
     )?;
-    Ok((!held).then(|| format!("There is no {metric} figure for {day}.")))
+    Ok((!held).then(|| "Nothing is recorded for that day.".to_string()))
 }
 
 #[derive(serde::Deserialize)]

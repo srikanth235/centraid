@@ -14,9 +14,9 @@
 //! ## What the shell does
 //!
 //! It reports facts (`ShellFact`: the link at launch and on every change, a
-//! window the OS granted, the vaults held, a finished import or restore, an
-//! upload the OS finished) and performs generic effects (`ScheduleWindows`,
-//! `PassWindowDone`, `LongRun`, `StreamLibrary` and the off-thread door).
+//! window the OS granted, the vaults held, a finished restore) and performs
+//! generic effects (`ScheduleWindows`, `PassWindowDone`, `LongRun`,
+//! `StreamLibrary` and the off-thread door).
 
 pub mod conditions;
 pub mod conductor;

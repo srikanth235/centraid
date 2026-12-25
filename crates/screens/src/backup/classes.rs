@@ -38,6 +38,7 @@ fn theirs(device: &Destination, class: Class) -> Option<&ClassRow> {
 /// no longer knows this phone holds nothing this phone can count on.
 fn holds_whole(device: &Destination, class: Class, total: u64) -> bool {
     !device.pair_again
+        && !device.rolled_back
         && theirs(device, class).is_some_and(|row| {
             let whole = row.total.max(total);
             row.backed_up || (class != Class::Records && whole > 0 && row.held >= whole)
@@ -70,7 +71,14 @@ fn row(
         Class::Thumbnails => (words::backup_class_previews(locale), "Grid", "previews"),
         _ => (words::backup_class_originals(locale), "Image", "originals"),
     };
-    let detail = if !media {
+    let rolled_back = fed.iter().any(|device| device.rolled_back);
+    let damaged = fed.iter().any(|device| device.newest_damaged);
+    let withdrawn = rolled_back || damaged;
+    let detail = if !media && rolled_back {
+        backup_home::class_older_copy(locale)
+    } else if !media && damaged {
+        backup_home::row_damaged(locale)
+    } else if !media {
         match reading.last_ack_ms {
             Some(at) => fill(
                 &words::backup_dest_acked(locale),
@@ -78,9 +86,18 @@ fn row(
             ),
             None => words::backup_dest_acked_never(locale),
         }
-    } else if aggregate.total == 0 {
+    } else if aggregate.total == 0 && (class != Class::Originals || reading.photos_total == 0) {
         String::new()
-    } else if all || aggregate.held == aggregate.total {
+    } else if class == Class::Originals && reading.photos_total > 0 {
+        super::line::photos(locale, reading)
+            .filter(|_| !withdrawn)
+            .unwrap_or_else(|| {
+                fill(
+                    &words::backup_photos_all(locale, reading.photos_total),
+                    &[("count", &grouped(reading.photos_total))],
+                )
+            })
+    } else if all || withdrawn || aggregate.held == aggregate.total {
         counted(locale, class, aggregate.total)
     } else {
         // NO DEVICE HOLDS IT WHOLE: the most any holds.
@@ -94,7 +111,7 @@ fn row(
         let template = if class == Class::Thumbnails {
             words::backup_class_previews_part(locale)
         } else {
-            words::backup_class_originals_part(locale)
+            words::backup_class_files_part(locale)
         };
         fill(
             &template,
@@ -105,7 +122,7 @@ fn row(
         )
     };
     let card_says_so = reading.discovery_pending > 0 && reading.pending_writes == 0;
-    let mut notes = if media && !all && !card_says_so {
+    let mut notes = if media && !all && !withdrawn && !card_says_so {
         waiting_notes(locale, &aggregate, fed)
     } else {
         Vec::new()
@@ -126,10 +143,16 @@ fn row(
             )
         });
     }
-    if class == Class::Records && reading.pending_writes > 0 {
+    if class == Class::Records && reading.pending_writes > 0 && !withdrawn {
         notes.push(words::backup_pending_edits_note(locale));
     }
-    let (status, attention) = if all {
+    let unconfirmed = withdrawn
+        || fed
+            .iter()
+            .any(|device| device.pair_again && class == Class::Records);
+    let (status, attention) = if unconfirmed {
+        (backup_home::class_not_confirmed(locale), true)
+    } else if all {
         (words::backup_class_backed_up(locale), false)
     } else if media && reading.discovery_pending > 0 {
         (words::backup_discovery_status(locale), false)
@@ -154,18 +177,18 @@ fn row(
     }
 }
 
-/// "1,240 photos", "1,282 photos and files".
+/// "1,240 previews", "12 files".
 fn counted(locale: Locale, class: Class, count: u64) -> String {
     let template = if class == Class::Thumbnails {
         words::backup_class_previews_count(locale, count)
     } else {
-        words::backup_class_originals_count(locale, count)
+        words::backup_class_files(locale, count)
     };
     fill(&template, &[("count", &grouped(count))])
 }
 
 /// What waits and why. A wait on the backup device, or on its refusal, names the device the member
-/// gave it ("184 waiting for Office Mac"); the card's callout says what to do about it.
+/// gave it ("Waiting for Office Mac"); the card's callout says what to do about it.
 fn waiting_notes(locale: Locale, aggregate: &ClassRow, fed: &[&Destination]) -> Vec<String> {
     use wire::WaitReason as R;
     let mut reasons: Vec<&(i32, u64)> = aggregate
@@ -176,23 +199,19 @@ fn waiting_notes(locale: Locale, aggregate: &ClassRow, fed: &[&Destination]) -> 
     reasons.sort_by_key(|(reason, _)| super::line::reason_rank(*reason));
     reasons
         .into_iter()
-        .map(|(reason, count)| {
-            let count = grouped(*count);
-            match (R::try_from(*reason), fed.first()) {
+        .map(
+            |(reason, count)| match (R::try_from(*reason), fed.first()) {
                 (Ok(R::Gateway | R::Refused | R::RefusedOther | R::TooLarge), Some(device)) => {
                     fill(
                         &backup_home::device_waiting(locale),
-                        &[
-                            ("count", &count),
-                            ("name", &super::line::device_name(locale, device)),
-                        ],
+                        &[("name", &super::line::device_name(locale, device))],
                     )
                 }
                 _ => fill(
-                    &super::line::row_words(locale, *reason),
-                    &[("count", &count)],
+                    &super::line::waiting_words(locale, *reason, *count),
+                    &[("count", &grouped(*count))],
                 ),
-            }
-        })
+            },
+        )
         .collect()
 }

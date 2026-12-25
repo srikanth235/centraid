@@ -24,10 +24,12 @@ pub struct FakeShell {
     pub synced: BTreeMap<String, String>,
     pub synced_works: bool,
     pub refuse_listing: Option<wire::SecretStore>,
-    pub synchronizing: bool,
-    pub restores_after_setup: bool,
+    pub synced_accepts: bool,
     /// A device store that takes no write: every set and delete answers `ok: false`.
     pub refuse_device_writes: bool,
+    /// Device stores set aside, oldest first, as they were.
+    pub set_aside: Vec<BTreeMap<String, String>>,
+    pub refuse_set_aside: bool,
 }
 
 impl Default for FakeShell {
@@ -37,9 +39,10 @@ impl Default for FakeShell {
             synced: BTreeMap::new(),
             synced_works: true,
             refuse_listing: None,
-            synchronizing: true,
-            restores_after_setup: true,
+            synced_accepts: true,
             refuse_device_writes: false,
+            set_aside: Vec::new(),
+            refuse_set_aside: false,
         }
     }
 }
@@ -61,6 +64,18 @@ impl FakeShell {
                     return wire::SecretAnswer::default();
                 }
                 let synced_store = op.store == wire::SecretStore::Synced as i32;
+                if matches!(Op::try_from(op.op), Ok(Op::SetAside)) {
+                    let unreadable = self.refuse_listing == Some(wire::SecretStore::Device);
+                    let moved = !(synced_store || unreadable && self.refuse_set_aside);
+                    if moved && unreadable {
+                        self.set_aside.push(std::mem::take(&mut self.device));
+                        self.refuse_listing = None;
+                    }
+                    return wire::SecretAnswer {
+                        ok: moved,
+                        ..Default::default()
+                    };
+                }
                 if synced_store
                     && !self.synced_works
                     && !matches!(Op::try_from(op.op), Ok(Op::List | Op::Get))
@@ -310,6 +325,7 @@ impl Driver {
     ) -> Self {
         let mut config = centraid_core::ShelfConfig::new(dir);
         config.dev_seed = dev_seed.map(str::to_owned);
+        config.pkarr_relays = Some(Vec::new());
         Self::fronting(runtime, shelf, CoreConfig::fronting(config), prepare)
     }
 
@@ -323,7 +339,9 @@ impl Driver {
         shelf: &std::sync::Arc<crate::vault::Shelf>,
         dir: &std::path::Path,
     ) -> Self {
-        let config = CoreConfig::fronting(centraid_core::ShelfConfig::new(dir)).without_vault();
+        let mut config = centraid_core::ShelfConfig::new(dir);
+        config.pkarr_relays = Some(Vec::new());
+        let config = CoreConfig::fronting(config).without_vault();
         Self::fronting(
             runtime,
             shelf,
@@ -519,8 +537,7 @@ impl Driver {
                 }
                 Some(wire::effect::Kind::SyncedProbe(_)) => {
                     wire::effect_result::Outcome::SyncedStatus(wire::SyncedSecretsStatus {
-                        synchronizing: shell.synchronizing,
-                        restores_after_setup: shell.restores_after_setup,
+                        accepts: shell.synced_accepts,
                     })
                 }
                 _ => unreachable!("only plumbing effects are picked"),
@@ -569,15 +586,15 @@ impl Driver {
         }
     }
 
-    /// The settings view for an open instance.
+    /// The transfer view for an open instance.
     ///
     /// # Panics
     /// When the instance is closed or shows another view.
     #[must_use]
-    pub fn settings_view(&self, instance: u64) -> &wire::SettingsState {
+    pub fn transfer_view(&self, instance: u64) -> &wire::TransferView {
         match &self.views[&instance].kind {
-            Some(wire::view_state::Kind::Settings(view)) => view,
-            other => panic!("instance {instance} does not show settings: {other:?}"),
+            Some(wire::view_state::Kind::Transfer(view)) => view,
+            other => panic!("instance {instance} does not show a transfer: {other:?}"),
         }
     }
 }

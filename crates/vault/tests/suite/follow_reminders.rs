@@ -261,3 +261,26 @@ fn a_read_that_lost_most_of_the_list_trashes_none_of_its_reminders() {
     let told = follow(&w, json!(all[..2]), true);
     assert_eq!(told["trashed"].as_i64(), Some(4), "{told}");
 }
+
+#[test]
+fn the_phones_own_list_is_named_by_where_it_comes_from_and_a_members_name_stands() {
+    let w = World::new("remind_list_name");
+    let read = |label: &str| {
+        w.ok(
+            "follow.reminders",
+            json!({ "origin": { "ref": "list:1", "label": label, "device_id": "phone-1" },
+                    "complete": true, "records": [rec("r1", "Milk", json!({}))] }),
+        )
+    };
+    let title = || w.one::<String>("SELECT title FROM entity WHERE kind = 'task_list'", &[]);
+    read("Reminders");
+    assert_eq!(title(), "iPhone Reminders");
+    read("Errands");
+    assert_eq!(title(), "Errands");
+    read("Reminders");
+    assert_eq!(title(), "iPhone Reminders");
+    let list = w.one::<String>("SELECT parent_id FROM entity WHERE title = 'Milk'", &[]);
+    w.ok("entity.retitle", json!({ "id": list, "title": "House" }));
+    read("Errands");
+    assert_eq!(title(), "House");
+}

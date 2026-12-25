@@ -6,7 +6,7 @@ private struct ChatSelection: Identifiable {
     let text: String
 }
 
-/// Chat's conversation (`PartChatThread`, `Chat*` boards): the plain page with the member's words in
+/// Chat's conversation (`PartChatThread`, `Chat*` boards): the page with the member's words in
 /// tinted bubbles and the answers as prose, then the composer pinned above the shell's band. Rust states
 /// every word, selector and state; this draws them and keeps the reader where they are.
 struct RoomChatThreadBlock: View {
@@ -32,6 +32,7 @@ struct RoomChatThreadBlock: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.roomTyping) private var typing
 
     private static let bottomID = "chat-bottom"
     private static let scrollSpace = "chat-scroll"
@@ -60,11 +61,15 @@ struct RoomChatThreadBlock: View {
     private var emptyCanvas: Bool { thread.messages.isEmpty && !thread.hasEarlier }
 
     var body: some View {
-        Group {
-            if emptyCanvas {
-                emptyBody.safeAreaInset(edge: .bottom, spacing: 0) { foot(nil) }
-            } else {
-                threadBody
+        ScrollViewReader { proxy in
+            Group {
+                if emptyCanvas { emptyBody } else { threadBody(proxy) }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                foot(emptyCanvas ? nil : {
+                    layout.held = false
+                    withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                })
             }
         }
         .sheet(item: $selection) { item in
@@ -86,18 +91,15 @@ struct RoomChatThreadBlock: View {
             }
         }
         .onChange(of: dictation.listening) { _, listening in if listening { reader.stop() } }
-        .onAppear {
-            draft = ChatDraft.appear(remote: thread.composer.draft.value, acceptedSeq: thread.composer.draft.acceptedSeq, sync: &sync)
-        }
-        .onChange(of: thread.composer.draft.value) { _, remote in adoptDraft(remote) }
-        .onChange(of: thread.composer.draft.acceptedSeq) { _, _ in adoptDraft(thread.composer.draft.value) }
-        // A refused question can come back before a frame drew the cleared draft: the same words, a later count.
-        .onChange(of: thread.composer.draft.rev) { _, _ in adoptDraft(thread.composer.draft.value) }
+        .onAppear(perform: appearDraft)
+        .onChange(of: thread.composer.draft) { _, _ in takeDraft() }
     }
 
     /// A new chat: the greeting centred in what the foot leaves free; during setup it stands in the upper
     /// part with the starters right under it.
     private var startersInPage: Bool { thread.hasSetup || typeSize.isAccessibilitySize }
+
+    private var setupInPage: Bool { thread.hasSetup && typeSize.isAccessibilitySize }
 
     private var emptyBody: some View {
         GeometryReader { geometry in
@@ -105,6 +107,7 @@ struct RoomChatThreadBlock: View {
                 VStack(spacing: 0) {
                     if startersInPage {
                         if thread.hasGreeting { ChatGreetingView(greeting: thread.greeting).padding(.top, thread.hasSetup ? 48 : 24) }
+                        if setupInPage { ChatSetupCard(setup: thread.setup, onTap: onTap).padding(.top, 28) }
                         ChatStartersView(starters: thread.starters, onTap: onTap).padding(.top, 28)
                         Spacer(minLength: 0)
                     } else {
@@ -113,7 +116,7 @@ struct RoomChatThreadBlock: View {
                         Spacer(minLength: 0)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, CentraidGeometry.pageMargin)
                 .padding(.bottom, 8)
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
@@ -121,69 +124,62 @@ struct RoomChatThreadBlock: View {
         }
     }
 
-    private var threadBody: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    if thread.hasEarlier {
-                        ChatReplyChips(choices: [thread.earlier], onTap: onTap)
-                    }
-                    ForEach(thread.messages[..<tailStart], id: \.key) { message in
+    private func threadBody(_ proxy: ScrollViewProxy) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if thread.hasEarlier {
+                    ChatReplyChips(choices: [thread.earlier], onTap: onTap)
+                }
+                ForEach(thread.messages[..<tailStart], id: \.key) { message in
+                    ChatMessageView(message: message, env: environment).equatable().id(message.key)
+                }
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(thread.messages[tailStart...], id: \.key) { message in
                         ChatMessageView(message: message, env: environment).id(message.key)
                     }
-                    VStack(alignment: .leading, spacing: 16) {
-                        ForEach(thread.messages[tailStart...], id: \.key) { message in
-                            ChatMessageView(message: message, env: environment).id(message.key)
-                        }
-                    }
-                    .background(GeometryReader { geometry in
-                        Color.clear.preference(key: ChatTextEndKey.self, value: geometry.frame(in: .named(Self.scrollSpace)).maxY)
-                    })
-                    .frame(minHeight: padLastExchange ? max(0, viewportHeight - 32) : 0, alignment: .top)
-                    Color.clear.frame(height: 1).id(Self.bottomID)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(GeometryReader { geometry in
+                    Color.clear.preference(key: ChatTextEndKey.self, value: geometry.frame(in: .named(Self.scrollSpace)).maxY)
+                })
+                .frame(minHeight: padLastExchange ? max(0, viewportHeight - 32) : 0, alignment: .top)
+                if setupInPage { ChatSetupCard(setup: thread.setup, onTap: onTap) }
+                Color.clear.frame(height: 1).id(Self.bottomID)
             }
-            .coordinateSpace(name: Self.scrollSpace)
-            .background(GeometryReader { geometry in
-                Color.clear
-                    .onAppear { measured(geometry.size.height, geometry.safeAreaInsets.top) }
-                    .onChange(of: geometry.size.height) { _, height in measured(height, geometry.safeAreaInsets.top) }
-                    .onChange(of: geometry.safeAreaInsets.top) { _, top in measured(geometry.size.height, top) }
-            })
-            .onPreferenceChange(ChatTextEndKey.self) { edge in
-                layout.edge = edge
-                refreshBottom()
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .onAppear {
-                knownQuestion = ChatThreadScroll.lastQuestionKey(thread.messages)
+            .padding(.horizontal, CentraidGeometry.pageMargin)
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .coordinateSpace(name: Self.scrollSpace)
+        .background(GeometryReader { geometry in
+            Color.clear
+                .onAppear { measured(geometry.size.height, geometry.safeAreaInsets.top) }
+                .onChange(of: geometry.size.height) { _, height in measured(height, geometry.safeAreaInsets.top) }
+                .onChange(of: geometry.safeAreaInsets.top) { _, top in measured(geometry.size.height, top) }
+        })
+        .onPreferenceChange(ChatTextEndKey.self) { edge in
+            layout.edge = edge
+            refreshBottom()
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .onAppear {
+            knownQuestion = ChatThreadScroll.lastQuestionKey(thread.messages)
+            proxy.scrollTo(Self.bottomID, anchor: .bottom)
+        }
+        .onChange(of: thread.messages.last?.text) { _, _ in
+            if ChatThreadScroll.followsBottom(atBottom: atBottom, held: layout.held, streaming: thread.messages.last?.streaming == true) {
                 proxy.scrollTo(Self.bottomID, anchor: .bottom)
             }
-            .onChange(of: thread.messages.last?.text) { _, _ in
-                if ChatThreadScroll.followsBottom(atBottom: atBottom, held: layout.held, streaming: thread.messages.last?.streaming == true) {
-                    proxy.scrollTo(Self.bottomID, anchor: .bottom)
-                }
-            }
-            .onChange(of: ChatThreadScroll.lastQuestionKey(thread.messages)) { _, key in
-                guard let key, key != knownQuestion else { return }
-                land(key, proxy)
-            }
-            .onChange(of: thread.composer.streaming) { _, streaming in
-                if streaming, let key = ChatThreadScroll.lastQuestionKey(thread.messages) { land(key, proxy) }
-            }
-            .onChange(of: thread.messages.first?.key) { previous, _ in
-                if let previous, thread.messages.contains(where: { $0.key == previous }) {
-                    proxy.scrollTo(previous, anchor: layout.topAnchor)
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                foot {
-                    layout.held = false
-                    withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
-                }
+        }
+        .onChange(of: ChatThreadScroll.lastQuestionKey(thread.messages)) { _, key in
+            guard let key, key != knownQuestion else { return }
+            land(key, proxy)
+        }
+        .onChange(of: thread.composer.streaming) { _, streaming in
+            if streaming, let key = ChatThreadScroll.lastQuestionKey(thread.messages) { land(key, proxy) }
+        }
+        .onChange(of: thread.messages.first?.key) { previous, _ in
+            if let previous, thread.messages.contains(where: { $0.key == previous }) {
+                proxy.scrollTo(previous, anchor: layout.topAnchor)
             }
         }
     }
@@ -223,13 +219,13 @@ struct RoomChatThreadBlock: View {
                 ChatStartersView(starters: thread.starters, onTap: onTap)
             }
             if thread.hasBanner { ChatBannerView(banner: thread.banner, onTap: onTap) }
-            if thread.hasSetup { ChatSetupCard(setup: thread.setup, onTap: onTap) }
+            if thread.hasSetup, !setupInPage { ChatSetupCard(setup: thread.setup, onTap: onTap) }
             if thread.hasComposer { composerArea(thread.composer) }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.top, 4)
         .padding(.bottom, 8)
-        .background(Surface.plainPage.opacity(0.94).ignoresSafeArea(edges: .bottom))
+        .pageFoot()
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 latestKey(toLatest)
@@ -277,11 +273,6 @@ struct RoomChatThreadBlock: View {
                 endVoice()
             }
         } else {
-            let edit: @MainActor (String) -> Void = { next in
-                guard next != draft else { return }
-                draft = next
-                callbacks.change(composer.textSelectorID, sync.nextSeq(), .text(next))
-            }
             ChatComposerView(
                 text: Binding(get: { draft }, set: { edit($0) }),
                 words: .init(
@@ -303,10 +294,7 @@ struct RoomChatThreadBlock: View {
                         && !composer.streaming && composer.attachments.isEmpty && !pending && composer.enabled
                 ),
                 dictation: dictation,
-                onSend: {
-                    onTap(composer.sendSelectorID)
-                    draft = ChatDraft.afterSend(draft: draft, streaming: composer.streaming)
-                },
+                onSend: send,
                 onStop: { if !composer.stopSelectorID.isEmpty { onTap(composer.stopSelectorID) } },
                 onPhoto: { onTap(composer.attachSelectorID) },
                 onVoice: {
@@ -352,9 +340,8 @@ struct RoomChatThreadBlock: View {
                 return
             }
             waiting = true
-            draft = text
-            callbacks.change(thread.composer.textSelectorID, sync.nextSeq(), .text(text))
-            onTap(thread.composer.sendSelectorID)
+            edit(text)
+            send()
         })
     }
 
@@ -373,11 +360,35 @@ struct RoomChatThreadBlock: View {
         }
     }
 
-    private func adoptDraft(_ remote: String) {
-        if sync.shouldAdopt(remoteValue: remote, acceptedSeq: thread.composer.draft.acceptedSeq, localText: draft) {
-            draft = remote
-        }
+    private func edit(_ next: String) {
+        guard next != draft else { return }
+        draft = next
+        callbacks.change(thread.composer.textSelectorID, sync.send(next), .text(next))
+        holdDraft()
     }
+
+    /// The question leaves the field at once, and counts: an answer to its letters does not bring it back.
+    private func send() {
+        draft = ""
+        callbacks.send(thread.composer.sendSelectorID, thread.composer.textSelectorID, sync.send(""))
+        holdDraft()
+    }
+
+    private func appearDraft() {
+        if let held = typing?.fields[thread.composer.textSelectorID] { sync = held }
+        let shown = sync.appear(remoteValue: thread.composer.draft.value, acceptedSeq: thread.composer.draft.acceptedSeq)
+        draft = shown.text
+        holdDraft()
+        if let again = shown.again { callbacks.change(thread.composer.textSelectorID, again, .text(shown.text)) }
+    }
+
+    private func takeDraft() {
+        let remote = thread.composer.draft
+        if let taken = sync.take(remote.value, acceptedSeq: remote.acceptedSeq, shown: draft) { draft = taken }
+        holdDraft()
+    }
+
+    private func holdDraft() { typing?.fields[thread.composer.textSelectorID] = sync }
 }
 
 private final class ChatLayoutBox {
@@ -446,13 +457,6 @@ private struct ChatSelectTextSheet: View {
 enum ChatShare {
     @MainActor
     static func present(_ text: String) {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
-        var controller = scene?.windows.first(where: \.isKeyWindow)?.rootViewController
-        while let next = controller?.presentedViewController { controller = next }
-        guard let controller else { return }
-        let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
-        sheet.popoverPresentationController?.sourceView = controller.view
-        controller.present(sheet, animated: true)
+        FrontPage.present(UIActivityViewController(activityItems: [text], applicationActivities: nil))
     }
 }

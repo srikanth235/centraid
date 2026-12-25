@@ -239,7 +239,7 @@ mod tests {
                 out.status,
                 CommandStatus::Executed,
                 "{name}: {:?}",
-                out.reason
+                out.detail
             );
             out.output
         }

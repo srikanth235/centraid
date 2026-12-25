@@ -119,7 +119,9 @@ fn a_home_the_origin_names_is_the_kind_its_system_fills_and_is_kept() {
         .try_run(FILES, f.pass_input(named(&other), &[], true))
         .expect_err("another home is refused");
     assert!(
-        error.to_string().contains("already fills another home"),
+        error
+            .to_string()
+            .contains("already connected somewhere else"),
         "{error}"
     );
 }

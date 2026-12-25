@@ -89,6 +89,8 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("backup-screen").waitForExistence(timeout: 15))
         XCTAssertFalse(app.el("home-setup").exists)
         XCTAssertFalse(app.el("tile/calendar").exists)
+        XCTAssertFalse(app.el("tab/home").exists)
+        XCTAssertFalse(app.el("band/search").exists)
         audit(app, mode: "backup-focused", screen: "Backup")
         settle(mode: "backup-focused")
     }
@@ -158,8 +160,8 @@ final class AccessibilityAuditTests: XCTestCase {
             }
             audit(app, mode: mode, screen: root.name)
             if root.more, app.el("band/more").exists {
-                let month = app.el("header/month")
-                let rootHeader = root.name == "Calendar" && month.exists ? month : app.el("kit-header-title")
+                let period = app.el("header/period")
+                let rootHeader = root.name == "Calendar" && period.exists ? period : app.el("kit-header-title")
                 let rootTitle = rootHeader.label
                 XCTAssertFalse(rootTitle.isEmpty, "\(root.name) root has a title before opening More")
                 app.el("band/more").tap()
@@ -649,7 +651,7 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("key/add").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Reminders$", "^New reminder$", "^Today", "^Scheduled", "^All", "^Starred", "^Completed", "^My lists", "^Home$", "^Reminders, current place$", "^More$"],
+            ["^Reminders$", "^New reminder$", "^Today", "^Scheduled", "^All", "^Starred", "^My lists", "^New list$", "^Completed", "^Home$", "^Reminders, current place$", "^More$"],
             flow: "reminders room"
         )
     }
@@ -721,10 +723,10 @@ final class AccessibilityAuditTests: XCTestCase {
     @MainActor func testFocusOrderBackupPair() throws {
         let app = launch(textSize: nil)
         try open(app, tile: nil, id: "tab/backup")
-        XCTAssertTrue(app.el("backup-add-destination").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.el("backup-card-action").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Backup$", "^Not backed up yet$", "^This phone holds the only copy of your vault\\.$", "^Pair a backup device$", "^To pair$"],
+            ["^Backup$", "^Not backed up yet$", "^This phone holds the only copy of your vault\\.$", "^Pair a backup device$", "^Set up your computer"],
             flow: "Backup room"
         )
     }
@@ -1173,27 +1175,27 @@ final class AccessibilityAuditTests: XCTestCase {
     /// with no element (elementDetection, frame zero). No whole screen is excused.
     private static let sheetExemptions: [Exemption] = [
         // CALENDAR MORE. Proof: light-Calendar-More.png, dark-Calendar-More.png, accessibility-xxxl-Calendar-More.png.
-        Exemption(screen: "Calendar More", type: .contrast, id: nil, label: "^(Calendar|Connect Calendar)$", exactScreen: true),
-        Exemption(screen: "Calendar More", type: .textClipped, id: nil, label: "^(Calendar|Connect Calendar|Changes on your phone come in\\. Nothing here is written back\\.|Events from a calendar file)$", exactScreen: true),
+        Exemption(screen: "Calendar More", type: .contrast, id: nil, label: "^(Calendar|Connect iPhone Calendar)$", exactScreen: true),
+        Exemption(screen: "Calendar More", type: .textClipped, id: nil, label: "^(Calendar|Connect iPhone Calendar|Not connected|Events from a calendar file)$", exactScreen: true),
         // REMINDERS MORE. Proof: light-Reminders-More.png, dark-Reminders-More.png, accessibility-xxxl-Reminders-More.png.
         Exemption(screen: "Reminders More", type: .contrast, id: nil, label: "^(Export)$", exactScreen: true),
-        Exemption(screen: "Reminders More", type: .textClipped, id: nil, label: "^(30 days, then erased|Export|Connect Reminders|Changes on your phone come in\\. Nothing here is written back\\.)$", exactScreen: true),
+        Exemption(screen: "Reminders More", type: .textClipped, id: nil, label: "^(30 days, then erased|Export|Connect iPhone Reminders|Not connected)$", exactScreen: true),
         // NOTES MORE. Proof: light-Notes-More.png, dark-Notes-More.png, accessibility-xxxl-Notes-More.png.
         Exemption(screen: "Notes More", type: .contrast, id: nil, label: "^(Export|Import|Trash)$", exactScreen: true),
         Exemption(screen: "Notes More", type: .textClipped, id: nil, label: "^(30 days, then erased|Export|Import|Every tag and its notes)$", exactScreen: true),
         // PEOPLE MORE. Proof: light-People-More.png, dark-People-More.png, accessibility-xxxl-People-More.png.
         Exemption(screen: "People More", type: .contrast, id: nil, label: "^(Export|Import|Lists)$", exactScreen: true),
-        Exemption(screen: "People More", type: .textClipped, id: nil, label: "^(30 days, then erased|Export|Import|Lists|Connect Contacts|Changes on your phone come in\\. Nothing here is written back\\.)$", exactScreen: true),
+        Exemption(screen: "People More", type: .textClipped, id: nil, label: "^(30 days, then erased|Export|Import|Lists|Connect iPhone Contacts|Not connected)$", exactScreen: true),
         // DOCS MORE. Proof: light-Docs-More.png, dark-Docs-More.png, accessibility-xxxl-Docs-More.png.
         Exemption(screen: "Docs More", type: .contrast, id: nil, label: "^(Connected folders)$", exactScreen: true),
         Exemption(screen: "Docs More", type: .elementDetection, id: "", label: "^$", frame: { f, _ in f == .zero }, exactScreen: true),
-        Exemption(screen: "Docs More", type: .textClipped, id: nil, label: "^(30 days, then erased|Connect a folder|Connected folders|Changes on your phone come in\\. Nothing here is written back\\.|Folders read from Files)$", exactScreen: true),
+        Exemption(screen: "Docs More", type: .textClipped, id: nil, label: "^(30 days, then erased|Choose a folder|Connected folders|Brings in files\\. Nothing is sent back\\.|Folders read from Files)$", exactScreen: true),
         // DOCS ADD. Proof: light-Docs-Add.png, dark-Docs-Add.png, accessibility-xxxl-Docs-Add.png.
         Exemption(screen: "Docs Add", type: .contrast, id: nil, label: "^(Add to Docs|Follow a folder|New folder|New text document|Scan a document|Upload a file)$", exactScreen: true),
         Exemption(screen: "Docs Add", type: .elementDetection, id: "", label: "^$", frame: { f, _ in f == .zero }, exactScreen: true),
         Exemption(screen: "Docs Add", type: .textClipped, id: nil, label: "^(Add to Docs|Follow a folder|New folder|New text document|Scan a document|Upload a file)$", exactScreen: true),
         // HEALTH MORE. Proof: light-Health-More.png, dark-Health-More.png, accessibility-xxxl-Health-More.png.
-        Exemption(screen: "Health More", type: .textClipped, id: nil, label: "^(30 days, then erased|Daily totals and workouts as a spreadsheet|Connect Health|Changes on your phone come in\\. Nothing here is written back\\.|Weight, blood pressure, glucose)$", exactScreen: true),
+        Exemption(screen: "Health More", type: .textClipped, id: nil, label: "^(30 days, then erased|Daily totals and workouts as a spreadsheet|Connect Health|Not connected|Weight, blood pressure, glucose)$", exactScreen: true),
         Exemption(screen: "Health More", type: .elementDetection, id: "", label: "^$", frame: { f, _ in f == .zero }, exactScreen: true),
         // MONEY MORE. Proof: light-Money-More.png, dark-Money-More.png, accessibility-xxxl-Money-More.png.
         Exemption(screen: "Money More", type: .contrast, id: nil, label: "^(Import statement|Accounts)$", exactScreen: true),
@@ -1358,6 +1360,7 @@ final class AccessibilityAuditTests: XCTestCase {
                 continue
             }
             let visibleFrame = target.frame
+            let judged = viewport.contains(visibleFrame) ? viewport : aboveBar(viewport)
             let proofScreenshot = app.screenshot()
             let proofTree = Data(app.debugDescription.utf8)
 
@@ -1370,7 +1373,7 @@ final class AccessibilityAuditTests: XCTestCase {
                     if snapshot?.identifier == record.identifier,
                        snapshot?.label == record.label,
                        snapshot?.elementType.rawValue == record.elementType,
-                       viewport.contains(issueFrame) {
+                       judged.contains(issueFrame) {
                         matchingVisibleIssues.append((issueFrame, issue.detailedDescription))
                     }
                     return true
@@ -1442,6 +1445,9 @@ final class AccessibilityAuditTests: XCTestCase {
         return ContrastVerification(retained: visible, visibleConfirmed: visibleConfirmed)
     }
 
+    /// A page fades out above its bar; words are judged once scrolled clear of both.
+    private static let fadeAboveBar: CGFloat = 32
+
     @MainActor private func contentViewport(_ app: XCUIApplication, scroll: XCUIElement) -> CGRect {
         let appFrame = app.frame
         let scrollFrame = scroll.frame.intersection(appFrame)
@@ -1450,11 +1456,13 @@ final class AccessibilityAuditTests: XCTestCase {
             .max { $0.frame.maxY < $1.frame.maxY }
         let navigationBottom = navigationBar.map { $0.frame.maxY } ?? scrollFrame.minY
         let top = max(scrollFrame.minY, navigationBottom)
+        let bar = app.el("band/home")
+        let bottom = bar.exists && app.hittable(bar) ? min(scrollFrame.maxY, bar.frame.minY - Self.fadeAboveBar) : scrollFrame.maxY
         return CGRect(
             x: scrollFrame.minX,
             y: top,
             width: scrollFrame.width,
-            height: max(0, scrollFrame.maxY - top)
+            height: max(0, bottom - top)
         )
     }
 
@@ -1514,7 +1522,12 @@ final class AccessibilityAuditTests: XCTestCase {
             return lhs.frame.minY < rhs.frame.minY
         }
         guard let element = ranked.first else { return nil }
-        return ScrollAnchor(element: element, identifier: element.identifier, label: element.label, frame: element.frame)
+        let named = NSPredicate(format: "identifier == %@ AND label == %@", element.identifier, element.label)
+        let byName = scroll.descendants(matching: element.elementType).matching(named).firstMatch
+        return ScrollAnchor(
+            element: byName.frame == element.frame ? byName : element,
+            identifier: element.identifier, label: element.label, frame: element.frame
+        )
     }
 
     @MainActor private func scrollToVisible(
@@ -1533,13 +1546,20 @@ final class AccessibilityAuditTests: XCTestCase {
             let distance = moveContentUp
                 ? reference.maxY - viewport.maxY
                 : viewport.minY - reference.minY
-            dragScroll(scroll, contentUp: moveContentUp, fraction: distance / max(viewport.height, 1) + 0.03)
+            dragScroll(scroll, contentUp: moveContentUp, distance: distance + viewport.height * 0.03)
             _ = waitForStableHierarchy(app)
             let current = element.frame
-            guard frameDistance(previous, current) >= 0.5 else { return false }
+            guard frameDistance(previous, current) >= 0.5 else {
+                return !current.isEmpty && aboveBar(viewport).contains(current)
+            }
             previous = current
         }
         return false
+    }
+
+    /// The end of a page stands just above the bar and scrolls no further.
+    private func aboveBar(_ viewport: CGRect) -> CGRect {
+        CGRect(x: viewport.minX, y: viewport.minY, width: viewport.width, height: viewport.height + Self.fadeAboveBar)
     }
 
     @MainActor private func restoreScrollAnchor(
@@ -1555,7 +1575,7 @@ final class AccessibilityAuditTests: XCTestCase {
             guard !frame.isEmpty else { return false }
             let moveContentUp = frame.minY > anchor.frame.minY
             let distance = abs(frame.minY - anchor.frame.minY)
-            dragScroll(scroll, contentUp: moveContentUp, fraction: distance / max(viewport.height, 1))
+            dragScroll(scroll, contentUp: moveContentUp, distance: distance)
             _ = waitForStableHierarchy(app)
             let current = anchor.element.frame
             guard frameDistance(previous, current) >= 0.5 else { return false }
@@ -1564,12 +1584,16 @@ final class AccessibilityAuditTests: XCTestCase {
         return false
     }
 
-    @MainActor private func dragScroll(_ scroll: XCUIElement, contentUp: Bool, fraction: CGFloat) {
-        let travel = min(max(fraction, 0.003), 0.5)
+    /// A shorter drag is a tap to iOS, and a longer one scrolls by what is left after it.
+    private static let dragSlop: CGFloat = 10
+
+    @MainActor private func dragScroll(_ scroll: XCUIElement, contentUp: Bool, distance: CGFloat) {
+        let travel = min((distance + Self.dragSlop) / max(scroll.frame.height, 1), 0.5)
         let startY: CGFloat = contentUp ? 0.75 : 0.25
         let endY = contentUp ? startY - travel : startY + travel
-        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
-        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
+        let margin = 12 / max(scroll.frame.width, 1)
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: margin, dy: startY))
+        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: margin, dy: endY))
         start.press(forDuration: 0.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
     }
 

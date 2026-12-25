@@ -58,6 +58,7 @@ fn is_chat_reachable_action(decl: &ActionDecl, op: &str) -> bool {
             "restore_version"
                 | "confirm_match"
                 | "dismiss_match"
+                | "reconsider_match"
                 | "mark_gone"
                 | "keep_here"
                 | "set_avatar"
@@ -117,6 +118,8 @@ fn is_chat_hidden_field(name: &str, has_id_slot: bool) -> bool {
             | "anchor"
             | "position"
             | "reminders"
+            | "defer_collect"
+            | "limit"
     )
 }
 
@@ -291,6 +294,7 @@ fn action_gloss(decl: &ActionDecl, op: &str) -> String {
         "workout.log" => "log physical exercise or workout session".to_owned(),
         "reading.add" => "log health vital or body metric reading".to_owned(),
         "measurement.log" => "log body weight or measurement".to_owned(),
+        "category.delete" | "workout_kind.add" => String::new(),
         _ => match decl.qualifier {
             Some(q) => format!("{} {} ({})", decl.verb.replace('_', " "), decl.kind, q),
             None => format!("{} {}", decl.verb.replace('_', " "), decl.kind),

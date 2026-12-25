@@ -585,6 +585,7 @@ CREATE TABLE edge (
   label_key   BLOB NOT NULL DEFAULT x'' CHECK (length(label_key) IN (0, 16)),
   label_id    BLOB GENERATED ALWAYS AS (nullif(label_key, x'')) VIRTUAL REFERENCES entity(id) ON DELETE CASCADE,
   from_filing INTEGER NOT NULL DEFAULT 0 CHECK (from_filing = 0 OR (from_filing = 1 AND rel = 'attached')),
+  from_text   INTEGER NOT NULL DEFAULT 0 CHECK (from_text = 0 OR (from_text = 1 AND rel = 'tagged')),
   position    REAL,
   anchor      TEXT CHECK (anchor IS NULL OR (json_valid(anchor) AND json_type(anchor) IS 'object' AND json_type(anchor, '$.v') IS 'integer' AND coalesce(json_extract(anchor, '$.v'), 0) >= 1)),
   created_at  INTEGER NOT NULL CHECK (created_at >= 0),

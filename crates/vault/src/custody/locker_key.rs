@@ -426,6 +426,21 @@ pub struct SealedItemCell {
     pub key_id: Option<String>,
 }
 
+pub struct HeldItem {
+    pub item_type: String,
+    pub title: String,
+    pub fields: Vec<HeldField>,
+}
+
+pub struct HeldField {
+    pub id: String,
+    pub field_key: Option<String>,
+    pub label: String,
+    pub kind: String,
+    pub text: Option<String>,
+    pub cell: SealedItemCell,
+}
+
 impl crate::file::Vault {
     /// THE LIVE LOCKER GENERATION'S ID, naming one if the vault has none —
     /// ids only, never material (#1047, Q-1047-11).
@@ -607,6 +622,55 @@ impl crate::file::Vault {
                 })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             Ok(ids)
+        })
+    }
+
+    /// Every live item with its fields, for the core to tell what a file would add twice. Secrets
+    /// come as ciphertext; the core opens only the ones it has to compare.
+    ///
+    /// # Errors
+    /// A failed read.
+    pub fn locker_held_items(&self) -> crate::error::Result<Vec<HeldItem>> {
+        self.read(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT i.id, l.type, i.title, f.id, f.field_key, f.label, f.kind,
+                        f.value_text, f.value_sealed, f.key_id
+                   FROM locker_item l
+                   JOIN entity i ON i.id = l.id
+                   LEFT JOIN locker_item_field f ON f.item_id = l.id AND f.kind != 'file'
+                  WHERE i.deleted_at IS NULL
+                  ORDER BY l.id",
+            )?;
+            let mut rows = statement.query([])?;
+            let mut held: Vec<(String, HeldItem)> = Vec::new();
+            while let Some(row) = rows.next()? {
+                let id = crate::id::get_id(row, 0)?;
+                if held.last().is_none_or(|(last, _)| *last != id) {
+                    held.push((
+                        id,
+                        HeldItem {
+                            item_type: row.get(1)?,
+                            title: row.get(2)?,
+                            fields: Vec::new(),
+                        },
+                    ));
+                }
+                let Some((_, item)) = held.last_mut() else {
+                    continue;
+                };
+                if row.get_ref(3)? == rusqlite::types::ValueRef::Null {
+                    continue;
+                }
+                item.fields.push(HeldField {
+                    id: crate::id::get_id(row, 3)?,
+                    field_key: row.get(4)?,
+                    label: row.get(5)?,
+                    kind: row.get(6)?,
+                    text: row.get(7)?,
+                    cell: cell_of(row.get(8)?, row.get(9)?),
+                });
+            }
+            Ok(held.into_iter().map(|(_, item)| item).collect())
         })
     }
 

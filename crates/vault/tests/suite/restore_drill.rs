@@ -81,7 +81,7 @@ fn add_a_chat_with_versions(rig: &Rig) {
             outcome.status,
             centraid_vault::CommandStatus::Executed,
             "{name}: {:?}",
-            outcome.reason
+            outcome.detail
         );
         outcome.output
     };
@@ -418,7 +418,7 @@ fn add_reminders(rig: &Rig) {
             outcome.status,
             centraid_vault::CommandStatus::Executed,
             "{:?}",
-            outcome.reason
+            outcome.detail
         );
     }
 }

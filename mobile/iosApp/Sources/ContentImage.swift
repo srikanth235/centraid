@@ -16,6 +16,8 @@ struct ContentImage: View {
     var targetEdge: CGFloat = 768
     /// Fitted whole, for a document's page at the head of its page; filled and clipped otherwise.
     var fit = false
+    /// A hairline around a white page, which nothing else sets off from a white card.
+    var edged = false
 
     private struct Source: Equatable {
         let path: String?
@@ -38,6 +40,7 @@ struct ContentImage: View {
                 Image(uiImage: loaded.image)
                     .resizable()
                     .aspectRatio(contentMode: fit ? .fit : .fill)
+                    .overlay { if edged { Rectangle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline) } }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             } else {
@@ -49,11 +52,11 @@ struct ContentImage: View {
             loaded = nil
             guard let source else { return }
             var image: UIImage?
-            if let path = source.path {
-                image = await ImageCache.shared.image(at: path)
-            }
-            if image == nil, !Task.isCancelled, let asset = source.asset, !asset.isEmpty {
+            if let asset = source.asset, !asset.isEmpty {
                 image = await ImageCache.shared.image(forAsset: asset, targetEdge: source.edge)
+            }
+            if image == nil, !Task.isCancelled, let path = source.path {
+                image = await ImageCache.shared.image(at: path)
             }
             guard !Task.isCancelled, let image else { return }
             loaded = (source, image)
@@ -77,7 +80,7 @@ final class ImageCache {
     static let shared = ImageCache()
 
     private let cache = NSCache<NSString, UIImage>()
-    private let files = DispatchQueue(label: "dev.centraid.image-files", qos: .userInitiated)
+    private let files = DispatchQueue(label: "org.centraid.image-files", qos: .userInitiated)
     private var generation = 0
 
     private init() {
@@ -140,7 +143,7 @@ final class ImageCache {
                     targetSize: CGSize(width: edge, height: edge),
                     contentMode: .aspectFit,
                     options: options
-                ) { image, info in
+                ) { @Sendable image, info in
                     guard info?[PHImageResultIsDegradedKey] as? Bool != true else { return }
                     request.finish(image)
                 }

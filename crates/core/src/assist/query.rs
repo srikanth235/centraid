@@ -199,7 +199,7 @@ fn prepare<'s>(
                         .salience_ring
                         .iter()
                         .find(|e| &e.handle == name && !e.deleted)
-                        .ok_or("That record is no longer available.")?;
+                        .ok_or("That item is no longer here.")?;
                     if catalog(&ent.kind)?.id == kind.id {
                         p.omitted.push(hex::encode(row_key(kind, &ent.entity_id)?));
                     }
@@ -3796,10 +3796,10 @@ pub(super) fn grounded_cards(
                 .salience_ring
                 .iter()
                 .find(|e| e.handle == *h && !e.deleted)
-                .ok_or("That item is no longer available.")?;
+                .ok_or("That item is no longer here.")?;
             trusted_card(conn, &ent.kind, &ent.entity_id)?
                 .map(|c| vec![c])
-                .ok_or_else(|| "That item is unavailable.".into())
+                .ok_or_else(|| "That item is no longer here.".into())
         }
         _ => Err("Choose an item or a search result.".into()),
     }

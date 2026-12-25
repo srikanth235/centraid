@@ -178,7 +178,7 @@ fn attach_index(
         let hex = zeroize::Zeroizing::new(format_raw_hex_key(key));
         connection.execute("ATTACH DATABASE ?1 AS ix KEY ?2", [index, hex.as_str()])?;
     } else {
-        connection.execute("ATTACH DATABASE ?1 AS ix", [index])?;
+        connection.execute("ATTACH DATABASE ?1 AS ix KEY ''", [index])?;
     }
     Ok(())
 }
@@ -468,6 +468,7 @@ pub struct Vault {
     /// `connection` so Rust always drops it first.
     snapshot: RefCell<Option<Connection>>,
     connection: Held,
+    pub(crate) ledgers: crate::backup::state::LedgerPool,
     path: PathBuf,
     schema_version: i64,
     clock: Box<dyn Clock>,
@@ -1022,6 +1023,7 @@ impl Vault {
         Ok(Self {
             snapshot: RefCell::new(None),
             connection: Held(RefCell::new(Some(connection))),
+            ledgers: crate::backup::state::LedgerPool::beside(&path),
             path,
             schema_version,
             clock,

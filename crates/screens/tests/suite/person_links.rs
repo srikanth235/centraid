@@ -1,5 +1,5 @@
-//! One picker links an item to a person (and a Locker item to an account, a place or a person):
-//! a tap adds the link, a tap on one already linked takes it off, and the search narrows the list.
+//! The picker of people puts them on a document with Done and takes them off again. "Link to…" adds
+//! a link with a tap and takes one off with another.
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::rooms::RoomCtx as _;
@@ -41,7 +41,7 @@ fn people_on(handle: &centraid_core::Handle, id: &str, rel: &str) -> Vec<String>
 }
 
 #[test]
-fn the_person_picker_searches_adds_and_takes_a_link_off_with_one_tap() {
+fn the_person_picker_searches_and_done_puts_a_person_on_and_takes_them_off() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "person-picker");
     handle
@@ -75,7 +75,7 @@ fn the_person_picker_searches_adds_and_takes_a_link_off_with_one_tap() {
             _ => None,
         })
         .expect("the search form");
-    assert!(field.save.is_none(), "{drawn}");
+    assert!(field.save.is_some(), "Done saves the ticks: {drawn}");
     let search = &field.fields[0];
     assert_eq!(
         search.label, "",
@@ -101,6 +101,7 @@ fn the_person_picker_searches_adds_and_takes_a_link_off_with_one_tap() {
 
     let picker = open(&handle, &route, false);
     tap(&handle, picker.instance, &format!("pick/{maya}"));
+    tap(&handle, picker.instance, "form/save");
     assert_eq!(people_on(&handle, DOC, "about"), vec![maya.clone()]);
 
     let picker = open(&handle, &route, false);
@@ -110,6 +111,7 @@ fn the_person_picker_searches_adds_and_takes_a_link_off_with_one_tap() {
         "a person already linked wears a mark: {drawn}"
     );
     tap(&handle, picker.instance, &format!("pick/{maya}"));
+    tap(&handle, picker.instance, "form/save");
     assert!(
         people_on(&handle, DOC, "about").is_empty(),
         "a tap on a linked person takes the link off"
@@ -141,7 +143,7 @@ fn a_locker_item_is_linked_by_hand_to_an_account_a_place_or_a_person() {
     let detail = open(&handle, &format!("locker/item/{ITEM}"), false);
     let drawn = text(&detail);
     assert!(
-        drawn.contains("Linked to") && drawn.contains("Add link"),
+        drawn.contains("section #section/linked \"Linked\"") && drawn.contains("Link to…"),
         "{drawn}"
     );
 
@@ -232,4 +234,114 @@ fn an_empty_touch_tab_keeps_its_filter_key_beside_add() {
         drawn.contains("filter clear=#filter/clear") && drawn.contains("Add person"),
         "{drawn}"
     );
+}
+
+#[test]
+fn what_is_about_a_person_is_listed_from_a_folder_too_and_opens() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "person-vault-rows");
+    handle
+        .open_own_bytes(dir.path().join("vault.bytes"))
+        .expect("the byte store opens");
+    command(
+        &handle,
+        "document.create_text",
+        json!({ "id": DOC, "title": "Lease", "body_text": "Terms.", "media_type": "text/plain" }),
+        "create-doc",
+    );
+    let folder = command(
+        &handle,
+        "container.create",
+        json!({ "kind": "folder", "title": "Home papers" }),
+        "create-folder",
+    )["id"]
+        .as_str()
+        .expect("the folder")
+        .to_owned();
+    command(
+        &handle,
+        "entity.move",
+        json!({ "ids": [DOC], "parent": folder }),
+        "move-doc",
+    );
+    let maya = person(&handle, "Maya");
+    command(
+        &handle,
+        "edge.add",
+        json!({ "from": DOC, "to": maya, "rel": "about" }),
+        "about",
+    );
+
+    let page = open(&handle, &format!("person/{maya}"), false);
+    assert!(text(&page).contains("In your vault"), "{}", text(&page));
+    let opened = first(tap(&handle, page.instance, &format!("with/{DOC}")));
+    assert_eq!(opened.room.expect("a room").key, format!("docs/doc/{DOC}"));
+}
+
+#[test]
+fn a_documents_tag_is_drawn_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "doc-tag-once");
+    handle
+        .open_own_bytes(dir.path().join("vault.bytes"))
+        .expect("the byte store opens");
+    command(
+        &handle,
+        "document.create_text",
+        json!({ "id": DOC, "title": "Lease", "body_text": "Terms.", "media_type": "text/plain" }),
+        "create-doc",
+    );
+    command(
+        &handle,
+        "tag.add",
+        json!({ "ids": [DOC], "label": "Household" }),
+        "tag-doc",
+    );
+
+    let page = open(&handle, &format!("docs/doc/{DOC}"), false);
+    let drawn = text(&page);
+    assert_eq!(drawn.matches("Household").count(), 1, "{drawn}");
+}
+
+#[test]
+fn any_item_links_to_any_other_from_its_page_or_menu_and_locker_is_not_offered() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "link-anything");
+    let id = |made: serde_json::Value| made["id"].as_str().expect("id").to_owned();
+    let dinner = id(command(
+        &handle,
+        "event.propose",
+        json!({ "title": "Dinner", "starts": "2026-11-26T19:00", "ends": "2026-11-26T20:00",
+                "timing": "floating" }),
+        "dinner",
+    ));
+    let note = id(command(
+        &handle,
+        "note.create",
+        json!({ "title": "Menu ideas", "body": "Soup" }),
+        "note",
+    ));
+    command(
+        &handle,
+        "locker.add_item",
+        json!({ "item_id": ITEM, "title": "Menu login", "type": "login" }),
+        "locker",
+    );
+    let page = open(&handle, &format!("calendar/event/{dinner}"), false);
+    let drawn = text(&page);
+    assert!(
+        drawn.contains("#menu/link-to") && drawn.contains("#link/add"),
+        "{drawn}"
+    );
+
+    let picker = open(&handle, &format!("person-link/linked/{dinner}"), false);
+    let drawn = text(&picker);
+    assert!(drawn.contains("Menu ideas"), "{drawn}");
+    assert!(!drawn.contains("Menu login"), "Locker stays out: {drawn}");
+    assert!(!drawn.contains(&format!("pick/{dinner}")), "{drawn}");
+    tap(&handle, picker.instance, &format!("pick/{note}"));
+    let drawn = text(&open(&handle, &format!("calendar/event/{dinner}"), false));
+    assert!(drawn.contains(&format!("#linked/{note}")), "{drawn}");
+    let shown = text(&open(&handle, &format!("notes/note/{note}/linked"), false));
+    assert!(shown.contains(&format!("#linked/{dinner}")), "{shown}");
 }

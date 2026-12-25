@@ -19,7 +19,7 @@ impl Screen for TimerScreen {
             })),
         };
         match event.kind {
-            Some(E::Settings(_)) => {
+            Some(E::Transfer(_)) => {
                 self.pending = true;
                 ctx.start_timer("finish", Duration::from_millis(100));
                 vec![
@@ -49,7 +49,7 @@ impl Screen for TimerScreen {
 
     fn view(&self, _: &Ctx) -> wire::ViewState {
         wire::ViewState {
-            kind: Some(wire::view_state::Kind::Settings(wire::SettingsState {
+            kind: Some(wire::view_state::Kind::Transfer(wire::TransferView {
                 title: if self.pending { "pending" } else { "ready" }.to_owned(),
                 ..Default::default()
             })),
@@ -82,7 +82,7 @@ fn root(driver: &Driver) -> u64 {
 fn starting_opens_and_draws_the_root() {
     let mut driver = driver();
     driver.start();
-    assert_eq!(driver.settings_view(root(&driver)).title, "ready");
+    assert_eq!(driver.transfer_view(root(&driver)).title, "ready");
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn the_runtime_delivers_effects_in_order_and_fires_the_timer() {
     let mut driver = driver();
     driver.start();
     let id = root(&driver);
-    let update = driver.send(id, E::Settings(Default::default()));
+    let update = driver.send(id, E::Transfer(Default::default()));
     let asked: Vec<_> = update
         .effects
         .iter()
@@ -103,7 +103,7 @@ fn the_runtime_delivers_effects_in_order_and_fires_the_timer() {
             wire::effect::Kind::Haptic(_)
         ]
     ));
-    assert_eq!(driver.settings_view(id).title, "pending");
+    assert_eq!(driver.transfer_view(id).title, "pending");
     driver.effects.clear();
     driver.pump(Duration::from_millis(600));
     assert_eq!(driver.effects.len(), 1);
@@ -111,7 +111,7 @@ fn the_runtime_delivers_effects_in_order_and_fires_the_timer() {
         &driver.effects[0].effect.as_ref().unwrap().kind,
         Some(wire::effect::Kind::Haptic(_))
     ));
-    assert_eq!(driver.settings_view(id).title, "ready");
+    assert_eq!(driver.transfer_view(id).title, "ready");
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn a_failed_effect_cancels_the_timer() {
     let mut driver = driver();
     driver.start();
     let id = root(&driver);
-    driver.send(id, E::Settings(Default::default()));
+    driver.send(id, E::Transfer(Default::default()));
     driver.effects.drain(1..);
     driver.answer_effect(wire::effect_result::Outcome::Failed(wire::EffectFailed {
         reason: "denied".to_owned(),
@@ -128,7 +128,7 @@ fn a_failed_effect_cancels_the_timer() {
     }));
     driver.pump(Duration::from_millis(400));
     assert!(driver.effects.is_empty());
-    assert_eq!(driver.settings_view(id).title, "ready");
+    assert_eq!(driver.transfer_view(id).title, "ready");
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn a_late_effect_reply_cannot_reach_the_screen_underneath() {
         route: Some(route()),
     }));
     let instance = driver.navigation.as_ref().unwrap().tabs[0].entries[1].instance;
-    driver.send(instance, E::Settings(Default::default()));
+    driver.send(instance, E::Transfer(Default::default()));
     driver.nav(wire::nav_event::Kind::Popped(wire::NavPopped {
         tab: "test".to_owned(),
         instance,
@@ -189,7 +189,7 @@ fn a_late_effect_reply_cannot_reach_the_screen_underneath() {
     let reply = driver.answer_effect(wire::effect_result::Outcome::Failed(Default::default()));
     assert!(reply.views.is_empty());
     assert!(reply.effects.is_empty());
-    assert_eq!(driver.settings_view(root(&driver)).title, "ready");
+    assert_eq!(driver.transfer_view(root(&driver)).title, "ready");
     for (id, kind) in [
         (instance, E::Appeared(Default::default())),
         (

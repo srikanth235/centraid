@@ -9,6 +9,7 @@ blob.stage
 budget.set
 budget.set_carry
 category.add
+category.delete
 checkpoint.record
 concept.merge
 container.create
@@ -69,6 +70,7 @@ locker.counts
 locker.duplicate_item
 locker.edit_item
 locker.export
+locker.import
 locker.mark_unlock_failed
 locker.mark_unlocked
 locker.mark_used
@@ -154,9 +156,11 @@ txn.export_csv
 txn.export_json
 txn.import
 txn.link_transfer
+txn.reconsider_match
 txn.split
 txn.unlink_transfer
 vault.export_all
 vault.rename
 workout.edit
 workout.log
+workout_kind.add

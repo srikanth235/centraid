@@ -5,15 +5,17 @@ Use the [deployment guide](../README.md) to install the binary or run the contai
 ## First pairing
 
 ```sh
-centraid-gateway serve --data-dir "$HOME/centraid-gateway"
+centraid-gateway serve
 ```
 
-On a fresh directory, the gateway creates its identity and prints a short pairing code and QR code. Keep them private. On the phone, open **Backup → Add backup device** and enter the code or scan the QR. Check that the safety number matches the one printed by the running gateway.
+`serve` and `pair` keep their data in `~/centraid-gateway`. Give `--data-dir` (or set `CENTRAID_GATEWAY_DATA_DIR`) to use another directory, and give both commands the same one.
 
-The [pairing secret](../../crates/gateway/src/rules/limits.rs) is single-use and expires after one hour. To get a fresh code while the gateway runs, open another terminal and use the same directory.
+On a fresh directory, the gateway creates its identity and prints a short pairing code and QR code. Keep them private. On the phone, open **Backup → Pair a backup device** and enter the code or scan the QR. Check that the safety number matches the one printed by the running gateway.
+
+The [pairing secret](../../crates/gateway/src/rules/limits.rs) is single-use and expires after one hour. To get a fresh code while the gateway runs, open another terminal. The other commands still take the directory.
 
 ```sh
-centraid-gateway pair --data-dir "$HOME/centraid-gateway"
+centraid-gateway pair
 centraid-gateway health --data-dir "$HOME/centraid-gateway"
 ```
 

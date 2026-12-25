@@ -56,6 +56,8 @@ final class ShellModel: ObservableObject {
     /// THE VAULT FILE IS DAMAGED (`CENTRAID_VAULT_DAMAGED` at open): no core exists, so the root
     /// draws `VaultDamagedView` in place of bare paper. Set once, at launch.
     @Published private(set) var vaultDamaged = false
+    /// The core did not open for any other reason: the root says so and offers to try again.
+    @Published private(set) var vaultUnopened = false
     /// A restore reopen succeeded and Home has yet to be told to enter the restore entry.
     private var restoreAsked = false
     /// The instance Rust opened for each Rust entry on `path`, by entry token.
@@ -101,11 +103,9 @@ final class ShellModel: ObservableObject {
         }
     }
 
-    /// THE SCHEME THE WINDOW IS HELD TO, or nil to follow the phone: Home's
-    /// `scheme` (R-CHROME-7), which Rust keeps in the Keychain.
-    @Published var preferredScheme: ColorScheme?
-    /// Bumped on each open of the Backup place: `BackupHomeView` scrolls to its top.
-    @Published var backupScrollTop = 0
+    /// THE SCHEME THE WINDOW IS HELD TO, or nil to follow the phone (R-CHROME-7). Rust keeps the
+    /// choice beside the vault, which opens after the first frame, so the last one is drawn until then.
+    @Published private(set) var preferredScheme = LastAppearance.scheme
     /// REOPEN FOR RESTORE: the single place the core's `restoreDamaged` key is sent. The damaged
     /// screen's button calls it: open again over the same shelf with the key, and on success attach
     /// the core and let Home enter the Rust restore entry. If the open fails again the damaged
@@ -130,6 +130,28 @@ final class ShellModel: ObservableObject {
         }
     }
 
+    func openCore() {
+        let directory = Self.vaultDirectory
+        let configuration = Core.Configuration(shelf: directory, devSeed: Self.devSeedHex)
+        vaultUnopened = false
+        Task.detached(priority: .userInitiated) {
+            do {
+                NotificationStartupTrace.mark(.coreOpenStarted)
+                let core = try Core.open(configuration)
+                NotificationStartupTrace.mark(.coreOpenCompleted)
+                VaultFileProtection.secure(directory: directory)
+                await MainActor.run { ShellModel.shared.attach(core) }
+            } catch Core.Failure.vaultDamaged {
+                NSLog("centraid: the vault is damaged")
+                await MainActor.run { ShellModel.shared.vaultDamaged = true }
+            } catch {
+                NotificationStartupTrace.mark(.coreOpenCompleted, succeeded: false)
+                NSLog("centraid: the core did not open: %@", String(describing: error))
+                await MainActor.run { ShellModel.shared.vaultUnopened = true }
+            }
+        }
+    }
+
     /// THE LINK AND THE CHARGER, reported to the pass scheduler (`PassFacts.swift`).
     private let links = LinkReporter()
     private var enteredBackground: NotificationObservation?
@@ -147,23 +169,8 @@ final class ShellModel: ObservableObject {
         // (`VaultFileProtection` names every one, R-1029-8).
         let directory = Self.vaultDirectory
         VaultFileProtection.secure(directory: directory)
-        let configuration = Core.Configuration(shelf: directory, devSeed: Self.devSeedHex)
-        Task.detached(priority: .userInitiated) {
-            do {
-                NotificationStartupTrace.mark(.coreOpenStarted)
-                let core = try Core.open(configuration)
-                NotificationStartupTrace.mark(.coreOpenCompleted)
-                VaultFileProtection.secure(directory: directory)
-                await MainActor.run { ShellModel.shared.attach(core) }
-            } catch Core.Failure.vaultDamaged {
-                NSLog("centraid: the vault is damaged")
-                await MainActor.run { ShellModel.shared.vaultDamaged = true }
-            } catch {
-                NotificationStartupTrace.mark(.coreOpenCompleted, succeeded: false)
-                // The screen stays on its ground; nothing here can word it.
-                NSLog("centraid: the core did not open: %@", String(describing: error))
-            }
-        }
+        LaunchHandoff.shared.hadVault = VaultLoading.hasVault(in: directory)
+        openCore()
         enteredBackground = NotificationObservation(NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification,
             object: nil,
@@ -302,6 +309,7 @@ final class ShellModel: ObservableObject {
         }
         roomStore.onOpenScreenRoute = { [weak self] route in self?.open(route) }
         roomStore.onAppearanceChanged = { [weak self] scheme in
+            LastAppearance.scheme = scheme
             if self?.preferredScheme != scheme { self?.preferredScheme = scheme }
         }
         screens = store
@@ -353,14 +361,21 @@ final class ShellModel: ObservableObject {
         }
     }
 
-    /// Chat is a room, not a stack of the screen runtime, which refuses to select it.
+    /// Chat is a room, not a stack of the screen runtime, which refuses to select it. The rooms wait under
+    /// Backup with whatever was in front, so Home also opens Home.
     func selectBandPlace(_ id: String) {
-        guard id == RustScreens.chatTab else {
+        switch id {
+        case RustScreens.chatTab:
+            leaveBackup()
+            Task { await rooms?.open(key: RustScreens.chatTab) }
+        case RustScreens.homeTab:
+            Task {
+                await rooms?.open(key: RustScreens.homeTab, root: true)
+                screens?.selectTab(id)
+            }
+        default:
             screens?.selectTab(id)
-            return
         }
-        leaveBackup()
-        Task { await rooms?.open(key: RustScreens.chatTab) }
     }
 
     /// Rooms draw under the Backup place, so one opened from there needs Home in front.
@@ -387,9 +402,14 @@ final class ShellModel: ObservableObject {
         return value
     }
 
+    static func isBackupRoot(_ route: Centraid_Core_V1_Route) -> Bool {
+        guard case .backupHome(let home)? = route.args else { return false }
+        return home == Centraid_Core_V1_BackupHomeRoute()
+    }
+
     /// Push a route Rust built onto the shell's stack (a row's `route`).
     func open(_ route: Centraid_Core_V1_Route) {
-        if case .backupHome(let home)? = route.args, home.gatewayID.isEmpty {
+        if Self.isBackupRoot(route) {
             screens?.selectTab(RustScreens.backupTab)
             return
         }
@@ -475,15 +495,6 @@ final class ShellModel: ObservableObject {
         screens?.popped(tab: old.tab, instance: instance)
     }
 
-    /// `words.show` finished: "I'VE SAVED IT" quiets the recovery key's warning
-    /// (R-ONBOARD-10), so the Backup place reads again.
-    func wordsShowFinished() {
-        guard let screens, let backup = screens.entries(of: RustScreens.backupTab).first?.instance else { return }
-        var event = Centraid_Core_V1_BackupHomeEvent()
-        event.retry = .init()
-        screens.send(backup, .backupHome(event))
-    }
-
     // MARK: Lifecycle
 
     /// THE APP CAME FORWARD OR LEFT: Rust hears it (the Locker relocks on leaving,
@@ -503,5 +514,20 @@ final class ShellModel: ObservableObject {
                 await self.rooms?.refreshWidgetSnapshots()
             }
         }
+    }
+}
+
+enum LastAppearance {
+    private static let key = "centraid.appearance"
+
+    static var scheme: ColorScheme? {
+        get {
+            switch UserDefaults.standard.string(forKey: key) {
+            case "light": .light
+            case "dark": .dark
+            default: nil
+            }
+        }
+        set { UserDefaults.standard.set(newValue.map { $0 == .dark ? "dark" : "light" }, forKey: key) }
     }
 }

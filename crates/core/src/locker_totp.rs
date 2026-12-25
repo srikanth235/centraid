@@ -3,6 +3,7 @@
 
 const PERIOD_SECONDS: u64 = 30;
 const DIGITS: u32 = 6;
+const MIN_SEED_BYTES: usize = 8;
 const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 /// Decode a base32 seed; whitespace, `=` padding and `-` grouping are ignored, case is folded.
@@ -112,6 +113,7 @@ fn code_with(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SeedRefusal {
     NotASeed,
+    TooShort,
     CounterBased,
     Unsupported,
 }
@@ -121,13 +123,14 @@ impl SeedRefusal {
     pub const fn sentence(self) -> &'static str {
         match self {
             Self::NotASeed => {
-                "That is not a one-time-code setup key. Paste the key or the otpauth:// link the site showed."
+                "That isn’t a one-time-code setup key. Paste the key or the otpauth:// link the site showed."
             }
+            Self::TooShort => "That key is too short.",
             Self::CounterBased => {
-                "That link is for counter-based codes, which Locker does not make. Ask the site for a time-based code."
+                "Locker can’t make counter-based codes. Ask the site for a time-based code."
             }
             Self::Unsupported => {
-                "That link asks for a code Locker does not make: only six digits every thirty seconds, with SHA-1."
+                "Locker can’t make that kind of code. Ask the site for six digits every thirty seconds, with SHA-1."
             }
         }
     }
@@ -148,7 +151,9 @@ pub fn seed_of(entry: &str) -> Result<String, SeedRefusal> {
     } else {
         entry.to_owned()
     };
-    base32_decode(&secret).ok_or(SeedRefusal::NotASeed)?;
+    if base32_decode(&secret).ok_or(SeedRefusal::NotASeed)?.len() < MIN_SEED_BYTES {
+        return Err(SeedRefusal::TooShort);
+    }
     Ok(secret
         .chars()
         .filter(|character| !(character.is_whitespace() || *character == '=' || *character == '-'))
@@ -350,6 +355,11 @@ mod tests {
     fn a_seed_that_would_make_wrong_codes_is_refused_with_its_reason() {
         assert_eq!(seed_of("not a seed!"), Err(SeedRefusal::NotASeed));
         assert_eq!(seed_of(""), Err(SeedRefusal::NotASeed));
+        assert_eq!(seed_of("ABCD EFGH"), Err(SeedRefusal::TooShort));
+        assert_eq!(
+            seed_of("otpauth://totp/Bank?secret=JBSWY3DP"),
+            Err(SeedRefusal::TooShort)
+        );
         assert_eq!(
             seed_of("otpauth://totp/Bank?issuer=Bank"),
             Err(SeedRefusal::NotASeed)

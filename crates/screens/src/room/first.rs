@@ -11,6 +11,7 @@ use super::frame::room;
 use super::screen::Build;
 use super::screen::Outcome;
 use super::selector::Handler;
+use crate::kit::permission::State;
 use crate::strings::{Locale, home as words};
 
 const EN: Locale = Locale::En;
@@ -54,8 +55,12 @@ pub fn holds(b: &mut Build<'_>, kind: &str) -> bool {
     .is_ok_and(|answer| answer.rows == [true])
 }
 
-/// Day one ends at the first thing the member adds or imports. A vault that cannot be read is
-/// not called empty.
+/// Whether Trash holds something of this kind: the member had it, so its app is not new to them.
+pub fn trashed(b: &mut Build<'_>, kind: &str) -> bool {
+    b.run(&entity_reads::HAS_TRASHED, &Args::new().text("kind", kind))
+        .is_ok_and(|answer| answer.rows == [true])
+}
+
 pub fn holds_count(counts: Option<&BTreeMap<String, usize>>, kind: &str) -> bool {
     counts
         .and_then(|counts| counts.get(kind))
@@ -64,12 +69,15 @@ pub fn holds_count(counts: Option<&BTreeMap<String, usize>>, kind: &str) -> bool
         > 0
 }
 
-pub fn day_one(counts: Option<&BTreeMap<String, usize>>) -> bool {
-    counts.is_some_and(|counts| {
-        ADDED_KINDS
-            .iter()
-            .all(|kind| counts.get(*kind).copied().unwrap_or_default() == 0)
-    })
+/// Day one ends at the first thing the member adds or imports and does not come back when all of it
+/// is in Trash. A vault that cannot be read is not called empty.
+pub fn day_one(started: Option<bool>, counts: Option<&BTreeMap<String, usize>>) -> bool {
+    started == Some(false)
+        && counts.is_some_and(|counts| {
+            ADDED_KINDS
+                .iter()
+                .all(|kind| counts.get(*kind).copied().unwrap_or_default() == 0)
+        })
 }
 
 #[must_use]
@@ -87,6 +95,7 @@ pub fn welcome_on(door: &dyn Door, tag: &str) -> Option<Outcome> {
     let route = match tag {
         START if door.founded() => {
             mark_welcomed(door);
+            super::setup::begin(door);
             return Some(Outcome::replace(super::shell::HOME));
         }
         START => crate::custody::routes::make(),
@@ -156,59 +165,41 @@ pub fn welcome(b: &mut Build<'_>) -> wire::Room {
         .build()
 }
 
-/// What follows a first-open sentence: the "Or" only where an import precedes it.
-#[derive(Clone, Copy)]
-pub enum Tail {
-    None,
-    OrWrite,
-    OrAdd,
-    Write,
-}
-
-/// One app's first-open card. `action` is the app's one add or import, when it has one, and
-/// `refused` the title and body said instead when the member refused the OS permission.
+/// One app's first-open card. `action` is the app's one add or import. It is left out while the
+/// phone refuses the store: the page's access line has the only key that helps.
 pub struct FirstOpen<'a> {
     pub app: &'a str,
     pub icon: &'a str,
     pub hue: &'a str,
     pub sentence: String,
-    pub action: Option<(Handler, String)>,
-    pub tail: Tail,
-    pub refused: Option<(String, String)>,
+    pub action: (Handler, String, &'a str),
+    /// The way to start by hand, which needs no store: a plain key under the action.
+    pub also: Option<(Handler, String)>,
 }
 
 #[must_use]
 pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
-    if let Some((title, body)) = card.refused {
-        let action = blocks::action(
-            &mut b.sel,
-            &format!("first/{}/settings", card.app),
-            &words::refused_open_settings(EN),
-            "",
-            settings(card.app),
-        );
-        return blocks::empty(glyph(card.icon, card.hue), &title, &body, Some(action));
-    }
-    let tail = match card.tail {
-        Tail::None => String::new(),
-        Tail::OrWrite => words::first_open_or_write(EN),
-        Tail::OrAdd => words::first_open_or_add(EN),
-        Tail::Write => words::first_open_write(EN),
-    };
-    let action = card.action.map(|(handler, label)| {
+    b.watch(&[super::follow::WATCH]);
+    let (handler, label, icon) = card.action;
+    let action = (!refused(b.door, card.app)).then(|| {
         blocks::action(
             &mut b.sel,
             &format!("first/{}/action", card.app),
             &label,
-            "Download",
+            icon,
             handler,
         )
     });
-    let mut empty = blocks::empty(glyph(card.icon, card.hue), &card.sentence, "", action);
-    if let Some(wire::room_block::Kind::Empty(held)) = empty.kind.as_mut() {
-        held.hint = tail;
-    }
-    empty
+    let also = card.also.map(|(handler, label)| {
+        blocks::action(
+            &mut b.sel,
+            &format!("first/{}/also", card.app),
+            &label,
+            "",
+            handler,
+        )
+    });
+    blocks::empty_or(glyph(card.icon, card.hue), &card.sentence, action, also)
 }
 
 /// The core's system for one of the stores a day-one widget or card names.
@@ -241,10 +232,44 @@ pub fn following(door: &dyn Door, store: &str) -> bool {
 /// Whether the member refused (or the OS restricts) the permission this store needs.
 #[must_use]
 pub fn refused(door: &dyn Door, store: &str) -> bool {
-    super::follow::status(door, system(store)).is_some_and(|status| {
-        matches!(
-            wire::FollowGrant::try_from(status.blocked),
-            Ok(wire::FollowGrant::Refused | wire::FollowGrant::Restricted)
-        )
-    })
+    super::follow::status(door, system(store))
+        .is_some_and(|status| super::follow::blocked(&status).is_some())
+}
+
+/// The line on an app's own page while the phone keeps its store from Centraid. It goes when access
+/// is back, and the store connects again by itself.
+pub(super) fn access_off(b: &mut Build<'_>, store: &str) -> Option<wire::RoomBlock> {
+    b.watch(&[super::follow::WATCH]);
+    let (sentence, state) = super::follow::unseen(b.door, system(store))?;
+    let key = match state {
+        State::Refused => Some((
+            "access/settings",
+            words::refused_open_settings(EN),
+            settings(store),
+        )),
+        State::Limited => Some((
+            "access/choose",
+            crate::strings::photos::access_choose(EN),
+            Handler::Tag(format!("follow:choose:{}", system(store))),
+        )),
+        _ => None,
+    };
+    let key = key.map(|(id, label, handler)| blocks::action(&mut b.sel, id, &label, "", handler));
+    Some(blocks::line(&sentence, key))
+}
+
+pub(super) fn connected_empty(
+    b: &mut Build<'_>,
+    app: &str,
+    icon: wire::RoomGlyph,
+    sentence: &str,
+) -> wire::RoomBlock {
+    let action = blocks::action(
+        &mut b.sel,
+        &format!("first/{app}/connection"),
+        &crate::strings::follow::connection_details(EN),
+        "",
+        Handler::Open(super::follow::store_route(system(app))),
+    );
+    blocks::empty(icon, sentence, Some(action))
 }

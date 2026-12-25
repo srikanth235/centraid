@@ -37,8 +37,8 @@ use super::date::{self, DateOrder, Shape};
 use super::keys::{Ordinals, csv_key};
 use super::text;
 use super::{
-    Direction, IMPORT_BYTES, IMPORT_ROWS, ImportRow, ParsedRow, Refusal, RejectReason, Source,
-    Statement, Warning,
+    ColumnsQuestion, Direction, IMPORT_BYTES, IMPORT_ROWS, ImportRow, ParsedRow, Refusal,
+    RejectReason, Source, Statement, Warning,
 };
 
 /// How a row's direction and magnitude are read.
@@ -212,12 +212,52 @@ impl CsvProfile {
     }
 }
 
+/// Which columns hold what, as the member answered a [`ColumnsQuestion`] or a saved layout holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Columns {
+    /// The [`fingerprint`] of the layout this answer is for; another layout ignores it.
+    pub layout: String,
+    pub date: usize,
+    pub description: usize,
+    pub amount: usize,
+    /// The column that holds money in, when `amount` holds only money out.
+    pub money_in: Option<usize>,
+}
+
+impl Columns {
+    fn of(saved: &SavedProfile) -> Option<Self> {
+        let (amount, money_in) = match saved.sign_mode.as_str() {
+            "debit_credit" => (saved.debit_col?, saved.credit_col),
+            "signed" | "flip" => (saved.amount_col?, None),
+            _ => return None,
+        };
+        Some(Self {
+            layout: saved.header_fingerprint.clone(),
+            date: saved.date_col,
+            description: saved.desc_col,
+            amount,
+            money_in,
+        })
+    }
+
+    fn fits(&self, layout: Option<&str>, width: usize) -> bool {
+        layout == Some(self.layout.as_str())
+            && [
+                Some(self.date),
+                Some(self.description),
+                Some(self.amount),
+                self.money_in,
+            ]
+            .into_iter()
+            .flatten()
+            .all(|column| column < width)
+    }
+}
+
 impl<'a> CsvOptions<'a> {
     /// Options carrying the decisions a saved profile remembers: the date order
-    /// the member answered, and which way a single signed column runs. The
-    /// columns themselves are detected again from the file; a changed layout
-    /// is told apart by the fingerprint (`SavedProfile::header_fingerprint`
-    /// against the read profile's).
+    /// the member answered, which way a single signed column runs, and which
+    /// columns hold what while the file still has the saved layout.
     #[must_use]
     pub fn from_saved(currency: &'a str, saved: &SavedProfile) -> Self {
         let mut options = Self::new(currency);
@@ -232,6 +272,7 @@ impl<'a> CsvOptions<'a> {
             "flip" => Some(SignChoice::DebitsPositive),
             _ => None,
         };
+        options.columns = Columns::of(saved);
         options
     }
 }
@@ -246,7 +287,7 @@ pub enum SignChoice {
 }
 
 /// What the caller knows.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct CsvOptions<'a> {
     /// The account's currency, for the minor-unit exponent and an `CAD$` column.
     pub currency: &'a str,
@@ -257,6 +298,8 @@ pub struct CsvOptions<'a> {
     pub date_order: Option<DateOrder>,
     /// The member's override of a guessed sign.
     pub sign: Option<SignChoice>,
+    /// Which columns to read, where someone has said.
+    pub columns: Option<Columns>,
 }
 
 impl<'a> CsvOptions<'a> {
@@ -267,6 +310,7 @@ impl<'a> CsvOptions<'a> {
             profile: None,
             date_order: None,
             sign: None,
+            columns: None,
         }
     }
 }
@@ -306,12 +350,77 @@ pub fn read_csv(bytes: &[u8], options: &CsvOptions<'_>) -> Result<Statement, Ref
     }
     let delimiter = detect_delimiter(&text);
     let records = kit_csv::records(&text, delimiter);
-    let (profile, sign_guessed) = detect_profile(&records, delimiter, options)?;
+    let (profile, sign_guessed) = match detect_profile(&records, delimiter, options) {
+        Err(Refusal::NotAStatement) => {
+            return columns_question(&records, options.currency)
+                .map(|question| Statement {
+                    source: Source::Csv,
+                    rows: Vec::new(),
+                    checkpoint: None,
+                    profile: None,
+                    question: None,
+                    columns: Some(question),
+                    warnings,
+                })
+                .ok_or(Refusal::NotAStatement);
+        }
+        detected => detected?,
+    };
     if sign_guessed {
         warnings.push(Warning::SignGuessed);
     }
     build(&records, profile, options, warnings)
 }
+
+/// What to ask of a table that holds dates or amounts but does not show which column is which.
+fn columns_question(records: &[kit_csv::Record], currency: &str) -> Option<ColumnsQuestion> {
+    let exponent = minor_units(currency);
+    let header_at = find_header(records);
+    let skip_rows = header_at.unwrap_or(0);
+    let data: Vec<&kit_csv::Record> = records
+        .get(header_at.map_or(0, |at| at + 1)..)?
+        .iter()
+        .filter(|record| !is_blank(record))
+        .collect();
+    let width = data.iter().map(|record| record.cells.len()).max()?;
+    let stats = column_stats(&data, width, exponent);
+    let telling = stats
+        .iter()
+        .any(|column| column.fraction(column.dates.max(column.amounts)) >= 0.5);
+    if width < 2 || !telling {
+        return None;
+    }
+    let first = |at: usize| {
+        data.iter()
+            .filter_map(|record| record.cells.get(at))
+            .map(|cell| cell.trim())
+            .find(|cell| !cell.is_empty())
+    };
+    let heading = |at: usize| {
+        records
+            .get(header_at?)?
+            .cells
+            .get(at)
+            .map(|cell| cell.trim())
+            .filter(|cell| !cell.is_empty())
+    };
+    Some(ColumnsQuestion {
+        layout: fingerprint(records, skip_rows, header_at.is_some())?,
+        names: (0..width)
+            .map(|at| {
+                heading(at)
+                    .or_else(|| first(at))
+                    .unwrap_or_default()
+                    .chars()
+                    .take(COLUMN_NAME)
+                    .collect()
+            })
+            .collect(),
+    })
+}
+
+/// The longest column name the question shows.
+const COLUMN_NAME: usize = 40;
 
 /// A stable hash of the normalised header cells and the column count; for a
 /// file with no header, of the column count alone.
@@ -423,7 +532,7 @@ fn header_role(raw: &str) -> Role {
     if contains("balance") || has("bal") {
         return Role::Balance;
     }
-    if has("date") {
+    if has("date") || has("posted") || has("day") || n.ends_with(" on") {
         if has("due") || has("statement") {
             return Role::Other;
         }
@@ -483,27 +592,44 @@ fn is_blank(record: &kit_csv::Record) -> bool {
     record.cells.iter().all(|cell| cell.trim().is_empty())
 }
 
+fn is_dated_cell(cell: &str) -> bool {
+    !matches!(date::shape(cell), Shape::Invalid)
+}
+
 /// The index of the header record among the first 50, if there is one: a row
-/// that names a date and an amount (or a debit/credit) and holds no date.
+/// that names a date and an amount (or a debit/credit) and holds no date, or
+/// else a row of words above a row of the same width that holds a date.
 fn find_header(records: &[kit_csv::Record]) -> Option<usize> {
-    records.iter().take(50).position(|record| {
-        let roles: Vec<Role> = record.cells.iter().map(|cell| header_role(cell)).collect();
-        let dated = roles
-            .iter()
-            .any(|r| matches!(r, Role::Date(_) | Role::ValueDate));
-        let moneyed = roles.iter().any(|r| {
-            matches!(
-                r,
-                Role::Amount | Role::AmountIn(_) | Role::Debit | Role::Credit
-            )
-        });
-        dated
-            && moneyed
-            && !record
-                .cells
+    let worded = |record: &kit_csv::Record| !record.cells.iter().any(|cell| is_dated_cell(cell));
+    records
+        .iter()
+        .take(50)
+        .position(|record| {
+            let roles: Vec<Role> = record.cells.iter().map(|cell| header_role(cell)).collect();
+            let dated = roles
                 .iter()
-                .any(|cell| !matches!(date::shape(cell), Shape::Invalid))
-    })
+                .any(|r| matches!(r, Role::Date(_) | Role::ValueDate));
+            let moneyed = roles.iter().any(|r| {
+                matches!(
+                    r,
+                    Role::Amount | Role::AmountIn(_) | Role::Debit | Role::Credit
+                )
+            });
+            dated && moneyed && worded(record)
+        })
+        .or_else(|| {
+            records.windows(2).take(50).position(|pair| {
+                let [head, next] = pair else { return false };
+                head.cells.len() >= 2
+                    && head.cells.len() == next.cells.len()
+                    && head
+                        .cells
+                        .iter()
+                        .all(|cell| cell.chars().any(char::is_alphabetic))
+                    && worded(head)
+                    && !worded(next)
+            })
+        })
 }
 
 // ---------------------------------------------------------------------------
@@ -664,12 +790,17 @@ fn detect_profile(
         None => vec![Role::Other; width],
     };
     let mut used = vec![false; width];
+    let layout = fingerprint(records, skip_rows, header_at.is_some());
+    let told = options
+        .columns
+        .as_ref()
+        .filter(|columns| columns.fits(layout.as_deref(), width));
 
     // --- Date: a header's best-ranked dated column (half the cells reading as
     // dates is enough evidence beside a header that says "date"), else the
     // first column that reads as dates all the way down.
     let dated: Vec<usize> = (0..width).filter(|&c| stats[c].is_dated()).collect();
-    let date_col = (0..width)
+    let read_date = (0..width)
         .filter(|&c| stats[c].fraction(stats[c].dates) >= 0.5)
         .filter_map(|c| match roles[c] {
             Role::Date(rank) => Some((rank, c)),
@@ -678,9 +809,19 @@ fn detect_profile(
         })
         .min_by_key(|&(rank, c)| (std::cmp::Reverse(rank), c))
         .map(|(_, c)| c)
-        .or_else(|| dated.first().copied())
+        .or_else(|| dated.first().copied());
+    let date_col = told
+        .map(|columns| columns.date)
+        .or(read_date)
         .ok_or(Refusal::NotAStatement)?;
     used[date_col] = true;
+    if let Some(columns) = told {
+        used[columns.description] = true;
+        used[columns.amount] = true;
+        if let Some(money_in) = columns.money_in {
+            used[money_in] = true;
+        }
+    }
     let value_date = (0..width).find(|&c| {
         roles[c] == Role::ValueDate
             && !used[c]
@@ -723,7 +864,14 @@ fn detect_profile(
         Role::Type(rank) => (std::cmp::Reverse(rank), c),
         _ => (std::cmp::Reverse(0), c),
     });
-    let amounts = if debit.is_some() || credit.is_some() {
+    let amounts = if let Some((amount, Some(money_in))) =
+        told.map(|columns| (columns.amount, columns.money_in))
+    {
+        AmountSpec::DebitCredit {
+            debit: Some(amount),
+            credit: Some(money_in),
+        }
+    } else if told.is_none() && (debit.is_some() || credit.is_some()) {
         for c in debit.iter().chain(credit.iter()) {
             used[*c] = true;
         }
@@ -748,7 +896,7 @@ fn detect_profile(
                     )
             })
             .collect();
-        let pair = if header_amount.is_none() {
+        let pair = if told.is_none() && header_amount.is_none() {
             numeric.iter().enumerate().find_map(|(at, &first)| {
                 numeric[at + 1..]
                     .iter()
@@ -766,7 +914,9 @@ fn detect_profile(
                 credit: Some(second),
             }
         } else {
-            let amount_col = header_amount
+            let amount_col = told
+                .map(|columns| columns.amount)
+                .or(header_amount)
                 .or_else(|| numeric.first().copied())
                 .ok_or(Refusal::NotAStatement)?;
             used[amount_col] = true;
@@ -816,7 +966,7 @@ fn detect_profile(
     let is_text = |c: usize| {
         !used[c] && !stats[c].is_numeric() && !stats[c].is_dated() && stats[c].nonblank > 0
     };
-    let description = (0..width)
+    let read_description = (0..width)
         .filter(|&c| is_text(c))
         .filter_map(|c| match roles[c] {
             Role::Description(rank) => Some((rank, c)),
@@ -828,7 +978,10 @@ fn detect_profile(
             (0..width)
                 .filter(|&c| is_text(c) && !matches!(roles[c], Role::Memo | Role::Check))
                 .max_by_key(|&c| (stats[c].length, std::cmp::Reverse(c)))
-        })
+        });
+    let description = told
+        .map(|columns| columns.description)
+        .or(read_description)
         .ok_or(Refusal::NotAStatement)?;
     used[description] = true;
 
@@ -843,8 +996,8 @@ fn detect_profile(
         .copied()
         .find(|&c| !used[c] && stats[c].nonblank > 0);
 
-    let mut profile = CsvProfile {
-        fingerprint: String::new(),
+    let profile = CsvProfile {
+        fingerprint: layout.unwrap_or_default(),
         delimiter,
         skip_rows,
         has_header: header_at.is_some(),
@@ -857,7 +1010,6 @@ fn detect_profile(
         bank_type,
         amounts,
     };
-    profile.fingerprint = fingerprint(records, skip_rows, profile.has_header).unwrap_or_default();
     Ok((profile, sign_guessed))
 }
 
@@ -911,6 +1063,7 @@ fn build(
                         samples,
                         options: vec![DateOrder::Mdy, DateOrder::Dmy],
                     }),
+                    columns: None,
                     warnings,
                 });
             }
@@ -931,6 +1084,7 @@ fn build(
         checkpoint: None,
         profile: Some(profile),
         question: None,
+        columns: None,
         warnings,
     })
 }

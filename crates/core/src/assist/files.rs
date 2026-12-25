@@ -18,6 +18,7 @@ use centraid_assist::bundle::{
     AssetPin, BundlePlan, BundleSpec, ModelManifest, is_sha256_hex, plan_bundle_transition,
 };
 use centraid_assist::host::ModelHost;
+use centraid_assist::model::ModelError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -274,7 +275,7 @@ fn choose_bundle<T>(
     mut healthy: impl FnMut(&ActiveBundlePointer) -> Result<T, String>,
 ) -> Result<(ActiveBundlePointer, T), String> {
     let mut verified = std::collections::BTreeMap::new();
-    let mut last_error = "No complete bundle passed digest verification.".to_owned();
+    let mut last_error = "Couldn’t check the downloaded model. Download it again.".to_owned();
     for candidate in candidates(spec, existing, compatible, prefer_existing) {
         if candidate.digests().iter().all(|digest| {
             *verified.entry(digest.clone()).or_insert_with(|| {
@@ -372,7 +373,10 @@ fn activate_with_state(
         state,
         |candidate| {
             let paths = candidate.to_bundle_paths(models_dir, Some(models_dir.join("kv-cache")));
-            host.stage_verified(paths).map_err(|e| e.to_string())
+            host.stage_verified(paths).map_err(|e| match e {
+                ModelError::Engine(_) => "Couldn’t check the new model. Try again.".to_owned(),
+                other => other.to_string(),
+            })
         },
     )?;
     let active = commit_pointer(models_dir, prior.as_ref(), selected, false)?;

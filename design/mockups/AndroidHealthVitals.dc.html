@@ -2,39 +2,39 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Health Vitals on Android</title>
+<title>Health vitals, Android</title>
 <script src="./support.js"></script>
 </head>
 <body>
 <x-dc>
 <helmet>
 <link rel="stylesheet" href="./tokens.css">
-<style>body{margin:0}button{font:inherit;color:inherit}</style>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
 </helmet>
-<div style="width:412px;height:915px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--surface-page);font-family:var(--font-sans);color:var(--text-ink);">
-  <div style="height:52px;padding:0 24px;display:flex;align-items:center;justify-content:space-between;font-size:14px;color:var(--text-body);"><span>9:30</span><span>◆ ▴ ▰</span></div>
-  <div style="padding:18px 16px 0;display:flex;align-items:center;justify-content:space-between;">
-    <div style="display:flex;align-items:center;gap:12px;"><span style="width:44px;height:44px;border-radius:14px;background:var(--app-health-fill);color:var(--on-fill);display:flex;align-items:center;justify-content:center;font-size:24px;">♥</span><h1 style="margin:0;font-size:30px;font-weight:600;">Vitals</h1></div>
-    <a href="HealthReading.dc.html" aria-label="Add reading" style="width:48px;height:48px;border-radius:24px;background:var(--chip-ink);color:var(--on-fill);display:flex;align-items:center;justify-content:center;text-decoration:none;font-size:28px;">+</a>
-  </div>
-  <div style="margin:18px 20px 0;">
-    <div style="font-size:13px;color:var(--text-meta);">Measurement</div>
-    <div style="margin-top:2px;display:flex;align-items:center;gap:6px;font-size:17px;font-weight:600;color:var(--text-ink);">Body temperature <span style="font-size:14px;font-weight:400;color:var(--text-meta);">⌄</span></div>
-  </div>
-  <div style="margin:14px 16px 0;height:36px;border-radius:10px;background:var(--surface-line);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:3px;box-sizing:border-box;font-size:14px;font-weight:600;"><span style="display:flex;align-items:center;justify-content:center;color:var(--text-meta);">Week</span><span style="display:flex;align-items:center;justify-content:center;border-radius:8px;background:var(--surface-card);box-shadow:0 1px 3px var(--shadow-card);">Month</span><span style="display:flex;align-items:center;justify-content:center;color:var(--text-meta);">6 months</span><span style="display:flex;align-items:center;justify-content:center;color:var(--text-meta);">Year</span></div>
-  <div style="margin:14px 16px 0;height:250px;border-radius:22px;background:var(--surface-card);position:relative;display:flex;align-items:center;justify-content:center;">
-    <span style="position:absolute;top:18px;left:18px;font-size:14px;color:var(--text-meta);">Body temperature readings</span>
-    <span style="width:10px;height:10px;border-radius:50%;background:var(--app-health);position:absolute;left:64%;top:47%;"></span>
-    <span style="position:absolute;bottom:22px;left:64%;transform:translateX(-50%);background:var(--chip-ink);color:var(--on-fill);padding:5px 9px;border-radius:8px;font-size:12px;font-weight:600;white-space:nowrap;">10 Dec · 36.8 °C</span>
-  </div>
-  <h2 style="margin:20px 20px 8px;font-size:22px;font-weight:600;">Body temperature</h2>
-  <div style="margin:0 16px;border-radius:18px;background:var(--surface-fill);padding:16px 18px;">
-    <div style="font-size:18px;">36.8 °C</div><div style="margin-top:4px;font-size:14px;color:var(--text-meta);">10 Dec · morning</div>
-  </div>
-  <div style="position:absolute;left:18px;right:18px;bottom:21px;height:54px;border-radius:27px;background:var(--glass-band);border:1px solid var(--surface-border);display:flex;align-items:center;justify-content:space-around;color:var(--text-meta);font-size:13px;"><span>Home</span><span>Summary</span><span>Trends</span><span>Workouts</span><span>More</span></div>
-  <div style="position:absolute;left:152px;bottom:6px;width:108px;height:4px;border-radius:2px;background:var(--chip-ink);"></div>
+<div style="width: 412px; height: 915px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+  <div style="height: 40px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 500;"><span>9:30</span></div>
+<div style="display: flex; align-items: center; justify-content: space-between; height: 56px; padding: 0 12px 0 4px;"><button aria-label="Back to Health" style="width: 48px; height: 48px; border-radius: 24px; border: none; background: none; display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></button><div style="display: flex; gap: 8px;"><button aria-label="Add reading" style="width: 44px; height: 44px; border-radius: 22px; border: none; background: var(--accent); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--on-accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button></div></div>
+<h1 style="margin: 4px 16px 0; font-size: 32px; font-weight: 600; letter-spacing: -0.5px;">Vitals</h1>
+<div style="margin: 14px 16px 0; min-height: 52px; padding: 8px 16px; box-sizing: border-box; border-radius: 16px; background: var(--surface-card); display: flex; align-items: center; justify-content: space-between;"><span style="font-size: 17px;">Measurement</span><button style="border: none; background: none; padding: 0; display: flex; align-items: center; gap: 6px; font-size: 17px; color: var(--text-body);">Weight <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button></div>
+<div style="margin: 16px 20px 0;"><div style="font-size: 13px; color: var(--text-meta);">Latest</div><div style="margin-top: 2px;"><span style="font-size: 36px; font-weight: 600;">72.4</span> <span style="font-size: 16px; color: var(--text-meta);">kg</span></div><div style="font-size: 14px; color: var(--text-meta);">Yesterday</div></div>
+<div role="radiogroup" style="margin: 14px 16px 0; height: 36px; border-radius: 10px; background: var(--surface-line); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 3px; box-sizing: border-box; font-size: 14px; font-weight: 600;"><span role="radio" aria-checked="false" style="display: flex; align-items: center; justify-content: center; color: var(--text-meta);">Week</span><span role="radio" aria-checked="true" style="display: flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--surface-card); box-shadow: 0 1px 3px var(--shadow-card);">Month</span><span role="radio" aria-checked="false" style="display: flex; align-items: center; justify-content: center; color: var(--text-meta);">6 months</span><span role="radio" aria-checked="false" style="display: flex; align-items: center; justify-content: center; color: var(--text-meta);">Year</span></div>
+<div role="img" aria-label="Weight readings" style="position: relative; margin: 16px 20px 0; height: 190px;">
+  <div style="position: absolute; left: 0; right: 40px; top: 16px; border-top: 1px solid var(--surface-line);"></div><div style="position: absolute; left: 0; right: 40px; top: 150px; border-top: 1px solid var(--surface-line);"></div>
+  <span style="position: absolute; right: 0; top: 8px; font-size: 12px; color: var(--text-meta);">73.6</span><span style="position: absolute; right: 0; top: 142px; font-size: 12px; color: var(--text-meta);">72.1</span>
+  <svg width="310" height="166" viewBox="0 0 310 166" fill="none" aria-hidden="true" style="position: absolute; left: 0; top: 0;"><path d="M6 16L74 54 148 88 226 150 304 123" stroke="var(--app-health)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path><circle cx="6" cy="16" r="3.6" fill="var(--app-health)"></circle><circle cx="74" cy="54" r="3.6" fill="var(--app-health)"></circle><circle cx="148" cy="88" r="3.6" fill="var(--app-health)"></circle><circle cx="226" cy="150" r="3.6" fill="var(--app-health)"></circle><circle cx="304" cy="123" r="5" fill="var(--app-health)"></circle></svg>
+  <div style="position: absolute; left: 0; right: 40px; bottom: 0; display: flex; justify-content: space-between; font-size: 12px; color: var(--text-meta);"><span>6 Oct</span><span>Yesterday</span></div>
+</div>
+<div style="font-size: 16px; font-weight: 600; margin: 18px 32px 6px;">Weight</div><div role="list" style="margin: 0 16px; background: var(--surface-card); border-radius: 16px;"><div role="listitem" style="padding: 10px 16px; border-bottom: 1px solid var(--surface-line);"><div style="font-size: 16px;">72.4 kg</div><div style="font-size: 13px; color: var(--text-meta);">Yesterday</div></div><div role="listitem" style="padding: 10px 16px; border-bottom: 1px solid var(--surface-line);"><div style="font-size: 16px;">72.1 kg</div><div style="font-size: 13px; color: var(--text-meta);">Mon 26 Oct · after breakfast</div></div><div role="listitem" style="padding: 10px 16px; border-bottom: 1px solid var(--surface-line);"><div style="font-size: 16px;">72.8 kg</div><div style="font-size: 13px; color: var(--text-meta);">Sun 18 Oct</div></div><div role="listitem" style="padding: 10px 16px; border-bottom: 1px solid var(--surface-line);"><div style="font-size: 16px;">73.2 kg</div><div style="font-size: 13px; color: var(--text-meta);">Mon 12 Oct</div></div><div role="listitem" style="padding: 10px 16px;"><div style="font-size: 16px;">73.6 kg</div><div style="font-size: 13px; color: var(--text-meta);">Tue 6 Oct</div></div></div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":412,"height":915}}'>class Component extends DCLogic { renderVals() { return {}; } }</script>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":412,"height":915}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
 </body>
 </html>

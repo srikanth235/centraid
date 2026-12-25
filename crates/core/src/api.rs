@@ -62,6 +62,7 @@ pub fn content_urls(vault: &Vault, request: &wire::ContentUrlRequest) -> Result<
                 source: source as i32,
                 os_ref,
                 stand_in: found.stand_in.unwrap_or_default(),
+                kept_path: found.kept.map(|path| path.to_string_lossy().into_owned()),
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -469,7 +470,7 @@ pub(crate) fn invoke_raw(
     // AFTER THE COMMIT, because that is when the guard reads its census, and a
     // screen redrawn from a transaction that could still roll back is the
     // failure this ordering exists to prevent.
-    changes.tables_changed(&outcome.tables);
+    changes.committed(&outcome.tables);
     Ok(outcome)
 }
 

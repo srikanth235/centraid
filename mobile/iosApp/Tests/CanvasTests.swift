@@ -12,6 +12,12 @@ final class CanvasTests: XCTestCase {
         XCTAssertLessThan(KitType.cell.size, KitType.meta.size)
     }
 
+    func testAWeekTitleIsCutBetweenWords() {
+        XCTAssertEqual(CalendarGridMath.titleCuts("Coffee with  Leo"), ["Coffee with Leo", "Coffee with", "Coffee"])
+        XCTAssertEqual(CalendarGridMath.titleCuts("Dentist"), ["Dentist"])
+        XCTAssertEqual(CalendarGridMath.titleCuts(""), [])
+    }
+
     // MARK: - ChartCanvasView
 
     func testUnsetRoomMomentDoesNotParseAsToday() {
@@ -66,9 +72,28 @@ final class CanvasTests: XCTestCase {
         let gb = CalendarGridMath.hourMarks(locale: Locale(identifier: "en_GB"), timeZone: zone)
         XCTAssertEqual(gb[5], CalendarHourMark(hour: "05:00", ampm: ""))
         XCTAssertEqual(gb[12], CalendarHourMark(hour: "12:00", ampm: ""))
-        XCTAssertFalse(KitType.hour.caps)
-        XCTAssertFalse(KitType.ampm.caps)
         XCTAssertLessThan(KitType.ampm.size, KitType.hour.size)
+    }
+
+    func testASmallAmountShowsAsALineAndNothingAsNothing() {
+        XCTAssertEqual(ChartBarRect.height(from: 100, to: 99.9, value: 1), 2)
+        XCTAssertEqual(ChartBarRect.height(from: 100, to: 100.1, value: -1), 2)
+        XCTAssertEqual(ChartBarRect.height(from: 100, to: 60, value: 40), 40)
+        XCTAssertEqual(ChartBarRect.height(from: 100, to: 100, value: 0), 0)
+    }
+
+    func testATapPicksTheBarUnderTheFinger() {
+        var chart = Centraid_Core_V1_RoomChart()
+        chart.series = [Centraid_Core_V1_RoomChartSeries.with { series in
+            series.mark = .bar
+            series.points = (0..<3).map { at in
+                Centraid_Core_V1_RoomChartPoint.with { $0.id = "day-\(at)"; $0.x = Double(at); $0.y = Double(at + 1) }
+            }
+        }]
+        let layout = ChartLayout.build(from: chart)
+        let size = CGSize(width: 300, height: 196)
+        XCTAssertEqual(layout.nearestPointID(at: CGPoint(x: 150, y: 190), in: size), "day-1")
+        XCTAssertEqual(layout.nearestPointID(at: CGPoint(x: 290, y: 20), in: size), "day-2")
     }
 
     func testChartLayoutStackedAndGroupedBars() {
@@ -309,56 +334,39 @@ final class CanvasTests: XCTestCase {
 
     // MARK: - NoteEditorCanvasView
 
-    func testReopenedEditorNumbersEditsAfterTheCurrentRevision() {
-        var sync = NoteEditorSync()
-        XCTAssertEqual(sync.nextSeq(after: 12), 13)
-        XCTAssertEqual(sync.nextSeq(after: 11), 14)
+    private func noteEditor(_ title: String, _ body: String, accepted: UInt64, rev: UInt64 = 0) -> Centraid_Core_V1_RoomNoteEditor {
+        .with {
+            $0.title = title
+            $0.body = body
+            $0.acceptedSeq = accepted
+            $0.rev = rev
+        }
     }
 
-    func testNoteEditorSyncPreventsCaretJump() {
-        var sync = NoteEditorSync()
-        XCTAssertTrue(
-            sync.shouldAdopt(
-                remoteTitle: "Trip",
-                remoteBody: "Lisbon",
-                remoteRev: 0,
-                localTitle: "",
-                localBody: ""
-            )
-        )
+    func testAnAnswerToAnEarlierEditNeverReplacesNewerWords() throws {
+        let caret = NSRange(location: 0, length: 0)
+        var sync = NoteEditorSync(noteEditor("", "", accepted: 12))
+        XCTAssertNil(sync.edit(title: "", body: "", selection: caret))
+        XCTAssertEqual(try XCTUnwrap(sync.edit(title: "Gard", body: "", selection: caret)).seq, 13)
+        XCTAssertEqual(try XCTUnwrap(sync.edit(title: "Garden plan", body: "", selection: caret)).seq, 14)
 
-        let seq1 = sync.nextSeq()
-        let seq2 = sync.nextSeq()
-        XCTAssertEqual(seq1, 1)
-        XCTAssertEqual(seq2, 2)
+        XCTAssertFalse(sync.takes(noteEditor("Gard", "", accepted: 13), writing: true))
+        XCTAssertFalse(sync.takes(noteEditor("Gard", "", accepted: 13), writing: false))
+        XCTAssertFalse(sync.takes(noteEditor("Garden plan", "", accepted: 14), writing: true))
+        var failed = noteEditor("Garden plan", "", accepted: 14)
+        failed.autosave.refused = true
+        XCTAssertFalse(sync.takes(failed, writing: true), "a failed save leaves the words and the caret alone")
+        XCTAssertTrue(sync.takes(noteEditor("Garden plan", "[[Ada]]", accepted: 14), writing: true), "a pick the member made")
+    }
 
-        XCTAssertFalse(
-            sync.shouldAdopt(
-                remoteTitle: "Trip",
-                remoteBody: "Lisb",
-                remoteRev: 1,
-                localTitle: "Trip",
-                localBody: "Lisbon"
-            )
-        )
-        XCTAssertFalse(
-            sync.shouldAdopt(
-                remoteTitle: "Trip",
-                remoteBody: "Lisbon",
-                remoteRev: 2,
-                localTitle: "Trip",
-                localBody: "Lisbon"
-            )
-        )
-        XCTAssertTrue(
-            sync.shouldAdopt(
-                remoteTitle: "Trip",
-                remoteBody: "Lisbon [[Packing]]",
-                remoteRev: 2,
-                localTitle: "Trip",
-                localBody: "Lisbon [[Pac"
-            )
-        )
+    func testAChangeFromOutsideWaitsUntilTheMemberStopsWriting() throws {
+        let caret = NSRange(location: 0, length: 0)
+        let outside = noteEditor("Trip", "Porto", accepted: 1, rev: 1)
+        var sync = NoteEditorSync(noteEditor("Trip", "Lisbon", accepted: 1))
+        XCTAssertFalse(sync.takes(outside, writing: true))
+        XCTAssertEqual(try XCTUnwrap(sync.edit(title: "Trip", body: "Lisbon!", selection: caret)).rev, 0, "the core learns what was typed over")
+        XCTAssertTrue(sync.takes(noteEditor("Trip", "Porto", accepted: 2, rev: 1), writing: false))
+        XCTAssertEqual(try XCTUnwrap(sync.edit(title: "Trip", body: "Porto!", selection: caret)).rev, 1)
     }
 
     func testCaretLandsAfterAPickedMention() {
@@ -418,10 +426,10 @@ final class CanvasTests: XCTestCase {
         XCTAssertNil(NoteTriggerDetector.detect(in: "item#3 and #1"))
     }
 
-    func testMentionsAndHashTagsShareOneSpanReading() {
+    func testAHashTagInANoteStaysWords() {
         let text = "Ask [[Lia Moreno]] and @Tomás about #road-trip, not # Heading or a#b"
         let found = NoteMentionSpans.ranges(in: text).map { (text as NSString).substring(with: $0) }
-        XCTAssertEqual(Set(found), ["[[Lia Moreno]]", "@Tomás", "#road-trip"])
+        XCTAssertEqual(Set(found), ["[[Lia Moreno]]", "@Tomás"])
     }
 
     func testMarkupHidesUntilTheCaretIsInsideTheToken() {
@@ -456,16 +464,28 @@ final class CanvasTests: XCTestCase {
             XCTAssertEqual(NoteTriggerDetector.detect(in: output.text, cursor: output.selection.location), trigger, row.name)
 
             guard row.before != output.text else { continue }
-            var sync = NoteEditorSync()
-            var editor = Centraid_Core_V1_RoomNoteEditor()
-            editor.rev = 7
-            editor.baseRevisionID = "base"
-            let edit = sync.edit(title: "", body: output.text, selection: output.selection, editor: editor)
+            var sync = NoteEditorSync(noteEditor("", row.before, accepted: 7))
+            let edit = try XCTUnwrap(sync.edit(title: "", body: output.text, selection: output.selection))
             XCTAssertEqual(edit.body, row.after, row.name)
             XCTAssertEqual(Int(edit.caret), row.newStart, row.name)
             XCTAssertEqual(edit.seq, 8, row.name)
-            XCTAssertEqual(edit.baseRevisionID, "base", row.name)
         }
+    }
+
+    func testTheStyleMenuTicksWhatTheSelectionStandsIn() throws {
+        for row in try NoteFormattingFixture.load().styles {
+            let on = NoteMarkdownFormat.styles(in: row.body, selection: NSRange(location: row.start, length: row.end - row.start))
+            XCTAssertEqual(Set(on.map(\.rawValue)), Set(row.on), row.body)
+        }
+    }
+
+    func testAListLineIsReadWithItsDepthAndMark() {
+        let text = "- [ ] box\n10. ten\n  - in\nplain"
+        let words = text as NSString
+        let lists = NoteMarkup.plan(for: text, caret: NSRange(location: 0, length: 0)).lists
+        XCTAssertEqual(lists.map { words.substring(with: $0.marker) }, ["10.", "-"])
+        XCTAssertEqual(lists.map(\.indent.length), [0, 2])
+        XCTAssertEqual(words.substring(with: lists[1].line), "  - in\n")
     }
 
     func testNoteSuggestionsAtTheCaret() throws {
@@ -508,6 +528,12 @@ private struct NoteFormattingFixture: Decodable {
         let italic: [String]
     }
 
+    struct Styles: Decodable {
+        let body: String
+        let start, end: Int
+        let on: [String]
+    }
+
     struct Suggestion: Decodable {
         let body: String
         let caret: Int
@@ -517,6 +543,7 @@ private struct NoteFormattingFixture: Decodable {
     let edits: [Edit]
     let markup: [Markup]
     let suggestions: [Suggestion]
+    let styles: [Styles]
 
     static func load() throws -> Self {
         let root = URL(fileURLWithPath: #filePath)

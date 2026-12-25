@@ -13,10 +13,13 @@ struct RoomTagsBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if tags.hasInput, !tags.closeSelectorID.isEmpty, case .text(let text)? = tags.input.input {
-                chipRow(inline: tags.input, text: text)
-                if text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
-                    KitSuggestionList(suggest: text.suggest, onTap: onTap)
+                VStack(alignment: .leading, spacing: 8) {
+                    chipRow(inline: tags.input, text: text)
+                    if text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
+                        KitSuggestionList(suggest: text.suggest, onTap: onTap)
+                    }
                 }
+                .background(TagDismissal(selector: tags.closeSelectorID, onTap: onTap))
             } else {
                 chipRow(inline: nil, text: nil)
                 if tags.hasInput {
@@ -38,7 +41,7 @@ struct RoomTagsBlock: View {
                 tagChip(chip)
             }
             if let field, let text {
-                RoomInlineTagField(field: field, text: text, closeSelectorID: tags.closeSelectorID, callbacks: callbacks)
+                RoomInlineTagField(field: field, text: text, callbacks: callbacks)
             }
             if tags.hasAdd, !tags.add.label.isEmpty {
                 Button { onTap(tags.add.selectorID) } label: {
@@ -68,50 +71,67 @@ struct RoomTagsBlock: View {
     }
 }
 
-/// A tag on its capsule, with its remove key; a chip that is itself a key ("Add a tag") is pressed.
+/// A tag on its capsule: its word opens the tag, its X takes it off. A chip with a glyph is an offer to add.
 struct RoomTagChip: View {
     let chip: Centraid_Core_V1_RoomChip
     let onTap: (String) -> Void
 
+    private var opens: Bool { !chip.selectorID.isEmpty }
+    private var comesOff: Bool { !chip.removeSelectorID.isEmpty }
+    private var offered: Bool { !chip.icon.isEmpty }
+
     var body: some View {
-        if chip.selectorID.isEmpty {
-            capsule
-        } else {
-            Button { onTap(chip.selectorID) } label: { capsule }
+        HStack(spacing: 0) {
+            if opens {
+                Button { onTap(chip.selectorID) } label: {
+                    word.frame(minHeight: CentraidGeometry.targetMinCoarse).contentShape(Rectangle())
+                }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(chip.selectorID)
-        }
-    }
-
-    private var capsule: some View {
-        HStack(spacing: 4) {
-            Text(chip.label)
-                .kitType(.meta)
-                .foregroundStyle(chip.selectorID.isEmpty ? Surface.ink : Surface.meta)
-                .lineLimit(1)
-            if !chip.removeSelectorID.isEmpty {
+            } else {
+                word
+            }
+            if comesOff {
                 Button { onTap(chip.removeSelectorID) } label: {
                     CentraidIconView(iconKey: "X", tint: Surface.meta, size: 10)
-                        .frame(width: 24, height: 24)
+                        .frame(width: 28)
+                        .frame(minHeight: opens ? CentraidGeometry.targetMinCoarse : 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(KitWords.removeChip(label: chip.label))
                 .accessibilityIdentifier(chip.removeSelectorID)
             }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, chip.removeSelectorID.isEmpty ? 12 : 4)
-        .frame(minHeight: 32)
-        .background { if chip.selectorID.isEmpty { Capsule().fill(Surface.fill) } }
-        .overlay {
-            if !chip.selectorID.isEmpty {
-                Capsule().strokeBorder(Surface.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        .background {
+            Group {
+                if offered {
+                    Capsule().strokeBorder(Surface.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                } else {
+                    Capsule().fill(Surface.fill)
+                }
             }
+            .padding(.vertical, opens ? (CentraidGeometry.targetMinCoarse - 32) / 2 : 0)
         }
+    }
+
+    private var word: some View {
+        HStack(spacing: 4) {
+            if offered {
+                CentraidIconView(iconKey: chip.icon, tint: Surface.meta, size: 12)
+            }
+            Text(chip.label)
+                .kitType(.meta)
+                .foregroundStyle(offered ? Surface.meta : Surface.ink)
+                .lineLimit(1)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, comesOff ? 4 : 12)
+        .frame(minHeight: 32)
     }
 }
 
-/// Lays its children out left to right, starting a new line when the next does not fit.
+/// Lays its children out left to right, centred on each line, starting a new line when the next does not fit.
 struct KitWrapLayout: Layout {
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 8
@@ -168,7 +188,7 @@ struct KitWrapLayout: Layout {
             let measure = lineSize(line.map(\.item))
             var x = bounds.minX
             for (index, measured) in line {
-                let top = baselineAligned ? measure.ascent - measured.baseline : 0
+                let top = baselineAligned ? measure.ascent - measured.baseline : (measure.height - measured.size.height) / 2
                 subviews[index].place(at: CGPoint(x: x, y: y + top), proposal: ProposedViewSize(measured.size))
                 x += measured.size.width + spacing
             }
@@ -177,25 +197,19 @@ struct KitWrapLayout: Layout {
     }
 }
 
-/// A notification as the phone shows it: the app's tile, the source line, the bold title and the body.
+/// A notification as the phone shows it: Centraid's icon, the source line, the bold title and the body.
 struct RoomNoticeBlock: View {
     let notice: Centraid_Core_V1_RoomNotice
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Group {
-                if notice.icon.isEmpty {
-                    Color.clear
-                } else {
-                    CentraidIconView(iconKey: notice.icon, tint: .white, size: 18)
-                }
-            }
-            .frame(width: 36, height: 36)
-            .background(
-                AppAccent(notice.appID).fill,
-                in: RoundedRectangle(cornerRadius: 36 * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
-            )
-            .accessibilityHidden(true)
+            CourtyardMark(size: 24)
+                .frame(width: 36, height: 36)
+                .background(
+                    Surface.fill,
+                    in: RoundedRectangle(cornerRadius: 36 * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
+                )
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 if !notice.source.isEmpty {
                     Text(notice.source)
@@ -224,11 +238,10 @@ struct RoomNoticeBlock: View {
     }
 }
 
-/// The field in the chips' own row: bare, focused, closing when focus leaves; its suggestions drop under the row.
+/// The field in the chips' own row: bare and focused; its suggestions drop under the row.
 private struct RoomInlineTagField: View {
     let field: Centraid_Core_V1_RoomField
     let text: Centraid_Core_V1_RoomText
-    let closeSelectorID: String
     let callbacks: RoomCallbacks
     @Environment(\.appAccent) private var accent
 
@@ -242,14 +255,15 @@ private struct RoomInlineTagField: View {
             text: text,
             onEdit: { nextSeq, value in callbacks.change(field.selectorID, nextSeq, .text(value)) },
             bare: true,
-            onTap: callbacks.tap
+            drawsSuggestions: false,
+            onTap: callbacks.tap,
+            onSend: { callbacks.send(text.submitSelectorID, field.selectorID, $0) }
         )
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled(true)
         .frame(width: 168)
         .overlay(alignment: .bottom) { Rectangle().fill(accent.fill).frame(height: 1.5).accessibilityHidden(true) }
         .accessibilityIdentifier("tag-field-input")
-        .background(TagDismissal(selector: closeSelectorID, onTap: callbacks.tap))
     }
 }
 
@@ -283,53 +297,5 @@ private struct TagDismissal: View {
                 guard !Task.isCancelled else { return }
                 armedFor = selector
             }
-    }
-}
-
-private struct DismissOnTapOutside: UIViewRepresentable {
-    let armed: Bool
-    let onClose: () -> Void
-
-    func makeUIView(context: Context) -> UIView { UIView() }
-
-    func updateUIView(_ view: UIView, context: Context) {
-        context.coordinator.onClose = onClose
-        context.coordinator.armed = armed
-        context.coordinator.attach(to: view)
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var onClose: () -> Void = {}
-        var armed = false
-        private weak var window: UIWindow?
-        private weak var host: UIView?
-        private var recognizer: UITapGestureRecognizer?
-
-        func attach(to view: UIView) {
-            host = view
-            guard recognizer == nil, let window = view.window else { return }
-            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
-            tap.cancelsTouchesInView = false
-            tap.delegate = self
-            window.addGestureRecognizer(tap)
-            self.window = window
-            recognizer = tap
-        }
-
-        @objc private func tapped() { if armed { onClose() } }
-
-        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard armed, let host else { return false }
-            return !host.convert(host.bounds, to: nil).contains(touch.location(in: nil))
-        }
-
-        func gestureRecognizer(
-            _ gesture: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-        ) -> Bool { true }
-
-        deinit { if let recognizer { window?.removeGestureRecognizer(recognizer) } }
     }
 }

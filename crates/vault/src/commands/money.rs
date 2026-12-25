@@ -30,7 +30,7 @@ use crate::commands::entity::{STALE_GUARD, with_rev};
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::Result;
 use crate::model::{Kind, fold_label};
-use centraid_ontology::money::minor_units;
+use centraid_ontology::money::{currency_name, minor_units};
 
 // ---------------------------------------------------------------------------
 // Small helpers. SQL lives in `crates/vault` by construction.
@@ -100,7 +100,7 @@ pub(crate) fn squash(text: &str) -> String {
 /// A sentence when a category, live and not archived, is not there to file a line under.
 pub(crate) fn fileable(connection: &Connection, id: &str) -> Result<Option<String>> {
     let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
-        return Ok(Some("There is no such category.".to_owned()));
+        return Ok(Some("That category is no longer here.".to_owned()));
     };
     let held: Option<bool> = connection
         .query_row(
@@ -111,7 +111,7 @@ pub(crate) fn fileable(connection: &Connection, id: &str) -> Result<Option<Strin
         )
         .optional()?;
     Ok(match held {
-        None => Some("There is no such category.".to_owned()),
+        None => Some("That category is no longer here.".to_owned()),
         Some(true) => Some("That category is archived. Unarchive it first.".to_owned()),
         Some(false) => None,
     })
@@ -195,7 +195,7 @@ fn pre_new_account(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(id) = ctx.optional_str("id")
         && !is_free(connection, id)?
     {
-        return Ok(Some("An account with that id already exists.".to_owned()));
+        return Ok(Some("An account with that `id` already exists.".to_owned()));
     }
     let name = squash(ctx.required_str("title")?);
     if name.is_empty() {
@@ -207,14 +207,12 @@ fn pre_new_account(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ));
     }
     if !is_account_type(connection, ctx.required_str("type")?)? {
-        return Ok(Some("That is not a kind of account.".to_owned()));
+        return Ok(Some("Choose a type of account.".to_owned()));
     }
     if let Some(currency) = ctx.optional_str("currency")
         && !is_currency(currency)
     {
-        return Ok(Some(
-            "A currency is a three-letter code like USD.".to_owned(),
-        ));
+        return Ok(Some(NOT_A_CURRENCY.to_owned()));
     }
     if let Some(number) = ctx.optional_str("external_ref")
         && !number.trim().is_empty()
@@ -227,10 +225,10 @@ fn pre_new_account(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     opening_sentence(ctx)
 }
 
-/// A currency code: three letters. It is kept upper-case.
+pub(super) const NOT_A_CURRENCY: &str = "Choose a real currency, like USD.";
+
 fn is_currency(text: &str) -> bool {
-    let text = text.trim();
-    text.len() == 3 && text.chars().all(|c| c.is_ascii_alphabetic())
+    currency_name(&text.trim().to_uppercase()).is_some()
 }
 
 /// An opening balance is as of a real day; one that is not nothing needs its day, or no
@@ -240,7 +238,7 @@ fn opening_sentence(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(day) = day
         && !is_day(ctx.connection(), day)?
     {
-        return Ok(Some("That is not a real date.".to_owned()));
+        return Ok(Some("Enter a real date.".to_owned()));
     }
     Ok(
         (integer(ctx, "opening_minor").unwrap_or(0) != 0 && day.is_none())
@@ -302,7 +300,7 @@ fn pre_account(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let id = ctx.required_str("id")?;
     Ok(unless(
         is_live(ctx.connection(), id, Kind::Account)?,
-        "There is no such account.",
+        "That account is no longer here.",
     ))
 }
 
@@ -336,7 +334,11 @@ fn scale(connection: &Connection, id: &str, currency: &str) -> Result<Option<(bo
 
 /// A sentence when changing the account to `currency` would lose a fraction of a figure or
 /// overflow one.
-fn rescale_sentence(connection: &Connection, id: &str, currency: &str) -> Result<Option<String>> {
+pub(crate) fn rescale_sentence(
+    connection: &Connection,
+    id: &str,
+    currency: &str,
+) -> Result<Option<String>> {
     let Some((up, factor)) = scale(connection, id, currency)? else {
         return Ok(None);
     };
@@ -350,7 +352,7 @@ fn rescale_sentence(connection: &Connection, id: &str, currency: &str) -> Result
             )?;
             if widest.is_some_and(|widest| widest.checked_mul(factor).is_none()) {
                 return Ok(Some(format!(
-                    "A figure in this account is too large to hold in {currency}."
+                    "An amount in this account is too large for {currency}."
                 )));
             }
         } else {
@@ -375,7 +377,7 @@ fn rescale_sentence(connection: &Connection, id: &str, currency: &str) -> Result
 
 /// Give the account `currency`, keeping every figure in the account's currency worth what it was:
 /// the digits scale by the change of the currencies' minor units. Whether anything changed.
-fn relabel(connection: &Connection, id: &str, currency: &str) -> Result<bool> {
+pub(crate) fn relabel(connection: &Connection, id: &str, currency: &str) -> Result<bool> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let scaled = scale(connection, id, currency)?;
     let (up, factor) = scaled.unwrap_or((true, 1));
@@ -433,13 +435,11 @@ fn pre_edit_account(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(wanted) = ctx.optional_str("type")
         && !is_account_type(connection, wanted)?
     {
-        return Ok(Some("That is not a kind of account.".to_owned()));
+        return Ok(Some("Choose a type of account.".to_owned()));
     }
     if let Some(currency) = ctx.optional_str("currency") {
         if !is_currency(currency) {
-            return Ok(Some(
-                "A currency is a three-letter code like USD.".to_owned(),
-            ));
+            return Ok(Some(NOT_A_CURRENCY.to_owned()));
         }
         if let Some(sentence) = rescale_sentence(connection, id, &currency.trim().to_uppercase())? {
             return Ok(Some(sentence));
@@ -474,58 +474,82 @@ fn edit_account(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let id = input.id.as_str();
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let mut changed = false;
-    if let Some(title) = input.title.as_deref() {
-        let name = squash(title);
-        changed |= connection.execute(
+    let mut replaced = serde_json::Map::new();
+    let (title, account_type, held, on_budget, number) = connection.query_row(
+        "SELECT e.title, a.type, a.currency, a.on_budget,
+                (SELECT o.ref FROM origin o WHERE o.system = 'statement' AND o.fills = a.id)
+           FROM account a JOIN entity e ON e.id = a.id WHERE a.id = ?1",
+        [id_bytes],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, bool>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        },
+    )?;
+    if let Some(name) = input.title.as_deref().map(squash) {
+        if connection.execute(
             "UPDATE entity SET title = ?2 WHERE id = ?1 AND title IS NOT ?2",
             rusqlite::params![id_bytes, &name],
-        )? > 0;
+        )? > 0
+        {
+            changed = true;
+            replaced.insert("title".to_owned(), json!(title));
+        }
         // The origin, when there is one, is labelled by the account's name.
         connection.execute(
             "UPDATE origin SET label = ?2 WHERE system = 'statement' AND fills = ?1",
             rusqlite::params![id_bytes, &name],
         )?;
     }
-    if let Some(account_type) = input.account_type.as_deref() {
-        changed |= connection.execute(
+    if let Some(wanted) = input.account_type.as_deref()
+        && connection.execute(
             "UPDATE account SET type = ?2 WHERE id = ?1 AND type IS NOT ?2",
-            rusqlite::params![id_bytes, account_type],
-        )? > 0;
+            rusqlite::params![id_bytes, wanted],
+        )? > 0
+    {
+        changed = true;
+        replaced.insert("type".to_owned(), json!(account_type));
     }
-    let mut replaced = None;
-    if let Some(currency) = input.currency.as_deref() {
-        let held: String = connection.query_row(
-            "SELECT currency FROM account WHERE id = ?1",
-            [id_bytes],
-            |row| row.get(0),
-        )?;
-        if relabel(connection, id, &currency.trim().to_uppercase())? {
-            changed = true;
-            replaced = Some(held);
-        }
+    if let Some(currency) = input.currency.as_deref()
+        && relabel(connection, id, &currency.trim().to_uppercase())?
+    {
+        changed = true;
+        replaced.insert("currency".to_owned(), json!(held));
     }
-    if let Some(budget) = input.on_budget {
-        changed |= connection.execute(
+    if let Some(budget) = input.on_budget
+        && connection.execute(
             "UPDATE account SET on_budget = ?2 WHERE id = ?1 AND on_budget IS NOT ?2",
             rusqlite::params![id_bytes, i64::from(budget)],
-        )? > 0;
+        )? > 0
+    {
+        changed = true;
+        replaced.insert("on_budget".to_owned(), json!(on_budget));
     }
-    if let Some(number) = input.external_ref {
-        let number = number.filter(|number| !number.trim().is_empty());
-        if number.is_some() {
-            ensure_origin(ctx, id, number.as_deref())?;
+    if let Some(wanted) = input.external_ref {
+        let wanted = wanted.filter(|wanted| !wanted.trim().is_empty());
+        if wanted.is_some() {
+            ensure_origin(ctx, id, wanted.as_deref())?;
         }
-        changed |= connection.execute(
+        let number = number.filter(|number| number != id);
+        connection.execute(
             "UPDATE origin SET ref = ?2 WHERE system = 'statement' AND fills = ?1 AND ref IS NOT ?2",
-            rusqlite::params![id_bytes, origin_ref(id, number.as_deref())],
-        )? > 0;
+            rusqlite::params![id_bytes, origin_ref(id, wanted.as_deref())],
+        )?;
+        if number.as_deref() != wanted.as_deref().map(str::trim) {
+            changed = true;
+            replaced.insert("external_ref".to_owned(), json!(number));
+        }
     }
     if changed {
         ctx.touch(id)?;
     }
     let mut answer = json!({ "id": id, "changed": changed });
-    if let Some(held) = replaced {
-        answer["replaced"] = json!({ "currency": held });
+    if !replaced.is_empty() {
+        answer["replaced"] = Json::Object(replaced);
     }
     with_rev(ctx, id, answer)
 }
@@ -574,7 +598,7 @@ fn pre_layout(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         }
         _ => !has("amount_col"),
     };
-    Ok(missing.then(|| "This layout does not say which columns hold the amount.".to_owned()))
+    Ok(missing.then(|| "Choose which column holds the amount.".to_owned()))
 }
 
 #[derive(serde::Deserialize)]
@@ -809,10 +833,6 @@ pub fn budgets_of_month(connection: &Connection, month: &str) -> Result<Vec<Budg
 // Budgets and checkpoints
 // ---------------------------------------------------------------------------
 
-fn is_iso_currency(code: &str) -> bool {
-    code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase())
-}
-
 fn resolve_budget_currency(connection: &Connection, explicit: Option<&str>) -> Result<String> {
     if let Some(code) = explicit {
         return Ok(code.to_owned());
@@ -828,15 +848,15 @@ fn resolve_budget_currency(connection: &Connection, explicit: Option<&str>) -> R
 fn pre_plan(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     if !is_month(connection, ctx.required_str("month")?)? {
-        return Ok(Some("That is not a real month.".to_owned()));
+        return Ok(Some("Enter a real month.".to_owned()));
     }
     if !is_live(connection, ctx.required_str("category_id")?, Kind::Category)? {
-        return Ok(Some("There is no such category.".to_owned()));
+        return Ok(Some("That category is no longer here.".to_owned()));
     }
     if let Some(currency) = ctx.optional_str("currency")
-        && !is_iso_currency(currency)
+        && currency_name(currency).is_none()
     {
-        return Ok(Some("Currency must be a 3-letter ISO code.".to_owned()));
+        return Ok(Some(NOT_A_CURRENCY.to_owned()));
     }
     Ok(None)
 }
@@ -934,12 +954,12 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 fn pre_carry(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     if !is_month(connection, ctx.required_str("month")?)? {
-        return Ok(Some("That is not a real month.".to_owned()));
+        return Ok(Some("Enter a real month.".to_owned()));
     }
     if let Some(currency) = ctx.optional_str("currency")
-        && !is_iso_currency(currency)
+        && currency_name(currency).is_none()
     {
-        return Ok(Some("Currency must be a 3-letter ISO code.".to_owned()));
+        return Ok(Some(NOT_A_CURRENCY.to_owned()));
     }
     let currency = resolve_budget_currency(connection, ctx.optional_str("currency"))?;
     let found: bool = match crate::id::try_parse_id_bytes(ctx.required_str("category_id")?) {
@@ -1010,11 +1030,11 @@ fn set_carry(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 fn pre_checkpoint(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     if !is_live(connection, ctx.required_str("account_id")?, Kind::Account)? {
-        return Ok(Some("There is no such account.".to_owned()));
+        return Ok(Some("That account is no longer here.".to_owned()));
     }
     Ok(unless(
         is_day(connection, ctx.required_str("day")?)?,
-        "That is not a real date.",
+        "Enter a real date.",
     ))
 }
 
@@ -1081,7 +1101,7 @@ fn pre_new_category(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         Some(parent) => {
             // Two levels: a category goes under a group, and a group under nothing.
             if !is_live(connection, parent, Kind::Category)? {
-                return Ok(Some("There is no such group.".to_owned()));
+                return Ok(Some("That group is no longer here.".to_owned()));
             }
             let held: Option<(String, Option<String>)> = connection
                 .query_row(
@@ -1109,7 +1129,7 @@ fn pre_new_category(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     )?;
     Ok(unless(
         !taken,
-        "There is already a category with that name there.",
+        "There’s already a category with that name there.",
     ))
 }
 
@@ -1189,7 +1209,7 @@ pub(crate) fn category_retitle_refusal(
         assignments.iter().map(|(_, key)| key.as_str()).collect();
     if wanted.len() != assignments.len() {
         return Ok(Some(
-            "There is already a category with that name there.".to_owned(),
+            "There’s already a category with that name there.".to_owned(),
         ));
     }
     let mut statement =
@@ -1205,7 +1225,7 @@ pub(crate) fn category_retitle_refusal(
             break;
         }
     }
-    Ok(conflicts.then(|| "There is already a category with that name there.".to_owned()))
+    Ok(conflicts.then(|| "There’s already a category with that name there.".to_owned()))
 }
 
 /// Apply the derived category key assignments after the entity title changed in the same
@@ -1234,9 +1254,8 @@ pub(crate) fn retitle_category_keys(connection: &Connection, id: &str, title: &s
         return Ok(());
     }
     if category_retitle_refusal(connection, id, title)?.is_some() {
-        return Err(crate::error::VaultError::InvalidInput {
-            name: "title".to_owned(),
-            detail: "There is already a category with that name there.".to_owned(),
+        return Err(crate::error::VaultError::Refused {
+            sentence: "There’s already a category with that name there.".to_owned(),
         });
     }
     // A group key can become one of its own old child keys. Stage the complete affected set under
@@ -1304,6 +1323,29 @@ fn add_category(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     Ok(json!({ "id": id }))
 }
 
+fn pre_delete_category(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let connection = ctx.connection();
+    let id = ctx.required_str("id")?;
+    if !is_live(connection, id, Kind::Category)? {
+        return Ok(Some("That category is no longer here.".to_owned()));
+    }
+    let holds: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM entity WHERE parent_id = ?1 AND kind = 'category')",
+        [crate::id::parse_id_bytes(id)?],
+        |row| row.get(0),
+    )?;
+    Ok(holds.then(|| "Delete the categories in this group first.".to_owned()))
+}
+
+/// Its budgets and rules go with it; its transactions stay, with no category.
+fn delete_category(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let id = ctx.required_str("id")?.to_owned();
+    let unfiled = crate::commands::txn::unfile_parts_of(ctx, &id)?;
+    let mut deleted = Vec::new();
+    crate::commands::entity::purge_one(ctx, &id, &mut deleted)?;
+    Ok(json!({ "deleted": deleted, "unfiled": unfiled }))
+}
+
 // ---------------------------------------------------------------------------
 // The registry
 // ---------------------------------------------------------------------------
@@ -1341,6 +1383,10 @@ pub fn definitions() -> Vec<CommandDefinition> {
     const CHECKPOINT: &[CommandCondition] = &[CommandCondition {
         predicate: "checkpoint_is_for_an_account_and_a_day",
         check: pre_checkpoint,
+    }];
+    const DELETE_CATEGORY: &[CommandCondition] = &[CommandCondition {
+        predicate: "category_holds_no_others",
+        check: pre_delete_category,
     }];
     const NEW_CATEGORY: &[CommandCondition] = &[CommandCondition {
         predicate: "category_is_new_and_under_a_group",
@@ -1499,5 +1545,18 @@ pub fn definitions() -> Vec<CommandDefinition> {
             NEW_CATEGORY,
             add_category,
         ),
+        crate::commands::entity::permanent(CommandDefinition::plain(
+            "category.delete",
+            "category",
+            r#"{
+              "type": "object",
+              "required": ["id"],
+              "additionalProperties": false,
+              "properties": { "id": { "type": "string", "minLength": 1 } }
+            }"#,
+            Idempotency::Once,
+            DELETE_CATEGORY,
+            delete_category,
+        )),
     ]
 }

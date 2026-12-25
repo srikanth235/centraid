@@ -75,9 +75,7 @@ fn pre_restore_pair(ctx: &CommandCtx<'_, '_>, id: &str, seq: i64) -> Result<Opti
         |row| row.get(0),
     )?;
     if held == 0 {
-        return Ok(Some(
-            "That version is not in this record's history.".to_owned(),
-        ));
+        return Ok(Some("That version is no longer here.".to_owned()));
     }
     let connection = ctx.connection();
     let (Some(wanted), Some(now)) = (
@@ -91,6 +89,11 @@ fn pre_restore_pair(ctx: &CommandCtx<'_, '_>, id: &str, seq: i64) -> Result<Opti
     });
     if fixed && is_statement_line(connection, id)? {
         return Ok(Some(STATEMENT_LINE_SAYS.to_owned()));
+    }
+    if let Some(was) = history::other_currency(&wanted, &now)
+        && let Some(sentence) = crate::commands::money::rescale_sentence(connection, id, was)?
+    {
+        return Ok(Some(sentence));
     }
     let category: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM entity WHERE id = ?1 AND kind = 'category')",
@@ -119,6 +122,9 @@ struct RestoreManyItem {
 struct TrashManyItem {
     id: String,
     expected_rev: i64,
+    /// Not left in the trash: the member never made it, the change being taken back did.
+    #[serde(default)]
+    erase: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -276,9 +282,7 @@ fn pre_import_metadata(
     input: &RestoreManyInput,
 ) -> Result<Option<String>> {
     if input.statement_layouts.len() > 1 || input.checkpoints.len() > 1 {
-        return Ok(Some(
-            "A statement import can restore one layout and one closing balance.".to_owned(),
-        ));
+        return Ok(Some("Couldn’t undo this import.".to_owned()));
     }
     let statement_account = input
         .statement_layouts
@@ -296,9 +300,7 @@ fn pre_import_metadata(
             .iter()
             .any(|item| item.account_id != account_id)
     }) {
-        return Ok(Some(
-            "A statement import can restore metadata for only one account.".to_owned(),
-        ));
+        return Ok(Some("Couldn’t undo this import.".to_owned()));
     }
     let mut accounts = std::collections::BTreeSet::new();
     for item in &input.statement_layouts {
@@ -309,14 +311,12 @@ fn pre_import_metadata(
             .is_ok_and(|profile| profile.is_valid());
             if !valid {
                 return Ok(Some(
-                    "That saved statement layout cannot be restored.".to_owned(),
+                    "Couldn’t restore the saved columns for this account.".to_owned(),
                 ));
             }
         }
         if !accounts.insert(item.account_id.as_str()) {
-            return Ok(Some(
-                "A statement account was included more than once.".to_owned(),
-            ));
+            return Ok(Some("Couldn’t undo this import.".to_owned()));
         }
         let Some(entity) = crate::commands::entity::find(ctx.connection(), &item.account_id)?
         else {
@@ -342,12 +342,10 @@ fn pre_import_metadata(
     let mut checkpoint_keys = std::collections::BTreeSet::new();
     for item in &input.checkpoints {
         if !crate::commands::money::is_day(ctx.connection(), &item.day)? {
-            return Ok(Some("That statement date is not a real day.".to_owned()));
+            return Ok(Some("Couldn’t undo this import.".to_owned()));
         }
         if !checkpoint_keys.insert((item.account_id.as_str(), item.day.as_str())) {
-            return Ok(Some(
-                "A statement account was included more than once.".to_owned(),
-            ));
+            return Ok(Some("Couldn’t undo this import.".to_owned()));
         }
         let Some(entity) = crate::commands::entity::find(ctx.connection(), &item.account_id)?
         else {
@@ -394,9 +392,7 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(sentence));
     }
     if input.measurements.len() > 1 || input.budgets.len() > 1 {
-        return Ok(Some(
-            "One undo can restore at most one daily figure and one budget.".to_owned(),
-        ));
+        return Ok(Some("Couldn’t undo that in one step.".to_owned()));
     }
     let mut measurement_keys = std::collections::BTreeSet::new();
     for item in &input.measurements {
@@ -405,9 +401,7 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             item.day.as_str(),
             item.metric.as_str(),
         )) {
-            return Ok(Some(
-                "A daily figure was included more than once.".to_owned(),
-            ));
+            return Ok(Some("Couldn’t undo that in one step.".to_owned()));
         }
         let person_bytes = crate::id::parse_id_bytes(&item.person_id)?;
         let live_person: bool = ctx.connection().query_row(
@@ -448,7 +442,7 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let mut budget_keys = std::collections::BTreeSet::new();
     for item in &input.budgets {
         if !budget_keys.insert((item.category_id.as_str(), item.month.as_str())) {
-            return Ok(Some("A budget was included more than once.".to_owned()));
+            return Ok(Some("Couldn’t undo that in one step.".to_owned()));
         }
         let valid_month: bool = ctx.connection().query_row(
             "SELECT date(?1 || '-01') IS (?1 || '-01')",
@@ -490,7 +484,7 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     for chunk in input.items.chunks(RESTORE_MANY_CHUNK) {
         for item in chunk {
             if !seen.insert(item.id.as_str()) {
-                return Ok(Some("A record was included more than once.".to_owned()));
+                return Ok(Some("Couldn’t undo that in one step.".to_owned()));
             }
             if let Some(sentence) = pre_restore_pair(ctx, &item.id, item.seq)? {
                 return Ok(Some(sentence));
@@ -503,7 +497,7 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     for chunk in input.trash_items.chunks(RESTORE_MANY_CHUNK) {
         for item in chunk {
             if !seen.insert(item.id.as_str()) {
-                return Ok(Some("A record was included more than once.".to_owned()));
+                return Ok(Some("Couldn’t undo that in one step.".to_owned()));
             }
             let Some(found) = crate::commands::entity::find(ctx.connection(), &item.id)? else {
                 return Ok(Some("That record is no longer here.".to_owned()));
@@ -512,9 +506,7 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                 return Ok(Some(CHANGED_SINCE.to_owned()));
             }
             if !found.kind.has_trash() {
-                return Ok(Some(
-                    "That kind of record cannot be moved to the trash.".to_owned(),
-                ));
+                return Ok(Some("That can’t be moved to Trash.".to_owned()));
             }
             if let Some(sentence) = crate::commands::entity::protected(ctx.connection(), &found)? {
                 return Ok(Some(sentence));
@@ -536,8 +528,7 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                 .any(|id| !trash_targets.contains(id.as_str()))
         {
             return Ok(Some(
-                "That holder now contains records outside this import, so it cannot be undone as one unit."
-                    .to_owned(),
+                "More was added after this import, so it can’t be undone in one step.".to_owned(),
             ));
         }
     }
@@ -570,35 +561,46 @@ fn same_optional_float(left: Option<f64>, right: Option<f64>) -> bool {
     }
 }
 
-/// The items, each holder before the items of the batch it holds (stable otherwise): a record
-/// restored before its holder would find what it points at inside the holder still gone.
-fn holders_first<'a>(
+/// Stable order in which everything comes after whatever in the batch holds it, at any depth: a
+/// record restored before its holder would find what it points at inside the holder still gone.
+pub(crate) fn holders_first<T>(
     ctx: &CommandCtx<'_, '_>,
-    items: &'a [RestoreManyItem],
-) -> Result<Vec<&'a RestoreManyItem>> {
+    items: Vec<T>,
+    id_of: impl Fn(&T) -> &str,
+) -> Result<Vec<T>> {
     let mut home = ctx
         .connection()
         .prepare_cached("SELECT parent_id FROM entity WHERE id = ?1")?;
-    let mut holders = std::collections::BTreeSet::new();
+    let batch: std::collections::BTreeSet<String> =
+        items.iter().map(|item| id_of(item).to_owned()).collect();
+    let mut ordered = Vec::with_capacity(items.len());
     for item in items {
-        let id_bytes = crate::id::parse_id_bytes(&item.id)?;
-        if let Some(parent) = home
-            .query_row([id_bytes.as_slice()], |row| crate::id::get_opt_id(row, 0))
-            .optional()?
-            .flatten()
-        {
-            holders.insert(parent);
+        let mut at = id_of(&item).to_owned();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut depth = 0_usize;
+        while seen.insert(at.clone()) {
+            let id_bytes = crate::id::parse_id_bytes(&at)?;
+            let Some(parent) = home
+                .query_row([id_bytes.as_slice()], |row| crate::id::get_opt_id(row, 0))
+                .optional()?
+                .flatten()
+            else {
+                break;
+            };
+            depth += usize::from(batch.contains(&parent));
+            at = parent;
         }
+        ordered.push((depth, item));
     }
-    let mut ordered: Vec<&RestoreManyItem> = items.iter().collect();
-    ordered.sort_by_key(|item| !holders.contains(&item.id));
-    Ok(ordered)
+    ordered.sort_by_key(|(depth, _)| *depth);
+    Ok(ordered.into_iter().map(|(_, item)| item).collect())
 }
 
 fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: RestoreManyInput = ctx.parse_input()?;
     let mut restored = Vec::new();
-    for chunk in holders_first(ctx, &input.items)?.chunks(RESTORE_MANY_CHUNK) {
+    let ordered = holders_first(ctx, input.items.iter().collect(), |item| &item.id)?;
+    for chunk in ordered.chunks(RESTORE_MANY_CHUNK) {
         for item in chunk {
             let result = history::restore_version(ctx, &item.id, item.seq, Scope::All)?.unwrap_or(
                 history::Restored {
@@ -645,6 +647,9 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         for id in chunk {
             crate::commands::entity::trash_one(ctx, id, &stamp, &mut trashed)?;
         }
+    }
+    for item in input.trash_items.iter().filter(|item| item.erase) {
+        crate::commands::entity::purge_one(ctx, &item.id, &mut Vec::new())?;
     }
     let mut layouts = Vec::new();
     for item in &input.statement_layouts {
@@ -751,7 +756,7 @@ fn is_statement_line(connection: &rusqlite::Connection, id: &str) -> Result<bool
 }
 
 /// What an undo that names its version says when the record has changed again since.
-pub const CHANGED_SINCE: &str = "This can no longer be undone: it has changed since.";
+pub const CHANGED_SINCE: &str = "This has changed since, so it can’t be undone.";
 
 fn pre_undo(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = alive(ctx)? {
@@ -798,6 +803,11 @@ fn pre_undo(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let Some(now) = history::current_state(ctx.connection(), id)? else {
         return Ok(None);
     };
+    if let Some(was) = history::other_currency(&wanted, &now)
+        && let Some(sentence) = crate::commands::money::rescale_sentence(ctx.connection(), id, was)?
+    {
+        return Ok(Some(sentence));
+    }
     if category
         && wanted.pointer("/entity/title") != now.pointer("/entity/title")
         && let Some(title) = wanted
@@ -1019,7 +1029,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                     "additionalProperties": false,
                     "properties": {
                       "id": { "type": "string", "minLength": 1 },
-                      "expected_rev": { "type": "integer", "minimum": 0 }
+                      "expected_rev": { "type": "integer", "minimum": 0 },
+                      "erase": { "type": "boolean" }
                     }
                   }
                 },

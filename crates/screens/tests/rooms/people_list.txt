@@ -1,7 +1,7 @@
 room app_place key="people"
-  header title="People"
+  header title="People" subtitle="3 people · 1 to reconnect · 1 starred"
     key add sym="Plus" "Add person" #key/add
-    filter clear=#filter/clear
+    filter clear=#filter/clear show="Done"
       menu #filter
         section
           item "Select" #filter/select
@@ -15,59 +15,71 @@ room app_place key="people"
           item "Starred" #filter/starred
           item "Overdue" #filter/overdue
   band home=#band/home search=#band/search more=#band/more
-    tab "People" sym="Users" selected #tab/people
+    tab "People" sym="User" selected #tab/people
     tab "Touch" sym="Activity" #tab/touch
     menu title="People" sheet #band/more/menu
       section
-        item "Connect Contacts" secondary="Changes on your phone come in. Nothing here is written back." sym="Refresh" chevron #more/follow-contacts
+        item "Connect iPhone Contacts" secondary="Not connected" sym="Refresh" chevron #more/follow-contacts
         item "Lists" sym="List" chevron #more/lists
-        item "Import" secondary="A vCard or CSV file" sym="Download" chevron #more/import
-        item "Export" secondary="People as a vCard file" sym="Upload" chevron #more/export
+        item "Relations" sym="Users" chevron #more/relations
+        item "Import" secondary="A contact file or CSV" sym="Download" chevron #more/import
+        item "Export" secondary="People as a contact file" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     row #row/d31623b9-9735-7ff3-837f-c08f7faee771 "Ada" meta="My card" mark=initials:A/rose/round swipe="Move to trash" #row/d31623b9-9735-7ff3-837f-c08f7faee771/trash
       menu #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu
         section
-          item "Open" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/open
-          item "Edit" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/edit
-          item "Star" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/star
-          item "Share" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/share
-          item "Merge" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/merge
-          item "Select" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/select
-          item "Move to trash" destructive #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/trash
+          item "Share" sym="Share" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/share
+          item "Star" sym="Star" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/star
+          item "Tag" sym="Tag" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/tag
+          item "Link to…" sym="Link" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/link-to
+          item "New note" sym="FileText" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/note
+          item "Merge" sym="Copy" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/merge
+          item "History" sym="History" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/versions
+          item "Select" sym="CheckCircle" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/select
+        section
+          item "Move to trash" sym="Trash" destructive #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/trash
     row #reconnect "1 to reconnect · Priya Nair is 26 days over" trailing="Touch":accent mark=glyph:Activity
     section #section/letter/P "P" rail
-      row #row/01900000-0000-7000-8000-000000000010 "Priya Nair" meta="Architect · No touch logged yet" chips="Overdue":alert mark=initials:PN/rose/round a11y="Priya Nair, Starred" starred meta_accent="Birthday in 5 days" swipe="Move to trash" #row/01900000-0000-7000-8000-000000000010/trash
+      row #row/01900000-0000-7000-8000-000000000010 "Priya Nair" meta="Architect" chips="Overdue":alert mark=initials:PN/rose/round a11y="Priya Nair, Architect, Birthday in 5 days, Overdue, Starred" starred meta_accent="Birthday in 5 days" swipe="Move to trash" #row/01900000-0000-7000-8000-000000000010/trash
         menu #row/01900000-0000-7000-8000-000000000010/menu
           section
-            item "Open" #row/01900000-0000-7000-8000-000000000010/menu/open
-            item "Edit" #row/01900000-0000-7000-8000-000000000010/menu/edit
-            item "Unstar" #row/01900000-0000-7000-8000-000000000010/menu/star
-            item "Share" #row/01900000-0000-7000-8000-000000000010/menu/share
-            item "Merge" #row/01900000-0000-7000-8000-000000000010/menu/merge
-            item "Select" #row/01900000-0000-7000-8000-000000000010/menu/select
-            item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000010/menu/trash
+            item "Share" sym="Share" #row/01900000-0000-7000-8000-000000000010/menu/share
+            item "Unstar" sym="Star" #row/01900000-0000-7000-8000-000000000010/menu/star
+            item "Tag" sym="Tag" #row/01900000-0000-7000-8000-000000000010/menu/tag
+            item "Link to…" sym="Link" #row/01900000-0000-7000-8000-000000000010/menu/link-to
+            item "New note" sym="FileText" #row/01900000-0000-7000-8000-000000000010/menu/note
+            item "Merge" sym="Copy" #row/01900000-0000-7000-8000-000000000010/menu/merge
+            item "History" sym="History" #row/01900000-0000-7000-8000-000000000010/menu/versions
+            item "Select" sym="CheckCircle" #row/01900000-0000-7000-8000-000000000010/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #row/01900000-0000-7000-8000-000000000010/menu/trash
     section #section/letter/R "R" rail
       row #row/01900000-0000-7000-8000-000000000020 "Rohan Patel" meta="Designer · last touch today" mark=initials:RP/violet/round swipe="Move to trash" #row/01900000-0000-7000-8000-000000000020/trash
         menu #row/01900000-0000-7000-8000-000000000020/menu
           section
-            item "Open" #row/01900000-0000-7000-8000-000000000020/menu/open
-            item "Edit" #row/01900000-0000-7000-8000-000000000020/menu/edit
-            item "Star" #row/01900000-0000-7000-8000-000000000020/menu/star
-            item "Share" #row/01900000-0000-7000-8000-000000000020/menu/share
-            item "Merge" #row/01900000-0000-7000-8000-000000000020/menu/merge
-            item "Select" #row/01900000-0000-7000-8000-000000000020/menu/select
-            item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000020/menu/trash
+            item "Share" sym="Share" #row/01900000-0000-7000-8000-000000000020/menu/share
+            item "Star" sym="Star" #row/01900000-0000-7000-8000-000000000020/menu/star
+            item "Tag" sym="Tag" #row/01900000-0000-7000-8000-000000000020/menu/tag
+            item "Link to…" sym="Link" #row/01900000-0000-7000-8000-000000000020/menu/link-to
+            item "New note" sym="FileText" #row/01900000-0000-7000-8000-000000000020/menu/note
+            item "Merge" sym="Copy" #row/01900000-0000-7000-8000-000000000020/menu/merge
+            item "History" sym="History" #row/01900000-0000-7000-8000-000000000020/menu/versions
+            item "Select" sym="CheckCircle" #row/01900000-0000-7000-8000-000000000020/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #row/01900000-0000-7000-8000-000000000020/menu/trash
     section #section/letter/S "S" rail
-      row #row/01900000-0000-7000-8000-000000000030 "Sam Okafor" meta="No touch logged yet" mark=initials:SO/indigo/round swipe="Move to trash" #row/01900000-0000-7000-8000-000000000030/trash
+      row #row/01900000-0000-7000-8000-000000000030 "Sam Okafor" mark=initials:SO/indigo/round swipe="Move to trash" #row/01900000-0000-7000-8000-000000000030/trash
         menu #row/01900000-0000-7000-8000-000000000030/menu
           section
-            item "Open" #row/01900000-0000-7000-8000-000000000030/menu/open
-            item "Edit" #row/01900000-0000-7000-8000-000000000030/menu/edit
-            item "Star" #row/01900000-0000-7000-8000-000000000030/menu/star
-            item "Share" #row/01900000-0000-7000-8000-000000000030/menu/share
-            item "Merge" #row/01900000-0000-7000-8000-000000000030/menu/merge
-            item "Select" #row/01900000-0000-7000-8000-000000000030/menu/select
-            item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000030/menu/trash
-    prose "3 people · 1 to reconnect · 1 starred"
+            item "Share" sym="Share" #row/01900000-0000-7000-8000-000000000030/menu/share
+            item "Star" sym="Star" #row/01900000-0000-7000-8000-000000000030/menu/star
+            item "Tag" sym="Tag" #row/01900000-0000-7000-8000-000000000030/menu/tag
+            item "Link to…" sym="Link" #row/01900000-0000-7000-8000-000000000030/menu/link-to
+            item "New note" sym="FileText" #row/01900000-0000-7000-8000-000000000030/menu/note
+            item "Merge" sym="Copy" #row/01900000-0000-7000-8000-000000000030/menu/merge
+            item "History" sym="History" #row/01900000-0000-7000-8000-000000000030/menu/versions
+            item "Select" sym="CheckCircle" #row/01900000-0000-7000-8000-000000000030/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #row/01900000-0000-7000-8000-000000000030/menu/trash
   search placeholder="Search people" #search

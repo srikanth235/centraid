@@ -1,5 +1,5 @@
 //! Calendar's chrome around its grid (`Calendar.dc.html`, `CalendarMonth.dc.html`): the finished day
-//! labels, the six-week month, the week strip, the view menu and the period words.
+//! labels, the month in whole weeks, the week strip, the view menu and the period words.
 
 use centraid_api_proto::core_v1 as wire;
 
@@ -8,7 +8,7 @@ use super::selector::{Handler, Sel};
 use crate::kit::civil;
 use crate::strings::{Locale, calendar as words, fill};
 
-pub const VIEWS: [&str; 5] = ["day", "week", "month", "list", "year"];
+pub const VIEWS: [&str; 5] = ["day", "week", "month", "year", "list"];
 
 #[must_use]
 pub fn weekday_initial(locale: Locale, day: &str) -> String {
@@ -58,13 +58,20 @@ pub fn week_start_of(day: &str, first_weekday: u32) -> String {
     civil::plus_days(day, -back).unwrap_or_else(|| day.to_owned())
 }
 
-/// Six whole weeks from the week holding the 1st, as the board draws every month.
+/// The whole weeks that hold the month's days, and no week of the next month alone.
 #[must_use]
 pub fn month_grid_days(anchor: &str, first_weekday: u32) -> Vec<String> {
     let first = format!("{}-01", anchor.get(..7).unwrap_or(anchor));
     let start = week_start_of(&first, first_weekday);
-    (0..42)
-        .filter_map(|offset| civil::plus_days(&start, offset))
+    let month = first.get(..7).unwrap_or_default();
+    (0..6)
+        .map(|week| {
+            (0..7)
+                .filter_map(|day| civil::plus_days(&start, week * 7 + day))
+                .collect::<Vec<_>>()
+        })
+        .take_while(|week| week.iter().any(|day| day.starts_with(month)))
+        .flatten()
         .collect()
 }
 
@@ -76,28 +83,42 @@ pub fn week_days(anchor: &str, first_weekday: u32) -> Vec<String> {
         .collect()
 }
 
-/// Day and Week wear the month line under the title and the layout key instead of the view pill.
+/// The period under the title and the way one level up from it: Day, Week and List to Month, Month
+/// to Year. Year has nowhere to go and says its year as a plain subtitle.
 #[must_use]
-pub fn has_calendar_header(lens: &str) -> bool {
-    matches!(lens, "day" | "week" | "list")
-}
-
-/// "December 2026": the month Day, Week or List sit in, and the way up to it.
-#[must_use]
-pub fn month_line(sel: &mut Sel, locale: Locale, anchor: &str) -> wire::RoomKey {
-    let period = format!(
-        "{} {}",
-        civil::month_of(locale, anchor),
-        anchor.get(..4).unwrap_or_default()
-    );
+pub fn period_line(sel: &mut Sel, locale: Locale, lens: &str, anchor: &str) -> wire::RoomKey {
+    let year = anchor.get(..4).unwrap_or_default();
+    let period = civil::month_year(locale, anchor);
+    let (up, spoken) = if lens == "month" {
+        (
+            "view:year",
+            fill(&words::show_year(locale), &[("period", year)]),
+        )
+    } else {
+        (
+            "view:month",
+            fill(&words::show_month(locale), &[("period", &period)]),
+        )
+    };
     wire::RoomKey {
-        selector_id: sel.on("header/month", Handler::Tag("view:month".to_owned())),
+        selector_id: sel.on("header/period", Handler::Tag(up.to_owned())),
         role: wire::RoomKeyRole::Verb as i32,
         icon: "ChevronDown".to_owned(),
-        a11y_label: fill(&words::show_month(locale), &[("period", &period)]),
+        a11y_label: spoken,
         label: period,
         enabled: true,
         menu: None,
+    }
+}
+
+/// What a sideways swipe, or its screen-reader actions, say: one step back and one on.
+#[must_use]
+pub fn step_labels(locale: Locale, lens: &str) -> (String, String) {
+    match lens {
+        "week" => (words::previous_week(locale), words::next_week(locale)),
+        "month" => (words::previous_month(locale), words::next_month(locale)),
+        "year" => (words::previous_year(locale), words::next_year(locale)),
+        _ => (words::previous_day(locale), words::next_day(locale)),
     }
 }
 
@@ -111,7 +132,7 @@ fn view_label(locale: Locale, lens: &str) -> String {
     }
 }
 
-/// Day, Week, Month, List and Year.
+/// Day, Week, Month and Year by their length, then List.
 pub fn view_menu(sel: &mut Sel, locale: Locale, id: &str, lens: &str) -> wire::RoomMenu {
     let views = VIEWS
         .iter()
@@ -133,71 +154,21 @@ pub fn view_menu(sel: &mut Sel, locale: Locale, id: &str, lens: &str) -> wire::R
     )
 }
 
-/// The view pill's word, its stepper's words and, for List, where the window starts.
-pub struct Period {
-    pub view_label: String,
-    pub prev_label: String,
-    pub next_label: String,
-    pub range_label: String,
-    pub scope: String,
-}
-
-#[must_use]
-pub fn period(locale: Locale, lens: &str, anchor: &str, today: &str, events: u64) -> Period {
-    let year = anchor.get(..4).unwrap_or_default().to_owned();
-    let month_year = format!("{} {year}", civil::month_of(locale, anchor));
-    let (prev_label, next_label, range_label, period) = match lens {
-        "year" => (
-            words::previous_year(locale),
-            words::next_year(locale),
-            words::year_hint(locale),
-            year,
-        ),
-        "list" => {
-            let range = if anchor == today {
-                words::from_today(locale)
-            } else {
-                fill(
-                    &words::from_day(locale),
-                    &[("day", &civil::short_day(locale, anchor))],
-                )
-            };
-            (
-                words::previous_weeks(locale),
-                words::next_weeks(locale),
-                range,
-                month_year,
-            )
-        }
-        _ => (
-            words::previous_month(locale),
-            words::next_month(locale),
-            String::new(),
-            month_year,
-        ),
-    };
-    Period {
-        view_label: view_label(locale, lens),
-        prev_label,
-        next_label,
-        range_label,
-        scope: fill(&words::month_scope(locale, events), &[("period", &period)]),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_month_is_six_weeks_from_the_week_before_the_first() {
+    fn a_month_shows_only_the_weeks_that_hold_its_days() {
         let days = month_grid_days("2026-11-29", 1);
         assert_eq!(days.len(), 42);
+        assert_eq!(month_grid_days("2026-10-05", 1).len(), 35);
+        assert_eq!(month_grid_days("2027-02-05", 1).len(), 28);
         assert_eq!(days.first().map(String::as_str), Some("2026-10-26"));
         assert_eq!(days.last().map(String::as_str), Some("2026-12-06"));
         let sunday_first = month_grid_days("2026-11-29", 7);
         assert_eq!(sunday_first.first().map(String::as_str), Some("2026-11-01"));
-        assert_eq!(sunday_first.last().map(String::as_str), Some("2026-12-12"));
+        assert_eq!(sunday_first.last().map(String::as_str), Some("2026-12-05"));
     }
 
     #[test]

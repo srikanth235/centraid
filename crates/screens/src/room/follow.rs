@@ -224,18 +224,7 @@ fn display_item(door: &dyn Door, field: &str, item: &serde_json::Value) -> Strin
 
 fn display_text(door: &dyn Door, field: &str, text: &str) -> String {
     if matches!(field, "starts" | "ends" | "due") {
-        if crate::kit::civil::epoch_day_of(text).is_some() {
-            return crate::kit::civil::short_day(EN, text);
-        }
-        if let Some(local) = door.wall_time(text) {
-            let time = door.clock_at(&local);
-            return match local.get(..10) {
-                Some(day) if !time.is_empty() => {
-                    format!("{} · {time}", crate::kit::civil::short_day(EN, day))
-                }
-                _ => local,
-            };
-        }
+        return super::said::moment(EN, door, text);
     }
     text.to_owned()
 }
@@ -262,6 +251,11 @@ pub(super) fn uncertain(status: &wire::FollowStatus) -> bool {
         || status.blocked != 0
 }
 
+/// A reading that ended without everything; one still under way has not fallen short.
+pub(super) fn fell_short(status: &wire::FollowStatus) -> bool {
+    status.incomplete && (!status.more || status.limited)
+}
+
 /// The sentence a partial or doubted pass leaves, in the words every store shares.
 #[must_use]
 pub fn partial(status: &wire::FollowStatus, system: &str) -> Option<String> {
@@ -270,7 +264,7 @@ pub fn partial(status: &wire::FollowStatus, system: &str) -> Option<String> {
             &words::doubted_status(EN),
             &[("source", &source(system))],
         ))
-    } else if status.incomplete {
+    } else if fell_short(status) {
         Some(fill(
             &words::incomplete_status(EN),
             &[("source", &source(system))],
@@ -288,13 +282,26 @@ fn blocked_state(grant: wire::FollowGrant) -> Option<State> {
     }
 }
 
+/// Why the phone keeps a store from Centraid, when it does.
+pub(super) fn blocked(status: &wire::FollowStatus) -> Option<State> {
+    blocked_state(wire::FollowGrant::try_from(status.blocked).unwrap_or_default())
+}
+
+/// What Centraid cannot see of `system`, and why.
+pub(super) fn unseen(door: &dyn Door, system: &str) -> Option<(String, State)> {
+    let status = status(door, system)?;
+    let chosen = (status.limited && system == "camera_roll").then_some(State::Limited);
+    let state = blocked(&status).or(chosen)?;
+    Some((permission::unseen(EN, resource(system), state), state))
+}
+
 /// The rows a More sheet holds for `system`, and the watch that redraws them.
 pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
     b.watch(&[WATCH]);
     let status = status(b.door, system).unwrap_or_default();
     let name = store(b.door, system);
     let slug = system.replace('_', "-");
-    let with_store = |template: String| sentence(fill(&template, &[("store", &name)]));
+    let with_store = |template: String| fill(&template, &[("store", &name)]);
     let tag = |verb: &str| Handler::Tag(format!("follow:{verb}:{system}"));
     let mut rows = Vec::new();
     let blocked = wire::FollowGrant::try_from(status.blocked).unwrap_or_default();
@@ -361,10 +368,10 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
                 tag("enrol")
             },
         );
-        row.secondary = if system == "health" && !b.door.reminders_source() {
-            words::follow_meta_health_connect(EN)
+        row.secondary = if system == "files" {
+            fill(&words::connect_meta(EN), &[("items", &items_word(system))])
         } else {
-            words::follow_meta(EN)
+            words::not_connected(EN)
         };
         rows.push(row);
     }
@@ -391,15 +398,14 @@ pub fn handle(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
             |refused| Outcome::refuse(&refused.0),
             |()| Outcome::default(),
         ),
-        "settings" => Outcome::effect(
+        "settings" | "choose" => Outcome::effect(
             &format!("follow:settled:{system}"),
             wire::shell_effect::Kind::OpenSettings(wire::ShellOpenSettings {
                 system: system.to_owned(),
+                choose: verb == "choose",
             }),
         ),
-        // The phone never asks twice once refused; back from Settings, a grant made there is
-        // picked up by asking again, which no longer prompts.
-        "settled" => ask(e.door, wire::FollowVerb::Enrol, system).map_or_else(
+        "settled" => ask(e.door, wire::FollowVerb::Settle, system).map_or_else(
             |refused| Outcome::refuse(&refused.0),
             |()| Outcome::default(),
         ),
@@ -457,15 +463,22 @@ impl RoomScreen for StorePage {
         let system = self.system.as_str();
         let status = status(b.door, system).unwrap_or_default();
         let name = store(b.door, system);
-        let with_store = |template: String| sentence(fill(&template, &[("store", &name)]));
+        let title = if system == "files" {
+            words::following_files_row(EN)
+        } else {
+            name.clone()
+        };
         let mut content = Vec::new();
+        let access_off = super::first::access_off(b, system);
+        let state = super::setup::link_of(Some(&status), system, false)
+            .map_or_else(|| words::not_connected(EN), super::setup::said);
         if status.enrolled {
             match held(b, system) {
                 Ok(facts) => content.push(blocks::inline_facts(facts)),
                 Err(error) => {
                     return room(wire::RoomKind::PushedPage, &self.key())
-                        .title(&name)
-                        .back(&mut b.sel, &parent(system))
+                        .title(&title)
+                        .back_from(b, &parent(system))
                         .failed(&mut b.sel, &error, &shared::kit_retry(EN))
                         .build();
                 }
@@ -481,44 +494,86 @@ impl RoomScreen for StorePage {
                 };
                 content.push(blocks::prose(&guidance));
             }
-        } else {
-            content.push(blocks::inline_facts(vec![blocks::fact(
-                &words::status_label(EN),
-                &words::not_connected(EN),
-                wire::RoomFactKind::Text,
-            )]));
-        }
-        content.push(blocks::prose(&words::follow_meta(EN)));
-        let verb = if status.enrolled {
-            blocks::row(
+            content.push(access_off.unwrap_or_else(|| blocks::prose(&words::follow_meta(EN))));
+            let stop = blocks::row(
                 &mut b.sel,
                 "store/stop",
-                &with_store(words::stop_row(EN)),
+                &fill(&words::stop_row(EN), &[("store", &name)]),
                 Handler::Open(format!("follow/stop/{system}")),
             )
-            .destructive()
+            .destructive();
+            content.push(
+                blocks::section(&mut b.sel, "section/store", "")
+                    .block(stop.into_block())
+                    .into_block(),
+            );
         } else {
-            blocks::row(
-                &mut b.sel,
-                "store/enrol",
-                &with_store(words::follow_row(EN)),
-                Handler::Tag(format!("follow:enrol:{system}")),
-            )
-        };
-        content.push(
-            blocks::section(&mut b.sel, "section/store", "")
-                .block(verb.into_block())
-                .into_block(),
-        );
+            content.push(access_off.unwrap_or_else(|| bring_in(b, system)));
+        }
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&name)
-            .back(&mut b.sel, &parent(system))
+            .title(&title)
+            .subtitle(&state)
+            .back_from(b, &parent(system))
             .ready(content)
             .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         handle(e, tag).unwrap_or_default()
+    }
+}
+
+fn mark(system: &str) -> (&'static str, &'static str) {
+    match system {
+        "contacts" => ("User", "people"),
+        "calendar" => ("Calendar", ""),
+        "reminders" => ("Check", "reminders"),
+        "health" => ("Heart", "app.health"),
+        "files" => ("Folder", "docs"),
+        _ => ("Image", "photos"),
+    }
+}
+
+/// A store not connected yet: what comes in, and one key.
+fn bring_in(b: &mut Build<'_>, system: &str) -> wire::RoomBlock {
+    let files = system == "files";
+    let connect = blocks::action(
+        &mut b.sel,
+        "store/enrol",
+        &if files {
+            words::follow_files_row(EN)
+        } else {
+            words::connect(EN)
+        },
+        "",
+        if system == "health" {
+            Handler::Open(super::health::CONNECT.to_owned())
+        } else {
+            Handler::Tag(format!("follow:enrol:{system}"))
+        },
+    );
+    let title = if files {
+        words::bring_in_folder(EN)
+    } else {
+        fill(&words::bring_in(EN), &[("source", &source(system))])
+    };
+    let (icon, hue) = mark(system);
+    blocks::explained(
+        blocks::glyph(icon, hue),
+        &title,
+        &fill(&words::bring_in_body(EN), &[("items", &items_word(system))]),
+        Some(connect),
+    )
+}
+
+fn items_word(system: &str) -> String {
+    match system {
+        "contacts" => words::items_contacts(EN),
+        "calendar" => words::items_calendar(EN),
+        "reminders" => words::items_reminders(EN),
+        "health" => words::items_health(EN),
+        "files" => words::items_files(EN),
+        _ => words::items_camera_roll(EN),
     }
 }
 
@@ -531,7 +586,7 @@ fn origin_system(system: &str) -> &str {
     }
 }
 
-fn held_count(b: &mut Build<'_>, origin: &str, kind: &str) -> Result<i64, String> {
+pub(super) fn held_count(b: &mut Build<'_>, origin: &str, kind: &str) -> Result<i64, String> {
     use centraid_domain::read::Args;
     let answer = b
         .run(
@@ -642,12 +697,13 @@ fn photo_facts(forms: &[(String, i64)]) -> Vec<wire::RoomFact> {
 }
 
 fn parent(system: &str) -> String {
-    use crate::strings::{calendar, health, people, photos, reminders};
+    use crate::strings::{calendar, docs, health, people, photos, reminders};
     match system {
         "contacts" => people::title(EN),
         "calendar" => calendar::app_title(EN),
         "reminders" => reminders::app_title(EN),
         "health" => health::title(EN),
+        "files" => docs::title(EN),
         _ => photos::collections_title(EN),
     }
 }
@@ -668,16 +724,14 @@ impl StopConfirm {
 
 fn folder_label(door: &dyn Door, external_ref: &str) -> Option<String> {
     let reader = door.reader().ok()?;
-    let answer = reader
-        .run(
+    reader
+        .all(
             &centraid_domain::apps::docs::FOLLOWED_FOLDERS,
             &centraid_domain::read::Args::new(),
         )
-        .ok()?;
-    answer
-        .rows
+        .ok()?
         .into_iter()
-        .find(|origin| origin.external_ref == external_ref && origin.retired_at.is_none())
+        .find(|origin| origin.external_ref == external_ref)
         .map(|origin| origin.label)
         .filter(|label| !label.is_empty())
 }
@@ -741,10 +795,7 @@ impl RoomScreen for StopConfirm {
             Ok(_) => Outcome {
                 nav: Nav::Pop,
                 status: Some(Status {
-                    sentence: sentence(fill(
-                        &words::stopped_status(EN),
-                        &[("store", &self.name(e.door))],
-                    )),
+                    sentence: fill(&words::stopped_status(EN), &[("store", &self.name(e.door))]),
                     undo: false,
                     refused: false,
                     seq: 0,
@@ -757,13 +808,6 @@ impl RoomScreen for StopConfirm {
 }
 
 pub const WATCH: &str = "follow";
-
-fn sentence(text: String) -> String {
-    let mut chars = text.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
-}
 
 fn resource(system: &str) -> Resource {
     match system {
@@ -786,14 +830,18 @@ pub(super) fn store_route(system: &str) -> String {
 }
 
 fn store(door: &dyn Door, system: &str) -> String {
+    let iphone = door.reminders_source();
     match system {
-        "contacts" => words::store_contacts(EN),
-        "calendar" => words::store_calendar(EN),
+        "contacts" if iphone => words::store_contacts(EN),
+        "contacts" => words::store_contacts_android(EN),
+        "calendar" if iphone => words::store_calendar(EN),
+        "calendar" => words::store_calendar_android(EN),
         "reminders" => words::store_reminders(EN),
-        "health" if door.reminders_source() => words::store_health(EN),
+        "health" if iphone => words::store_health(EN),
         "health" => words::store_health_connect(EN),
         "files" => words::store_files(EN),
-        _ => words::store_camera_roll(EN),
+        _ if iphone => words::store_camera_roll(EN),
+        _ => words::store_camera_roll_android(EN),
     }
 }
 

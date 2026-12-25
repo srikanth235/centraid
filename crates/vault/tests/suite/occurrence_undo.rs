@@ -146,7 +146,7 @@ fn occurrence_edits_guard_forward_save_and_round_trip_exact_undo_and_redo() {
         created.status,
         CommandStatus::Executed,
         "{:?}",
-        created.reason
+        created.detail
     );
     let created = created.output;
     let first_state = current(&w, &id);
@@ -182,7 +182,7 @@ fn occurrence_edits_guard_forward_save_and_round_trip_exact_undo_and_redo() {
         removed.status,
         CommandStatus::Executed,
         "{:?}",
-        removed.reason
+        removed.detail
     );
     assert_eq!(current(&w, &id), absent());
     assert_eq!(removed.output["replaced"]["action"], "override");
@@ -195,7 +195,7 @@ fn occurrence_edits_guard_forward_save_and_round_trip_exact_undo_and_redo() {
         restored.status,
         CommandStatus::Executed,
         "{:?}",
-        restored.reason
+        restored.detail
     );
     assert_eq!(current(&w, &id), first_state);
 
@@ -217,7 +217,7 @@ fn occurrence_edits_guard_forward_save_and_round_trip_exact_undo_and_redo() {
         replaced.status,
         CommandStatus::Executed,
         "{:?}",
-        replaced.reason
+        replaced.detail
     );
     let replaced = replaced.output;
     let second_state = current(&w, &id);
@@ -237,7 +237,7 @@ fn occurrence_edits_guard_forward_save_and_round_trip_exact_undo_and_redo() {
         undone.status,
         CommandStatus::Executed,
         "{:?}",
-        undone.reason
+        undone.detail
     );
     assert_eq!(current(&w, &id), first_state);
 
@@ -265,7 +265,7 @@ fn occurrence_edits_guard_forward_save_and_round_trip_exact_undo_and_redo() {
         cleared.status,
         CommandStatus::Executed,
         "{:?}",
-        cleared.reason
+        cleared.detail
     );
     let cleared = cleared.output;
     let cleared_state = current(&w, &id);
@@ -287,7 +287,7 @@ fn occurrence_edits_guard_forward_save_and_round_trip_exact_undo_and_redo() {
         undo_clear.status,
         CommandStatus::Executed,
         "{:?}",
-        undo_clear.reason
+        undo_clear.detail
     );
     assert_eq!(current(&w, &id), first_state);
     let redo_clear = undo_clear.output["replaced"].clone();
@@ -313,7 +313,7 @@ fn occurrence_edits_guard_forward_save_and_round_trip_exact_undo_and_redo() {
         redone.status,
         CommandStatus::Executed,
         "{:?}",
-        redone.reason
+        redone.detail
     );
     assert_eq!(current(&w, &id), cleared_state);
     let stale_redo = w.run("event.edit_occurrence", redo_clear.clone());
@@ -397,7 +397,7 @@ fn undo_of_a_cancelled_occurrence_restores_its_own_metadata() {
         changed.status,
         CommandStatus::Executed,
         "{:?}",
-        changed.reason
+        changed.detail
     );
     let after = current(&w, id);
     assert_eq!(after["cancelled"], false);
@@ -423,7 +423,7 @@ fn undo_of_a_cancelled_occurrence_restores_its_own_metadata() {
         undone.status,
         CommandStatus::Executed,
         "{:?}",
-        undone.reason
+        undone.detail
     );
     assert_eq!(current(&w, id), before);
     assert_eq!(undone.output["replaced"]["action"], "override");
@@ -434,7 +434,7 @@ fn undo_of_a_cancelled_occurrence_restores_its_own_metadata() {
         redone.status,
         CommandStatus::Executed,
         "{:?}",
-        redone.reason
+        redone.detail
     );
     assert_eq!(current(&w, id), after);
 
@@ -484,7 +484,7 @@ fn undo_of_a_cancelled_occurrence_restores_its_own_metadata() {
         restored.status,
         CommandStatus::Executed,
         "{:?}",
-        restored.reason
+        restored.detail
     );
     assert_eq!(current(&w, id), before_location_edit);
 

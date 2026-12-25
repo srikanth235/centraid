@@ -4,10 +4,10 @@
 //!
 //! **The core does the work** (`phone::check`); this page asks for it, shows how far it has got
 //! (a determinate bar from the core's own counts, polled while it runs), and says the result per
-//! device in the approved words ([`crate::strings::backup_check`]). The member's transfer rule and
-//! the link are the pass conductor's, the same ones "Back up now" runs under, so a check never
-//! spends a plan the rule keeps files off. A result is a sentence per device and one line at the
-//! foot; **a device that was not checked is never drawn as a pass**.
+//! device in the approved words ([`crate::strings::backup_check`]). The pass conductor runs it, under
+//! the rule and the link "Back up now" runs under, and holds passes and photos back until it is over.
+//! **A device that was not checked is never drawn as a pass**, and "everything" is said only when
+//! every file was read.
 
 use std::time::Duration;
 
@@ -19,8 +19,8 @@ use wire::device_check::{NotRun, Verdict};
 use wire::screen_event::Kind as E;
 
 use super::line;
-use super::rule::{self, CheckKind, KeptCheck};
-use crate::custody::secrets::{self, VaultSecrets};
+use super::reading::{Destination, Reading};
+use crate::custody::secrets::VaultSecrets;
 use crate::passes::rule::Rules;
 use crate::screen::{Ctx, Screen};
 use crate::strings::{Locale, backup_check as words, fill};
@@ -28,7 +28,7 @@ use crate::strings::{Locale, backup_check as words, fill};
 /// The route name.
 pub const NAME: &str = "backup.check";
 
-pub(super) const JOB: &str = "backup.check.run";
+pub(crate) const JOB: &str = "backup.check.run";
 const POLL: &str = "backup.check.poll";
 const POLL_EVERY: Duration = Duration::from_secs(1);
 
@@ -55,17 +55,24 @@ pub struct Check {
     /// as "Not checked".
     failed: bool,
     excludes_videos: bool,
-    /// What the last check that opened a backup found, kept in the device store so the page and
-    /// Backup's row still say it after the page closes.
-    kept: Option<KeptCheck>,
+    /// "Back up now" was tapped here: a fresh copy is on its way, then the core checks it.
+    repairing: bool,
     /// Whether a backup device is paired; unknown until the page has asked.
     paired: Option<bool>,
-    /// When the newest backup device was paired (phone clock): a verdict from before it is about
-    /// devices that are not all the ones paired now, so the foot does not say it.
-    paired_since: Option<i64>,
-    /// The verdict's write while the store has not answered it, so its answer lands in the shared
-    /// cache Backup's row reads.
-    writing: Option<wire::SecretOp>,
+    reading: Reading,
+}
+
+/// "Checked 2 days ago" or "Found a problem 2 days ago", as the core keeps it for the paired device;
+/// `None` before a check has opened a backup there or failed to.
+#[must_use]
+pub fn last_checked(locale: Locale, device: &Destination, now_ms: i64) -> Option<String> {
+    let when = line::ago(locale, device.checked_at_ms?, now_ms).to_lowercase();
+    let sentence = if device.newest_damaged {
+        words::check_foot_problem(locale)
+    } else {
+        words::check_foot_done(locale)
+    };
+    Some(fill(&sentence, &[("when", &when)]))
 }
 
 #[cfg(test)]
@@ -83,12 +90,6 @@ impl Check {
         page
     }
 
-    pub(super) fn sharing(secrets: VaultSecrets) -> Self {
-        let mut page = Self::new(secrets);
-        page.paired = Some(true);
-        page
-    }
-
     pub(super) fn running(progress: wire::CheckProgress) -> Self {
         let mut page = Self::new(VaultSecrets::new());
         page.paired = Some(true);
@@ -97,13 +98,15 @@ impl Check {
         page
     }
 
-    pub(super) fn paired_since(mut self, at_ms: Option<i64>) -> Self {
-        self.paired_since = at_ms;
+    pub(super) fn told(mut self, reading: Reading) -> Self {
+        self.reading = reading;
         self
     }
 
-    pub(super) fn kept(mut self, kept: Option<KeptCheck>) -> Self {
-        self.kept = kept;
+    pub(super) fn leaving_videos_out(mut self, out: bool) -> Self {
+        if let Some(done) = &mut self.done {
+            done.excludes_videos = out;
+        }
         self
     }
 
@@ -126,10 +129,9 @@ impl Check {
             done: None,
             failed: false,
             excludes_videos: false,
-            kept: None,
+            repairing: false,
             paired: None,
-            paired_since: None,
-            writing: None,
+            reading: Reading::default(),
         }
     }
 
@@ -142,28 +144,35 @@ impl Check {
     }
 
     fn open(&mut self, ctx: &Ctx) {
-        let standing = super::reading::load(ctx);
-        let reading = standing.data().map(|standing| &standing.reading);
-        self.paired = reading.map(|reading| !reading.destinations.is_empty());
-        self.paired_since = reading.and_then(|reading| {
-            reading
-                .destinations
-                .iter()
-                .filter_map(|d| d.paired_at_ms)
-                .max()
-        });
+        if let Some(standing) = super::reading::load(ctx).data() {
+            self.reading = standing.reading.clone();
+            self.paired = Some(!self.reading.destinations.is_empty());
+        }
     }
 
-    /// The kept verdict, unless it is older than the newest pairing.
-    fn kept_now(&self) -> Option<KeptCheck> {
-        self.kept
-            .filter(|kept| self.paired_since.is_none_or(|paired| kept.at_ms >= paired))
+    fn back_up_now(&mut self, ctx: &Ctx) {
+        self.secrets
+            .conductor()
+            .ask(ctx, wire::pass_asked::Ask::BackUpNow);
+        self.repairing = true;
+        self.done = None;
+        self.progress = None;
+        ctx.start_timer(POLL, POLL_EVERY);
+        // A POP SENDS THE PAGE BENEATH NOTHING: Backup draws this run too.
+        Self::tell_backup(ctx);
     }
 
-    /// Ask the core. The rule is the member's and the link is the platform's, as the conductor
-    /// holds them.
+    fn tell_backup(ctx: &Ctx) {
+        ctx.post(
+            super::HOME,
+            wire::ScreenEvent {
+                kind: Some(E::DataChanged(wire::DataChanged { tables: Vec::new() })),
+            },
+        );
+    }
+
     fn start(&mut self, ctx: &Ctx) {
-        if self.running || self.paired != Some(true) {
+        if self.running || self.repairing || self.paired != Some(true) {
             return;
         }
         let rules = Rules::read(&self.secrets);
@@ -172,15 +181,9 @@ impl Check {
         self.failed = false;
         self.excludes_videos = !rules.include_videos || facts.link.metered.unwrap_or(true);
         self.progress = None;
-        ctx.vault_async(
-            JOB,
-            VaultRequest::CheckBackup(wire::CheckBackupRequest {
-                rule: rules.rule.wire() as i32,
-                metered: facts.link.metered.unwrap_or(true),
-                exclude_videos: !rules.include_videos,
-                ..Default::default()
-            }),
-        );
+        self.secrets
+            .conductor()
+            .ask(ctx, wire::pass_asked::Ask::Check);
         ctx.start_timer(POLL, POLL_EVERY);
     }
 
@@ -198,7 +201,12 @@ impl Check {
     }
 
     fn poll(&mut self, ctx: &Ctx) {
-        if !self.running {
+        if self.repairing && !self.secrets.conductor().back_up_now_going() {
+            self.repairing = false;
+            self.progress = None;
+            self.open(ctx);
+        }
+        if !self.running && !self.repairing {
             return;
         }
         if let Ok(wire::Response {
@@ -212,8 +220,8 @@ impl Check {
         ctx.start_timer(POLL, POLL_EVERY);
     }
 
-    /// The core answered, or did not. Returns the effect that keeps a real verdict.
-    fn finished(&mut self, bytes: &[u8], ctx: &Ctx) -> Vec<wire::Effect> {
+    /// The core answered, or did not.
+    fn finished(&mut self, bytes: &[u8], ctx: &Ctx) {
         self.running = false;
         self.progress = None;
         ctx.cancel_timer(POLL);
@@ -231,68 +239,31 @@ impl Check {
         let Some(answer) = answer else {
             self.failed = true;
             self.done = None;
-            return Vec::new();
+            return;
         };
         self.failed = false;
         let at_ms = Self::now_ms();
-        let waiting = super::reading::load(ctx).data().map_or(0, |standing| {
-            let reading = &standing.reading;
-            reading.discovery_pending
-                + reading
+        self.open(ctx);
+        let waiting = if self.reading.newest_damaged() {
+            0
+        } else {
+            self.reading.discovery_pending
+                + self
+                    .reading
                     .class(wire::BackupClass::Originals)
                     .map_or(0, |originals| {
                         originals.total.saturating_sub(originals.held)
                     })
-        });
+        };
         self.done = Some(Done {
             devices: answer.devices,
             at_ms,
             waiting,
             excludes_videos: self.excludes_videos,
         });
-        // A VERDICT IS KEPT only when a backup was actually opened: a device that did not answer
-        // says nothing about whether a backup restores, so it must not replace what was found.
-        match self.verdict() {
-            Some(kind) => {
-                let kept = KeptCheck { kind, at_ms };
-                self.kept = Some(kept);
-                let write = rule::write_check(kept);
-                self.writing = Some(write.clone());
-                vec![secrets::effect(vec![write])]
-            }
-            None => Vec::new(),
-        }
+        Self::tell_backup(ctx);
     }
 
-    /// What the check on screen found: `None` when no backup was opened.
-    fn verdict(&self) -> Option<CheckKind> {
-        let done = self.done.as_ref()?;
-        let found =
-            |d: &wire::DeviceCheck| Verdict::try_from(d.verdict).unwrap_or(Verdict::Unspecified);
-        done.devices
-            .iter()
-            .any(|d| !matches!(found(d), Verdict::NotRun | Verdict::Unspecified))
-            .then(|| {
-                if self.owes() {
-                    CheckKind::Problem
-                } else {
-                    CheckKind::Opens
-                }
-            })
-    }
-
-    /// The page's foot for a verdict kept earlier, before anything was checked on this visit.
-    fn kept_foot(&self, locale: Locale) -> Option<String> {
-        let kept = self.kept_now()?;
-        let when = line::ago(locale, kept.at_ms, Self::now_ms()).to_lowercase();
-        let sentence = match kept.kind {
-            CheckKind::Opens => words::check_foot_done(locale),
-            CheckKind::Problem => words::check_foot_problem(locale),
-        };
-        Some(fill(&sentence, &[("when", &when)]))
-    }
-
-    /// `Tuesday 10 November, 21:40`, in the member's zone.
     fn when(ctx: &Ctx, ms: i64) -> String {
         let locale = ctx.locale();
         let zone = FireZone::named(ctx.zone())
@@ -301,55 +272,112 @@ impl Check {
         let Some(zone) = zone else {
             return String::new();
         };
+        let day_of = |wall: &centraid_vault::time::WallClock| {
+            format!("{:04}-{:02}-{:02}", wall.year, wall.month, wall.day)
+        };
         let wall = zone.wall_clock(ms);
-        let day = format!("{:04}-{:02}-{:02}", wall.year, wall.month, wall.day);
+        let day = day_of(&wall);
         let stamp = format!("{day}T{:02}:{:02}", wall.hour, wall.minute);
-        format!(
-            "{}, {}",
-            crate::kit::civil::long_day(locale, &day),
-            crate::kit::civil::clock_for(locale, &stamp, ctx.hour_cycle())
-        )
+        let clock = crate::kit::civil::clock_for(locale, &stamp, ctx.hour_cycle());
+        let today = ctx
+            .now_ms()
+            .map(|now| day_of(&zone.wall_clock(now)))
+            .unwrap_or_default();
+        if day == today {
+            clock
+        } else {
+            format!(
+                "{}, {clock}",
+                crate::kit::civil::short_in_line(locale, &day, &today)
+            )
+        }
     }
 
-    fn held(locale: Locale, device: &wire::DeviceCheck) -> String {
-        let opened = device.files_opened.to_string();
-        let files = if device.files_held == 1 {
-            fill(&words::check_held_one(locale), &[("opened", &opened)])
-        } else {
+    /// Every file the check could look at was read from end to end.
+    fn read_whole(&self, device: &wire::DeviceCheck) -> bool {
+        device.files_opened == device.files_held
+            && !self.done.as_ref().is_some_and(|done| done.excludes_videos)
+    }
+
+    fn read(locale: Locale, device: &wire::DeviceCheck) -> String {
+        if device.files_held == 0 {
+            return String::new();
+        }
+        let there = fill(
+            &words::check_there(locale, device.files_held),
+            &[("count", &line::grouped(device.files_held))],
+        );
+        let read = line::grouped(device.files_opened);
+        let read = if device.files_sampled > 0 {
             fill(
-                &words::check_held_many(locale),
+                &words::check_read_parts(locale, device.files_opened),
                 &[
-                    ("held", &line::grouped(device.files_held)),
-                    ("opened", &opened),
+                    ("read", &read),
+                    ("parts", &line::grouped(device.files_sampled)),
                 ],
             )
+        } else {
+            fill(
+                &words::check_read(locale, device.files_opened),
+                &[("read", &read)],
+            )
         };
-        if device.checked_bytes == 0 {
-            return files;
-        }
-        let evidence = fill(
-            &words::check_original_bytes(locale),
-            &[
-                ("bytes", &super::claim::bytes(device.checked_bytes)),
-                ("sampled", &device.files_sampled.to_string()),
-            ],
-        );
-        format!("{files} {evidence}")
+        format!("{there} {read}")
     }
 
-    fn row(ctx: &Ctx, device: &wire::DeviceCheck) -> wire::BackupCheckRow {
+    /// Why a device was not checked, in Backup's own words where Backup says it too.
+    fn why_not(&self, ctx: &Ctx, device: &wire::DeviceCheck) -> String {
+        let locale = ctx.locale();
+        match NotRun::try_from(device.not_run).unwrap_or(NotRun::Unspecified) {
+            NotRun::NotPaired => words::check_not_paired(locale),
+            NotRun::WaitingForWifi => words::check_wifi(locale),
+            NotRun::NeedsSpace => words::check_space(locale),
+            NotRun::Stopped => words::check_stopped(locale),
+            NotRun::NoBackupYet => words::check_nothing_yet(locale),
+            NotRun::TooOld => fill(
+                &words::check_too_old(locale),
+                &[("name", &Self::name(locale, device))],
+            ),
+            NotRun::PairAgain => words::check_pair_again(locale),
+            NotRun::Moved => words::check_moved(locale),
+            NotRun::DidNotAnswer | NotRun::Unspecified => self
+                .reading
+                .destinations
+                .iter()
+                .find(|known| known.gateway_id == device.gateway_id)
+                .map_or_else(
+                    || words::check_no_answer(locale),
+                    |known| line::silence(locale, ctx.zone(), known, Self::now_ms()),
+                ),
+        }
+    }
+
+    fn name(locale: Locale, device: &wire::DeviceCheck) -> String {
+        if device.label.is_empty() {
+            crate::strings::backup::backup_unnamed(locale)
+        } else {
+            device.label.clone()
+        }
+    }
+
+    fn row(&self, ctx: &Ctx, device: &wire::DeviceCheck) -> wire::BackupCheckRow {
         let locale = ctx.locale();
         let when = Self::when(ctx, device.snapshot_ms);
         let said = |text: String| fill(&text, &[("when", &when)]);
         let verdict = Verdict::try_from(device.verdict).unwrap_or(Verdict::Unspecified);
         let (line, detail, tone) = match verdict {
+            Verdict::Opens if self.read_whole(device) => (
+                said(words::check_opens_whole(locale)),
+                String::new(),
+                wire::BackupCheckTone::Ok,
+            ),
             Verdict::Opens => (
                 said(words::check_opens(locale)),
-                Self::held(locale, device),
+                Self::read(locale, device),
                 wire::BackupCheckTone::Ok,
             ),
             Verdict::WontOpen => (
-                said(words::check_wont_open(locale)),
+                words::check_wont_open(locale),
                 if device.older_snapshot_ms > 0 {
                     fill(
                         &words::check_older_opens(locale),
@@ -369,42 +397,41 @@ impl Check {
                         &[("n", &line::grouped(device.files_missing))],
                     )
                 },
-                Self::held(locale, device),
+                Self::read(locale, device),
                 wire::BackupCheckTone::Bad,
             ),
             Verdict::DamagedFile => (
                 said(words::check_damaged(locale)),
-                Self::held(locale, device),
+                Self::read(locale, device),
                 wire::BackupCheckTone::Bad,
             ),
-            Verdict::NotRun | Verdict::Unspecified => {
-                let why = match NotRun::try_from(device.not_run).unwrap_or(NotRun::Unspecified) {
-                    NotRun::NotPaired => words::check_not_paired(locale),
-                    NotRun::WaitingForWifi => words::check_wifi(locale),
-                    NotRun::NeedsSpace => words::check_space(locale),
-                    NotRun::Stopped => words::check_stopped(locale),
-                    NotRun::BackupRunning => words::check_pass_running(locale),
-                    NotRun::NoBackupYet => words::check_nothing_yet(locale),
-                    NotRun::DidNotAnswer | NotRun::Unspecified => words::check_no_answer(locale),
-                };
-                (
-                    format!("{} {why}", words::check_not_run(locale)),
-                    String::new(),
-                    wire::BackupCheckTone::NotRun,
-                )
-            }
+            Verdict::NotRun | Verdict::Unspecified => (
+                self.why_not(ctx, device),
+                String::new(),
+                wire::BackupCheckTone::NotRun,
+            ),
         };
         wire::BackupCheckRow {
             gateway_id: device.gateway_id.clone(),
-            name: if device.label.is_empty() {
-                crate::strings::backup::backup_unnamed(locale)
-            } else {
-                device.label.clone()
-            },
+            name: Self::name(locale, device),
             line,
             detail,
             tone: tone as i32,
         }
+    }
+
+    fn device_id(&self) -> String {
+        self.reading
+            .destinations
+            .first()
+            .map_or_else(String::new, |device| device.gateway_id.clone())
+    }
+
+    fn device_name(&self, locale: Locale) -> String {
+        self.reading
+            .destinations
+            .first()
+            .map_or_else(String::new, |device| line::device_name(locale, device))
     }
 
     /// Something the next pass should send again.
@@ -419,12 +446,27 @@ impl Check {
         })
     }
 
-    /// The line at the foot, as the kit's status line carries it.
-    fn foot(sentence: String) -> Option<wire::StatusLine> {
-        Some(wire::StatusLine {
-            sentence,
-            ..Default::default()
-        })
+    /// What the check could not look at, because it has not arrived or the member leaves it out.
+    fn left_out(&self, locale: Locale, done: &Done) -> String {
+        let waiting = (done.waiting > 0).then(|| {
+            line::photos(locale, &self.reading).map_or_else(
+                || {
+                    fill(
+                        &words::check_waiting(locale, done.waiting),
+                        &[("count", &line::grouped(done.waiting))],
+                    )
+                },
+                |photos| fill(&words::check_photos_so_far(locale), &[("photos", &photos)]),
+            )
+        });
+        waiting
+            .into_iter()
+            .chain(
+                done.excludes_videos
+                    .then(|| words::check_videos_excluded(locale)),
+            )
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     fn state(&self, ctx: &Ctx) -> wire::BackupCheckState {
@@ -436,64 +478,64 @@ impl Check {
             ..Default::default()
         };
         if self.running {
-            let progress = self.progress.clone().unwrap_or_default();
             state.heading = words::check_heading_running(locale);
             state.running = true;
-            #[allow(clippy::cast_precision_loss)]
-            {
-                state.fraction = if progress.total == 0 {
-                    0.0
-                } else {
-                    (progress.done as f32 / progress.total as f32).clamp(0.0, 1.0)
-                };
-            }
+            let detail = match self.progress.as_ref().filter(|progress| progress.running) {
+                Some(progress) => {
+                    state.fraction = fraction(progress);
+                    part(locale, progress)
+                }
+                None if !self.secrets.conductor().facts().busy.is_empty() => {
+                    words::check_pausing(locale)
+                }
+                None => String::new(),
+            };
             state.rows.push(wire::BackupCheckRow {
-                gateway_id: progress.gateway_id.clone(),
-                name: progress.label.clone(),
+                gateway_id: self.device_id(),
+                name: self.device_name(locale),
                 line: String::new(),
-                detail: fill(
-                    &words::check_parts(locale),
-                    &[
-                        ("done", &progress.done.to_string()),
-                        ("total", &progress.total.to_string()),
-                    ],
-                ),
+                detail,
                 tone: wire::BackupCheckTone::Running as i32,
             });
-            state.status = Self::foot(fill(
-                &words::check_running_foot(locale),
-                &[("name", &progress.label)],
-            ));
             state.action_label = words::check_stop(locale);
             state.action = wire::BackupCheckAction::Stop as i32;
             return state;
         }
+        if self.repairing {
+            let progress = self.progress.clone().unwrap_or_default();
+            state.heading = words::check_heading_repair(locale);
+            state.running = true;
+            // Counts are the check's: before it starts nothing is known, so no part of the bar fills.
+            let detail = if progress.running {
+                state.fraction = fraction(&progress);
+                part(locale, &progress)
+            } else {
+                String::new()
+            };
+            state.rows.push(wire::BackupCheckRow {
+                gateway_id: self.device_id(),
+                name: self.device_name(locale),
+                line: String::new(),
+                detail,
+                tone: wire::BackupCheckTone::Running as i32,
+            });
+            state.left_out = words::check_repair_foot(locale);
+            state.action = wire::BackupCheckAction::None as i32;
+            return state;
+        }
         if self.failed {
-            state.status = Self::foot(words::check_failed(locale));
+            state.standing = words::check_failed(locale);
             state.action_label = words::check_retry(locale);
             state.action = wire::BackupCheckAction::Check as i32;
             return state;
         }
         match (&self.done, self.paired) {
             (Some(done), _) => {
-                state.heading = words::check_heading_result(locale);
-                if done.waiting > 0 {
-                    state.intro.push(' ');
-                    state.intro.push_str(&fill(
-                        &words::check_waiting(locale, done.waiting),
-                        &[("count", &line::grouped(done.waiting))],
-                    ));
-                }
-                if done.excludes_videos {
-                    state.intro.push(' ');
-                    state.intro.push_str(&words::check_videos_excluded(locale));
-                }
-                state.rows = done.devices.iter().map(|d| Self::row(ctx, d)).collect();
                 let any_checked = done
                     .devices
                     .iter()
                     .any(|d| Verdict::try_from(d.verdict).is_ok_and(|v| v != Verdict::NotRun));
-                state.status = Self::foot(if any_checked {
+                state.heading = if any_checked {
                     fill(
                         &words::check_foot_done(locale),
                         &[(
@@ -502,8 +544,12 @@ impl Check {
                         )],
                     )
                 } else {
-                    words::check_foot_nothing(locale)
-                });
+                    words::check_not_run(locale)
+                };
+                state.rows = done.devices.iter().map(|d| self.row(ctx, d)).collect();
+                if any_checked {
+                    state.left_out = self.left_out(locale, done);
+                }
                 state.action_label = words::check_again(locale);
                 state.action = wire::BackupCheckAction::Check as i32;
                 if self.owes() || done.waiting > 0 {
@@ -511,24 +557,57 @@ impl Check {
                 }
             }
             (None, Some(false)) => {
-                state.status = Self::foot(words::check_foot_unpaired(locale));
+                state.standing = words::check_foot_unpaired(locale);
                 state.action = wire::BackupCheckAction::None as i32;
             }
             (None, _) => {
-                state.status = Self::foot(
-                    self.kept_foot(locale)
-                        .unwrap_or_else(|| words::check_foot_never(locale)),
-                );
-                state.action_label = if self.kept_now().is_some() {
+                let last = self
+                    .reading
+                    .destinations
+                    .first()
+                    .and_then(|device| last_checked(locale, device, Self::now_ms()));
+                state.action_label = if last.is_some() {
                     words::check_again(locale)
                 } else {
                     words::check_start(locale)
                 };
                 state.action = wire::BackupCheckAction::Check as i32;
+                if !self.reading.newest_damaged() {
+                    state.standing = last.unwrap_or_default();
+                } else {
+                    state.heading = last.unwrap_or_default();
+                    state.rows = vec![wire::BackupCheckRow {
+                        gateway_id: self.device_id(),
+                        name: self.device_name(locale),
+                        line: words::check_wont_open(locale),
+                        detail: line::problem_device(&self.reading)
+                            .map(|device| line::problem_title(locale, device))
+                            .unwrap_or_default(),
+                        tone: wire::BackupCheckTone::Bad as i32,
+                    }];
+                    state.back_up_now_label = crate::strings::backup::backup_now(locale);
+                }
             }
         }
         state
     }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn fraction(progress: &wire::CheckProgress) -> f32 {
+    if progress.total == 0 {
+        0.0
+    } else {
+        (progress.done as f32 / progress.total as f32).clamp(0.0, 1.0)
+    }
+}
+
+fn part(locale: Locale, progress: &wire::CheckProgress) -> String {
+    let percent = progress.done.min(progress.total) * 100 / progress.total.max(1);
+    fill(
+        &words::check_part(locale),
+        &[("percent", &percent.to_string())],
+    )
 }
 
 impl Screen for Check {
@@ -536,41 +615,25 @@ impl Screen for Check {
         match event.kind {
             Some(E::Appeared(_)) => {
                 self.open(ctx);
-                return vec![secrets::effect(vec![rule::read_check()])];
-            }
-            Some(E::EffectResult(result)) => {
-                if let Some(wire::effect_result::Outcome::Secrets(batched)) = result.outcome {
-                    if let Some(write) = self.writing.take() {
-                        self.secrets.absorb(&[write], &batched.answers);
-                        // A POP SENDS THE PAGE BENEATH NOTHING: Backup is told here, once the
-                        // store holds the verdict, so its row does not keep "Never checked".
-                        ctx.post(
-                            super::HOME,
-                            wire::ScreenEvent {
-                                kind: Some(E::DataChanged(wire::DataChanged {
-                                    tables: Vec::new(),
-                                })),
-                            },
-                        );
-                    } else if self.done.is_none() {
-                        // A VERDICT THIS VISIT ALREADY MADE is newer than what the store held.
-                        self.kept = rule::kept_check(batched.answers.first());
-                    }
+                if self.secrets.conductor().check_going() {
+                    self.running = true;
+                    ctx.start_timer(POLL, POLL_EVERY);
+                } else if self.secrets.conductor().back_up_now_going()
+                    && self.reading.newest_damaged()
+                {
+                    self.repairing = true;
+                    ctx.start_timer(POLL, POLL_EVERY);
                 }
             }
             Some(E::BackupCheck(event)) => match event.kind {
                 Some(wire::backup_check_event::Kind::Start(_)) => self.start(ctx),
                 Some(wire::backup_check_event::Kind::Stop(_)) => self.stop(ctx),
-                Some(wire::backup_check_event::Kind::BackUpNow(_)) => {
-                    self.secrets
-                        .conductor()
-                        .ask(ctx, wire::pass_asked::Ask::BackUpNow);
-                }
+                Some(wire::backup_check_event::Kind::BackUpNow(_)) => self.back_up_now(ctx),
                 None => {}
             },
             Some(E::TimerFired(fired)) if fired.timer == POLL => self.poll(ctx),
             Some(E::OffThreadDone(done)) if done.tag == JOB => {
-                return self.finished(&done.bytes, ctx);
+                self.finished(&done.bytes, ctx);
             }
             _ => {}
         }

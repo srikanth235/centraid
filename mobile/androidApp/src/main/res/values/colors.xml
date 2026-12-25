@@ -8,11 +8,11 @@
 -->
 <resources>
     <color name="centraid_surface_page">#F4F2EE</color>
-    <color name="centraid_surface_plain_page">#FBFAF8</color>
     <color name="centraid_surface_card">#FFFFFF</color>
     <color name="centraid_surface_sheet">#F4F2EE</color>
     <color name="centraid_surface_sheet_card">#FFFFFF</color>
     <color name="centraid_surface_fill">#E9E5DE</color>
+    <color name="centraid_surface_chosen">#FFFFFF</color>
     <color name="centraid_surface_line">#EEEBE5</color>
     <color name="centraid_surface_border">#E4E0D8</color>
     <color name="centraid_surface_stroke">#8E897F</color>

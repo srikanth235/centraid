@@ -142,7 +142,7 @@ fn a_photo_already_in_the_album_is_faded_not_chosen_and_a_picked_one_is_chosen()
 }
 
 #[test]
-fn the_editor_saves_nothing_until_something_changed_and_says_it_in_one_strong_line() {
+fn the_editor_saves_nothing_until_something_changed() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "editor-look");
     let id = photo(&handle, "Morning walk");
@@ -156,13 +156,6 @@ fn the_editor_saves_nothing_until_something_changed_and_says_it_in_one_strong_li
             .expect("a header")
     };
     assert!(!save_enabled(&editor), "Save new photo waits for a change");
-    assert!(
-        !blocks(&editor).iter().any(|kind| matches!(
-            kind,
-            wire::room_block::Kind::Prose(prose) if prose.strong
-        )),
-        "no summary before a change"
-    );
     let keys = blocks(&editor)
         .into_iter()
         .find_map(|kind| match kind {
@@ -183,13 +176,10 @@ fn the_editor_saves_nothing_until_something_changed_and_says_it_in_one_strong_li
 
     let turned = last(send(&handle, &editor, tap(&keys.actions[0].selector_id)));
     assert!(save_enabled(&turned), "a rotation can be saved");
-    assert!(
-        blocks(&turned).iter().any(|kind| matches!(
-            kind,
-            wire::room_block::Kind::Prose(prose) if prose.strong && prose.text.contains("Rotated")
-        )),
-        "the summary says what changed: {:?}",
-        blocks(&turned)
+    assert_eq!(
+        blocks(&turned).len(),
+        blocks(&editor).len(),
+        "nothing on the page moves"
     );
 }
 

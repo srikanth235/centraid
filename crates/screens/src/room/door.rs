@@ -18,19 +18,32 @@ pub struct Done {
     pub output: Option<serde_json::Value>,
 }
 
-/// An action the core refused, in the core's own sentence.
+/// An action the core refused, in words written for the member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused(pub String);
 
 impl Refused {
-    /// What a room says for `error`: the core's own words, except for a vault that moved to
-    /// another phone, whose error is written for a log.
+    /// What a room says for `error`: the core's member-facing sentence. The error itself is
+    /// written for a log, and goes there.
     #[must_use]
     pub fn of(error: &centraid_core::CoreError) -> Self {
-        Self(match error {
-            centraid_core::CoreError::VaultMoved { .. } => error.sentence(),
-            other => other.to_string(),
-        })
+        tracing::debug!(%error, "the core refused a room");
+        Self(error.sentence())
+    }
+
+    fn no_locker() -> Self {
+        Self(crate::strings::locker::open_failed(
+            crate::strings::Locale::En,
+        ))
+    }
+
+    /// A read that failed below the core's door.
+    #[must_use]
+    pub fn unread(error: impl std::fmt::Display) -> Self {
+        tracing::debug!(%error, "a room's read failed");
+        Self(crate::strings::shared::read_failed(
+            crate::strings::Locale::En,
+        ))
     }
 }
 
@@ -46,6 +59,7 @@ pub struct ResolvedRoomMoment {
 /// Safe projection of one earlier Locker version. Sealed values are never present here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LockerEarlierPreview {
+    pub added: Vec<String>,
     pub title: String,
     pub item_type: String,
     pub fields: Vec<LockerEarlierFieldPreview>,
@@ -64,6 +78,7 @@ pub struct LockerEarlierFieldPreview {
     pub value: Option<String>,
     /// Whether this historical field differs from the current live field.
     pub changed: bool,
+    pub gone: bool,
     /// A sealed cell has ciphertext and a key id and can be offered for Reveal; a one-time-code
     /// seed never is.
     pub revealable: bool,
@@ -93,6 +108,10 @@ pub trait Door {
         false
     }
 
+    fn has_camera(&self) -> bool {
+        true
+    }
+
     /// What the phone unlocks with (`face`, `fingerprint`, `optic`, `passcode`); an unknown shell says `face`.
     fn biometry(&self) -> String {
         "face".to_owned()
@@ -103,6 +122,13 @@ pub trait Door {
     /// # Errors
     /// The core's sentence for a refusal.
     fn act(&self, act: &Act) -> Result<Done, Refused>;
+    /// Run `acts` in order as one step, and say whether one Undo takes them all back.
+    fn act_together(&self, acts: &[Act]) -> Result<bool, Refused> {
+        for act in acts {
+            self.act(act)?;
+        }
+        Ok(false)
+    }
 
     /// Apply a settled Assist step's guarded revision receipt as one vault transaction.
     ///
@@ -156,19 +182,34 @@ pub trait Door {
     /// The ids of the items whose password equals another item's, compared in memory under the open
     /// session; refused while Locker is locked.
     fn locker_shared_password_items(&self) -> Result<Vec<String>, Refused> {
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
     fn locker_unlock(&self) -> Result<(u32, Option<String>), Refused> {
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
     fn locker_unlock_failed(&self) -> Result<u32, Refused> {
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
     fn locker_failed_unlocks(&self) -> Result<(u32, Option<String>), Refused> {
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
     fn locker_lock(&self) -> Result<(), Refused> {
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
+    }
+    /// Read another app's export at `path`, a copy the door deletes at once; what it adds waits in
+    /// the open session.
+    fn locker_import_read(&self, path: &std::path::Path, name: &str) -> Result<(), Refused> {
+        let _ = (path, name);
+        Err(Refused::no_locker())
+    }
+    fn locker_import_preview(
+        &self,
+    ) -> Option<std::sync::Arc<centraid_core::locker_import::ImportPreview>> {
+        None
+    }
+    /// Add what waits, in one commit with one Undo.
+    fn locker_import_add(&self) -> Result<Done, Refused> {
+        Err(Refused::no_locker())
     }
     fn locker_reveal_field(
         &self,
@@ -176,7 +217,7 @@ pub trait Door {
         field_id: &str,
     ) -> Result<zeroize::Zeroizing<String>, Refused> {
         let _ = (item_id, field_id);
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
     fn locker_otp_code(
         &self,
@@ -184,7 +225,7 @@ pub trait Door {
         field_id: &str,
     ) -> Result<centraid_core::rooms::LockerCode, Refused> {
         let _ = (item_id, field_id);
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
     fn locker_reveal_earlier_field(
         &self,
@@ -193,16 +234,22 @@ pub trait Door {
         field_id: &str,
     ) -> Result<zeroize::Zeroizing<String>, Refused> {
         let _ = (item_id, seq, field_id);
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
+    }
+
+    /// A record as it is now, in the shape its versions are kept in; never a Locker item.
+    fn live_state(&self, id: &str) -> Result<serde_json::Value, Refused> {
+        Err(Refused::unread(id))
     }
 
     fn locker_earlier_preview(
         &self,
         item_id: &str,
         seq: i64,
+        against: Option<i64>,
     ) -> Result<LockerEarlierPreview, Refused> {
-        let _ = (item_id, seq);
-        Err(Refused("Locker is unavailable.".to_owned()))
+        let _ = (item_id, seq, against);
+        Err(Refused::no_locker())
     }
     fn locker_seal_field(
         &self,
@@ -210,7 +257,7 @@ pub trait Door {
         plaintext: &str,
     ) -> Result<(String, String), Refused> {
         let _ = (field_id, plaintext);
-        Err(Refused("Locker is unavailable.".to_owned()))
+        Err(Refused::no_locker())
     }
 
     /// Take back the last action the status line offered Undo for.
@@ -253,6 +300,11 @@ pub trait Door {
         None
     }
 
+    /// The currency the phone's region uses, as an ISO 4217 code; empty until the phone says it.
+    fn currency(&self) -> String {
+        String::new()
+    }
+
     /// The ISO weekday (1 Monday … 7 Sunday) the phone's region starts its weeks on.
     fn first_weekday(&self) -> u32 {
         1
@@ -278,6 +330,9 @@ pub trait Door {
 
     /// Render a canonical instant as the open vault's local `YYYY-MM-DDTHH:mm` value.
     fn wall_time(&self, instant: &str) -> Option<String> {
+        if !centraid_vault::time::has_zone_designator(instant) {
+            return None;
+        }
         let millis = centraid_vault::time::recurrence::parse_instant_ms(instant)?;
         let zone = self
             .time_zone()
@@ -287,11 +342,27 @@ pub trait Door {
         ))
     }
 
+    /// The phone's own day at `instant`, `YYYY-MM-DD`; the input when it is not an instant.
+    fn local_day(&self, instant: &str) -> String {
+        let mut wall = self
+            .wall_time(instant)
+            .unwrap_or_else(|| instant.to_owned());
+        if wall.is_char_boundary(10) {
+            wall.truncate(10);
+        }
+        wall
+    }
+
+    fn offset_min(&self, instant: &str) -> Option<i64> {
+        let millis = centraid_vault::time::recurrence::parse_instant_ms(instant)?;
+        Some(i64::from(self.time_zone()?.offset_minutes(millis)))
+    }
+
     /// Resolve a floating local wall time. A skipped clock time is rejected for
     /// one-off edits; an overlapping time selects the earlier instant and marks
     /// the result so the room can explain that choice.
     fn resolve_wall_time(&self, wall: &str) -> Result<ResolvedRoomMoment, Refused> {
-        let invalid = || Refused("Enter a valid local date and time.".to_owned());
+        let invalid = || Refused("Enter a real date and time.".to_owned());
         if centraid_vault::time::has_zone_designator(wall) {
             return Err(invalid());
         }
@@ -300,9 +371,9 @@ pub trait Door {
             .time_zone()
             .or_else(|| centraid_vault::time::FireZone::named("Etc/UTC").ok())
             .ok_or_else(invalid)?;
-        let resolved = zone.resolve_wall_time(wall).ok_or_else(|| {
-            Refused("That local time does not exist because the clocks change.".to_owned())
-        })?;
+        let resolved = zone
+            .resolve_wall_time(wall)
+            .ok_or_else(|| Refused(centraid_vault::error::SKIPPED_TIME.to_owned()))?;
         Ok(ResolvedRoomMoment {
             instant: resolved.instant,
             overlap: resolved.overlap,
@@ -561,9 +632,28 @@ mod tests {
         let gap = Clock
             .resolve_wall_time("2026-03-08T02:30")
             .expect_err("one-off edits cannot normalize a nonexistent time");
-        assert_eq!(
-            gap.0,
-            "That local time does not exist because the clocks change."
-        );
+        assert_eq!(gap.0, centraid_vault::error::SKIPPED_TIME);
+    }
+}
+
+#[cfg(test)]
+mod error_words_tests {
+    use centraid_core::CoreError;
+
+    use super::Refused;
+    use crate::strings::{Locale, shared};
+
+    #[test]
+    fn an_internal_failure_never_shows_its_log_text() {
+        let error = CoreError::InvalidRequest {
+            detail: "`page_query` has no order column".to_owned(),
+        };
+        assert_eq!(Refused::of(&error).0, centraid_vault::error::COULD_NOT_SAVE);
+        assert_eq!(Refused::unread(error).0, shared::read_failed(Locale::En));
+
+        let meant = CoreError::Refused {
+            sentence: "That item is no longer here.".to_owned(),
+        };
+        assert_eq!(Refused::of(&meant).0, "That item is no longer here.");
     }
 }

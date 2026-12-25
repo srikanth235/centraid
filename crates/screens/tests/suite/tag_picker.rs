@@ -6,7 +6,7 @@ use serde_json::json;
 use super::promise_support::{command, last, open, phone, push, rendered, send, tap, text_change};
 
 #[test]
-fn the_add_chip_opens_an_inline_field_whose_return_and_picks_tag_the_note_and_keep_it_open() {
+fn the_add_chip_opens_an_inline_field_whose_return_keeps_it_open_and_a_pick_closes_it() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "tag-picker");
     let note = command(
@@ -61,17 +61,25 @@ fn the_add_chip_opens_an_inline_field_whose_return_and_picks_tag_the_note_and_ke
     );
 
     let shown = last(send(&handle, &shown, tap("tag-field:add:work")));
-    let _ = rendered(&shown);
-    let body = super::promise_support::read(
-        &handle,
-        &centraid_domain::apps::notes::BY_ID,
-        &centraid_domain::read::Args::new().text("id", &note),
-    )
-    .remove(0)
-    .body;
+    let text = rendered(&shown);
     assert!(
-        body.contains("#Road-trip") && body.contains("#work") && body.contains("#Café"),
-        "{body}"
+        text.contains("Tag added") && !text.contains("candidate"),
+        "a chosen tag closes the list: {text}"
+    );
+    assert!(!text.contains("#field/tag-field"), "{text}");
+    let args = centraid_domain::read::Args::new().text("id", &note);
+    let body = super::promise_support::read(&handle, &centraid_domain::apps::notes::BY_ID, &args)
+        .remove(0)
+        .body;
+    let worn: Vec<String> =
+        super::promise_support::read(&handle, &centraid_domain::apps::notes::NOTE_TAGS, &args)
+            .into_iter()
+            .map(|tag| tag.title)
+            .collect();
+    assert_eq!(worn, ["Road trip", "work", "Café"]);
+    assert_eq!(
+        body, "Packing\n\n#Café",
+        "a tag added by hand is a chip and never a word in the note"
     );
 
     let shown = open(&handle, &format!("organize/{note}"));
@@ -81,6 +89,58 @@ fn the_add_chip_opens_an_inline_field_whose_return_and_picks_tag_the_note_and_ke
         !text.contains("organize/tag/"),
         "no separate picker rows: {text}"
     );
+}
+
+#[test]
+fn a_typed_tag_is_kept_by_done_and_by_leaving_the_field_and_a_worn_or_empty_word_adds_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "tag-kept");
+    let note = command(
+        &handle,
+        "note.create",
+        json!({ "title": "Trip", "body": "Packing", "format": "plain" }),
+        "note",
+    )["id"]
+        .as_str()
+        .expect("a note")
+        .to_owned();
+    let worn = || {
+        super::promise_support::read(
+            &handle,
+            &centraid_domain::apps::notes::NOTE_TAGS,
+            &centraid_domain::read::Args::new().text("id", &note),
+        )
+        .into_iter()
+        .map(|tag| tag.title)
+        .collect::<Vec<_>>()
+    };
+    let sheet = |typed: &str| {
+        open(&handle, &format!("notes/note/{note}"));
+        let shown = push(&handle, &format!("organize/{note}"));
+        let shown = last(send(
+            &handle,
+            &shown,
+            text_change("field/tag-field", 1, typed),
+        ));
+        rendered(&last(send(&handle, &shown, tap("form/save"))))
+    };
+
+    assert!(sheet("family").contains("Tagged 1 note"));
+    assert_eq!(worn(), ["family"]);
+    assert!(!sheet("Family").contains("Tagged"));
+    assert!(!sheet("  ").contains("Tagged"));
+    assert_eq!(worn(), ["family"]);
+
+    let shown = open(&handle, &format!("notes/note/{note}"));
+    let shown = last(send(&handle, &shown, tap("tag-field/open")));
+    let shown = last(send(
+        &handle,
+        &shown,
+        text_change("field/tag-field", 1, "travel"),
+    ));
+    let text = rendered(&last(send(&handle, &shown, tap("tag-field/close"))));
+    assert!(!text.contains("#field/tag-field"), "{text}");
+    assert_eq!(worn(), ["family", "travel"]);
 }
 
 fn trigger(trigger: &str, query: &str) -> centraid_api_proto::core_v1::room_event::Kind {
@@ -202,7 +262,7 @@ fn a_chip_remove_and_a_tag_delete_act_at_once_and_one_undo_puts_each_back() {
         .to_owned();
     let shown = last(send(&handle, &shown, tap(&remove)));
     let text = rendered(&shown);
-    assert!(text.contains("status \"Tag removed\""), "{text}");
+    assert!(text.contains("status \"#travel removed\""), "{text}");
     assert!(!body_of(&handle, &one).contains("#travel"));
     assert_eq!(wears(&one), 0, "removed");
     let undo = text
@@ -240,14 +300,17 @@ fn a_chip_remove_and_a_tag_delete_act_at_once_and_one_undo_puts_each_back() {
     }
     let shown = open(&handle, "notes/tags");
     let text = rendered(&shown);
-    assert!(text.contains("2 notes"), "each tag shows its notes: {text}");
+    assert!(
+        text.contains("2 items"),
+        "each tag says how many wear it: {text}"
+    );
     let shown = last(send(
         &handle,
         &shown,
-        tap(&format!("tag/{travel}/menu/delete")),
+        tap(&format!("tag/{travel}/menu/remove")),
     ));
     let text = rendered(&shown);
-    assert!(text.contains("Tag deleted"), "{text}");
+    assert!(text.contains("#travel removed"), "{text}");
     assert!(!body_of(&handle, &one).contains("#travel"));
     assert!(!body_of(&handle, &two).contains("#travel"));
     assert!(body_of(&handle, &two).contains("#work"));
@@ -293,16 +356,24 @@ fn renaming_a_tag_onto_an_existing_one_offers_the_merge() {
         .find(|(_, title)| title == "trip")
         .expect("trip")
         .0;
-    let shown = open(&handle, &format!("notes/tag/{trip}/rename"));
+    let shown = open(&handle, &format!("rename/{trip}"));
     let shown = last(send(
         &handle,
         &shown,
         text_change("field/name", 1, "Travel"),
     ));
-    let shown = last(send(&handle, &shown, tap("form/save")));
+    assert!(
+        rendered(&shown).contains("“travel” already exists."),
+        "{}",
+        rendered(&shown)
+    );
+    let shown = last(send(&handle, &shown, tap("name/exists")));
     let text = rendered(&shown);
-    assert!(text.contains("#travel already exists"), "{text}");
-    assert!(text.contains("Merge 1 note into #travel"), "{text}");
+    assert!(text.contains("\"Merge #trip into #travel?\""), "{text}");
+    assert!(
+        text.contains("#trip becomes #travel on 1 note. This can’t be undone."),
+        "{text}"
+    );
 }
 
 #[test]
@@ -339,7 +410,7 @@ fn bulk_tagging_is_a_sheet_whose_shared_tags_are_chips_and_a_partial_tag_adds_to
         .expect("a partial chip");
     let selector = all
         .split_whitespace()
-        .find(|word| word.starts_with("key#"))
+        .find(|word| word.starts_with("key#") && word.contains("/all"))
         .expect("its key")
         .trim_start_matches("key#")
         .trim_end_matches(',')
@@ -349,7 +420,16 @@ fn bulk_tagging_is_a_sheet_whose_shared_tags_are_chips_and_a_partial_tag_adds_to
         !rendered(&after).contains("status"),
         "no status inside the sheet"
     );
-    assert!(body_of(&handle, &two).contains("#only-one"));
+    assert_eq!(body_of(&handle, &two), "b #both");
+    assert!(
+        super::promise_support::read(
+            &handle,
+            &centraid_domain::apps::notes::NOTE_TAGS,
+            &centraid_domain::read::Args::new().text("id", &two),
+        )
+        .iter()
+        .any(|tag| tag.title == "only-one")
+    );
     let closed = last(send(&handle, &after, tap("back")));
     assert!(
         rendered(&closed).contains("Tagged 2 notes") && rendered(&closed).contains("Undo"),
@@ -368,7 +448,7 @@ fn typed(body: &str) -> centraid_api_proto::core_v1::room_event::Kind {
                         title: String::new(),
                         body: body.to_owned(),
                         seq: body.len() as u64,
-                        base_revision_id: String::new(),
+                        rev: 0,
                         caret: u32::try_from(body.encode_utf16().count()).expect("short"),
                     },
                 ),

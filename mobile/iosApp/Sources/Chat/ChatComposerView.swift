@@ -60,8 +60,7 @@ struct ChatComposerView: View {
             ZStack(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(words.placeholder)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
                         .kitScaledFont(16)
                         .foregroundStyle(Surface.meta)
                         .frame(maxWidth: .infinity, alignment: .leading)

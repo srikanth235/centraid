@@ -172,14 +172,14 @@ enum PhoneLibrary {
         }
         // A LAZY, SNAPSHOT-BACKED FETCH: reading `limit` of them costs `limit` reads.
         let fetched = PHAsset.fetchAssets(with: options)
-        var assets: [RollAssetRecord] = []
+        var taken: [(asset: PHAsset, cursor: KeysetCursor, after: String)] = []
         var index = 0
         let boundary = from.flatMap {
             PHAsset.fetchAssets(withLocalIdentifiers: [$0.localID], options: nil).firstObject
         }
         var passed = from == nil || boundary == nil
             || boundary.map { epochMillis(of: $0) != from?.epochMillis } == true
-        while index < fetched.count, assets.count < limit {
+        while index < fetched.count, taken.count < limit {
             let asset = fetched.object(at: index)
             index += 1
             let cursor = KeysetCursor(epochMillis: epochMillis(of: asset), localID: asset.localIdentifier)
@@ -189,8 +189,9 @@ enum PhoneLibrary {
                 continue
             }
             let after = token.map { "\(keysetWalk)\(field)\($0)\(field)\(cursor.encoded)" } ?? cursor.encoded
-            assets.append(await describe(asset, cursor: cursor, after: after))
+            taken.append((asset, cursor, after))
         }
+        let assets = await described(taken)
         var paged = RollPageResult()
         paged.assets = assets
         paged.exhausted = index >= fetched.count
@@ -207,22 +208,24 @@ enum PhoneLibrary {
     /// Every walk after the first: the assets added or edited since `token`, `offered` of them
     /// already offered. Nil when Photos will not answer for the token.
     private static func changedPage(token: String, offered: Int, limit: Int) async -> RollPageResult? {
-        guard let changes = ChangeTokens.changed(since: token) else { return nil }
+        guard let changes = changeWalk.changes(since: token, offered: offered) else { return nil }
         let window = Array(changes.identifiers.dropFirst(offered).prefix(limit))
         let found = PHAsset.fetchAssets(withLocalIdentifiers: window, options: nil)
         var byID: [String: PHAsset] = [:]
         found.enumerateObjects { asset, _, _ in byID[asset.localIdentifier] = asset }
-        var assets: [RollAssetRecord] = []
+        var taken: [(asset: PHAsset, cursor: KeysetCursor, after: String)] = []
         for (at, id) in window.enumerated() {
             // ADDED OR EDITED, THEN DELETED inside the window: nothing to offer. A deletion is
             // never mirrored (R-1127-4): the vault is the backup.
             guard let asset = byID[id] else { continue }
             let after = "\(tokenWalk)\(field)\(token)\(field)\(offered + at + 1)"
-            assets.append(await describe(asset, cursor: KeysetCursor(epochMillis: epochMillis(of: asset), localID: id), after: after))
+            taken.append((asset, KeysetCursor(epochMillis: epochMillis(of: asset), localID: id), after))
         }
+        let assets = await described(taken)
         var paged = RollPageResult()
         paged.assets = assets
         paged.exhausted = offered + window.count >= changes.identifiers.count
+        if paged.exhausted { changeWalk.done() }
         // CAUGHT UP: the next walk is from the newest change seen.
         paged.nextCursor = paged.exhausted
             ? "\(tokenWalk)\(field)\(changes.newest ?? token)\(field)0"
@@ -230,11 +233,21 @@ enum PhoneLibrary {
         return paged
     }
 
+    private static func described(_ taken: [(asset: PHAsset, cursor: KeysetCursor, after: String)]) async -> [RollAssetRecord] {
+        let albums = albumTitles(of: taken.map(\.asset))
+        var assets: [RollAssetRecord] = []
+        for item in taken {
+            assets.append(await describe(item.asset, cursor: item.cursor, after: item.after,
+                albums: albums[item.asset.localIdentifier] ?? []))
+        }
+        return assets
+    }
+
     /// One `PHAsset` and its resources. A Live Photo is one capture of a still and its paired
     /// movie; an edit is a render beside what the camera wrote (A20), its ref naming the
     /// `modificationDate` it is read at. Burst members and RAW pairs get no group: grouping on
     /// `burstIdentifier` would invent a relationship the owner never made.
-    private static func describe(_ asset: PHAsset, cursor: KeysetCursor, after: String) async -> RollAssetRecord {
+    private static func describe(_ asset: PHAsset, cursor: KeysetCursor, after: String, albums: [String]) async -> RollAssetRecord {
         let live = asset.mediaSubtypes.contains(.photoLive)
         let identifier = asset.localIdentifier
         let resources = PHAssetResource.assetResources(for: asset)
@@ -252,9 +265,9 @@ enum PhoneLibrary {
         rolled.captureGroup = rolled.burstIdentifier
         rolled.starred = asset.isFavorite
         rolled.hidden = asset.isHidden
-        rolled.albums = Self.albums(containing: asset)
-        if asset.mediaType == .image {
-            let meta = await imageMetadata(of: asset)
+        rolled.albums = albums
+        if asset.mediaType == .image, let meta = await imageMetadata(of: asset) {
+            discovered.note(meta.offsetMinutes, of: identifier, version: rolled.versionToken)
             rolled.offsetMinutes = meta.offsetMinutes
             rolled.caption = meta.caption
             rolled.exif = meta.exif
@@ -664,6 +677,10 @@ enum PhoneLibrary {
         }
     }
 
+    static func previewsOwed(sourceKey: String, pairedRole: String, held: [String]) -> Bool {
+        !sourceKey.isEmpty && pairedRole == "original" && !["thumb", "preview"].allSatisfy(held.contains)
+    }
+
     /// RENDER the tiers the core lacks, drawn by Photos from the current edit, and stage each as
     /// a derivative of the original. A tier that fails costs nothing but itself.
     @discardableResult
@@ -675,8 +692,9 @@ enum PhoneLibrary {
     ) async -> Bool {
         guard let asset = asset(for: asked.ref), version.isEmpty || metadataVersion(of: asset) == version else { return false }
         var staged = false
+        let drawn = await renderTiers(asked.tiers) { edge in await render(asset, edge: edge) }
         for tier in asked.tiers {
-            guard let edge = tierEdges[tier], let bytes = await render(asset, edge: edge) else { continue }
+            guard let bytes = drawn[tier] else { continue }
             guard !Task.isCancelled, let current = Self.asset(for: asked.ref),
                   version.isEmpty || metadataVersion(of: current) == version else { return staged }
             var begin = StageDoor.Begin(mediaType: "image/jpeg")
@@ -694,21 +712,61 @@ enum PhoneLibrary {
     /// `crates/media/src/renditions.rs`' JPEG quality.
     private static let jpegQuality: CGFloat = 0.8
 
+    /// Each asked tier's JPEG, the original decoded once: the thumbnail is scaled from the preview.
+    /// An original only in iCloud may have no preview to give, or one smaller than a thumbnail;
+    /// the thumbnail is then drawn on its own.
+    static func renderTiers(_ tiers: [String], draw: (CGFloat) async -> UIImage?) async -> [String: Data] {
+        var made: [String: Data] = [:]
+        var preview: UIImage?
+        if tiers.contains("preview"), let edge = tierEdges["preview"] {
+            preview = await draw(edge)
+            made["preview"] = preview?.jpegData(compressionQuality: jpegQuality)
+        }
+        if tiers.contains("thumb"), let edge = tierEdges["thumb"] {
+            var thumb = preview.flatMap { downscaled($0, to: edge) }
+            if thumb == nil { thumb = await draw(edge) }
+            made["thumb"] = thumb?.jpegData(compressionQuality: jpegQuality)
+        }
+        return made
+    }
+
+    private static func downscaled(_ image: UIImage, to edge: CGFloat) -> UIImage? {
+        let width = image.size.width * image.scale
+        let height = image.size.height * image.scale
+        let longest = max(width, height)
+        guard longest >= edge else { return nil }
+        let ratio = edge / longest
+        let size = CGSize(width: max((width * ratio).rounded(), 1), height: max((height * ratio).rounded(), 1))
+        // The image's own format keeps a wide-gamut picture wide.
+        let format = image.imageRendererFormat
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            context.cgContext.interpolationQuality = .high
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+
     /// Aspect-fit inside a square of `edge`, upright. **No download**: an original only in
     /// iCloud still has a local thumbnail to draw from. `jpegData` encodes pixels and no GPS.
-    private static func render(_ asset: PHAsset, edge: CGFloat) async -> Data? {
+    private static func render(_ asset: PHAsset, edge: CGFloat) async -> UIImage? {
         let options = PHImageRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.resizeMode = .exact
         options.isNetworkAccessAllowed = false
-        let image: UIImage? = await withCheckedContinuation { continuation in
+        return await withCheckedContinuation { continuation in
             PHImageManager.default().requestImage(for: asset,
                 targetSize: CGSize(width: edge, height: edge),
                 contentMode: .aspectFit,
                 options: options
             ) { drawn, _ in continuation.resume(returning: drawn) }
         }
-        return image?.jpegData(compressionQuality: jpegQuality)
+    }
+
+    /// Asks the person, then deletes. The library runs its change block on a queue of its own.
+    static func delete(_ identifiers: [String]) async throws {
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetChangeRequest.deleteAssets(PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil))
+        }
     }
 
     // MARK: Refs and resources
@@ -792,25 +850,70 @@ enum PhoneLibrary {
         return formatter.string(from: Date(timeIntervalSince1970: Double(epochMillis) / 1000))
     }
 
-    private static func albums(containing asset: PHAsset) -> [String] {
-        let fetched = PHAssetCollection.fetchAssetCollectionsContaining(asset, with: .album, options: nil)
-        var seen = Set<String>()
-        var titles: [String] = []
-        fetched.enumerateObjects { collection, _, _ in
-            guard let title = collection.localizedTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !title.isEmpty,
-                  seen.insert(title.lowercased()).inserted else { return }
-            titles.append(title)
-        }
-        return titles.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    private static func albumTitles(of assets: [PHAsset]) -> [String: [String]] {
+        let fetched = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
+        var albums: [PHAssetCollection] = []
+        fetched.enumerateObjects { collection, _, _ in albums.append(collection) }
+        let everything = PHFetchOptions()
+        everything.includeHiddenAssets = true
+        everything.includeAllBurstAssets = true
+        everything.includeAssetSourceTypes = [.typeUserLibrary, .typeCloudShared, .typeiTunesSynced]
+        let byID = Dictionary(assets.map { ($0.localIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+        return albumTitles(
+            for: assets.map(\.localIdentifier),
+            albums: albums.map { album in
+                (title: album.localizedTitle ?? "", members: {
+                    var members: [String] = []
+                    PHAsset.fetchAssets(in: album, options: everything).enumerateObjects { asset, _, _ in
+                        members.append(asset.localIdentifier)
+                    }
+                    return members
+                })
+            },
+            containing: { id in
+                guard let asset = byID[id] else { return [] }
+                var titles: [String] = []
+                PHAssetCollection.fetchAssetCollectionsContaining(asset, with: .album, options: nil)
+                    .enumerateObjects { collection, _, _ in titles.append(collection.localizedTitle ?? "") }
+                return titles
+            })
     }
+
+    /// A page's asset-to-albums map, asked whichever way takes fewer library fetches: each album
+    /// for its members, or each asset for its albums.
+    static func albumTitles(
+        for ids: [String],
+        albums: [(title: String, members: () -> [String])],
+        containing: (String) -> [String]
+    ) -> [String: [String]] {
+        var found: [String: [String]] = [:]
+        if albums.count < ids.count {
+            let wanted = Set(ids)
+            for album in albums {
+                for id in album.members() where wanted.contains(id) { found[id, default: []].append(album.title) }
+            }
+        } else {
+            for id in ids { found[id] = containing(id) }
+        }
+        return found.mapValues { titles in
+            var seen = Set<String>()
+            return titles
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+                .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        }
+    }
+
+    private static let discovered = DiscoveredOffsets()
 
     private static func captureOffset(of asset: PHAsset) async -> Int? {
         guard asset.mediaType == .image else { return nil }
-        return await imageMetadata(of: asset).offsetMinutes
+        return await discovered.offset(of: asset.localIdentifier, version: metadataVersion(of: asset)) {
+            await imageMetadata(of: asset)?.offsetMinutes
+        }
     }
 
-    private static func imageMetadata(of asset: PHAsset) async -> (offsetMinutes: Int?, caption: String, exif: [String: RollExifValue]) {
+    private static func imageMetadata(of asset: PHAsset) async -> (offsetMinutes: Int?, caption: String, exif: [String: RollExifValue])? {
         let options = PHContentEditingInputRequestOptions()
         options.isNetworkAccessAllowed = false
         return await withCheckedContinuation { continuation in
@@ -818,7 +921,7 @@ enum PhoneLibrary {
                 guard let url = input?.fullSizeImageURL,
                       let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                       let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
-                    continuation.resume(returning: (nil, "", [:]))
+                    continuation.resume(returning: nil)
                     return
                 }
                 continuation.resume(returning: extractExifMetadata(from: properties))
@@ -893,6 +996,7 @@ enum PhoneLibrary {
 
     // MARK: Cursors
 
+    private static let changeWalk = ChangeWalk { ChangeTokens.changed(since: $0) }
     private static let field = "|"
     private static let keysetWalk = "k"
     private static let tokenWalk = "t"
@@ -910,6 +1014,30 @@ enum PhoneLibrary {
             guard let at = text.firstIndex(of: "|"), let millis = Int64(text[..<at]) else { return nil }
             return KeysetCursor(epochMillis: millis, localID: String(text[text.index(after: at)...]))
         }
+    }
+}
+
+/// THE CAPTURE OFFSETS DISCOVERY ALREADY OPENED A PHOTOGRAPH FOR, at the version it read, so
+/// staging does not open it again. A photograph discovery could not read is not held.
+final class DiscoveredOffsets: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: [String: (version: String, offset: Int?)] = [:]
+
+    func note(_ offset: Int?, of identifier: String, version: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        held[identifier] = (version, offset)
+    }
+
+    func offset(of identifier: String, version: String, open: () async -> Int?) async -> Int? {
+        if let known = known(identifier), known.version == version { return known.offset }
+        return await open()
+    }
+
+    private func known(_ identifier: String) -> (version: String, offset: Int?)? {
+        lock.lock()
+        defer { lock.unlock() }
+        return held[identifier]
     }
 }
 
@@ -972,9 +1100,36 @@ enum LibraryRefs {
     }
 }
 
+/// ONE WALK'S CHANGE LIST, kept between its pages. Its `newest` comes from the same read as its
+/// identifiers, so a change recorded since is found by the walk after this one.
+final class ChangeWalk: @unchecked Sendable {
+    private let lock = NSLock()
+    private let fetch: (String) -> ChangeTokens.Changes?
+    private var held: (token: String, changes: ChangeTokens.Changes)?
+
+    init(fetch: @escaping (String) -> ChangeTokens.Changes?) {
+        self.fetch = fetch
+    }
+
+    func changes(since token: String, offered: Int) -> ChangeTokens.Changes? {
+        lock.lock()
+        defer { lock.unlock() }
+        if offered > 0, let held, held.token == token { return held.changes }
+        let fetched = fetch(token)
+        held = fetched.map { (token, $0) }
+        return fetched
+    }
+
+    func done() {
+        lock.lock()
+        defer { lock.unlock() }
+        held = nil
+    }
+}
+
 /// THE PERSISTENT CHANGE TOKEN, KEPT AS TEXT: archived and base64'd, since
 /// `PHPersistentChangeToken` is opaque and `NSSecureCoding`.
-private enum ChangeTokens {
+enum ChangeTokens {
     struct Changes {
         /// Every asset the changes named, in the order Photos recorded them (additions first
         /// within one change), each where it was FIRST named, so a longer walk only appends.
@@ -1114,9 +1269,13 @@ final class LibraryStream: @unchecked Sendable {
             pending = try await next()
             if pending.isEmpty { return Data() }
         }
-        let slice = pending.prefix(max)
-        pending = slice.count == pending.count ? Data() : pending.dropFirst(slice.count)
-        return Data(slice)
+        if pending.count <= max {
+            defer { pending = Data() }
+            return pending
+        }
+        let slice = Data(pending.prefix(max))
+        pending = pending.dropFirst(max)
+        return slice
     }
 
     private func next() async throws -> Data {

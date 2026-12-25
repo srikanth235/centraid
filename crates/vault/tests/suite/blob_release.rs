@@ -105,7 +105,7 @@ impl World {
             outcome.status,
             CommandStatus::Executed,
             "{name}: {:?}",
-            outcome.reason
+            outcome.detail
         );
         outcome.output
     }
@@ -619,7 +619,7 @@ fn a_variants_shape_is_the_lookup_rows_has_out() {
         assert_eq!(unknown.status, CommandStatus::Failed, "{name}");
         assert!(
             unknown
-                .reason
+                .detail
                 .expect("a sentence")
                 .contains("not a kind of derivative"),
             "{name}"

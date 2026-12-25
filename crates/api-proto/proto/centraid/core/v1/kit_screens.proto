@@ -61,9 +61,6 @@ message EmptyState {
   // (day one); a trash's empty state says "Trash", so Locker's empty trash does
   // not wear a lock.
   string icon_key = 6;
-  // The small line under the action on an app's first open ("Or tap + to write one."):
-  // the way to add by hand, once the card has said what the app is for. Empty elsewhere.
-  string hint = 7;
 }
 
 // A SOURCE ON THE PHONE ITSELF that an app's day-one empty state can import
@@ -126,47 +123,25 @@ enum StatusKind {
 // Earlier versions (#1185): every record keeps its earlier values, and one screen lists them
 // ---------------------------------------------------------------------------
 
-// THE TRANSFER SCREEN (#1173): bring something in from a file, or write something out to one,
-// in the app's own words. Rust decides every line; the shell draws the rows and the buttons and
-// sends back the key of whichever was tapped. `<app>.import` reads a file or folder, shows what
-// it holds as rows, and waits for the member's tap on the primary action; `<app>.export` lists
-// what can go out as tappable rows.
+// EXPORT EVERYTHING (#1173): one sentence and one key. Rust decides every word and makes the file.
 message TransferView {
-  reserved 7;
-  reserved "actions";
-  string app_id = 1;
-  // "Import notes", and the back control's words.
+  reserved 1, 4, 6, 7, 10;
+  reserved "app_id", "headline", "rows", "actions", "page";
   string title = 2;
   string back_label = 3;
-  // What is happening, in a line ("Ready to import", "Imported 12 notes").
-  string headline = 4;
-  // One sentence of what the page does.
+  // What the file holds and what it leaves out.
   string lede = 5;
-  // What the file holds (label and count), or what can be exported (tappable).
-  repeated TransferRow rows = 6;
-  // A read or a write is under way: the rows and buttons are drawn but do nothing.
+  // The file is being made: the key is drawn but does nothing.
   bool busy = 8;
   StatusLine status = 9;
-  // THE READ, for a page that reads the vault: loading, or failed with Retry. Unset
-  // is ready, for the pages that read nothing (an export's choices, a file's import).
-  PageState page = 10;
+  // The page's one key.
+  string action_label = 11;
 }
 
-message TransferRow {
-  string key = 1;
-  string label = 2;
-  // A count or a short fact; empty for a tappable scope row.
-  string value = 3;
-  bool tappable = 4;
-  string icon_key = 5;
-  string accessibility_label = 6;
-}
-
-// A tap on an action or a row: its key.
+// A tap on the page's one key.
 message TransferEvent {
-  string key = 1;
-  // The failed read's "Try again": the page reads again.
-  bool refreshed = 2;
+  reserved 1, 2;
+  reserved "key", "refreshed";
 }
 
 // ---------------------------------------------------------------------------

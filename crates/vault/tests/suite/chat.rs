@@ -211,7 +211,7 @@ fn a_chat_is_renamed_trashed_restored_and_deleted_forever_like_every_kind() {
     );
     assert!(
         w.refused("entity.retitle", json!({ "id": thread, "title": "  " }))
-            .contains("needs a name")
+            .contains("Enter a name for the chat.")
     );
     assert!(finds(&w, "repairs", &thread));
     assert_eq!(listed(&w).len(), 2);
@@ -246,14 +246,14 @@ fn a_chat_is_renamed_trashed_restored_and_deleted_forever_like_every_kind() {
             "thread.save_turn",
             turn_input(Some(&thread), "more", answered("a"))
         )
-        .contains("in the trash")
+        .contains("Restore this chat from Trash first.")
     );
     assert!(
         w.refused(
             "thread.settle_proposal",
             json!({ "thread_id": thread, "outcome": "applied" })
         )
-        .contains("in the trash")
+        .contains("Restore this chat from Trash first.")
     );
 
     // Restored: back in the list and in search, as it was.
@@ -274,7 +274,7 @@ fn a_chat_is_renamed_trashed_restored_and_deleted_forever_like_every_kind() {
     // with every message, attachment and word.
     assert!(
         w.refused("entity.purge", json!({ "id": thread }))
-            .contains("not in the trash")
+            .contains("Move “Home repairs” to Trash first.")
     );
     w.ok("entity.trash", json!({ "id": thread }));
     w.ok("entity.purge", json!({ "id": thread }));
@@ -296,6 +296,48 @@ fn a_chat_is_renamed_trashed_restored_and_deleted_forever_like_every_kind() {
     }
     assert!(!finds(&w, "plumber", &thread));
     assert_eq!(listed(&w), [keep]);
+}
+
+#[test]
+fn emptying_the_chat_trash_erases_only_chats_and_the_thirty_days_erase_covers_them() {
+    let w = world("chat_empty_trash");
+    let kept = chat(&w, "still here");
+    let gone = chat(&w, "old words");
+    let due = chat(&w, "overdue words");
+    let task = w.ok("task.add", json!({ "title": "Renew" }))["id"]
+        .as_str()
+        .expect("a task")
+        .to_owned();
+    w.ok("entity.trash", json!({ "ids": [gone, task] }));
+    let messages = "SELECT count(*) FROM message WHERE thread_id = ?1";
+
+    w.ok("entity.empty_trash", json!({ "kinds": ["thread"] }));
+    assert_eq!(count(&w, messages, &[&gone]), 0);
+    assert_eq!(count(&w, messages, &[&kept]), 2);
+    assert_eq!(
+        count(&w, "SELECT count(*) FROM entity WHERE id = ?1", &[&task]),
+        1
+    );
+
+    w.ok("entity.trash", json!({ "id": due }));
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT (purge_at - deleted_at) / 86400000 FROM entity WHERE id = ?1",
+            &[&due]
+        ),
+        30
+    );
+    w.vault()
+        .empty_overdue_trash(&w.registry, 50)
+        .expect("a pass");
+    assert_eq!(count(&w, messages, &[&due]), 2);
+    w.scratch.clock.advance_ms(30 * 86_400_000);
+    chat(&w, "a month on");
+    w.scratch.clock.advance_ms(86_400_000);
+    w.vault()
+        .empty_overdue_trash(&w.registry, 50)
+        .expect("a pass");
+    assert_eq!(count(&w, messages, &[&due]), 0);
 }
 
 #[test]
@@ -463,7 +505,7 @@ fn a_refusal_names_a_seeded_reason_and_a_notice_a_seeded_notice() {
             json!({ "outcome": "refused", "refusal": "zebra_secret" }),
         ),
     );
-    assert!(sentence.contains("not a reason"), "{sentence}");
+    assert!(sentence.contains("isn’t a `reason`"), "{sentence}");
     assert!(!sentence.contains("zebra_secret"), "{sentence}");
     assert!(
         w.refused(
@@ -512,7 +554,7 @@ fn a_refusal_names_a_seeded_reason_and_a_notice_a_seeded_notice() {
             json!({ "outcome": "answered", "notice": "zebra_secret" }),
         ),
     );
-    assert!(sentence.contains("not a notice"), "{sentence}");
+    assert!(sentence.contains("isn’t a `notice`"), "{sentence}");
     assert!(!sentence.contains("zebra_secret"), "{sentence}");
     // The reasons are rows a migration writes: nothing else adds one, so the command's list is the
     // table's and never a copy of it.
@@ -1314,7 +1356,7 @@ fn a_change_the_assistant_makes_is_the_assistants_in_history() {
             outcome.status,
             CommandStatus::Executed,
             "{:?}",
-            outcome.reason
+            outcome.detail
         );
     };
     retitle("Two", false);
@@ -1384,4 +1426,20 @@ fn search_finds_a_chat_by_its_title_and_the_members_words_never_the_assistants()
         ),
         0
     );
+}
+
+#[test]
+fn a_long_first_question_names_the_chat_by_whole_words() {
+    let title = centraid_vault::chat::title_of;
+    assert_eq!(title("weekend\n plans"), "weekend plans");
+    assert_eq!(
+        title("When does my passport expire, and what do I need to bring to renew it?"),
+        "When does my passport expire, and what do I need to bring to…"
+    );
+    assert_eq!(
+        title("What should I pack for the weekend in Lisbon with my family, please"),
+        "What should I pack for the weekend in Lisbon with my family…"
+    );
+    assert_eq!(title(&"a".repeat(80)), format!("{}…", "a".repeat(60)));
+    assert_eq!(title(&"a".repeat(60)), "a".repeat(60));
 }

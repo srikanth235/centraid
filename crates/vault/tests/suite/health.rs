@@ -111,6 +111,38 @@ fn assert_walks(plan: &str, index: &str) {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
+fn a_member_names_a_new_kind_and_deletes_it_while_no_workout_uses_it() {
+    let w = World::new("health_kind_add");
+    let kind = id_of(
+        &w.ok("workout_kind.add", json!({ "title": "  Aqua   fit " })),
+        "id",
+    );
+    assert_eq!(
+        w.strings("SELECT key FROM grouping WHERE id = ?1", &[&kind]),
+        vec!["aqua fit".to_owned()]
+    );
+    assert!(
+        w.refused("workout_kind.add", json!({ "title": "AQUA FIT" }))
+            .contains("There’s already a workout kind with that name.")
+    );
+    assert!(
+        w.refused("workout_kind.add", json!({ "title": "  " }))
+            .contains("A workout kind needs a name.")
+    );
+    let id = id_of(
+        &w.ok(
+            "workout.log",
+            json!({ "type": "aqua fit", "starts": "2026-03-04" }),
+        ),
+        "id",
+    );
+    w.ok("entity.trash", json!({ "id": id }));
+    w.refused("entity.purge", json!({ "id": kind }));
+    w.ok("entity.purge", json!({ "id": id }));
+    w.ok("entity.purge", json!({ "id": kind }));
+}
+
+#[test]
 fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it() {
     let w = World::new("health_workout");
     let ada = person(&w, "Ada");
@@ -194,7 +226,7 @@ fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it()
             "workout.log",
             json!({"starts": "2026-03-04T08:00:00Z", "ends": "2026-03-04T07:00:00Z"})
         )
-        .contains("cannot end before it starts")
+        .contains("A workout can’t end before it starts.")
     );
     assert!(
         w.refused("workout.log", json!({"starts": "last tuesday"}))
@@ -220,13 +252,13 @@ fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it()
             "workout.log",
             json!({"starts": "2026-03-04", "notes": long})
         )
-        .contains("budget")
+        .contains("Those notes are too long. Shorten them and try again.")
     );
     // the shared verbs: trash, restore, delete forever
     w.ok("entity.trash", json!({"id": id}));
     assert!(
         w.refused("workout.edit", json!({"id": id, "title": "x"}))
-            .contains("trash")
+            .contains("Restore “Morning run” from Trash first.")
     );
     w.ok("entity.restore", json!({"id": id}));
     w.ok("entity.trash", json!({"id": id}));
@@ -329,7 +361,7 @@ fn a_reading_is_added_edited_trashed_restored_and_deleted_forever() {
             "reading.add",
             json!({"metric": "blood_pressure", "at": "2026-03-04T07:01:00Z", "value": 120})
         )
-        .contains("two figures")
+        .contains("Enter both numbers.")
     );
     assert!(
         w.refused(
@@ -372,7 +404,7 @@ fn a_reading_is_added_edited_trashed_restored_and_deleted_forever() {
     w.ok("reading.edit", json!({"id": bp, "value2": 85}));
     assert!(
         w.refused("reading.edit", json!({"id": bp, "value2": null}))
-            .contains("two figures")
+            .contains("Enter both numbers.")
     );
     assert_eq!(
         w.count_where(
@@ -399,7 +431,7 @@ fn a_reading_is_added_edited_trashed_restored_and_deleted_forever() {
     w.ok("entity.trash", json!({"id": id}));
     assert!(
         w.refused("reading.edit", json!({"id": id, "value": 1}))
-            .contains("trash")
+            .contains("Restore “” from Trash first.")
     );
     w.ok("entity.restore", json!({"id": id}));
     w.ok("entity.trash", json!({"id": id}));
@@ -541,7 +573,7 @@ fn a_day_has_one_total_set_by_hand_corrected_or_taken_back() {
             "measurement.log",
             json!({"day": "2026-02-30", "metric": "steps", "value": 1})
         )
-        .contains("not a calendar day")
+        .contains("Enter a real date.")
     );
     assert!(
         w.refused(
@@ -558,7 +590,7 @@ fn a_day_has_one_total_set_by_hand_corrected_or_taken_back() {
             "measurement.clear",
             json!({"day": "2026-03-04", "metric": "steps"})
         ),
-        "There is no steps figure for 2026-03-04."
+        "Nothing is recorded for that day."
     );
 }
 
@@ -632,13 +664,13 @@ fn a_health_store_writes_totals_once_and_a_hand_figure_over_it_is_an_override() 
             "measurement.record",
             with(json!([{"day": "2026-02-30", "metric": "steps", "value": 1}]))
         )
-        .contains("not a calendar day")
+        .contains("Enter a real date.")
     );
     let mut nobody = with(json!([{"day": "2026-03-01", "metric": "steps", "value": 1}]));
     nobody["person_id"] = json!("nobody");
     assert!(
         w.refused("measurement.record", nobody)
-            .contains("no such person")
+            .contains("That person is no longer here.")
     );
     // while the store is followed a figure typed over it is an override the next read keeps
     let held = |day: &str| {
@@ -1008,7 +1040,7 @@ fn the_health_store_followed_again_after_stop_adds_nothing_twice() {
         "follow.stop",
         json!({"system": "health", "ref": "store:apple-health"}),
     );
-    assert!(w.refused("measurement.record", json!({"origin": {"system": "health", "ref": "store:apple-health"}, "days": [{"day": "2026-03-04", "metric": "steps", "value": 1}]})).contains("not followed"));
+    assert!(w.refused("measurement.record", json!({"origin": {"system": "health", "ref": "store:apple-health"}, "days": [{"day": "2026-03-04", "metric": "steps", "value": 1}]})).contains("That health app isn’t connected now."));
     let again = pass(
         &w,
         "follow.health",
@@ -1202,6 +1234,22 @@ fn health_exports_totals_readings_and_workouts_as_csv_and_leaves_the_trash_out()
             .as_str()
             .expect("name")
             .ends_with("2026-03-04.csv")
+    );
+    let early = id_of(
+        &w.ok(
+            "workout.log",
+            json!({"type": "run", "starts": "2026-03-05T22:00:00Z", "offset_min": 330}),
+        ),
+        "id",
+    );
+    let (out, _) = file(&w, json!({"what": "workouts", "id": early}));
+    assert!(
+        out["name"]
+            .as_str()
+            .expect("name")
+            .ends_with("2026-03-06.csv"),
+        "{}",
+        out["name"]
     );
     // nothing was written
     assert_eq!(

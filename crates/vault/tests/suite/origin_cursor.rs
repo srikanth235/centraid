@@ -83,6 +83,26 @@ fn a_pass_and_the_cursor_past_it_are_one_commit_and_the_origin_names_the_install
 }
 
 #[test]
+fn a_pass_that_brings_nothing_in_moves_the_cursor_and_is_no_edit_of_the_vault() {
+    let f = Follow::new("cursor_no_edit");
+    let writes = || f.one::<i64>("SELECT writes FROM vault", &[]);
+    pass(&f, "phone-1", "token-1", &["p1"]);
+    let before = writes();
+
+    pass(&f, "phone-1", "token-2", &["p1"]);
+    f.ok("follow.mark_read", json!({ "system": "camera_roll" }));
+    assert_eq!(cursor(&f).as_deref(), Some("token-2"));
+    assert_eq!(
+        f.count("SELECT COUNT(*) FROM origin WHERE read_at IS NOT NULL", &[]),
+        1
+    );
+    assert_eq!(writes(), before);
+
+    pass(&f, "phone-1", "token-3", &["p1", "p2"]);
+    assert_eq!(writes(), before + 1, "a new photo is one");
+}
+
+#[test]
 fn another_install_takes_the_origin_over_and_a_pass_that_names_no_cursor_forgets_the_old_one() {
     let f = Follow::new("cursor_takeover");
     pass(&f, "phone-1", "token-1", &["p1"]);

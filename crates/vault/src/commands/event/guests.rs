@@ -130,7 +130,7 @@ pub(super) fn refusal(connection: &Connection, guests: &[GuestIn]) -> Result<Opt
         match guest.key() {
             Some(key) if key.is_empty() || key.contains(char::is_whitespace) => {
                 return Ok(Some(format!(
-                    "“{}” is not an address a guest can be reached at",
+                    "“{}” isn’t an email or phone number.",
                     guest.address.as_deref().unwrap_or_default().trim()
                 )));
             }
@@ -142,12 +142,12 @@ pub(super) fn refusal(connection: &Connection, guests: &[GuestIn]) -> Result<Opt
         if let Some(role) = &guest.role
             && !ROLES.contains(&role.as_str())
         {
-            return Ok(Some(format!("“{role}” is not a guest role")));
+            return Ok(Some(format!("`{role}` is not a guest role")));
         }
         if let Some(status) = &guest.status
             && !ANSWERS.contains(&status.as_str())
         {
-            return Ok(Some(format!("“{status}” is not an answer a guest gives")));
+            return Ok(Some(format!("`{status}` is not an answer a guest gives")));
         }
         if let Some(name) = &guest.name
             && name.trim().is_empty()

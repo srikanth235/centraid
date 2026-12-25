@@ -81,15 +81,7 @@ struct RustScreenView: View {
                 onDone: {
                     guard let entry, ShellModel.leaves(entry, path: shell.path, sheet: shell.sheet) else { return }
                     pop()
-                    shell.wordsShowFinished()
                 }
-            )
-        case .settings(let state)?:
-            SettingsView(
-                state: state,
-                send: { store.send(instance, .settings($0)) },
-                open: open,
-                onBack: pop
             )
         case .backupCheck(let state)?:
             BackupCheckView(

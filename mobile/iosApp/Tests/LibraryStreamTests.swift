@@ -14,6 +14,14 @@ final class LibraryStreamTests: XCTestCase {
         XCTAssertNil(PhoneLibrary.requiredDeletionRefs(identifier: "capture", edited: true, video: false, live: false, resources: [.photo, .fullSizePhoto]))
     }
 
+    func testOnlyACameraOriginalWithAMissingPreviewIsDrawnWithItsStage() {
+        XCTAssertTrue(PhoneLibrary.previewsOwed(sourceKey: "origin:photo", pairedRole: "original", held: []))
+        XCTAssertTrue(PhoneLibrary.previewsOwed(sourceKey: "origin:photo", pairedRole: "original", held: ["thumb"]))
+        XCTAssertFalse(PhoneLibrary.previewsOwed(sourceKey: "origin:photo", pairedRole: "original", held: ["thumb", "preview"]))
+        XCTAssertFalse(PhoneLibrary.previewsOwed(sourceKey: "origin:photo", pairedRole: "motion", held: []))
+        XCTAssertFalse(PhoneLibrary.previewsOwed(sourceKey: "", pairedRole: "original", held: []))
+    }
+
     func testOneLargePhotoKitCallbackIsConsumedInBoundedSlicesExactlyOnce() async throws {
         let stream = LibraryStream()
         let bytes = Data(repeating: 91, count: 9 * 1024 * 1024 + 17)

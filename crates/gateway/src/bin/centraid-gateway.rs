@@ -2,8 +2,8 @@
 //! `centraid-gateway` — the gateway a member runs (#1080, #1212).
 //!
 //! ```text
-//! centraid-gateway serve    --data-dir ~/centraid-gateway [--bind 0.0.0.0:8443] [--relay <url|off>] [--name NAME] [--announce HOST:PORT]... [--no-mdns]
-//! centraid-gateway pair     --data-dir ~/centraid-gateway [--port 8443] [--relay <url|off>] [--name NAME] [--announce HOST:PORT]...
+//! centraid-gateway serve    [--data-dir ~/centraid-gateway] [--bind 0.0.0.0:8443] [--relay <url|off>] [--name NAME] [--announce HOST:PORT]... [--no-mdns]
+//! centraid-gateway pair     [--data-dir ~/centraid-gateway] [--port 8443] [--relay <url|off>] [--name NAME] [--announce HOST:PORT]...
 //! centraid-gateway pairings --data-dir ~/centraid-gateway [revoke <token id>]
 //! centraid-gateway vault    <id8> freeze|unfreeze|undo|purge-now --yes|delete-vault --yes --data-dir ~/centraid-gateway
 //! centraid-gateway scrub    --data-dir ~/centraid-gateway
@@ -50,8 +50,9 @@ struct Cli {
 enum Command {
     /// Listen, serve the protocol over iroh QUIC, and run the sweeps.
     Serve {
+        /// Where the gateway keeps its data; `~/centraid-gateway` when not given.
         #[arg(long, env = "CENTRAID_GATEWAY_DATA_DIR")]
-        data_dir: PathBuf,
+        data_dir: Option<PathBuf>,
         /// Where to listen for direct UDP/QUIC traffic.
         #[arg(long, env = "CENTRAID_GATEWAY_BIND", default_value = "0.0.0.0:8443")]
         bind: String,
@@ -70,8 +71,9 @@ enum Command {
     },
     /// Print a pairing QR and 8-character code (`XXXX-XXXX`) for one use within an hour.
     Pair {
+        /// The directory `serve` uses; `~/centraid-gateway` when not given.
         #[arg(long, env = "CENTRAID_GATEWAY_DATA_DIR")]
-        data_dir: PathBuf,
+        data_dir: Option<PathBuf>,
         /// The port phones dial, when `serve` has not run here to say.
         #[arg(long)]
         port: Option<u16>,
@@ -184,7 +186,7 @@ async fn main() -> anyhow::Result<()> {
         } => {
             let relay_cfg = RelayConfig::parse(&relay).map_err(anyhow::Error::msg)?;
             run(
-                &data_dir,
+                &or_home(data_dir)?,
                 &bind,
                 relay_cfg,
                 name.as_deref(),
@@ -204,7 +206,14 @@ async fn main() -> anyhow::Result<()> {
                 .as_deref()
                 .map(|raw| RelayConfig::parse(raw).map_err(anyhow::Error::msg))
                 .transpose()?;
-            pair(&data_dir, port, relay_cfg, name.as_deref(), &announce).await
+            pair(
+                &or_home(data_dir)?,
+                port,
+                relay_cfg,
+                name.as_deref(),
+                &announce,
+            )
+            .await
         }
         Command::Pairings {
             data_dir,
@@ -244,6 +253,16 @@ async fn main() -> anyhow::Result<()> {
             dry_run,
             label,
         ),
+    }
+}
+
+fn or_home(data_dir: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    match data_dir {
+        Some(dir) => Ok(dir),
+        None => std::env::var_os("HOME")
+            .filter(|home| !home.is_empty())
+            .map(|home| PathBuf::from(home).join("centraid-gateway"))
+            .context("give --data-dir, or set CENTRAID_GATEWAY_DATA_DIR"),
     }
 }
 

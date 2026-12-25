@@ -251,6 +251,7 @@ fn at_home() -> wire::DrainRequest {
         wants_snapshot: true,
         exclude_videos: false,
         asked: false,
+        reach_now: true,
         records_only: false,
     }
 }
@@ -360,6 +361,7 @@ fn run_restore_drill(
             credentials: None,
             payload: gateway.payload(),
             short_code: String::new(),
+            ..Default::default()
         }),
     ) else {
         panic!("a pairing answers");
@@ -624,6 +626,7 @@ fn run_restore_drill(
         &phone,
         wire::request::Kind::GatewayTokens(wire::GatewayTokensRequest {
             tokens: restored.tokens.clone(),
+            ..Default::default()
         }),
     );
     // R3, PHASES 2 & 3: the pass after the restore brings the thumbnails (batched) and originals

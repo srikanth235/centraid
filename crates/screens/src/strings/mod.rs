@@ -134,6 +134,8 @@ pub mod health;
 pub mod home;
 pub mod locker;
 pub mod money;
+pub mod moving;
+pub mod naming;
 pub mod notes;
 pub mod pairing;
 pub mod passes;
@@ -145,6 +147,7 @@ pub mod reminders;
 pub mod room;
 pub mod settings;
 pub mod shared;
+pub mod tags;
 pub mod vault;
 
 /// A sentence with holes (`{name}`) filled in, once, by name. A hole the

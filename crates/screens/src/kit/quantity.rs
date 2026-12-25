@@ -24,17 +24,9 @@
 //! Every unit word lives in `strings::quantity`; the byte phrase is the vault's own
 //! ([`centraid_vault::page::format_byte_size`]) so a size reads the same wherever a view of the
 //! vault draws it.
-//!
-//! ## Which units a screen uses
-//!
-//! [`Ctx::units`](crate::screen::Ctx::units) is the effective switch: what the member chose
-//! ([`stored`], kept on the phone under [`UNITS_KEY`]) or, when they never chose, what the phone's
-//! region measures in ([`UnitsPref::of_region`]). Settings changes it with [`set_op`].
 
-use centraid_api_proto::core_v1 as wire;
 use centraid_vault::page::{format_byte_size, format_byte_size_floor};
 
-use crate::custody::secrets::VaultSecrets;
 use crate::strings::{Locale, fill, quantity as words};
 
 const KG_TO_LB: f64 = 2.204_622_621_8;
@@ -44,71 +36,11 @@ const KM_PER_MI: f64 = M_PER_MI / 1_000.0;
 const ML_PER_FL_OZ: f64 = 29.573_529_562_5;
 const ML_PER_L: f64 = 1_000.0;
 
-/// The device-store key the member's choice is kept under (the same store the Keychain and
-/// Keystore answer for, read once at open into [`VaultSecrets`]). Absent means "follow the phone's
-/// region".
-pub const UNITS_KEY: &str = "units";
-
 /// The measurement system a member reads. Display only: a [`Quantity`] is stored canonically.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnitsPref {
     Metric,
     Imperial,
-}
-
-impl UnitsPref {
-    /// The system a region measures in: only the regions that use miles and pounds read as
-    /// imperial.
-    #[must_use]
-    pub fn of_region(region: &str) -> Self {
-        if matches!(region, "US" | "LR" | "MM") {
-            Self::Imperial
-        } else {
-            Self::Metric
-        }
-    }
-
-    /// What the device store holds for the choice.
-    #[must_use]
-    pub const fn stored(self) -> &'static str {
-        match self {
-            Self::Metric => "metric",
-            Self::Imperial => "imperial",
-        }
-    }
-
-    /// The choice a stored value names; anything else is no choice (follow the region).
-    #[must_use]
-    pub fn of_stored(stored: &str) -> Option<Self> {
-        match stored.trim() {
-            "metric" => Some(Self::Metric),
-            "imperial" => Some(Self::Imperial),
-            _ => None,
-        }
-    }
-}
-
-/// The member's stored choice, or `None` when they have not made one.
-#[must_use]
-pub fn stored(secrets: &VaultSecrets) -> Option<UnitsPref> {
-    secrets
-        .device_value(UNITS_KEY)
-        .as_deref()
-        .and_then(UnitsPref::of_stored)
-}
-
-/// What the screens use: the stored choice, else the region's.
-#[must_use]
-pub fn effective(stored: Option<UnitsPref>, region: &str) -> UnitsPref {
-    stored.unwrap_or_else(|| UnitsPref::of_region(region))
-}
-
-/// THE SETTER. The op that keeps `pref`, or clears the choice (`None`: follow the region again).
-/// Send it as a `Secrets` effect and fold the answer in with [`VaultSecrets::absorb`], so a read
-/// after the write sees what the platform said it stored.
-#[must_use]
-pub fn set_op(pref: Option<UnitsPref>) -> wire::SecretOp {
-    VaultSecrets::device_set(UNITS_KEY, pref.map_or("", UnitsPref::stored))
 }
 
 /// What a quantity measures, which is also the unit its value is held in.

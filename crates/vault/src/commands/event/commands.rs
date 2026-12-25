@@ -52,25 +52,25 @@ fn coords_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
     let has_lat = ctx.input.get("lat").is_some();
     let has_lon = ctx.input.get("lon").is_some();
     if has_lat != has_lon {
-        return Some("latitude and longitude must be given together".to_owned());
+        return Some("Enter both latitude and longitude.".to_owned());
     }
     let lat = ctx.input.get("lat").filter(|v| !v.is_null());
     let lon = ctx.input.get("lon").filter(|v| !v.is_null());
     if lat.is_some() != lon.is_some() {
-        return Some("latitude and longitude must be given together".to_owned());
+        return Some("Enter both latitude and longitude.".to_owned());
     }
     if let (Some(lat_v), Some(lon_v)) = (lat, lon) {
         if !lat_v
             .as_f64()
             .is_some_and(|v| v.is_finite() && (-90.0..=90.0).contains(&v))
         {
-            return Some("latitude must be between -90 and 90".to_owned());
+            return Some("Enter a latitude from -90 to 90.".to_owned());
         }
         if !lon_v
             .as_f64()
             .is_some_and(|v| v.is_finite() && (-180.0..=180.0).contains(&v))
         {
-            return Some("longitude must be between -180 and 180".to_owned());
+            return Some("Enter a longitude from -180 to 180.".to_owned());
         }
     }
     None
@@ -131,7 +131,7 @@ fn references_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         })
     {
         return Ok(Some(
-            "a reminder comes 0 minutes to a year before, not after".to_owned(),
+            "Choose a reminder time up to a year before.".to_owned(),
         ));
     }
     Ok(None)
@@ -155,7 +155,7 @@ fn rule_stated_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
 
 fn pre_propose(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if ctx.required_str("title")?.trim().is_empty() {
-        return Ok(Some("an event needs a title".to_owned()));
+        return Ok(Some("Enter a title for the event.".to_owned()));
     }
     if let Some(id) = ctx.optional_str("id")
         && entity::find(ctx.connection(), id)?.is_some()
@@ -187,7 +187,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(sentence));
     }
     if ctx.input.get("title").is_some() && ctx.required_str("title")?.trim().is_empty() {
-        return Ok(Some("an event needs a title".to_owned()));
+        return Ok(Some("Enter a title for the event.".to_owned()));
     }
     if let Some(sentence) = rule_stated_refusal(ctx) {
         return Ok(Some(sentence));
@@ -205,16 +205,16 @@ fn pre_split(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     let row = row_of(ctx.connection(), ctx.required_str("id")?)?;
     let Some(rule) = row.rule.as_deref() else {
-        return Ok(Some("That event does not repeat.".to_owned()));
+        return Ok(Some("That event doesn’t repeat.".to_owned()));
     };
     if rrule::inspect(rule).is_err() {
         return Ok(Some(
-            "That series repeats by a rule this vault cannot read, so it cannot be split."
+            "Centraid can’t split this repeating event. Change every event in the series instead."
                 .to_owned(),
         ));
     }
     if occurrence_at(&row.times, rule, ctx.required_str("original_start")?).is_none() {
-        return Ok(Some("That day is not one the event lands on.".to_owned()));
+        return Ok(Some("The event doesn’t happen on that day.".to_owned()));
     }
     Ok(None)
 }
@@ -248,7 +248,7 @@ fn pre_respond(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ],
         |row| row.get(0),
     )?;
-    Ok((!invited).then(|| "That guest is not invited to this event.".to_owned()))
+    Ok((!invited).then(|| "That guest isn’t invited to this event.".to_owned()))
 }
 
 fn pre_add_guest(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -316,7 +316,7 @@ fn pre_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let id = ctx.required_str("id")?;
     let row = row_of(ctx.connection(), id)?;
     let Some(rule) = row.rule.as_deref() else {
-        return Ok(Some("That event does not repeat.".to_owned()));
+        return Ok(Some("That event doesn’t repeat.".to_owned()));
     };
     let (key, action) = (
         ctx.required_str("original_start")?,
@@ -326,7 +326,7 @@ fn pre_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(None);
     }
     if occurrence_at(&row.times, rule, key).is_none() {
-        return Ok(Some("That day is not one the event lands on.".to_owned()));
+        return Ok(Some("The event doesn’t happen on that day.".to_owned()));
     }
     if action != "override" {
         return Ok(None);
@@ -361,11 +361,8 @@ fn pre_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 // Handlers
 // ---------------------------------------------------------------------------
 
-fn invalid(name: &str, detail: String) -> VaultError {
-    VaultError::InvalidInput {
-        name: name.to_owned(),
-        detail,
-    }
+fn refused(sentence: String) -> VaultError {
+    VaultError::Refused { sentence }
 }
 
 #[derive(serde::Deserialize)]
@@ -392,7 +389,7 @@ struct ProposeInput {
 
 fn propose(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: ProposeInput = ctx.parse_input()?;
-    let times = times(ctx, None).map_err(|sentence| invalid("starts", sentence))?;
+    let times = times(ctx, None).map_err(refused)?;
     let reminders = input.reminders.unwrap_or_default();
     let attachments = input.attachments.unwrap_or_default();
     let rule = input.rule.as_deref().map(rrule::canonicalize);
@@ -590,7 +587,7 @@ fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Re
 /// The edit of a whole event, or of a whole series.
 pub(super) fn apply_edit(ctx: &CommandCtx<'_, '_>, input: &EditInput) -> Result<()> {
     let row = row_of(ctx.connection(), &input.id)?;
-    let after = times(ctx, Some(&row.times)).map_err(|sentence| invalid("starts", sentence))?;
+    let after = times(ctx, Some(&row.times)).map_err(refused)?;
     write_event(ctx, input, &after)
 }
 
@@ -783,7 +780,7 @@ fn edit_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         } else {
             let row = row_of(connection, id)?;
             // Only what was stated is the day's own; the rest is the series'.
-            let day = occurrence_times(ctx, &row.times).map_err(|s| invalid("starts", s))?;
+            let day = occurrence_times(ctx, &row.times).map_err(refused)?;
             (
                 day.starts,
                 day.ends,

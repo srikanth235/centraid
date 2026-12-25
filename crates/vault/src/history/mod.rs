@@ -102,6 +102,7 @@ pub use read::{
     earlier_versions, edit_version, edit_version_after, head, head_after, offered, record, titles,
     version_state,
 };
+pub(crate) use restore::other_currency;
 pub use restore::{Restored, Scope, restore_changes, restore_version};
 pub(crate) use shape::tracked_table;
 pub use shape::{

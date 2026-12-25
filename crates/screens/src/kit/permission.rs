@@ -137,6 +137,20 @@ pub fn says(locale: Locale, resource: Resource, state: State) -> String {
     }
 }
 
+/// The line an app's own page carries while the phone keeps its store from Centraid, beside the key
+/// that opens Settings. The phone's own rule has no key, so it says its whole sentence.
+#[must_use]
+pub fn unseen(locale: Locale, resource: Resource, state: State) -> String {
+    match (resource, state) {
+        (Resource::Photos, State::Refused) => words::photos_unseen(locale),
+        (Resource::Calendar, State::Refused) => words::calendar_unseen(locale),
+        (Resource::Contacts, State::Refused) => words::contacts_unseen(locale),
+        (Resource::Reminders, State::Refused) => words::reminders_unseen(locale),
+        (Resource::Health, State::Refused) => words::health_unseen(locale),
+        _ => says(locale, resource, state),
+    }
+}
+
 /// WHAT THE PHONE SAYS ABOUT ALERTS (#1188, NA1), as the one notification service last heard it.
 /// Everything that asks for or relies on notifications (a reminder's or an event's editor, the
 /// Backup screen's stale-backup line) reads the same facts and says the same sentence.
@@ -235,22 +249,6 @@ impl AlertFacts {
         (channel != Channel::Backup && self.exact_denied)
             .then(|| words::notifications_inexact(locale))
     }
-}
-
-/// The phone-store key of the "show details" choice (#1188, NA3): "off" hides what a reminder or an
-/// event notification says; anything else, or nothing stored, shows it.
-const DETAILS_KEY: &str = "alert_details";
-
-/// Whether notifications show their details: on unless the member turned it off.
-#[must_use]
-pub fn details_shown(secrets: &crate::custody::secrets::VaultSecrets) -> bool {
-    secrets.device_value(DETAILS_KEY).as_deref() != Some("off")
-}
-
-/// The op that keeps the choice.
-#[must_use]
-pub fn details_op(shown: bool) -> wire::SecretOp {
-    crate::custody::secrets::VaultSecrets::device_set(DETAILS_KEY, if shown { "" } else { "off" })
 }
 
 /// Which of the app's notification channels a notice posts to (Android shows a channel's name in

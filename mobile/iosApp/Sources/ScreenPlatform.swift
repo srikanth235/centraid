@@ -2,6 +2,8 @@ import Foundation
 import LocalAuthentication
 
 #if os(iOS)
+import AVFoundation
+import ImageIO
 import PDFKit
 import UIKit
 import UniformTypeIdentifiers
@@ -12,6 +14,23 @@ import UniformTypeIdentifiers
 // THE PLATFORM WORK THE LOCKER ASKS OF THE SHELL (#1135), as generic effects:
 // the phone's own owner check, a file the member picks, and a file the member
 // saves. None of it decides anything: the answer is an event, and Rust words it.
+
+/// A Debug test run over the demo vault answers the owner check itself. Release has no such switch.
+enum DevOwner {
+    static let present: Bool = {
+        #if DEBUG
+        return isOn(ProcessInfo.processInfo.environment)
+        #else
+        return false
+        #endif
+    }()
+
+    #if DEBUG
+    static func isOn(_ environment: [String: String]) -> Bool {
+        environment["CENTRAID_DEV_OWNER"] == "1" && !(environment["CENTRAID_DEV_SEED"] ?? "").isEmpty
+    }
+    #endif
+}
 
 /// `OwnerCheck`: `LAContext().evaluatePolicy(.deviceOwnerAuthentication, …)`.
 /// With `ask` false it only reads what this phone can do and raises nothing.
@@ -31,7 +50,7 @@ enum OwnerCheckPerformer {
         }
         let context = LAContext()
         var error: NSError?
-        let available = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+        let available = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) || DevOwner.present
         var checked = Centraid_Core_V1_OwnerChecked()
         checked.available = available
         switch context.biometryType {
@@ -46,6 +65,10 @@ enum OwnerCheckPerformer {
         }
         guard available else {
             checked.outcome = .unavailable
+            return .ownerChecked(checked)
+        }
+        if DevOwner.present {
+            checked.outcome = .succeeded
             return .ownerChecked(checked)
         }
         pending?.invalidate()
@@ -92,6 +115,7 @@ enum FilePerformer {
     private static var holders: [PickerHolder] = []
     private static var photoHolders: [PhotoPickerHolder] = []
     private static var scannerHolders: [DocumentScannerHolder] = []
+    private static var cameraHolders: [CameraHolder] = []
 
     static func pickerResult(_ items: [Centraid_Core_V1_ShellPickedItem]) -> Result<[Centraid_Core_V1_ShellPickedItem], Failure> {
         items.isEmpty ? .failure(.reason(EffectReason.cancelled)) : .success(items)
@@ -128,8 +152,73 @@ enum FilePerformer {
         present(picker, holder)
     }
 
+    /// False while the camera is refused, which `done` hears, or still being asked for, which ends in `then`.
+    private static func mayUseCamera(
+        _ done: @escaping (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void,
+        then: @escaping @MainActor () -> Void
+    ) -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .denied: done(.failure(.reason(EffectReason.denied)))
+        case .restricted: done(.failure(.reason(EffectReason.unavailable)))
+        case .notDetermined:
+            Task {
+                guard await AVCaptureDevice.requestAccess(for: .video) else {
+                    return done(.failure(.reason(EffectReason.denied)))
+                }
+                then()
+            }
+        default: return true
+        }
+        return false
+    }
+
+    /// One photo from the camera, with what the camera wrote about it, kept out of the phone's own library.
+    static func takePhoto(_ done: @escaping (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void) {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            done(.failure(.reason(EffectReason.unavailable)))
+            return
+        }
+        guard mayUseCamera(done, then: { takePhoto(done) }) else { return }
+        let camera = UIImagePickerController()
+        camera.sourceType = .camera
+        let holder = CameraHolder { info in
+            guard let info else { return done(.failure(.reason(EffectReason.cancelled))) }
+            do { done(.success([try takenPhoto(info)])) }
+            catch {
+                done(.failure(.reason(EffectReason.ofWrite(error, otherwise: EffectReason.unwritable))))
+            }
+        }
+        cameraHolders.append(holder)
+        holder.onFinish = { cameraHolders.removeAll { $0 === holder } }
+        camera.delegate = holder
+        FrontPage.present(camera) { if !$0 { holder.finish(nil) } }
+    }
+
+    static func takenPhoto(_ info: [UIImagePickerController.InfoKey: Any]) throws -> Centraid_Core_V1_ShellPickedItem {
+        guard let image = (info[.originalImage] as? UIImage)?.cgImage else { throw CocoaError(.fileReadCorruptFile) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("room-picks", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("\(UUID().uuidString).jpg")
+        var about = info[.mediaMetadata] as? [CFString: Any] ?? [:]
+        about[kCGImageDestinationLossyCompressionQuality] = 0.95
+        let data = NSMutableData()
+        guard let writer = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationAddImage(writer, image, about as CFDictionary)
+        guard CGImageDestinationFinalize(writer) else { throw CocoaError(.fileWriteUnknown) }
+        try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        var item = Centraid_Core_V1_ShellPickedItem()
+        item.path = file.path
+        item.name = file.lastPathComponent
+        item.mediaType = "image/jpeg"
+        item.size = UInt64(data.length)
+        return item
+    }
+
     static func scanDocument(_ done: @escaping (Result<[Centraid_Core_V1_ShellPickedItem], Failure>) -> Void) {
         guard VNDocumentCameraViewController.isSupported else { done(.failure(.reason(EffectReason.unavailable))); return }
+        guard mayUseCamera(done, then: { scanDocument(done) }) else { return }
         let scanner = VNDocumentCameraViewController()
         let holder = DocumentScannerHolder { result in done(result) }
         scanner.delegate = holder
@@ -174,7 +263,7 @@ enum FilePerformer {
                 for source in urls {
                     let scoped = source.startAccessingSecurityScopedResource()
                     defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-                    items.append(try copyPickedFile(source))
+                    items.append(try pick.temporary ? copyForReading(source) : copyPickedFile(source))
                 }
                 done(.success(items))
             } catch {
@@ -208,9 +297,12 @@ enum FilePerformer {
         return types.isEmpty ? [.item] : types
     }
 
+    private static let exportPrefix = "centraid-export-"
+    private static let importPrefix = "centraid-import-"
+
     static func temporaryExportURL(name: String, fileManager: FileManager = .default) throws -> URL {
         let directory = fileManager.temporaryDirectory
-            .appendingPathComponent("centraid-export-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("\(exportPrefix)\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         try fileManager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: directory.path)
         let lastComponent = URL(fileURLWithPath: name).lastPathComponent
@@ -219,6 +311,16 @@ enum FilePerformer {
 
     static func removeTemporaryExport(at file: URL, fileManager: FileManager = .default) {
         try? fileManager.removeItem(at: file.deletingLastPathComponent())
+    }
+
+    /// An app killed while the save sheet is up, or before the core has read a chosen file, leaves
+    /// its copy behind, and that copy may hold the recovery key or a Locker's passwords.
+    static func removeAbandonedCopies(fileManager: FileManager = .default) {
+        let temporary = fileManager.temporaryDirectory
+        let names = (try? fileManager.contentsOfDirectory(atPath: temporary.path)) ?? []
+        for name in names where name.hasPrefix(exportPrefix) || name.hasPrefix(importPrefix) {
+            try? fileManager.removeItem(at: temporary.appendingPathComponent(name))
+        }
     }
 
     static func save(
@@ -280,36 +382,33 @@ enum FilePerformer {
         present(picker, holder)
     }
 
-    private static func presenter() -> UIViewController? {
-        guard let scene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive }),
-              let root = scene.windows.first(where: \.isKeyWindow)?.rootViewController else { return nil }
-        return visiblePresenter(from: root)
-    }
-
-    private static func visiblePresenter(from controller: UIViewController) -> UIViewController? {
-        guard !controller.isBeingDismissed, controller.viewIfLoaded?.window != nil else { return nil }
-        if let presented = controller.presentedViewController {
-            guard !presented.isBeingDismissed else { return nil }
-            return visiblePresenter(from: presented)
-        }
-        return controller
-    }
-
     static func copyPickedFile(_ source: URL) throws -> Centraid_Core_V1_ShellPickedItem {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("room-picks", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let destination = source.pathExtension.isEmpty
             ? directory.appendingPathComponent(UUID().uuidString)
             : directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(source.pathExtension)
+        return try copyPicked(source, to: destination, protection: .completeUntilFirstUserAuthentication)
+    }
+
+    /// For `ShellPickFile.temporary`: the core deletes this copy as soon as it has read it.
+    static func copyForReading(_ source: URL) throws -> Centraid_Core_V1_ShellPickedItem {
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent("\(importPrefix)\(UUID().uuidString)")
+        return try copyPicked(source, to: destination, protection: .complete)
+    }
+
+    private static func copyPicked(
+        _ source: URL,
+        to destination: URL,
+        protection: FileProtectionType
+    ) throws -> Centraid_Core_V1_ShellPickedItem {
         var coordinationError: NSError?
         var copyError: Error?
         NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { readable in
             do {
                 try FileManager.default.copyItem(at: readable, to: destination)
                 try FileManager.default.setAttributes(
-                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    [.protectionKey: protection],
                     ofItemAtPath: destination.path
                 )
             } catch {
@@ -333,61 +432,24 @@ enum FilePerformer {
     }
 
     private static func present(_ picker: UIDocumentPickerViewController, _ holder: PickerHolder) {
-        guard let top = presenter() else {
-            if deferPresentationUntilDismissal({ present(picker, holder) }) { return }
-            holder.finish([])
-            return
-        }
         holders.append(holder)
         holder.onFinish = { holders.removeAll { $0 === holder } }
         picker.delegate = holder
-        top.present(picker, animated: true)
+        FrontPage.present(picker) { if !$0 { holder.finish([]) } }
     }
 
     private static func present(_ picker: PHPickerViewController, _ holder: PhotoPickerHolder) {
-        guard let top = presenter() else {
-            if deferPresentationUntilDismissal({ present(picker, holder) }) { return }
-            holder.finish([])
-            return
-        }
         photoHolders.append(holder)
         holder.onFinish = { photoHolders.removeAll { $0 === holder } }
         picker.delegate = holder
-        top.present(picker, animated: true)
+        FrontPage.present(picker) { if !$0 { holder.finish([]) } }
     }
 
     private static func present(_ picker: VNDocumentCameraViewController, _ holder: DocumentScannerHolder) {
-        guard let top = presenter() else {
-            if deferPresentationUntilDismissal({ present(picker, holder) }) { return }
-            holder.finish(.failure(.reason(EffectReason.unavailable)))
-            return
-        }
         scannerHolders.append(holder)
         holder.onFinish = { scannerHolders.removeAll { $0 === holder } }
         picker.delegate = holder
-        top.present(picker, animated: true)
-    }
-
-    private static func deferPresentationUntilDismissal(_ retry: @escaping @MainActor () -> Void) -> Bool {
-        guard let scene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive }),
-              let root = scene.windows.first(where: \.isKeyWindow)?.rootViewController,
-              let dismissing = dismissalInProgress(from: root),
-              let coordinator = dismissing.transitionCoordinator else { return false }
-        coordinator.animate(alongsideTransition: nil) { _ in
-            Task { @MainActor in retry() }
-        }
-        return true
-    }
-
-    private static func dismissalInProgress(from controller: UIViewController) -> UIViewController? {
-        if controller.isBeingDismissed { return controller }
-        if let presented = controller.presentedViewController {
-            if presented.isBeingDismissed { return presented }
-            return dismissalInProgress(from: presented)
-        }
-        return nil
+        FrontPage.present(picker) { if !$0 { holder.finish(.failure(.reason(EffectReason.unavailable))) } }
     }
 
     final class PickerHolder: NSObject, UIDocumentPickerDelegate {
@@ -413,6 +475,22 @@ enum FilePerformer {
         func finish(_ results: [PHPickerResult]) { done(results); onFinish() }
         @MainActor func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
             picker.dismiss(animated: true) { self.finish(results) }
+        }
+    }
+
+    private final class CameraHolder: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let done: ([UIImagePickerController.InfoKey: Any]?) -> Void
+        var onFinish: () -> Void = {}
+        init(done: @escaping ([UIImagePickerController.InfoKey: Any]?) -> Void) { self.done = done }
+        func finish(_ info: [UIImagePickerController.InfoKey: Any]?) { done(info); onFinish() }
+        func imagePickerController(
+            _ camera: UIImagePickerController,
+            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+        ) {
+            camera.dismiss(animated: true) { self.finish(info) }
+        }
+        func imagePickerControllerDidCancel(_ camera: UIImagePickerController) {
+            camera.dismiss(animated: true) { self.finish(nil) }
         }
     }
 

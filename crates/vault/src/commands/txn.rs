@@ -33,6 +33,7 @@ use crate::commands::{
 };
 use crate::error::{Result, VaultError};
 use crate::model::Kind;
+use centraid_ontology::money::currency_name;
 
 /// The most lines one `txn.categorize` names.
 pub const CATEGORIZE_MAX: usize = 2_000;
@@ -145,7 +146,7 @@ fn parts_sentence(connection: &Connection, amount: i64, parts: &[Part]) -> Resul
     }
     let sum: i64 = parts.iter().map(|part| part.amount_minor).sum();
     Ok((!parts.is_empty() && sum != amount)
-        .then(|| "The parts of a split add up to the line's amount.".to_owned()))
+        .then(|| "The parts must add up to the amount.".to_owned()))
 }
 
 // ---------------------------------------------------------------------------
@@ -229,9 +230,10 @@ pub(crate) fn refile_parts_of(ctx: &CommandCtx<'_, '_>, category: &str) -> Resul
     let Some(group) = &group else {
         let scope = [category.to_owned()];
         if ungrouped_purge_transactions(connection, &scope)? > 0 {
-            return Err(VaultError::InvalidInput {
-                name: "id".to_owned(),
-                detail: "Reassign every transaction part using this ungrouped category before permanently deleting it.".to_owned(),
+            return Err(VaultError::Refused {
+                sentence:
+                    "Move every transaction out of this category before deleting it for good."
+                        .to_owned(),
             });
         }
         connection.execute(
@@ -241,6 +243,23 @@ pub(crate) fn refile_parts_of(ctx: &CommandCtx<'_, '_>, category: &str) -> Resul
         return Ok(());
     };
     refile_parts_into(ctx, category, group)
+}
+
+/// Take a category off every line filed there, whole: a line's parts always add up to it, so one
+/// that was split keeps none of them. How many lines were changed.
+pub(crate) fn unfile_parts_of(ctx: &CommandCtx<'_, '_>, category: &str) -> Result<usize> {
+    let connection = ctx.connection();
+    let lines: Vec<String> = connection
+        .prepare_cached("SELECT DISTINCT txn_id FROM txn_split WHERE category_id = ?1")?
+        .query_map([crate::id::parse_id_bytes(category)?], |row| {
+            crate::id::get_id(row, 0)
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in &lines {
+        write_parts(connection, id, &[])?;
+        ctx.touch(id)?;
+    }
+    Ok(lines.len())
 }
 
 /// File every part that names `from` under `into` instead, so each line keeps summing and keeps
@@ -277,16 +296,12 @@ pub(crate) fn refile_parts_into(ctx: &CommandCtx<'_, '_>, from: &str, into: &str
 // A line by hand
 // ---------------------------------------------------------------------------
 
-fn is_currency_code(text: &str) -> bool {
-    text.len() == 3 && text.chars().all(|c| c.is_ascii_uppercase())
-}
-
 /// The sentence for an `original_*` pair that is half stated or not a currency.
 fn original_sentence(amount: Option<i64>, currency: Option<&str>) -> Option<String> {
     match (amount, currency) {
         (None, None) => None,
-        (Some(_), Some(code)) if is_currency_code(code) => None,
-        (Some(_), Some(_)) => Some("A currency is a three-letter code like USD.".to_owned()),
+        (Some(_), Some(code)) if currency_name(code).is_some() => None,
+        (Some(_), Some(_)) => Some(super::money::NOT_A_CURRENCY.to_owned()),
         _ => Some("What was charged needs both its amount and its currency.".to_owned()),
     }
 }
@@ -336,19 +351,19 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         && !is_free(connection, id)?
     {
         return Ok(Some(
-            "A transaction with that id already exists.".to_owned(),
+            "A transaction with that `id` already exists.".to_owned(),
         ));
     }
     if !is_live(connection, &input.account_id, Kind::Account)? {
-        return Ok(Some("There is no such account.".to_owned()));
+        return Ok(Some("That account is no longer here.".to_owned()));
     }
     if !is_day(connection, &input.posted_on)? {
-        return Ok(Some("That is not a real date.".to_owned()));
+        return Ok(Some("Enter a real date.".to_owned()));
     }
     if let Some(value_date) = input.value_date.as_deref()
         && !is_day(connection, value_date)?
     {
-        return Ok(Some("That is not a real date.".to_owned()));
+        return Ok(Some("Enter a real date.".to_owned()));
     }
     if let Some(sentence) = original_sentence(
         input.original_amount_minor,
@@ -427,21 +442,21 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     let input: EditInput = ctx.parse_input()?;
     let Some(held) = line(connection, &input.id)? else {
-        return Ok(Some("That is not a transaction.".to_owned()));
+        return Ok(Some("That transaction is no longer here.".to_owned()));
     };
     if let Some(day) = input.posted_on.as_deref()
         && !is_day(connection, day)?
     {
-        return Ok(Some("That is not a real date.".to_owned()));
+        return Ok(Some("Enter a real date.".to_owned()));
     }
     if let Some(Some(value_date)) = &input.value_date
         && !is_day(connection, value_date)?
     {
-        return Ok(Some("That is not a real date.".to_owned()));
+        return Ok(Some("Enter a real date.".to_owned()));
     }
     if let Some(account) = input.account_id.as_deref() {
         if !is_live(connection, account, Kind::Account)? {
-            return Ok(Some("There is no such account.".to_owned()));
+            return Ok(Some("That account is no longer here.".to_owned()));
         }
         if account != held.account_id && held.in_transfer {
             return Ok(Some(
@@ -624,7 +639,9 @@ fn pre_categorize(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     for id in ids_of(ctx) {
         if line(connection, &id)?.is_none() {
-            return Ok(Some("One of those is not a transaction.".to_owned()));
+            return Ok(Some(
+                "One of those transactions is no longer here.".to_owned(),
+            ));
         }
     }
     match ctx.optional_str("category_id") {
@@ -707,7 +724,7 @@ struct SplitInput {
 fn pre_split(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let input: SplitInput = ctx.parse_input()?;
     let Some(found) = line(ctx.connection(), &input.id)? else {
-        return Ok(Some("That is not a transaction.".to_owned()));
+        return Ok(Some("That transaction is no longer here.".to_owned()));
     };
     parts_sentence(ctx.connection(), found.amount_minor, &input.parts)
 }
@@ -780,7 +797,7 @@ fn end_transfer(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<usize> {
 fn pre_line(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(unless(
         line(ctx.connection(), ctx.required_str("id")?)?.is_some(),
-        "That is not a transaction.",
+        "That transaction is no longer here.",
     ))
 }
 
@@ -793,7 +810,9 @@ fn pre_transfer(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ));
     }
     let (Some(first), Some(second)) = (line(connection, a)?, line(connection, b)?) else {
-        return Ok(Some("Both must be transactions.".to_owned()));
+        return Ok(Some(
+            "One of those transactions is no longer here.".to_owned(),
+        ));
     };
     if first.account_id == second.account_id {
         return Ok(Some(
@@ -950,6 +969,21 @@ pub const PROPOSAL_HANDS: &str = concat!(
       ORDER BY h.posted_on, h.id LIMIT :n"
 );
 
+pub const PROPOSAL_HAND_COUNT: &str = concat!(
+    "SELECT count(*) AS count \
+       FROM txn h INDEXED BY txn_hand_by_account \
+       CROSS JOIN entity eh ON eh.id = h.id \
+      WHERE h.account_id = :account AND h.entered = 'hand' \
+        AND eh.deleted_at IS NULL \
+        AND EXISTS (SELECT 1 FROM txn s INDEXED BY txn_by_account_day \
+                     CROSS JOIN entity es ON es.id = s.id \
+                    WHERE ",
+    proposal_candidate!(),
+    " AND ",
+    proposal_not_dismissed!(),
+    " AND es.deleted_at IS NULL)"
+);
+
 /// All non-dismissed statement partners for the selected hand line, in the
 /// account/day index order. The statement is paged so dense dates remain bounded.
 pub const PROPOSAL_CANDIDATES: &str = concat!(
@@ -975,7 +1009,9 @@ fn pre_confirm(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx.required_str("statement_id")?,
     );
     let (Some(h), Some(s)) = (line(connection, hand)?, line(connection, statement)?) else {
-        return Ok(Some("Both must be transactions.".to_owned()));
+        return Ok(Some(
+            "One of those transactions is no longer here.".to_owned(),
+        ));
     };
     if h.entered != "hand" || s.entered != "statement" {
         return Ok(Some(
@@ -987,7 +1023,7 @@ fn pre_confirm(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     if h.in_transfer || s.in_transfer {
         return Ok(Some(
-            "A line in a transfer cannot be confirmed: unlink the transfer first.".to_owned(),
+            "Unlink the transfer before confirming this line.".to_owned(),
         ));
     }
     Ok(unless(
@@ -1128,7 +1164,9 @@ fn pre_dismiss(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx.required_str("statement_id")?,
     );
     let (Some(h), Some(s)) = (line(connection, hand)?, line(connection, statement)?) else {
-        return Ok(Some("Both must be transactions.".to_owned()));
+        return Ok(Some(
+            "One of those transactions is no longer here.".to_owned(),
+        ));
     };
     if h.entered != "hand" || s.entered != "statement" {
         return Ok(Some(
@@ -1155,6 +1193,19 @@ fn dismiss(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         ],
     )? > 0;
     Ok(json!({ "dismissed": dismissed }))
+}
+
+/// `txn.reconsider_match`: a dismissed pair may be proposed again.
+fn reconsider(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let input: ConfirmInput = ctx.parse_input()?;
+    let removed = ctx.connection().execute(
+        "DELETE FROM txn_match_dismissal WHERE hand_id = ?1 AND statement_id = ?2",
+        [
+            crate::id::parse_id_bytes(&input.hand_id)?,
+            crate::id::parse_id_bytes(&input.statement_id)?,
+        ],
+    )? > 0;
+    Ok(json!({ "reconsidered": removed }))
 }
 
 // ---------------------------------------------------------------------------
@@ -1383,6 +1434,22 @@ pub fn definitions() -> Vec<CommandDefinition> {
             Idempotency::Idempotent,
             DISMISS,
             dismiss,
+        ),
+        CommandDefinition::plain(
+            "txn.reconsider_match",
+            "txn",
+            r#"{
+              "type": "object",
+              "required": ["hand_id", "statement_id"],
+              "additionalProperties": false,
+              "properties": {
+                "hand_id": { "type": "string", "minLength": 1 },
+                "statement_id": { "type": "string", "minLength": 1 }
+              }
+            }"#,
+            Idempotency::Idempotent,
+            &[],
+            reconsider,
         ),
         CommandDefinition::plain(
             "txn.link_transfer",

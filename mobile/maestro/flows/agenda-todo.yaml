@@ -1,4 +1,4 @@
-appId: dev.centraid.Centraid
+appId: org.centraid.Centraid
 name: agenda-todo
 ---
 - evalScript: ${output.run = 'maestro-' + Date.now()}

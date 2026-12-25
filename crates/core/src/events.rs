@@ -47,6 +47,7 @@ struct State {
     pending: VecDeque<Event>,
     output_overflow: bool,
     notify_after: Option<usize>,
+    announced: usize,
 }
 
 /// The queue itself. Shared between the producer (sync, the applier) and the
@@ -77,6 +78,7 @@ impl EventQueue {
                 pending: VecDeque::new(),
                 output_overflow: false,
                 notify_after: None,
+                announced: 0,
             }),
             signal: Condvar::new(),
         }
@@ -93,7 +95,7 @@ impl EventQueue {
             return false;
         }
         if let Some(event::Kind::Change(change)) = &event.kind
-            && coalesce_into(&mut state.queue, change)
+            && coalesce_into(state.unannounced(), change)
         {
             // Coalesced: no slot taken, and the consumer already has a wake
             // pending for the event it merged into.
@@ -135,12 +137,7 @@ impl EventQueue {
     }
 
     pub(crate) fn invalidate(&self, table: &str) {
-        self.respond(Event {
-            kind: Some(event::Kind::Change(ChangeEvent {
-                table: table.to_owned(),
-                pk_set: Vec::new(),
-            })),
-        });
+        self.respond(change_event(table));
     }
 
     pub(crate) fn wake(&self) {
@@ -161,14 +158,17 @@ impl EventQueue {
     // takes its freed slot. It cannot wait on its own consumer. Keep replies
     // in order and surface exhaustion instead of silently losing an effect.
     pub(crate) fn respond(&self, event: Event) {
-        let mut state = self.lock();
+        self.admit(&mut self.lock(), event);
+    }
+
+    fn admit(&self, state: &mut State, event: Event) {
         if state.closed {
             return;
         }
         match &event.kind {
             Some(event::Kind::Change(change))
-                if coalesce_into(&mut state.queue, change)
-                    || coalesce_into(&mut state.pending, change) =>
+                if coalesce_into(state.unannounced(), change)
+                    || coalesce_into(state.pending.iter_mut(), change) =>
             {
                 return;
             }
@@ -186,7 +186,7 @@ impl EventQueue {
         if state.queue.len() < EVENT_QUEUE_CAP {
             state.queue.push_back(event);
         } else {
-            self.stall(&mut state);
+            self.stall(state);
             if merge_token(state.pending.back_mut(), &event) {
                 return;
             }
@@ -230,50 +230,42 @@ impl EventQueue {
 
     /// Take the next event, waiting up to `timeout`.
     pub fn next(&self, timeout: Duration) -> Next {
+        self.take(&mut self.lock_until_ready(timeout))
+    }
+
+    /// Like [`Self::next`], and the tables to tell the screens about: the first
+    /// change of a run names the whole run, the rest of the run names none.
+    pub(crate) fn next_announcing(&self, timeout: Duration) -> (Next, Vec<String>) {
+        let mut state = self.lock_until_ready(timeout);
+        let announced = state.announced > 0;
+        let next = self.take(&mut state);
+        let mut tables = Vec::new();
+        if !announced
+            && let Next::Event(Event {
+                kind: Some(event::Kind::Change(first)),
+            }) = &next
+        {
+            tables.push(first.table.clone());
+            tables.extend(state.queue.iter().map_while(|event| match &event.kind {
+                Some(event::Kind::Change(change)) => Some(change.table.clone()),
+                _ => None,
+            }));
+            state.announced = tables.len() - 1;
+        }
+        (next, tables)
+    }
+
+    fn lock_until_ready(&self, timeout: Duration) -> std::sync::MutexGuard<'_, State> {
         let mut state = self.lock();
         let started = std::time::Instant::now();
-        loop {
-            if std::mem::take(&mut state.output_overflow) {
-                return Next::OutputOverflow;
-            }
-            if state.notify_after == Some(0) {
-                state.notify_after = None;
-                return Next::RefreshNotifications;
-            }
-            if let Some(event) = state.queue.pop_front() {
-                if let Some(remaining) = &mut state.notify_after {
-                    *remaining -= 1;
-                }
-                // A slot just opened. Two reports may be owed, in this order:
-                // the stall the shell was never told about, then the resume.
-                if state.stall_unreported {
-                    state.stall_unreported = false;
-                    let health = health_event(&state, true);
-                    state.queue.push_back(health);
-                }
-                if state.queue.len() < EVENT_QUEUE_CAP
-                    && let Some(response) = state.pending.pop_front()
-                {
-                    state.queue.push_back(response);
-                }
-                if state.stalled && state.queue.len() < EVENT_QUEUE_CAP {
-                    // The producer may resume, and the shell is told the stall
-                    // is over — `stalled: false` is as much a fact as `true`.
-                    state.stalled = false;
-                    let health = health_event(&state, false);
-                    state.queue.push_back(health);
-                }
-                self.signal.notify_all();
-                return Next::Event(event);
-            }
-            // Closed is checked AFTER the queue: a close does not discard
-            // events already accepted, it only stops new ones.
-            if state.closed {
-                return Next::Closed;
-            }
+        while !(state.output_overflow
+            || state.notify_after == Some(0)
+            || !state.queue.is_empty()
+            || state.closed)
+        {
             let remaining = timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
-                return Next::Timeout;
+                break;
             }
             let (guard, _) = self
                 .signal
@@ -281,6 +273,50 @@ impl EventQueue {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state = guard;
         }
+        state
+    }
+
+    fn take(&self, state: &mut State) -> Next {
+        if std::mem::take(&mut state.output_overflow) {
+            return Next::OutputOverflow;
+        }
+        if state.notify_after == Some(0) {
+            state.notify_after = None;
+            return Next::RefreshNotifications;
+        }
+        if let Some(event) = state.queue.pop_front() {
+            state.announced = state.announced.saturating_sub(1);
+            if let Some(remaining) = &mut state.notify_after {
+                *remaining -= 1;
+            }
+            // A slot just opened. Two reports may be owed, in this order:
+            // the stall the shell was never told about, then the resume.
+            if state.stall_unreported {
+                state.stall_unreported = false;
+                let health = health_event(state, true);
+                state.queue.push_back(health);
+            }
+            if state.queue.len() < EVENT_QUEUE_CAP
+                && let Some(response) = state.pending.pop_front()
+            {
+                state.queue.push_back(response);
+            }
+            if state.stalled && state.queue.len() < EVENT_QUEUE_CAP {
+                // The producer may resume, and the shell is told the stall
+                // is over — `stalled: false` is as much a fact as `true`.
+                state.stalled = false;
+                let health = health_event(state, false);
+                state.queue.push_back(health);
+            }
+            self.signal.notify_all();
+            return Next::Event(event);
+        }
+        // Closed is checked AFTER the queue: a close does not discard
+        // events already accepted, it only stops new ones.
+        if state.closed {
+            return Next::Closed;
+        }
+        Next::Timeout
     }
 
     /// Close the queue: every waiter is released with [`Next::Closed`] once the
@@ -332,8 +368,21 @@ impl ChangeFeed {
     }
 
     pub fn tables_changed(&self, tables: &[String]) {
+        let mut state = self.queue.lock();
         for table in tables {
-            self.queue.invalidate(table);
+            self.queue.admit(&mut state, change_event(table));
+        }
+    }
+
+    /// A commit changed these tables of the vault, so what the backup still owes moved with them.
+    pub(crate) fn committed(&self, tables: &[String]) {
+        let mut state = self.queue.lock();
+        for table in tables {
+            self.queue.admit(&mut state, change_event(table));
+        }
+        if !tables.is_empty() {
+            self.queue
+                .admit(&mut state, change_event(crate::phone::backup_reads::TABLE));
         }
     }
 
@@ -387,6 +436,21 @@ fn merge_token(previous: Option<&mut Event>, incoming: &Event) -> bool {
     true
 }
 
+fn change_event(table: &str) -> Event {
+    Event {
+        kind: Some(event::Kind::Change(ChangeEvent {
+            table: table.to_owned(),
+            pk_set: Vec::new(),
+        })),
+    }
+}
+
+impl State {
+    fn unannounced(&mut self) -> impl Iterator<Item = &mut Event> {
+        self.queue.iter_mut().skip(self.announced)
+    }
+}
+
 fn wake_event() -> Event {
     Event {
         kind: Some(event::Kind::Wake(
@@ -407,8 +471,8 @@ fn health_event(state: &State, stalled: bool) -> Event {
 
 /// Merge `change` into a waiting change event for the same table, if there is
 /// one. Returns whether it was merged.
-fn coalesce_into(queue: &mut VecDeque<Event>, change: &ChangeEvent) -> bool {
-    for waiting in queue.iter_mut() {
+fn coalesce_into<'a>(queue: impl Iterator<Item = &'a mut Event>, change: &ChangeEvent) -> bool {
+    for waiting in queue {
         let Some(event::Kind::Change(existing)) = &mut waiting.kind else {
             continue;
         };
@@ -475,6 +539,39 @@ mod tests {
                 stalled,
             })),
         }
+    }
+
+    #[test]
+    fn one_commit_is_announced_once_and_every_table_is_still_delivered() {
+        let queue = std::sync::Arc::new(EventQueue::new());
+        let feed = ChangeFeed::new(std::sync::Arc::clone(&queue));
+        let commit = ["entity", "person", "source"].map(str::to_owned);
+        feed.tables_changed(&commit);
+        queue.wake();
+        feed.tables_changed(&["photo".to_owned()]);
+        let mut announced = Vec::new();
+        let mut delivered = 0;
+        loop {
+            let (next, tables) = queue.next_announcing(Duration::ZERO);
+            if next == Next::Timeout {
+                break;
+            }
+            delivered += 1;
+            if delivered == 1 {
+                feed.tables_changed(&["source".to_owned()]);
+            }
+            if !tables.is_empty() {
+                announced.push(tables);
+            }
+        }
+        assert_eq!(delivered, 6);
+        assert_eq!(
+            announced,
+            [
+                commit.to_vec(),
+                vec!["photo".to_owned(), "source".to_owned()]
+            ]
+        );
     }
 
     #[test]

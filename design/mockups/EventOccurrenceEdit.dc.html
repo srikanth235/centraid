@@ -2,49 +2,29 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Edit one event day</title>
+<title>Edit one day of an event</title>
 <script src="./support.js"></script>
 </head>
 <body>
 <x-dc>
 <helmet>
 <link rel="stylesheet" href="./tokens.css">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
-<style>body{margin:0}button{font:inherit;color:inherit}</style>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
 </helmet>
-<div style="width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--chip-stone);font-family:Geist,system-ui,sans-serif;color:var(--text-ink);">
-  <div style="position:absolute;left:0;right:0;top:40px;bottom:0;background:var(--surface-page);border-radius:28px 28px 0 0;padding:10px 16px 0;box-sizing:border-box;overflow:hidden;">
-    <div style="display:flex;align-items:center;justify-content:space-between;height:48px;">
-      <button data-selector="form/cancel" aria-label="Cancel" style="width:44px;height:44px;border-radius:22px;border:1px solid var(--surface-border);background:var(--surface-card);display:flex;align-items:center;justify-content:center;color: var(--text-ink);font-size:22px;">‹</button>
-      <span style="font-size:17px;font-weight:600;">Design review</span>
-      <button data-selector="form/save" style="height:44px;padding:0 18px;border-radius:22px;border:none;background: var(--accent);color:var(--on-fill);font-size:16px;font-weight:600;">Save this day</button>
-    </div>
-    <div style="font-size:22px;font-weight: 600;margin:10px 4px 0;">Edit this day</div>
-    <div style="margin:6px 4px 0;font-size:15px;color:var(--text-meta);">Wednesday, November 4</div>
-    <div style="margin-top:14px;padding:13px 14px;border-radius:14px;background:var(--surface-card);border:1px solid var(--surface-line);font-size:14px;line-height:1.4;color:var(--text-meta);">
-      Time and video call change for this day only. Guests, reminders, links, and calendar stay with the series.
-    </div>
-    <div style="background:var(--surface-card);border-radius:16px;margin-top:14px;padding:0 14px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;min-height:56px;border-bottom:1px solid var(--surface-line);">
-        <div><div style="font-size:16px;">All day</div><div style="font-size:13px;color:var(--text-meta);margin-top:2px;">No time set</div></div>
-        <span role="switch" aria-checked="false" data-selector="field/all_day" style="width:48px;height:28px;border-radius:16px;background:var(--surface-line);padding:3px;box-sizing:border-box;display:flex;align-items:center;"><span style="width:22px;height:22px;border-radius:50%;background:var(--surface-card);"></span></span>
-      </div>
-      <div data-selector="field/starts" style="display:flex;align-items:center;justify-content:space-between;min-height:58px;border-bottom:1px solid var(--surface-line);">
-        <span style="font-size:16px;">Starts</span><span style="font-size:16px;color: var(--text-ink);font-weight:600;">Wed 4 Nov · 15:00</span>
-      </div>
-      <div data-selector="field/ends" style="display:flex;align-items:center;justify-content:space-between;min-height:58px;border-bottom:1px solid var(--surface-line);">
-        <span style="font-size:16px;">Ends</span><span style="font-size:16px;color: var(--text-ink);font-weight:600;">Wed 4 Nov · 16:00</span>
-      </div>
-      <div data-selector="field/conference_url" style="display:flex;align-items:center;justify-content:space-between;min-height:58px;">
-        <span style="font-size:16px;">Video call</span><span style="font-size:16px;color:var(--text-meta);">Video call link</span>
-      </div>
-    </div>
-  </div>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--chip-stone); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+<div style="position: absolute; left: 0; right: 0; top: 40px; bottom: 0; background: var(--surface-page); border-radius: 28px 28px 0 0; padding: 10px 0 0; box-sizing: border-box; overflow: hidden;">
+<div style="display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 16px;"><div style="min-width: 76px; display: flex;"><button aria-label="Cancel" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--surface-card); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><span style="font-size: 17px; font-weight: 600;">Edit this day</span><div style="min-width: 76px; display: flex; justify-content: flex-end;"><button style="height: 44px; padding: 0 18px; box-sizing: border-box; border-radius: 22px; border: none; background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 600; display: flex; align-items: center; text-decoration: none; opacity: 0.35;">Save</button></div></div><div style="margin: 10px 20px 0; font-size: 13px; color: var(--text-meta);">Only this day changes.</div><div style="margin: 12px 16px 0; background: var(--surface-card); border-radius: 16px; "><div style="display: flex; align-items: center; gap: 12px; padding: 0 14px; min-height: 48px; border-bottom: 1px solid var(--surface-line);"><div style="flex-grow: 1; font-size: 16px; color: var(--text-ink);">Starts</div><div style="display: flex; gap: 8px;"><span style="height: 34px; padding: 0 12px; border-radius: 10px; background: var(--surface-line); font-size: 15px; display: inline-flex; align-items: center; white-space: nowrap;">Today</span><span style="height: 34px; padding: 0 12px; border-radius: 10px; background: var(--surface-line); font-size: 15px; display: inline-flex; align-items: center; white-space: nowrap;">15:00</span></div></div><div style="display: flex; align-items: center; gap: 12px; padding: 0 14px; min-height: 48px; border-bottom: 1px solid var(--surface-line);"><div style="flex-grow: 1; font-size: 16px; color: var(--text-ink);">Ends</div><div style="display: flex; gap: 8px;"><span style="height: 34px; padding: 0 12px; border-radius: 10px; background: var(--surface-line); font-size: 15px; display: inline-flex; align-items: center; white-space: nowrap;">Today</span><span style="height: 34px; padding: 0 12px; border-radius: 10px; background: var(--surface-line); font-size: 15px; display: inline-flex; align-items: center; white-space: nowrap;">16:00</span></div></div><div style="display: flex; align-items: center; gap: 12px; padding: 0 14px; min-height: 48px; border-bottom: 1px solid var(--surface-line);"><div style="flex-grow: 1; font-size: 16px; color: var(--text-ink);">All day</div><span role="switch" aria-checked="false" aria-label="All day" style="width: 50px; height: 30px; border-radius: 15px; background: var(--surface-border); position: relative; display: inline-block; flex-shrink: 0;"><span style="position: absolute; left: 2px; top: 2px; width: 26px; height: 26px; border-radius: 13px; background: var(--paper);"></span></span></div><div style="display: flex; align-items: center; gap: 12px; padding: 0 14px; min-height: 48px; "><div style="flex-grow: 1; font-size: 16px; color: var(--text-ink);">Link to join</div><span style="font-size: 15px; color: var(--text-meta); white-space: nowrap;">Paste a link</span></div></div><div style="display: flex; align-items: baseline; justify-content: space-between; margin: 14px 16px 6px; padding: 0 14px; font-size: 15px; font-weight: 600; color: var(--text-meta);"><span>Whole series</span></div><div style="margin: 0px 16px 0; background: var(--surface-card); border-radius: 16px; "><div style="display: flex; align-items: center; gap: 12px; padding: 0 14px; min-height: 48px; border-bottom: 1px solid var(--surface-line);"><div style="flex-grow: 1; font-size: 16px; color: var(--text-meta);">Title</div><span style="font-size: 15px; color: var(--text-meta); white-space: nowrap;">Design review</span></div><div style="display: flex; align-items: center; gap: 12px; padding: 0 14px; min-height: 48px; border-bottom: 1px solid var(--surface-line);"><div style="flex-grow: 1; font-size: 16px; color: var(--text-meta);">Location</div><span style="font-size: 15px; color: var(--text-meta); white-space: nowrap;">Indiranagar office</span></div><div style="display: flex; align-items: center; gap: 12px; padding: 0 14px; min-height: 48px; border-bottom: 1px solid var(--surface-line);"><div style="flex-grow: 1; font-size: 16px; color: var(--text-meta);">Repeat</div><span style="font-size: 15px; color: var(--text-meta); white-space: nowrap;">Every week on Wednesday</span></div><div style="display: flex; align-items: center; gap: 12px; padding: 0 14px; min-height: 48px; border-bottom: 1px solid var(--surface-line);"><div style="flex-grow: 1; font-size: 16px; color: var(--text-meta);">Calendar</div><span style="font-size: 15px; color: var(--text-meta); white-space: nowrap;">Work</span></div><div style="display: flex; align-items: center; gap: 12px; padding: 0 14px; min-height: 48px; border-bottom: 1px solid var(--surface-line);"><div style="flex-grow: 1; font-size: 16px; color: var(--text-meta);">Alert</div><span style="font-size: 15px; color: var(--text-meta); white-space: nowrap;">30 min before</span></div><div style="display: flex; align-items: center; gap: 12px; padding: 0 14px; min-height: 48px; "><div style="flex-grow: 1; font-size: 16px; color: var(--text-meta);">Guests</div><span style="font-size: 15px; color: var(--text-meta); white-space: nowrap;">Ravi Sen</span></div></div><a href="EventEditorRows.dc.html" style="display: flex; align-items: center; justify-content: space-between; min-height: 48px; margin: 12px 16px 0; padding: 0 14px; background: var(--surface-card); border-radius: 16px; text-decoration: none; color: inherit; font-size: 16px;">Edit the whole series<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></a>
+</div>
 </div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
-class Component extends DCLogic { renderVals(){return{};} }
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
 </script>
 </body>
 </html>

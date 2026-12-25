@@ -43,7 +43,7 @@ impl Phone {
             outcome.status,
             CommandStatus::Executed,
             "{name}: {:?}",
-            outcome.reason
+            outcome.detail
         );
         outcome.output
     }
@@ -55,7 +55,7 @@ impl Phone {
             CommandStatus::Failed,
             "{name} was not refused"
         );
-        outcome.reason.expect("a sentence")
+        crate::common::said(&outcome).expect("a sentence")
     }
 }
 

@@ -102,60 +102,6 @@ pub fn services() -> Vec<wire::Route> {
     Vec::new()
 }
 
-/// The sentence a member reads about where their recovery key is kept, from the
-/// platform the shell runs on and what its synchronised store said it would do.
-/// The branch is on the platform's own answer and not a build flag: a member
-/// with iCloud Keychain off is on iOS and is in Android's place.
-///
-/// **The platforms are not symmetric and the copy says so.** Block Store hands
-/// a key back only inside the new-phone setup flow, so Android's sentence says
-/// when it comes back and what a member who skips that step needs.
-#[must_use]
-pub fn custody_sentence(
-    locale: Locale,
-    platform: &str,
-    status: Option<&wire::SyncedSecretsStatus>,
-) -> String {
-    let synchronizing = status.is_some_and(|status| status.synchronizing);
-    match (platform, status) {
-        ("ios", Some(_)) if synchronizing => words::custody_ios(locale),
-        ("ios", Some(_)) => words::custody_ios_off(locale),
-        ("android", Some(_)) if synchronizing => words::custody_android(locale),
-        _ => words::custody_unknown(locale),
-    }
-}
-
-/// Where the key goes, in the member's words ("iCloud Keychain", "Google");
-/// what the Backup tab names when it says where the key is. Empty when the
-/// platform does not synchronise: there is nowhere to name.
-#[must_use]
-pub fn custody_place(
-    locale: Locale,
-    platform: &str,
-    status: Option<&wire::SyncedSecretsStatus>,
-) -> String {
-    if !status.is_some_and(|status| status.synchronizing) {
-        return String::new();
-    }
-    match platform {
-        "ios" => words::place_ios(locale),
-        "android" => words::place_android(locale),
-        _ => String::new(),
-    }
-}
-
-/// The platform's synchronised store, as the line under "Recovery key found" ("In iCloud
-/// Keychain", "In Google"); empty on a platform that has none.
-#[must_use]
-pub fn held_place(locale: Locale, platform: &str) -> String {
-    let place = match platform {
-        "ios" => words::place_ios(locale),
-        "android" => words::place_android(locale),
-        _ => return String::new(),
-    };
-    crate::strings::fill(&words::restore_held_in(locale), &[("place", &place)])
-}
-
 /// The routes a caller outside custody pushes: Home's vault switcher, Settings
 /// and Backup, Locker's wall and the pairing screen.
 pub mod routes {
@@ -237,57 +183,5 @@ pub mod routes {
     #[must_use]
     pub fn show() -> wire::Route {
         route(SHOW, wire::route::Args::WordsShow(wire::WordsShowRoute {}))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn status(synchronizing: bool) -> wire::SyncedSecretsStatus {
-        wire::SyncedSecretsStatus {
-            synchronizing,
-            restores_after_setup: true,
-        }
-    }
-
-    #[test]
-    fn ios_and_android_are_told_different_things_about_their_key() {
-        let ios = custody_sentence(Locale::En, "ios", Some(&status(true)));
-        let android = custody_sentence(Locale::En, "android", Some(&status(true)));
-        assert!(ios.contains("iCloud Keychain"));
-        // THE ASYMMETRY IS THE POINT: Block Store restores only in the
-        // device-setup flow, so the sentence says when the key comes back and
-        // what a member who skips that step needs.
-        assert!(android.contains("while setting up a new one"));
-        assert!(android.contains("you’ll need your recovery key"));
-        assert!(!android.contains("automatically"));
-    }
-
-    #[test]
-    fn a_member_with_icloud_keychain_off_is_told_the_key_is_only_here() {
-        let off = custody_sentence(Locale::En, "ios", Some(&status(false)));
-        assert!(off.contains("only on this iPhone"));
-        assert!(custody_place(Locale::En, "ios", Some(&status(false))).is_empty());
-    }
-
-    #[test]
-    fn a_platform_that_will_not_say_gets_the_unknown_sentence() {
-        for (platform, status) in [("android", Some(status(false))), ("ios", None), ("", None)] {
-            let sentence = custody_sentence(Locale::En, platform, status.as_ref());
-            assert!(sentence.contains("Save a copy"), "{platform}: {sentence}");
-        }
-    }
-
-    #[test]
-    fn the_place_names_where_the_key_goes() {
-        assert_eq!(
-            custody_place(Locale::En, "ios", Some(&status(true))),
-            "iCloud Keychain"
-        );
-        assert_eq!(
-            custody_place(Locale::En, "android", Some(&status(true))),
-            "Google"
-        );
     }
 }

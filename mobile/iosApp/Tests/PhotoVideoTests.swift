@@ -18,16 +18,18 @@ final class PhotoVideoTests: XCTestCase {
         XCTAssertFalse(PhotoGridMath.barsHidden(chromeHidden: true, detailsOpen: false, slideshow: true))
     }
 
-    func testAVideoHasNoStripUnderIt() {
-        XCTAssertTrue(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: false, video: false, neighbours: 5))
-        XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: false, video: true, neighbours: 5))
-        XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: false, video: false, neighbours: 1))
+    func testTheStripStandsUnderEveryKindWhileTheControlsShow() {
+        XCTAssertTrue(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: false, neighbours: 5))
+        XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: true, detailsOpen: false, slideshow: false, neighbours: 5))
+        XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: true, slideshow: false, neighbours: 5))
+        XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: true, neighbours: 5))
+        XCTAssertFalse(PhotoGridMath.showsStrip(chromeHidden: false, detailsOpen: false, slideshow: false, neighbours: 1))
     }
 
     func testAPickerTileIsFadedChosenOrOpen() {
-        XCTAssertEqual(PhotoGridMath.pickerMark(picker: true, selected: true, existing: true), .existing)
-        XCTAssertEqual(PhotoGridMath.pickerMark(picker: true, selected: true, existing: false), .chosen)
-        XCTAssertEqual(PhotoGridMath.pickerMark(picker: true, selected: false, existing: false), .open)
-        XCTAssertEqual(PhotoGridMath.pickerMark(picker: false, selected: true, existing: false), .none)
+        XCTAssertEqual(PhotoGridMath.pickMark(selecting: true, selected: true, existing: true), .existing)
+        XCTAssertEqual(PhotoGridMath.pickMark(selecting: true, selected: true, existing: false), .chosen)
+        XCTAssertEqual(PhotoGridMath.pickMark(selecting: true, selected: false, existing: false), .open)
+        XCTAssertEqual(PhotoGridMath.pickMark(selecting: false, selected: true, existing: false), .none)
     }
 }

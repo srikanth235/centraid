@@ -10,7 +10,7 @@ use super::super::blocks::{self, glyph};
 use super::super::frame::room;
 use super::super::screen::{Build, Event, Input, Outcome, RoomScreen};
 use super::super::selector::Handler;
-use super::{EN, SEND_COPY_MAX_BYTES, capture_local, short_day, stamp_date};
+use super::{EN, original_at, send::MAX_BYTES};
 use crate::strings::{fill, photos as words, shared};
 
 enum EditSource {
@@ -18,19 +18,10 @@ enum EditSource {
     OsLibrary(String),
 }
 
-fn edit_source(url: &wire::ContentUrl) -> Option<EditSource> {
-    match wire::ContentSource::try_from(url.source).ok()? {
-        wire::ContentSource::Store
-            if url.path.as_deref().is_some_and(|path| !path.is_empty())
-                && url.os_ref.is_empty() =>
-        {
-            Some(EditSource::Store(url.path.clone()?))
-        }
-        wire::ContentSource::OsLibrary
-            if url.path.as_deref().is_none_or(str::is_empty) && !url.os_ref.is_empty() =>
-        {
-            Some(EditSource::OsLibrary(url.os_ref.clone()))
-        }
+fn edit_source(url: wire::ContentUrl) -> Option<EditSource> {
+    match url.source() {
+        wire::ContentSource::Store => url.path.map(EditSource::Store),
+        wire::ContentSource::OsLibrary => Some(EditSource::OsLibrary(url.os_ref)),
         _ => None,
     }
 }
@@ -125,45 +116,6 @@ impl Plan {
             (milli((1.0 - side) / 2.0), 0, milli(side), 1000)
         }
     }
-
-    /// What the plan changes, as one sentence: "Cropped to 1 : 1, rotated +93°". Nothing changed
-    /// says nothing.
-    fn status(self) -> String {
-        let mut parts = Vec::new();
-        if self.ratio != Ratio::Original {
-            parts.push(fill(
-                &words::edit_status_crop(EN),
-                &[("ratio", &self.ratio.name())],
-            ));
-        } else if self.crop.is_some() {
-            parts.push(words::edit_status_cropped(EN));
-        }
-        let turned = i64::from(self.quarters % 4) * 90 + i64::from(self.straighten);
-        if turned != 0 {
-            let degrees = signed_degrees(turned);
-            parts.push(fill(
-                &words::edit_status_rotate(EN),
-                &[("degrees", &degrees)],
-            ));
-        }
-        if self.flip {
-            parts.push(words::edit_status_flip(EN));
-        }
-        let mut sentence = String::new();
-        for (at, part) in parts.iter().enumerate() {
-            if at == 0 {
-                sentence.push_str(part);
-                continue;
-            }
-            sentence.push_str(", ");
-            let mut letters = part.chars();
-            if let Some(first) = letters.next() {
-                sentence.extend(first.to_lowercase());
-                sentence.push_str(letters.as_str());
-            }
-        }
-        sentence
-    }
 }
 
 pub(super) struct PhotoEditor {
@@ -194,29 +146,10 @@ impl PhotoEditor {
         let Some(photo) = photo else {
             return Outcome::refuse(&words::not_found(EN));
         };
-        if u64::try_from(photo.size).unwrap_or(u64::MAX) > SEND_COPY_MAX_BYTES {
+        if u64::try_from(photo.size).unwrap_or(u64::MAX) > MAX_BYTES {
             return Outcome::refuse(&shared::original_unavailable(EN));
         }
-        let located = e.door.call(&wire::Request {
-            kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
-                refs: vec![wire::ContentRef {
-                    content_id: photo.blob.clone(),
-                    owner_type: "photo".to_owned(),
-                    owner_id: photo.id.clone(),
-                    picture: false,
-                    tile: false,
-                }],
-            })),
-        });
-        let source = match located.map(|response| response.kind) {
-            Ok(Some(wire::response::Kind::ContentUrls(urls))) => urls
-                .urls
-                .into_iter()
-                .find(|url| url.content_id == photo.blob)
-                .as_ref()
-                .and_then(edit_source),
-            _ => None,
-        };
+        let source = original_at(e.door, &photo).and_then(edit_source);
         let Some(source) = source else {
             return Outcome::refuse(&shared::original_unavailable(EN));
         };
@@ -274,7 +207,6 @@ impl RoomScreen for PhotoEditor {
                 .ready(vec![blocks::empty(
                     glyph("Image", "photos"),
                     &words::edit_not_a_photo(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -347,10 +279,6 @@ impl RoomScreen for PhotoEditor {
                 )
             }),
         ];
-        let status = self.plan.status();
-        if !status.is_empty() {
-            content.push(blocks::strong(&status));
-        }
         content.push(slider);
         let tools = vec![
             blocks::action(
@@ -377,17 +305,10 @@ impl RoomScreen for PhotoEditor {
         ];
         content.push(blocks::key_row(tools));
         content.push(blocks::prose(&words::edit_explanation(EN)));
-        let local = capture_local(b.door, &photo);
-        if !local.stamp.is_empty() {
-            content.push(blocks::prose(&fill(
-                &words::edit_from_dated(EN),
-                &[("date", &stamp_date(short_day(&local.stamp)))],
-            )));
-        }
 
         let mut built = room(wire::RoomKind::Editor, &self.key())
             .title(&title)
-            .back(&mut b.sel, &words::title(EN))
+            .back(&mut b.sel, &shared::kit_dismiss(EN))
             .key(
                 &mut b.sel,
                 "header/save",
@@ -406,13 +327,16 @@ impl RoomScreen for PhotoEditor {
         built
     }
 
+    fn unsaved(&self, _: &super::super::ui::Ui) -> bool {
+        self.plan.edited()
+    }
+
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(mut outcome) = super::super::attachments::handle(e, tag, input) {
             if let Some(status) = outcome.status.as_mut()
                 && !status.refused
             {
                 status.sentence = words::edit_saved(EN);
-                outcome.nav = super::super::screen::Nav::Pop;
             }
             return outcome;
         }
@@ -450,37 +374,7 @@ fn signed_degrees(degrees: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{EditSource, Plan, Ratio, edit_source};
-    use centraid_api_proto::core_v1 as wire;
-
-    #[test]
-    fn edit_source_keeps_store_paths_and_opaque_library_refs_separate() {
-        assert!(matches!(
-            edit_source(&wire::ContentUrl {
-                source: wire::ContentSource::Store as i32,
-                path: Some("/vault/held/original".to_owned()),
-                ..Default::default()
-            }),
-            Some(EditSource::Store(path)) if path == "/vault/held/original"
-        ));
-        assert!(matches!(
-            edit_source(&wire::ContentUrl {
-                source: wire::ContentSource::OsLibrary as i32,
-                os_ref: "opaque-asset#r1700000000000".to_owned(),
-                ..Default::default()
-            }),
-            Some(EditSource::OsLibrary(reference)) if reference == "opaque-asset#r1700000000000"
-        ));
-        assert!(
-            edit_source(&wire::ContentUrl {
-                source: wire::ContentSource::OsLibrary as i32,
-                path: Some("/untrusted/path".to_owned()),
-                os_ref: "opaque-asset".to_owned(),
-                ..Default::default()
-            })
-            .is_none()
-        );
-    }
+    use super::{Plan, Ratio};
 
     #[test]
     fn a_dragged_crop_stays_inside_the_frame_and_wins_over_the_ratio() {
@@ -498,20 +392,6 @@ mod tests {
         assert_eq!(plan.crop, Some((600, 0, 400, 50)));
         assert_eq!(plan.straighten, 15);
         assert_eq!(plan.crop_milli(Some(4000), Some(3000)), (600, 0, 400, 50));
-        assert_eq!(plan.status(), "Cropped to 1 : 1, rotated +15°");
-    }
-
-    #[test]
-    fn a_free_crop_and_a_tilt_say_so() {
-        let mut plan = Plan::default();
-        plan.accept(&centraid_api_proto::core_v1::RoomPhotoCropped {
-            crop_x_milli: 100,
-            crop_y_milli: 100,
-            crop_w_milli: 800,
-            crop_h_milli: 800,
-            straighten: -3,
-        });
-        assert_eq!(plan.status(), "Cropped, rotated \u{2212}3°");
     }
 
     #[test]
@@ -542,20 +422,5 @@ mod tests {
             (0, 0, 1000, 1000)
         );
         assert_eq!(square.crop_milli(None, None), (0, 0, 1000, 1000));
-    }
-
-    #[test]
-    fn the_status_says_what_changed_in_one_sentence() {
-        assert_eq!(Plan::default().status(), "");
-        let plan = Plan {
-            ratio: Ratio::Square,
-            quarters: 1,
-            flip: true,
-            ..Plan::default()
-        };
-        assert_eq!(
-            plan.status(),
-            "Cropped to 1 : 1, rotated +90°, flipped left to right"
-        );
     }
 }

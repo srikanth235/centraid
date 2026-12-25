@@ -3,7 +3,7 @@
 # every app: both draw the same `AppPlace` room.
 #
 # THE DEMO VAULT (`mobile/scripts/demo-vault.sh`), as `home.yaml`.
-appId: dev.centraid.Centraid
+appId: org.centraid.Centraid
 name: app-root-edge-swipe
 ---
 - evalScript: ${output.run = 'maestro-' + Date.now()}

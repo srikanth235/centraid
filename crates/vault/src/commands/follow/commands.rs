@@ -277,11 +277,12 @@ fn pre_pass<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(gone) = gone {
         if gone.len() > 20_000 {
             return Ok(Some(
-                "At most 20,000 explicitly gone source IDs can be sent at once.".to_owned(),
+                "At most 20,000 explicitly gone `source_id`s can be sent at once.".to_owned(),
             ));
         }
-        let explicit_file_gone = map.command == "follow.files" && map.gone == super::Gone::Trash;
-        if !matches!(map.gone, super::Gone::Forget | super::Gone::Mark) && !explicit_file_gone {
+        let explicit_trash = matches!(map.command, "follow.files" | "follow.calendar")
+            && map.gone == super::Gone::Trash;
+        if !matches!(map.gone, super::Gone::Forget | super::Gone::Mark) && !explicit_trash {
             return Ok(Some(format!(
                 "`{}` forgets no deleted record: its rows follow a complete read",
                 map.system
@@ -290,16 +291,16 @@ fn pre_pass<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         let mut seen = std::collections::BTreeSet::new();
         for value in gone {
             let Some(id) = value.as_str() else {
-                return Ok(Some("A gone source ID is not readable.".to_owned()));
+                return Ok(Some("A gone `source_id` is not readable.".to_owned()));
             };
             if id.trim().is_empty() || id.trim() != id {
                 return Ok(Some(
-                    "Every gone source needs its stable source ID.".to_owned(),
+                    "Every gone source needs its stable `source_id`.".to_owned(),
                 ));
             }
             if !seen.insert(id) {
                 return Ok(Some(
-                    "A source ID was listed as gone more than once.".to_owned(),
+                    "A `source_id` was listed as gone more than once.".to_owned(),
                 ));
             }
             if records.into_iter().flatten().any(|record| {
@@ -311,7 +312,7 @@ fn pre_pass<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                         == device_id
             }) {
                 return Ok(Some(
-                    "A source ID cannot be both present and gone in one pass.".to_owned(),
+                    "A `source_id` cannot be both present and gone in one pass.".to_owned(),
                 ));
             }
         }
@@ -454,7 +455,7 @@ const SCHEMA: &str = r#"{
     "since": { "type": "string" },
     "gone": { "type": "array", "maxItems": 20000, "uniqueItems": true,
       "items": { "type": "string", "minLength": 1 },
-      "description": "Stable source IDs explicitly confirmed absent by a completed metadata walk. For files with Gone::Trash these exact IDs are settled as absent while omitted content-page rows remain unchanged; only Core may send them after walk_complete. For maps whose policy is Forget, only these source links are forgotten." }
+      "description": "Stable source IDs explicitly confirmed absent: by a completed metadata walk, or for calendars by asking the store for each id. With Gone::Trash these exact IDs are settled as absent while omitted content-page rows remain unchanged; only Core may send them for files, after walk_complete. For maps whose policy is Forget, only these source links are forgotten." }
   }
 }"#;
 
@@ -703,10 +704,12 @@ struct ReadInput {
 /// sends it once the last page of a pass committed, never per page, so the moment is a pass's end.
 fn mark_read(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: ReadInput = ctx.parse_input()?;
-    let read = ctx.connection().execute(
-        "UPDATE origin SET read_at = ?2 WHERE system = ?1 AND retired_at IS NULL",
-        rusqlite::params![input.system, ctx.now_ms],
-    )?;
+    let read = ctx.tx.unnoted(|connection| {
+        Ok(connection.execute(
+            "UPDATE origin SET read_at = ?2 WHERE system = ?1 AND retired_at IS NULL",
+            rusqlite::params![input.system, ctx.now_ms],
+        )?)
+    })?;
     Ok(serde_json::json!({ "read": read }))
 }
 

@@ -2,7 +2,7 @@ import SwiftUI
 import WidgetKit
 
 struct UpNextWidget: Widget {
-    static let kind = "dev.centraid.widget.upnext"
+    static let kind = "org.centraid.widget.upnext"
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Self.kind, provider: GlanceProvider()) { entry in

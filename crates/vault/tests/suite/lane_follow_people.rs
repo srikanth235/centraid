@@ -849,3 +849,47 @@ fn follow_contacts_tier2_fields_avatar_orgs_lists_relationships_and_starred() {
         "after take_stated, diffs clear"
     );
 }
+
+#[test]
+fn a_contact_read_without_a_name_is_neither_trashed_nor_added() {
+    let w = World::new("lfp_nameless");
+    people(&w, "phone-1", true, &[("known", "Ada")]);
+    let ada = id_of(&w, "Ada");
+
+    let out = people(&w, "phone-1", true, &[("known", ""), ("new", "")]);
+
+    assert!(!trashed(&w, &ada));
+    assert_eq!(out["refused"], 2);
+    assert_eq!(out["added"], 0);
+}
+
+#[test]
+fn a_photo_left_out_is_kept_and_a_null_photo_is_removed() {
+    let w = World {
+        scratch: common::Scratch::founded_with_blobs("lfp_photo").expect("a vault"),
+        registry: centraid_vault::commands::Registry::with_system_commands().expect("a registry"),
+    };
+    let photo = w
+        .scratch
+        .vault
+        .blobs()
+        .expect("blobs")
+        .put(b"abc")
+        .expect("put blob");
+    let held = || w.one::<i64>("SELECT count(*) FROM person WHERE avatar IS NOT NULL", &[]);
+    let read = |fields: Value| {
+        pass(
+            &w,
+            "phone-1",
+            true,
+            vec![json!({ "external_id": "g", "size": 3, "fields": fields })],
+        );
+    };
+
+    read(json!({ "title": "Ada", "avatar": photo }));
+    assert_eq!(held(), 1);
+    read(json!({ "title": "Ada" }));
+    assert_eq!(held(), 1);
+    read(json!({ "title": "Ada", "avatar": null }));
+    assert_eq!(held(), 0);
+}

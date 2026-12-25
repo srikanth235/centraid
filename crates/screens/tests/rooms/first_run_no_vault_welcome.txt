@@ -1,7 +1,7 @@
 room system_place key="welcome"
   header
   ready
-    intro "Welcome to Centraid" body="Apps, Backups, Chat and your Data: four rooms of one courtyard, all yours."
+    intro "Welcome to Centraid" body="Your apps, backups, chat and data, all yours."
       point "Apps, on this phone" body="Photos, notes, documents, money and more, with no account to make." mark=lit:A
       point "Backups, encrypted" body="Pair a backup device. It keeps a copy it can’t open." mark=lit:B
       point "Chat, kept private" body="Ask about your own things. It never leaves this phone." mark=lit:C

@@ -56,12 +56,11 @@ fn every_caller_minted_create_id_refuses_as_a_sentence() {
             "{command}"
         );
         assert!(
-            outcome
-                .reason
+            crate::common::said(&outcome)
                 .as_deref()
                 .is_some_and(|reason| reason.contains(field)),
             "{command} should name `{field}`: {:?}",
-            outcome.reason
+            outcome.detail
         );
         assert!(outcome.tables.is_empty(), "{command} made no writes");
     }

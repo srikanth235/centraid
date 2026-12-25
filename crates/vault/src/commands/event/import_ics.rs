@@ -161,7 +161,9 @@ fn preflight_event(
     Ok(Prepared { uid, event: fields })
 }
 
-fn uid_key(uid: &str) -> String {
+/// The retry key an imported event is remembered by.
+#[must_use]
+pub fn uid_key(uid: &str) -> String {
     format!("ics:{}", blake3::hash(uid.as_bytes()).to_hex())
 }
 

@@ -3,7 +3,8 @@ use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::room_support::{
-    change_option, change_text, command, first, open, phone, reader, tap, text,
+    change_flag, change_option, change_text, change_text_seq, command, first, open, phone, reader,
+    tap, text,
 };
 
 #[test]
@@ -32,7 +33,23 @@ fn a_malformed_amount_stays_in_the_new_transaction_form_and_is_not_posted() {
         "field/amount",
         "12.3.4",
     ));
-    assert!(text(&typed).contains("correctly grouped digits"));
+    assert!(text(&typed).contains("Check the commas and decimal point"));
+    let edit = |seq, value| {
+        first(super::room_support::change_text_seq(
+            &handle,
+            typed.instance,
+            "field/amount",
+            seq,
+            value,
+        ))
+    };
+    let comma = text(&edit(2, "72,5"));
+    assert!(
+        comma.contains("minor=7250") && !comma.contains("Check the commas"),
+        "{comma}"
+    );
+    assert!(text(&edit(3, "1,250")).contains("minor=125000"));
+    let typed = edit(4, "12.3.4");
 
     let _save = tap(&handle, typed.instance, "form/save");
     let rows = reader(&handle)
@@ -44,7 +61,8 @@ fn a_malformed_amount_stays_in_the_new_transaction_form_and_is_not_posted() {
                 .text("account_id", "")
                 .text("category_id", "")
                 .int("pending_only", 0)
-                .int("uncategorized_only", 0),
+                .int("uncategorized_only", 0)
+                .int("transfers_only", 0),
         )
         .expect("daily transaction read")
         .rows;
@@ -95,7 +113,7 @@ fn clearing_a_saved_monthly_target_replaces_the_previous_amount_with_zero() {
             json!({"month": month, "category_id": id, "amount_minor": 12345}),
             month,
         );
-        let target = open(&handle, &format!("money/target/{id}/{month}"), false);
+        let target = open(&handle, &format!("money/budget/{id}/{month}/USD"), false);
         let cleared = first(change_text(&handle, target.instance, "field/amount", text));
         let _save = tap(&handle, cleared.instance, "form/save");
         let rows = reader(&handle)
@@ -105,6 +123,11 @@ fn clearing_a_saved_monthly_target_replaces_the_previous_amount_with_zero() {
         let saved = rows.iter().find(|row| row.category_id == id).unwrap();
         assert_eq!(saved.amount_minor, 0, "cleared with {text:?}");
     }
+}
+
+fn pick_category(handle: &centraid_core::Handle, form: u64, row: &str, category: &str) {
+    let list = first(tap(handle, form, row));
+    tap(handle, list.instance, &format!("pick/{category}"));
 }
 
 #[test]
@@ -121,19 +144,21 @@ fn malformed_edits_block_save_until_that_field_is_corrected() {
     let category = command(&handle, "category.add", json!({"title": "Books"}), "books");
     let category = category["id"].as_str().unwrap();
     for (route, field) in [
-        (format!("money/target/{category}/2026-01"), "amount"),
+        (format!("money/budget/{category}/2026-01/USD"), "amount"),
         (format!("money/account/{account}/checkpoint"), "balance"),
-        ("money/budgets".to_owned(), "amount"),
+        ("money/budget/new".to_owned(), "amount"),
         ("money/new".to_owned(), "split_amt_0"),
     ] {
         let id = open(&handle, &route, false).instance;
-        if route == "money/budgets" {
-            change_option(&handle, id, "field/category/choice", category);
+        if route == "money/budget/new" {
+            pick_category(&handle, id, "field/category", category);
         }
         if route == "money/new" {
             change_option(&handle, id, "field/account/choice", account);
+            change_flag(&handle, id, "field/more", true);
             tap(&handle, id, "repeat/splits/add");
-            change_text(&handle, id, "field/amount", "20");
+            pick_category(&handle, id, "field/split_cat_0", category);
+            change_text(&handle, id, "field/amount", "10");
         }
         let selector = format!("field/{field}");
         let edit = |seq, value| {
@@ -146,7 +171,8 @@ fn malformed_edits_block_save_until_that_field_is_corrected() {
         for (seq, malformed) in [(2, "1x2"), (3, "−5"), (4, "1,234,56")] {
             let invalid = edit(seq, malformed);
             assert!(
-                invalid.contains("correctly grouped digits") && invalid.contains("save_disabled"),
+                invalid.contains("Check the commas and decimal point")
+                    && invalid.contains("save_disabled"),
                 "{route}: {invalid}"
             );
         }
@@ -156,13 +182,14 @@ fn malformed_edits_block_save_until_that_field_is_corrected() {
                 id,
                 "field/amount",
                 2,
-                "30",
+                "25",
             ));
             assert!(text(&other).contains("save_disabled"));
         }
         let corrected = edit(5, "25");
         assert!(
-            !corrected.contains("correctly grouped digits") && !corrected.contains("save_disabled"),
+            !corrected.contains("Check the commas and decimal point")
+                && !corrected.contains("save_disabled"),
             "{route}: {corrected}"
         );
     }
@@ -179,12 +206,13 @@ fn removing_a_split_preserves_the_surviving_fields_and_never_reuses_a_selector()
         "cash",
     );
     let id = open(&handle, "money/new", false).instance;
+    change_flag(&handle, id, "field/more", true);
     tap(&handle, id, "repeat/splits/add");
     tap(&handle, id, "repeat/splits/add");
     change_text(&handle, id, "field/split_amt_1", "1x2");
     let after = text(&first(tap(&handle, id, "split/0/remove")));
     assert!(after.contains("split/1/remove") && after.contains("split_cat_1"));
-    assert!(after.contains("split_amt_1") && after.contains("correctly grouped digits"));
+    assert!(after.contains("split_amt_1") && after.contains("Check the commas and decimal point"));
     let added = text(&first(tap(&handle, id, "repeat/splits/add")));
     assert!(!added.contains("split/0/remove"));
     assert!(added.contains("split/2/remove") && added.contains("split_amt_2"));
@@ -195,5 +223,130 @@ fn removing_a_split_preserves_the_surviving_fields_and_never_reuses_a_selector()
         2,
         "12",
     ));
-    assert!(!text(&fixed).contains("correctly grouped digits"));
+    assert!(!text(&fixed).contains("Check the commas and decimal point"));
+}
+
+#[test]
+fn one_category_follows_a_changed_amount_and_parts_that_do_not_add_up_keep_save_off() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-split-follows");
+    let id_of = |name: &str, input, key: &str| {
+        command(&handle, name, input, key)["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned()
+    };
+    let account = id_of(
+        "account.add",
+        json!({"title": "Cash", "type": "checking", "currency": "USD"}),
+        "cash",
+    );
+    let books = id_of("category.add", json!({"title": "Books"}), "books");
+    let music = id_of("category.add", json!({"title": "Music"}), "music");
+    let parts = |txn: &str| {
+        reader(&handle)
+            .run(&reads::TXN_SPLITS, &Args::new().text("txn", txn))
+            .expect("splits")
+            .rows
+            .into_iter()
+            .map(|row| (row.category_id, row.amount_minor))
+            .collect::<Vec<_>>()
+    };
+    for (case, amount, direction, category, expected) in [
+        ("raise", "20", None, None, (&books, -2000)),
+        ("lower", "5", None, None, (&books, -500)),
+        ("income", "12", Some("income"), None, (&books, 1200)),
+        ("category", "7", None, Some(&music), (&music, -700)),
+    ] {
+        let txn = id_of(
+            "txn.add",
+            json!({"account_id": account, "posted_on": "2026-11-24", "amount_minor": -1000, "category_id": books}),
+            case,
+        );
+        let form = open(&handle, &format!("money/txn/{txn}/edit"), false).instance;
+        change_text(&handle, form, "field/amount", amount);
+        if let Some(direction) = direction {
+            change_option(&handle, form, "field/direction/choice", direction);
+        }
+        if let Some(category) = category {
+            pick_category(&handle, form, "field/category", category);
+        }
+        tap(&handle, form, "form/save");
+        assert_eq!(parts(&txn), [(expected.0.clone(), expected.1)], "{case}");
+    }
+
+    let txn = id_of(
+        "txn.add",
+        json!({"account_id": account, "posted_on": "2026-11-24", "amount_minor": -1000, "splits": [
+            {"category_id": books, "amount_minor": -600},
+            {"category_id": music, "amount_minor": -400},
+        ]}),
+        "two",
+    );
+    let form = open(&handle, &format!("money/txn/{txn}/edit"), false).instance;
+    let changed = text(&first(change_text(&handle, form, "field/amount", "20")));
+    assert!(
+        changed.contains("Left to split: $10.00") && changed.contains("save_disabled"),
+        "{changed}"
+    );
+    tap(&handle, form, "form/save");
+    assert_eq!(parts(&txn), [(books.clone(), -600), (music.clone(), -400)]);
+    let over = text(&first(change_text_seq(
+        &handle,
+        form,
+        "field/amount",
+        2,
+        "8",
+    )));
+    assert!(
+        over.contains("$2.00 too much") && over.contains("save_disabled"),
+        "{over}"
+    );
+    let even = text(&first(change_text_seq(
+        &handle,
+        form,
+        "field/split_amt_1",
+        3,
+        "2",
+    )));
+    assert!(
+        even.contains("Left to split: $0.00") && !even.contains("save_disabled"),
+        "{even}"
+    );
+    tap(&handle, form, "form/save");
+    assert_eq!(parts(&txn), [(books, -600), (music, -200)]);
+}
+
+#[test]
+fn a_part_without_a_category_is_never_dropped_on_save() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-part-without-category");
+    command(
+        &handle,
+        "account.add",
+        json!({"title": "Cash", "type": "checking", "currency": "USD"}),
+        "cash",
+    );
+    let id = open(&handle, "money/new", false).instance;
+    change_text(&handle, id, "field/amount", "500");
+    change_flag(&handle, id, "field/more", true);
+    let whole = text(&first(tap(&handle, id, "repeat/splits/add")));
+    assert!(
+        whole.contains("Each part needs a category and an amount")
+            && whole.contains("save_disabled"),
+        "{whole}"
+    );
+    let over = text(&first(change_text(&handle, id, "field/split_amt_0", "800")));
+    assert!(
+        over.contains("$300.00 too much") && over.contains("save_disabled"),
+        "{over}"
+    );
+    let collapsed = text(&first(change_flag(&handle, id, "field/more", false)));
+    assert!(collapsed.contains("$300.00 too much"), "{collapsed}");
+    tap(&handle, id, "form/save");
+    let saved = reader(&handle)
+        .run(&reads::TXN_ACTIVITY, &Args::new())
+        .expect("the ledger")
+        .rows;
+    assert!(saved.is_empty(), "nothing was saved");
 }

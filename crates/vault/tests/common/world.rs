@@ -42,7 +42,7 @@ impl World {
             outcome.status,
             CommandStatus::Executed,
             "{name}: {:?}",
-            outcome.reason
+            outcome.detail
         );
         outcome.output
     }
@@ -54,7 +54,7 @@ impl World {
             CommandStatus::Failed,
             "{name} was not refused"
         );
-        outcome.reason.expect("a sentence")
+        crate::common::said(&outcome).expect("a sentence")
     }
 
     pub fn commit(&self, body: impl FnOnce(&CommitTx<'_>) -> centraid_vault::Result<()>) {

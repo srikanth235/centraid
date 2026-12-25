@@ -18,7 +18,7 @@ enum PairLaptopEvents {
     }
 }
 
-/// `Centraid_Core_V1_PairLaptopState`: the pairing-code field and the scan link while WAITING or FAILED, a spinner while PAIRING, the safety number to
+/// `Centraid_Core_V1_PairLaptopState`: scan first, the code field once asked for, a spinner while PAIRING, the safety number to
 /// compare once PAIRED, and the door to the words while NEEDS_WORDS.
 struct PairLaptopPageView: View {
     let state: Centraid_Core_V1_PairLaptopState
@@ -28,7 +28,7 @@ struct PairLaptopPageView: View {
     @Environment(\.colorScheme) private var scheme
     /// The safety number's groups in rows of the given width; every group on one line, whole.
     private func groupRows(_ rows: [[String]]) -> some View {
-        VStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 HStack(spacing: 16) {
                     ForEach(Array(row.enumerated()), id: \.offset) { _, group in
@@ -44,6 +44,24 @@ struct PairLaptopPageView: View {
     }
 
     var body: some View {
+        if state.hasGuide {
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    KitLink(label: state.secondaryLabel, tint: AppAccent.shell.text, identifier: "pair-guide-close") {
+                        send(PairLaptopEvents.make { $0.secondary = .init() })
+                    }
+                }
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                SetupGuideView(guide: state.guide) { send(PairLaptopEvents.make { $0.primary = .init() }) }
+            }
+            .background(Surface.page.ignoresSafeArea())
+        } else {
+            pairing
+        }
+    }
+
+    private var pairing: some View {
         // THE LOOK (PairDevice, PairDevicePaired): the words pages' frame, a round X to leave, a left-aligned
         // head, the command, the code as the hero field, and the answers pinned at the foot, the ink over a quiet scan link.
         WordsFrame(
@@ -51,6 +69,7 @@ struct PairLaptopPageView: View {
             closeIdentifier: "pair-secondary",
             onClose: { send(PairLaptopEvents.make { $0.secondary = .init() }) },
             identifier: "pair-laptop",
+            closeSpoken: state.progress.isEmpty,
             dismissesKeyboard: true
         ) {
             VStack(alignment: .leading, spacing: 12) {
@@ -64,7 +83,7 @@ struct PairLaptopPageView: View {
                     )
                     .accessibilityHidden(true)
                 }
-                WordsHead(title: state.title, lead: state.body, centered: state.hasJoined, hero: true)
+                WordsHead(title: state.title, lead: state.body, small: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 12)
@@ -99,30 +118,29 @@ struct PairLaptopPageView: View {
                 .accessibilityIdentifier("pair-command")
             }
 
-            if !state.afterCommand.isEmpty {
-                Text(state.afterCommand)
-                    .kitType(.row)
-                    .foregroundStyle(Surface.body)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("pair-after-command")
-            }
-
+            // THE MESSAGE STANDS OVER THE BOXES, and the two are brought clear of the keyboard as one.
             if state.codeSlots > 0 {
-                PairCodeField(value: state.payload, slots: Int(state.codeSlots), label: state.payloadLabel) { text in
-                    send(PairLaptopEvents.make { $0.typed = .with { $0.text = text } })
+                VStack(alignment: .leading, spacing: 12) {
+                    WordsNotice(notice: state.notice)
+                    PairCodeField(value: state.payload, slots: Int(state.codeSlots), label: state.payloadLabel) { text in
+                        send(PairLaptopEvents.make { $0.typed = .with { $0.text = text } })
+                    }
+                    .disabled(!state.progress.isEmpty)
                 }
+                .wordsFocusTarget()
+            } else {
+                WordsNotice(notice: state.notice)
             }
 
             if !state.safetyGroups.isEmpty {
                 // EVERY DIGIT, IN THE GATEWAY'S OWN GROUPS: the comparison is the member's, so it
                 // is drawn to be read, and never shortened. Four groups to a row (PairDevicePaired); the
                 // whole number is what a screen reader says.
-                VStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 8) {
                     if !state.safetyLabel.isEmpty {
-                        Text(state.safetyLabel.uppercased())
-                            .centraidType("eyebrow")
-                            .foregroundStyle(Theme.color("textFaint", scheme))
-                            .accessibilityHidden(true)
+                        Text(state.safetyLabel)
+                            .kitType(.group)
+                            .foregroundStyle(Surface.meta)
                     }
                     let rows = stride(from: 0, to: state.safetyGroups.count, by: 4).map {
                         Array(state.safetyGroups[$0 ..< min($0 + 4, state.safetyGroups.count)])
@@ -137,31 +155,48 @@ struct PairLaptopPageView: View {
                     }
                     if !state.safetyHint.isEmpty {
                         Text(state.safetyHint)
-                            .centraidType("small")
-                            .foregroundStyle(Theme.color("textSoft", scheme))
-                            .multilineTextAlignment(.center)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 4)
                     }
                 }
                 .padding(16)
-                .frame(maxWidth: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.radius("md", scheme))
-                        .fill(Surface.card)
-                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .kitCard()
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(state.safetyNumber)
+                .accessibilityLabel(state.safetyLabel)
+                .accessibilityValue(Text(state.safetyNumber).speechSpellsOutCharacters())
+                .accessibilityHint(state.safetyHint)
                 .accessibilityIdentifier("pair-safety-number")
             }
 
-            WordsNotice(notice: state.notice)
+            if !state.typeLabel.isEmpty {
+                KitLink(label: state.typeLabel, tint: AppAccent.shell.text, identifier: "pair-type") {
+                    send(PairLaptopEvents.make { $0.typeInstead = .init() })
+                }
+                .frame(maxWidth: .infinity)
+            }
 
+            if !state.setupLabel.isEmpty {
+                KitLink(label: state.setupLabel, tint: AppAccent.shell.text, identifier: "pair-setup") {
+                    send(PairLaptopEvents.make { $0.setup = .init() })
+                }
+                .frame(maxWidth: .infinity)
+            }
+
+        } footer: {
             if !state.progress.isEmpty {
                 KitSpinner(label: state.progress)
+                    .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
                     .accessibilityIdentifier("pair-progress")
+                if !state.secondaryLabel.isEmpty {
+                    KitLink(label: state.secondaryLabel, tint: AppAccent.shell.text, identifier: "pair-cancel") {
+                        send(PairLaptopEvents.make { $0.secondary = .init() })
+                    }
+                    .frame(maxWidth: .infinity)
+                }
             }
-        } footer: {
             if !state.primaryLabel.isEmpty {
                 KitInkButton(label: state.primaryLabel) { send(PairLaptopEvents.make { $0.primary = .init() }) }
                     .disabled(!state.primaryEnabled)
@@ -170,6 +205,12 @@ struct PairLaptopPageView: View {
             if !state.scanLabel.isEmpty {
                 KitLink(label: state.scanLabel, tint: AppAccent.shell.text, identifier: "pair-scan") {
                     send(PairLaptopEvents.make { $0.scan = .init() })
+                }
+                .frame(maxWidth: .infinity)
+            }
+            if !state.rejectLabel.isEmpty {
+                KitLink(label: state.rejectLabel, tint: AppAccent.shell.text, identifier: "pair-mismatch") {
+                    send(PairLaptopEvents.make { $0.mismatched = .init() })
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -199,7 +240,7 @@ private struct PairJoinedGraphic: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var joinedUp = false
 
-    @ScaledMetric(relativeTo: .title) private var side: CGFloat = 72
+    @ScaledMetric(relativeTo: .title) private var side: CGFloat = 56
 
     private var face: CourtyardFace {
         var face = CourtyardFace(joined)
@@ -214,75 +255,18 @@ private struct PairJoinedGraphic: View {
                 .kitBorderedCard()
             Capsule()
                 .fill(CourtyardPalette.brand(.backups))
-                .frame(width: joinedUp || reduceMotion ? 56 : 0, height: 3)
-                .frame(width: 56, alignment: .leading)
-            CentraidIconView(iconKey: "Monitor", tint: Surface.ink, size: 30)
+                .frame(width: joinedUp || reduceMotion ? 40 : 0, height: 3)
+                .frame(width: 40, alignment: .leading)
+            CentraidIconView(iconKey: "Monitor", tint: Surface.ink, size: 26)
                 .frame(width: side, height: side)
                 .kitBorderedCard()
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(device)
         .accessibilityIdentifier("pair-joined")
         .onAppear {
             withAnimation(.easeOut(duration: CourtyardTiming.fill)) { joinedUp = true }
-        }
-    }
-}
-
-/// THE CODE, THE HERO OF THE PAGE: `slots` cells in two groups with a dash between, drawn over one
-/// invisible field that holds the keystrokes. Rust formats what is typed and what is pasted.
-private struct PairCodeField: View {
-    let value: String
-    let slots: Int
-    let label: String
-    let onEdit: (String) -> Void
-
-    @Environment(\.colorScheme) private var scheme
-
-    private var symbols: [String] {
-        value.filter { $0 != "-" }.map(String.init)
-    }
-
-    private func cell(_ index: Int) -> some View {
-        let next = index == min(symbols.count, slots - 1)
-        return Text(index < symbols.count ? symbols[index] : "")
-            .centraidType("pairCode")
-            .foregroundStyle(Surface.ink)
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .background(RoundedRectangle(cornerRadius: Theme.radius("md", scheme)).fill(Surface.card))
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.radius("md", scheme))
-                    .strokeBorder(next ? Surface.ink : Surface.border, lineWidth: next ? 2 : CentraidGeometry.hairline)
-            )
-    }
-
-    var body: some View {
-        ZStack {
-            HStack(spacing: 6) {
-                ForEach(0 ..< slots, id: \.self) { index in
-                    if index > 0, index % 4 == 0 {
-                        Text("\u{2013}")
-                            .centraidType("pairCode")
-                            .foregroundStyle(Surface.meta)
-                    }
-                    cell(index)
-                }
-            }
-            .accessibilityHidden(true)
-            MachineTextField(value: value, reformats: true, autofocus: true, onEdit: onEdit)
-                .keyboardType(.asciiCapable)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.characters)
-                .textContentType(.none)
-                .frame(maxWidth: .infinity, minHeight: 56)
-                .contentShape(Rectangle())
-                .foregroundStyle(Color.clear)
-                .tint(Color.clear)
-                .opacity(0.011)
-                .accessibilityLabel(label)
-                .accessibilityIdentifier("pair-payload")
-                .wordsFocusTarget()
         }
     }
 }

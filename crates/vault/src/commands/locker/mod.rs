@@ -48,9 +48,9 @@ pub use schema::{
     expiry_display, field_id_of, is_sealed_kind, normalise_date, secret_keys, secret_keys_of,
 };
 
-use custody::{invalid, mark_unlock_failed, mark_unlocked, mark_used, totp_code};
+use custody::{mark_unlock_failed, mark_unlocked, mark_used, totp_code};
 use fields::{remove_field, set_field};
-use items::{add_item, counts, duplicate_item, edit_item, export};
+use items::{add_item, counts, duplicate_item, edit_item, export, import};
 use passkeys::{remove_passkey, set_passkey};
 
 // ---------------------------------------------------------------------------
@@ -75,15 +75,20 @@ fn count(ctx: &CommandCtx<'_, '_>, sql: &str, params: &[&str]) -> Result<i64> {
 }
 
 fn item_type_of(ctx: &CommandCtx<'_, '_>, item_id: &str) -> Result<String> {
-    let item_id_bytes = crate::id::try_parse_id_bytes(item_id)
-        .ok_or_else(|| invalid("item_id", "there is no locker item with that id"))?;
+    let item_id_bytes = crate::id::try_parse_id_bytes(item_id).ok_or_else(|| {
+        crate::error::VaultError::Refused {
+            sentence: "That item is no longer here.".to_owned(),
+        }
+    })?;
     ctx.connection()
         .query_row(
             "SELECT type FROM locker_item WHERE id = ?1",
             [item_id_bytes.as_slice()],
             |row| row.get(0),
         )
-        .map_err(|_| invalid("item_id", "there is no locker item with that id"))
+        .map_err(|_| crate::error::VaultError::Refused {
+            sentence: "That item is no longer here.".to_owned(),
+        })
 }
 
 /// Every `locker.*` command this build carries. Trash, restore, purge, star, archive, tags,
@@ -93,6 +98,7 @@ fn item_type_of(ctx: &CommandCtx<'_, '_>, item_id: &str) -> Result<String> {
 pub fn definitions() -> Vec<CommandDefinition> {
     vec![
         add_item(),
+        import(),
         edit_item(),
         duplicate_item(),
         set_field(),

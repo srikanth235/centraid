@@ -21,20 +21,31 @@ use crate::error::{CoreError, Result};
 /// How many list words a cell that is not yet a word offers.
 pub const SUGGESTIONS: usize = 4;
 
-/// Answer one `PhraseRequest`.
+/// Answer one `PhraseRequest`; `root` is where this phone keeps its vaults.
 ///
 /// # Errors
 /// [`CoreError::InvalidRequest`] for a request with no op, and for `seed` over
 /// words that are not a valid phrase — never with the words in the detail.
 /// [`CoreError::Unavailable`] when the operating system refuses entropy for
 /// `mint`, which is a failure and never a fallback to a weaker source.
-pub fn answer(request: &wire::PhraseRequest) -> Result<wire::PhraseResponse> {
+pub fn answer(
+    request: &wire::PhraseRequest,
+    root: &std::path::Path,
+) -> Result<wire::PhraseResponse> {
     use wire::phrase_request::Op;
     use wire::phrase_response::Answer;
     let answer = match &request.op {
         Some(Op::Mint(_)) => Answer::Minted(mint()?),
         Some(Op::Check(check)) => Answer::Checked(judge(&check.words)),
         Some(Op::Seed(seed)) => Answer::Seeded(seeded(&seed.words)?),
+        Some(Op::Here(here)) => {
+            let seed = super::restore::seed_of(&wire::RestoreRequest {
+                phrase: here.words.join(" "),
+                seed: here.seed.clone(),
+                ..Default::default()
+            })?;
+            Answer::Found(super::restore::here(root, &seed)?)
+        }
         None => {
             return Err(CoreError::InvalidRequest {
                 detail: "a phrase request names no op".to_owned(),
@@ -235,7 +246,7 @@ mod tests {
     #[test]
     fn a_request_with_no_op_is_refused() {
         assert!(matches!(
-            answer(&wire::PhraseRequest { op: None }),
+            answer(&wire::PhraseRequest { op: None }, std::path::Path::new(".")),
             Err(CoreError::InvalidRequest { .. })
         ));
     }

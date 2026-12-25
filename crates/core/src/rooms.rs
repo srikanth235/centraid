@@ -10,6 +10,8 @@ use crate::error::Result;
 /// Safe historical Locker metadata projected by Core. Sealed values never appear here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LockerEarlierPreview {
+    /// Labels of the fields the compared version holds and this one does not.
+    pub added: Vec<String>,
     pub title: String,
     pub item_type: String,
     pub fields: Vec<LockerEarlierFieldPreview>,
@@ -43,8 +45,10 @@ pub struct LockerEarlierFieldPreview {
     /// Whether this historical sealed cell has ciphertext and a key id to reveal. A one-time-code
     /// seed never is.
     pub revealable: bool,
-    /// Whether this historical field differs from the current live field.
+    /// Whether this field differs from the version it was read against, the live item when none.
     pub changed: bool,
+    /// Whether that version no longer holds the field.
+    pub gone: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +175,8 @@ pub trait RoomCtx {
     /// The monotonic Locker session epoch used to reject stale secure room payloads.
     fn locker_epoch(&self) -> u64;
 
+    fn locker_locks_in_ms(&self) -> u64;
+
     /// Advance the secure response epoch after a pending owner check is cancelled by navigation.
     /// This does not relock an already-open session.
     fn locker_cancel_check(&self);
@@ -182,6 +188,17 @@ pub trait RoomCtx {
     fn locker_failed_unlocks(&self) -> Result<(u32, Option<String>)>;
 
     fn locker_lock(&self) -> Result<()>;
+
+    /// Read another app's export: `path` is the app's own temporary copy, deleted at once. What the
+    /// file adds waits in the open session, never written, until [`Self::locker_import_sealed`].
+    fn locker_import_read(&self, path: &std::path::Path, name: &str) -> Result<()>;
+
+    fn locker_import_preview(&self) -> Option<std::sync::Arc<crate::locker_import::ImportPreview>>;
+
+    /// The waiting items with their secrets sealed, as `locker.import` takes them.
+    fn locker_import_sealed(&self) -> Result<serde_json::Value>;
+
+    fn locker_import_forget(&self);
 
     fn locker_reveal_field(
         &self,
@@ -203,9 +220,21 @@ pub trait RoomCtx {
         field_id: &str,
     ) -> Result<zeroize::Zeroizing<String>>;
 
+    /// A record as it is now, in the shape the history keeps its versions in, so the two compare.
+    /// Refused for a Locker item: only Locker reads its own.
+    ///
+    /// # Errors
+    /// There is no such record, or it is a Locker item.
+    fn live_state(&self, id: &str) -> Result<serde_json::Value>;
+
     /// A masked, typed preview of a historical Locker item. It contains no sealed ciphertext,
     /// OTP seed or passkey private key and grants no reveal capability.
-    fn locker_earlier_preview(&self, item_id: &str, seq: i64) -> Result<LockerEarlierPreview>;
+    fn locker_earlier_preview(
+        &self,
+        item_id: &str,
+        seq: i64,
+        against: Option<i64>,
+    ) -> Result<LockerEarlierPreview>;
 
     fn locker_seal_field(&self, field_id: &str, plaintext: &str) -> Result<(String, String)>;
 

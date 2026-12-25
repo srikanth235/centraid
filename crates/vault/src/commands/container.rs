@@ -11,7 +11,7 @@
 //! `container.create` takes them at birth. A followed calendar's colour is a key of the palette
 //! too (the party wheel) and is read, never refused, wherever it was stored.
 
-use crate::commands::entity::{home_refusal, lookup_live, move_home};
+use crate::commands::entity::{home_refusal, lookup_live, move_home, name_refusal};
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::{Result, VaultError};
 use crate::model::Kind;
@@ -69,7 +69,7 @@ fn style_refusal(input: &serde_json::Value, kind: Kind) -> Option<String> {
         && !LIST_COLORS.contains(&color)
     {
         return Some(format!(
-            "“{color}” is not one of the list colours: {}",
+            "`{color}` is not one of the list colours: {}",
             LIST_COLORS.join(", ")
         ));
     }
@@ -78,7 +78,7 @@ fn style_refusal(input: &serde_json::Value, kind: Kind) -> Option<String> {
             return Some(format!("a {} does not wear an icon", kind.noun()));
         }
         if !LIST_ICONS.contains(&icon) {
-            return Some(format!("“{icon}” is not an icon a list can wear"));
+            return Some(format!("`{icon}` is not an icon a list can wear"));
         }
     }
     None
@@ -106,9 +106,18 @@ fn parent_refusal(
 fn pre_create(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let kind = kind_of(ctx.required_str("kind")?)?;
     if ctx.required_str("title")?.trim().is_empty() {
-        return Ok(Some(format!("a {} needs a name", kind.noun())));
+        return Ok(Some(format!("Enter a name for the {}.", kind.noun())));
     }
     if let Some(sentence) = style_refusal(&ctx.input, kind) {
+        return Ok(Some(sentence));
+    }
+    if let Some(sentence) = name_refusal(
+        ctx.connection(),
+        kind,
+        ctx.required_str("title")?,
+        None,
+        ctx.optional_str("parent"),
+    )? {
         return Ok(Some(sentence));
     }
     parent_refusal(ctx, kind, None)

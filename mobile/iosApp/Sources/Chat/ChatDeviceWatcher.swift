@@ -31,7 +31,7 @@ final class ChatDeviceWatcher: @unchecked Sendable {
             self?.lock.unlock()
             DispatchQueue.main.async { NotificationCenter.default.post(name: .chatNetworkChanged, object: nil) }
         }
-        monitor.start(queue: DispatchQueue(label: "dev.centraid.chat.network"))
+        monitor.start(queue: DispatchQueue(label: "org.centraid.chat.network"))
     }
 
     var network: Network {

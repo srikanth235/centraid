@@ -88,7 +88,7 @@ fn shared_refusal(ctx: &CommandCtx<'_, '_>, starts: Option<&str>) -> Result<Opti
         if let Some(text) = ctx.optional_str(key)
             && instant(text).is_none()
         {
-            return Ok(Some(format!("{text} is not a time")));
+            return Ok(Some("Enter a real time.".to_string()));
         }
     }
     if let (Some(starts), Some(ends)) = (
@@ -96,7 +96,7 @@ fn shared_refusal(ctx: &CommandCtx<'_, '_>, starts: Option<&str>) -> Result<Opti
         ctx.optional_str("ends").and_then(instant),
     ) && ends < starts
     {
-        return Ok(Some("a touch cannot end before it starts".to_owned()));
+        return Ok(Some("The end can’t be before the start.".to_owned()));
     }
     if let Some(place) = ctx.optional_str("place_id") {
         return place_refusal(ctx.connection(), place);
@@ -116,10 +116,10 @@ fn shared_refusal(ctx: &CommandCtx<'_, '_>, starts: Option<&str>) -> Result<Opti
 
 fn pre_log(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if crate::model::fold_label(ctx.required_str("kind")?).is_empty() {
-        return Ok(Some("say what kind of touch it was".to_owned()));
+        return Ok(Some("Choose what kind of catch-up it was.".to_owned()));
     }
     if people_of(ctx).is_empty() {
-        return Ok(Some("a touch is with someone".to_owned()));
+        return Ok(Some("Choose who it was with.".to_owned()));
     }
     if let Some(id) = ctx.optional_str("id")
         && entity::find(ctx.connection(), id)?.is_some()
@@ -236,10 +236,10 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .optional_str("kind")
         .is_some_and(|kind| crate::model::fold_label(kind).is_empty())
     {
-        return Ok(Some("say what kind of touch it was".to_owned()));
+        return Ok(Some("Choose what kind of catch-up it was.".to_owned()));
     }
     if ctx.input.get("people").is_some() && people_of(ctx).is_empty() {
-        return Ok(Some("a touch is with someone".to_owned()));
+        return Ok(Some("Choose who it was with.".to_owned()));
     }
     let found_bytes = crate::id::parse_id_bytes(&found.id)?;
     // The end is judged against the start it will have.
@@ -266,7 +266,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             },
         )?;
         if held_end.is_some_and(|end| end < start) {
-            return Ok(Some("a touch cannot end before it starts".to_owned()));
+            return Ok(Some("The end can’t be before the start.".to_owned()));
         }
     }
     Ok(None)

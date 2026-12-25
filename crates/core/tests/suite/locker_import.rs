@@ -1,11 +1,47 @@
 use crate::common;
 
-use centraid_core::locker_import::import_bytes;
+use centraid_core::locker_import::ImportPreview;
 use centraid_core::rooms::RoomCtx;
 use centraid_domain::apps::entity::EARLIER_VERSIONS;
 use centraid_domain::apps::locker::{FIELDS_OF_ITEM, ITEM_BY_ID};
 use centraid_domain::read::{Args, Reader};
-use centraid_vault::commands::locker_portable::ImportFormat;
+use serde_json::{Value, json};
+
+fn read(
+    sample: &common::chat::Sample,
+    bytes: &[u8],
+    name: &str,
+) -> centraid_core::Result<std::sync::Arc<ImportPreview>> {
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path().join("copy");
+    std::fs::write(&path, bytes).expect("the app's own copy");
+    let read = sample.handle.locker_import_read(&path, name);
+    assert!(!path.exists(), "the copy is gone whatever the reading said");
+    read.map(|()| {
+        sample
+            .handle
+            .locker_import_preview()
+            .expect("what the file adds waits")
+    })
+}
+
+fn add(sample: &common::chat::Sample, key: &str) -> Vec<String> {
+    let input = sample.handle.locker_import_sealed().expect("sealed");
+    let output = common::command(&sample.handle, "locker.import", &input, key);
+    assert_eq!(output["left_out"], json!([]));
+    output["created_ids"]
+        .as_array()
+        .expect("the new ids")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn holds_bytes(sample: &common::chat::Sample, words: &[u8]) -> bool {
+    let bytes = std::fs::read(sample.vault_path()).expect("the vault file");
+    common::contains(&bytes, words)
+}
 
 #[test]
 fn refuses_import_when_locker_is_locked_and_writes_nothing() {
@@ -24,8 +60,7 @@ fn refuses_import_when_locker_is_locked_and_writes_nothing() {
       ]
     }"#;
 
-    let err = import_bytes(&sample.handle, payload, Some("bw.json"))
-        .expect_err("locked Locker must refuse import");
+    let err = read(&sample, payload, "bw.json").expect_err("locked Locker must refuse import");
     assert!(err.to_string().contains("locked"), "{err}");
 
     let db_bytes = std::fs::read(sample.vault_path()).expect("reads vault file");
@@ -102,22 +137,36 @@ fn bitwarden_json_import_seals_all_types_stars_reprompts_and_reveals_password_an
       ]
     }"#;
 
-    let summary = import_bytes(&sample.handle, payload, Some("export.json"))
-        .expect("unlocked Locker imports Bitwarden JSON");
-    assert_eq!(summary.format, ImportFormat::BitwardenJson);
-    assert_eq!(summary.imported, 4);
-    assert!(
-        summary.failed_items.is_empty(),
-        "{:?}",
-        summary.failed_items
+    let preview = read(&sample, payload, "export.json").expect("the file is read");
+    assert_eq!(preview.label, "export.json");
+    let told: Vec<(&str, &str)> = preview
+        .items
+        .iter()
+        .map(|row| (row.title.as_str(), row.username.as_str()))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("Bank Login", "ada@bank.example"),
+            ("Recovery Note", ""),
+            ("Travel Card", ""),
+            ("UK Identity", "")
+        ]
     );
-    assert_eq!(summary.imported_item_ids.len(), 4);
+    assert_eq!((preview.already, preview.repeated), (0, 0));
+    assert!(preview.warnings.is_empty(), "{:?}", preview.warnings);
+    assert!(!format!("{preview:?}").contains("SECRET"), "{preview:?}");
+    assert!(
+        !holds_bytes(&sample, b"Recovery Note"),
+        "nothing is written before the member adds it"
+    );
+    let ids = add(&sample, "import-bitwarden");
+    assert_eq!(ids.len(), 4);
 
     let reader = Reader::open(sample.vault_path()).expect("reader opens");
-    let login_id = &summary.imported_item_ids[0];
-    let note_id = &summary.imported_item_ids[1];
-    let card_id = &summary.imported_item_ids[2];
-    let ident_id = &summary.imported_item_ids[3];
+    let [login_id, note_id, card_id, ident_id] = &ids[..] else {
+        panic!("four items");
+    };
 
     let login_detail = reader
         .run(&ITEM_BY_ID, &Args::new().text("id", login_id))
@@ -266,7 +315,9 @@ fn bitwarden_json_import_seals_all_types_stars_reprompts_and_reveals_password_an
             .locker_reveal_earlier_field(login_id, revisions[0].seq, &pwd_meta.id)
             .is_err()
     );
-    assert!(import_bytes(&sample.handle, payload, Some("export.json")).is_err());
+    assert!(sample.handle.locker_import_preview().is_none());
+    assert!(sample.handle.locker_import_sealed().is_err());
+    assert!(read(&sample, payload, "export.json").is_err());
 
     let db_bytes = std::fs::read(sample.vault_path()).expect("reads vault file");
     for secret in [
@@ -296,13 +347,12 @@ fn csv_imports_stamp_arrived_via_csv_and_seal_browser_secrets() {
     sample.handle.locker_unlock().expect("Locker unlocks");
 
     let chrome_csv = b"name,url,username,password,note\nGitLab,https://gitlab.com,ada,SECRET-CHROME-PW-x1y2,SECRET-CHROME-NOTE-z3w4\n";
-    let chrome_summary = import_bytes(&sample.handle, chrome_csv, Some("/Downloads/chrome.csv"))
-        .expect("imports Chrome CSV");
-    assert_eq!(chrome_summary.format, ImportFormat::ChromeCsv);
-    assert_eq!(chrome_summary.imported, 1);
+    let preview = read(&sample, chrome_csv, "/Downloads/chrome.csv").expect("reads Chrome CSV");
+    assert_eq!(preview.label, "chrome.csv");
+    let ids = add(&sample, "import-chrome");
 
     let reader = Reader::open(sample.vault_path()).expect("reader opens");
-    let item_id = &chrome_summary.imported_item_ids[0];
+    let item_id = &ids[0];
     let detail = reader
         .run(&ITEM_BY_ID, &Args::new().text("id", item_id))
         .unwrap()
@@ -329,10 +379,8 @@ fn csv_imports_stamp_arrived_via_csv_and_seal_browser_secrets() {
     );
 
     let safari_csv = b"Title,URL,Username,Password,Notes,OTPAuth\nCloud,https://cloud.example,ada,SECRET-SAFARI-PW-a9b8,,otpauth://totp/Cloud:ada?secret=GEZDGNBVGY3TQOJQ\n";
-    let safari_summary =
-        import_bytes(&sample.handle, safari_csv, Some("Safari.csv")).expect("imports Safari CSV");
-    assert_eq!(safari_summary.format, ImportFormat::SafariCsv);
-    assert_eq!(safari_summary.imported, 1);
+    read(&sample, safari_csv, "Safari.csv").expect("reads Safari CSV");
+    assert_eq!(add(&sample, "import-safari").len(), 1);
 
     let db_bytes = std::fs::read(sample.vault_path()).expect("reads vault file");
     for secret in [
@@ -343,4 +391,93 @@ fn csv_imports_stamp_arrived_via_csv_and_seal_browser_secrets() {
     ] {
         assert!(!common::contains(&db_bytes, secret));
     }
+}
+
+const CHROME: &[u8] = b"name,url,username,password,note\n\
+GitLab,https://gitlab.example/login,ada,MADE-UP-ONE,\n\
+Cloud,https://cloud.example,ada,MADE-UP-TWO,\n\
+Cloud,https://cloud.example,ada,MADE-UP-TWO,\n";
+
+fn counts(preview: &ImportPreview) -> (usize, usize, usize) {
+    (preview.items.len(), preview.already, preview.repeated)
+}
+
+#[test]
+fn what_locker_holds_already_is_not_added_twice() {
+    let sample = common::chat::sample_with_seed(common::seed());
+    sample.handle.locker_unlock().expect("Locker unlocks");
+    let first = read(&sample, CHROME, "chrome.csv").expect("reads");
+    assert_eq!(counts(&first), (2, 0, 1), "a repeat in the file comes once");
+    assert_eq!(add(&sample, "import-first").len(), 2);
+
+    let again = read(&sample, CHROME, "chrome.csv").expect("reads");
+    assert_eq!(counts(&again), (0, 3, 0));
+
+    let safari = b"Title,URL,Username,Password,Notes,OTPAuth\n\
+gitlab.example (ada),https://www.gitlab.example/,ada,MADE-UP-ONE,,\n\
+gitlab.example (ada),https://gitlab.example/,ada,MADE-UP-NEW,,\n\
+gitlab.example (bo),https://gitlab.example/,bo,MADE-UP-ONE,,\n\
+Cloud,https://cloud.example/,ada,MADE-UP-TWO,A note only this file has,\n";
+    let other = read(&sample, safari, "Safari.csv").expect("reads");
+    assert_eq!(
+        counts(&other),
+        (3, 1, 0),
+        "the same login under another name is here; a new password, person or note is not"
+    );
+}
+
+#[test]
+fn a_note_is_known_by_its_title_and_words() {
+    let sample = common::chat::sample_with_seed(common::seed());
+    sample.handle.locker_unlock().expect("Locker unlocks");
+    let notes = |words: &str| {
+        json!({ "encrypted": false, "items": [
+            { "type": 2, "name": "Door", "notes": words },
+        ]})
+        .to_string()
+    };
+    read(&sample, notes("MADE-UP-A").as_bytes(), "a.json").expect("reads");
+    add(&sample, "import-note");
+    let same = read(&sample, notes("MADE-UP-A").as_bytes(), "a.json").expect("reads");
+    assert_eq!(counts(&same), (0, 1, 0));
+    let other = read(&sample, notes("MADE-UP-B").as_bytes(), "a.json").expect("reads");
+    assert_eq!(counts(&other), (1, 0, 0));
+}
+
+#[test]
+fn what_a_file_holds_is_forgotten_on_leaving_and_on_lock() {
+    let sample = common::chat::sample_with_seed(common::seed());
+    sample.handle.locker_unlock().expect("Locker unlocks");
+    read(&sample, CHROME, "chrome.csv").expect("reads");
+    sample.handle.locker_import_forget();
+    assert!(sample.handle.locker_import_preview().is_none());
+    let gone = sample.handle.locker_import_sealed().expect_err("closed");
+    assert!(gone.to_string().contains("Choose it again"), "{gone}");
+
+    read(&sample, CHROME, "chrome.csv").expect("reads");
+    sample.handle.locker_lock().expect("locks");
+    sample.handle.locker_unlock().expect("unlocks again");
+    assert!(sample.handle.locker_import_preview().is_none());
+}
+
+#[test]
+fn a_file_that_is_too_big_too_long_or_not_an_export_is_refused_plainly() {
+    let sample = common::chat::sample_with_seed(common::seed());
+    sample.handle.locker_unlock().expect("Locker unlocks");
+    let said = |bytes: &[u8]| {
+        read(&sample, bytes, "file.csv")
+            .expect_err("refused")
+            .to_string()
+    };
+    let big = vec![b'a'; 16 * 1024 * 1024 + 1];
+    assert!(said(&big).contains("The limit is 16 MB"));
+    let mut long = b"name,url,username,password,note\n".to_vec();
+    for at in 0..=10_000 {
+        long.extend(format!("Site {at},https://s{at}.example,ada,MADE-UP-{at},\n").bytes());
+    }
+    assert!(said(&long).contains("more than 10,000 items"));
+    let odd = said(b"First,Second\nMADE-UP-SECRET,1\n");
+    assert!(odd.contains("Bitwarden, Chrome, Firefox or Safari"));
+    assert!(!odd.contains("MADE-UP-SECRET"), "{odd}");
+    assert!(sample.handle.locker_import_preview().is_none());
 }

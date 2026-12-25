@@ -1,6 +1,0 @@
-room pushed_page key="money/matches/account/01900000-0000-7000-8000-000000000101"
-  header title="Match lines" subtitle="Checking"
-    back "Choose an account" #back
-  ready
-    section #section/proposals
-      row #hand/01900000-0000-7000-8000-000000000301 "Corner shop" meta="Hand entered · 14 Nov" trailing="-$18.40"

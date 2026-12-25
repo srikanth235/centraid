@@ -1,7 +1,7 @@
 import Foundation
 
 struct ShareInboxWriter: Sendable {
-    static let appGroup = "group.dev.centraid"
+    static let appGroup = "group.org.centraid"
     static let inboxFolderName = "share-inbox"
     static let manifestFileName = "manifest.json"
     static let payloadFileName = "payload"

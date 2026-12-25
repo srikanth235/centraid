@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>People, who may be here twice</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}button{font:inherit;color:inherit}</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 56px 20px 0;"><button aria-label="Back to People" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></button></div>
+<h1 style="margin: 12px 20px 0; font-size: 34px; font-weight: 600; letter-spacing: -0.5px;">May be doubles</h1>
+
+<div style="margin: 14px 20px 0; background: var(--surface-card); border-radius: 16px; overflow: hidden;"><div role="button" style="display: flex; align-items: center; gap: 12px; min-height: 48px; box-sizing: border-box; padding: 8px 14px; border-bottom: 1px solid var(--surface-line);"><span aria-hidden="true" style="width: 32px; height: 32px; flex-shrink: 0; border-radius: 16px; background: var(--tint-lavender); display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600;">AL</span><div style="flex: 1; min-width: 0;"><div style="font-size: 16px;">Ada Lindell</div><div style="font-size: 13px; color: var(--text-meta);">+44 20 7946 0000 and ada@example.com</div></div><button aria-label="Not a double" style="width: 44px; height: 44px; margin: -6px -14px -6px 0; border: none; background: none; display: flex; align-items: center; justify-content: center; flex-shrink: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div role="button" style="display: flex; align-items: center; gap: 12px; min-height: 48px; box-sizing: border-box; padding: 8px 14px;"><span aria-hidden="true" style="width: 32px; height: 32px; flex-shrink: 0; border-radius: 16px; background: var(--tint-sky); display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600;">RI</span><div style="flex: 1; min-width: 0;"><div style="font-size: 16px;">Ravi Iyer</div><div style="font-size: 13px; color: var(--text-meta);">ravi@example.com</div></div><button aria-label="Not a double" style="width: 44px; height: 44px; margin: -6px -14px -6px 0; border: none; background: none; display: flex; align-items: center; justify-content: center; flex-shrink: 0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div></div>
+<p style="margin: 10px 22px 0; font-size: 13px; color: var(--text-meta);">Tap a pair to merge it. The X keeps them as two people.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
+</body>
+</html>

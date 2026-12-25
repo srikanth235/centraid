@@ -434,10 +434,32 @@ fn money_activity_draws_every_variant() {
     );
 }
 
+fn ready(room: &wire::Room) -> &[wire::RoomBlock] {
+    match room.state.as_ref() {
+        Some(wire::room::State::Ready(ready)) => &ready.blocks,
+        other => panic!("not ready: {other:?}"),
+    }
+}
+
+fn rows(room: &wire::Room) -> Vec<wire::RoomRow> {
+    fn walk(blocks: &[wire::RoomBlock], out: &mut Vec<wire::RoomRow>) {
+        for block in blocks {
+            match block.kind.as_ref() {
+                Some(wire::room_block::Kind::Section(section)) => walk(&section.blocks, out),
+                Some(wire::room_block::Kind::Row(row)) => out.push((**row).clone()),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(ready(room), &mut out);
+    out
+}
+
 #[test]
-fn money_matching_pages_draw_the_pair_and_its_two_verbs() {
+fn a_list_of_the_members_items_has_square_marks_no_chevron_and_ink_day_headings() {
     let dir = tempfile::tempdir().expect("dir");
-    let (handle, _) = phone(dir.path(), "lists-match", NOVEMBER);
+    let (handle, _) = phone(dir.path(), "lists-marks", NOVEMBER);
     cmd(
         &handle,
         "account.add",
@@ -446,59 +468,60 @@ fn money_matching_pages_draw_the_pair_and_its_two_verbs() {
     cmd(
         &handle,
         "txn.add",
-        json!({ "id": id(301), "account_id": id(101), "posted_on": "2026-11-14", "amount_minor": -1840, "title": "Corner shop" }),
+        json!({ "id": id(301), "account_id": id(101), "posted_on": "2026-11-24", "amount_minor": -8450, "title": "Market Fresh" }),
     );
+    for (n, kind) in ["Running", "Lap swim", "Rowing"].into_iter().enumerate() {
+        cmd(
+            &handle,
+            "workout.log",
+            json!({ "type": kind, "starts": format!("2026-11-2{n}T07:00:00.000Z"), "ends": format!("2026-11-2{n}T07:30:00.000Z"), "title": format!("{kind} session") }),
+        );
+    }
     cmd(
         &handle,
-        "follow.statement",
-        json!({
-            "origin": { "ref": "match-ref", "label": "Checking", "fills": id(101) },
-            "records": [{ "external_id": "csv:market", "fields": {
-                "title": "Market Stall", "posted_on": "2026-11-14", "amount_minor": -1840 } }],
+        "container.create",
+        json!({ "id": id(201), "kind": "task_list", "title": "Work" }),
+    );
+
+    let money = root(&handle, "money", true).room.expect("money");
+    let merchant = rows(&money)
+        .into_iter()
+        .find(|row| row.title == "Market Fresh")
+        .expect("the transaction");
+    assert!(!merchant.chevron);
+    let Some(wire::room_mark::Kind::Initials(initials)) = merchant.mark.and_then(|mark| mark.kind)
+    else {
+        panic!("a merchant has its initial");
+    };
+    assert!(!initials.round, "a circle is a person");
+    assert!(
+        ready(&money).iter().all(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Section(section)) =>
+                section.tone != wire::RoomTone::Accent as i32,
+            _ => true,
         }),
+        "a day heading is ink"
     );
-    let hand = format!("money/matches/hand/{}", id(301));
-    let candidates = root(&handle, &hand, false);
-    let text = snapshot::render(candidates.room.as_ref().expect("room"));
-    let statement = text
-        .split("candidate/")
-        .nth(1)
-        .and_then(|rest| {
-            rest.split(|c: char| !(c.is_ascii_hexdigit() || c == '-'))
-                .next()
+
+    let health = root(&handle, "health/workouts", false)
+        .room
+        .expect("health");
+    let icons: Vec<String> = rows(&health)
+        .into_iter()
+        .filter(|row| row.title.ends_with("session"))
+        .map(|row| {
+            assert!(!row.chevron, "{}", row.title);
+            match row.mark.and_then(|mark| mark.kind) {
+                Some(wire::room_mark::Kind::Glyph(glyph)) => glyph.icon,
+                other => panic!("a workout has its kind's icon: {other:?}"),
+            }
         })
-        .expect("a candidate row")
-        .to_owned();
-    drawn(
-        &root(&handle, "money/matches", false),
-        "money_match_accounts",
-        &["Checking"],
-    );
-    drawn(
-        &root(
-            &handle,
-            &format!("money/matches/account/{}", id(101)),
-            false,
-        ),
-        "money_match_hands",
-        &["Corner shop", "Checking"],
-    );
-    drawn(
-        &candidates,
-        "money_match_candidates",
-        &["Corner shop", "Market Stall"],
-    );
-    let confirm = root(
-        &handle,
-        &format!("money/matches/confirm/{}/{statement}", id(301)),
-        false,
-    );
-    drawn(
-        &confirm,
-        "money_match_confirm",
-        &["Confirm match", "Dismiss pair", "back"],
-    );
-    let room = confirm.room.as_ref().expect("room");
-    let titles = snapshot::render(room).matches("Review match").count();
-    assert_eq!(titles, 1, "the page names itself once");
+        .collect();
+    assert_eq!(icons, ["Activity", "Water", "Run"]);
+
+    let list = rows(&root(&handle, "reminders", true).room.expect("reminders"))
+        .into_iter()
+        .find(|row| row.title == "Work")
+        .expect("the list");
+    assert!(!list.chevron);
 }

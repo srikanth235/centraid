@@ -29,7 +29,12 @@ fn only_a_grant_a_member_can_change_points_to_settings() {
             let sentence = says(EN, resource, state);
             match state {
                 // A refusal is turned on in Settings; a restriction cannot be, so it never says so.
-                State::Refused => assert!(sentence.contains("Settings"), "{sentence}"),
+                // The notifications line always has the Open Settings key beside it.
+                State::Refused => assert_eq!(
+                    sentence.contains("Settings"),
+                    resource != Resource::Notifications,
+                    "{sentence}"
+                ),
                 State::Restricted => {
                     assert!(!sentence.contains("Settings"), "{sentence}");
                     assert!(sentence.contains("does not allow"), "{sentence}");
@@ -46,7 +51,7 @@ fn only_a_grant_a_member_can_change_points_to_settings() {
 
 #[test]
 fn a_limited_grant_says_what_it_costs_that_resource() {
-    assert!(says(EN, Resource::Photos, State::Limited).contains("selected"));
+    assert!(says(EN, Resource::Photos, State::Limited).contains("only the photos you chose"));
     assert!(says(EN, Resource::Calendar, State::Limited).contains("full calendar access"));
     assert!(says(EN, Resource::Contacts, State::Limited).contains("only the contacts you chose"));
     assert!(says(EN, Resource::Reminders, State::Limited).contains("full access"));
@@ -104,12 +109,12 @@ fn alert_facts_say_the_one_line_that_matters_and_nothing_when_all_is_well() {
     assert_eq!(facts(P::Granted, false, false).line(en), None);
     assert_eq!(
         facts(P::Denied, true, true).line(en).as_deref(),
-        Some("Notifications are off. Turn them on in Settings."),
+        Some("Notifications are off."),
         "a refusal outranks the limits"
     );
     assert_eq!(
         facts(P::Granted, true, true).line(en).as_deref(),
-        Some("The Reminders channel is off. Turn it on in Settings."),
+        Some("The Reminders channel is off."),
     );
     assert_eq!(
         facts(P::Granted, true, false).line(en).as_deref(),

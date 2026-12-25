@@ -603,11 +603,16 @@ impl CoreDoor {
 
             let answer = match answer {
                 Ok(ans) => ans,
-                Err(err) => return Ok(Some(CheckError::Other(format!("{command}: {err}")))),
+                Err(err) => {
+                    return Ok(Some(CheckError::Other(match mode {
+                        ExecutionMode::Preview { .. } => format!("{command}: {err}"),
+                        ExecutionMode::Commit { .. } => err.sentence(),
+                    })));
+                }
             };
             if answer.status != wire::ActStatus::Executed as i32 {
                 let reason = if answer.reason.is_empty() {
-                    format!("{command} was refused")
+                    centraid_vault::error::COULD_NOT_SAVE.to_owned()
                 } else {
                     answer.reason
                 };
@@ -1140,7 +1145,7 @@ impl CoreDoor {
 
             match res {
                 Ok(committed) => {
-                    changes.tables_changed(&committed.tables);
+                    changes.committed(&committed.tables);
                     let (entities, receipts) = committed.value;
                     let (undo, complete) =
                         super::changes::undo(receipts, &committed.settled_entities);
@@ -1166,7 +1171,11 @@ impl CoreDoor {
         }
         if let Some(reason) = refused_reason {
             return Ok(DetailedCommit {
-                outcome: CommitOutcome::Refused { line: reason },
+                outcome: CommitOutcome::Refused {
+                    line: centraid_vault::error::member_sentence(&reason)
+                        .unwrap_or(centraid_vault::error::COULD_NOT_SAVE)
+                        .to_owned(),
+                },
                 undo: Vec::new(),
                 complete_undo: false,
             });

@@ -1,7 +1,5 @@
-//! What an app's search draws for its results: Photos says why a photograph is a result when its
-//! title does not (a caption match stays a tile, a label match is a row with one reason, a note is
-//! named only when a live note of the photograph's own carries the words, an earlier-version row
-//! carries the line alone), and Chats lists the chats found as the chats list does.
+//! What an app's search draws for its results: Photos shows every photo found as a tile, whatever
+//! matched, and an earlier version as a line; Chats lists the chats found as the chats list does.
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::Handle;
@@ -19,7 +17,7 @@ const PNG: &[u8] = &[
     0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
-fn add_photo(handle: &Handle, title: &str, salt: u8) -> (String, String) {
+pub fn add_photo(handle: &Handle, title: &str, salt: u8) -> (String, String) {
     let mut bytes = PNG.to_vec();
     bytes.push(salt);
     let staged = stage_bytes(handle, "image/png", &bytes);
@@ -42,8 +40,11 @@ fn made(handle: &Handle, name: &str, input: serde_json::Value) -> String {
         .to_owned()
 }
 
-fn searched(handle: &Handle, key: &str, term: &str) -> String {
-    let root = open(handle, key);
+pub fn searched(handle: &Handle, key: &str, term: &str) -> String {
+    searched_from(handle, &open(handle, key), term)
+}
+
+pub fn searched_from(handle: &Handle, root: &wire::RoomShown, term: &str) -> String {
     let field = |shown: &wire::RoomShown| {
         shown
             .room
@@ -53,7 +54,7 @@ fn searched(handle: &Handle, key: &str, term: &str) -> String {
             .selector_id
             .clone()
     };
-    let opened = last(send(handle, &root, tap(&field(&root))));
+    let opened = last(send(handle, root, tap(&field(root))));
     let input = field(&opened);
     let mut shown = last(send(handle, &opened, text_change(&input, 1, term)));
     for _ in 0..200 {
@@ -80,7 +81,7 @@ fn row_of<'a>(text: &'a str, title: &str) -> &'a str {
 }
 
 #[test]
-fn a_label_or_a_notes_own_words_is_one_reason_and_an_earlier_version_is_the_line_alone() {
+fn a_photo_found_by_its_album_tag_or_note_is_a_tile_and_an_earlier_version_is_a_line() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "photo-search");
     let (sunset, _) = add_photo(&handle, "Sunset", 1);
@@ -124,19 +125,9 @@ fn a_label_or_a_notes_own_words_is_one_reason_and_an_earlier_version_is_the_line
     );
 
     let text = searched(&handle, "photos", "lisbon");
-    assert!(
-        row_of(&text, "Sunset").contains("meta=\"Photo · In ⟦Lisbon⟧\""),
-        "{text}"
-    );
-    assert!(
-        row_of(&text, "Dusk").contains("meta=\"Photo · Tagged ⟦lisbon⟧\""),
-        "{text}"
-    );
-    assert!(
-        row_of(&text, "IMG_0043")
-            .contains("meta=\"Photo · Note: …flights for ⟦Lisbon⟧ in May and the…\""),
-        "{text}"
-    );
+    for found in [&sunset, &dusk, &noted] {
+        assert!(text.contains(&format!("#tile/{found}")), "{text}");
+    }
     let earlier = row_of(&text, "Harbour");
     assert!(
         earlier.contains("meta=\"In an earlier version\""),
@@ -172,13 +163,17 @@ fn a_caption_only_match_stays_a_tile_with_no_note_reason() {
 fn a_chat_search_lists_the_chats_as_the_list_does_and_a_miss_says_so() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "chat-search");
+    let mut thread = String::new();
     for (key, question) in [("one", "gym membership question"), ("two", "plan the trip")] {
-        command(
+        thread = command(
             &handle,
             "thread.save_turn",
             json!({ "turn": { "question": { "text": question }, "answer": { "outcome": "answered", "text": "ok" } } }),
             key,
-        );
+        )["thread_id"]
+            .as_str()
+            .expect("the chat's id")
+            .to_owned();
     }
 
     let found = searched(&handle, "chat/threads", "gym");
@@ -192,8 +187,21 @@ fn a_chat_search_lists_the_chats_as_the_list_does_and_a_miss_says_so() {
     assert!(found.contains("Ask about “gym”"), "{found}");
     assert!(found.contains("Chat settings"), "{found}");
 
+    command(
+        &handle,
+        "thread.save_turn",
+        json!({ "thread_id": thread, "turn": { "question": { "text": "and a hotel near Belém" }, "answer": { "outcome": "answered", "text": "ok" } } }),
+        "later",
+    );
+    let found = searched(&handle, "chat/threads", "hotel");
+    let row = row_of(&found, "plan the trip");
+    assert!(
+        row.contains("and a ⟦hotel⟧ near Belém"),
+        "the words that were found are shown: {found}"
+    );
+
     let missed = searched(&handle, "chat/threads", "tax");
-    assert!(missed.contains("No chats match “tax”."), "{missed}");
+    assert!(missed.contains("Nothing matches “tax”."), "{missed}");
     assert!(missed.contains("Ask about “tax”"), "{missed}");
     assert!(missed.contains("Chat settings"), "{missed}");
     assert!(!missed.contains("row #search/hit"), "{missed}");
@@ -215,8 +223,141 @@ fn searching_a_hash_tag_finds_the_notes_with_that_tag_and_a_heading_is_not_one()
     );
     let text = searched(&handle, "notes", "#lisbon");
     assert!(
-        row_of(&text, "Packing").contains("snippet=\"Tagged lisbon\""),
+        row_of(&text, "Packing").contains("snippet=\"Tagged ⟦lisbon⟧\""),
         "{text}"
     );
     assert!(!text.contains("Heading only"), "{text}");
+}
+
+#[test]
+fn a_search_from_any_tab_of_an_app_finds_the_same_things_and_a_miss_says_so() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "tab-search");
+    add_photo(&handle, "Harbour", 1);
+    made(
+        &handle,
+        "note.create",
+        json!({ "title": "Harbour walk", "body": "Low tide", "format": "plain" }),
+    );
+    command(
+        &handle,
+        "container.create",
+        json!({ "kind": "calendar", "title": "Harbour club" }),
+        "calendar",
+    );
+    made(&handle, "person.add", json!({ "title": "Harbour master" }));
+    made(
+        &handle,
+        "account.add",
+        json!({ "title": "Harbour bank", "type": "checking", "currency": "USD" }),
+    );
+    for key in [
+        "photos/collections",
+        "notes/journal",
+        "notes/notebooks",
+        "calendar/calendars",
+        "people/touch",
+        "money/spending",
+        "money/cashflow",
+    ] {
+        let found = searched(&handle, key, "harbour");
+        assert!(
+            found.contains(&format!("key=\"{key}\"")) && found.contains("Harbour"),
+            "{key}: {found}"
+        );
+        assert!(!found.contains("Nothing matches"), "{key}: {found}");
+        let missed = searched(&handle, key, "zzyzx");
+        assert!(missed.contains("Nothing matches"), "{key}: {missed}");
+    }
+}
+
+#[test]
+fn a_workout_is_found_by_the_name_on_screen_its_kind_and_its_own_title() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "workout-search");
+    command(
+        &handle,
+        "workout.log",
+        json!({ "type": "run", "starts": "2026-11-25T23:10:00.000Z", "offset_min": 840 }),
+        "unnamed",
+    );
+    command(
+        &handle,
+        "workout.log",
+        json!({ "type": "ride", "starts": "2026-11-24T07:00:00.000Z", "title": "Race day" }),
+        "named",
+    );
+    command(
+        &handle,
+        "workout.log",
+        json!({ "type": "walk", "starts": "2026-11-22T12:00:00.000Z", "offset_min": -300 }),
+        "abroad",
+    );
+    let list = rendered(&open(&handle, "health/workouts"));
+    assert!(list.contains("Morning walk"), "{list}");
+    for (term, day, other) in [
+        ("after", "Today", "Race day"),
+        ("run", "Today", "Race day"),
+        ("26 Nov", "Today", "Race day"),
+        ("race", "24 Nov", "Afternoon run"),
+        ("morning", "22 Nov", "Afternoon run"),
+    ] {
+        let found = searched(&handle, "health/workouts", term);
+        let found = found.replace(['⟦', '⟧'], "");
+        let row = found
+            .lines()
+            .find(|line| line.contains("row #search/hit"))
+            .unwrap_or_else(|| panic!("{term}: {found}"));
+        assert!(row.contains(day), "{term}: {row}");
+        assert!(!found.contains(other), "{term}: {found}");
+    }
+}
+
+#[test]
+fn a_corrected_search_says_so_under_the_title_and_nowhere_else() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "corrected-search");
+    made(
+        &handle,
+        "note.create",
+        json!({ "title": "Dentist on Tuesday", "body": "Ask about the crown", "format": "plain" }),
+    );
+    for key in ["notes", "home"] {
+        let found = searched(&handle, key, "dentsit");
+        assert!(
+            found.contains("subtitle=\"Including results for “dentist”\""),
+            "{key}: {found}"
+        );
+        assert_eq!(found.matches("Including results").count(), 1, "{key}");
+        let exact = searched(&handle, key, "crown");
+        assert!(!exact.contains("Including results"), "{key}: {exact}");
+    }
+}
+
+#[test]
+fn a_search_takes_the_filter_and_the_plus_away_in_every_app() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "search-keys");
+    made(
+        &handle,
+        "note.create",
+        json!({ "title": "Alfama", "body": "" }),
+    );
+    for key in [
+        "notes",
+        "people",
+        "docs",
+        "money",
+        "reminders",
+        "calendar",
+        "health",
+        "health/trends",
+    ] {
+        let page = searched(&handle, key, "alfama");
+        let keys: Vec<&str> = page
+            .lines()
+            .filter(|line| line.trim_start().starts_with("key "))
+            .collect();
+        assert!(keys.is_empty(), "{key}: {keys:?}");
+    }
 }

@@ -47,13 +47,13 @@ centraid-gateway health --data-dir <dir>            # what it holds
 # on the Mac the phone is attached to, for the night's window
 log collect --device --start "<yesterday 18:00>" --output centraid-night.logarchive
 log show centraid-night.logarchive --predicate 'process == "Centraid" OR process == "nsurlsessiond"' \
-  | grep -E 'dev.centraid.uploads|dev.centraid.upload-pass|dev.centraid.sync-pass' > centraid-night.txt
+  | grep -E 'org.centraid.uploads|org.centraid.upload-pass|org.centraid.sync-pass' > centraid-night.txt
 ```
 
 To exercise the processing window by hand during development (not a substitute for the night):
 
 ```
-(lldb) e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"dev.centraid.upload-pass"]
+(lldb) e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"org.centraid.upload-pass"]
 ```
 
 ### 3 — the fresh phone
@@ -76,7 +76,7 @@ mobile/maestro/evidence/backup/<device>-<osVersion>-restore.json
 - `*-night.json`: `{device, osVersion, build, taken: {photos, videos}, confirmedAtOpen, contentTotalAtOpen, waitingICloud, lastAckMs, lastSnapshotMs, gatewayObjectsBefore, gatewayObjectsAfter, sessionRelaunches, processingWindows, batteryDelta}`
 - `*-restore.json`: `{device, osVersion, build, rowsAtSeconds, gridCompleteAtSeconds, originalAtSeconds, originalVerified, oldPhoneRefused}`
 
-`batteryDelta` is Settings → Battery → Centraid on iOS and `adb shell dumpsys batterystats --charged dev.centraid` on Android, for the run's window. `sessionRelaunches` and `processingWindows` are counted from `centraid-night.txt` above.
+`batteryDelta` is Settings → Battery → Centraid on iOS and `adb shell dumpsys batterystats --charged org.centraid` on Android, for the run's window. `sessionRelaunches` and `processingWindows` are counted from `centraid-night.txt` above.
 
 ## Where the result lands
 

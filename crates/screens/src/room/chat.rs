@@ -1,6 +1,6 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::action::MAX_TARGETS;
-use centraid_domain::apps::{chat as reads, entity as entity_reads};
+use centraid_domain::apps::{cards, chat as reads};
 use centraid_domain::read::Args;
 use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
@@ -12,6 +12,7 @@ use super::chat_stored::{self, Parts};
 use super::door::Door;
 use super::form::{self, Explicit, Save};
 use super::frame::{Frame, room};
+use super::item_menu::ItemMenu;
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
@@ -24,7 +25,7 @@ const THREADS_FROM: &str = "chat/threads/from/";
 const SETTINGS: &str = "chat/settings";
 const DELETE_ALL: &str = "chat/threads/delete-all";
 const REMOVE_MODEL: &str = "chat/settings/remove-model";
-pub const CONCEPTS: &str = "chat/concepts";
+pub const TRASH: &str = "chat/trash";
 
 const EN: Locale = Locale::En;
 const THREAD_TITLE_MAX_CHARS: usize = 60;
@@ -36,7 +37,6 @@ pub fn registry() -> Registry {
         .exact(THREADS, || Box::new(DrawerRoom::default()))
         .exact(SETTINGS, || Box::new(ChatSettingsRoom))
         .exact(REMOVE_MODEL, || Box::new(RemoveModelConfirm::default()))
-        .exact(CONCEPTS, || Box::new(ConceptsRoom))
         .exact(DELETE_ALL, || Box::new(DeleteAllConfirm::default()))
         .with(Box::new(|key| {
             if let Some(id) = key
@@ -47,20 +47,6 @@ pub fn registry() -> Registry {
                     loaded: 0,
                     current: Some(id.to_owned()),
                 }));
-            }
-            if let Some(rest) = key.strip_prefix("chat/concept/") {
-                if let Some(id) = rest.strip_suffix("/rename") {
-                    return Some(Box::new(ConceptRenameForm::new(id.to_owned())));
-                }
-                if let Some((from, into)) = rest.split_once("/merge/") {
-                    return Some(Box::new(ConceptMergeConfirm {
-                        from: from.to_owned(),
-                        into: into.to_owned(),
-                    }));
-                }
-                if let Some(id) = rest.strip_suffix("/merge") {
-                    return Some(Box::new(ConceptMergePick { id: id.to_owned() }));
-                }
             }
             if let Some(id) = key
                 .strip_prefix("chat/")
@@ -75,7 +61,7 @@ pub fn registry() -> Registry {
             }
             if let Some(thread_id) = key.strip_prefix("chat/")
                 && !thread_id.is_empty()
-                && !matches!(thread_id, "threads" | "clear" | "concepts" | "settings")
+                && !matches!(thread_id, "threads" | "clear" | "settings" | "trash")
                 && !thread_id.contains('/')
             {
                 return Some(Box::new(ThreadDetailRoom {
@@ -231,10 +217,7 @@ fn day_and_time(door: &dyn Door, day: &str, time: &str) -> String {
     if day.is_empty() {
         return String::new();
     }
-    with_time(
-        &crate::kit::civil::relative_day(EN, day, &door.today()),
-        time,
-    )
+    with_time(&crate::kit::civil::short(EN, day, &door.today()), time)
 }
 
 fn with_time(day: &str, time: &str) -> String {
@@ -379,7 +362,6 @@ fn chat_frame(
     frame
 }
 
-/// Rename, Pin or Unpin, and Delete for one saved chat. Deleting the chat on screen leaves it for a new one.
 fn thread_menu(
     sel: &mut Sel,
     id: &str,
@@ -387,48 +369,33 @@ fn thread_menu(
     pinned: bool,
     leaves: bool,
 ) -> wire::RoomMenu {
-    let mut rename = blocks::menu_item(
-        sel,
-        &format!("{id}/rename"),
-        &words::rename_action(EN),
-        Handler::Open(format!("chat/{thread}/rename")),
-    );
-    rename.icon = "Pencil".to_owned();
-    let mut pin = blocks::menu_item(
-        sel,
-        &format!("{id}/pin"),
-        &if pinned {
-            words::unpin(EN)
-        } else {
-            words::pin(EN)
-        },
-        Handler::Act(Act::new(
-            if pinned {
-                "flag.clear/starred"
-            } else {
-                "flag.set/starred"
-            },
-            json!({"ids":[thread],"flag":"starred"}),
-        )),
-    );
-    pin.icon = "Pin".to_owned();
+    let pin = if pinned {
+        ("flag.clear/starred", words::unpin(EN))
+    } else {
+        ("flag.set/starred", words::pin(EN))
+    };
     let mut trash = Act::new("entity.trash", json!({ "ids": [thread] }));
     if leaves {
         trash = trash.then_replace(CHAT);
     }
-    let mut delete = blocks::menu_item(
-        sel,
-        &format!("{id}/delete"),
-        &words::delete_chat(EN),
-        Handler::Act(trash),
-    );
-    delete.destructive = true;
-    delete.icon = "Trash".to_owned();
-    blocks::menu(
-        id,
-        vec![blocks::menu_section("", vec![rename, pin, delete])],
-        sel,
-    )
+    ItemMenu::new(sel, id, thread)
+        .own(
+            "rename",
+            &words::rename_action(EN),
+            "Pencil",
+            Handler::Open(format!("chat/{thread}/rename")),
+        )
+        .own(
+            "pin",
+            &pin.1,
+            "Pin",
+            Handler::Act(Act::new(
+                pin.0,
+                json!({ "ids": [thread], "flag": "starred" }),
+            )),
+        )
+        .trash(Handler::Act(trash))
+        .build()
 }
 
 #[derive(Default)]
@@ -520,6 +487,7 @@ fn thread_block(
 ) -> wire::RoomBlock {
     let earlier = history.is_some_and(|history| history.earlier);
     assist.prepare(b.door);
+    assist.restore_draft(b);
     messages.extend(assist.messages(b));
     assist.decorate(
         &mut b.sel,
@@ -558,44 +526,76 @@ fn thread_block(
     )))
 }
 
-/// The chats a search found, as the chats list draws them: the title and when it last moved.
+/// The chats a search found, as the chats list draws them: the title, when it last moved and the
+/// words that were found in it.
 fn thread_hits(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
-    let hits: Vec<_> = b.ui.search_hits().to_vec();
+    let hits: Vec<_> =
+        b.ui.search_hits()
+            .iter()
+            .filter(|hit| hit.entity == "thread")
+            .cloned()
+            .collect();
+    let mut threads = BTreeMap::new();
+    for batch in hits.chunks(cards::BATCH) {
+        let ids: Vec<String> = batch.iter().map(|hit| hit.id.clone()).collect();
+        if let Ok(found) = b.run(&reads::THREADS_OF, &cards::args(&ids)) {
+            threads.extend(found.rows.into_iter().map(|row| (row.id.clone(), row)));
+        }
+    }
     let mut rows = Vec::new();
-    for hit in hits.iter().filter(|hit| hit.entity == "thread") {
-        let Ok(found) = b.run(&reads::THREAD_BY_ID, &Args::new().text("id", &hit.id)) else {
+    let mut today = Vec::new();
+    for hit in hits {
+        let Some(thread) = threads.remove(&hit.id) else {
             continue;
         };
-        let Some(thread) = found.rows.into_iter().next() else {
-            continue;
-        };
-        let meta = ago(b.door, &thread.updated_at);
-        let mut row = blocks::row(
+        let row = blocks::row(
             &mut b.sel,
             &format!("search/hit/{}", hit.id),
             &thread.title,
             Handler::OpenSearchResult(format!("chat/{}", hit.id)),
         )
-        .meta(&meta)
         .build();
-        row.title_highlights = hit
-            .title_highlights
-            .iter()
-            .map(|r| wire::RoomHighlight {
-                start: r.start,
-                length: r.length,
-            })
-            .collect();
-        rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(row))));
+        rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(
+            dated_hit(b.door, &row, &thread.at, &hit),
+        ))));
+        if day_section(b.door, &thread.at) == 0 {
+            today.push((row, thread.at, hit));
+        }
     }
     if rows.is_empty() {
         return Vec::new();
+    }
+    if !today.is_empty() {
+        b.clock(move |door, room| {
+            for (row, at, hit) in &today {
+                if let Some(drawn) = blocks::row_of(room, &row.selector_id) {
+                    let said = dated_hit(door, row, at, hit);
+                    drawn.meta = said.meta;
+                    drawn.meta_highlights = said.meta_highlights;
+                }
+            }
+        });
     }
     let mut section = blocks::section(&mut b.sel, "search/section/rows", "").blocks(rows);
     if b.ui.search_next().is_some() {
         section = section.next_page(&mut b.sel, "search/more");
     }
     vec![section.into_block()]
+}
+
+fn dated_hit(
+    door: &dyn Door,
+    row: &wire::RoomRow,
+    at: &str,
+    hit: &centraid_search::Target,
+) -> wire::RoomRow {
+    search_view::explained(
+        wire::RoomRow {
+            meta: ago(door, at),
+            ..row.clone()
+        },
+        hit,
+    )
 }
 
 /// CHAT'S LIST OF CHATS, drawn over the current conversation: search, New chat, then the chats by
@@ -834,29 +834,49 @@ impl RoomScreen for ChatSettingsRoom {
                     ])
                     .into_block(),
             );
-            blocks_out.push(blocks::quiet(&words::model_note(EN)));
+            blocks_out.push(blocks::footnote(&words::model_note(EN)));
         }
+        let trashed = match super::trash::count(b, "chat") {
+            Ok(count) => count,
+            Err(refused) => {
+                return room(wire::RoomKind::PushedPage, SETTINGS)
+                    .title(&words::settings_title(EN))
+                    .back(&mut b.sel, &words::title(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let mut trash = blocks::row(
+            &mut b.sel,
+            "settings/trash",
+            &shared::trash_entry(EN),
+            Handler::Open(TRASH.to_owned()),
+        );
+        if trashed > 0 {
+            trash = trash.trailing(&trashed.to_string(), wire::RoomTone::Neutral);
+        }
+        let mut chats = vec![trash.chevron().into_block()];
         let any_chat = b
             .run(&reads::THREADS, &Args::new())
             .is_ok_and(|page| !page.rows.is_empty());
         if any_chat {
-            blocks_out.push(
-                blocks::section(&mut b.sel, "settings/chats", &words::chats_section(EN))
-                    .blocks([blocks::row(
-                        &mut b.sel,
-                        "settings/delete-all",
-                        &words::delete_all_chats(EN),
-                        Handler::Open(DELETE_ALL.to_owned()),
-                    )
-                    .destructive()
-                    .into_block()])
-                    .into_block(),
+            chats.push(
+                blocks::row(
+                    &mut b.sel,
+                    "settings/delete-all",
+                    &words::delete_all_chats(EN),
+                    Handler::Open(DELETE_ALL.to_owned()),
+                )
+                .destructive()
+                .into_block(),
             );
-            blocks_out.push(blocks::quiet(&words::chats_note(EN)));
         }
-        if blocks_out.is_empty() {
-            blocks_out.push(blocks::quiet(&words::settings_empty(EN)));
-        }
+        blocks_out.push(
+            blocks::section(&mut b.sel, "settings/chats", &words::chats_section(EN))
+                .blocks(chats)
+                .into_block(),
+        );
+        blocks_out.push(blocks::footnote(&words::chats_note(EN)));
         room(wire::RoomKind::PushedPage, SETTINGS)
             .title(&words::settings_title(EN))
             .back(&mut b.sel, &words::title(EN))
@@ -1556,7 +1576,7 @@ impl RoomScreen for ThreadRenameForm {
             THREAD_TITLE_MAX_CHARS,
         )
         .build();
-        let dirty = b.ui.fields.value("title").unwrap_or("") != self.original;
+        let named = b.ui.fields.value("title").unwrap_or("").trim().to_owned();
         let save = form::explicit(
             &mut b.sel,
             Explicit {
@@ -1564,8 +1584,8 @@ impl RoomScreen for ThreadRenameForm {
                 save: Handler::Tag("chat:rename".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Back,
-                save_enabled: true,
-                dirty,
+                save_enabled: !named.is_empty(),
+                dirty: named != self.original,
                 drafted: false,
             },
         );
@@ -1615,298 +1635,6 @@ fn all_thread_ids(b: &mut Build<'_>) -> Result<Vec<String>, super::door::Refused
     }
 }
 
-struct ConceptsRoom;
-
-impl RoomScreen for ConceptsRoom {
-    fn key(&self) -> String {
-        CONCEPTS.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let touch_kinds = b
-            .run(
-                &reads::CONCEPTS_BY_KIND,
-                &Args::new().text("kind", "touch_kind"),
-            )
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        let relations = b
-            .run(
-                &reads::CONCEPTS_BY_KIND,
-                &Args::new().text("kind", "relation"),
-            )
-            .map(|a| a.rows)
-            .unwrap_or_default();
-
-        let make_rows = |sel: &mut Sel, list: &[reads::ConceptRow]| -> Vec<wire::RoomBlock> {
-            list.iter()
-                .map(|c| {
-                    let menu = blocks::menu(
-                        &format!("concept/{}/menu", c.id),
-                        vec![blocks::menu_section(
-                            "",
-                            vec![
-                                blocks::menu_item(
-                                    sel,
-                                    &format!("concept/{}/rename", c.id),
-                                    &words::concept_rename(EN),
-                                    Handler::Open(format!("chat/concept/{}/rename", c.id)),
-                                ),
-                                blocks::menu_item(
-                                    sel,
-                                    &format!("concept/{}/merge", c.id),
-                                    &words::concept_merge(EN),
-                                    Handler::Open(format!("chat/concept/{}/merge", c.id)),
-                                ),
-                            ],
-                        )],
-                        sel,
-                    );
-                    blocks::row(
-                        sel,
-                        &format!("concept/{}", c.id),
-                        &c.title,
-                        Handler::Open(format!("chat/concept/{}/rename", c.id)),
-                    )
-                    .menu(menu)
-                    .into_block()
-                })
-                .collect()
-        };
-
-        let touch_rows = make_rows(&mut b.sel, &touch_kinds);
-        let rel_rows = make_rows(&mut b.sel, &relations);
-        let mut blocks_out = Vec::new();
-        if !touch_rows.is_empty() {
-            blocks_out.push(
-                blocks::section(
-                    &mut b.sel,
-                    "section/touch_kinds",
-                    &words::touch_kinds_heading(EN),
-                )
-                .blocks(touch_rows)
-                .into_block(),
-            );
-        }
-        if !rel_rows.is_empty() {
-            blocks_out.push(
-                blocks::section(
-                    &mut b.sel,
-                    "section/relations",
-                    &words::relations_heading(EN),
-                )
-                .blocks(rel_rows)
-                .into_block(),
-            );
-        }
-
-        room(wire::RoomKind::PushedPage, CONCEPTS)
-            .title(&words::concepts_title(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .ready(blocks_out)
-            .build()
-    }
-}
-
-struct ConceptRenameForm {
-    id: String,
-    loaded: bool,
-    original: String,
-}
-
-impl ConceptRenameForm {
-    fn new(id: String) -> Self {
-        Self {
-            id,
-            loaded: false,
-            original: String::new(),
-        }
-    }
-}
-
-impl RoomScreen for ConceptRenameForm {
-    fn key(&self) -> String {
-        format!("chat/concept/{}/rename", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if !self.loaded {
-            if let Ok(ans) = b.run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
-                && let Some(meta) = ans.rows.into_iter().next()
-            {
-                b.ui.fields.get_or("name", &meta.title);
-                self.original = meta.title;
-            }
-            self.loaded = true;
-        }
-        let field = form::text(
-            &mut b.sel,
-            &mut b.ui.fields,
-            "name",
-            &words::concept_name_label(EN),
-            wire::RoomTextKind::Line,
-            "",
-            40,
-        )
-        .build();
-        let dirty = b.ui.fields.value("name").unwrap_or("") != self.original;
-        let save = form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &shared::kit_save(EN),
-                save: Handler::Tag("concept:rename".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-                save_enabled: true,
-                dirty,
-                drafted: false,
-            },
-        );
-        let form_block = form::form(vec![field], Vec::new(), Save::Explicit(save));
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::concept_rename_title(EN))
-            .ready(vec![form_block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "concept:rename" {
-            return Outcome::default();
-        }
-        let name =
-            e.ui.fields
-                .value("name")
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
-        if name.is_empty() {
-            return Outcome::refuse(&shared::write_refused(EN));
-        }
-        match e.door.act(&Act::new(
-            "entity.retitle",
-            json!({ "id": self.id, "title": name }),
-        )) {
-            Ok(_) => Outcome::pop(),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
-    }
-}
-
-struct ConceptMergePick {
-    id: String,
-}
-
-impl RoomScreen for ConceptMergePick {
-    fn key(&self) -> String {
-        format!("chat/concept/{}/merge", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let kind = b
-            .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|m| m.kind)
-            .unwrap_or_else(|| "touch_kind".to_owned());
-        let siblings = b
-            .run(&reads::CONCEPTS_BY_KIND, &Args::new().text("kind", &kind))
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        let rows: Vec<wire::RoomBlock> = siblings
-            .iter()
-            .filter(|c| c.id != self.id)
-            .map(|c| {
-                blocks::row(
-                    &mut b.sel,
-                    &format!("target/{}", c.id),
-                    &c.title,
-                    Handler::Open(format!("chat/concept/{}/merge/{}", self.id, c.id)),
-                )
-                .into_block()
-            })
-            .collect();
-        room(wire::RoomKind::PushedPage, &self.key())
-            .title(&words::concept_merge_pick_title(EN))
-            .back(&mut b.sel, &words::concepts_title(EN))
-            .ready(vec![
-                blocks::section(
-                    &mut b.sel,
-                    "section/targets",
-                    &words::concept_merge_pick_title(EN),
-                )
-                .blocks(rows)
-                .into_block(),
-            ])
-            .build()
-    }
-}
-
-struct ConceptMergeConfirm {
-    from: String,
-    into: String,
-}
-
-impl RoomScreen for ConceptMergeConfirm {
-    fn key(&self) -> String {
-        format!("chat/concept/{}/merge/{}", self.from, self.into)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let from_title = b
-            .run(
-                &entity_reads::META_BY_ID,
-                &Args::new().text("id", &self.from),
-            )
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|m| m.title)
-            .unwrap_or_else(|| self.from.clone());
-        let into_title = b
-            .run(
-                &entity_reads::META_BY_ID,
-                &Args::new().text("id", &self.into),
-            )
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|m| m.title)
-            .unwrap_or_else(|| self.into.clone());
-        let body = fill(
-            &words::concept_merge_body(EN),
-            &[("from", &from_title), ("into", &into_title)],
-        );
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &words::concept_merge_title(EN),
-                body: &body,
-                warning: "",
-                confirm_label: &words::concept_merge_confirm(EN),
-                confirm: Handler::Tag("concept:merge".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::concept_merge_title(EN))
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag != "concept:merge" {
-            return Outcome::default();
-        }
-        match e.door.act(&Act::new(
-            "concept.merge",
-            json!({ "from": self.from, "into": self.into }),
-        )) {
-            Ok(_) => Outcome::replace(CONCEPTS),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
-    }
-}
-
 #[cfg(test)]
 mod scope_tests {
     use super::*;
@@ -1938,7 +1666,8 @@ mod scope_tests {
         let mut ui = super::super::ui::Ui::default();
         let mut build = Build::new(&mut ui, &NoReader, 1);
         history.load(&mut build, "thread", i64::MAX, 1).unwrap();
-        let (_, reads, _, failed) = build.into_parts();
+        let parts = build.into_parts();
+        let (reads, failed) = (parts.reads, parts.read_failed);
         assert!(!failed);
         for table in ["message", "message_part", "entity"] {
             assert!(reads.intersects([table]));

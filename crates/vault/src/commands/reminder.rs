@@ -22,7 +22,7 @@ use rusqlite::{Connection, OptionalExtension};
 use crate::alerts::{ReminderRow, TARGET_KINDS};
 use crate::commands::entity::lookup_live;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
-use crate::error::{Result, VaultError};
+use crate::error::Result;
 use crate::model::Kind;
 
 /// The longest lead a reminder takes: a year, in minutes.
@@ -49,7 +49,7 @@ pub fn refusal(
 ) -> Result<Option<String>> {
     if !(-MAX_OFFSET_MIN..=MAX_OFFSET_MIN).contains(&offset_min) {
         return Ok(Some(
-            "a reminder must be within a year of the event or task".to_owned(),
+            "Choose a reminder time within a year of the event or task.".to_owned(),
         ));
     }
     let found = match lookup_live(connection, entity_id)? {
@@ -129,7 +129,7 @@ pub fn refusal(
                 }
                 Some((label, kind)) if kind != "date" => {
                     return Ok(Some(format!(
-                        "“{label}” is not a date field of “{title}”: only a date can be reminded"
+                        "“{label}” isn’t a date field. Choose a date field."
                     )));
                 }
                 Some(_) => {}
@@ -147,9 +147,7 @@ pub fn refusal(
             |row| row.get(0),
         )?;
         if !dated {
-            return Ok(Some(format!(
-                "“{title}” has no due date: a reminder counts back from one"
-            )));
+            return Ok(Some(format!("Add a due date to “{title}” first.")));
         }
     }
     if found.kind == Kind::Document {
@@ -159,9 +157,7 @@ pub fn refusal(
             |row| row.get(0),
         )?;
         if !dated {
-            return Ok(Some(format!(
-                "“{title}” has no expiry date: a reminder counts back from one"
-            )));
+            return Ok(Some(format!("Add an expiry date to “{title}” first.")));
         }
     }
     let held: bool = connection.query_row(
@@ -202,10 +198,7 @@ pub fn add(
     offset_min: i64,
 ) -> Result<String> {
     if let Some(sentence) = refusal(ctx.connection(), entity_id, date_id, field_id, offset_min)? {
-        return Err(VaultError::InvalidInput {
-            name: "reminder".to_owned(),
-            detail: sentence,
-        });
+        return Err(crate::error::VaultError::Refused { sentence });
     }
     let id = ctx.next_id();
     ctx.connection().execute(

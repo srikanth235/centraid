@@ -12,9 +12,14 @@ struct ChatMessageEnvironment {
 
 /// ONE MESSAGE, AS THE PARTS SAY (`ChatMessageParts`): the member's question in a tinted bubble, or the
 /// answer as prose at the full width with the work line above it and the sources and actions under it.
-struct ChatMessageView: View {
+struct ChatMessageView: View, Equatable {
     let message: Centraid_Core_V1_RoomChatMessage
     let env: ChatMessageEnvironment
+
+    /// Every message stays laid out, so one that did not change is not drawn again for each word of an answer.
+    nonisolated static func == (one: Self, other: Self) -> Bool {
+        one.message == other.message && one.env.dictating == other.env.dictating
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -310,10 +315,11 @@ struct ChatEditField: View {
     @State private var text = ""
     @State private var sync = RoomTextSync()
     @FocusState private var focused: Bool
+    @Environment(\.roomTyping) private var typing
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            TextField("", text: $text, axis: .vertical)
+            TextField("", text: $text.onTyping(edited), axis: .vertical)
                 .kitScaledFont(16)
                 .foregroundStyle(Surface.ink)
                 .lineLimit(1...8)
@@ -330,19 +336,27 @@ struct ChatEditField: View {
         .padding(.horizontal, 14)
         .padding(.top, 10)
         .padding(.bottom, 8)
-        .background(Surface.plainPage, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(Surface.page, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Surface.ink, lineWidth: 1.5))
         .onAppear {
-            text = edit.draft.value
+            if let held = typing?.fields[edit.textSelectorID] { sync = held }
+            let shown = sync.appear(remoteValue: edit.draft.value, acceptedSeq: edit.draft.acceptedSeq)
+            text = shown.text
+            typing?.fields[edit.textSelectorID] = sync
+            if let again = shown.again { callbacks.change(edit.textSelectorID, again, .text(shown.text)) }
             focused = true
         }
-        .onChange(of: text) { _, next in
-            guard next != edit.draft.value else { return }
-            callbacks.change(edit.textSelectorID, sync.nextSeq(), .text(next))
+        .onChange(of: edit.draft) { _, remote in
+            if let taken = sync.take(remote.value, acceptedSeq: remote.acceptedSeq, shown: text) { text = taken }
+            typing?.fields[edit.textSelectorID] = sync
         }
-        .onChange(of: edit.draft.value) { _, remote in
-            if sync.shouldAdopt(remoteValue: remote, acceptedSeq: edit.draft.acceptedSeq, localText: text) { text = remote }
-        }
+    }
+
+    private func edited(_ next: String) {
+        guard next != sync.sent else { return }
+        let seq = sync.send(next)
+        typing?.fields[edit.textSelectorID] = sync
+        callbacks.change(edit.textSelectorID, seq, .text(next))
     }
 
     private func key(_ action: Centraid_Core_V1_RoomAction, primary: Bool) -> some View {

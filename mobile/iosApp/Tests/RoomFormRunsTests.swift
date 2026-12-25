@@ -29,14 +29,14 @@ final class RoomFormRunsTests: XCTestCase {
 
     func testValuesShareACardAndATrackedControlStandsBare() {
         let fields = [text(), text(), choice(.menu), choice(.segmented), text(), choice(.swatches)]
-        let runs = RoomFormBlock.runs(fields, upTo: fields.count, split: false)
+        let runs = RoomFormBlock.runs(fields, in: fields.indices, split: false)
         XCTAssertEqual(runs.map(\.indices), [[0, 1, 2], [3], [4], [5]])
         XCTAssertEqual(runs.map(\.carded), [true, false, true, false])
     }
 
     func testTheLargestTextGivesEveryFieldItsOwnCard() {
         let fields = [text(), toggle(), text()]
-        let runs = RoomFormBlock.runs(fields, upTo: fields.count, split: true)
+        let runs = RoomFormBlock.runs(fields, in: fields.indices, split: true)
         XCTAssertEqual(runs.map(\.indices), [[0], [1], [2]])
     }
 

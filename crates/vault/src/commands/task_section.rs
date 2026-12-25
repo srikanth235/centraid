@@ -33,11 +33,9 @@ fn live_list(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 fn title_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
     let title = ctx.input.get("title").and_then(Json::as_str)?.trim();
     if title.is_empty() {
-        Some("a section needs a heading".to_owned())
+        Some("Enter a heading for the section.".to_owned())
     } else if title.chars().count() > TITLE_MAX {
-        Some(format!(
-            "a section's heading is at most {TITLE_MAX} characters"
-        ))
+        Some(format!("Enter a heading of up to {TITLE_MAX} characters."))
     } else {
         None
     }
@@ -65,7 +63,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(sentence));
     }
     if ctx.input.get("title").is_none() {
-        return Ok(Some("a section needs a heading".to_owned()));
+        return Ok(Some("Enter a heading for the section.".to_owned()));
     }
     if let Some(sentence) = title_refusal(ctx) {
         return Ok(Some(sentence));

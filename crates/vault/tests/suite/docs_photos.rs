@@ -163,12 +163,18 @@ fn a_document_is_refused_with_a_sentence_and_an_upload_is_an_arrival() {
         json!({ "title": "Late", "blob": bytes(&w, "x"), "media_type": "text/plain",
                  "folder_id": taxes }),
     );
-    assert!(sentence.contains("trash"), "{sentence}");
+    assert!(
+        sentence.contains("Restore “Taxes” from Trash first."),
+        "{sentence}"
+    );
     let sentence = w.refused(
         "document.add",
         json!({ "title": " ", "blob": bytes(&w, "x"), "media_type": "text/plain" }),
     );
-    assert!(sentence.contains("needs a name"), "{sentence}");
+    assert!(
+        sentence.contains("Enter a name for the document."),
+        "{sentence}"
+    );
     let list = w.container("list", "A list");
     let sentence = w.refused(
         "document.add",
@@ -258,16 +264,23 @@ fn replacing_keeps_the_earlier_bytes_through_its_history_slot_and_a_restore_brin
         ),
         1
     );
+    // The title the version is shown with comes back with it.
+    w.ok("entity.retitle", json!({ "id": id, "title": "Receipt" }));
+    w.ok("document.restore_version", json!({ "id": id, "seq": seq }));
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&id]),
+        "Scan"
+    );
     let sentence = w.refused("document.restore_version", json!({ "id": id, "seq": 99 }));
     assert!(
-        sentence.contains("not in this document's history"),
+        sentence.contains("That version is no longer here."),
         "{sentence}"
     );
     // A trashed document is frozen, and its bytes survive a collection.
     w.ok("entity.trash", json!({ "id": id }));
     assert!(
         w.refused("document.replace", json!({ "id": id, "blob": second }))
-            .contains("trash")
+            .contains("Restore “Scan” from Trash first.")
     );
     assert_eq!(w.ok("blob.collect", json!({}))["released"], json!([]));
 }
@@ -360,7 +373,7 @@ fn text_is_written_through_the_blob_door_and_found_by_its_words() {
     let big = "x".repeat(64 * 1024 + 1);
     assert!(
         w.refused("document.edit", json!({ "id": id, "body_text": big }))
-            .contains("budget")
+            .contains("That text is too long to write here. Add it as a file instead.")
     );
 }
 
@@ -579,6 +592,42 @@ fn a_picked_photograph_is_an_arrival_and_the_form_follows_the_bytes() {
         w.strings("SELECT p.id FROM photo p WHERE p.form = 'video'", &[]),
         [film]
     );
+}
+
+#[test]
+fn a_file_added_to_a_photo_or_a_document_stays_in_its_own_app_and_is_attached_there() {
+    let w = world("dp_attach_to");
+    let walk = id_of(&photo(&w, "walk", json!({})));
+    let ticket = id_of(&w.ok(
+        "document.add",
+        json!({ "title": "Ticket", "blob": bytes(&w, "ticket"), "media_type": "application/pdf",
+                 "attach_to": walk }),
+    ));
+    let attached = |from: &str| {
+        w.strings(
+            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'attached'",
+            &[from],
+        )
+    };
+    assert_eq!(attached(&walk), std::slice::from_ref(&ticket));
+    assert_eq!(home(&w, &ticket), None);
+
+    let again = photo(&w, "walk", json!({ "attach_to": ticket }));
+    assert_eq!(id_of(&again), walk);
+    assert_eq!(again["changed_ids"], json!([]));
+    assert_eq!(attached(&ticket), std::slice::from_ref(&walk));
+
+    w.ok("entity.trash", json!({ "ids": [walk] }));
+    let other = document(&w, "Map", "map", None);
+    let sentence = w.refused(
+        "photo.add",
+        json!({ "blob": bytes(&w, "walk"), "media_type": "image/jpeg", "attach_to": other }),
+    );
+    assert_eq!(
+        sentence,
+        "This photo is in the trash. Restore it, then add it here."
+    );
+    assert!(attached(&other).is_empty());
 }
 
 #[test]
@@ -814,7 +863,7 @@ fn a_named_place_attaches_by_the_members_choice_and_is_found_by_its_name() {
     assert!(!on_map(&w, &tower));
     assert!(
         w.refused("photo.set_place", json!({ "id": id, "place_id": tower }))
-            .contains("trash")
+            .contains("Restore “Tour Eiffel” from Trash first.")
     );
 }
 
@@ -874,7 +923,7 @@ fn a_place_is_made_edited_and_trashed_by_the_member_only() {
     assert!(on_map(&w, &cabin));
     assert!(
         w.refused("place.add", json!({ "title": " " }))
-            .contains("needs a name")
+            .contains("Enter a name for the place.")
     );
     assert!(
         w.refused("place.add", json!({ "title": "Half", "lat": 1.0 }))
@@ -899,7 +948,7 @@ fn a_place_is_made_edited_and_trashed_by_the_member_only() {
     );
     assert!(
         w.refused("place.edit", json!({ "id": cabin, "title": "  " }))
-            .contains("needs a name")
+            .contains("Enter a name for the place.")
     );
     assert!(
         w.refused("place.edit", json!({ "id": cabin, "lat": 1.0 }))
@@ -914,7 +963,7 @@ fn a_place_is_made_edited_and_trashed_by_the_member_only() {
     w.ok("entity.trash", json!({ "id": cabin }));
     assert!(
         w.refused("place.edit", json!({ "id": cabin, "title": "x" }))
-            .contains("trash")
+            .contains("Restore “The lake house” from Trash first.")
     );
     w.ok("entity.restore", json!({ "id": cabin }));
     w.ok("place.edit", json!({ "id": cabin, "title": "Back" }));
@@ -1027,7 +1076,7 @@ fn an_album_keeps_its_cover_while_the_photograph_is_there() {
             "album.set_cover",
             json!({ "id": album, "photo_id": outsider })
         )
-        .contains("not in")
+        .contains("That photo isn’t in “Summer”.")
     );
     w.ok("entity.trash", json!({ "id": id }));
     let purged = w.ok("entity.purge", json!({ "id": id }));
@@ -1631,7 +1680,11 @@ fn document_expiry_date_fires_reminder_and_clears_when_removed() {
         "reminder.add",
         json!({ "entity_id": &doc_id, "offset_min": 0 }),
     );
-    assert!(refused.reason.unwrap_or_default().contains("expiry"));
+    assert!(
+        crate::common::said(&refused)
+            .unwrap_or_default()
+            .contains("expiry")
+    );
 }
 
 #[test]
@@ -1789,4 +1842,89 @@ fn document_add_records_optional_file_created_at_and_validates_instant() {
         )
         .contains("non-negative")
     );
+}
+
+fn parents(w: &World, ids: &[String]) -> Vec<Option<String>> {
+    ids.iter().map(|id| home(w, id)).collect()
+}
+
+fn trash_then_undo_backwards(w: &World, holder: &str, held: &[String]) {
+    let mut all = vec![holder.to_owned()];
+    all.extend_from_slice(held);
+    let before = parents(w, &all);
+    let mut ids: Vec<Value> = w.ok("entity.trash", json!({ "id": holder }))["trashed"]
+        .as_array()
+        .expect("the trashed")
+        .clone();
+    assert_eq!(ids.len(), all.len());
+    ids.reverse();
+    w.ok("entity.restore", json!({ "ids": ids }));
+    assert!(all.iter().all(|id| !trashed(w, id)));
+    assert_eq!(parents(w, &all), before);
+}
+
+#[test]
+fn an_undo_brings_a_holder_and_what_it_held_back_in_any_order() {
+    let w = world("dp_undo_any_order");
+    let calendar = w.container("calendar", "Family");
+    let event = id_of(&w.ok(
+        "event.propose",
+        json!({ "title": "Birthday", "starts": "2026-03-05", "calendar_id": calendar }),
+    ));
+    trash_then_undo_backwards(&w, &calendar, &[event]);
+
+    let list = w.container("task_list", "Errands");
+    let task = id_of(&w.ok("task.add", json!({ "title": "Pack", "parent_id": list })));
+    let subtask = id_of(&w.ok("task.add", json!({ "title": "Tape", "parent_id": task })));
+    trash_then_undo_backwards(&w, &list, &[task, subtask]);
+
+    let notebook = w.container("notebook", "Ideas");
+    let note = id_of(&w.ok(
+        "note.create",
+        json!({ "title": "One", "body": "text", "notebook_id": notebook }),
+    ));
+    trash_then_undo_backwards(&w, &notebook, &[note]);
+
+    let taxes = folder(&w, "Taxes", None);
+    let nested = folder(&w, "2025", Some(&taxes));
+    let inner = document(&w, "W-2", "w2", Some(&nested));
+    trash_then_undo_backwards(&w, &taxes, &[nested.clone(), inner.clone()]);
+
+    let album = w.container("album", "Summer");
+    let picture = id_of(&photo(&w, "beach", json!({})));
+    w.ok(
+        "edge.add",
+        json!({ "from": album, "rel": "contains", "to": picture }),
+    );
+    trash_then_undo_backwards(&w, &album, &[]);
+    assert!(!trashed(&w, &picture));
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM edge WHERE from_id = ?1", &[&album]),
+        1
+    );
+
+    w.ok("entity.trash", json!({ "id": inner }));
+    w.ok("entity.trash", json!({ "id": nested }));
+    w.ok("entity.trash", json!({ "id": taxes }));
+    w.ok("entity.restore", json!({ "ids": [inner, nested, taxes] }));
+    assert_eq!(home(&w, &inner), Some(nested.clone()));
+    assert_eq!(home(&w, &nested), Some(taxes));
+}
+
+#[test]
+fn what_is_held_by_a_trashed_holder_is_still_not_restored_without_it() {
+    let w = world("dp_undo_child_only");
+    let calendar = w.container("calendar", "Family");
+    let event = id_of(&w.ok(
+        "event.propose",
+        json!({ "title": "Birthday", "starts": "2026-03-05", "calendar_id": calendar }),
+    ));
+    w.ok("entity.trash", json!({ "id": calendar }));
+    for input in [json!({ "id": event }), json!({ "ids": [event] })] {
+        assert!(
+            w.refused("entity.restore", input)
+                .contains("Restore “Family” from Trash first.")
+        );
+        assert!(trashed(&w, &event));
+    }
 }

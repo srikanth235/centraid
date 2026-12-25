@@ -5,7 +5,7 @@
 # one from Reminders' "New list" (`lists/add`, a form with `field/title` and `form/save`) and every
 # later run finds it there and skips the step. Re-runnable: it leaves that one list and a recent
 # search. Maestro matches an id as a regular expression, so the container's id is matched by its stem.
-appId: dev.centraid.Centraid
+appId: org.centraid.Centraid
 name: search-containers
 ---
 - evalScript: ${output.run = 'maestro-' + Date.now()}

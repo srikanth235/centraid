@@ -19,7 +19,6 @@ pub fn glyph(icon: &str, hue_key: &str) -> wire::RoomGlyph {
         icon: icon.to_owned(),
         hue_key: hue_key.to_owned(),
         tinted: false,
-        filled: false,
         mark: None,
     }
 }
@@ -79,7 +78,7 @@ pub fn glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
     }
 }
 
-/// A glyph as a tinted round mark: the hue's wash behind a glyph in the hue.
+/// A glyph in its hue on that hue's wash.
 #[must_use]
 pub fn tinted_glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
     wire::RoomMark {
@@ -90,32 +89,11 @@ pub fn tinted_glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
     }
 }
 
-#[must_use]
-pub fn round_glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
-    wire::RoomMark {
-        kind: Some(wire::room_mark::Kind::Glyph(wire::RoomGlyph {
-            tinted: true,
-            filled: true,
-            ..glyph(icon, hue_key)
-        })),
-    }
-}
-
 /// A notification drawn as the phone shows it: the app's tile, its source, title and body.
 #[must_use]
-pub fn notice(
-    sel: &mut Sel,
-    id: &str,
-    app_id: &str,
-    icon: &str,
-    source: &str,
-    title: &str,
-    body: &str,
-) -> wire::RoomBlock {
+pub fn notice(sel: &mut Sel, id: &str, source: &str, title: &str, body: &str) -> wire::RoomBlock {
     block(B::Notice(wire::RoomNotice {
         selector_id: sel.anchor(id),
-        app_id: app_id.to_owned(),
-        icon: icon.to_owned(),
         source: source.to_owned(),
         title: title.to_owned(),
         body: body.to_owned(),
@@ -132,6 +110,17 @@ pub fn banner(title: &str, body: &str) -> wire::RoomBlock {
     }))
 }
 
+/// One sentence about what the phone keeps from this page, and the key that changes it.
+#[must_use]
+pub fn line(sentence: &str, action: Option<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Banner(wire::RoomBanner {
+        title: sentence.to_owned(),
+        tone: wire::RoomTone::Neutral as i32,
+        action,
+        ..Default::default()
+    }))
+}
+
 /// An amber band with `icon` before its words: what a member must know before going on.
 #[must_use]
 pub fn warning(icon: &str, text: &str) -> wire::RoomBlock {
@@ -140,16 +129,6 @@ pub fn warning(icon: &str, text: &str) -> wire::RoomBlock {
         tone: wire::RoomTone::Warning as i32,
         icon: icon.to_owned(),
         ..Default::default()
-    }))
-}
-
-/// "Step `reached` of `total`": a pill for each step and the words after them.
-#[must_use]
-pub fn steps(total: u32, reached: u32, label: &str) -> wire::RoomBlock {
-    block(B::Steps(wire::RoomSteps {
-        total,
-        reached,
-        label: label.to_owned(),
     }))
 }
 
@@ -182,23 +161,6 @@ pub fn thumb_mark(reference: &str, alt: &str, hue_key: &str) -> wire::RoomMark {
             alt: alt.to_owned(),
             hue_key: hue_key.to_owned(),
             ..Default::default()
-        })),
-    }
-}
-
-/// A check mark whose tap is `id`.
-pub fn check_mark(
-    sel: &mut Sel,
-    id: &str,
-    state: wire::RoomCheckState,
-    handler: Handler,
-) -> wire::RoomMark {
-    wire::RoomMark {
-        kind: Some(wire::room_mark::Kind::Check(wire::RoomCheck {
-            selector_id: sel.on(id, handler),
-            state: state as i32,
-            hue_key: String::new(),
-            square: false,
         })),
     }
 }
@@ -301,6 +263,12 @@ pub fn menu_item(sel: &mut Sel, id: &str, label: &str, handler: Handler) -> wire
         enabled: true,
         ..wire::RoomMenuItem::default()
     }
+}
+
+#[must_use]
+pub fn iconed_item(mut item: wire::RoomMenuItem, icon: &str) -> wire::RoomMenuItem {
+    icon.clone_into(&mut item.icon);
+    item
 }
 
 #[must_use]
@@ -425,6 +393,12 @@ impl Section {
     }
 
     #[must_use]
+    pub fn grouped(mut self) -> Self {
+        self.0.grouped = true;
+        self
+    }
+
+    #[must_use]
     pub fn count_label(mut self, label: &str) -> Self {
         self.0.count_label = label.to_owned();
         self
@@ -468,8 +442,8 @@ impl Section {
     }
 
     #[must_use]
-    pub fn trailing_after(mut self, action: wire::RoomAction) -> Self {
-        self.0.trailing_after = Some(action);
+    pub fn menu(mut self, menu: wire::RoomMenu) -> Self {
+        self.0.menu = Some(menu);
         self
     }
 
@@ -497,10 +471,16 @@ impl Section {
         self
     }
 
-    /// More rows follow: the shell sends a tap on this selector when the last row scrolls into view.
+    /// More rows follow: the shell sends one tap on this selector as the member nears the end.
     #[must_use]
     pub fn next_page(mut self, sel: &mut Sel, id: &str) -> Self {
-        self.0.next_page_selector_id = sel.on(id, Handler::NextPage(self.0.selector_id.clone()));
+        self.0.next_page_selector_id = sel.next_page(id, &self.0.selector_id);
+        self
+    }
+
+    #[must_use]
+    pub fn next_page_failed(mut self) -> Self {
+        self.0.next_page_failed = shared::next_page_failed(EN);
         self
     }
 
@@ -511,6 +491,26 @@ impl Section {
 }
 
 pub struct Row(wire::RoomRow);
+
+/// The row `selector` of a built room.
+pub fn row_of<'a>(room: &'a mut wire::Room, selector: &str) -> Option<&'a mut wire::RoomRow> {
+    fn find<'a>(
+        blocks: &'a mut [wire::RoomBlock],
+        selector: &str,
+    ) -> Option<&'a mut wire::RoomRow> {
+        blocks
+            .iter_mut()
+            .find_map(|block| match block.kind.as_mut()? {
+                B::Row(row) => (row.selector_id == selector).then_some(&mut **row),
+                B::Section(section) => find(&mut section.blocks, selector),
+                _ => None,
+            })
+    }
+    match room.state.as_mut()? {
+        wire::room::State::Ready(ready) => find(&mut ready.blocks, selector),
+        _ => None,
+    }
+}
 
 /// A row whose tap is `id`.
 pub fn row(sel: &mut Sel, id: &str, title: &str, handler: Handler) -> Row {
@@ -693,6 +693,14 @@ impl Row {
         self.trailing(text, tone)
     }
 
+    /// An amount against its plan: "₹9,200 of ₹23,200" over a bar that far along.
+    #[must_use]
+    pub fn plan(mut self, rest: &str, bar_bp: u32) -> Self {
+        self.0.trailing_rest = rest.to_owned();
+        self.0.bar_bp = Some(bar_bp);
+        self
+    }
+
     #[must_use]
     pub fn chip(mut self, chip: wire::RoomChip) -> Self {
         self.0.chips.push(chip);
@@ -768,6 +776,15 @@ impl Row {
     pub fn remove_key(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
         self.0.remove_selector_id = sel.on(id, handler);
         self.0.remove_label = label.to_owned();
+        self
+    }
+
+    /// A trailing Link key that joins the row's item to the page's own; `label` is what a screen
+    /// reader says.
+    #[must_use]
+    pub fn link_key(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
+        self.0.link_selector_id = sel.on(id, handler);
+        self.0.link_label = label.to_owned();
         self
     }
 
@@ -864,40 +881,6 @@ pub fn inline_facts(facts: Vec<wire::RoomFact>) -> wire::RoomBlock {
     }))
 }
 
-/// An inline card whose sealed rows carry text keys ("Show", "Hide", "Copy").
-#[must_use]
-pub fn inline_text_key_facts(
-    facts: Vec<wire::RoomFact>,
-    copy: &str,
-    reveal: &str,
-    hide: &str,
-) -> wire::RoomBlock {
-    block(B::Facts(wire::RoomFacts {
-        facts,
-        inline: true,
-        copy_label: copy.to_owned(),
-        reveal_label: reveal.to_owned(),
-        hide_label: hide.to_owned(),
-    }))
-}
-
-/// Facts whose copy, reveal and hide controls are text keys ("Copy", "Show", "Hide").
-#[must_use]
-pub fn text_key_facts(
-    facts: Vec<wire::RoomFact>,
-    copy: &str,
-    reveal: &str,
-    hide: &str,
-) -> wire::RoomBlock {
-    block(B::Facts(wire::RoomFacts {
-        facts,
-        copy_label: copy.to_owned(),
-        reveal_label: reveal.to_owned(),
-        hide_label: hide.to_owned(),
-        ..wire::RoomFacts::default()
-    }))
-}
-
 #[must_use]
 pub fn option(id: &str, label: &str, selected: bool) -> wire::RoomOption {
     wire::RoomOption {
@@ -926,6 +909,7 @@ pub fn choice(
         mark: None,
         carded: false,
         tinted: false,
+        label_hidden: false,
     }
 }
 
@@ -1016,6 +1000,17 @@ pub fn quiet(text: &str) -> wire::RoomBlock {
     }))
 }
 
+/// The small quiet note under a section's heading.
+#[must_use]
+pub fn footnote(text: &str) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        quiet: true,
+        small: true,
+        ..Default::default()
+    }))
+}
+
 #[must_use]
 pub fn footer(text: &str) -> wire::RoomBlock {
     block(B::Prose(wire::RoomProse {
@@ -1032,6 +1027,16 @@ pub fn rich_prose(text: &str, rich: Vec<wire::RoomRichLine>) -> wire::RoomBlock 
         text: text.to_owned(),
         spans: Vec::new(),
         rich,
+        ..Default::default()
+    }))
+}
+
+/// Formatted lines in a note's small size and ink (what the marks in a version mean).
+#[must_use]
+pub fn small_rich_prose(rich: Vec<wire::RoomRichLine>) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        rich,
+        small: true,
         ..Default::default()
     }))
 }
@@ -1130,7 +1135,46 @@ pub fn progress(
 }
 
 #[must_use]
+pub fn empty_or(
+    glyph: wire::RoomGlyph,
+    sentence: &str,
+    action: Option<wire::RoomAction>,
+    also: Option<wire::RoomAction>,
+) -> wire::RoomBlock {
+    block(B::Empty(wire::RoomEmpty {
+        glyph: Some(glyph),
+        title: sentence.to_owned(),
+        body: String::new(),
+        action,
+        also,
+    }))
+}
+
+#[must_use]
 pub fn empty(
+    glyph: wire::RoomGlyph,
+    sentence: &str,
+    action: Option<wire::RoomAction>,
+) -> wire::RoomBlock {
+    empty_or(glyph, sentence, action, None)
+}
+
+#[must_use]
+pub fn no_match(hue: &str, term: &str) -> wire::RoomBlock {
+    let body = crate::strings::fill(
+        &crate::strings::shared::no_match_body(EN),
+        &[("term", term)],
+    );
+    explained(
+        glyph("Search", hue),
+        &crate::strings::shared::no_match_title(EN),
+        &body,
+        None,
+    )
+}
+
+#[must_use]
+pub fn explained(
     glyph: wire::RoomGlyph,
     title: &str,
     body: &str,
@@ -1141,24 +1185,7 @@ pub fn empty(
         title: title.to_owned(),
         body: body.to_owned(),
         action,
-        hint: String::new(),
-    }))
-}
-
-/// An empty page with its way to add by hand under the action.
-#[must_use]
-pub fn empty_hinted(
-    glyph: wire::RoomGlyph,
-    title: &str,
-    hint: &str,
-    action: wire::RoomAction,
-) -> wire::RoomBlock {
-    block(B::Empty(wire::RoomEmpty {
-        glyph: Some(glyph),
-        title: title.to_owned(),
-        body: String::new(),
-        action: Some(action),
-        hint: hint.to_owned(),
+        also: None,
     }))
 }
 
@@ -1217,10 +1244,8 @@ pub fn compact_tiles(tiles: Vec<wire::RoomTile>) -> wire::RoomBlock {
 pub fn toolbar(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
     block(B::Actions(wire::RoomActions {
         actions,
-        stacked: false,
-        round: false,
         toolbar: true,
-        keys: false,
+        ..wire::RoomActions::default()
     }))
 }
 
@@ -1229,10 +1254,8 @@ pub fn toolbar(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
 pub fn key_row(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
     block(B::Actions(wire::RoomActions {
         actions,
-        stacked: false,
-        round: false,
-        toolbar: false,
         keys: true,
+        ..wire::RoomActions::default()
     }))
 }
 
@@ -1241,10 +1264,8 @@ pub fn key_row(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
 pub fn round_actions(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
     block(B::Actions(wire::RoomActions {
         actions,
-        stacked: false,
         round: true,
-        toolbar: false,
-        keys: false,
+        ..wire::RoomActions::default()
     }))
 }
 
@@ -1315,10 +1336,16 @@ pub fn tags_open(
 pub fn action_pills(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
     block(B::Actions(wire::RoomActions {
         actions,
-        stacked: false,
-        round: false,
-        toolbar: false,
-        keys: false,
+        ..wire::RoomActions::default()
+    }))
+}
+
+/// Things to pick from, as round chips that wrap; the chosen one is `primary`.
+pub fn pick_pills(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Actions(wire::RoomActions {
+        actions,
+        wrap: true,
+        ..wire::RoomActions::default()
     }))
 }
 
@@ -1328,9 +1355,7 @@ pub fn action_stack(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
     block(B::Actions(wire::RoomActions {
         actions,
         stacked: true,
-        round: false,
-        toolbar: false,
-        keys: false,
+        ..wire::RoomActions::default()
     }))
 }
 
@@ -1355,54 +1380,15 @@ pub fn widgets(widgets: wire::RoomWidgets) -> wire::RoomBlock {
     block(B::Widgets(widgets))
 }
 
-pub fn trash_row(
-    sel: &mut Sel,
-    id: &str,
-    title: &str,
-    meta: &str,
-    restore: Handler,
-    purge: Handler,
-) -> wire::RoomTrashRow {
-    wire::RoomTrashRow {
-        selector_id: sel.anchor(id),
-        title: title.to_owned(),
-        meta: meta.to_owned(),
-        mark: None,
-        restore_selector_id: sel.on(format!("{id}/restore"), restore),
-        purge_selector_id: sel.on(format!("{id}/purge"), purge),
-    }
-}
-
 #[must_use]
-pub fn trash(
-    heading: &str,
-    tile: wire::RoomGlyph,
-    rows: Vec<wire::RoomTrashRow>,
-    empty_trash: Option<wire::RoomAction>,
-) -> wire::RoomTrash {
-    let rows = rows
-        .into_iter()
-        .map(|mut row| {
-            if row.mark.is_none() {
-                row.mark = Some(wire::RoomMark {
-                    kind: Some(wire::room_mark::Kind::Glyph(wire::RoomGlyph {
-                        filled: true,
-                        ..tile.clone()
-                    })),
-                });
-            }
-            row
-        })
-        .collect();
+pub fn trash(rows: Vec<wire::RoomTrashRow>, empty_trash: wire::RoomAction) -> wire::RoomTrash {
     wire::RoomTrash {
-        heading: heading.to_owned(),
-        retention: String::new(),
         rows,
-        empty_trash: empty_trash.map(|action| wire::RoomAction {
+        empty_trash: Some(wire::RoomAction {
             link: true,
-            ..action
+            ..empty_trash
         }),
-        next_page_selector_id: String::new(),
+        ..Default::default()
     }
 }
 
@@ -1439,40 +1425,10 @@ pub fn confirm(sel: &mut Sel, spec: Confirm<'_>) -> wire::RoomBlock {
 
 #[must_use]
 pub fn attachments(items: Vec<wire::RoomRow>, add: Option<wire::RoomMenu>) -> wire::RoomBlock {
-    let empty = if items.is_empty() {
-        shared::attachments_none(EN)
-    } else {
-        String::new()
-    };
     block(B::Attachments(wire::RoomAttachments {
         heading: shared::footer_attachments(EN),
         items,
         add,
-        next_page_selector_id: String::new(),
-        empty,
-    }))
-}
-
-#[must_use]
-pub fn linked(items: Vec<wire::RoomRow>) -> wire::RoomBlock {
-    let heading = if items.is_empty() {
-        String::new()
-    } else {
-        shared::footer_linked_to(EN)
-    };
-    block(B::Linked(wire::RoomLinked {
-        heading,
-        items,
-        next_page_selector_id: String::new(),
-    }))
-}
-
-#[must_use]
-pub fn mentioned_in(heading: &str, items: Vec<wire::RoomRow>) -> wire::RoomBlock {
-    block(B::MentionedIn(wire::RoomMentionedIn {
-        heading: heading.to_owned(),
-        items,
-        next_page_selector_id: String::new(),
     }))
 }
 

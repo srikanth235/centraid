@@ -14,11 +14,14 @@ use crate::commands::txn_import::csv_reader;
 use crate::custody::locker_key::is_locker_ciphertext;
 
 pub const MAX_IMPORT_BYTES: usize = 16 * 1024 * 1024;
-pub const MAX_IMPORT_ITEMS: usize = 50_000;
+pub const MAX_IMPORT_ITEMS: usize = 10_000;
 const MAX_FIELDS_PER_ITEM: usize = 200;
 const MAX_HISTORY_PER_ITEM: usize = 200;
 const MAX_TITLE_CHARS: usize = 1_000;
 const MAX_LABEL_CHARS: usize = 200;
+const OTHER_KIND: &str = "Locker has no place for this kind of item, so it is left out.";
+const OTP_UNREADABLE: &str = "Its one-time code key can’t be read and is left out.";
+const OTP_OTHER_KIND: &str = "Its one-time codes are of a kind Locker can’t show and are left out.";
 const MAX_CSV_RECORD_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,25 +142,25 @@ pub struct ParsedImport {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ImportRefusal {
-    #[error("this file is larger than the 16 MiB import limit")]
+    #[error("That file is too large. The limit is 16 MB.")]
     TooLarge,
-    #[error("too many items in one import file")]
+    #[error("That file has more than 10,000 items. Split it into smaller files.")]
     TooManyItems,
-    #[error("this file is not valid UTF-8 text")]
+    #[error("Couldn’t read that file. Export it again as CSV or JSON.")]
     InvalidUtf8,
     #[error(
         "This Bitwarden export is encrypted. Export an unencrypted JSON file from Bitwarden and try again."
     )]
     EncryptedBitwardenJson,
     #[error(
-        "this file does not match any supported password export (Bitwarden JSON/CSV, Chrome, Firefox, or Safari CSV)"
+        "Couldn’t read that file. Export your passwords from Bitwarden, Chrome, Firefox or Safari."
     )]
     UnrecognizedFormat,
-    #[error("could not read this JSON export: {0}")]
+    #[error("Couldn’t read that export. Export it again.")]
     MalformedJson(String),
-    #[error("could not read this CSV export: {0}")]
+    #[error("Couldn’t read that export. Export it again.")]
     MalformedCsv(String),
-    #[error("could not read the import stream: {0}")]
+    #[error("Couldn’t read that file. Choose it again.")]
     Io(String),
 }
 
@@ -392,6 +395,8 @@ struct RawBwLogin {
     totp: Option<Zeroizing<String>>,
     #[serde(default)]
     uris: Option<Vec<RawBwUri>>,
+    #[serde(default)]
+    fido2_credentials: Option<Vec<de::IgnoredAny>>,
 }
 
 #[derive(Deserialize)]
@@ -683,7 +688,7 @@ fn push_plain(
         warnings.push(ImportWarning {
             item_index,
             title: title.to_owned(),
-            reason: "skipped a plain field containing ciphertext-shaped text".to_owned(),
+            reason: "One of its fields can’t be read and is left out.".to_owned(),
         });
         return;
     }
@@ -691,7 +696,7 @@ fn push_plain(
         warnings.push(ImportWarning {
             item_index,
             title: title.to_owned(),
-            reason: "truncated a plain field to the 16 KiB limit".to_owned(),
+            reason: "One of its fields is too long and is cut short.".to_owned(),
         });
     });
     fields.push(ImportedField {
@@ -724,7 +729,7 @@ fn push_sealed(
         warnings.push(ImportWarning {
             item_index,
             title: title.to_owned(),
-            reason: "truncated a secret field to fit the sealed size limit".to_owned(),
+            reason: "One of its secrets is too long and is cut short.".to_owned(),
         });
         let end = floor_char_boundary(&raw, max_plain);
         Zeroizing::new(raw[..end].to_owned())
@@ -783,14 +788,11 @@ fn map_bitwarden_item(
         Some(2) => "note",
         Some(3) => "card",
         Some(4) => "identity",
-        other => {
+        _ => {
             warnings.push(ImportWarning {
                 item_index,
                 title: truncate_chars(raw.name.as_deref().unwrap_or("Untitled").trim(), 80),
-                reason: format!(
-                    "skipped unsupported Bitwarden item type {}",
-                    other.map_or_else(|| "none".to_owned(), |t| t.to_string())
-                ),
+                reason: OTHER_KIND.to_owned(),
             });
             return None;
         }
@@ -893,6 +895,14 @@ fn map_bw_login(
     warnings: &mut Vec<ImportWarning>,
 ) {
     if let Some(login) = login {
+        if login.fido2_credentials.is_some_and(|keys| !keys.is_empty()) {
+            warnings.push(ImportWarning {
+                item_index,
+                title: title.to_owned(),
+                reason: "Its passkey can’t move. Keep it where it is, or make a new one."
+                    .to_owned(),
+            });
+        }
         push_plain(
             fields,
             warnings,
@@ -924,7 +934,7 @@ fn map_bw_login(
                 warnings.push(ImportWarning {
                     item_index,
                     title: title.to_owned(),
-                    reason: "truncated a URL field to the 16 KiB limit".to_owned(),
+                    reason: "Its address is too long and is cut short.".to_owned(),
                 });
             });
             let match_mode =
@@ -982,17 +992,18 @@ fn resolve_bw_match_mode(
                 warnings.push(ImportWarning {
                     item_index,
                     title: title.to_owned(),
-                    reason: "invalid URL regular expression; match rule set to never".to_owned(),
+                    reason: "Its address pattern can’t be read, so it matches no website."
+                        .to_owned(),
                 });
                 Some("never".to_owned())
             }
         }
         Some(5) => Some("never".to_owned()),
-        Some(other) => {
+        Some(_) => {
             warnings.push(ImportWarning {
                 item_index,
                 title: title.to_owned(),
-                reason: format!("unknown Bitwarden URI match mode {other}"),
+                reason: "Its website matching can’t be read, so the default is used.".to_owned(),
             });
             None
         }
@@ -1042,7 +1053,7 @@ fn map_bw_card(
                 warnings.push(ImportWarning {
                     item_index,
                     title: title.to_owned(),
-                    reason: "skipped unparseable card expiry date".to_owned(),
+                    reason: "Its expiry date can’t be read and is left out.".to_owned(),
                 });
             }
         }
@@ -1232,7 +1243,7 @@ fn cap_item_arrays(
         warnings.push(ImportWarning {
             item_index,
             title: title.to_owned(),
-            reason: format!("truncated fields to {MAX_FIELDS_PER_ITEM} items"),
+            reason: format!("Only its first {MAX_FIELDS_PER_ITEM} fields are added."),
         });
     }
     if password_history.len() > MAX_HISTORY_PER_ITEM {
@@ -1240,7 +1251,7 @@ fn cap_item_arrays(
         warnings.push(ImportWarning {
             item_index,
             title: title.to_owned(),
-            reason: format!("truncated password history to {MAX_HISTORY_PER_ITEM} entries"),
+            reason: format!("Only {MAX_HISTORY_PER_ITEM} of its earlier passwords are added."),
         });
     }
 }
@@ -1509,11 +1520,11 @@ fn map_bitwarden_csv_row(
     let item_type = match raw_type.trim().to_ascii_lowercase().as_str() {
         "login" | "" => "login",
         "note" => "note",
-        other => {
+        _ => {
             warnings.push(ImportWarning {
                 item_index,
                 title: truncate_chars(take_plain_cell(cells, cols, "name").trim(), 80),
-                reason: format!("skipped unsupported Bitwarden CSV type `{other}`"),
+                reason: OTHER_KIND.to_owned(),
             });
             return None;
         }
@@ -1576,7 +1587,7 @@ fn map_bitwarden_csv_row(
                 warnings.push(ImportWarning {
                     item_index,
                     title: title.clone(),
-                    reason: "truncated a URL field to the 16 KiB limit".to_owned(),
+                    reason: "Its address is too long and is cut short.".to_owned(),
                 });
             });
             fields.push(ImportedField {
@@ -1748,7 +1759,7 @@ fn build_browser_login(
             warnings.push(ImportWarning {
                 item_index,
                 title: title.clone(),
-                reason: "truncated a URL field to the 16 KiB limit".to_owned(),
+                reason: "Its address is too long and is cut short.".to_owned(),
             });
         });
         fields.push(ImportedField {
@@ -1780,6 +1791,14 @@ fn build_browser_login(
         fields,
         password_history: history,
     })
+}
+
+/// The site an address belongs to, for telling whether two logins are the same.
+#[must_use]
+pub fn site_of(raw: &str) -> String {
+    let site = title_from_url(raw).to_lowercase();
+    site.strip_prefix("www.")
+        .map_or(site.clone(), str::to_owned)
 }
 
 fn title_from_url(raw: &str) -> String {
@@ -1825,37 +1844,35 @@ fn normalise_totp_seed(entry: &str) -> Result<Zeroizing<String>, &'static str> {
         && trimmed.is_char_boundary(10)
         && trimmed[..10].eq_ignore_ascii_case("otpauth://")
     {
-        let (kind, after) = trimmed[10..]
-            .split_once('/')
-            .ok_or("skipped invalid one-time-code link")?;
+        let (kind, after) = trimmed[10..].split_once('/').ok_or(OTP_UNREADABLE)?;
         if kind.eq_ignore_ascii_case("hotp") {
-            return Err("skipped counter-based one-time-code link");
+            return Err(OTP_OTHER_KIND);
         }
         if !kind.eq_ignore_ascii_case("totp") {
-            return Err("skipped unsupported one-time-code link");
+            return Err(OTP_OTHER_KIND);
         }
         let query = after.split_once('?').map_or("", |(_, q)| q);
         let mut found_secret: Option<Zeroizing<String>> = None;
         for pair in query.split('&') {
             let (key, val) = pair.split_once('=').unwrap_or((pair, ""));
-            let decoded = percent_decode(val).ok_or("skipped malformed one-time-code link")?;
+            let decoded = percent_decode(val).ok_or(OTP_UNREADABLE)?;
             match key.to_ascii_lowercase().as_str() {
                 "secret" => found_secret = Some(decoded),
                 "algorithm" if !decoded.eq_ignore_ascii_case("SHA1") => {
-                    return Err("skipped unsupported one-time-code algorithm");
+                    return Err(OTP_OTHER_KIND);
                 }
                 "digits" if decoded.as_str() != "6" => {
-                    return Err("skipped unsupported one-time-code digit count");
+                    return Err(OTP_OTHER_KIND);
                 }
                 "period" if decoded.as_str() != "30" => {
-                    return Err("skipped unsupported one-time-code period");
+                    return Err(OTP_OTHER_KIND);
                 }
                 _ => {}
             }
         }
         found_secret
             .filter(|s| !s.is_empty())
-            .ok_or("skipped one-time-code link without a secret")?
+            .ok_or(OTP_UNREADABLE)?
     } else {
         Zeroizing::new(trimmed.to_owned())
     };
@@ -1872,9 +1889,8 @@ fn normalise_totp_seed(entry: &str) -> Result<Zeroizing<String>, &'static str> {
         let idx = ALPHABET
             .iter()
             .position(|known| *known as char == upper)
-            .ok_or("skipped invalid one-time-code seed")?;
-        value =
-            (value << 5) | u32::try_from(idx).map_err(|_| "skipped invalid one-time-code seed")?;
+            .ok_or(OTP_UNREADABLE)?;
+        value = (value << 5) | u32::try_from(idx).map_err(|_| OTP_UNREADABLE)?;
         bits += 5;
         if bits >= 8 {
             bits -= 8;
@@ -1883,7 +1899,7 @@ fn normalise_totp_seed(entry: &str) -> Result<Zeroizing<String>, &'static str> {
         normalised.push(upper);
     }
     if byte_count == 0 || normalised.is_empty() {
-        return Err("skipped invalid one-time-code seed");
+        return Err(OTP_UNREADABLE);
     }
     Ok(normalised)
 }

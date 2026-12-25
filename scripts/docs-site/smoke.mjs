@@ -25,7 +25,7 @@ const publicDir = path.join(repoRoot, "scripts", "home-site", "public");
 const home = await readFile(path.join(siteDir, "index.html"), "utf8");
 assert.equal(home, await readFile(path.join(publicDir, "index.html"), "utf8"), "landing page must be preserved");
 
-const root = new URL("https://centraid.dev/");
+const root = new URL("https://centraid.org/");
 const checked = new Set();
 async function checkLink(reference, base) {
   const url = new URL(reference, base);

@@ -12,7 +12,9 @@ use wire::room_event::Kind as E;
 use zeroize::Zeroize;
 
 use super::door::Door;
-use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen, Status};
+use super::screen::{
+    Build, Clock, Event, Input, Nav, Offer, Outcome, Parts, Registry, RoomScreen, Status,
+};
 use super::selector::{Handler, HandlerMap, RoomError};
 use super::ui::{Place, Scroll, Ui};
 
@@ -91,6 +93,7 @@ const SEARCH_FIELD: &str = "search";
 /// intentionally absent: its values are never kept in a draft.
 const RESUMABLE_DRAFTS: &[(&str, &str)] = &[
     ("notebook", "notes/notebooks/new"),
+    ("journal", "notes/new/journal"),
     ("folder", "docs/folders/new"),
     ("document", "docs/new-text"),
     ("person", "people/new"),
@@ -107,6 +110,8 @@ const RESUMABLE_DRAFTS: &[(&str, &str)] = &[
     ("place", "photos/places/new"),
     ("workout", "health/workouts/new"),
     ("reading", "health/reading/new"),
+    ("task", super::reminders::NEW_TASK),
+    (super::home_add::DRAFT, super::home_add::HOME_ADD),
 ];
 
 fn one_route_segment(value: &str) -> bool {
@@ -165,6 +170,9 @@ fn draft_route(kind: &str, fields: &serde_json::Map<String, serde_json::Value>) 
                         .strip_prefix("calendar/new/")
                         .is_some_and(valid_iso_day)
             }
+            "journal" => route
+                .strip_prefix("notes/new/journal/")
+                .is_some_and(valid_iso_day),
             "checkpoint" => route
                 .strip_prefix("money/account/")
                 .and_then(|tail| tail.strip_suffix("/checkpoint"))
@@ -183,6 +191,10 @@ fn draft_route(kind: &str, fields: &serde_json::Map<String, serde_json::Value>) 
             .and_then(serde_json::Value::as_str)
             .filter(|id| one_route_segment(id))
             .map(|id| format!("money/account/{id}/checkpoint")),
+        "journal" => None,
+        super::home_add::DRAFT if fields.get("closed") == Some(&serde_json::Value::Bool(true)) => {
+            None
+        }
         _ => Some((*base).to_owned()),
     }
 }
@@ -228,12 +240,17 @@ fn app_first_page(key: &str) -> Option<String> {
 
 struct Entry {
     id: u64,
-    revision: AtomicU64,
     depth: usize,
     hue_key: String,
     parent: Option<String>,
+    /// The room under this one is its own app's first page, whose name the room knows itself.
+    over_own_root: bool,
+    /// Opened from Home's plus: its save closes it onto Home.
+    from_add: bool,
     screen: Box<dyn RoomScreen>,
     ui: Ui,
+    /// Built before a vault was in front, so what it read of this phone was not the vault's.
+    before_vault: bool,
     handlers: HandlerMap,
     reads: ReadContext,
     watched: std::collections::BTreeSet<&'static str>,
@@ -241,30 +258,41 @@ struct Entry {
     restore: Option<Place>,
     status: Option<Status>,
     status_undo_generation: Option<u64>,
+    /// Shown for as long as the undo it was made at is the current one.
+    offer: Option<(u64, Offer)>,
     preserve_status_on_read_failure: bool,
     last: Option<wire::Room>,
+    /// The times `last` says.
+    clocks: Vec<Clock>,
     pending: BTreeMap<u64, String>,
     deferred_effect_results: Vec<wire::ShellEffectResult>,
     outbox: Vec<wire::ShellEffect>,
     asked: u64,
-}
-
-// The backup ledger publishes progress while the member types. Clearing search on
-// those notifications also removes the tap handlers for the displayed results.
-pub(super) fn invalidates_search(table: &str) -> bool {
-    table != "backup" && !table.starts_with("search_complete:")
+    asking: Option<Asking>,
+    /// The next page being asked for, and the one whose read failed: a tap on that one reads it again.
+    turning: Option<String>,
+    unread: Option<String>,
 }
 
 pub struct Rooms {
     registry: Registry,
     stacks: BTreeMap<String, Vec<Entry>>,
     next: u64,
+    revisions: AtomicU64,
     transitions: Vec<Shown>,
     cold_home_draft_checked: bool,
+    /// What each page said to keep when its stack was replaced, by its key.
+    kept: BTreeMap<String, String>,
     active_tab: Option<String>,
     /// When Centraid went to the background with Locker's lock delay running (the core clock's
     /// milliseconds); the lock is decided when the member returns.
     locker_left_ms: Option<i64>,
+}
+
+/// A question asked in place of the room until it is answered.
+enum Asking {
+    Discard(Handler),
+    Sure(super::screen::Sure),
 }
 
 /// What the rest of an event leaves to do after a handler ran.
@@ -287,8 +315,10 @@ impl Rooms {
             registry,
             stacks: BTreeMap::new(),
             next: 1,
+            revisions: AtomicU64::new(0),
             transitions: Vec::new(),
             cold_home_draft_checked: false,
+            kept: BTreeMap::new(),
             active_tab: None,
             locker_left_ms: None,
         }
@@ -323,6 +353,10 @@ impl Rooms {
             }
         }
         self.active_tab = Some(tab.to_owned());
+        let asked_in = (root && key == super::chat::CHAT)
+            .then(|| super::chat_draft::thread(door))
+            .flatten();
+        let key = asked_in.as_deref().unwrap_or(key);
         let shown = self.open_with_term(door, key, tab, root, None, source_tab.as_deref())?;
         // Home may initially render the welcome stage. Do not consume the cold-start check until
         // the actual Home room is shown (the welcome action replaces the same stack entry).
@@ -350,19 +384,31 @@ impl Rooms {
         } else {
             key
         };
-        let screen = self
+        let mut screen = self
             .registry
             .make(key)
             .ok_or_else(|| Refusal::NoRoom(key.to_owned()))?;
         let held = self.stacks.get(tab).map_or(0, Vec::len);
         let replace = root || held == 0;
+        if replace {
+            for entry in self.stacks.get(tab).into_iter().flatten() {
+                let key = entry.screen.key();
+                match entry.screen.kept() {
+                    Some(kept) => self.kept.insert(key, kept),
+                    None => self.kept.remove(&key),
+                };
+            }
+        }
+        if let Some(kept) = self.kept.get(key) {
+            screen.take_up(kept);
+        }
         let inherited_hue = (!replace)
             .then(|| self.stacks.get(tab).and_then(|stack| stack.last()))
             .flatten()
             .map(|entry| entry.hue_key.as_str())
             .unwrap_or_default();
         let hue_key = hue_key_for_room(key, inherited_hue);
-        let parent = (!replace)
+        let beneath = (!replace)
             .then(|| self.stacks.get(tab))
             .flatten()
             .and_then(|stack| {
@@ -371,10 +417,18 @@ impl Rooms {
                     .rev()
                     .filter_map(|entry| entry.last.as_ref())
                     .find(|room| room.kind() != wire::RoomKind::Sheet)
-            })
+            });
+        let over_own_root =
+            beneath.is_some_and(|room| app_first_page(key).as_deref() == Some(room.key.as_str()));
+        let parent = beneath
             .and_then(|room| room.header.as_ref())
             .map(|header| header.title.trim().to_owned())
-            .filter(|title| !title.is_empty());
+            .filter(|title| !title.is_empty())
+            .or_else(|| {
+                beneath
+                    .filter(|room| room.key == super::first::WELCOME)
+                    .map(|_| crate::strings::room::home_title(crate::strings::Locale::En))
+            });
         let id = self.next;
         let mut ui = Ui::default();
         if key == super::chat::CHAT
@@ -396,12 +450,14 @@ impl Rooms {
         }
         let mut entry = Entry {
             id,
-            revision: AtomicU64::new(0),
             depth: if replace { 1 } else { held + 1 },
             hue_key,
             parent,
+            over_own_root,
+            from_add: false,
             screen,
             ui,
+            before_vault: false,
             handlers: HandlerMap::default(),
             reads: ReadContext::new(),
             watched: std::collections::BTreeSet::new(),
@@ -409,12 +465,17 @@ impl Rooms {
             restore: None,
             status: None,
             status_undo_generation: None,
+            offer: None,
             preserve_status_on_read_failure: false,
             last: None,
+            clocks: Vec::new(),
             pending: BTreeMap::new(),
             deferred_effect_results: Vec::new(),
             outbox: Vec::new(),
             asked: 0,
+            asking: None,
+            turning: None,
+            unread: None,
         };
         rebuild(&mut entry, door)?;
         self.next += 1;
@@ -435,6 +496,7 @@ impl Rooms {
                 .filter(|tag| is_owner_prompt(tag))
                 .count();
             for entry in stack.iter() {
+                door.search_cancel(entry.ui.search_channel);
                 for tag in entry.pending.values() {
                     super::export::cleanup_pending(door, tag);
                 }
@@ -487,8 +549,8 @@ impl Rooms {
             instance: entry.id,
             depth: u32::try_from(at + 1).unwrap_or(u32::MAX),
             movement,
-            revision: entry
-                .revision
+            revision: self
+                .revisions
                 .fetch_add(1, Ordering::Relaxed)
                 .saturating_add(1),
             room: entry.last.clone().unwrap_or_default(),
@@ -643,6 +705,9 @@ impl Rooms {
             }
             return Ok(None);
         }
+        if let Some(E::Minute(_)) = &event.kind {
+            return Ok(self.minute(door, &tab));
+        }
         let undo_generation = door.undo_generation();
         let (prior_status, prior_status_generation, undo_tap) = {
             let entry = &self.stacks[&tab][at];
@@ -680,12 +745,17 @@ impl Rooms {
             let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
             if prior_undo_is_current {
                 // A navigation or no-op interaction cannot consume the current undo slot.
-                if let Some(status) = entry.status.as_mut() {
-                    status.undo = true;
-                } else {
-                    entry.status.clone_from(&prior_status);
+                match entry.status.as_mut() {
+                    Some(status) if status.refused => entry.status_undo_generation = None,
+                    Some(status) => {
+                        status.undo = true;
+                        entry.status_undo_generation = prior_status_generation;
+                    }
+                    None => {
+                        entry.status.clone_from(&prior_status);
+                        entry.status_undo_generation = prior_status_generation;
+                    }
                 }
-                entry.status_undo_generation = prior_status_generation;
             } else if let Some(status) = entry.status.as_mut()
                 && status.undo
             {
@@ -718,6 +788,8 @@ impl Rooms {
             entry.status = None;
             entry.status_undo_generation = None;
         }
+        let committed = next_undo_generation != undo_generation;
+        let then = self.after_add(door, &tab, at, then, committed);
         match then {
             Then::Nothing => Ok(None),
             Then::PushSearch {
@@ -735,12 +807,70 @@ impl Rooms {
             }
             Then::Rebuild => {
                 let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
+                // A sheet swiped away has already left the shell's screen: only a push puts
+                // the question back up.
+                let asking_over_sheet = entry.asking.is_some()
+                    && entry
+                        .last
+                        .as_ref()
+                        .is_some_and(|room| room.kind() == wire::RoomKind::Sheet);
                 rebuild(entry, door)?;
-                Ok(Some(self.shown(&tab, Move::Reload)))
+                let movement = if asking_over_sheet {
+                    Move::Push
+                } else {
+                    Move::Reload
+                };
+                Ok(Some(self.shown(&tab, movement)))
             }
             Then::Go(Nav::Stay) => Ok(None),
             Then::Go(nav) => self.navigate(door, &tab, at, nav).map(Some),
         }
+    }
+
+    /// The times on `tab`'s top room, said again from what it last read.
+    fn minute(&mut self, door: &dyn Door, tab: &str) -> Option<Shown> {
+        let entry = self.stacks.get_mut(tab)?.last_mut()?;
+        let last = entry.last.as_mut()?;
+        // The member has moved about the page since it came back to its place.
+        last.restore = None;
+        let mut told = last.clone();
+        for clock in &entry.clocks {
+            clock(door, &mut told);
+        }
+        if told == *last {
+            return None;
+        }
+        *last = told;
+        Some(self.shown(tab, Move::Reload))
+    }
+
+    /// Where an event in a room opened from Home's plus leads: Locker's wall opens the new item it
+    /// was asked for once Locker is open, and a save closes onto Home.
+    fn after_add(
+        &mut self,
+        door: &dyn Door,
+        tab: &str,
+        at: usize,
+        then: Then,
+        committed: bool,
+    ) -> Then {
+        let entry = &mut self.stacks.get_mut(tab).expect("located")[at];
+        if !entry.from_add {
+            return then;
+        }
+        let key = entry.screen.key();
+        if key == super::locker::LOCKER && door.locker_unlocked() {
+            return Then::Go(Nav::Swap(super::locker::NEW_ITEM.to_owned()));
+        }
+        let Some(status) = entry.status.as_mut().filter(|status| {
+            committed && !status.refused && matches!(&then, Then::Go(nav) if *nav != Nav::Stay)
+        }) else {
+            return then;
+        };
+        if let Some(sentence) = super::home_add::sentence(&key) {
+            status.sentence = sentence;
+        }
+        Then::Go(Nav::Pop)
     }
 
     fn navigate(
@@ -754,7 +884,7 @@ impl Rooms {
         // its owned clipboard copy while replacing the stack with the wall). Carry those effects
         // onto the room the shell will actually show; the source entry may be dropped by Replace
         // or Pop before `take_effects` runs.
-        let replace_status = if matches!(&nav, Nav::Replace(_)) {
+        let replace_status = if matches!(&nav, Nav::Replace(_) | Nav::Swap(_)) {
             self.stacks
                 .get(tab)
                 .and_then(|stack| stack.get(from))
@@ -781,6 +911,7 @@ impl Rooms {
                     .and_then(|stack| stack.get(from))
                     .and_then(|entry| entry.last.as_ref())
                     .is_some_and(|room| room.kind() == wire::RoomKind::Sheet);
+                let from_add = self.is_from_add(tab, from);
                 let opened = self.open(door, &key, tab, false)?;
                 if from_sheet
                     && !matches!(
@@ -791,6 +922,7 @@ impl Rooms {
                     && from + 2 == stack.len()
                 {
                     stack.remove(from);
+                    stack[from].from_add = from_add;
                     self.shown(tab, Move::Push)
                 } else {
                     opened
@@ -806,23 +938,33 @@ impl Rooms {
             )?,
             Nav::Replace(key) => self.open(door, &key, tab, true)?,
             Nav::Swap(key) => {
-                let opened = self.open(door, &key, tab, false)?;
-                if let Some(stack) = self.stacks.get_mut(tab)
-                    && from + 2 == stack.len()
-                {
-                    stack.remove(from);
-                    self.shown(tab, Move::Push)
-                } else {
-                    opened
-                }
+                let from_add = self.is_from_add(tab, from);
+                self.swap(door, tab, from, &key, None, from_add)?
+            }
+            Nav::Add { route, words } => {
+                self.swap(door, tab, from, &route, words.as_deref(), true)?
             }
             Nav::Pop => self.pop(door, tab)?,
-            Nav::Stay => self
+            Nav::Answer(answer) => {
+                if let Some(under) = from.checked_sub(1)
+                    && let Some(entry) = self
+                        .stacks
+                        .get_mut(tab)
+                        .and_then(|stack| stack.get_mut(under))
+                {
+                    entry.screen.on_answer(door, &answer);
+                }
+                self.pop(door, tab)?
+            }
+            Nav::Leave(id) => self.leave(door, tab, &id)?,
+            Nav::Stay | Nav::Sure(_) => self
                 .top(tab)
                 .ok_or_else(|| Refusal::NoRoom("the active tab has no room".to_owned()))?,
         };
         let shown = match replace_status {
-            Some(carried) => self.carry_status(door, tab, carried)?.unwrap_or(shown),
+            Some(carried) => self
+                .carry_status(door, tab, carried, shown.movement)?
+                .unwrap_or(shown),
             None => shown,
         };
         if !effects.is_empty()
@@ -836,12 +978,66 @@ impl Rooms {
         Ok(shown)
     }
 
+    fn is_from_add(&self, tab: &str, at: usize) -> bool {
+        self.stacks
+            .get(tab)
+            .and_then(|stack| stack.get(at))
+            .is_some_and(|entry| entry.from_add)
+    }
+
+    fn swap(
+        &mut self,
+        door: &dyn Door,
+        tab: &str,
+        from: usize,
+        key: &str,
+        words: Option<&str>,
+        from_add: bool,
+    ) -> Result<Shown, Refusal> {
+        let parent = self
+            .stacks
+            .get(tab)
+            .and_then(|stack| stack.get(from))
+            .map(|entry| (entry.parent.clone(), entry.over_own_root));
+        if words.is_some()
+            && let Some((kind, _)) = RESUMABLE_DRAFTS.iter().find(|(_, base)| *base == key)
+        {
+            super::draft::clear(door, kind);
+        }
+        let opened = self.open(door, key, tab, false)?;
+        let Some(stack) = self
+            .stacks
+            .get_mut(tab)
+            .filter(|stack| from + 2 == stack.len())
+        else {
+            return Ok(opened);
+        };
+        stack.remove(from);
+        if let Some(entry) = stack.last_mut() {
+            if let Some((parent, over_own_root)) = parent {
+                entry.parent = parent;
+                entry.over_own_root = over_own_root;
+            }
+            entry.from_add = from_add;
+            if let Some(words) = words {
+                let mut event = Event {
+                    ui: &mut entry.ui,
+                    door,
+                };
+                entry.screen.take_words(&mut event, words);
+            }
+            rebuild(entry, door)?;
+        }
+        Ok(self.shown(tab, Move::Push))
+    }
+
     /// The status line a room had when it was replaced, shown on the room that replaced it.
     fn carry_status(
         &mut self,
         door: &dyn Door,
         tab: &str,
         (status, undo_generation): (Option<Status>, Option<u64>),
+        movement: Move,
     ) -> Result<Option<Shown>, Refusal> {
         let Some(status) = status else {
             return Ok(None);
@@ -853,7 +1049,20 @@ impl Rooms {
         entry.status_undo_generation = undo_generation;
         entry.preserve_status_on_read_failure = true;
         rebuild(entry, door)?;
-        Ok(Some(self.shown(tab, Move::Replace)))
+        Ok(Some(self.shown(tab, movement)))
+    }
+
+    fn leave(&mut self, door: &dyn Door, tab: &str, id: &str) -> Result<Shown, Refusal> {
+        let about = |entry: &Entry| entry.screen.key().split('/').any(|part| part == id);
+        let stack = self.stacks.get_mut(tab).expect("popped tab exists");
+        while stack.len() > 2 && about(&stack[stack.len() - 2]) {
+            stack.remove(stack.len() - 2);
+        }
+        let shown = self.pop(door, tab)?;
+        if self.stacks[tab].last().is_some_and(about) {
+            return self.pop(door, tab);
+        }
+        Ok(shown)
     }
 
     fn pop(&mut self, door: &dyn Door, tab: &str) -> Result<Shown, Refusal> {
@@ -886,14 +1095,19 @@ impl Rooms {
                 }
             }
             let popped = stack.pop();
+            if let Some(entry) = &popped {
+                door.search_cancel(entry.ui.search_channel);
+            }
             let popped_status = popped.as_ref().and_then(|entry| entry.status.clone());
             let popped_undo_generation = popped
                 .as_ref()
                 .and_then(|entry| entry.status_undo_generation);
+            let popped_offer = popped.as_ref().and_then(|entry| entry.offer.clone());
             if let Some(entry) = stack.last_mut() {
                 if popped_status.is_some() {
                     entry.status = popped_status;
                     entry.status_undo_generation = popped_undo_generation;
+                    entry.offer = popped_offer;
                     entry.preserve_status_on_read_failure = true;
                 }
                 entry.restore = entry.covered.take();
@@ -940,7 +1154,9 @@ impl Rooms {
                 .map(|entry| (entry.status.clone(), entry.status_undo_generation));
             let shown = self.open_with_term(door, &first, tab, true, None, None)?;
             return match carried {
-                Some(carried) => Ok(self.carry_status(door, tab, carried)?.unwrap_or(shown)),
+                Some(carried) => Ok(self
+                    .carry_status(door, tab, carried, shown.movement)?
+                    .unwrap_or(shown)),
                 None => Ok(shown),
             };
         }
@@ -995,8 +1211,6 @@ impl Rooms {
                     .and_then(|s| s.parse::<u64>().ok())
             })
             .collect();
-        let has_writes = written.iter().any(|s| !s.starts_with("search_complete:"));
-        let search_changed = written.iter().any(|s| invalidates_search(s));
         let mut shown = Vec::new();
         let tabs: Vec<String> = self.stacks.keys().cloned().collect();
         for tab in tabs {
@@ -1005,6 +1219,7 @@ impl Rooms {
                 continue;
             };
             let mut top_changed = false;
+            let mut results_due = false;
             for (index, entry) in stack.iter_mut().enumerate() {
                 let secret_source_changed = entry.screen.key().starts_with("chat/")
                     && written
@@ -1014,31 +1229,31 @@ impl Rooms {
                     clear_chat_entry(entry, Some(door));
                 }
                 let channel = entry.ui.search_channel;
-                if entry.ui.search_pending
-                    && search_completions.contains(&channel)
-                    && door.search_ready(channel)
-                {
-                    top_changed |= index == last;
+                if search_completions.contains(&channel) && door.search_ready(channel) {
+                    results_due |= index == last;
                 }
-                if !has_writes {
-                    continue;
+                for change in &written {
+                    results_due |= entry.ui.search_changed(change) && index == last;
                 }
                 if entry.reads.intersects(written.iter().copied())
                     || entry.watched.iter().any(|table| written.contains(table))
                     || secret_source_changed
-                    || (search_changed && (entry.ui.search_pending || entry.ui.search_open()))
                 {
-                    entry.screen.invalidate_reads();
-                    if search_changed {
-                        door.search_cancel(entry.ui.search_channel);
-                        entry.ui.refresh_search();
+                    if entry.before_vault
+                        && !door.opening()
+                        && let Some(screen) = self.registry.make(&entry.screen.key())
+                    {
+                        entry.screen = screen;
+                        entry.ui = Ui::default();
                     }
+                    entry.screen.invalidate_reads();
                     top_changed |= index == last;
                 }
             }
-            if top_changed {
+            if top_changed || results_due {
                 let entry = stack.last_mut().expect("nonempty stack");
-                if rebuild(entry, door).is_ok() {
+                let before = (!top_changed).then(|| entry.last.clone());
+                if rebuild(entry, door).is_ok() && before.is_none_or(|room| room != entry.last) {
                     shown.push(self.shown(&tab, Move::Reload));
                 }
             }
@@ -1079,7 +1294,7 @@ impl Rooms {
                     tell(entry.screen.as_mut(), &mut e)
                 };
                 if let Some(outcome) = outcome {
-                    take_outcome(entry, outcome);
+                    take_outcome(entry, outcome, door);
                     top_changed |= index == last;
                 }
             }
@@ -1155,6 +1370,7 @@ impl Rooms {
             entry.watched.clear();
             entry.status = None;
             entry.last = None;
+            entry.asking = None;
             stack.push(entry);
             stack.extend(preserved);
         }
@@ -1210,6 +1426,14 @@ impl Rooms {
                 entry.deferred_effect_results.clear();
             }
         }
+    }
+
+    /// Whether a page that shows what an import file holds is still open.
+    pub fn reviews_an_import(&self) -> bool {
+        self.stacks
+            .values()
+            .flatten()
+            .any(|entry| entry.screen.key().starts_with(super::locker_import::REVIEW))
     }
 
     pub fn lock_locker(&mut self, door: &dyn Door) -> Vec<Shown> {
@@ -1392,8 +1616,24 @@ fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
             Some(tag) => own(entry, &tag, &Input::Effect(result.clone()), door),
             None => Then::Nothing,
         },
-        Some(E::Tap(tap)) => dispatch(entry, &tap.selector_id, &Input::Tap, door),
-        Some(E::Dismissed(_)) => Then::Go(Nav::Pop),
+        Some(E::Tap(tap)) => {
+            let sends = match entry.handlers.get(&tap.field_selector_id) {
+                Some(Handler::Field(name)) => {
+                    let name = name.clone();
+                    entry.ui.fields.sent(&name, tap.seq);
+                    true
+                }
+                _ => false,
+            };
+            if leaves_edits(entry, &tap.selector_id, door) {
+                return ask_to_discard(entry);
+            }
+            match dispatch(entry, &tap.selector_id, &Input::Tap, door) {
+                Then::Nothing if sends => Then::Rebuild,
+                then => then,
+            }
+        }
+        Some(E::Dismissed(_)) => dismiss(entry, door),
         Some(E::Change(change)) => {
             let input = match &change.value {
                 Some(wire::room_change::Value::Text(text)) => Input::Text(text.clone()),
@@ -1424,12 +1664,149 @@ fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
             ),
             None => Then::Nothing,
         },
-        None => Then::Nothing,
+        Some(E::Minute(_)) | None => Then::Nothing,
     }
+}
+
+fn explicit_save(blocks: &[wire::RoomBlock]) -> Option<&wire::RoomExplicitSave> {
+    blocks.iter().find_map(|block| match &block.kind {
+        Some(wire::room_block::Kind::Form(wire::RoomForm {
+            save: Some(wire::room_form::Save::Explicit(save)),
+            ..
+        })) => Some(save),
+        Some(wire::room_block::Kind::Section(section)) => explicit_save(&section.blocks),
+        _ => None,
+    })
+}
+
+fn form_save(entry: &Entry) -> Option<&wire::RoomExplicitSave> {
+    match entry.last.as_ref()?.state.as_ref()? {
+        wire::room::State::Ready(ready) => explicit_save(&ready.blocks),
+        _ => None,
+    }
+}
+
+/// Whether a tap on `selector` would lose edits. Back from a new item leaves its draft, so only
+/// Cancel, which throws that away, asks.
+fn leaves_edits(entry: &Entry, selector: &str, door: &dyn Door) -> bool {
+    let back = entry.handlers.get(selector) == Some(&Handler::Back);
+    form_save(entry).map_or_else(
+        || back && entry.screen.unsaved(&entry.ui),
+        |save| {
+            save.dirty
+                && (save.cancel_selector_id == selector
+                    || (back && !draft_held(door, &entry.screen.key())))
+        },
+    )
+}
+
+fn ask_to_discard(entry: &mut Entry) -> Then {
+    entry.asking = form_save(entry)
+        .and_then(|save| entry.handlers.get(&save.cancel_selector_id))
+        .cloned()
+        .or_else(|| entry.screen.unsaved(&entry.ui).then_some(Handler::Back))
+        .map(Asking::Discard);
+    Then::Rebuild
+}
+
+fn dismiss(entry: &mut Entry, door: &dyn Door) -> Then {
+    if entry.asking.take().is_some() {
+        return Then::Rebuild;
+    }
+    if let Some(cancel) = entry.last.as_ref().and_then(confirm_cancel) {
+        return dispatch(entry, &cancel, &Input::Tap, door);
+    }
+    let Some((cancel, dirty)) =
+        form_save(entry).map(|save| (save.cancel_selector_id.clone(), save.dirty))
+    else {
+        return if entry.screen.unsaved(&entry.ui) {
+            ask_to_discard(entry)
+        } else {
+            Then::Go(Nav::Pop)
+        };
+    };
+    if draft_held(door, &entry.screen.key()) {
+        Then::Go(Nav::Pop)
+    } else if dirty {
+        ask_to_discard(entry)
+    } else {
+        dispatch(entry, &cancel, &Input::Tap, door)
+    }
+}
+
+fn draft_held(door: &dyn Door, key: &str) -> bool {
+    let vault = door.vault_id();
+    RESUMABLE_DRAFTS.iter().any(|(kind, base)| {
+        let route = if *kind == "checkpoint" {
+            key.starts_with(base) && key.ends_with("/checkpoint")
+        } else {
+            key.strip_prefix(base)
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
+        };
+        route && door.device_get(&format!("draft.{vault}.{kind}")).is_some()
+    })
+}
+
+fn question(key: &str, asking: &Asking) -> Result<(wire::Room, HandlerMap), RoomError> {
+    use crate::strings::shared;
+    let locale = crate::strings::Locale::En;
+    let mut sel = super::selector::Sel::new();
+    let keep = Handler::Tag("system:keep".to_owned());
+    let (name, title, confirm) = match asking {
+        Asking::Discard(leave) => (
+            "discard",
+            shared::discard_title(locale),
+            super::blocks::Confirm {
+                class: wire::RoomConfirmClass::Outlined,
+                title: &shared::discard_title(locale),
+                body: &if *leave == Handler::Back {
+                    shared::discard_words_body(locale)
+                } else {
+                    shared::discard_body(locale)
+                },
+                warning: "",
+                confirm_label: &shared::discard_confirm(locale),
+                confirm: Handler::Tag("system:discard".to_owned()),
+                cancel_label: &shared::discard_keep(locale),
+                cancel: keep,
+            },
+        ),
+        Asking::Sure(sure) => (
+            "sure",
+            sure.title.clone(),
+            super::blocks::Confirm {
+                class: wire::RoomConfirmClass::Unspecified,
+                title: &sure.title,
+                body: &sure.body,
+                warning: "",
+                confirm_label: &shared::odd_change(locale),
+                confirm: keep,
+                cancel_label: &shared::odd_anyway(locale),
+                cancel: Handler::Tag("system:anyway".to_owned()),
+            },
+        ),
+    };
+    let confirm = super::blocks::confirm(&mut sel, confirm);
+    let room = super::frame::room(wire::RoomKind::Sheet, &format!("{key}/{name}"))
+        .title(&title)
+        .ready(vec![confirm])
+        .build();
+    Ok((room, sel.finish()?))
+}
+
+fn confirm_cancel(room: &wire::Room) -> Option<String> {
+    let wire::room::State::Ready(ready) = room.state.as_ref()? else {
+        return None;
+    };
+    ready.blocks.iter().find_map(|block| match &block.kind {
+        Some(wire::room_block::Kind::Confirm(confirm)) => Some(confirm.cancel_selector_id.clone()),
+        _ => None,
+    })
 }
 
 fn is_owner_prompt(tag: &str) -> bool {
     tag == "locker:unlock"
+        || tag == super::locker_import::UNLOCK
         || tag.starts_with("locker:history-reveal:")
         || tag.starts_with("chat:reveal:")
 }
@@ -1459,6 +1836,7 @@ fn clear_locker_entry(entry: &mut Entry, door: Option<&dyn Door>) {
         }
     }
     cancel_owner_prompts_into_outbox(entry);
+    entry.asking = None;
     entry.screen.clear_ephemeral();
     scrub_locker_snapshot(entry);
     entry.deferred_effect_results.clear();
@@ -1544,6 +1922,18 @@ fn scrub_secret_block(block: &mut wire::RoomBlock) {
                 scrub_secret_block(nested);
             }
         }
+        Some(wire::room_block::Kind::Form(form)) => {
+            let rows = form.repeats.iter_mut().flat_map(|repeat| &mut repeat.rows);
+            for field in form
+                .fields
+                .iter_mut()
+                .chain(rows.flat_map(|row| &mut row.fields))
+            {
+                if let Some(wire::room_field::Input::Secret(secret)) = field.input.as_mut() {
+                    secret.value.zeroize();
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -1552,6 +1942,9 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
     let Some(handler) = entry.handlers.get(selector).cloned() else {
         return Then::Nothing;
     };
+    if let Handler::NextPage(section) = &handler {
+        return next_page(entry, selector, section, input, door);
+    }
     let undo_allowed = entry.status.as_ref().is_some_and(|status| status.undo)
         && entry.status_undo_generation == Some(door.undo_generation());
     entry.status = None;
@@ -1601,6 +1994,22 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                 Then::Rebuild
             }
         },
+        Handler::Offer => {
+            let offer = entry.offer.take().filter(|_| undo_allowed);
+            let outcome = match offer {
+                Some((_, offer)) => {
+                    match door.undo().and_then(|_| door.act_together(&offer.acts)) {
+                        Ok(undo) => Outcome::done(&offer.done, undo),
+                        Err(refused) => Outcome::refuse(&refused.0),
+                    }
+                }
+                None => Outcome::refuse(&crate::strings::room::act_refused(
+                    crate::strings::Locale::En,
+                )),
+            };
+            entry.status = outcome.status;
+            Then::RebuildAfterCommit
+        }
         Handler::Undo => {
             entry.status = None;
             entry.status_undo_generation = None;
@@ -1709,6 +2118,10 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
             entry.ui.set_lens(&lens);
             Then::Rebuild
         }
+        Handler::ClearKept(tag) => {
+            entry.ui.clear_filters();
+            own(entry, &tag, input, door)
+        }
         Handler::Field(name) => own(entry, &name, input, door),
         Handler::Tag(tag) if tag == "search:clear-recent" => {
             if let Err(sentence) = super::search_view::clear_recent(door) {
@@ -1743,16 +2156,70 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
         }
         Handler::Tag(tag) if tag == "retry" && entry.ui.search_open() => {
             door.search_cancel(entry.ui.search_channel);
-            entry.ui.refresh_search();
+            entry.ui.restart_search();
             own(entry, &tag, input, door)
         }
         Handler::Tag(tag) if tag == "system:read-retry" => Then::Rebuild,
-        Handler::Tag(tag) => own(entry, &tag, input, door),
-        Handler::NextPage(section) if is_search_section(&section) => {
-            entry.ui.advance_search_page();
+        Handler::Tag(tag) if tag == "system:keep" => {
+            entry.asking = None;
             Then::Rebuild
         }
-        Handler::NextPage(section) => own(entry, &format!("next:{section}"), input, door),
+        Handler::Tag(tag) if tag == "system:discard" => match entry.asking.take() {
+            Some(Asking::Discard(Handler::Tag(cancel))) => own(entry, &cancel, input, door),
+            _ => {
+                entry.screen.discarded(door);
+                Then::Go(Nav::Pop)
+            }
+        },
+        Handler::Tag(tag) if tag == "system:anyway" => match entry.asking.take() {
+            Some(Asking::Sure(sure)) => own(entry, &sure.anyway, input, door),
+            _ => Then::Rebuild,
+        },
+        Handler::Tag(tag) => own(entry, &tag, input, door),
+        Handler::NextPage(section) => next_page(entry, selector, &section, input, door),
+    }
+}
+
+/// The shell asks by itself, so a status line stays where it is.
+fn next_page(
+    entry: &mut Entry,
+    selector: &str,
+    section: &str,
+    input: &Input,
+    door: &dyn Door,
+) -> Then {
+    entry.turning = Some(selector.to_owned());
+    if entry.unread.take().as_deref() == Some(selector) {
+        return Then::Rebuild;
+    }
+    let turn = entry.ui.page_turns.entry(section.to_owned()).or_default();
+    *turn = turn.wrapping_add(1);
+    if is_search_section(section) {
+        entry.ui.advance_search_page();
+        return Then::Rebuild;
+    }
+    own(entry, &format!("next:{section}"), input, door)
+}
+
+/// Say under the rows already shown that the page `asked` picks out could not be read.
+fn say_unread(blocks: &mut [wire::RoomBlock], asked: &impl Fn(&str) -> bool) {
+    use wire::room_block::Kind as B;
+    for block in blocks {
+        let (selector, failed) = match block.kind.as_mut() {
+            Some(B::Section(section)) => {
+                say_unread(&mut section.blocks, asked);
+                (
+                    &section.next_page_selector_id,
+                    &mut section.next_page_failed,
+                )
+            }
+            Some(B::Trash(trash)) => (&trash.next_page_selector_id, &mut trash.next_page_failed),
+            Some(B::PhotoGrid(grid)) => (&grid.next_page_selector_id, &mut grid.next_page_failed),
+            _ => continue,
+        };
+        if asked(selector) {
+            *failed = crate::strings::shared::next_page_failed(crate::strings::Locale::En);
+        }
     }
 }
 
@@ -1767,17 +2234,26 @@ fn own(entry: &mut Entry, tag: &str, input: &Input, door: &dyn Door) -> Then {
             door,
         };
         super::follow::handle(&mut event, tag)
+            .or_else(|| super::item_menu::handle(&mut event, tag))
+            .or_else(|| super::export::handle(&mut event, tag, input))
             .unwrap_or_else(|| entry.screen.on(&mut event, tag, input))
     };
-    match take_outcome(entry, outcome) {
+    match take_outcome(entry, outcome, door) {
         Nav::Stay => Then::Rebuild,
+        Nav::Sure(sure) => {
+            entry.asking = Some(Asking::Sure(sure));
+            Then::Rebuild
+        }
         other => Then::Go(other),
     }
 }
 
-fn take_outcome(entry: &mut Entry, outcome: Outcome) -> Nav {
+fn take_outcome(entry: &mut Entry, outcome: Outcome, door: &dyn Door) -> Nav {
     if let Some(status) = outcome.status {
         entry.status = Some(status);
+    }
+    if let Some(offer) = outcome.offer {
+        entry.offer = Some((door.undo_generation(), offer));
     }
     if let Some((tag, kind)) = outcome.effect {
         entry.asked += 1;
@@ -1792,6 +2268,7 @@ fn take_outcome(entry: &mut Entry, outcome: Outcome) -> Nav {
 }
 
 fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
+    let turning = entry.turning.take();
     if entry.status.as_ref().is_some_and(|status| status.undo)
         && entry.status_undo_generation != Some(door.undo_generation())
     {
@@ -1800,16 +2277,32 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         }
         entry.status_undo_generation = None;
     }
+    if let Some(asking) = &entry.asking {
+        let (mut room, handlers) = question(&entry.screen.key(), asking)?;
+        room.hue_key.clone_from(&entry.hue_key);
+        entry.handlers = handlers;
+        entry.last = Some(room);
+        entry.clocks.clear();
+        return Ok(());
+    }
     let mut build = Build::new(&mut entry.ui, door, entry.depth);
     build.parent.clone_from(&entry.parent);
     let mut room = entry.screen.build(&mut build);
     if room.hue_key.is_empty() {
         room.hue_key.clone_from(&entry.hue_key);
     }
-    let (mut sel, reads, mut watched, read_failed) = build.into_parts();
+    let Parts {
+        mut sel,
+        reads,
+        mut watched,
+        read_failed,
+        clocks,
+    } = build.into_parts();
+    super::selecting::dress(&mut room, &sel, &entry.ui);
     // No vault is in front yet, so a read that failed has not been answered: the room loads until the
     // shelf says one is, and is then built again.
     let opening = door.opening();
+    entry.before_vault = opening;
     if opening {
         watched.insert(centraid_core::vaults::SHELF_TABLE);
     }
@@ -1818,6 +2311,7 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         && let Some(search) = room.search.as_mut().filter(|search| search.open)
     {
         super::search_view::decorate(&mut sel, search, &entry.ui, door, &room.key);
+        super::search_view::say_state(room.header.get_or_insert_default(), &entry.ui);
     }
     if entry.ui.search_open()
         && !entry.ui.search_term().trim().is_empty()
@@ -1832,20 +2326,54 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
     }
     let preserve_status_on_read_failure =
         std::mem::take(&mut entry.preserve_status_on_read_failure);
+    entry.unread = None;
+    if let Some(asked) = turning
+        && !opening
+        && (read_failed || matches!(room.state, Some(wire::room::State::Failed(_))))
+        && let Some(wire::room::State::Ready(ready)) =
+            entry.last.as_mut().and_then(|last| last.state.as_mut())
+    {
+        say_unread(&mut ready.blocks, &|selector| selector == asked);
+        entry.unread = Some(asked);
+        return Ok(());
+    }
     if read_failed {
         if !preserve_status_on_read_failure {
             entry.status = None;
         }
-        sel.fail_closed();
+        let more: std::collections::BTreeSet<String> = room
+            .band
+            .iter()
+            .filter_map(|band| band.more.as_ref())
+            .flat_map(|menu| &menu.sections)
+            .flat_map(|section| &section.items)
+            .map(|item| item.selector_id.clone())
+            .collect();
+        sel.fail_closed(&more);
         if let Some(header) = room.header.as_mut() {
-            header.keys.clear();
+            header.keys.retain(|key| sel.handles(&key.selector_id));
             header.filter = None;
+            if let Some(lockup) = header.lockup.as_mut() {
+                lockup.landed_selector_id.clear();
+                if !sel.handles(&lockup.courtyard_selector_id) {
+                    lockup.courtyard_selector_id.clear();
+                }
+            }
         }
+        if let Some(search) = room.search.as_mut() {
+            search.recent.clear();
+            search.containers.clear();
+            search.ask = None;
+        }
+        let sentence = super::unread::sentence(
+            &room.key,
+            &crate::strings::shared::read_failed(crate::strings::Locale::En),
+        );
         room.state = Some(if opening {
             wire::room::State::Loading(wire::RoomLoading::default())
         } else {
             wire::room::State::Failed(wire::RoomFailed {
-                sentence: crate::strings::shared::read_failed(crate::strings::Locale::En),
+                sentence,
                 retry_label: crate::strings::shared::kit_retry(crate::strings::Locale::En),
                 retry_selector_id: sel.on(
                     "system/read-retry",
@@ -1853,6 +2381,29 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
                 ),
             })
         });
+    }
+    if entry.ui.search_open()
+        && room.search.is_none()
+        && matches!(room.state, Some(wire::room::State::Failed(_)))
+        && let Some(drawn) = entry.last.as_ref().and_then(|last| last.search.as_ref())
+    {
+        room.search = Some(wire::RoomSearch {
+            scope_label: drawn.scope_label.clone(),
+            ..super::frame::search_slot(&mut sel, &entry.ui, &drawn.placeholder)
+        });
+    }
+    let turned_into_a_question = room.kind() == wire::RoomKind::Sheet
+        && entry
+            .last
+            .as_ref()
+            .is_some_and(|last| last.kind() != wire::RoomKind::Sheet);
+    if turned_into_a_question
+        && entry
+            .status
+            .as_ref()
+            .is_some_and(|status| status.seq != 0 && !status.refused)
+    {
+        entry.status = None;
     }
     if let Some(status) = entry.status.as_mut()
         && status.seq == 0
@@ -1877,14 +2428,42 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             },
         });
         if status.undo {
-            let id = sel.on("status/undo", Handler::Undo);
+            let offer = entry
+                .offer
+                .as_ref()
+                .filter(|(at, _)| Some(*at) == entry.status_undo_generation);
+            let (id, label) = match offer {
+                Some((_, offer)) => (sel.on("status/offer", Handler::Offer), offer.label.clone()),
+                None => (
+                    sel.on("status/undo", Handler::Undo),
+                    crate::strings::shared::undo_label(crate::strings::Locale::En),
+                ),
+            };
             if let Some(line) = room.status_line.as_mut() {
-                line.action_label = crate::strings::shared::undo_label(crate::strings::Locale::En);
+                line.action_label = label;
                 line.action_selector_id = id;
             }
         }
     }
-    let handlers = sel.finish()?;
+    let mut handlers = sel.finish()?;
+    if entry.ui.search_page_failed
+        && let Some(wire::room::State::Ready(ready)) = room.state.as_mut()
+    {
+        say_unread(
+            &mut ready.blocks,
+            &|selector| matches!(handlers.get(selector), Some(Handler::NextPage(section)) if is_search_section(section)),
+        );
+    }
+    keep_a_way_out(&mut room, &mut handlers);
+    if room.kind() == wire::RoomKind::PushedPage
+        && !entry.over_own_root
+        && let Some(parent) = entry.parent.as_deref()
+        && let Some(back) = room.header.as_mut().and_then(|header| header.back.as_mut())
+        && handlers.get(&back.selector_id) == Some(&Handler::Back)
+    {
+        back.shown = super::frame::back_shown(parent);
+        parent.clone_into(&mut back.label);
+    }
     let loading = matches!(room.state, Some(wire::room::State::Loading(_)));
     if loading && entry.last.is_some() {
         return Ok(());
@@ -1895,8 +2474,62 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
     entry.handlers = handlers;
     entry.reads = reads;
     entry.watched = watched;
+    room.tells_time = !clocks.is_empty();
     entry.last = Some(room);
+    entry.clocks = clocks;
     Ok(())
+}
+
+fn keep_a_way_out(room: &mut wire::Room, handlers: &mut HandlerMap) {
+    let failed = matches!(room.state, Some(wire::room::State::Failed(_)));
+    let blocks = match &room.state {
+        Some(wire::room::State::Ready(ready)) => ready.blocks.as_slice(),
+        _ => &[],
+    };
+    let wanted = match room.kind() {
+        wire::RoomKind::Editor => failed,
+        wire::RoomKind::Sheet => {
+            !is_short_choice(blocks)
+                && explicit_save(blocks).is_none_or(|save| save.cancel_selector_id.is_empty())
+        }
+        _ => false,
+    };
+    if !wanted {
+        return;
+    }
+    let label = if failed {
+        crate::strings::shared::kit_cancel(crate::strings::Locale::En)
+    } else {
+        crate::strings::shared::kit_dismiss(crate::strings::Locale::En)
+    };
+    let sheet = room.kind() == wire::RoomKind::Sheet;
+    let header = room.header.get_or_insert_with(wire::RoomHeader::default);
+    let given = header
+        .back
+        .as_ref()
+        .filter(|back| handlers.get(&back.selector_id).is_some());
+    let selector_id = match given {
+        Some(back) if !sheet || handlers.get(&back.selector_id) != Some(&Handler::Back) => return,
+        Some(back) => back.selector_id.clone(),
+        None => handlers.way_out(),
+    };
+    header.back = Some(wire::RoomBack {
+        selector_id,
+        shown: super::frame::back_shown(&label),
+        label,
+    });
+}
+
+/// A menu or a question: a swipe or its own Cancel closes it, so it has no close key.
+fn is_short_choice(blocks: &[wire::RoomBlock]) -> bool {
+    use wire::room_block::Kind as K;
+    !blocks.is_empty()
+        && blocks.iter().all(|block| {
+            matches!(
+                block.kind,
+                Some(K::Confirm(_) | K::Menu(_) | K::Hero(_) | K::Prose(_) | K::Actions(_))
+            )
+        })
 }
 
 /// The app hue is explicit Rust room authority, resolved from registered route families.
@@ -1999,14 +2632,28 @@ mod hue_tests {
         }
     }
 
+    /// A search worker the test moves by hand: a run is answered only once it is finished.
     #[derive(Default)]
     struct TestDoor {
-        ready: Vec<u64>,
+        runs: std::cell::RefCell<std::collections::BTreeMap<u64, u64>>,
+        finished: std::cell::RefCell<std::collections::BTreeMap<u64, u64>>,
+    }
+
+    impl TestDoor {
+        fn finish(&self, channel: u64) -> String {
+            let run = self.runs.borrow()[&channel];
+            self.finished.borrow_mut().insert(channel, run);
+            format!("search_complete:{channel}")
+        }
+
+        fn runs(&self, channel: u64) -> u64 {
+            self.runs.borrow()[&channel]
+        }
     }
 
     impl Door for TestDoor {
         fn search_ready(&self, channel: u64) -> bool {
-            self.ready.contains(&channel)
+            self.runs.borrow().get(&channel) == self.finished.borrow().get(&channel)
         }
 
         fn undo_generation(&self) -> u64 {
@@ -2027,9 +2674,28 @@ mod hue_tests {
 
         fn search_latest(
             &self,
-            _: &centraid_search::runner::Job,
+            job: &centraid_search::runner::Job,
         ) -> Option<centraid_search::runner::Status> {
-            Some(centraid_search::runner::Status::Pending)
+            self.runs.borrow_mut().insert(job.channel, job.run);
+            if self.finished.borrow().get(&job.channel) != Some(&job.run) {
+                return Some(centraid_search::runner::Status::Pending);
+            }
+            Some(centraid_search::runner::Status::Ready(Ok(
+                centraid_search::runner::Batch {
+                    page: centraid_search::Page {
+                        rows: vec![centraid_search::Target {
+                            id: format!("found-{}", job.run),
+                            entity: "photo".to_owned(),
+                            title: "Lisbon".to_owned(),
+                            ..Default::default()
+                        }],
+                        next: None,
+                    },
+                    corrected: String::new(),
+                    indexing: false,
+                    scope: String::new(),
+                },
+            )))
         }
     }
 
@@ -2042,12 +2708,402 @@ mod hue_tests {
 
         fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
             b.ui.set_term("lisbon");
-            crate::room::search_view::load(b.ui, b.door, &["note"], "lisbon")
+            crate::room::search_view::load(b.ui, b.door, &["photo"], "lisbon")
                 .expect("the search is pending");
             crate::room::frame::room(wire::RoomKind::AppPlace, &self.key())
                 .search(&mut b.sel, b.ui, "Search")
+                .ready(crate::room::search_view::rows(b, false))
+                .build()
+        }
+    }
+
+    #[derive(Default)]
+    struct PagedSearchDoor {
+        jobs: std::cell::RefCell<Vec<Option<centraid_search::page::PageCursor>>>,
+        failing: std::cell::Cell<bool>,
+    }
+
+    impl Door for PagedSearchDoor {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _: &Act) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn undo(&self) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn now_ms(&self) -> i64 {
+            0
+        }
+
+        fn search_latest(
+            &self,
+            job: &centraid_search::runner::Job,
+        ) -> Option<centraid_search::runner::Status> {
+            let after = job.request.page.after.clone();
+            self.jobs.borrow_mut().push(after.clone());
+            Some(centraid_search::runner::Status::Ready(
+                if self.failing.get() {
+                    Err("unreadable".to_owned())
+                } else {
+                    let page = if after.is_some() { "second" } else { "first" };
+                    Ok(centraid_search::runner::Batch {
+                        page: centraid_search::Page {
+                            rows: vec![centraid_search::Target {
+                                id: page.to_owned(),
+                                entity: "photo".to_owned(),
+                                title: page.to_owned(),
+                                ..Default::default()
+                            }],
+                            next: after.is_none().then(|| centraid_search::page::PageCursor {
+                                sort_key: "first".to_owned(),
+                                pk: "first".to_owned(),
+                            }),
+                        },
+                        corrected: String::new(),
+                        indexing: false,
+                        scope: String::new(),
+                    })
+                },
+            ))
+        }
+    }
+
+    struct PagedSearch;
+
+    impl RoomScreen for PagedSearch {
+        fn key(&self) -> String {
+            "paged-search".to_owned()
+        }
+
+        fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+            b.ui.set_term("lisbon");
+            let built = crate::room::frame::room(wire::RoomKind::AppPlace, &self.key());
+            match crate::room::search_view::load(b.ui, b.door, &["photo"], "lisbon") {
+                Ok(()) => {
+                    let rows = crate::room::search_view::rows(b, false);
+                    built.ready(rows).build()
+                }
+                Err(error) => built.failed(&mut b.sel, &error, "Try again").build(),
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_page_of_results_keeps_the_first_and_is_read_again_on_a_tap() {
+        let mut rooms = Rooms::new(Registry::new().exact("paged-search", || Box::new(PagedSearch)));
+        let door = PagedSearchDoor::default();
+        let mut shown = rooms
+            .open(&door, "paged-search", "main", true)
+            .expect("the first results");
+        let results = |room: &wire::Room| match &room.state {
+            Some(wire::room::State::Ready(ready)) => match ready.blocks[0].kind.as_ref() {
+                Some(wire::room_block::Kind::Section(section)) => section.clone(),
+                other => panic!("not a section: {other:?}"),
+            },
+            other => panic!("not ready: {other:?}"),
+        };
+        let mut ask = |shown: &super::Shown, door: &PagedSearchDoor| {
+            let selector_id = results(&shown.room).next_page_selector_id;
+            let event = wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                    selector_id,
+                    ..Default::default()
+                })),
+            };
+            rooms
+                .event(door, shown.instance, &event)
+                .expect("the tap is taken")
+                .expect("the room is shown")
+        };
+
+        door.failing.set(true);
+        shown = ask(&shown, &door);
+        let kept = results(&shown.room);
+        assert_eq!(kept.blocks.len(), 1);
+        assert_eq!(kept.next_page_failed, "Couldn’t load the rest. Try again.");
+        assert_eq!(door.jobs.borrow().len(), 2, "no retry by itself");
+
+        door.failing.set(false);
+        shown = ask(&shown, &door);
+        let all = results(&shown.room);
+        assert_eq!(all.blocks.len(), 2);
+        assert!(all.next_page_failed.is_empty() && all.next_page_selector_id.is_empty());
+        let jobs = door.jobs.borrow();
+        assert_eq!(jobs.len(), 3);
+        assert_eq!(
+            jobs[1], jobs[2],
+            "the page that failed is the one read again"
+        );
+    }
+
+    #[derive(Default)]
+    struct UnreadableAtTimes {
+        failing: std::cell::Cell<bool>,
+    }
+
+    impl Door for UnreadableAtTimes {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _: &Act) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn undo(&self) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn now_ms(&self) -> i64 {
+            i64::from(self.failing.get())
+        }
+    }
+
+    struct Entries {
+        says_it_failed: bool,
+    }
+
+    impl RoomScreen for Entries {
+        fn key(&self) -> String {
+            "entries".to_owned()
+        }
+
+        fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+            let room = crate::room::frame::room(wire::RoomKind::AppPlace, &self.key());
+            if b.door.now_ms() == 0 {
+                return room
+                    .search(&mut b.sel, b.ui, "Search entries")
+                    .ready(Vec::new())
+                    .build();
+            }
+            if self.says_it_failed {
+                return room
+                    .failed(&mut b.sel, "Couldn’t load this.", "Try again")
+                    .build();
+            }
+            assert!(b.reader().is_err());
+            room.search(&mut b.sel, b.ui, "Search entries")
                 .ready(Vec::new())
                 .build()
+        }
+    }
+
+    #[test]
+    fn letters_typed_into_a_search_while_its_list_cannot_be_read_are_kept() {
+        for says_it_failed in [false, true] {
+            let mut rooms = Rooms::new(
+                Registry::new().exact("entries", move || Box::new(Entries { says_it_failed })),
+            );
+            let door = UnreadableAtTimes::default();
+            let opened = rooms.open(&door, "entries", "main", true).expect("open");
+            let mut send = |kind| {
+                rooms
+                    .event(
+                        &door,
+                        opened.instance,
+                        &wire::RoomEvent { kind: Some(kind) },
+                    )
+                    .expect("the event is taken")
+                    .expect("the room is shown")
+                    .room
+            };
+            let tap = |selector_id: String| {
+                wire::room_event::Kind::Tap(wire::RoomTap {
+                    selector_id,
+                    ..Default::default()
+                })
+            };
+            let field = |room: &wire::Room| room.search.clone().expect("the search stays");
+            let search = field(&send(tap("search".to_owned())));
+            let typed = |seq: u64, text: &str| {
+                wire::room_event::Kind::Change(wire::RoomChange {
+                    selector_id: search.selector_id.clone(),
+                    seq,
+                    value: Some(wire::room_change::Value::Text(text.to_owned())),
+                })
+            };
+            send(typed(1, "cof"));
+
+            door.failing.set(true);
+            for (seq, text) in [(2, "cofe"), (3, "cofee")] {
+                let room = send(typed(seq, text));
+                assert!(matches!(room.state, Some(wire::room::State::Failed(_))));
+                let shown = field(&room);
+                assert!(shown.open && !shown.close_selector_id.is_empty());
+                assert_eq!(shown.selector_id, search.selector_id);
+                assert_eq!(shown.placeholder, "Search entries");
+                assert_eq!((shown.term.as_str(), shown.accepted_seq), (text, seq));
+            }
+
+            door.failing.set(false);
+            let room = send(typed(4, "coffee"));
+            assert!(matches!(room.state, Some(wire::room::State::Ready(_))));
+            let shown = field(&room);
+            assert_eq!((shown.term.as_str(), shown.accepted_seq), ("coffee", 4));
+        }
+    }
+
+    struct Dated;
+
+    impl RoomScreen for Dated {
+        fn key(&self) -> String {
+            "dated".to_owned()
+        }
+
+        fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+            b.clock(|door, room| {
+                if let Some(header) = room.header.as_mut() {
+                    header.subtitle = format!("{} hours", door.now_ms() / 3_600_000);
+                }
+            });
+            crate::room::frame::room(wire::RoomKind::AppPlace, &self.key())
+                .subtitle(&format!("{} hours", b.door.now_ms() / 3_600_000))
+                .ready(Vec::new())
+                .build()
+        }
+    }
+
+    struct Undated;
+
+    impl RoomScreen for Undated {
+        fn key(&self) -> String {
+            "undated".to_owned()
+        }
+
+        fn build(&mut self, _: &mut Build<'_>) -> wire::Room {
+            crate::room::frame::room(wire::RoomKind::AppPlace, &self.key())
+                .ready(Vec::new())
+                .build()
+        }
+    }
+
+    #[derive(Default)]
+    struct WallClock(std::cell::Cell<i64>);
+
+    impl Door for WallClock {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _: &Act) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn undo(&self) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn now_ms(&self) -> i64 {
+            self.0.get()
+        }
+    }
+
+    #[test]
+    fn a_minute_moves_only_the_times_of_the_page_on_top_and_never_the_page() {
+        let mut rooms = Rooms::new(
+            Registry::new()
+                .exact("dated", || Box::new(Dated))
+                .exact("undated", || Box::new(Undated)),
+        );
+        let door = WallClock::default();
+        let minute = wire::RoomEvent {
+            kind: Some(wire::room_event::Kind::Minute(wire::RoomMinute {})),
+        };
+        let dated = rooms.open(&door, "dated", "main", true).expect("open");
+        assert!(dated.room.tells_time);
+        let entry = &mut rooms.stacks.get_mut("main").expect("a stack")[0];
+        entry.last.as_mut().expect("drawn").restore = Some(wire::RoomPlace::default());
+
+        door.0.set(3_600_000);
+        let shown = rooms
+            .event(&door, dated.instance, &minute)
+            .expect("taken")
+            .expect("the time moved");
+        assert_eq!(shown.room.header.expect("a header").subtitle, "1 hours");
+        assert_eq!(shown.room.restore, None, "the page stays where it is");
+        assert!(
+            rooms
+                .event(&door, dated.instance, &minute)
+                .expect("taken")
+                .is_none()
+        );
+
+        let undated = rooms.open(&door, "undated", "main", false).expect("open");
+        assert!(!undated.room.tells_time);
+        door.0.set(7_200_000);
+        for instance in [dated.instance, undated.instance] {
+            assert!(
+                rooms
+                    .event(&door, instance, &minute)
+                    .expect("taken")
+                    .is_none()
+            );
+        }
+    }
+
+    struct Composer;
+
+    impl RoomScreen for Composer {
+        fn key(&self) -> String {
+            "composer".to_owned()
+        }
+
+        fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+            b.ui.fields.get_or("question", "");
+            b.sel.on("text", Handler::Field("question".to_owned()));
+            b.sel.on("send", Handler::Tag("send".to_owned()));
+            crate::room::frame::room(wire::RoomKind::AppPlace, &self.key())
+                .ready(Vec::new())
+                .build()
+        }
+
+        fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+            if tag == "send" && e.ui.fields.value("question") != Some("refused") {
+                e.ui.fields.reset("question", "");
+            }
+            Outcome::default()
+        }
+    }
+
+    #[test]
+    fn a_send_is_counted_whether_the_words_were_taken_or_not() {
+        for (words, left) in [("When is lunch?", ""), ("refused", "refused")] {
+            let mut rooms = Rooms::new(Registry::new().exact("composer", || Box::new(Composer)));
+            let door = TestDoor::default();
+            let opened = rooms.open(&door, "composer", "main", true).expect("open");
+            let mut send = |kind| {
+                rooms
+                    .event(
+                        &door,
+                        opened.instance,
+                        &wire::RoomEvent { kind: Some(kind) },
+                    )
+                    .expect("the event is taken")
+                    .expect("the room answers");
+                let field = &rooms.stacks["main"][0].ui.fields;
+                let field = field.get("question").expect("the field");
+                (field.value().to_owned(), field.seq())
+            };
+            let typed = |seq, text: &str| {
+                wire::room_event::Kind::Change(wire::RoomChange {
+                    selector_id: "text".to_owned(),
+                    seq,
+                    value: Some(wire::room_change::Value::Text(text.to_owned())),
+                })
+            };
+            assert_eq!(send(typed(1, words)), (words.to_owned(), 1));
+            let sent = send(wire::room_event::Kind::Tap(wire::RoomTap {
+                selector_id: "send".to_owned(),
+                field_selector_id: "text".to_owned(),
+                seq: 2,
+            }));
+            assert_eq!(sent, (left.to_owned(), 2));
+            assert_eq!(send(typed(3, "And")), ("And".to_owned(), 3));
         }
     }
 
@@ -2085,112 +3141,70 @@ mod hue_tests {
         let a = rooms.stacks["first"][0].ui.search_channel;
         let b = rooms.stacks["second"][0].ui.search_channel;
         assert_ne!(a, b);
+        door.finish(a);
         assert!(
             rooms
-                .changed(
-                    &TestDoor { ready: vec![a] },
-                    [&*format!("search_complete:{b}")]
-                )
+                .changed(&door, [&*format!("search_complete:{b}")])
                 .is_empty()
         );
-        let updated = rooms.changed(
-            &TestDoor { ready: vec![b] },
-            [&*format!("search_complete:{b}")],
-        );
+        let done = door.finish(b);
+        let updated = rooms.changed(&door, [&*done]);
         assert_eq!(updated.len(), 1);
         assert_eq!(updated[0].instance, second.instance);
-        assert_eq!(
-            rooms.stacks["first"][0]
-                .revision
-                .load(std::sync::atomic::Ordering::Relaxed),
-            first.revision
-        );
+        assert!(updated[0].revision > second.revision && second.revision > first.revision);
         assert!(
-            rooms
-                .changed(
-                    &TestDoor { ready: vec![b] },
-                    [&*format!("search_complete:{a}")]
-                )
-                .is_empty()
+            rooms.changed(&door, [&*done]).is_empty(),
+            "the same results are not drawn twice"
         );
     }
 
     #[test]
-    fn coalesced_search_completions_and_commits_refresh_every_affected_room() {
+    fn a_burst_of_writes_searches_once_more_and_keeps_the_results_until_then() {
         let mut rooms =
             Rooms::new(Registry::new().exact("pending-search", || Box::new(PendingSearch)));
         let door = TestDoor::default();
-        rooms
-            .open(&door, "pending-search", "first", true)
-            .expect("first");
-        rooms
-            .open(&door, "pending-search", "second", true)
-            .expect("second");
-        let a = rooms.stacks["first"][0].ui.search_channel;
-        let b = rooms.stacks["second"][0].ui.search_channel;
-        let first = format!("search_complete:{a}");
-        let second = format!("search_complete:{b}");
-        let ready = TestDoor { ready: vec![a, b] };
-        assert_eq!(
-            rooms
-                .changed(&ready, [first.as_str(), second.as_str()])
-                .len(),
-            2
-        );
-        assert_eq!(rooms.changed(&ready, [first.as_str(), "entity"]).len(), 2);
-    }
-
-    #[test]
-    fn backup_progress_keeps_search_results_even_when_the_room_watches_the_ledger() {
-        let mut rooms =
-            Rooms::new(Registry::new().exact("pending-search", || Box::new(PendingSearch)));
-        let door = TestDoor::default();
-        rooms
+        let opened = rooms
             .open(&door, "pending-search", "main", true)
-            .expect("room");
-        assert!(rooms.changed(&door, ["backup"]).is_empty());
+            .expect("the search opens");
+        assert_eq!(opened.room.header.unwrap().subtitle, "Searching…");
         let channel = rooms.stacks["main"][0].ui.search_channel;
-        let completion = format!("search_complete:{channel}");
-        let ready = TestDoor {
-            ready: vec![channel],
-        };
+        let done = door.finish(channel);
+        assert_eq!(rooms.changed(&door, [&*done]).len(), 1);
+        let first = door.runs(channel);
+
+        for table in ["note", "entity", "search:note", "backup"] {
+            assert!(rooms.changed(&door, [table]).is_empty(), "{table}");
+        }
+        assert_eq!(door.runs(channel), first, "nothing it covers was written");
+
+        for _ in 0..20 {
+            assert!(rooms.changed(&door, ["photo", "search:photo"]).is_empty());
+        }
+        assert_eq!(door.runs(channel), first + 1);
+        let entry = &rooms.stacks["main"][0];
         assert_eq!(
-            rooms.changed(&ready, ["backup", completion.as_str()]).len(),
-            1
+            entry.ui.search_hits()[0].id,
+            format!("found-{first}"),
+            "the old results stay while the new ones are looked for"
         );
+        let shown = entry.last.as_ref().unwrap();
+        assert!(shown.header.as_ref().unwrap().subtitle.is_empty());
 
-        let entry = &mut rooms.stacks.get_mut("main").unwrap()[0];
-        entry.watched.insert("backup");
-        entry.ui.search_pending = false;
-        entry.ui.append_search_page(
-            vec![centraid_search::Target {
-                id: "note".to_owned(),
-                ..Default::default()
-            }],
-            None,
-        );
-        assert_eq!(rooms.changed(&door, ["backup"]).len(), 1);
-        assert_eq!(rooms.stacks["main"][0].ui.search_hits()[0].id, "note");
-        assert_eq!(rooms.changed(&door, ["backup", "entity"]).len(), 1);
-        assert!(rooms.stacks["main"][0].ui.search_hits().is_empty());
-    }
-
-    #[test]
-    fn an_unrelated_write_restarts_a_pending_search_after_worker_invalidation() {
-        let registry = Registry::new().exact("pending-search", || Box::new(PendingSearch));
-        let mut rooms = Rooms::new(registry);
-        let first = rooms
-            .open(&TestDoor::default(), "pending-search", "main", true)
-            .expect("room");
-        assert_eq!(first.room.search.unwrap().feedback, "Searching…");
-        let updated = rooms.changed(&TestDoor::default(), ["txn"]);
+        let done = door.finish(channel);
+        let updated = rooms.changed(&door, [&*done]);
         assert_eq!(updated.len(), 1);
-        assert_eq!(updated[0].instance, first.instance);
         assert_eq!(
-            updated[0].room.search.as_ref().unwrap().feedback,
-            "Searching…"
+            door.runs(channel),
+            first + 2,
+            "the writes that landed while it ran are one more search"
         );
-        assert!(updated[0].revision > first.revision);
+        let done = door.finish(channel);
+        rooms.changed(&door, [&*done]);
+        assert_eq!(door.runs(channel), first + 2);
+        assert_eq!(
+            rooms.stacks["main"][0].ui.search_hits()[0].id,
+            format!("found-{}", first + 2)
+        );
     }
 
     #[test]
@@ -2220,6 +3234,7 @@ mod hue_tests {
                 &wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: "ask".to_owned(),
+                        ..Default::default()
                     })),
                 },
             )
@@ -2261,6 +3276,7 @@ mod hue_tests {
                 &wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: "back".to_owned(),
+                        ..Default::default()
                     })),
                 },
             )
@@ -2306,6 +3322,7 @@ mod hue_tests {
                 &wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: "swap".to_owned(),
+                        ..Default::default()
                     })),
                 },
             )
@@ -2321,6 +3338,7 @@ mod hue_tests {
                 &wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: "back".to_owned(),
+                        ..Default::default()
                     })),
                 },
             )
@@ -2356,6 +3374,7 @@ mod hue_tests {
                 &wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: "back".to_owned(),
+                        ..Default::default()
                     })),
                 },
             )
@@ -2390,6 +3409,7 @@ mod hue_tests {
                 &wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: "ask".to_owned(),
+                        ..Default::default()
                     })),
                 },
             )
@@ -2420,6 +3440,7 @@ mod hue_tests {
                 &wire::RoomEvent {
                     kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                         selector_id: "back".to_owned(),
+                        ..Default::default()
                     })),
                 },
             )

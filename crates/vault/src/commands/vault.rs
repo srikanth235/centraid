@@ -34,9 +34,9 @@ fn rename(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 fn pre_name(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let name = ctx.required_str("name")?.trim();
     Ok(if name.is_empty() {
-        Some("a vault's name has to have something in it".to_owned())
+        Some("Enter a name for your vault.".to_owned())
     } else if name.chars().count() > NAME_MAX {
-        Some(format!("a vault's name is at most {NAME_MAX} characters"))
+        Some(format!("Enter a name of up to {NAME_MAX} characters."))
     } else {
         None
     })

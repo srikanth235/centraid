@@ -171,7 +171,7 @@ fn earlier_sealed_value_requires_unlock_and_restore_keeps_ciphertext_fidelity() 
 
     let preview = sample
         .handle
-        .locker_earlier_preview(ITEM, seq)
+        .locker_earlier_preview(ITEM, seq, None)
         .expect("Core returns safe historical metadata");
     assert_eq!(preview.title, "History mailbox");
     let preview_password = preview
@@ -231,6 +231,11 @@ fn earlier_sealed_value_requires_unlock_and_restore_keeps_ciphertext_fidelity() 
         .expect("the current live head remains independently readable");
     assert_eq!(current.as_str(), NEW);
 
+    assert!(
+        sample.handle.live_state(ITEM).is_err(),
+        "an unlocked Locker item is still read only by Locker"
+    );
+
     let unlocked_epoch = sample.handle.locker_epoch();
     sample
         .handle
@@ -243,7 +248,12 @@ fn earlier_sealed_value_requires_unlock_and_restore_keeps_ciphertext_fidelity() 
             .locker_reveal_earlier_field(ITEM, seq, FIELD)
             .is_err()
     );
-    assert!(sample.handle.locker_earlier_preview(ITEM, seq).is_err());
+    assert!(
+        sample
+            .handle
+            .locker_earlier_preview(ITEM, seq, None)
+            .is_err()
+    );
     sample
         .handle
         .locker_unlock()
@@ -380,7 +390,7 @@ fn historical_reveal_cannot_address_a_passkey_private_key_but_custom_fields_work
     let seq = earlier_seq_with_fields(&sample, ITEM, &[(CUSTOM, &custom_ciphertext)]);
     let preview = sample
         .handle
-        .locker_earlier_preview(ITEM, seq)
+        .locker_earlier_preview(ITEM, seq, None)
         .expect("passkey preview exposes only safe metadata");
     assert_eq!(preview.passkeys.len(), 1);
     assert_eq!(preview.passkeys[0].rp_id, "example.test");
@@ -404,8 +414,46 @@ fn historical_reveal_cannot_address_a_passkey_private_key_but_custom_fields_work
     );
     let preview = sample
         .handle
-        .locker_earlier_preview(ITEM, seq)
+        .locker_earlier_preview(ITEM, seq, None)
         .expect("historical passkey version remains safe to preview");
     assert!(!format!("{preview:?}").contains(custom_secret));
     assert!(!format!("{preview:?}").contains("PRIVATE-KEY-MUST-NEVER-REVEAL-HERE"));
+}
+
+#[test]
+fn an_earlier_version_says_a_field_that_was_emptied_is_gone() {
+    let sample = common::chat::sample_with_seed(common::seed());
+    sample.handle.locker_unlock().expect("Locker opens");
+    common::command(
+        &sample.handle,
+        "locker.add_item",
+        &serde_json::json!({
+            "item_id": ITEM, "type": "login", "title": "Made up",
+            "fields": [
+                { "field_id": PLAIN_FIELD, "kind": "text", "label": "Branch", "value": "North" },
+                { "field_key": "username", "value": "alex" }
+            ]
+        }),
+        "emptied-add",
+    );
+    common::command(
+        &sample.handle,
+        "locker.edit_item",
+        &serde_json::json!({
+            "item_id": ITEM,
+            "fields": [{ "field_id": PLAIN_FIELD, "value": "" }]
+        }),
+        "emptied-edit",
+    );
+    let preview = sample
+        .handle
+        .locker_earlier_preview(ITEM, revision_head(&sample, ITEM), None)
+        .expect("the earlier version is told");
+    let gone: Vec<(&str, bool)> = preview
+        .fields
+        .iter()
+        .map(|field| (field.label.as_str(), field.gone))
+        .collect();
+    assert!(gone.contains(&("Branch", true)), "{gone:?}");
+    assert!(gone.contains(&("Username", false)), "{gone:?}");
 }

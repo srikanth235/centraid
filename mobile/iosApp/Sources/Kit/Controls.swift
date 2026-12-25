@@ -42,7 +42,9 @@ struct KitIconKey: View {
     /// stayed their small size beside text at the largest setting.
     @ScaledMetric(relativeTo: .body) private var scaleBase: CGFloat = 1
 
-    private var factor: CGFloat { min(scaleBase, 1.75) }
+    static let mostGrowth: CGFloat = 1.75
+
+    private var factor: CGFloat { min(scaleBase, Self.mostGrowth) }
 
     var body: some View {
         Button(action: action) {
@@ -52,7 +54,6 @@ struct KitIconKey: View {
                         Circle()
                             .fill(Surface.card)
                             .overlay(Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
-                            .frame(width: 40 * factor, height: 40 * factor)
                     } else {
                         Color.clear
                             .frame(width: 40 * factor, height: 40 * factor)
@@ -132,8 +133,6 @@ struct KitChipFace: View {
     let selected: Bool
     var chevron: Bool = false
     var trailingIcon: String = ""
-    /// Hugs its label with a short margin, for a row of equal chips that must share one line.
-    var tight = false
     var filled = false
 
     @Environment(\.colorScheme) private var scheme
@@ -168,7 +167,7 @@ struct KitChipFace: View {
                 CentraidIconView(iconKey: trailingIcon, tint: faint, size: 10)
             }
         }
-        .padding(.horizontal, tight ? 4 : 12)
+        .padding(.horizontal, 12)
         .frame(minHeight: 32)
         .background(Capsule().fill(fill ? Surface.ink : Theme.color(selected ? "bgSunken" : "bg", scheme)))
         .overlay(
@@ -190,7 +189,6 @@ struct KitChip: View {
     var count: String = ""
     let selected: Bool
     var chevron: Bool = false
-    var tight = false
     var filled = false
     var spoken: String = ""
     var identifier: String = ""
@@ -198,8 +196,7 @@ struct KitChip: View {
 
     var body: some View {
         Button(action: action) {
-            KitChipFace(label: label, count: count, selected: selected, chevron: chevron, tight: tight, filled: filled)
-                .frame(maxWidth: tight ? .infinity : nil)
+            KitChipFace(label: label, count: count, selected: selected, chevron: chevron, filled: filled)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(spoken.isEmpty ? label : spoken)
@@ -225,6 +222,8 @@ struct KitSegmented<Key: Hashable>: View {
     var identifier: String = ""
     var fills = false
     var tinted = false
+    /// What a screen reader calls the track.
+    var groupLabel = ""
     /// The id a segment carries after the track's own: the label, lower-cased, unless the caller
     /// has a stabler word (a machine key).
     var segmentID: (Key, String) -> String = { _, label in label.lowercased() }
@@ -255,6 +254,7 @@ struct KitSegmented<Key: Hashable>: View {
         .padding(3)
         .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(groupLabel)
         .accessibilityIdentifier(identifier)
     }
 
@@ -277,7 +277,7 @@ struct KitSegmented<Key: Hashable>: View {
                     minHeight: CentraidGeometry.targetMinCoarse,
                     maxHeight: fills && !stacked ? .infinity : nil
                 )
-                .background(active ? Surface.card : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(active ? Surface.chosen : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -314,6 +314,9 @@ enum KitCheckState {
 /// `round` draws a circle instead: a task's mark, where the box is a choice's
 /// or a subtask's. Disabled is `textDisabled` on the outline and the mark.
 struct KitCheckBox: View {
+    /// Draws the box in a tile's 32 pt column, so checks, tiles and dots share one left edge.
+    static let columnInset: CGFloat = (32 - CentraidGeometry.targetMinCoarse) / 2
+
     let state: KitCheckState
     let label: String
     var identifier: String = ""
@@ -323,6 +326,7 @@ struct KitCheckBox: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
 
     init(
         state: KitCheckState,
@@ -345,7 +349,10 @@ struct KitCheckBox: View {
     }
 
     var body: some View {
-        let radius: CGFloat = round ? 10 : Theme.radius("sm", scheme)
+        let growth = min(max(textScale, 1), 2)
+        let side = 20 * growth
+        let target = max(CentraidGeometry.targetMinCoarse, side)
+        let radius: CGFloat = round ? side / 2 : Theme.radius("sm", scheme) * growth
         let fill = enabled ? (tint ?? Theme.color("accent", scheme)) : Theme.color("textDisabled", scheme)
         let outline = enabled ? (tint ?? Theme.color("textSoft", scheme)) : Theme.color("textDisabled", scheme)
         let mark = Theme.color(enabled ? "onAccent" : "bg", scheme)
@@ -354,21 +361,21 @@ struct KitCheckBox: View {
                 switch state {
                 case .on:
                     RoundedRectangle(cornerRadius: radius).fill(fill)
-                    CentraidIconView(iconKey: "Check", tint: mark, size: 14)
+                    CentraidIconView(iconKey: "Check", tint: mark, size: 14, grows: true)
                 case .mixed:
                     RoundedRectangle(cornerRadius: radius).fill(fill)
-                    Rectangle().fill(mark).frame(width: 10, height: 1.5)
+                    Rectangle().fill(mark).frame(width: side / 2, height: 1.5 * growth)
                 case .partial:
                     RoundedRectangle(cornerRadius: radius)
                         .fill(fill)
-                        .mask(alignment: .leading) { Rectangle().frame(width: 10) }
+                        .mask(alignment: .leading) { Rectangle().frame(width: side / 2) }
                     RoundedRectangle(cornerRadius: radius).strokeBorder(outline, lineWidth: 1.5)
                 case .off:
                     RoundedRectangle(cornerRadius: radius).strokeBorder(outline, lineWidth: 1.5)
                 }
             }
-            .frame(width: 20, height: 20)
-            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+            .frame(width: side, height: side)
+            .frame(width: target, height: target)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -458,8 +465,12 @@ struct ToolbarVerb: View {
                 .foregroundStyle(Surface.ink)
                 .lineLimit(1)
                 .headerKeyPlate(words: true)
+                // The bar offers a custom item one key's width; a word takes its own, or "Today" reads "T…".
+                .fixedSize()
+                .dynamicTypeSize(...DynamicTypeSize.large)
         }
         .buttonStyle(.plain)
+        .accessibilityShowsLargeContentViewer { Text(label) }
         .accessibilityIdentifier(identifier)
     }
 }
@@ -491,8 +502,8 @@ private struct HeaderKeyPlate: ViewModifier {
     @Environment(\.overMedia) private var overMedia
 
     func body(content: Content) -> some View {
-        if overMedia {
-            content.mediaKeyPlate(words: words)
+        if let overMedia {
+            content.mediaKeyPlate(overMedia, words: words)
         } else {
             content
                 .padding(.leading, words ? 10 : 0)
@@ -509,7 +520,7 @@ private struct MediaPlateWhenOver: ViewModifier {
     @Environment(\.overMedia) private var overMedia
 
     func body(content: Content) -> some View {
-        if overMedia { content.mediaKeyPlate() } else { content }
+        if let overMedia { content.mediaKeyPlate(overMedia) } else { content }
     }
 }
 
@@ -517,13 +528,13 @@ extension View {
     /// For a key that draws its own face (the ink circles): the band's plate only over a photograph.
     func mediaKeyPlateWhenOver() -> some View { modifier(MediaPlateWhenOver()) }
 
-    /// A KEY OVER A PHOTOGRAPH WEARS THE BAND'S PLATE (#1284): the bar is dark over the photo scrim, so
-    /// its own glass would be dark too and lose the key on a dark photo; the band's light plate, in the
-    /// room's own scheme (the caller sets it), reads on any photo. The one place that plate is drawn.
-    func mediaKeyPlate(words: Bool = false) -> some View {
+    /// A key over a photograph: the band's plate, light on a light page and dark on a dark one.
+    func mediaKeyPlate(_ page: ColorScheme, words: Bool = false) -> some View {
         padding(.horizontal, words ? 8 : 0)
             .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
-            .bandGround(Capsule(), interactive: true)
+            .bandGround(Capsule())
+            .environment(\.platesOverPhotos, true)
+            .environment(\.colorScheme, page)
     }
 
     /// The key's face on its plate (see `HeaderKeyPlate`); `words` gives a label the pill's padding.
@@ -597,6 +608,7 @@ struct KitSpinner: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
+        .accessibilityHidden(label.isEmpty)
     }
 }
 
@@ -607,6 +619,8 @@ struct KitSpinner: View {
 /// stage's dark ground (`onStage` on `onStageSoft`), where accent and
 /// `bgSunken` would be the wrong palette.
 struct KitProgressBar: View {
+    /// What is under way, for VoiceOver: the words the bar stands under.
+    let label: String
     let fraction: Double
     var onStage: Bool = false
     /// 2 is the rule of a progress line; a status card's bar (Backup's run) is 6.
@@ -630,6 +644,7 @@ struct KitProgressBar: View {
         .frame(height: height)
         .clipShape(shape)
         .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
         .accessibilityValue("\(Int((clamped * 100).rounded())) percent")
     }
 }
@@ -719,10 +734,12 @@ struct WrapLayout: Layout {
 
 /// THE KEYBOARD TOOLBAR every app shares (Notes and Docs' formatting keys, Reminders' add-row keys):
 /// one floating capsule of 44 pt icon keys just above the keyboard, or above the home indicator
-/// without one. The screen chooses the actions; the capsule ends with the key that hides the keyboard.
+/// without one. The screen chooses the actions; the capsule ends with the key that hides the keyboard,
+/// while there is one to hide. Its margins leave eight 44 pt keys room on the narrowest phone, 375 pt.
 struct KitKeyboardToolbar<Key: View>: View {
     let actions: [Centraid_Core_V1_RoomAction]
     var hideIdentifier = "keyboard-hide"
+    var hides = true
     @ViewBuilder var key: (Centraid_Core_V1_RoomAction) -> Key
 
     private var hide: some View {
@@ -738,8 +755,10 @@ struct KitKeyboardToolbar<Key: View>: View {
                     if index > 0 { Spacer(minLength: 0) }
                     key(action)
                 }
-                Spacer(minLength: 0)
-                hide
+                if hides {
+                    Spacer(minLength: 0)
+                    hide
+                }
             }
             HStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -749,17 +768,23 @@ struct KitKeyboardToolbar<Key: View>: View {
                         }
                     }
                 }
-                hide
+                if hides { hide }
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 3)
         .padding(.vertical, 2)
         .background(Surface.card, in: Capsule())
         .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
         .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.horizontal, 8)
         .padding(.vertical, 6)
     }
+}
+
+/// How much of the page's foot its own toolbar takes, so the page's message stands above it.
+struct PageToolbarHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 /// One key of the keyboard toolbar: a 17 pt glyph in a 44 pt target.

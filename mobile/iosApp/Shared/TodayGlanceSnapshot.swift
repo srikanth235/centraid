@@ -4,7 +4,7 @@ struct TodayGlanceSnapshot: Codable, Equatable, Sendable {
     static let supportedVersion = 1
     static let deviceKey = "widget.today"
     static let fileName = "widget.today.json"
-    static let appGroup = "group.dev.centraid"
+    static let appGroup = "group.org.centraid"
 
     var v: Int
     var ownerVaultId: String?

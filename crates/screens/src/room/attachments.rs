@@ -1,13 +1,16 @@
 //! Attach a shell-picked, core-staged file to the item whose detail page opened the picker.
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::entity::AttachmentRow;
+use centraid_domain::apps::entity::{self, AttachmentRow};
+use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::blocks;
-use super::screen::{Event, Input, Outcome};
+use super::screen::{Build, Event, Input, Nav, Outcome};
 use super::selector::{Act, Handler, Sel};
-use crate::strings::{Locale, fill, shared};
+use crate::effect_reason;
+use crate::kit::permission;
+use crate::strings::{Locale, shared};
 
 const EN: Locale = Locale::En;
 const PREFIX: &str = "attachment:pick:";
@@ -18,26 +21,36 @@ pub fn edited_tag(home: &str) -> String {
     format!("{PREFIX}edited:{home}")
 }
 
+/// Asks the phone for a file. `kind` is what comes back in the tag; its last word picks the picker, so a
+/// note's own `note-photo` opens the photos like `photo` does.
 pub fn ask(kind: &str, home: &str) -> Outcome {
     let suffix = format!("{kind}:{home}");
-    match kind {
+    match kind.rsplit('-').next().unwrap_or(kind) {
         "scan" => Outcome::effect(
             &format!("{PREFIX}{suffix}"),
             wire::shell_effect::Kind::ScanDocument(wire::ShellScanDocument {}),
         ),
-        "photo" | "edited" => Outcome::effect(
+        "photo" | "edited" | "camera" => Outcome::effect(
             &format!("{PREFIX}{suffix}"),
             wire::shell_effect::Kind::PickPhoto(wire::ShellPickPhoto {
+                camera: kind == "camera",
+                ..Default::default()
+            }),
+        ),
+        "picture" => Outcome::effect(
+            &format!("{PREFIX}{suffix}"),
+            wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
+                types: vec!["image/*".to_owned()],
                 multiple: false,
-                video: false,
-                for_chat: false,
+                temporary: false,
             }),
         ),
         _ => Outcome::effect(
-            &format!("{PREFIX}{kind}:{home}"),
+            &format!("{PREFIX}{suffix}"),
             wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
                 types: Vec::new(),
                 multiple: false,
+                temporary: false,
             }),
         ),
     }
@@ -57,6 +70,22 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
     match outcome {
         wire::shell_effect_result::Outcome::Failed(failed) if failed.cancelled => {
             Some(Outcome::default())
+        }
+        wire::shell_effect_result::Outcome::Failed(failed)
+            if ["camera", "scan"].contains(&kind.rsplit('-').next().unwrap_or(kind))
+                && [effect_reason::DENIED, effect_reason::UNAVAILABLE]
+                    .contains(&failed.reason.as_str()) =>
+        {
+            let state = if failed.reason == effect_reason::DENIED {
+                permission::State::Refused
+            } else {
+                permission::State::Restricted
+            };
+            Some(Outcome::refuse(&permission::says(
+                EN,
+                permission::Resource::Camera,
+                state,
+            )))
         }
         wire::shell_effect_result::Outcome::Picked(picked) => {
             let Some(item) = picked.items.first() else {
@@ -87,7 +116,7 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
                 );
                 return Some(match e.door.act(&act) {
                     Ok(done) => Outcome::done(&done.sentence, done.undo),
-                    Err(_) => Outcome::refuse(&shared::attachment_unavailable(EN)),
+                    Err(refused) => Outcome::refuse(&refused.0),
                 });
             }
             let is_image = media_type.starts_with("image/");
@@ -107,9 +136,15 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
             if !home.is_empty() && kind == "edited" {
                 input["edited_from"] = json!(home);
             } else if !home.is_empty() {
-                input["home"] = json!(home);
+                input[place_in(e, home, command)] = json!(home);
                 input["title"] = json!(title);
-            } else {
+            } else if kind == "picture" {
+                input["title"] = json!(
+                    title
+                        .rsplit_once('.')
+                        .map_or(title.as_str(), |(name, _)| name)
+                );
+            } else if kind != "camera" {
                 input["title"] = json!(title);
             }
             if command == "photo.add" && kind == "scan" {
@@ -117,17 +152,44 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
             }
             let act = Act::new(command, input);
             Some(match e.door.act(&act) {
-                Ok(done) => Outcome::done(&done.sentence, done.undo),
-                Err(_) => Outcome::refuse(&shared::attachment_unavailable(EN)),
+                Ok(done) => {
+                    let made = done.output.as_ref().and_then(|out| out["id"].as_str());
+                    let mut out = Outcome::done(&done.sentence, done.undo);
+                    if kind == "edited"
+                        && let Some(made) = made
+                    {
+                        out.nav = Nav::Swap(format!("photos/photo/{made}"));
+                    }
+                    out
+                }
+                Err(refused) => Outcome::refuse(&refused.0),
             })
         }
         _ => Some(Outcome::refuse(&shared::attachment_unavailable(EN))),
     }
 }
 
+fn place_in(e: &Event<'_>, item: &str, command: &str) -> &'static str {
+    let file = command.trim_end_matches(".add");
+    let homes = centraid_domain::KINDS
+        .iter()
+        .find(|decl| decl.id == file)
+        .map_or(&[][..], |decl| decl.home.sits_in);
+    let kind = e.door.reader().ok().and_then(|reader| {
+        let answer = reader
+            .run(&entity::META_BY_ID, &Args::new().text("id", item))
+            .ok()?;
+        answer.rows.into_iter().next().map(|meta| meta.kind)
+    });
+    match kind {
+        Some(kind) if !homes.contains(&kind.as_str()) => "attach_to",
+        _ => "home",
+    }
+}
+
 fn content_route(kind: &str, is_image: bool) -> Option<(&'static str, &'static str)> {
     match (kind, is_image) {
-        ("photo" | "edited", true) => Some(("photo.add", "picker")),
+        ("photo" | "edited" | "camera" | "picture", true) => Some(("photo.add", "picker")),
         ("scan", true) => Some(("photo.add", "scan")),
         ("scan", false) => Some(("document.add", "scan")),
         ("file", _) => Some(("document.add", "upload")),
@@ -143,26 +205,30 @@ pub fn item(sel: &mut Sel, att: &AttachmentRow, handler: Handler, hue: &str) -> 
     } else {
         super::doc_kind::kind_of(&att.media_type, &att.title).name(EN)
     };
-    let meta = match att.size {
-        Some(size) => fill(
-            &shared::footer_kind_size(EN),
-            &[("kind", &kind), ("size", &super::docs::format_bytes(size))],
-        ),
-        None => kind,
+    let meta = super::docs::sized(&kind, att.size.unwrap_or_default());
+    let name = if photo {
+        att.title.as_str()
+    } else {
+        super::doc_kind::name_of(&att.title)
     };
     let mark = if photo {
         blocks::thumb_mark(&att.id, &att.title, hue)
     } else {
         blocks::glyph_mark("FileText", hue)
     };
-    blocks::row(sel, &format!("att/{}", att.id), &att.title, handler)
+    blocks::row(sel, &format!("att/{}", att.id), name, handler)
         .meta(&meta)
         .mark(mark)
         .build()
 }
 
 #[must_use]
-pub fn add_menu(sel: &mut Sel) -> wire::RoomMenu {
+pub fn add_menu(b: &mut Build<'_>) -> wire::RoomMenu {
+    let camera = b.door.has_camera();
+    add_choices(&mut b.sel, camera)
+}
+
+fn add_choices(sel: &mut Sel, camera: bool) -> wire::RoomMenu {
     let item = |sel: &mut Sel, kind: &str, label: String, icon: &str| wire::RoomMenuItem {
         icon: icon.to_owned(),
         ..blocks::menu_item(
@@ -172,14 +238,12 @@ pub fn add_menu(sel: &mut Sel) -> wire::RoomMenu {
             Handler::Tag(format!("attach:{kind}")),
         )
     };
-    let photo = item(sel, "photo", shared::footer_add_photo(EN), "Image");
-    let camera = item(sel, "scan", shared::footer_camera(EN), "Camera");
-    let file = item(sel, "file", shared::footer_add_file(EN), "Paperclip");
-    blocks::menu(
-        "attach/add",
-        vec![blocks::menu_section("", vec![photo, camera, file])],
-        sel,
-    )
+    let mut picks = vec![item(sel, "photo", shared::footer_add_photo(EN), "Image")];
+    if camera {
+        picks.push(item(sel, "scan", shared::footer_scan(EN), "Camera"));
+    }
+    picks.push(item(sel, "file", shared::footer_add_file(EN), "Paperclip"));
+    blocks::menu("attach/add", vec![blocks::menu_section("", picks)], sel)
 }
 
 /// A detail page's attachment tags: the + menu's three picks and the picker's answer.
@@ -212,7 +276,7 @@ mod tests {
     use centraid_domain::apps::entity::AttachmentRow;
 
     use super::super::selector::{Handler, Sel};
-    use super::{add_menu, content_route, display_name, item, valid_hash};
+    use super::{add_choices, ask, content_route, display_name, item, valid_hash};
 
     fn attached(kind: &str, media_type: &str, size: Option<i64>) -> AttachmentRow {
         AttachmentRow {
@@ -252,32 +316,44 @@ mod tests {
     }
 
     #[test]
-    fn the_add_menu_is_photos_camera_files_with_their_icons() {
-        let menu = add_menu(&mut Sel::new());
-        assert_eq!(menu.sections.len(), 1);
-        let picks: Vec<(&str, &str)> = menu.sections[0]
-            .items
-            .iter()
-            .map(|item| (item.label.as_str(), item.icon.as_str()))
-            .collect();
+    fn the_add_menu_is_photos_scan_files_with_their_icons() {
+        let picks = |camera| {
+            let menu = add_choices(&mut Sel::new(), camera);
+            assert_eq!(menu.sections.len(), 1);
+            menu.sections[0]
+                .items
+                .iter()
+                .map(|item| (item.label.clone(), item.icon.clone()))
+                .collect::<Vec<_>>()
+        };
+        let pick = |label: &str, icon: &str| (label.to_owned(), icon.to_owned());
         assert_eq!(
-            picks,
+            picks(true),
             [
-                ("Photos", "Image"),
-                ("Camera", "Camera"),
-                ("Files", "Paperclip")
+                pick("Photos", "Image"),
+                pick("Scan", "Camera"),
+                pick("Files", "Paperclip")
             ]
+        );
+        assert_eq!(
+            picks(false),
+            [pick("Photos", "Image"), pick("Files", "Paperclip")]
         );
     }
 
     #[test]
-    fn an_attachments_block_always_has_its_heading_and_says_none_when_empty() {
-        let empty = super::super::blocks::attachments(Vec::new(), None);
-        let Some(wire::room_block::Kind::Attachments(held)) = empty.kind else {
-            panic!("not attachments");
-        };
-        assert_eq!(held.heading, "Attachments");
-        assert_eq!(held.empty, "No attachments");
+    fn each_pick_opens_its_own_picker_from_a_note_too() {
+        use wire::shell_effect::Kind;
+        for prefix in ["", "note-"] {
+            let asked = |kind: &str| {
+                let (tag, effect) = ask(&format!("{prefix}{kind}"), "n1").effect.expect("asks");
+                assert_eq!(tag, format!("attachment:pick:{prefix}{kind}:n1"));
+                effect
+            };
+            assert!(matches!(asked("photo"), Kind::PickPhoto(_)));
+            assert!(matches!(asked("scan"), Kind::ScanDocument(_)));
+            assert!(matches!(asked("file"), Kind::PickFile(_)));
+        }
     }
 
     #[test]
@@ -303,6 +379,12 @@ mod tests {
         assert_eq!(content_route("scan", false), Some(("document.add", "scan")));
         assert_eq!(content_route("scan", true), Some(("photo.add", "scan")));
         assert_eq!(content_route("edited", true), Some(("photo.add", "picker")));
+        assert_eq!(content_route("camera", true), Some(("photo.add", "picker")));
+        assert_eq!(
+            content_route("picture", true),
+            Some(("photo.add", "picker"))
+        );
+        assert_eq!(content_route("picture", false), None);
         assert_eq!(content_route("edited", false), None);
         assert_eq!(content_route("unknown", false), None);
     }

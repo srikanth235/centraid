@@ -99,6 +99,10 @@ pub enum CoreError {
     #[error("invalid request: {detail}")]
     InvalidRequest { detail: String },
 
+    /// A request refused in words written for the member.
+    #[error("{sentence}")]
+    Refused { sentence: String },
+
     /// AN APP QUERY REACHED ITS OWN STATED CEILING (#1046).
     ///
     /// A loader walks its joins to a declared fan-out and expands a series to a
@@ -183,9 +187,10 @@ impl CoreError {
             Self::VaultMoved { .. } => ErrorCode::VaultMoved,
             Self::Unpaired => ErrorCode::NoVault,
             Self::VaultAlreadyHeld { .. } => ErrorCode::VaultAlreadyHeld,
-            Self::InvalidRequest { .. } | Self::NotCancellable { .. } | Self::Decode(_) => {
-                ErrorCode::InvalidRequest
-            }
+            Self::InvalidRequest { .. }
+            | Self::Refused { .. }
+            | Self::NotCancellable { .. }
+            | Self::Decode(_) => ErrorCode::InvalidRequest,
             Self::Unsupported { .. } => ErrorCode::UnsupportedMessage,
             Self::ReadBoundReached { .. } => ErrorCode::ReadBoundReached,
             Self::NotYetAvailable { .. } => ErrorCode::NotYetAvailable,
@@ -204,10 +209,19 @@ impl CoreError {
         }
     }
 
-    /// Builds member-facing words from the error code, never its diagnostic detail.
+    /// Member-facing words: a refusal written for the member, or else the sentence for the error
+    /// code. Never the diagnostic detail.
     #[must_use]
     pub fn sentence(&self) -> String {
-        sentence_for_code(self.code()).to_owned()
+        match self {
+            Self::Refused { sentence }
+            | Self::Vault(centraid_vault::VaultError::Refused { sentence }) => {
+                centraid_vault::error::member_sentence(sentence)
+            }
+            _ => None,
+        }
+        .unwrap_or_else(|| sentence_for_code(self.code()))
+        .to_owned()
     }
 
     /// The wire `Error`. `detail` is **for logs only** — a shell renders
@@ -250,18 +264,18 @@ pub fn sentence_for_code(code: ErrorCode) -> &'static str {
         C::Unspecified => "Something went wrong. Try again.",
         C::Unauthorized => "This phone no longer has access.",
         C::VersionWindow => "Centraid and the backup device are out of step. Update the older one.",
-        C::MalformedFrame => "The connection sent something unreadable and was closed.",
-        C::UnsupportedMessage => "This version of Centraid can't do that.",
+        C::MalformedFrame => "Couldn’t read the reply. Try again.",
+        C::UnsupportedMessage => "This version of Centraid can’t do that.",
         C::PeerUnreachable => "Your backup device didn't answer.",
-        C::Timeout => "Timed out. Try again.",
+        C::Timeout => "That took too long. Try again.",
         C::Cancelled => "Cancelled.",
         C::RebootstrapRequired => "This phone needs a fresh copy of the vault to catch up.",
-        C::InvalidRequest => "That request wasn't valid.",
+        C::InvalidRequest => centraid_vault::error::COULD_NOT_SAVE,
         C::PairingCodeExpired => {
             "That pairing code has expired. Run “centraid-gateway pair” for a new one."
         }
         C::PairingCodeNotFound => {
-            "No backup device answered to that code. Check it is running and on the same network."
+            "No backup device answered to that code. Check it’s running and on the same network."
         }
         C::NoVault => "There is no vault here yet. Create one or restore from backup.",
         // The sentence says the true reason no part of the answer is shown: a
@@ -271,16 +285,14 @@ pub fn sentence_for_code(code: ErrorCode) -> &'static str {
         // rarely renders it — `Shelf.found` founds into a fresh file every
         // time (#1025 S7-9, #1029 W5).
         C::VaultAlreadyHeld => "That file already holds a vault. Make a new one.",
-        C::IntentIdReused => "That request was already answered differently. Start it again.",
-        C::IntentOutcomeExpired => "That answer is too old to reuse. Send the request again.",
+        C::IntentIdReused => "Couldn’t save that. Try again.",
+        C::IntentOutcomeExpired => "Couldn’t finish that. Try again.",
         C::DowngradeRefused => "A newer Centraid wrote this vault. Update Centraid.",
         C::UpgradeRequired => "This vault needs a newer Centraid.",
         C::NotYetAvailable => "Not available yet.",
         C::Internal => "Something went wrong. Restart Centraid.",
         C::DiskFull => "The phone is full. Free up space and try again.",
-        // The Backup screens' words for a damaged vault are lane B's (B16); until then the
-        // generic sentence.
-        C::VaultDamaged => "Something went wrong. Restart Centraid.",
+        C::VaultDamaged => "Your vault needs restoring. Open Backup to restore it.",
         C::BackupFromNewerBuild => "A newer Centraid made this backup. Update Centraid.",
         C::BackupUnreadable => "This version of Centraid can't open this backup.",
 
@@ -309,6 +321,7 @@ fn vault_code(error: &centraid_vault::VaultError) -> ErrorCode {
         V::DowngradeRefused { .. } => ErrorCode::DowngradeRefused,
         V::Damaged { .. } => ErrorCode::VaultDamaged,
         V::InvalidInput { .. }
+        | V::Refused { .. }
         | V::InvalidCursor { .. }
         | V::UnknownCommand { .. }
         | V::OntologyVersionMismatch { .. } => ErrorCode::InvalidRequest,

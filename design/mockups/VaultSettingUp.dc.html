@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Setting up a new vault</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.lit{opacity:0;animation:lit 1600ms ease-in-out infinite}
+.l1{opacity:1}.l2{animation-delay:400ms}.l3{animation-delay:800ms}.l4{animation-delay:1200ms}
+@keyframes lit{0%,25%{opacity:1}45%,85%{opacity:0}100%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.lit{animation:none;opacity:1}}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+  <div style="position: absolute; left: 0; right: 0; top: 330px; display: flex; justify-content: center;">
+    <svg width="128" height="128" viewBox="14 14 92 92" aria-hidden="true" style="overflow: visible;"><rect x="18" y="18" width="54" height="24" rx="8" fill="var(--surface-fill)"></rect><rect x="78" y="18" width="24" height="54" rx="8" fill="var(--surface-fill)"></rect><rect x="48" y="78" width="54" height="24" rx="8" fill="var(--surface-fill)"></rect><rect x="18" y="48" width="24" height="54" rx="8" fill="var(--surface-fill)"></rect><rect class="lit l1" x="18" y="18" width="54" height="24" rx="8" fill="var(--brand-teal)"></rect><rect class="lit l2" x="78" y="18" width="24" height="54" rx="8" fill="var(--brand-violet)"></rect><rect class="lit l3" x="48" y="78" width="54" height="24" rx="8" fill="var(--brand-gold)"></rect><rect class="lit l4" x="18" y="48" width="24" height="54" rx="8" fill="var(--brand-rose)"></rect></svg>
+  </div>
+  <div role="status" style="position: absolute; left: 32px; right: 32px; top: 494px; text-align: center;">
+    <div style="font-size: 22px; font-weight: 600; letter-spacing: -0.3px; line-height: 1.25;">Setting up your vault</div>
+    <div style="margin-top: 6px; font-size: 16px; line-height: 1.42; color: var(--text-body);">It lives on this phone.</div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

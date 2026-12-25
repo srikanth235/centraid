@@ -237,6 +237,7 @@ pub fn is_derived_field_id_for(item_id: &str, id: &str) -> bool {
 
 /// Whether `id` is the derived id of a single-instance built-in field of ANY Locker item the vault
 /// holds: such an id is that item's built-in field's, so no other item's custom field may take it.
+/// A minted id (version 7) is never a derived one (version 8), so only other ids read the items.
 ///
 /// # Errors
 /// A database error reading the items.
@@ -244,6 +245,9 @@ pub fn is_derived_field_id_of_any_item(
     connection: &rusqlite::Connection,
     id: &str,
 ) -> crate::error::Result<bool> {
+    if crate::model::is_minted_id(id) {
+        return Ok(false);
+    }
     let mut statement = connection.prepare_cached("SELECT id FROM locker_item")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {

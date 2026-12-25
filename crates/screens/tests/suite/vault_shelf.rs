@@ -224,6 +224,20 @@ fn the_demo_seed_is_stored_where_a_real_one_lives_and_keys_the_demo_vault_at_zer
 }
 
 #[test]
+fn the_demo_vault_is_kept_where_a_restore_of_it_lands() {
+    let dir = scratch();
+    let seed = centraid_demo::demo_seed().unwrap();
+    let id = lay_down(&dir, &centraid_demo::demo_home().unwrap(), "Demo");
+    let hex: String = seed.iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut phone = Phone::on(&dir, Some(&hex));
+    phone.launch();
+    let index = phone.secrets.vault_index(&id).expect("the launch keyed it");
+    let keys = centraid_core::phone::Keyring::derive(&centraid_core::Seed::from_bytes(seed), index)
+        .unwrap();
+    assert!(dir.join(keys.home_name()).join("vault.db").exists());
+}
+
+#[test]
 fn the_demo_seed_never_overrides_an_index_already_recorded() {
     let dir = scratch();
     let id = lay_down(&dir, "a", "A");
@@ -786,6 +800,54 @@ fn a_restored_vault_this_phone_already_holds_is_not_added_twice() {
     }]);
     assert_eq!(adopted.value, 0);
     assert!(adopted.writes.is_empty());
+}
+
+#[test]
+fn a_restored_vault_takes_the_place_of_one_the_member_never_used_and_of_no_other() {
+    for (used, setting_up, replaced) in [
+        (false, false, true),
+        (false, true, true),
+        (true, true, false),
+        (true, false, false),
+    ] {
+        let dir = scratch();
+        let here = lay_down(&dir, "here", "Here");
+        let mut phone = Phone::on(&dir, None);
+        phone.keep_seed();
+        phone.record_index(&here, 0);
+        phone.launch();
+        let core = phone.shelf.core_of(&here).expect("open");
+        if used {
+            core.command("person.add", &serde_json::json!({ "title": "Ada" }), "ada")
+                .expect("added");
+        }
+        if setting_up {
+            use centraid_core::rooms::RoomCtx as _;
+            core.device_core_write("setup.asked", Some("0"))
+                .expect("noted");
+        }
+        let restored = lay_down(&dir, "restored", "Restored");
+        let record = Restored {
+            path: dir
+                .join("restored")
+                .join(files::VAULT_FILE)
+                .to_string_lossy()
+                .into_owned(),
+            index: 1,
+            own: None,
+        };
+        let pending = phone.adopt_restored(std::slice::from_ref(&record));
+        phone.apply(&pending.writes);
+        phone.adopt_restored(&[record]);
+        let front = if replaced { &restored } else { &here };
+        assert_eq!(
+            phone.holdings().foreground,
+            front.as_str(),
+            "used {used}, setting up {setting_up}"
+        );
+        assert_eq!(phone.ids(), std::slice::from_ref(front), "one vault");
+        assert_eq!(dir.join("here").exists(), !replaced);
+    }
 }
 
 #[test]

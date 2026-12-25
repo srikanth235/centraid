@@ -5,7 +5,7 @@
 # THE DEMO VAULT (`mobile/scripts/demo-vault.sh`): the starter note "This note is yours" holds the
 # word "yours", and "yuors" is its two neighbours swapped. Ids are Home's room selector ids
 # (`band[-/]search`, `search/input/.*`, `search/close`). The Ask row to the Chat tab is not driven here.
-appId: dev.centraid.Centraid
+appId: org.centraid.Centraid
 name: search-correction
 ---
 - evalScript: ${output.run = 'maestro-' + Date.now()}

@@ -2,10 +2,11 @@ use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
 use crate::read::{
-    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc, desc_id, desc_int, param, read,
+    DEFAULT_PAGE, MAX_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc, desc_id, desc_int,
+    param, read,
 };
 
-use super::{Trashed, blob_hash, id, instant, instant_or_text, opt_id, trash};
+use super::{Item, Trashed, blob_hash, id, instant, instant_or_text, opt_id, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteRow {
@@ -23,7 +24,7 @@ pub struct NoteRow {
 }
 
 impl NoteRow {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+    pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
             title: row.get("title")?,
@@ -105,6 +106,7 @@ pub struct MentionRow {
     pub to_id: Option<String>,
     pub target_title: Option<String>,
     pub target_kind: Option<String>,
+    pub in_trash: bool,
 }
 
 impl MentionRow {
@@ -115,6 +117,7 @@ impl MentionRow {
             to_id: opt_id(row, "to_id")?,
             target_title: row.get("target_title")?,
             target_kind: row.get("target_kind")?,
+            in_trash: row.get("in_trash")?,
         })
     }
 }
@@ -196,6 +199,110 @@ pub const LIST: Read<NoteRow> = read(
     NoteRow::of,
 );
 
+/// The notes that are the member's own: neither a journal entry nor a starter note nobody touched.
+/// Home and Notes both say this number.
+pub const OWN_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "notes.own_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) FROM entity e INDEXED BY entity_live_kind CROSS JOIN note n ON n.id = e.id \
+              WHERE e.kind = 'note' AND e.deleted_at IS NULL \
+                AND n.journal_on IS NULL AND n.teaching_starter = 0",
+        params: &[],
+        reads: &["entity", "note"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
+pub const STARRED_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "notes.starred_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) FROM entity e INDEXED BY entity_starred \
+              WHERE e.kind = 'note' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL",
+        params: &[],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
+pub const JOURNAL_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "notes.journal_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) FROM note n INDEXED BY note_by_journal CROSS JOIN entity e ON e.id = n.id \
+              WHERE n.journal_on IS NOT NULL AND e.deleted_at IS NULL",
+        params: &[],
+        reads: &["note", "entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
+/// How many notes [`ABOUT_KIND`] pages through.
+pub const ABOUT_KIND_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "notes.about_kind_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) FROM entity e INDEXED BY entity_live_kind CROSS JOIN note n ON n.id = e.id \
+              WHERE e.kind = 'note' AND n.journal_on IS NULL AND e.deleted_at IS NULL \
+                AND EXISTS (SELECT 1 FROM edge x JOIN entity t ON t.id = x.to_id \
+                            WHERE x.from_id = e.id AND x.rel = 'about' AND t.kind = :kind \
+                              AND t.deleted_at IS NULL)",
+        params: &[param("kind", ParamTy::Text)],
+        reads: &["entity", "note", "edge"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
+/// The note last put in Trash under this title: what a `[[link]]` that names nothing may mean.
+pub const TRASHED_BY_TITLE: Read<Item> = read(
+    ReadDecl {
+        name: "notes.trashed_by_title",
+        shape: Shape::BoundedChild,
+        sql: "SELECT id, title, deleted_at AS at FROM entity INDEXED BY entity_by_title \
+              WHERE kind = 'note' AND deleted_at IS NOT NULL AND title = :title COLLATE NOCASE \
+              ORDER BY deleted_at DESC, title DESC, id DESC LIMIT 2",
+        params: &[param("title", ParamTy::Text)],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    Item::of,
+);
+
+/// The newest of [`OWN_COUNT`]'s notes, for Home's card.
+pub const NEWEST_OWN: Read<Item> = read(
+    ReadDecl {
+        name: "notes.newest_own",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, n.sort_title AS title, e.updated_at AS at \
+              FROM entity e JOIN note n ON n.id = e.id \
+              WHERE e.kind = 'note' AND e.deleted_at IS NULL \
+                AND n.journal_on IS NULL AND n.teaching_starter = 0 \
+                AND (e.updated_at, e.id) < (:a, :b) \
+              ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
+        params: &[],
+        reads: &["entity", "note"],
+        across: &[],
+        bound: 1,
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+    },
+    Item::of,
+);
+
 /// Notes in global display-title order (`note.sort_title`, indexed by `note_by_sort_title`).
 pub const LIST_BY_TITLE: Read<NoteRow> = read(
     ReadDecl {
@@ -227,7 +334,7 @@ pub const STARRED_BY_TITLE: Read<NoteRow> = read(
         name: "notes.starred_by_title",
         shape: Shape::PagedList,
         sql: "SELECT n.id, n.sort_title AS title, n.sort_title AS title_key, \
-                     e.parent_id, e.starred_at AS at, 1 AS starred, n.journal_on, n.mood, \
+                     e.parent_id, e.updated_at AS at, 1 AS starred, n.journal_on, n.mood, \
                      substr(n.body, 1, 600) AS head, \
                      (SELECT t.title FROM edge x JOIN entity t ON t.id = x.to_id \
                       WHERE x.from_id = e.id AND x.rel = 'about' AND t.deleted_at IS NULL \
@@ -272,7 +379,7 @@ pub const STARRED: Read<NoteRow> = read(
     ReadDecl {
         name: "notes.starred",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, COALESCE(NULLIF(e.title, ''), COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled')) AS title, e.parent_id, e.starred_at AS at, \
+        sql: "SELECT e.id, COALESCE(NULLIF(e.title, ''), COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled')) AS title, e.parent_id, e.updated_at AS at, e.starred_at AS sort_key, \
                      1 AS starred, n.journal_on, n.mood, \
                      substr(n.body, 1, 600) AS head, \
                      (SELECT t.title FROM edge x JOIN entity t ON t.id = x.to_id \
@@ -286,7 +393,7 @@ pub const STARRED: Read<NoteRow> = read(
         reads: &["entity", "note", "edge"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+        cursor: &[desc_int("sort_key", "a"), desc_id("id", "b")],
     },
     NoteRow::of,
 );
@@ -297,13 +404,16 @@ pub const IN_NOTEBOOK: Read<NoteRow> = read(
         shape: Shape::PagedList,
         sql: "SELECT e.id, COALESCE(NULLIF(e.title, ''), COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled')) AS title, e.parent_id, e.updated_at AS at, \
                      e.starred_at IS NOT NULL AS starred, n.journal_on, n.mood, \
-                     substr(n.body, 1, 600) AS head, NULL AS about_title \
+                     substr(n.body, 1, 600) AS head, \
+                     (SELECT t.title FROM edge x JOIN entity t ON t.id = x.to_id \
+                      WHERE x.from_id = e.id AND x.rel = 'about' AND t.deleted_at IS NULL \
+                      ORDER BY x.to_id LIMIT 1) AS about_title \
               FROM entity e JOIN note n ON n.id = e.id \
               WHERE e.parent_id = :notebook AND e.kind = 'note' AND e.deleted_at IS NULL \
                 AND (e.updated_at, e.id) < (:a, :b) \
               ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
         params: &[param("notebook", ParamTy::Id)],
-        reads: &["entity", "note"],
+        reads: &["entity", "note", "edge"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[desc_int("at", "a"), desc_id("id", "b")],
@@ -371,8 +481,9 @@ pub const MENTIONS: Read<MentionRow> = read(
         name: "notes.mentions",
         shape: Shape::BoundedChild,
         sql: "SELECT m.token_index AS ordinal, m.wikilink, x.target_id AS to_id, \
-                     e.title AS target_title, e.kind AS target_kind \
-              FROM mention m LEFT JOIN mention_match x ON x.token_id=m.token_id LEFT JOIN entity e ON e.id = x.target_id AND e.deleted_at IS NULL \
+                     e.title AS target_title, e.kind AS target_kind, \
+                     e.deleted_at IS NOT NULL AS in_trash \
+              FROM mention m LEFT JOIN mention_match x ON x.token_id=m.token_id LEFT JOIN entity e ON e.id = x.target_id \
               WHERE m.source_id = :id AND m.slot = '' AND m.token_index IS NOT NULL \
               ORDER BY m.token_index ASC LIMIT 201",
         params: &[param("id", ParamTy::Id)],
@@ -387,16 +498,16 @@ pub const MENTIONS: Read<MentionRow> = read(
 pub const NOTEBOOKS: Read<NotebookRow> = read(
     ReadDecl {
         name: "notes.notebooks",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.id, e.title, e.parent_id, c.color, c.icon \
               FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
-              WHERE c.kind = 'notebook' AND e.deleted_at IS NULL \
-              ORDER BY c.id ASC LIMIT 101",
+              WHERE c.kind = 'notebook' AND e.deleted_at IS NULL AND c.id > :after_id \
+              ORDER BY c.id ASC LIMIT :n",
         params: &[],
         reads: &["grouping", "entity"],
         across: &[],
-        bound: 100,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "after_id")],
     },
     NotebookRow::of,
 );
@@ -404,37 +515,19 @@ pub const NOTEBOOKS: Read<NotebookRow> = read(
 pub const TAGS: Read<TagRow> = read(
     ReadDecl {
         name: "notes.tags",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.id, e.title, c.key, \
                      (SELECT COUNT(*) FROM edge x JOIN entity w ON w.id = x.from_id \
-                       WHERE x.to_id = c.id AND x.rel = 'tagged' AND w.deleted_at IS NULL) AS uses \
+                       WHERE x.to_id = c.id AND x.rel = 'tagged' AND w.deleted_at IS NULL \
+                         AND w.kind <> 'locker_item') AS uses \
               FROM grouping c JOIN entity e ON e.id = c.id \
-              WHERE c.kind = 'tag' AND e.deleted_at IS NULL \
-              ORDER BY c.key ASC LIMIT 201",
+              WHERE c.kind = 'tag' AND e.deleted_at IS NULL AND c.key > :after_key \
+              ORDER BY c.key ASC LIMIT :n",
         params: &[],
         reads: &["grouping", "entity", "edge"],
         across: &[],
-        bound: 200,
-        cursor: &[],
-    },
-    TagRow::of,
-);
-
-/// A keyset-paged tag list for pickers whose lists must reach every tag.
-pub const TAGS_PAGE: Read<TagRow> = read(
-    ReadDecl {
-        name: "notes.tags_page",
-        shape: Shape::PagedList,
-        sql: "SELECT c.id, e.title, c.key, 0 AS uses \
-              FROM grouping c JOIN entity e ON e.id = c.id \
-              WHERE c.kind = 'tag' AND e.deleted_at IS NULL \
-                AND (c.key, c.id) > (:after_key, :after_id) \
-              ORDER BY c.key ASC LIMIT :n",
-        params: &[],
-        reads: &["grouping", "entity"],
-        across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("key", "after_key"), asc_id("id", "after_id")],
+        cursor: &[asc("key", "after_key")],
     },
     TagRow::of,
 );
@@ -459,38 +552,19 @@ pub const TAG_BY_ID: Read<TagRow> = read(
 pub const TAG_WEARERS: Read<WearerRow> = read(
     ReadDecl {
         name: "notes.tag_wearers",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT e.id \
               FROM edge x JOIN entity e ON e.id = x.from_id \
               WHERE x.to_id = :tag AND x.rel = 'tagged' AND e.deleted_at IS NULL \
-              ORDER BY x.from_id ASC LIMIT 201",
+                AND x.from_id > :after_id \
+              ORDER BY x.from_id ASC LIMIT :n",
         params: &[param("tag", ParamTy::Id)],
         reads: &["edge", "entity"],
         across: &[],
-        bound: 200,
-        cursor: &[],
+        bound: MAX_PAGE,
+        cursor: &[asc_id("id", "after_id")],
     },
     |row| Ok(WearerRow { id: id(row, "id")? }),
-);
-
-pub const BY_TAG: Read<NoteRow> = read(
-    ReadDecl {
-        name: "notes.by_tag",
-        shape: Shape::PagedList,
-        sql: "SELECT e.id, COALESCE(NULLIF(e.title, ''), COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled')) AS title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, n.journal_on, n.mood, \
-                     substr(n.body, 1, 600) AS head, NULL AS about_title \
-              FROM edge x JOIN entity e ON e.id = x.from_id JOIN note n ON n.id = e.id \
-              WHERE x.to_id = :tag AND x.rel = 'tagged' AND e.kind = 'note' \
-                AND e.deleted_at IS NULL AND x.from_id < :after \
-              ORDER BY x.from_id DESC LIMIT :n",
-        params: &[param("tag", ParamTy::Id)],
-        reads: &["edge", "entity", "note"],
-        across: &[],
-        bound: DEFAULT_PAGE,
-        cursor: &[desc_id("id", "after")],
-    },
-    NoteRow::of,
 );
 
 pub const NOTE_TAGS: Read<TagRow> = read(
@@ -578,6 +652,12 @@ pub const TRASH: Read<Trashed> = trash!("notes.trash", "'note', 'notebook'");
 
 pub const READS: &[ReadDecl] = &[
     LIST.decl,
+    OWN_COUNT.decl,
+    STARRED_COUNT.decl,
+    JOURNAL_COUNT.decl,
+    ABOUT_KIND_COUNT.decl,
+    TRASHED_BY_TITLE.decl,
+    NEWEST_OWN.decl,
     LIST_BY_TITLE.decl,
     STARRED.decl,
     STARRED_BY_TITLE.decl,
@@ -589,10 +669,8 @@ pub const READS: &[ReadDecl] = &[
     MENTIONS.decl,
     NOTEBOOKS.decl,
     TAGS.decl,
-    TAGS_PAGE.decl,
     TAG_BY_ID.decl,
     TAG_WEARERS.decl,
-    BY_TAG.decl,
     NOTE_TAGS.decl,
     ABOUT.decl,
     ABOUT_KIND.decl,

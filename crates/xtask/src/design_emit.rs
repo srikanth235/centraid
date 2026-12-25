@@ -34,7 +34,7 @@ use centraid_design::tokens::{Accent, NativeColor, Tokens, native_color};
 
 use crate::design_words;
 
-const KOTLIN_DIR: &str = "mobile/androidApp/src/main/kotlin/dev/centraid/android/design";
+const KOTLIN_DIR: &str = "mobile/androidApp/src/main/kotlin/org/centraid/android/design";
 const SWIFT_DIR: &str = "mobile/iosApp/Design";
 const WHATS_NEXT_INTENT_SWIFT: &str = "mobile/iosApp/Sources/Glance/WhatsNextIntentMetadata.swift";
 const IOS_FONTS: &str = "mobile/iosApp/Resources/Fonts";
@@ -276,7 +276,7 @@ fn split_roles(tokens: &Tokens) -> (Vec<String>, Vec<String>) {
 
 fn tokens_kt(tokens: &Tokens, faces: &[(String, Vec<ResolvedFace>)]) -> Result<String> {
     let (color_names, effect_names) = split_roles(tokens);
-    let mut lines: Vec<String> = vec![theme_header(), "package dev.centraid.design".into()];
+    let mut lines: Vec<String> = vec![theme_header(), "package org.centraid.design".into()];
     lines.extend(
         [
             "",
@@ -582,7 +582,7 @@ fn screaming_snake(name: &str) -> String {
 
 fn catalog_kt(tokens: &Tokens) -> Result<String> {
     let apps = &tokens.native.app;
-    let mut kotlin: Vec<String> = vec![catalog_header(), "package dev.centraid.design".into()];
+    let mut kotlin: Vec<String> = vec![catalog_header(), "package org.centraid.design".into()];
     kotlin.extend(
         [
             "",
@@ -926,11 +926,11 @@ fn color_assets(tokens: &Tokens) -> Vec<ColorAsset> {
     let (ls, ds) = (&tokens.surface.light, &tokens.surface.dark);
     for (name, light, dark) in [
         ("page", &ls.page, &ds.page),
-        ("plain_page", &ls.plain_page, &ds.plain_page),
         ("card", &ls.card, &ds.card),
         ("sheet", &ls.sheet, &ds.sheet),
         ("sheet_card", &ls.sheet_card, &ds.sheet_card),
         ("fill", &ls.fill, &ds.fill),
+        ("chosen", &ls.chosen, &ds.chosen),
         ("line", &ls.line, &ds.line),
         ("border", &ls.border, &ds.border),
         ("stroke", &ls.stroke, &ds.stroke),
@@ -1099,7 +1099,6 @@ fn design_scale_swift(tokens: &Tokens, assets: &[ColorAsset]) -> String {
             step.size
         );
         let _ = writeln!(out, "    public static let {name}Weight = {}", step.weight);
-        let _ = writeln!(out, "    public static let {name}Caps = {}", step.caps);
     }
     let _ = writeln!(
         out,
@@ -1129,7 +1128,7 @@ fn design_scale_kotlin(tokens: &Tokens) -> String {
         "// The redesign's type scale and radii (#1173): sizes in sp, weights as CSS weights,\n",
     );
     out.push_str("// the card radius in dp. Colours are the `centraid_*` resources.\n\n");
-    out.push_str("package dev.centraid.design\n\n");
+    out.push_str("package org.centraid.design\n\n");
     out.push_str("public object CentraidScale {\n");
     for (name, step) in &tokens.scale {
         let _ = writeln!(
@@ -1141,11 +1140,6 @@ fn design_scale_kotlin(tokens: &Tokens) -> String {
             out,
             "    public const val {name}Weight: Int = {}",
             step.weight
-        );
-        let _ = writeln!(
-            out,
-            "    public const val {name}Caps: Boolean = {}",
-            step.caps
         );
     }
     let _ = writeln!(

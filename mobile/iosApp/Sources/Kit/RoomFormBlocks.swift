@@ -6,11 +6,13 @@ struct RoomFormBlock: View {
 
     @Environment(\.saveInHeader) private var saveInHeader
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.roomReveal) private var reveal
+    @Environment(\.roomPageHeight) private var pageHeight
 
-    private var iconRowLayout: AnyLayout {
+    private func iconRowLayout(_ field: Centraid_Core_V1_RoomField) -> AnyLayout {
         dynamicTypeSize >= Theme.reflowSize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: field.text.kind == .paragraph ? .top : .center, spacing: 12))
     }
 
     /// THE INLINE ADD ROW: a row of the list, its note line under the title, no form around it.
@@ -21,8 +23,13 @@ struct RoomFormBlock: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(form.fields.enumerated()), id: \.offset) { index, _ in line(index) }
             }
+            .id("capture-row")
+            .onChange(of: pageHeight) { was, now in
+                if now < was { reveal?.show("capture-row") }
+            }
         } else {
             formBody
+                .environment(\.roomStacked, form.stacked)
                 .environment(\.roomPickedHue, form.fields.first(where: \.hasPreview)?.preview.hueKey ?? "")
         }
     }
@@ -33,7 +40,8 @@ struct RoomFormBlock: View {
                 ForEach(Array(Self.iconCards(form.fields).enumerated()), id: \.offset) { _, card in
                     VStack(spacing: 0) {
                         ForEach(Array(card.enumerated()), id: \.offset) { at, index in
-                            iconRowLayout {
+                            let layout = iconRowLayout(form.fields[index])
+                            layout {
                                 if form.fields[index].hasIcon {
                                     RoomMarkView(mark: mark(form.fields[index].icon), onTap: callbacks.tap, size: 32)
                                 }
@@ -43,52 +51,19 @@ struct RoomFormBlock: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12)
                             .padding(.vertical, form.fields[index].hasIcon ? 10 : 2)
-                            if at < card.count - 1 { KitHairline().padding(.leading, dynamicTypeSize >= Theme.reflowSize || !form.fields[card[at + 1]].hasIcon ? 12 : 56) }
+                            if at < card.count - 1 { KitHairline(inset: 0).padding(.leading, dynamicTypeSize >= Theme.reflowSize || !form.fields[card[at + 1]].hasIcon ? 12 : 56) }
                         }
                     }
                     .kitCard()
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                 }
             } else {
-                ForEach(Array(Self.runs(form.fields, upTo: leadCount, split: dynamicTypeSize >= Theme.reflowSize).enumerated()), id: \.offset) { _, run in
-                    if run.carded {
-                        VStack(spacing: 0) {
-                            ForEach(Array(run.indices.enumerated()), id: \.offset) { at, index in
-                                line(index)
-                                    .environment(\.roomCardField, true)
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 6)
-                                if at < run.indices.count - 1 { KitHairline(inset: 16) }
-                            }
-                        }
-                        .kitCard()
-                        .padding(.horizontal, CentraidGeometry.pageMargin)
-                    } else {
-                        ForEach(run.indices, id: \.self) { index in line(index) }
-                    }
-                }
+                carded(0 ..< leadCount)
             }
             ForEach(form.repeats, id: \.selectorID) { rep in
                 RoomRepeatView(repeatGroup: rep, callbacks: callbacks)
             }
-            if form.lead > 0 {
-                let rows = Array(form.fields.indices.dropFirst(leadCount).prefix { Self.isRow(form.fields[$0]) })
-                if !rows.isEmpty {
-                    VStack(spacing: 0) {
-                        ForEach(Array(rows.enumerated()), id: \.offset) { at, index in
-                            line(index)
-                                .environment(\.roomCardField, true)
-                                .padding(.horizontal, 16)
-                            if at < rows.count - 1 { KitHairline(inset: 16) }
-                        }
-                    }
-                    .kitCard()
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
-                }
-                ForEach(Array(form.fields.indices.dropFirst(leadCount + rows.count)), id: \.self) { index in
-                    if !form.fields[index].inlineWithPrevious { line(index) }
-                }
-            }
+            carded(leadCount ..< form.fields.count)
             switch form.save {
             case .autosave(let autosave)?:
                 RoomAutosaveRow(autosave: autosave, onTap: callbacks.tap)
@@ -103,6 +78,30 @@ struct RoomFormBlock: View {
         .padding(.vertical, 8)
     }
 
+    private func carded(_ range: Range<Int>) -> some View {
+        let runs = Self.runs(form.fields, in: range, split: dynamicTypeSize >= Theme.reflowSize)
+        return ForEach(Array(runs.enumerated()), id: \.offset) { _, run in
+            if run.carded {
+                VStack(spacing: 0) {
+                    ForEach(Array(run.indices.enumerated()), id: \.offset) { at, index in
+                        line(index)
+                            .environment(\.roomCardField, true)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 6)
+                        if at < run.indices.count - 1 { KitHairline(inset: 16) }
+                    }
+                }
+                .kitCard()
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                ForEach(run.indices.filter { RoomFieldAnswer.stands(in: form.fields[$0]) }, id: \.self) { index in
+                    RoomFieldAnswer(field: form.fields[index], onTap: callbacks.tap)
+                }
+            } else {
+                ForEach(run.indices, id: \.self) { index in line(index) }
+            }
+        }
+    }
+
     struct Run {
         var carded: Bool
         var indices: [Int]
@@ -111,11 +110,11 @@ struct RoomFormBlock: View {
     /// THE ONE FORM RULE: fields that are a value under a label stand together in one white card with a
     /// hairline between them; a control with a track of its own (segments, colours, icons) stands bare
     /// between cards. At the largest text each field is its own card, so no row is cut to fit.
-    static func runs(_ fields: [Centraid_Core_V1_RoomField], upTo count: Int, split: Bool) -> [Run] {
+    static func runs(_ fields: [Centraid_Core_V1_RoomField], in range: Range<Int>, split: Bool) -> [Run] {
         var runs: [Run] = []
-        for index in fields.indices.prefix(count) where index == 0 || !fields[index].inlineWithPrevious {
+        for index in range where index == range.lowerBound || !fields[index].inlineWithPrevious {
             let carded = isCardable(fields[index])
-            if carded, !split, let last = runs.last, last.carded {
+            if carded, !split, !fields[index].startsGroup, let last = runs.last, last.carded {
                 runs[runs.count - 1].indices.append(index)
             } else {
                 runs.append(Run(carded: carded, indices: [index]))
@@ -130,15 +129,6 @@ struct RoomFormBlock: View {
         case .choice(let choice)?: return choice.style == .menu
         case .money?, .moment?, .toggle?, .item?, .file?, .secret?: return true
         case nil: return false
-        }
-    }
-
-    private static func isRow(_ field: Centraid_Core_V1_RoomField) -> Bool {
-        switch field.input {
-        case .choice(let choice)?: return choice.style == .menu
-        case .toggle(let toggle)?: return toggle.disclosure
-        case .text(let text)?: return text.row
-        default: return false
         }
     }
 
@@ -180,8 +170,20 @@ private struct RoomLabelHiddenKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct RoomStackedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private struct RoomPickedHueKey: EnvironmentKey {
     static let defaultValue = ""
+}
+
+extension EnvironmentValues {
+    /// The form stands every value under its label and draws its amount large.
+    var roomStacked: Bool {
+        get { self[RoomStackedKey.self] }
+        set { self[RoomStackedKey.self] = newValue }
+    }
 }
 
 extension EnvironmentValues {
@@ -197,6 +199,18 @@ extension EnvironmentValues {
     var roomLabelHidden: Bool {
         get { self[RoomLabelHiddenKey.self] }
         set { self[RoomLabelHiddenKey.self] = newValue }
+    }
+}
+
+private struct RoomOneLineKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The field shares one line with another: what was picked alone, or an amount at the line's end.
+    var roomOneLine: Bool {
+        get { self[RoomOneLineKey.self] }
+        set { self[RoomOneLineKey.self] = newValue }
     }
 }
 
@@ -216,6 +230,52 @@ extension EnvironmentValues {
     var choiceInline: AnyView? {
         get { self[ChoiceInlineKey.self] }
         set { self[ChoiceInlineKey.self] = newValue }
+    }
+}
+
+struct RoomFieldAnswer: View {
+    let field: Centraid_Core_V1_RoomField
+    let onTap: (String) -> Void
+
+    static func stands(in field: Centraid_Core_V1_RoomField) -> Bool {
+        guard case .text? = field.input else { return false }
+        return field.hasAccessory && !field.note.isEmpty
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                words
+                Spacer(minLength: 0)
+                action
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                words
+                action
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, CentraidGeometry.pageMargin + 16)
+    }
+
+    private var words: some View {
+        Text(field.note)
+            .kitType(.meta)
+            .foregroundStyle(Surface.body)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("\(field.selectorID)-note")
+    }
+
+    private var action: some View {
+        Button { onTap(field.accessory.selectorID) } label: {
+            Text(field.accessory.label)
+                .kitType(.action)
+                .foregroundStyle(Surface.ink)
+                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(field.accessory.selectorID)
     }
 }
 
@@ -241,6 +301,11 @@ struct RoomFieldView: View {
                 .padding(.horizontal, margin)
                 .accessibilityIdentifier("\(field.selectorID)-hint")
         }
+    }
+
+    private var isSecret: Bool {
+        if case .secret? = field.input { return true }
+        return false
     }
 
     private var isNotice: Bool {
@@ -269,7 +334,8 @@ struct RoomFieldView: View {
             .accessibilityIdentifier(field.accessory.selectorID)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.horizontal, margin)
+        .padding(.bottom, inCard ? 8 : 0)
         .accessibilityIdentifier("\(field.selectorID)-notice")
     }
 
@@ -279,7 +345,7 @@ struct RoomFieldView: View {
             if isNotice { notice }
         }
             .overlay(alignment: .bottomTrailing) {
-                if field.hasAccessory && !isNotice {
+                if field.hasAccessory && !isNotice && !isSecret && !RoomFieldAnswer.stands(in: field) {
                     Button { callbacks.tap(field.accessory.selectorID) } label: {
                         Text(field.accessory.label)
                             .kitType(.meta)
@@ -304,7 +370,7 @@ struct RoomFieldView: View {
                     selectorID: field.selectorID,
                     label: field.label,
                     hint: field.hint,
-                    note: field.note,
+                    note: RoomFieldAnswer.stands(in: field) ? "" : field.note,
                     infoSelectorID: field.infoSelectorID,
                     infoLabel: field.infoLabel,
                     error: field.error,
@@ -318,10 +384,12 @@ struct RoomFieldView: View {
                     prominent: field.title,
                     bare: captureRow || captureNote,
                     quiet: captureNote,
-                    onTap: callbacks.tap
+                    onTap: callbacks.tap,
+                    onSend: { callbacks.send(text.submitSelectorID, field.selectorID, $0) }
                 )
-                .padding(.leading, captureNote ? 14 + 44 + 12 : margin)
+                .padding(.leading, captureNote ? 14 + 32 + 12 : margin)
                 .padding(.trailing, margin)
+                .padding(.bottom, captureNote ? 12 : 0)
 
             case .money(let money)?:
                 RoomMoneyField(
@@ -416,17 +484,14 @@ struct RoomFieldView: View {
 
             case .secret(let secret)?:
                 RoomSecretField(
-                    selectorID: field.selectorID,
-                    label: field.label,
-                    hint: field.hint,
-                    error: field.error,
-                    focusedOnAppear: field.focused,
+                    field: field,
                     secret: secret,
                     onEdit: { nextSeq, value in
                         callbacks.change(field.selectorID, nextSeq, .text(value))
                     },
                     onTap: callbacks.tap
                 )
+                .id(field.selectorID)
                 .padding(.horizontal, margin)
 
             case nil:
@@ -479,33 +544,26 @@ private struct RoomMomentField: View {
     @State private var date = Date()
     @State private var sync = RoomTextSync()
 
-    private var components: DatePickerComponents {
-        switch moment.kind {
-        case .time: return [.hourAndMinute]
-        case .dayTime: return [.date, .hourAndMinute]
-        case .day, .unspecified, .UNRECOGNIZED: return [.date]
-        }
+    private var selection: Binding<Date> {
+        Binding(get: { date }, set: { send($0) })
     }
 
-    private var selection: Binding<Date> {
-        Binding(
-            get: { date },
-            set: { next in
-                date = next
-                let encoded = RoomMomentCodec.encode(next, kind: moment.kind, zone: moment.zone)
-                let seq = sync.nextSeq()
-                onChange(seq, encoded)
-            }
-        )
+    private func send(_ next: Date) {
+        date = next
+        onChange(sync.nextSeq(), RoomMomentCodec.encode(next, kind: moment.kind, zone: moment.zone))
+    }
+
+    private func chipFace(_ words: String, ink: Color) -> some View {
+        Text(words)
+            .kitType(.row)
+            .foregroundStyle(ink)
+            .padding(.horizontal, 12)
+            .frame(minHeight: CentraidGeometry.targetMinCoarse - 8)
+            .background(Surface.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func momentChip(_ words: String, components: DatePickerComponents, suffix: String) -> some View {
-        Text(words)
-            .kitType(.row)
-            .foregroundStyle(Surface.ink)
-            .padding(.horizontal, 12)
-            .frame(minHeight: CentraidGeometry.targetMinCoarse - 4)
-            .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        chipFace(words, ink: Surface.ink)
             .overlay {
                 DatePicker("", selection: selection, displayedComponents: components)
                     .labelsHidden()
@@ -513,107 +571,55 @@ private struct RoomMomentField: View {
                     .accessibilityLabel("\(label), \(words)")
                     .accessibilityIdentifier("\(selectorID)-\(suffix)")
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    @ViewBuilder
-    private var clearButton: some View {
-        if moment.clearable, !moment.value.isEmpty {
-            KitIconKey(
-                iconKey: "X",
-                label: KitWords.DISMISS,
-                identifier: "\(selectorID)-clear",
-                action: {
-                    let seq = sync.nextSeq()
-                    onChange(seq, "")
+    private var keys: some View {
+        let layout = dynamicTypeSize >= Theme.reflowSize ? AnyLayout(KitWrapLayout()) : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            if moment.value.isEmpty {
+                Button { send(Date()) } label: {
+                    chipFace(moment.display.isEmpty ? KitWords.setMoment(label: label) : moment.display, ink: Surface.meta)
                 }
-            )
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(label), \(moment.display)")
+                .accessibilityIdentifier(selectorID)
+            }
+            if !moment.dayLabel.isEmpty {
+                momentChip(moment.dayLabel, components: [.date], suffix: "day")
+            }
+            if !moment.timeLabel.isEmpty {
+                momentChip(moment.timeLabel, components: [.hourAndMinute], suffix: "time")
+            }
+            if moment.clearable, !moment.value.isEmpty {
+                KitIconKey(
+                    iconKey: "X",
+                    label: KitWords.DISMISS,
+                    identifier: "\(selectorID)-clear",
+                    action: { onChange(sync.nextSeq(), "") }
+                )
+            }
         }
     }
 
-    /// The compact picker is a pill that cannot shrink: at the largest sizes its own text is capped so
-    /// the row never grows wider than the card.
-    private var reflowedPicker: some View {
-        DatePicker("", selection: selection, displayedComponents: components)
-            .labelsHidden()
+    private var name: some View {
+        Text(label)
             .kitType(.row)
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .foregroundStyle(Surface.ink)
-            .accessibilityLabel(label)
-            .accessibilityIdentifier(selectorID)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if moment.value.isEmpty {
-                Button {
-                    let now = Date()
-                    date = now
-                    let seq = sync.nextSeq()
-                    onChange(seq, RoomMomentCodec.encode(now, kind: moment.kind, zone: moment.zone))
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(moment.display.isEmpty ? KitWords.setMoment(label: label) : label)
-                            .kitType(.row)
-                            .foregroundStyle(Surface.ink)
-                        Spacer(minLength: 8)
-                        if !moment.display.isEmpty {
-                            Text(moment.display)
-                                .kitType(.row)
-                                .foregroundStyle(Surface.meta)
-                        }
-                    }
-                    .frame(minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(selectorID)
-            } else if moment.chips {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(label)
-                        .kitType(.row)
-                        .foregroundStyle(Surface.ink)
-                        .accessibilityHidden(true)
-                    HStack(spacing: 8) {
-                        momentChip(moment.dayLabel, components: [.date], suffix: "day")
-                        if !moment.timeLabel.isEmpty {
-                            momentChip(moment.timeLabel, components: [.hourAndMinute], suffix: "time")
-                        }
-                        Spacer(minLength: 0)
-                        clearButton
-                    }
-                }
-            } else if dynamicTypeSize >= Theme.reflowSize {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(label)
-                        .kitType(.row)
-                        .foregroundStyle(Surface.ink)
-                        .accessibilityHidden(true)
-                    ViewThatFits(in: .horizontal) {
-                        HStack {
-                            reflowedPicker
-                            Spacer(minLength: 0)
-                            clearButton
-                        }
-                        VStack(alignment: .leading, spacing: 4) {
-                            reflowedPicker
-                            clearButton
-                        }
-                    }
-                }
+            if dynamicTypeSize >= Theme.reflowSize {
+                name
+                keys
             } else {
-                HStack {
-                    DatePicker(
-                        label,
-                        selection: selection,
-                        displayedComponents: components
-                    )
-                    .kitType(.row)
-                    .foregroundStyle(Surface.ink)
-                    .accessibilityLabel(label)
-                    .accessibilityIdentifier(selectorID)
-                    clearButton
+                HStack(spacing: 8) {
+                    name
+                    Spacer(minLength: 8)
+                    keys
                 }
+                .frame(minHeight: CentraidGeometry.targetMinCoarse)
             }
             if !error.isEmpty {
                 Text(error)
@@ -621,6 +627,7 @@ private struct RoomMomentField: View {
                     .foregroundStyle(StateColor.red.text)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear {
             if !moment.value.isEmpty {
                 if let parsed = RoomMomentCodec.parse(moment.value, kind: moment.kind, zone: moment.zone) {
@@ -638,6 +645,22 @@ private struct RoomMomentField: View {
     }
 }
 
+struct RoomStackedValue: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(label)
+                .kitType(.meta)
+                .foregroundStyle(Surface.meta)
+            Text(value)
+                .kitType(.row)
+                .foregroundStyle(Surface.ink)
+        }
+    }
+}
+
 private struct RoomPickField: View {
     let selectorID: String
     let label: String
@@ -647,20 +670,41 @@ private struct RoomPickField: View {
     let onTap: (String) -> Void
 
     @Environment(\.roomCardField) private var inCard
+    @Environment(\.roomStacked) private var stacked
+    @Environment(\.roomOneLine) private var oneLine
+
+    private var pickedAlone: some View {
+        Button { onTap(selectorID) } label: {
+            Text(display)
+                .kitType(.row)
+                .foregroundStyle(Surface.ink)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityValue(display)
+        .accessibilityIdentifier(selectorID)
+    }
 
     @ViewBuilder
     private var cardRow: some View {
         Button { onTap(selectorID) } label: {
             HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(label)
-                        .kitType(.row)
-                        .foregroundStyle(Surface.ink)
-                    if !display.isEmpty {
-                        Text(display)
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.meta)
-                            .lineLimit(1)
+                if stacked, !display.isEmpty {
+                    RoomStackedValue(label: label, value: display)
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(label)
+                            .kitType(.row)
+                            .foregroundStyle(Surface.ink)
+                        if !display.isEmpty {
+                            Text(display)
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
+                                .lineLimit(1)
+                        }
                     }
                 }
                 Spacer(minLength: 8)
@@ -674,7 +718,7 @@ private struct RoomPickField: View {
     }
 
     var body: some View {
-        if inCard { cardRow } else { boxed }
+        if oneLine { pickedAlone } else if inCard { cardRow } else { boxed }
     }
 
     private var boxed: some View {
@@ -723,111 +767,173 @@ private struct RoomPickField: View {
     }
 }
 
+/// What a secret field shows of the text typed in it. The page and the app's front end it.
+struct RoomSecretSight: Equatable {
+    let lines: Bool
+    private(set) var shown: Bool
+    private var taken: UInt64 = 0
+
+    init(lines: Bool) {
+        self.lines = lines
+        shown = lines
+    }
+
+    mutating func turn() { shown.toggle() }
+
+    mutating func left(holding text: String) { shown = lines && text.isEmpty }
+
+    /// The text Rust put in the field itself, once.
+    mutating func take(_ secret: Centraid_Core_V1_RoomSecret, after sent: UInt64) -> String? {
+        guard secret.rev > taken, !secret.value.isEmpty, secret.acceptedSeq >= sent else { return nil }
+        taken = secret.rev
+        shown = secret.shown
+        return secret.value
+    }
+}
+
 private struct RoomSecretField: View {
-    let selectorID: String
-    let label: String
-    let hint: String
-    let error: String
-    let focusedOnAppear: Bool
+    let field: Centraid_Core_V1_RoomField
     let secret: Centraid_Core_V1_RoomSecret
     let onEdit: (UInt64, String) -> Void
     let onTap: (String) -> Void
 
     @State private var typed = ""
     @State private var sync = RoomTextSync()
+    @State private var sight: RoomSecretSight
     @FocusState private var isFocused: Bool
     @Environment(\.roomCardField) private var inCard
+    @Environment(\.roomLabelHidden) private var labelHidden
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    init(
+        field: Centraid_Core_V1_RoomField,
+        secret: Centraid_Core_V1_RoomSecret,
+        onEdit: @escaping (UInt64, String) -> Void,
+        onTap: @escaping (String) -> Void
+    ) {
+        self.field = field
+        self.secret = secret
+        self.onEdit = onEdit
+        self.onTap = onTap
+        _sight = State(initialValue: RoomSecretSight(lines: secret.lines))
+    }
+
+    private var prompt: Text { Text(field.hint).foregroundStyle(Surface.meta) }
+
+    private var stands: AnyLayout {
+        dynamicTypeSize >= Theme.reflowSize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 4))
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: inCard ? 0 : 6) {
-            if !label.isEmpty {
-                Text(label)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
-                    .accessibilityHidden(true)
-            }
-            HStack(spacing: 8) {
-                Group {
-                    if secret.masked {
-                        // A vault secret must never be offered to the system's password store:
-                        // a secure field is read as a password and iOS asks to save it.
-                        SecureField(hint, text: $typed)
-                            .textContentType(.oneTimeCode)
-                    } else {
-                        TextField(hint, text: $typed)
-                            .autocorrectionDisabled(true)
-                            .textInputAutocapitalization(.never)
+        VStack(alignment: .leading, spacing: 4) {
+            stands {
+                VStack(alignment: .leading, spacing: 0) {
+                    if !field.label.isEmpty, !labelHidden {
+                        Text(field.label)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                            .accessibilityHidden(true)
                     }
+                    input
+                        .focused($isFocused)
+                        .kitType(.row)
+                        .foregroundStyle(Surface.ink)
+                        .frame(maxWidth: .infinity, minHeight: inCard ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
+                        .accessibilityLabel(field.label)
+                        .accessibilityIdentifier(field.selectorID)
                 }
-                .focused($isFocused)
-                .kitType(.row)
-                .foregroundStyle(Surface.ink)
-                .padding(.horizontal, inCard ? 0 : 12)
-                .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                .background {
-                    if !inCard { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Surface.card) }
-                }
-                .overlay {
-                    if !inCard {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline)
-                    }
-                }
-                .accessibilityLabel(label)
-                .accessibilityIdentifier(selectorID)
-
-                if !secret.revealSelectorID.isEmpty {
-                    KitIconKey(
-                        iconKey: "Eye",
-                        label: KitWords.reveal(label: label),
-                        identifier: secret.revealSelectorID,
-                        action: { onTap(secret.revealSelectorID) }
-                    )
-                }
+                HStack(spacing: 4) { keys }
             }
-            if !error.isEmpty {
-                Text(error)
+            .padding(.leading, inCard ? 0 : 12)
+            .background {
+                if !inCard { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Surface.card) }
+            }
+            if !field.error.isEmpty {
+                Text(field.error)
                     .kitType(.meta)
                     .foregroundStyle(StateColor.red.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("\(field.selectorID)-error")
             }
         }
         .onAppear {
             sync.resume(after: secret.acceptedSeq)
-            typed = secret.masked ? "" : secret.value
-            if focusedOnAppear { isFocused = true }
+            take()
+            if field.focused { isFocused = true }
         }
-        .onChange(of: typed) { _, next in
-            if !secret.masked, sync.isEcho(next, remoteValue: secret.value, acceptedSeq: secret.acceptedSeq) { return }
-            let seq = sync.nextSeq()
-            onEdit(seq, next)
+        .onChange(of: secret) { _, _ in take() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { sight.left(holding: typed) }
         }
-        .onChange(of: secret.value) { _, remote in
-            guard sync.shouldAdoptSecret(
-                remoteValue: remote,
-                acceptedSeq: secret.acceptedSeq,
-                localText: typed,
-                masked: secret.masked
-            ) else { return }
-            typed = remote
+        .onDisappear { sight.left(holding: typed) }
+    }
+
+    @ViewBuilder
+    private var input: some View {
+        if sight.shown {
+            TextField("", text: $typed.onTyping(edited), prompt: prompt, axis: secret.lines ? .vertical : .horizontal)
+                .lineLimit(secret.lines ? 1 ... 8 : 1 ... 1)
+                .autocorrectionDisabled(true)
+                .textInputAutocapitalization(.never)
+                .textContentType(.oneTimeCode)
+        } else if secret.lines {
+            Text(verbatim: "••••••••••••")
+        } else {
+            // A vault secret must never be offered to the system's password store:
+            // a secure field is read as a password and iOS asks to save it.
+            SecureField("", text: $typed.onTyping(edited), prompt: prompt)
+                .textContentType(.oneTimeCode)
         }
-        .onChange(of: secret.acceptedSeq) { _, _ in
-            guard sync.shouldAdoptSecret(
-                remoteValue: secret.value,
-                acceptedSeq: secret.acceptedSeq,
-                localText: typed,
-                masked: secret.masked
-            ) else { return }
-            typed = secret.value
+    }
+
+    @ViewBuilder
+    private var keys: some View {
+        if !typed.isEmpty {
+            KitIconKey(
+                iconKey: sight.shown ? "EyeOff" : "Eye",
+                label: sight.shown ? KitWords.hide(label: field.label) : KitWords.reveal(label: field.label),
+                identifier: "\(field.selectorID)-sight",
+                action: turn
+            )
+        } else if !secret.clearSelectorID_p.isEmpty {
+            KitIconKey(
+                iconKey: "X",
+                label: "\(KitWords.DELETE) \(field.label)",
+                identifier: secret.clearSelectorID_p,
+                action: { onTap(secret.clearSelectorID_p) }
+            )
         }
-        .onChange(of: secret.masked) { _, masked in
-            guard sync.shouldAdoptSecret(
-                remoteValue: secret.value,
-                acceptedSeq: secret.acceptedSeq,
-                localText: typed,
-                masked: masked
-            ) else { return }
-            typed = secret.value
+        if field.hasAccessory {
+            Button { onTap(field.accessory.selectorID) } label: {
+                Text(field.accessory.label)
+                    .kitType(.action)
+                    .foregroundStyle(Surface.ink)
+                    .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(field.accessory.selectorID)
         }
+    }
+
+    private func turn() {
+        let typing = isFocused
+        sight.turn()
+        if typing { DispatchQueue.main.async { isFocused = true } }
+    }
+
+    private func edited(_ next: String) {
+        guard next != sync.sent else { return }
+        onEdit(sync.send(next), next)
+    }
+
+    private func take() {
+        guard let value = sight.take(secret, after: sync.lastSentSeq) else { return }
+        sync.adopted(value)
+        typed = value
     }
 }
 
@@ -844,10 +950,16 @@ private struct RoomRepeatView: View {
         return named.isEmpty ? KitWords.DELETE : "\(KitWords.DELETE) \(named.joined(separator: ", "))"
     }
 
+    private static func endsInAmount(_ group: Centraid_Core_V1_RoomFieldGroup) -> Bool {
+        if case .money? = group.fields.last?.input { true } else { false }
+    }
+
     let repeatGroup: Centraid_Core_V1_RoomRepeat
     let callbacks: RoomCallbacks
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.appAccent) private var accent
 
     private var stackLayout: AnyLayout {
         dynamicTypeSize >= Theme.reflowSize
@@ -871,7 +983,7 @@ private struct RoomRepeatView: View {
                                 if group.row, group.fields.count >= 2 {
                                     stackLayout {
                                         RoomFieldView(field: group.fields[0], callbacks: callbacks)
-                                            .fixedSize(horizontal: dynamicTypeSize < Theme.reflowSize, vertical: false)
+                                            .fixedSize(horizontal: dynamicTypeSize < Theme.reflowSize && !Self.endsInAmount(group), vertical: false)
                                         RoomFieldView(field: group.fields[1], callbacks: callbacks)
                                     }
                                 }
@@ -881,6 +993,7 @@ private struct RoomRepeatView: View {
                             }
                             .environment(\.roomCardField, true)
                             .environment(\.roomLabelHidden, true)
+                            .environment(\.roomOneLine, group.row && Self.endsInAmount(group))
                             if !group.removeSelectorID.isEmpty {
                                 KitIconKey(
                                     iconKey: "X",
@@ -898,6 +1011,13 @@ private struct RoomRepeatView: View {
                 }
                 .kitCard()
                 .padding(.horizontal, CentraidGeometry.pageMargin)
+            }
+            if !repeatGroup.note.isEmpty {
+                Text(repeatGroup.note)
+                    .kitType(.meta)
+                    .foregroundStyle(RoomToneStyle.color(repeatGroup.noteTone, scheme: scheme, accent: accent, neutral: Surface.meta))
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .accessibilityIdentifier("\(repeatGroup.selectorID)/note")
             }
             if repeatGroup.hasAdd, !repeatGroup.add.label.isEmpty {
                 Button { callbacks.tap(repeatGroup.add.selectorID) } label: {

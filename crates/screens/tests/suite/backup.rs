@@ -84,16 +84,14 @@ fn an_unpaired_vault_offers_pairing_not_a_status_and_no_dead_primary() {
     let (mut driver, mut shell, instance) = open();
     driver.serve(&mut shell);
     let data = data(&driver, instance);
-    let line = data.line.expect("the line");
-    assert_eq!(line.sentence, "Not backed up. Pair a backup device.");
+    let card = data.card.expect("the card");
+    assert_eq!(card.title, "Not backed up yet");
     assert!(data.destinations.is_empty());
     assert_eq!(data.devices_heading, "");
-    assert_eq!(data.back_up_now_label, "");
-    assert!(!data.back_up_now_enabled);
     // PAIRING IS THE PAGE'S ONE THING TO DO, and it is a route the shell pushes.
-    assert_eq!(data.ink, wire::BackupInk::AddDestination as i32);
-    assert_eq!(data.add_destination, Some(routes::add_destination()));
-    assert_eq!(data.add_destination_label, "Add backup device");
+    assert_eq!(card.action(), wire::BackupCardAction::Pair);
+    assert_eq!(data.add_destination, Some(routes::add_destination(false)));
+    assert_eq!(card.action_label, "Pair a backup device");
     // A phone with no key has no key section.
     assert_eq!(data.key_heading, "");
     // The rule's three sentences, the default picked; videos included.

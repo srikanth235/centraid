@@ -16,9 +16,10 @@
 # entropy (23 × abandon, then art; `DEMO_WORDS` in `crates/demo/src/seed.rs`), so typing
 # them into Restore brings a backed-up demo vault back. This prints their seed as hex on a line
 # `CENTRAID_DEMO_SEED=<hex>`; the iOS launch environment `CENTRAID_DEV_SEED` and Android's
-# `dev.centraid.DEV_SEED` extra hand it to a DEBUG build, which never reads either in a release
+# `org.centraid.DEV_SEED` extra hand it to a DEBUG build, which never reads either in a release
 # build. The seeder seals every Locker secret under the key that seed derives, so the app opens
-# them.
+# them. The directory it is placed in is the one the app keeps a vault of those keys in, printed as
+# `CENTRAID_DEMO_HOME=<name>`: anywhere else, a restore of it would land beside it.
 #
 # CENTRAID_DEMO_DIR names the staging directory (default /tmp/centraid-demo).
 # CENTRAID_DEMO_WORLD names the world (default `demo`, the file above; `empty` is a vault with
@@ -55,6 +56,8 @@ mkdir -p -- "$demo"
 printf '%s\n' "$marker" > "$demo/.centraid-demo-vault"
 demo_seed="$(cd "$root" && cargo run -q -p centraid-demo --bin demo -- seed-hex)"
 echo "CENTRAID_DEMO_SEED=$demo_seed"
+home_name="$(cd "$root" && cargo run -q -p centraid-demo --bin demo -- home)"
+echo "CENTRAID_DEMO_HOME=$home_name"
 
 echo "==> seeding $staging/$stem/vault.db"
 # Health has no rows in the demo world: its Summary, Trends and metric pages compare days to the
@@ -70,6 +73,7 @@ if sys.argv[3] == "empty":
         json.dump(world, target)
     sys.exit(0)
 today = datetime.date.today()
+offset = int(datetime.datetime.now().astimezone().utcoffset().total_seconds() // 60)
 days, workouts = [], []
 for back in range(35, -1, -1):
     day = today - datetime.timedelta(days=back)
@@ -89,6 +93,7 @@ for back in range(35, -1, -1):
         workouts.append({
             "key": f"demo-run-{back}",
             "kind": "run",
+            "offset_min": offset,
             "starts": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "ends": (start + datetime.timedelta(minutes=34)).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "distance_m": round(km * 1000),
@@ -107,11 +112,11 @@ rm -f "$staging/$stem/vault.db-wal" "$staging/$stem/vault.db-shm"
 place_ios() {
   local udid="${CENTRAID_SIMULATOR:-booted}"
   local container
-  if ! container="$(xcrun simctl get_app_container "$udid" dev.centraid.Centraid data 2>/dev/null)"; then
+  if ! container="$(xcrun simctl get_app_container "$udid" org.centraid.Centraid data 2>/dev/null)"; then
     echo "error: no booted simulator with the app installed" >&2
     return 1
   fi
-  local home="$container/Documents/$stem"
+  local home="$container/Documents/$home_name"
   echo "==> ios: $home"
   if [ -e "$home" ] || [ -L "$home" ]; then
     [ ! -L "$home" ] || { echo "error: refusing to replace a symlink at $home" >&2; return 1; }
@@ -124,7 +129,7 @@ place_ios() {
   cp -R "$staging/$stem" "$home"
   [ -f "$home/vault.db" ] || { echo "error: vault was not placed in the iOS app container" >&2; return 1; }
   SIMCTL_CHILD_CENTRAID_DEV_SEED="$demo_seed" \
-    xcrun simctl launch --terminate-running-process "$udid" dev.centraid.Centraid >/dev/null
+    xcrun simctl launch --terminate-running-process "$udid" org.centraid.Centraid >/dev/null
 }
 
 place_android() {
@@ -134,7 +139,7 @@ place_android() {
     echo "error: no Android device is connected" >&2
     return 1
   fi
-  echo "==> android: files/$stem"
+  echo "==> android: files/$home_name"
   local scratch="/data/local/tmp/$stem"
   "$adb" shell "if [ -e $scratch ] || [ -L $scratch ]; then [ ! -L $scratch ] && [ -f $scratch/.centraid-demo-vault ] && [ \"\$(cat $scratch/.centraid-demo-vault)\" = $marker ] || exit 1; rm -rf $scratch; fi; mkdir -p $scratch && printf '%s\\n' $marker > $scratch/.centraid-demo-vault" \
     || { echo "error: refusing to replace unmarked temporary data at $scratch" >&2; return 1; }
@@ -142,12 +147,12 @@ place_android() {
   if [ -d "$staging/$stem/vault.bytes" ]; then
     "$adb" push "$staging/$stem/vault.bytes" "$scratch/vault.bytes" >/dev/null
   fi
-  "$adb" shell "run-as dev.centraid sh -c 'if [ -e files/$stem ] || [ -L files/$stem ]; then [ ! -L files/$stem ] && [ -f files/$stem/.centraid-demo-vault ] && [ \"\$(cat files/$stem/.centraid-demo-vault)\" = $marker ] || exit 1; rm -rf files/$stem; fi; mkdir -p files/$stem && cat $scratch/vault.db > files/$stem/vault.db && cp $scratch/.centraid-demo-vault files/$stem/.centraid-demo-vault && { [ ! -d $scratch/vault.bytes ] || cp -R $scratch/vault.bytes files/$stem/vault.bytes; }'" \
+  "$adb" shell "run-as org.centraid sh -c 'if [ -e files/$home_name ] || [ -L files/$home_name ]; then [ ! -L files/$home_name ] && [ -f files/$home_name/.centraid-demo-vault ] && [ \"\$(cat files/$home_name/.centraid-demo-vault)\" = $marker ] || exit 1; rm -rf files/$home_name; fi; mkdir -p files/$home_name && cat $scratch/vault.db > files/$home_name/vault.db && cp $scratch/.centraid-demo-vault files/$home_name/.centraid-demo-vault && { [ ! -d $scratch/vault.bytes ] || cp -R $scratch/vault.bytes files/$home_name/vault.bytes; }'" \
     || { echo "error: vault was not placed; install the app and re-run" >&2; return 1; }
-  "$adb" shell "run-as dev.centraid test -f files/$stem/vault.db" \
+  "$adb" shell "run-as org.centraid test -f files/$home_name/vault.db" \
     || { echo "error: vault is missing from the Android app container" >&2; return 1; }
-  "$adb" shell am start -S -n dev.centraid/dev.centraid.android.MainActivity \
-    --es dev.centraid.DEV_SEED "$demo_seed" >/dev/null 2>&1 \
+  "$adb" shell am start -S -n org.centraid/org.centraid.android.MainActivity \
+    --es org.centraid.DEV_SEED "$demo_seed" >/dev/null 2>&1 \
     || { echo "error: app launch failed after vault placement" >&2; return 1; }
 }
 

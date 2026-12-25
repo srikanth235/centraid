@@ -125,7 +125,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let media_type = ctx.required_str("media_type")?;
     if Form::of(media_type).is_none() {
         return Ok(Some(
-            "sound is kept in Docs; Photos holds photographs, video and scans".to_owned(),
+            "Add sound files in Docs. Photos holds photos, videos and scans.".to_owned(),
         ));
     }
     if let Some(form) = ctx.optional_str("form") {
@@ -136,7 +136,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         )?;
         if !known {
             return Ok(Some(format!(
-                "“{form}” is not a kind of picture this library keeps"
+                "`{form}` is not a kind of picture this library keeps"
             )));
         }
     }
@@ -180,6 +180,17 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx.optional_str("home"),
     )? {
         return Ok(Some(sentence));
+    }
+    if let Some(sentence) = edge::attach_refusal(ctx, Kind::Photo)? {
+        return Ok(Some(sentence));
+    }
+    if ctx.optional_str("attach_to").is_some()
+        && let Some((_, true)) =
+            photograph_over(ctx, ctx.required_str("blob")?, ctx.optional_str("home"))?
+    {
+        return Ok(Some(
+            "This photo is in the trash. Restore it, then add it here.".to_owned(),
+        ));
     }
     if let Some(source) = ctx.optional_str("edited_from")
         && let Err(sentence) = is_photo(ctx.connection(), source)?
@@ -291,6 +302,7 @@ struct AddPhotoInput {
     lon: Option<f64>,
     place_id: Option<String>,
     home: Option<String>,
+    attach_to: Option<String>,
     motion_blob: Option<String>,
     motion_duration_s: Option<f64>,
     companion_blob: Option<String>,
@@ -316,7 +328,10 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 rusqlite::params![id_bytes, burst],
             )?;
         }
-        return Ok(serde_json::json!({ "id": id, "deduped": true, "trashed": trashed }));
+        edge::attach(ctx, input.attach_to.as_deref(), &id)?;
+        return Ok(serde_json::json!({
+            "id": id, "deduped": true, "trashed": trashed, "changed_ids": [],
+        }));
     }
     let source = inherited(ctx, input.edited_from.as_deref())?;
     let (lat, lon) = match (input.lat, input.lon) {
@@ -416,6 +431,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     }
     derive_image_tiers(ctx, &input.blob, &input.media_type)?;
     arrival::record(ctx, &id, Kind::Photo)?;
+    edge::attach(ctx, input.attach_to.as_deref(), &id)?;
     Ok(serde_json::json!({ "id": id, "deduped": false, "trashed": false }))
 }
 
@@ -647,7 +663,7 @@ fn pre_cover(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         rusqlite::params![album_bytes, photo_bytes],
         |row| row.get(0),
     )?;
-    Ok((member == 0).then(|| format!("that photograph is not in “{}”", album.title)))
+    Ok((member == 0).then(|| format!("That photo isn’t in “{}”.", album.title)))
 }
 
 #[derive(serde::Deserialize)]
@@ -1072,7 +1088,7 @@ pub const ROLL: SystemMap = SystemMap {
     founds: None,
     shape: roll_shape,
     settle: nothing_to_settle,
-    named: nothing_to_settle,
+    added: None,
 };
 
 const ROLL_IDS_SCHEMA: &str = r#"{
@@ -1141,6 +1157,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "place_id": { "type": ["string", "null"] },
                 "home": { "type": ["string", "null"],
                   "description": "The item a capture is filed inside (a payment, an event, a workout, a note, a task, a person): it stays out of the library and goes with the item." },
+                "attach_to": { "type": ["string", "null"],
+                  "description": "The item it is attached to while it stays in the library." },
                 "motion_blob": { "type": ["string", "null"], "minLength": 64, "maxLength": 64 },
                 "motion_size": { "type": "integer", "minimum": 0 },
                 "motion_duration_s": { "type": ["number", "null"], "minimum": 0 },

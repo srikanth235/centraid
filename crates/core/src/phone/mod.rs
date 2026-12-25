@@ -3,6 +3,9 @@ pub mod check;
 mod dev_adopt;
 pub mod drive;
 pub mod fetch;
+pub(crate) mod import;
+#[cfg(test)]
+mod killed_tests;
 pub mod link;
 pub(crate) mod native;
 pub mod pair;
@@ -11,6 +14,7 @@ pub mod restore;
 pub(crate) mod shell_reads;
 mod status;
 pub(crate) mod swap;
+pub(crate) mod turns;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -20,7 +24,7 @@ use centraid_gateway::rules::ids::VaultId;
 use centraid_vault::Vault;
 use centraid_vault::backup::PlaneError;
 use centraid_vault::backup::naming::{BackupKeys, PlaintextHash, keys_from_root};
-use centraid_vault::backup::state::{DeviceState, Gateway, LocalSource, Reach};
+use centraid_vault::backup::state::{DeviceState, Gateway, Ledger, LedgerPool, LocalSource, Reach};
 use centraid_vault::backup::store::StoreError;
 
 use crate::error::{CoreError, Result};
@@ -101,19 +105,16 @@ impl Keyring {
         hex::encode(self.vault.identity.public().to_bytes())
     }
 
-    /// What the directory holding this vault is called. A found and a restore both ask here, so a
-    /// vault taken back lands on the copy this phone already holds and not beside it.
+    /// The directory this vault is kept in.
     #[must_use]
     pub fn home_name(&self) -> String {
-        format!("{HOME_PREFIX}{}", &self.vault_hex()[..16])
+        self.vault.identity.home_name()
     }
 }
 
-/// What every vault's directory starts with.
-pub const HOME_PREFIX: &str = "centraid-vault-";
-
 #[derive(Debug)]
 pub struct Plane {
+    ledgers: LedgerPool,
     vault_file: PathBuf,
     /// The byte ceiling for temporary exports.
     ceiling: u64,
@@ -125,6 +126,8 @@ pub struct Plane {
     pretend_free: std::sync::atomic::AtomicU64,
     /// The gateway tokens the shell handed over (#1191, E12), in memory only.
     tokens: std::sync::Mutex<link::Tokens>,
+    /// Tokens saved before a claim nobody heard the end of, by gateway id. In memory only.
+    pending: std::sync::Mutex<link::Tokens>,
     /// What the last drain request told this core, kept for the status read, which carries no
     /// request of its own: the member's rule and the link as that pass saw them. In memory
     /// only: the rule is the shell's to send again with every request (#1191).
@@ -132,6 +135,9 @@ pub struct Plane {
     /// A snapshot something asked for that no pass has taken yet: the shell, or a library item
     /// whose chunks were just sealed (the tree lists them only in the next snapshot).
     snapshot_owed: std::sync::atomic::AtomicBool,
+    contact: std::sync::Arc<std::sync::Mutex<link::Contact>>,
+    /// The member asked for a damaged backup to be replaced.
+    repair_owed: std::sync::atomic::AtomicBool,
     /// Whether an unlocked snapshot is actively running in this process, so in-process writes
     /// skip `fold_wal_if_oversized` while the snapshot pins the WAL.
     snapshot_in_flight: std::sync::atomic::AtomicBool,
@@ -139,6 +145,8 @@ pub struct Plane {
     snapshot_ready: std::sync::Condvar,
     /// Optional Pkarr relay override (`CoreConfig::pkarr_relays`).
     pkarr_relays: Option<Vec<String>>,
+    pairing: pair::Attempts,
+    record_damaged: std::sync::atomic::AtomicBool,
 }
 
 impl Plane {
@@ -147,16 +155,22 @@ impl Plane {
     pub fn of(vault_file: &Path) -> Self {
         Self {
             vault_file: vault_file.to_path_buf(),
+            ledgers: LedgerPool::beside(vault_file),
             ceiling: 512 * 1024 * 1024,
             asked: std::sync::atomic::AtomicBool::new(false),
             pretend_free: std::sync::atomic::AtomicU64::new(u64::MAX),
             tokens: std::sync::Mutex::new(link::Tokens::new()),
+            pending: std::sync::Mutex::new(link::Tokens::new()),
             conditions: std::sync::Mutex::new(None),
             snapshot_owed: std::sync::atomic::AtomicBool::new(false),
+            contact: std::sync::Arc::default(),
+            repair_owed: std::sync::atomic::AtomicBool::new(false),
             snapshot_in_flight: std::sync::atomic::AtomicBool::new(false),
             snapshot_wait: std::sync::Mutex::new(()),
             snapshot_ready: std::sync::Condvar::new(),
             pkarr_relays: None,
+            pairing: pair::Attempts::default(),
+            record_damaged: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -171,6 +185,31 @@ impl Plane {
     #[must_use]
     pub fn pkarr_relays(&self) -> Option<&[String]> {
         self.pkarr_relays.as_deref()
+    }
+
+    pub(crate) const fn pairing(&self) -> &pair::Attempts {
+        &self.pairing
+    }
+
+    pub(crate) const fn contact(&self) -> &std::sync::Arc<std::sync::Mutex<link::Contact>> {
+        &self.contact
+    }
+
+    pub(crate) fn with_contact<T>(&self, read: impl FnOnce(&mut link::Contact) -> T) -> T {
+        read(
+            &mut self
+                .contact
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    pub(crate) const fn repair_owed(&self) -> &std::sync::atomic::AtomicBool {
+        &self.repair_owed
+    }
+
+    pub(crate) fn gateway_tries(&self) -> usize {
+        self.with_contact(|contact| contact.tries())
     }
 
     /// Remember what a drain request said (the rule and the link).
@@ -248,13 +287,76 @@ impl Plane {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = tokens;
     }
 
+    fn pending(&self) -> std::sync::MutexGuard<'_, link::Tokens> {
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The token a restore claims `gateway_id` with, kept until the claim's end is known.
+    pub(crate) fn hold_pending(
+        &self,
+        gateway_id: &str,
+        token: centraid_gateway::rules::ids::Token,
+    ) {
+        self.pending().insert(gateway_id.to_owned(), token);
+    }
+
+    pub(crate) fn pending_token(
+        &self,
+        gateway_id: &str,
+    ) -> Option<centraid_gateway::rules::ids::Token> {
+        self.pending().get(gateway_id).copied()
+    }
+
+    pub(crate) fn write_with(&self, gateway_id: &str, token: centraid_gateway::rules::ids::Token) {
+        let mut tokens = self.tokens();
+        tokens.insert(gateway_id.to_owned(), token);
+        self.set_tokens(tokens);
+        self.pending().remove(gateway_id);
+    }
+
     pub(crate) fn restored(&self, tokens: link::Tokens) {
         self.set_tokens(tokens);
+        self.pending().clear();
         *self
             .conditions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         self.set_snapshot_owed(false);
+        self.set_record_damaged(false);
+    }
+
+    pub(crate) fn record_damaged(&self) -> bool {
+        self.record_damaged
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn set_record_damaged(&self, damaged: bool) {
+        self.record_damaged
+            .store(damaged, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub(crate) fn blames_the_record(&self, error: &CoreError) -> bool {
+        if !matches!(
+            error,
+            CoreError::Vault(centraid_vault::VaultError::Damaged { .. })
+        ) {
+            return false;
+        }
+        if !self.record_damaged() && DeviceState::is_damaged(&self.state_path()) {
+            tracing::error!(%error, "the backup's record is damaged; the member has to set it up again");
+            self.set_record_damaged(true);
+        }
+        self.record_damaged()
+    }
+
+    pub(crate) fn start_record_over(&self) -> Result<()> {
+        let retired = self.ledgers.retire();
+        DeviceState::set_aside(&self.state_path()).map_err(plane_error)?;
+        drop(retired);
+        self.set_record_damaged(false);
+        self.state().map(drop)
     }
 
     /// The gateway tokens held in memory.
@@ -324,8 +426,12 @@ impl Plane {
     ///
     /// # Errors
     /// An unsupported device state format or SQLite's refusal.
-    pub fn state(&self) -> Result<DeviceState> {
-        DeviceState::open_beside(&self.vault_file).map_err(plane_error)
+    pub fn state(&self) -> Result<Ledger> {
+        self.ledgers.take().map_err(plane_error)
+    }
+
+    pub(crate) fn ledgers(&self) -> LedgerPool {
+        self.ledgers.clone()
     }
 
     /// Temporary exports use at most one tenth of the free disk space.
@@ -465,7 +571,6 @@ pub fn wire_destination(gateway: &Gateway) -> wire::Destination {
         reach: wire::WaitReason::Unspecified as i32,
         rolled_back: gateway.regressed,
         paired_at_ms: i64::try_from(gateway.paired_ms).unwrap_or(0),
-        refused_limit_bytes: 0,
         reach_state: wire::DestinationReach::Unspecified as i32,
         held_count: 0,
         held_purge_at_ms: 0,
@@ -475,6 +580,8 @@ pub fn wire_destination(gateway: &Gateway) -> wire::Destination {
         manifest_unreadable: false,
         classes: Vec::new(),
         relay_url: gateway.relay_url.clone().unwrap_or_default(),
+        checked_at_ms: i64::try_from(gateway.notes.verdict_ms).unwrap_or(0),
+        newest_damaged: gateway.notes.verdict_damaged,
     }
 }
 
@@ -657,16 +764,20 @@ pub(crate) fn publish_discovery_slot_for(
 }
 
 /// Retry publishing every active gateway whose `CD2` discovery slot is marked
-/// dirty.
+/// dirty. After one that failed, the next waits its turn.
 pub(crate) fn sync_dirty_discovery_slots(
     plane: &Plane,
     keyring: &Keyring,
     state: &DeviceState,
     runtime: &tokio::runtime::Handle,
 ) {
+    if !plane.with_contact(|contact| contact.address.due()) {
+        return;
+    }
     let Ok(paired) = state.paired_gateway() else {
         return;
     };
+    let mut failed = false;
     if let Some(row) = paired {
         let expired = row.discovery_published_ms.is_none_or(|stamp| {
             i64::try_from(now_ms())
@@ -674,8 +785,8 @@ pub(crate) fn sync_dirty_discovery_slots(
                 .saturating_sub(stamp)
                 >= 24 * 60 * 60 * 1000
         });
-        if (row.discovery_dirty || expired) && row.moved_epoch.is_none() {
-            let _ = publish_discovery_slot_for(plane, keyring, state, &row, true, runtime);
+        if (row.discovery_dirty || expired) && row.is_writer() {
+            failed |= !publish_discovery_slot_for(plane, keyring, state, &row, true, runtime);
         }
     }
     for (slot, id) in state.discovery_removals().unwrap_or_default() {
@@ -691,15 +802,51 @@ pub(crate) fn sync_dirty_discovery_slots(
         row.discovery_slot = Some(slot);
         if publish_discovery_slot_for(plane, keyring, state, &row, false, runtime) {
             let _ = state.finish_discovery_removal(slot, &id);
+        } else {
+            failed = true;
         }
     }
+    plane.with_contact(|contact| {
+        if failed {
+            contact.address.missed();
+        } else {
+            contact.address = link::Retry::default();
+        }
+    });
 }
 
 pub(crate) fn moved_epoch(state: &DeviceState) -> Result<Option<u64>> {
     Ok(state
         .paired_gateway()
         .map_err(plane_error)?
-        .and_then(|gateway| gateway.moved_epoch))
+        .and_then(|gateway| gateway.superseded()))
+}
+
+/// Why this phone writes nothing to its copy of the vault.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReadOnly {
+    /// Another phone holds the vault, from this writer epoch.
+    Moved(u64),
+    /// A restore here claimed the vault and never finished, and the gateway has not yet said
+    /// whose it is.
+    Unsettled,
+}
+
+/// What the member is told of a write that [`ReadOnly::Unsettled`] refused.
+pub(crate) const UNSETTLED: &str =
+    "This phone is read-only until your backup device answers. Open Backup to try again.";
+
+pub(crate) fn read_only(state: &DeviceState) -> Result<Option<ReadOnly>> {
+    Ok(state
+        .paired_gateway()
+        .map_err(plane_error)?
+        .and_then(|gateway| {
+            if gateway.claim_sent {
+                Some(ReadOnly::Unsettled)
+            } else {
+                gateway.superseded().map(ReadOnly::Moved)
+            }
+        }))
 }
 
 /// A raw 32-byte content hash off the wire.
@@ -728,30 +875,46 @@ pub fn gateway_tokens(
     request: &wire::GatewayTokensRequest,
 ) -> Result<wire::GatewayTokensResponse> {
     let vault_hex = keyring.map(Keyring::vault_hex);
-    let mut held = link::Tokens::new();
-    for given in &request.tokens {
-        if vault_hex
-            .as_deref()
-            .is_some_and(|vault| vault != given.vault_id)
-        {
-            continue;
-        }
-        let token: centraid_gateway::rules::ids::Token =
-            given.token.parse().map_err(|_| CoreError::InvalidRequest {
+    let read = |given: &[wire::GatewayToken]| -> Result<link::Tokens> {
+        let mut tokens = link::Tokens::new();
+        for given in given {
+            if vault_hex
+                .as_deref()
+                .is_some_and(|vault| vault != given.vault_id)
+            {
+                continue;
+            }
+            let token = given.token.parse().map_err(|_| CoreError::InvalidRequest {
                 detail: format!("the token for gateway {} is not 64 hex", given.gateway_id),
             })?;
-        link::gateway_of(&given.gateway_id)?;
-        held.insert(given.gateway_id.clone(), token);
+            link::gateway_of(&given.gateway_id)?;
+            tokens.insert(given.gateway_id.clone(), token);
+        }
+        Ok(tokens)
+    };
+    let mut held = read(&request.tokens)?;
+    let mut pending = read(&request.pending)?;
+    let paired = match plane
+        .state()
+        .and_then(|state| state.paired_gateway().map_err(plane_error))
+    {
+        Err(error) if plane.blames_the_record(&error) => None,
+        read => read?,
+    };
+    if let Some(row) = &paired
+        && let Some(token) = pending.get(&row.gateway_id).copied()
+        && row.writer_token == Some(*token.hash().as_bytes())
+    {
+        held.insert(row.gateway_id.clone(), token);
+        pending.remove(&row.gateway_id);
     }
-    let pair_again = plane
-        .state()?
-        .paired_gateway()
-        .map_err(plane_error)?
+    let pair_again = paired
         .into_iter()
         .map(|gateway| gateway.gateway_id)
         .filter(|gateway_id| !held.contains_key(gateway_id))
         .collect();
     plane.set_tokens(held);
+    *plane.pending() = pending;
     Ok(wire::GatewayTokensResponse { pair_again })
 }
 
@@ -796,7 +959,7 @@ pub fn undo_held(
     let Some(row) = state.gateway(&request.gateway_id).map_err(plane_error)? else {
         return Ok(wire::UndoHeldResponse::default());
     };
-    if let Some(epoch) = row.moved_epoch {
+    if let Some(epoch) = row.superseded() {
         return Err(CoreError::VaultMoved {
             current_epoch: epoch,
             moved_at_ms: 0,
@@ -888,7 +1051,7 @@ pub fn forget_destination(
     };
     // ONLY THE GATEWAY THAT PROVED A TAKEOVER is refused (E4): its row is what
     // carries the mark.
-    if let Some(epoch) = destination.moved_epoch {
+    if let Some(epoch) = destination.superseded() {
         return Err(CoreError::VaultMoved {
             current_epoch: epoch,
             moved_at_ms: 0,
@@ -952,7 +1115,7 @@ pub fn refresh_destination(
     };
     // ONLY THE GATEWAY THAT PROVED A TAKEOVER is refused (E4): its row is what
     // carries the mark.
-    if let Some(epoch) = destination.moved_epoch {
+    if let Some(epoch) = destination.superseded() {
         return Err(CoreError::VaultMoved {
             current_epoch: epoch,
             moved_at_ms: 0,
@@ -989,6 +1152,7 @@ pub fn refresh_destination(
     renewed.addrs.clone_from(&addrs);
     if renewed.addrs != destination.addrs {
         renewed.discovery_dirty = true;
+        plane.with_contact(link::Contact::try_now);
     }
     // The row is written over, and what it confirmed stays (the epoch is the same): only where
     // to reach it changed, which the directory records, so it is marked stale.
@@ -1191,7 +1355,7 @@ pub fn releasable(
     let gateway = state
         .paired_gateway()
         .map_err(plane_error)?
-        .filter(|gateway| gateway.moved_epoch.is_none());
+        .filter(centraid_vault::backup::state::Gateway::is_writer);
     let checked = if let Some(gateway) = gateway {
         let fresh = gateway.checked_ms.is_some_and(|time| {
             i64::try_from(now)
@@ -1353,7 +1517,7 @@ pub const MAX_LIBRARY_REFS: usize = 200;
 /// bytes; the ledger's refusal, or a vault that will not read.
 pub fn library_refs(
     plane: &Plane,
-    _vault: &Vault,
+    vault: &Vault,
     request: &wire::LibraryRefsRequest,
 ) -> Result<wire::LibraryRefsResponse> {
     if request.content_hashes.len() > MAX_LIBRARY_REFS {
@@ -1372,11 +1536,10 @@ pub fn library_refs(
             let Some(os_ref) = local.os_ref.clone() else {
                 continue;
             };
-            let row = state.blob_row(&hash).map_err(plane_error)?;
             items.push(wire::Releasable {
                 content_hash: raw.clone(),
                 os_ref,
-                size: row.map_or(0, |row| row.size),
+                size: centraid_vault::originals::size_of(vault, hash.as_bytes())?.unwrap_or(0),
                 media_type: state
                     .blob_media_type(&hash)
                     .map_err(plane_error)?

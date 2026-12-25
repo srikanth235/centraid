@@ -53,13 +53,13 @@ const MAX_CADENCE_DAYS: i64 = 36_500;
 
 /// What a contact record states that is not a row of its own.
 fn contact_shape(
-    ctx: &CommandCtx<'_, '_>,
+    _ctx: &CommandCtx<'_, '_>,
     fields: &mut serde_json::Map<String, Json>,
 ) -> std::result::Result<(), String> {
     // A contact with no name is no person (the kind needs one): the record is counted and left out.
     match fields.get("title").and_then(Json::as_str) {
         Some(title) if !title.trim().is_empty() => {}
-        _ => return Err("a contact needs a name".to_owned()),
+        _ => return Err("Enter a name.".to_owned()),
     }
     // A phone's own words for a blank are no word.
     for (_, value) in fields.iter_mut() {
@@ -74,17 +74,6 @@ fn contact_shape(
         && !avatar.as_str().is_some_and(crate::blob::is_hash)
     {
         return Err("avatar must be a valid content hash".to_owned());
-    }
-    if let Some(size_val) = fields.remove("avatar_size")
-        && !size_val.is_null()
-    {
-        let size = size_val
-            .as_i64()
-            .filter(|size| *size >= 0)
-            .ok_or_else(|| "avatar_size must be a non-negative integer".to_owned())?;
-        if let Some(hash) = fields.get("avatar").and_then(Json::as_str) {
-            crate::blob::stage(ctx.connection(), hash, size).map_err(|e| e.to_string())?;
-        }
     }
     if let Some(starred) = fields.get("starred").cloned() {
         let normalized = match starred {
@@ -881,7 +870,7 @@ pub const CONTACTS: SystemMap = SystemMap {
     founds: None,
     shape: contact_shape,
     settle: nothing_to_settle,
-    named: nothing_to_settle,
+    added: None,
 };
 
 // ---------------------------------------------------------------------------
@@ -989,7 +978,7 @@ pub fn found(ctx: &CommandCtx<'_, '_>, person: &NewPerson<'_>) -> Result<String>
 
 fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if ctx.required_str("title")?.trim().is_empty() {
-        return Ok(Some("a person needs a name".to_owned()));
+        return Ok(Some("Enter a name.".to_owned()));
     }
     if let Some(id) = ctx.optional_str("id")
         && find(ctx.connection(), id)?.is_some()
@@ -1004,9 +993,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .and_then(Json::as_i64)
         .is_some_and(|days| days > MAX_CADENCE_DAYS)
     {
-        return Ok(Some(
-            "a contact cadence cannot exceed 36,500 days".to_owned(),
-        ));
+        return Ok(Some("Choose a shorter catch-up interval.".to_owned()));
     }
     if let Some(form) = ctx.optional_str("form")
         && let Some(sentence) = form_refusal(ctx.connection(), form)?
@@ -1090,7 +1077,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .optional_str("title")
         .is_some_and(|title| title.trim().is_empty())
     {
-        return Ok(Some("a person needs a name".to_owned()));
+        return Ok(Some("Enter a name.".to_owned()));
     }
     if ctx
         .input
@@ -1098,9 +1085,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .and_then(Json::as_i64)
         .is_some_and(|days| days > MAX_CADENCE_DAYS)
     {
-        return Ok(Some(
-            "a contact cadence cannot exceed 36,500 days".to_owned(),
-        ));
+        return Ok(Some("Choose a shorter catch-up interval.".to_owned()));
     }
     match ctx.optional_str("form") {
         Some(form) => form_refusal(ctx.connection(), form),
@@ -1252,7 +1237,7 @@ fn save_person_input(ctx: &CommandCtx<'_, '_>) -> Result<SavePersonInput> {
 fn pre_save_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let input = save_person_input(ctx)?;
     if input.title.trim().is_empty() {
-        return Ok(Some("a person needs a name".to_owned()));
+        return Ok(Some("Enter a name.".to_owned()));
     }
     if let Some(form) = input.form.as_deref()
         && let Some(sentence) = form_refusal(ctx.connection(), form)?
@@ -1275,11 +1260,11 @@ fn pre_save_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         }
     } else {
         let Some(id) = id else {
-            return Ok(Some("there is no person to edit".to_owned()));
+            return Ok(Some("This person is no longer here.".to_owned()));
         };
         if input.expected_rev.is_none() {
             return Ok(Some(
-                "reload this person before saving the complete form".to_owned(),
+                "This person changed. Open them again before saving.".to_owned(),
             ));
         }
         if let Some(sentence) = refusal_unless_live_person(ctx.connection(), id)? {
@@ -1287,25 +1272,23 @@ fn pre_save_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         }
     }
     if input.cadence_days.flatten().is_some_and(|days| days <= 0) {
-        return Ok(Some(
-            "a cadence has to be a positive number of days".to_owned(),
-        ));
+        return Ok(Some("Enter a number of days greater than zero.".to_owned()));
     }
     if input
         .cadence_days
         .flatten()
         .is_some_and(|days| days > MAX_CADENCE_DAYS)
     {
-        return Ok(Some(
-            "a contact cadence cannot exceed 36,500 days".to_owned(),
-        ));
+        return Ok(Some("Choose a shorter catch-up interval.".to_owned()));
     }
 
     let mut point_ids = BTreeSet::new();
     let mut point_keys = BTreeSet::new();
     for point in &input.contacts {
         if point.value.trim().is_empty() {
-            return Ok(Some("a contact point needs a value".to_owned()));
+            return Ok(Some(
+                "Enter a phone number, email or address, or remove the empty one.".to_owned(),
+            ));
         }
         let known: bool = ctx.connection().query_row(
             "SELECT EXISTS (SELECT 1 FROM vocab WHERE domain = 'contact_point_kind' AND code = ?1)",
@@ -1314,7 +1297,7 @@ fn pre_save_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         )?;
         if !known {
             return Ok(Some(format!(
-                "“{}” is not a way to reach someone",
+                "`{}` is not a way to reach someone",
                 point.kind
             )));
         }
@@ -1330,7 +1313,7 @@ fn pre_save_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             .unwrap_or("")
             .to_owned();
         if !point_keys.insert((point.kind.clone(), normalized, label)) {
-            return Ok(Some("this contact point is already saved".to_owned()));
+            return Ok(Some("That’s already saved.".to_owned()));
         }
         if let Some(point_id) = point.point_id.as_deref() {
             if !point_ids.insert(point_id) {
@@ -1358,10 +1341,9 @@ fn pre_save_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let mut single_kinds = BTreeSet::new();
     for date in &input.dates {
         if person_date::normalize(&date.date).is_none() {
-            return Ok(Some(format!(
-                "{} is not a day; write YYYY-MM-DD, or --MM-DD without a year",
-                date.date
-            )));
+            return Ok(Some(
+                "Enter a real date, with or without a year.".to_owned(),
+            ));
         }
         let single: Option<i64> = ctx
             .connection()
@@ -1372,11 +1354,11 @@ fn pre_save_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             )
             .optional()?;
         let Some(single) = single else {
-            return Ok(Some(format!("“{}” is not a kind of date", date.kind)));
+            return Ok(Some(format!("`{}` is not a kind of date", date.kind)));
         };
         if single != 0 && !single_kinds.insert(date.kind.as_str()) {
             return Ok(Some(format!(
-                "a person has one date of this kind: edit the {} they have",
+                "There’s already a {} for this person. Edit that one.",
                 date.kind
             )));
         }
@@ -1702,7 +1684,7 @@ fn pre_text_about_a_person(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .is_none_or(|title| title.trim().is_empty())
         || ctx.optional_str("body").is_none()
     {
-        return Ok(Some("there is nothing written".to_owned()));
+        return Ok(Some("Write something first.".to_owned()));
     }
     pre_live_person(ctx)
 }
@@ -1765,10 +1747,10 @@ fn relative(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 
 fn pre_relationship(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if ctx.required_str("name")?.trim().is_empty() {
-        return Ok(Some("a relative needs a name".to_owned()));
+        return Ok(Some("Enter the relative’s name.".to_owned()));
     }
     if crate::model::fold_label(ctx.required_str("kind")?).is_empty() {
-        return Ok(Some("say how they are related".to_owned()));
+        return Ok(Some("Choose how they’re related.".to_owned()));
     }
     if let Some(sentence) = pre_live_person(ctx)? {
         return Ok(Some(sentence));
@@ -1871,7 +1853,7 @@ pub fn in_your_vault(connection: &Connection, person: &str) -> Result<Vec<links:
 fn pre_merge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let (from, into) = (ctx.required_str("from")?, ctx.required_str("into")?);
     if from == into {
-        return Ok(Some("a person cannot be merged into themselves".to_owned()));
+        return Ok(Some("Choose two different people.".to_owned()));
     }
     let mut titles = Vec::new();
     for id in [from, into] {
@@ -1890,7 +1872,7 @@ fn pre_merge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     if entity::is_self(ctx.connection(), from)? {
         return Ok(Some(
-            "this is you; merge the other person into you instead".to_owned(),
+            "This is you. Merge the other person into your card instead.".to_owned(),
         ));
     }
     // The owner is nobody's followed record: a person a phone's contacts state cannot become them.
@@ -2055,6 +2037,11 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
            cadence_days = COALESCE(person.cadence_days, l.cadence_days)
          FROM (SELECT * FROM person WHERE id = ?1) AS l
          WHERE person.id = ?2",
+        rusqlite::params![loser_bytes, winner_bytes],
+    )?;
+    connection.execute(
+        "UPDATE entity SET starred_at = (SELECT starred_at FROM entity WHERE id = ?1)
+          WHERE id = ?2 AND starred_at IS NULL",
         rusqlite::params![loser_bytes, winner_bytes],
     )?;
 
@@ -2670,6 +2657,8 @@ fn import_csv(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 struct ExportInput {
     list_id: Option<String>,
     person_id: Option<String>,
+    #[serde(default)]
+    to_share: bool,
 }
 
 /// A file name from a title: its words, joined by dashes.
@@ -2700,9 +2689,25 @@ fn export(ctx: &CommandCtx<'_, '_>, csv: bool) -> Result<Json> {
                 |row| row.get(0),
             )
             .ok();
-        file_name = title.map_or_else(|| "People".to_owned(), |t| file_stem(&t));
+        file_name = match title {
+            Some(title) if input.to_share => title,
+            Some(title) => file_stem(&title),
+            None => file_name,
+        };
     }
-    let cards = cards_of(ctx.connection(), ctx.blobs(), list, person, false)?;
+    let mut cards = cards_of(
+        ctx.connection(),
+        ctx.blobs(),
+        list,
+        person,
+        input.to_share && person.is_some(),
+    )?;
+    if input.to_share {
+        for card in &mut cards {
+            card.uid = None;
+            card.note = None;
+        }
+    }
     let (text, extension, media_type) = if csv {
         (portable::csv_write(&cards), "csv", "text/csv")
     } else {
@@ -3005,7 +3010,9 @@ const EXPORT: &str = r#"{
   "additionalProperties": false,
   "properties": {
     "list_id": { "type": ["string", "null"] },
-    "person_id": { "type": ["string", "null"] }
+    "person_id": { "type": ["string", "null"] },
+    "to_share": { "type": "boolean",
+      "description": "For another person: without the member's notes and Centraid's own id." }
   }
 }"#;
 

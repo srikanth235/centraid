@@ -1,6 +1,6 @@
-//! A note's tags are the `#tags` in its text: saving keeps the edges equal to the words, a tag put
-//! on or taken off by hand writes or strikes its `#tag`, and a rename, merge or delete of the tag
-//! changes the words of every note that says it.
+//! A `#tag` in a note's text is a tag of the note for as long as the text says it. A tag put on by
+//! hand stands beside the text and never in it. A rename, merge or delete of a tag changes the words
+//! of every note that says it.
 
 use crate::common::world::World;
 use serde_json::json;
@@ -54,15 +54,49 @@ fn accents_case_and_spaces_name_one_tag() {
     assert_eq!(tags_of(&w, &a), tags_of(&w, &b));
 }
 
+fn edited(w: &World, note: &str) -> (i64, i64) {
+    (
+        w.one::<i64>("SELECT updated_at FROM entity WHERE id = ?1", &[note]),
+        w.one::<i64>("SELECT edit_version FROM entity WHERE id = ?1", &[note]),
+    )
+}
+
 #[test]
-fn a_tag_added_or_removed_by_hand_writes_and_strikes_its_hash_tag() {
+fn a_tag_put_on_by_hand_stays_out_of_the_text_and_is_not_an_edit() {
     let w = World::new("note_tags_by_hand");
-    let id = note(&w, "Packing list");
+    let id = note(&w, "Packing list\n");
+    let before = edited(&w, &id);
     w.ok("tag.add", json!({ "id": &id, "label": "Road trip" }));
-    assert_eq!(body_of(&w, &id), "Packing list\n\n#Road-trip");
+    assert_eq!(body_of(&w, &id), "Packing list\n");
     assert_eq!(tags_of(&w, &id), ["Road trip"]);
     w.ok("tag.remove", json!({ "id": &id, "label": "road trip" }));
-    assert_eq!(body_of(&w, &id), "Packing list");
+    assert_eq!(body_of(&w, &id), "Packing list\n");
+    assert!(tags_of(&w, &id).is_empty());
+    assert_eq!(edited(&w, &id), before);
+}
+
+#[test]
+fn a_tag_put_on_by_hand_outlives_the_words_typed_past_it() {
+    let w = World::new("note_tags_by_hand_stays");
+    let id = note(&w, "Sums");
+    w.ok("tag.add", json!({ "id": &id, "label": "home" }));
+    for body in ["Sums #home", "Sums #homework", "Sums"] {
+        w.ok("note.edit", json!({ "id": &id, "body": body }));
+        assert!(tags_of(&w, &id).contains(&"home".to_owned()), "{body}");
+    }
+    assert_eq!(tags_of(&w, &id), ["home"]);
+}
+
+#[test]
+fn a_tag_in_the_text_is_one_tag_however_it_is_added() {
+    let w = World::new("note_tags_once");
+    let id = note(&w, "Bag for #trips");
+    let added = w.ok("tag.add", json!({ "id": &id, "label": "Trips" }));
+    assert_eq!(added["added"], false);
+    assert_eq!(body_of(&w, &id), "Bag for #trips");
+    assert_eq!(tags_of(&w, &id), ["trips"]);
+    w.ok("tag.remove", json!({ "id": &id, "label": "trips" }));
+    assert_eq!(body_of(&w, &id), "Bag for");
     assert!(tags_of(&w, &id).is_empty());
 }
 
@@ -83,7 +117,7 @@ fn renaming_merging_and_deleting_a_tag_change_the_words_that_say_it() {
     assert_eq!(tags_of(&w, &one), ["Journey"]);
     assert!(
         w.refused("entity.retitle", json!({ "id": &trip, "title": "TRAVEL" }))
-            .contains("merge"),
+            .contains("“TRAVEL” already exists."),
     );
     w.ok("concept.merge", json!({ "from": &trip, "into": &travel }));
     assert_eq!(body_of(&w, &one), "a #travel b");
@@ -95,4 +129,17 @@ fn renaming_merging_and_deleting_a_tag_change_the_words_that_say_it() {
         0
     );
     assert_eq!(body_of(&w, &two), "");
+}
+
+#[test]
+fn a_tag_the_text_already_says_put_on_by_hand_too_outlives_the_text() {
+    let w = World::new("note_tags_both");
+    let id = note(&w, "Pack for #lisbon");
+    w.ok("tag.add", json!({ "id": &id, "label": "lisbon" }));
+    w.ok(
+        "note.edit",
+        json!({ "id": &id, "body": "Pack for #lisbon now" }),
+    );
+    w.ok("note.edit", json!({ "id": &id, "body": "Pack" }));
+    assert_eq!(tags_of(&w, &id), ["lisbon"]);
 }

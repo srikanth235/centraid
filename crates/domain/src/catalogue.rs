@@ -39,6 +39,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("type", Ty::Text),
         ],
     )
+    .pair("account.edit")
     .say("edit", &["account"])
     .names(&[("title", &["name"])]),
     act(
@@ -110,6 +111,15 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.purge")
     .say("create", &["category"])
     .names(&[("title", &["name"])]),
+    act(
+        "category",
+        "delete",
+        "category.delete",
+        &[req("id", Ty::Text)],
+    )
+    .irreversible()
+    .outlined()
+    .hand(Handoff::Destructive),
     act(
         "checkpoint",
         "record",
@@ -320,6 +330,15 @@ pub const ACTIONS: &[ActionDecl] = &[
         "txn.dismiss_match",
         &[req("hand_id", Ty::Text), req("statement_id", Ty::Text)],
     )
+    .pair("txn.reconsider_match")
+    .hand(Handoff::Open),
+    act(
+        "txn",
+        "reconsider_match",
+        "txn.reconsider_match",
+        &[req("hand_id", Ty::Text), req("statement_id", Ty::Text)],
+    )
+    .pair("txn.dismiss_match")
     .hand(Handoff::Open),
     act(
         "txn",
@@ -328,6 +347,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("account_id", Ty::NullableText),
             opt("transaction_id", Ty::NullableText),
+            opt("day", Ty::NullableText),
         ],
     )
     .irreversible()
@@ -740,7 +760,11 @@ pub const ACTIONS: &[ActionDecl] = &[
         "link",
         "add",
         "link.add",
-        &[req("a", Ty::Text), req("b", Ty::Text)],
+        &[
+            req("a", Ty::Text),
+            req("b", Ty::Text),
+            opt("more", Ty::List),
+        ],
     )
     .pair("link.remove")
     .say(
@@ -761,7 +785,11 @@ pub const ACTIONS: &[ActionDecl] = &[
         "link",
         "remove",
         "link.remove",
-        &[req("a", Ty::Text), req("b", Ty::Text)],
+        &[
+            req("a", Ty::Text),
+            req("b", Ty::Text),
+            opt("more", Ty::List),
+        ],
     )
     .pair("link.add")
     .say(
@@ -1400,6 +1428,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("arrived_label", Ty::Text),
             opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
+            opt("attach_to", Ty::NullableText),
             req("blob", Ty::Text),
             opt("expires_on", Ty::NullableText),
             opt("file_created_at", Ty::NullableText),
@@ -1490,6 +1519,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("arrived_label", Ty::Text),
             opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
+            opt("attach_to", Ty::NullableText),
             req("blob", Ty::Text),
             opt("burst", Ty::NullableText),
             opt("companion_blob", Ty::NullableText),
@@ -1928,6 +1958,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("list_id", Ty::NullableText),
             opt("person_id", Ty::NullableText),
+            opt("to_share", Ty::Bool),
         ],
     )
     .irreversible()
@@ -1940,6 +1971,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("list_id", Ty::NullableText),
             opt("person_id", Ty::NullableText),
+            opt("to_share", Ty::Bool),
         ],
     )
     .irreversible()
@@ -2054,6 +2086,14 @@ pub const ACTIONS: &[ActionDecl] = &[
         ("type", &["type"]),
     ]),
     act(
+        "workout_kind",
+        "add",
+        "workout_kind.add",
+        &[req("title", Ty::Text)],
+    )
+    .pair("entity.purge")
+    .hand(Handoff::Open),
+    act(
         "reading",
         "add",
         "reading.add",
@@ -2166,6 +2206,18 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .say("create", &["locker_item"])
     .names(&[("title", &["name"]), ("type", &["type"])]),
+    act(
+        "locker",
+        "import",
+        "locker.import",
+        &[
+            opt("arrived_label", Ty::Text),
+            opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
+            req("items", Ty::List),
+        ],
+    )
+    .pair("entity.trash")
+    .hand(Handoff::PickFile),
     act(
         "locker",
         "edit_item",

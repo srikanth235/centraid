@@ -289,18 +289,12 @@ fn forgetting_an_entry_removes_every_trace() {
     let answers = vec![ok(), ok()];
     secrets.absorb(&write.first(), &answers);
     apply(&secrets, &[VaultSecrets::remember_own_words(&id, &words())]);
-    apply(&secrets, &[secrets.add_pending_filing(&id, "Joint")]);
     assert_eq!(secrets.own_words(&id), Some(words()));
-    assert_eq!(
-        secrets.pending_filings(),
-        vec![(id.clone(), "Joint".to_owned())]
-    );
     apply(&secrets, &VaultSecrets::bind_own_vault("j", &id, 0));
     apply(&secrets, &secrets.forget_own_vault("j"));
     assert_eq!(secrets.own_seed(&id), None);
     assert!(secrets.own_seeds().is_empty());
     assert_eq!(secrets.own_words(&id), None);
-    assert!(secrets.pending_filings().is_empty());
     assert_eq!(secrets.own_seed_of("j"), None);
 }
 
@@ -343,31 +337,34 @@ fn a_saved_copy_is_a_claim_kept_apart_from_the_key() {
 }
 
 #[test]
-fn a_vaults_own_key_waits_to_be_filed_until_it_is_filed_or_forgotten() {
+fn the_key_of_the_vault_here_or_last_here_comes_before_one_that_left() {
     let secrets = VaultSecrets::new();
-    assert!(secrets.pending_filings().is_empty());
-    apply(
-        &secrets,
-        &[secrets.add_pending_filing("0123456789abcdef", "Family")],
+    let (first, second) = ("a".repeat(16), "b".repeat(16));
+    apply(&secrets, &VaultSecrets::remember_seed(SEED, false).first());
+    for (id, seed) in [(&first, "1".repeat(128)), (&second, "2".repeat(128))] {
+        let write = secrets.keep_own_seed(id, &seed, "", true);
+        secrets.absorb(&write.first(), &[ok(), ok()]);
+    }
+    let order =
+        || -> Vec<Option<String>> { secrets.keys_held().into_iter().map(|key| key.own).collect() };
+    apply(&secrets, &VaultSecrets::bind_own_vault("one", &first, 0));
+    assert_eq!(
+        order(),
+        [Some(first.clone()), Some(second.clone()), None],
+        "the only one with a vault"
     );
-    apply(
-        &secrets,
-        &[secrets.add_pending_filing("fedcba9876543210", "Work")],
+    apply(&secrets, &secrets.remember_vault_index("members", 0));
+    assert_eq!(
+        order(),
+        [Some(first.clone()), None, Some(second.clone())],
+        "a key of its own is the later one"
     );
-    assert_eq!(secrets.pending_filings().len(), 2);
-    // Filing two at once leaves neither standing, not the last one's list.
-    apply(
-        &secrets,
-        &secrets
-            .clear_pending_filings(&["0123456789abcdef".to_owned(), "fedcba9876543210".to_owned()]),
+    secrets.note_front(Some("members"));
+    assert_eq!(
+        order(),
+        [None, Some(first), Some(second)],
+        "the one in front"
     );
-    assert!(secrets.pending_filings().is_empty());
-    apply(
-        &secrets,
-        &[secrets.add_pending_filing("0123456789abcdef", "Family")],
-    );
-    apply(&secrets, &secrets.clear_pending_filing("0123456789abcdef"));
-    assert!(secrets.pending_filings().is_empty());
 }
 
 #[test]
@@ -438,6 +435,37 @@ fn a_gateway_token_is_written_to_the_device_store_handed_back_per_vault_and_dele
     assert_eq!(gone.len(), 1);
     assert!(secrets.tokens_for(&vault).is_empty());
     assert_eq!(secrets.tokens_for(&other).len(), 1);
+}
+
+#[test]
+fn a_core_is_told_of_a_token_saved_for_a_claim_only_where_another_is_in_use() {
+    let secrets = VaultSecrets::new();
+    let (vault, other) = ("a1".repeat(32), "c3".repeat(32));
+    let (killed, finished, first) = ("b2".repeat(32), "d4".repeat(32), "e5".repeat(32));
+    secrets.absorb(
+        &[device(wire::secret_op::Op::List, "", "")],
+        &[listing(&[
+            (&format!("gateway-token.{vault}.{killed}"), "t1"),
+            (&format!("gateway-pending.{vault}.{killed}"), "t2"),
+            (&format!("gateway-token.{vault}.{finished}"), "t3"),
+            (&format!("gateway-pending.{vault}.{finished}"), "t3"),
+            (&format!("gateway-pending.{vault}.{first}"), "t4"),
+            (&format!("gateway-token.{other}.{killed}"), "t5"),
+            (&format!("gateway-pending.{other}.{killed}"), "t6"),
+        ])],
+    );
+    let pending = secrets.pending_for(&vault);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(
+        (pending[0].gateway_id.as_str(), pending[0].token.as_str()),
+        (killed.as_str(), "t2")
+    );
+    let used: Vec<_> = secrets
+        .tokens_for(&vault)
+        .into_iter()
+        .map(|token| token.token)
+        .collect();
+    assert_eq!(used, ["t1", "t3", "t4"]);
 }
 
 #[test]
@@ -549,4 +577,77 @@ fn granting_waits_for_device_store_readback_and_reuses_an_interrupted_attempt() 
         panic!("the pending writer grant survived");
     };
     assert_eq!(saved, vec![grant]);
+}
+
+fn on_its_own(sync: bool) -> (VaultSecrets, String) {
+    let secrets = VaultSecrets::new();
+    let id = "0123456789abcdef".to_owned();
+    let write = secrets.keep_own_seed(&id, SEED, "", sync);
+    apply(&secrets, &write.first());
+    apply(&secrets, &write.second(&[ok(), ok()]));
+    apply(&secrets, &VaultSecrets::bind_own_vault("v", &id, 0));
+    (secrets, id)
+}
+
+#[test]
+fn what_is_said_of_the_key_is_said_of_the_vault_in_front() {
+    let (secrets, id) = on_its_own(true);
+    assert!(
+        !secrets.key_held(),
+        "no vault is in front, and no member's key"
+    );
+    secrets.note_front(Some("v"));
+    assert!(secrets.key_held() && secrets.key_synced());
+    assert!(secrets.needs_a_saved_copy() && !secrets.key_words_here());
+    apply(&secrets, &[VaultSecrets::mark_words_saved()]);
+    assert!(secrets.needs_a_saved_copy(), "that was another key");
+    apply(&secrets, &[VaultSecrets::mark_saved_for(Some(&id))]);
+    assert!(!secrets.needs_a_saved_copy());
+    apply(&secrets, &secrets.forget_own_seed(&id));
+    assert!(!secrets.saved_for(Some(&id)));
+}
+
+#[test]
+fn moving_a_vaults_own_key_writes_it_before_the_other_copy_goes() {
+    let (secrets, id) = on_its_own(true);
+    secrets.note_front(Some("v"));
+    let here = secrets.move_key(false).expect("a key");
+    assert!(
+        here.second(&[refused(), ok()]).is_empty(),
+        "a phone that did not take it leaves the synchronised copy"
+    );
+    apply(&secrets, &here.first());
+    apply(&secrets, &here.second(&[ok(), ok()]));
+    assert!(secrets.key_held() && !secrets.key_synced());
+    assert_eq!(secrets.synced_get(&format!("{OWN_SEED_PREFIX}{id}")), None);
+    assert_eq!(secrets.own_seeds().len(), 1);
+
+    let back = secrets.move_key(true).expect("a key");
+    apply(&secrets, &back.first());
+    apply(&secrets, &back.second(&[ok(), ok()]));
+    assert!(secrets.key_synced());
+    assert_eq!(
+        secrets.device_get(&format!("{LOCAL_OWN_SEED_PREFIX}{id}")),
+        None
+    );
+    assert_eq!(secrets.own_seeds().len(), 1);
+}
+
+#[test]
+fn a_token_whose_delete_is_out_is_not_gone_yet() {
+    let secrets = VaultSecrets::new();
+    let (vault, gateway) = ("ab".repeat(32), "cd".repeat(32));
+    apply(
+        &secrets,
+        &[wire::SecretOp {
+            op: wire::secret_op::Op::Set as i32,
+            store: wire::SecretStore::Device as i32,
+            key: format!("gateway-token.{vault}.{gateway}"),
+            value: b"token".to_vec(),
+        }],
+    );
+    let deletes = secrets.forget_vault_tokens(&vault);
+    assert!(deletes.iter().any(|op| !secrets.confirms_op(op)));
+    apply(&secrets, &deletes);
+    assert!(deletes.iter().all(|op| secrets.confirms_op(op)));
 }

@@ -9,6 +9,7 @@ use crate::common;
 use centraid_api_proto::core_v1 as wire;
 use centraid_gateway::rules::state::State;
 use centraid_media::sealed::{self, Class, PlaintextHash};
+use centraid_vault::file::protection::Protection;
 use serde_json::json;
 use wire::device_check::{NotRun, Verdict};
 
@@ -90,6 +91,28 @@ fn a_backup_that_opens_is_counted_and_the_vault_is_left_alone() {
                 .is_none(),
         "the spare copy is removed on every path out"
     );
+}
+
+#[test]
+fn an_encrypted_phones_backup_opens() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let _protection = Protection::mount(dir.path(), [7; 32]).expect("mounts");
+    let home = dir.path().join("vault");
+    let phone = phone(&home);
+    pair(&phone, &gateway);
+    photos(&phone, 2);
+    drain(&phone, at_home());
+    assert!(
+        !std::fs::read(home.join("vault.db"))
+            .expect("reads")
+            .starts_with(b"SQLite format 3")
+    );
+
+    let answer = check(&phone, at_home_check());
+    let device = only(&answer);
+    assert_eq!(device.verdict, Verdict::Opens as i32, "{device:?}");
+    assert_eq!((device.files_held, device.files_opened), (2, 2));
 }
 
 /// **A DAMAGED CHUNK FAILS THE LINE AND IS OWED AGAIN**: the check names the file, the gateway
@@ -199,6 +222,68 @@ fn a_device_that_cannot_be_checked_says_why_and_is_no_pass() {
         only(&check(&phone, at_home_check())).verdict,
         Verdict::Opens as i32
     );
+}
+
+#[test]
+fn photos_still_on_their_way_are_not_missing_from_the_backup() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    pair(&phone, &gateway);
+    photos(&phone, 2);
+    drain(&phone, at_home());
+    let late = bytes_of("a photograph taken later", 40_000);
+    let staged = stage(&phone, owned("image/heic", &late), &late);
+    add_asset(&phone, &staged, "photo");
+    drain(
+        &phone,
+        wire::DrainRequest {
+            records_only: true,
+            ..at_home()
+        },
+    );
+    assert!(!originals_backed_up(&phone), "the third photo waits");
+
+    let answer = check(&phone, at_home_check());
+    let device = only(&answer);
+    assert_eq!(device.verdict, Verdict::Opens as i32, "{device:?}");
+    assert_eq!(
+        (device.files_held, device.files_missing),
+        (2, 0),
+        "{device:?}"
+    );
+    drain(&phone, at_home());
+    assert!(originals_backed_up(&phone), "and it is still sent");
+}
+
+#[test]
+fn a_check_asked_while_a_pass_runs_goes_first_and_the_next_pass_sends_the_rest() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    pair(&phone, &gateway);
+    photos(&phone, 2);
+    drain(&phone, at_home());
+    for index in 0..12 {
+        let bytes = bytes_of(&format!("a later photograph {index}"), 900_000);
+        let staged = stage(&phone, owned("image/heic", &bytes), &bytes);
+        add_asset(&phone, &staged, "photo");
+    }
+
+    std::thread::scope(|scope| {
+        let pass = scope.spawn(|| try_drain(&phone, at_home()));
+        for _ in 0..3 {
+            let answer = check(&phone, at_home_check());
+            let device = only(&answer);
+            assert_eq!(device.verdict, Verdict::Opens as i32, "{device:?}");
+            assert_eq!(device.files_missing, 0, "{device:?}");
+        }
+        let _ = pass.join().expect("the pass ends");
+    });
+    drain(&phone, at_home());
+    assert!(originals_backed_up(&phone));
+    let answer = check(&phone, at_home_check());
+    assert_eq!(only(&answer).files_held, 14, "{answer:?}");
 }
 
 /// **A DEVICE NEVER BACKED UP HAS NOTHING TO OPEN.**
@@ -618,4 +703,164 @@ fn an_interrupted_verdict_neither_authorizes_release_nor_advances_sampling() {
     );
     assert_eq!(gateway().sample_counter, before + 1);
     assert!(gateway().checked_head.is_some());
+}
+
+/// The stored pieces of the newest backup's records, its root last.
+fn records_of(phone: &centraid_core::Handle) -> Vec<centraid_gateway::rules::ids::Name> {
+    use centraid_vault::backup::tree;
+    let ledger = state(phone.path());
+    let (newest, _) = ledger.paired_gateway().unwrap().unwrap().conf.unwrap();
+    let plain = ledger.get_node(&newest).unwrap().unwrap();
+    let root = centraid_media::sealed::records_ref(&keys().backup, &newest, &plain)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let mut names = Vec::new();
+    tree::visit_records(&ledger, &root, tree::WalkMode::Records, &mut |piece| {
+        names.push(centraid_gateway::rules::ids::Name::from_bytes(
+            *piece.name.as_bytes(),
+        ));
+        Ok(true)
+    })
+    .unwrap();
+    names.rotate_left(1);
+    names
+}
+
+#[test]
+fn a_damaged_newest_backup_is_said_until_a_fresh_copy_passes_its_check() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    pair(&phone, &gateway);
+    photos(&phone, 2);
+    drain(&phone, at_home());
+    let row = |phone: &centraid_core::Handle| status(phone).destinations[0].clone();
+    assert_eq!(row(&phone).checked_at_ms, 0);
+    check(&phone, at_home_check());
+    assert!(row(&phone).checked_at_ms > 0 && !row(&phone).newest_damaged);
+
+    let records = records_of(&phone);
+    for piece in [records.first().unwrap(), &records[records.len() / 2]] {
+        gateway.spawned.corrupt(&vault_id(), piece).expect("rots");
+    }
+    let found = check(&phone, at_home_check());
+    assert_eq!(only(&found).verdict, Verdict::WontOpen as i32, "{found:?}");
+    assert!(row(&phone).newest_damaged);
+    assert!(status(&phone).acked_at_ms.is_none(), "the claim is gone");
+
+    gateway.cable().cut();
+    check(&phone, at_home_check());
+    assert!(row(&phone).newest_damaged, "no answer proves nothing");
+    gateway.cable().mend();
+
+    let file = phone.path().to_owned();
+    phone.close();
+    let phone = reopen(&file);
+    assert!(
+        row(&phone).newest_damaged,
+        "it is still said after a restart"
+    );
+    drain(&phone, quietly());
+    assert!(
+        row(&phone).newest_damaged,
+        "a pass that sends the pieces again is not a check"
+    );
+
+    let answer = drain(
+        &phone,
+        wire::DrainRequest {
+            asked: true,
+            ..at_home()
+        },
+    );
+    assert_eq!(answer.stopped, wire::DrainStop::Empty as i32, "{answer:?}");
+    assert!(!row(&phone).newest_damaged);
+    assert!(status(&phone).acked_at_ms.is_some());
+    assert_eq!(
+        only(&check(&phone, at_home_check())).verdict,
+        Verdict::Opens as i32
+    );
+}
+
+#[test]
+fn back_up_now_replaces_a_damaged_backup_by_itself() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    pair(&phone, &gateway);
+    let held = photos(&phone, 2);
+    drain(&phone, at_home());
+    gateway
+        .spawned
+        .corrupt(&vault_id(), &chunk_of(&held[0], 0, Class::Originals))
+        .expect("a photo rots");
+    gateway
+        .spawned
+        .corrupt(&vault_id(), records_of(&phone).first().unwrap())
+        .expect("a record rots");
+    check(&phone, at_home_check());
+    assert!(status(&phone).destinations[0].newest_damaged);
+    drain(
+        &phone,
+        wire::DrainRequest {
+            asked: true,
+            ..at_home()
+        },
+    );
+    assert!(!status(&phone).destinations[0].newest_damaged);
+    assert!(originals_backed_up(&phone));
+}
+
+#[test]
+fn a_stop_ends_a_check_that_waits_for_a_read_and_finds_no_damage() {
+    let home = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    pair(&phone, &home);
+    let bytes = bytes_of("a large photograph", 700_000);
+    let staged = stage(&phone, owned("image/heic", &bytes), &bytes);
+    add_asset(&phone, &staged, "photo");
+    drain(&phone, at_home());
+    assert!(originals_backed_up(&phone));
+    let knobs = home.spawned.shared().store().knobs();
+    let large: Vec<_> = home
+        .objects(&vault_id())
+        .iter()
+        .filter(|record| record.size > 600_000)
+        .map(|record| *record.name.as_bytes())
+        .collect();
+    assert!(!large.is_empty(), "the photograph is one large object");
+
+    for over in [0, 600_000] {
+        let before = knobs.get_names().len();
+        knobs.slow_reads(over, 600_000);
+        let checking = {
+            let phone = phone.clone();
+            std::thread::spawn(move || check(&phone, at_home_check()))
+        };
+        while knobs.get_names().len() == before
+            || over > 0
+                && !knobs.get_names()[before..]
+                    .iter()
+                    .any(|name| large.contains(name))
+        {
+            assert!(!checking.is_finished(), "it waits for the read");
+            std::thread::yield_now();
+        }
+        check(
+            &phone,
+            wire::CheckBackupRequest {
+                stop: true,
+                ..Default::default()
+            },
+        );
+        let answer = checking.join().expect("the check answers");
+        assert_eq!(only(&answer).not_run, NotRun::Stopped as i32, "{answer:?}");
+        assert!(originals_backed_up(&phone), "a stop is not damage");
+    }
+
+    knobs.slow_reads(0, 0);
+    let answer = check(&phone, at_home_check());
+    assert_eq!(only(&answer).verdict, Verdict::Opens as i32, "{answer:?}");
 }

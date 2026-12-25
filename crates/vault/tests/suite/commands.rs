@@ -163,6 +163,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
                 "measurement",
                 "reading",
                 "workout",
+                "workout_kind",
                 "locker",
                 "document",
                 "photo",
@@ -203,19 +204,11 @@ fn a_command_executes_and_reports_the_tables_it_changed() {
         outcome.status,
         CommandStatus::Executed,
         "{:?}",
-        outcome.reason
+        outcome.detail
     );
-    // The census names the model's tables, never the action keys, the write counter or the index.
-    assert!(outcome.tables.contains(&"entity".to_owned()));
-    assert!(outcome.tables.contains(&"grouping".to_owned()));
-    assert!(
-        !outcome
-            .tables
-            .iter()
-            .any(|table| table == "action_key" || table == "vault" || table.starts_with("search")),
-        "{:?}",
-        outcome.tables
-    );
+    // The census names the model's tables and the kind a search should look at again, never the
+    // action keys, the write counter or an index table.
+    assert_eq!(outcome.tables, ["entity", "grouping", "search:notebook"]);
     assert!(outcome.reason.is_none() && !outcome.replayed);
 }
 
@@ -232,7 +225,7 @@ fn a_failed_precondition_refuses_with_a_sentence_and_writes_nothing() {
     assert_eq!(outcome.status, CommandStatus::Failed);
     assert_eq!(outcome.predicate.as_deref(), Some("title_is_changeable"));
     assert_eq!(
-        outcome.reason.as_deref(),
+        crate::common::said(&outcome).as_deref(),
         Some("there is nothing with the id `nothing-here`")
     );
     assert!(outcome.tables.is_empty(), "{:?}", outcome.tables);
