@@ -160,10 +160,15 @@ internal class LibraryThumbnails private constructor(
 internal fun decodeVaultTile(file: File, limit: Int): ImageBitmap? {
     val bounds = imageBounds(file) ?: return pdfPage(file, 0, limit)?.asImageBitmap()
     val bitmap = decodeSampled(file, contentImageSampleSize(bounds.first, bounds.second, limit)) ?: return null
-    val edge = minOf(bitmap.width, bitmap.height)
-    val square = Bitmap.createBitmap(bitmap, (bitmap.width - edge) / 2, (bitmap.height - edge) / 2, edge, edge)
-    square.prepareToDraw()
-    return square.asImageBitmap()
+    return squareTile(bitmap, limit)
+}
+
+internal fun squareTile(bitmap: Bitmap, limit: Int): ImageBitmap {
+    val side = minOf(bitmap.width, bitmap.height)
+    val square = Bitmap.createBitmap(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side)
+    val tile = if (side <= limit) square else Bitmap.createScaledBitmap(square, limit, limit, true)
+    tile.prepareToDraw()
+    return tile.asImageBitmap()
 }
 
 @Composable
@@ -189,12 +194,7 @@ internal fun LibraryTile(cache: LibraryThumbnails, ref: String, path: String?, e
             if (path != null) {
                 cache.load(ref, path, edge) {
                     val bitmap = mediaThumbnail(resolver, path, edge) ?: return@load null
-                    val longest = maxOf(bitmap.width, bitmap.height)
-                    if (longest <= edge) bitmap.asImageBitmap() else {
-                        val width = (bitmap.width * edge / longest).coerceAtLeast(1)
-                        val height = (bitmap.height * edge / longest).coerceAtLeast(1)
-                        Bitmap.createScaledBitmap(bitmap, width, height, true).asImageBitmap()
-                    }
+                    squareTile(bitmap, edge)
                 }?.let { value = it }
             }
         }

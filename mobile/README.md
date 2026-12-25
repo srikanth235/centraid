@@ -47,6 +47,8 @@ mobile/scripts/android-core.sh arm64-v8a --release
 
 Sign the unsigned APK with a local test key for device testing. Use the same signing key and application ID for updates to a disposable test install.
 
+For a scrolling benchmark on API 28 or later, install the signed APK with its [Baseline Profile](https://developer.android.com/topic/performance/baselineprofiles/manually-create-measure). In the release output directory, use `output-metadata.json` to find the `.dm` for the device’s API level from that same build. Give both files the same base name. For example, with the signed files named `release.apk` and `release.dm` and the device serial in `ANDROID_SERIAL`, run `adb install-multiple -r release.apk release.dm`. Record the install method for both builds. Test a populated camera roll during indexing and again after it settles. Check the first swipe, reversing direction and scrolling into new rows separately.
+
 ## Android, end to end
 
 Connect a disposable device or start an emulator matching the debug build. Check the device list and install the build. With multiple devices, select the intended target for ADB and the [device flows](maestro/README.md).

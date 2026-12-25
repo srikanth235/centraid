@@ -88,7 +88,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import org.centraid.android.kit.rememberReducedMotion
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
@@ -485,11 +485,7 @@ private fun RoomStandardLayout(
                         ?: header
                     RoomHeaderSlot(
                         kind = room.kind,
-                        header = if (photoLibrary && photoAway.value && photoDate.value.isNotEmpty()) {
-                            shown.copy(subtitle = photoDate.value)
-                        } else {
-                            shown
-                        },
+                        header = shown,
                         onTap = onTap,
                         search = room.search?.takeIf { !it.open_ && room.band == null && room.selection?.on != true },
                         compactTitle = compactCapture,
@@ -711,11 +707,8 @@ private fun RoomStandardLayout(
                         .fillMaxWidth()
                         .readableColumn()
                         .padding(bottom = with(density) { footerHeightPx.toDp() })
-                        .layout { measurable, constraints ->
-                            val bar = measurable.measure(constraints)
-                            layout(bar.width, bar.height) {
-                                if (photoAway.value) bar.placeRelative(0, 0)
-                            }
+                        .graphicsLayer {
+                            translationY = if (photoAway.value) 0f else size.height + footerHeightPx
                         }
                         .bandStrip(),
                 ) {
@@ -768,7 +761,11 @@ private fun RoomStandardLayout(
                     )
                     room.foot != null -> RoomFoot(room, onTap, Modifier.background(roomGround()))
                     room.action_bar != null -> RoomActionBarSlot(room.action_bar!!, onTap)
-                    showBand -> RoomBandSlot(room.band!!, onTap, locked = readyBlocks.any { it.wall != null })
+                    showBand -> RoomBandSlot(
+                        remember(room.band) { room.band!! },
+                        onTap,
+                        locked = readyBlocks.any { it.wall != null },
+                    )
                 }
             }
         }
@@ -1027,6 +1024,14 @@ internal enum class HeaderGround { Page, LibraryPage, Photos }
 
 internal val LocalHeaderGround = androidx.compose.runtime.compositionLocalOf { HeaderGround.Page }
 
+// Only this line tracks the scrolling month. Updating it must not rebuild the header and its keys.
+@Composable
+private fun HeaderLine(line: String, followsGrid: Boolean, content: @Composable (String) -> Unit) {
+    val date = if (followsGrid && LocalPhotoScrollAway.current?.value == true) LocalPhotoScrollDate.current?.value else null
+    val text = date?.takeIf { it.isNotEmpty() } ?: line
+    if (text.isNotEmpty()) content(text)
+}
+
 @Composable
 internal fun RoomHeaderSlot(
     kind: RoomKind,
@@ -1134,7 +1139,7 @@ internal fun RoomHeaderSlot(
                 header.crumbs.isEmpty() -> header.subtitle
                 else -> header.crumbs_caption
             }
-            if (line.isNotEmpty()) {
+            HeaderLine(line, inLibrary && lead == null && header.crumbs.isEmpty()) { subtitle ->
                 Row(
                     Modifier.then(
                         if (lead == null) {
@@ -1150,7 +1155,7 @@ internal fun RoomHeaderSlot(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     KitText(
-                        line,
+                        subtitle,
                         if (pageLine) KitType.Subtitle else KitType.Meta,
                         if (overPhotos) Color.White else if (notSaved) StateColor.Red.text else if (pageLine) Surface.body else Surface.meta,
                         maxLines = if (rememberLargestText()) Int.MAX_VALUE else if (inLibrary) 1 else 2,

@@ -38,9 +38,11 @@ import centraid.core.v1.RoomBand
 import centraid.core.v1.RoomTab
 import centraid.core.v1.RoomPhotoZoom
 import centraid.core.v1.RoomBlock
+import centraid.core.v1.RoomHeader
 import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomMark
 import centraid.core.v1.RoomPhotoGrid
+import centraid.core.v1.RoomPhotoScrubber
 import centraid.core.v1.RoomPhotoSection
 import centraid.core.v1.RoomPhotoTile
 import centraid.core.v1.RoomPhotoTileKind
@@ -313,6 +315,45 @@ class PhotoGridLazyTest {
         zoom.assertIsDisplayed()
         assertEquals(before, footer.fetchSemanticsNode().boundsInRoot)
         org.junit.Assert.assertTrue(zoom.fetchSemanticsNode().boundsInRoot.bottom <= before.top)
+    }
+
+    @Test
+    fun libraryProgressKeepsTheScrolledDateAndRestoresTheLatestCountAtTheNewestRow() {
+        var total by mutableStateOf(120)
+        val tiles = List(120) { RoomPhotoTile(selector_id = "photo/$it") }
+        rule.setContent {
+            val grid = RoomPhotoGrid(
+                library = true,
+                zoom = RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL,
+                sections = listOf(RoomPhotoSection(date = "July", tiles = tiles)),
+                scrubber = RoomPhotoScrubber(total = total),
+            )
+            val room = Room(
+                key = "photos",
+                kind = RoomKind.ROOM_KIND_APP_PLACE,
+                header_ = RoomHeader(title = "Photos", subtitle = "$total photos"),
+                band = RoomBand(
+                    home_selector_id = "home",
+                    tabs = listOf(RoomTab(selector_id = "tab/photos", label = "Library", icon = "Photos", selected = true)),
+                ),
+                ready = RoomReady(blocks = listOf(RoomBlock(photo_grid = grid))),
+            )
+            CentraidTheme(dark = false) { RoomView(room = room, onTap = {}, onChange = {}) }
+        }
+        val list = rule.onNodeWithTag("photo-grid-lazy-list")
+        val zoom = rule.onNodeWithTag("photo-zoom-bar", useUnmergedTree = true)
+        rule.onNodeWithText("120 photos").assertIsDisplayed()
+        list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 600f) }
+        rule.onNodeWithText("July").assertIsDisplayed()
+        val anchor = rule.onNodeWithTag("photo/99")
+        val before = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        rule.runOnIdle { total = 135 }
+        assertEquals(before, anchor.fetchSemanticsNode().boundsInRoot)
+        rule.onNodeWithText("July").assertIsDisplayed()
+        zoom.assertIsDisplayed()
+        list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -100_000f) }
+        rule.onNodeWithText("135 photos").assertIsDisplayed()
+        zoom.assertIsNotDisplayed()
     }
 
     @Test

@@ -443,12 +443,16 @@ internal fun PhotoGridCanvas(
                 }.dp + GRID_GAP * (rows.size - 1).coerceAtLeast(0)
             }
             val viewportHeight = if (grid.library && maxHeight != Dp.Infinity) maxHeight else LocalConfiguration.current.screenHeightDp.dp
+            val library = grid.library
+            val selecting = grid.selecting
+            val pageFailure = grid.next_page_failed
+            val nextSelector = grid.next_page_selector_id
             Box(Modifier.fillMaxWidth()) {
             LazyColumn(
             state = state,
             userScrollEnabled = !grid.in_page,
-            reverseLayout = grid.library,
-            contentPadding = if (grid.library) {
+            reverseLayout = library,
+            contentPadding = if (library) {
                 PaddingValues(top = headerInset, bottom = footerInset + 8.dp)
             } else {
                 PaddingValues(0.dp)
@@ -457,13 +461,13 @@ internal fun PhotoGridCanvas(
                 .fillMaxWidth()
                 .height(
                     when {
-                        grid.library -> viewportHeight
+                        library -> viewportHeight
                         grid.in_page -> inPageHeight
                         else -> estimatedContentHeight.coerceAtMost(viewportHeight)
                     },
                 )
-                .pointerInput(grid.zoom, grid.selecting) {
-                    if (grid.selecting) return@pointerInput
+                .pointerInput(grid.zoom, selecting) {
+                    if (selecting) return@pointerInput
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         var start = 0f
@@ -488,12 +492,12 @@ internal fun PhotoGridCanvas(
                         }
                     }
                 }
-                .pointerInput(grid.selecting) {
-                    if (!grid.selecting) return@pointerInput
+                .pointerInput(selecting) {
+                    if (!selecting) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         val rows = currentRows
-                        val flat = (if (grid.library) rows.asReversed() else rows)
+                        val flat = (if (library) rows.asReversed() else rows)
                             .filterIsInstance<PhotoGridLayoutItem.Tiles>()
                             .flatMap { it.row.tiles }
                         val refs = flat.map { it.thumb?.ref.orEmpty() }
@@ -542,7 +546,7 @@ internal fun PhotoGridCanvas(
                         modifier = Modifier
                             .padding(start = KitGeometry.GUTTER, end = KitGeometry.GUTTER, top = if (item.note) 0.dp else HEADING_GAP)
                             .graphicsLayer {
-                                if (grid.library) {
+                                if (library) {
                                     val top = state.layoutInfo.topOf(item.key) ?: return@graphicsLayer
                                     alpha = PhotoIndicatorMath.headingAlpha(top + HEADING_GAP.toPx(), headerInsetPx, 12.dp.toPx())
                                 }
@@ -559,10 +563,10 @@ internal fun PhotoGridCanvas(
                                 resolvedPath = remember(resolvedPaths, tile.thumb?.ref) {
                                     derivedStateOf { resolvedPaths[tile.thumb?.ref.orEmpty()] }
                                 }.value,
-                                thumbnails = resolver.thumbnails.takeIf { grid.library && !tile.original_coming },
+                                thumbnails = resolver.thumbnails.takeIf { library && !tile.original_coming },
                                 vaultTiles = vaultTiles.takeUnless { tile.original_coming },
                                 onTap = onTap,
-                                selecting = grid.selecting,
+                                selecting = selecting,
                                 modifier = Modifier.size(item.row.sideDp.dp),
                             )
                         }
@@ -570,7 +574,7 @@ internal fun PhotoGridCanvas(
                 }
             }
             if (unread) {
-                item(key = "photo-unread") { NextPageFailed(grid.next_page_selector_id, grid.next_page_failed, onTap) }
+                item(key = "photo-unread") { NextPageFailed(nextSelector, pageFailure, onTap) }
             }
             }
             val scrubber = grid.scrubber

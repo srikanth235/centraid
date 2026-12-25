@@ -377,16 +377,17 @@ internal class RustRoot(private val lastAppearance: String) {
     private fun RoomPresentation(roomClient: RoomClient, shown: RoomShown) {
         val room = shown.room ?: return
         // A new note's key changes at its first autosave; remounting would drop the keyboard.
-        key(shown.instance, if (room.kind == RoomKind.ROOM_KIND_EDITOR) "editor" else room.key) {
+        val instance = shown.instance
+        key(instance, if (room.kind == RoomKind.ROOM_KIND_EDITOR) "editor" else room.key) {
             val pending = remember { mutableStateMapOf<String, Unit>() }
             val track = room.search?.open_ == true || room.ready?.blocks?.firstOrNull()?.photo_grid != null
             val dispatch: (String) -> Unit = { selector ->
                 scope?.launch {
                     if (!track) {
-                        roomClient.tap(shown.instance, selector)
+                        roomClient.tap(instance, selector)
                     } else if (pending.put(selector, Unit) == null) {
                         try {
-                            roomClient.tap(shown.instance, selector)
+                            roomClient.tap(instance, selector)
                         } finally {
                             pending.remove(selector)
                         }
@@ -394,18 +395,18 @@ internal class RustRoot(private val lastAppearance: String) {
                 }
             }
             val typing = remember {
-                RoomTyping { selector, field, seq -> scope?.launch { roomClient.tap(shown.instance, selector, field, seq) } }
+                RoomTyping { selector, field, seq -> scope?.launch { roomClient.tap(instance, selector, field, seq) } }
             }
             CompositionLocalProvider(LocalRoomTyping provides typing) {
               Box {
                 RoomView(
                     room = room,
                     onTap = dispatch,
-                    onChange = { change -> scope?.launch { roomClient.change(shown.instance, change) } },
-                    onScrolled = { anchor, fraction -> scope?.launch { roomClient.scrolled(shown.instance, anchor, fraction) } },
-                    onCanvas = { event -> scope?.launch { roomClient.canvas(shown.instance, event) } },
+                    onChange = { change -> scope?.launch { roomClient.change(instance, change) } },
+                    onScrolled = { anchor, fraction -> scope?.launch { roomClient.scrolled(instance, anchor, fraction) } },
+                    onCanvas = { event -> scope?.launch { roomClient.canvas(instance, event) } },
                     onDismissed = {
-                        scope?.launch { roomClient.send(shown.instance, RoomEvent(dismissed = RoomDismissed())) }
+                        scope?.launch { roomClient.send(instance, RoomEvent(dismissed = RoomDismissed())) }
                     },
                 )
                 if (pending.isNotEmpty()) {

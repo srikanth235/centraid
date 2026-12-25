@@ -140,8 +140,7 @@ public fun KitSegmented(
     Row(
         modifier
             .fillMaxWidth()
-            .clip(track)
-            .background(Surface.fill)
+            .background(Surface.fill, track)
             .padding(3.dp)
             .semantics { role = Role.Tab },
         horizontalArrangement = Arrangement.spacedBy(2.dp),

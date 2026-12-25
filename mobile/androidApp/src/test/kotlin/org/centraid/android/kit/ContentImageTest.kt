@@ -77,6 +77,22 @@ class ContentImageTest {
     }
 
     @Test
+    fun cameraRollTilesCropBeforeScalingAndNeverStretchSmallFrames() {
+        val wide = Bitmap.createBitmap(48, 24, Bitmap.Config.ARGB_8888)
+        wide.eraseColor(android.graphics.Color.RED)
+        for (x in 12 until 36) for (y in 0 until 24) wide.setPixel(x, y, android.graphics.Color.BLUE)
+        val tile = squareTile(wide, 16)
+        assertEquals(16, tile.width)
+        assertEquals(16, tile.height)
+        val pixels = IntArray(256)
+        tile.readPixels(pixels)
+        assertTrue(pixels.all { it == android.graphics.Color.BLUE })
+        val tall = squareTile(Bitmap.createBitmap(12, 48, Bitmap.Config.ARGB_8888), 16)
+        assertEquals(12, tall.width)
+        assertEquals(12, tall.height)
+    }
+
+    @Test
     fun contentImageDecoderRunsOffTheMainLooperAndReadsAValidImage() = runBlocking {
         val png = File(temporary.root, "tiny.png").apply {
             writeBytes(Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg=="))
