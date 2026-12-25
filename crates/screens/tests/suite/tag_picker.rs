@@ -129,6 +129,8 @@ fn a_typed_tag_is_kept_by_done_and_by_leaving_the_field_and_a_worn_or_empty_word
     assert_eq!(worn(), ["family"]);
     assert!(!sheet("Family").contains("Tagged"));
     assert!(!sheet("  ").contains("Tagged"));
+    assert!(!sheet(" #  ＃ # ").contains("Tagged"));
+    assert!(!sheet(" # #FAMILY ").contains("Tagged"));
     assert_eq!(worn(), ["family"]);
 
     let shown = open(&handle, &format!("notes/note/{note}"));
@@ -141,6 +143,8 @@ fn a_typed_tag_is_kept_by_done_and_by_leaving_the_field_and_a_worn_or_empty_word
     let text = rendered(&last(send(&handle, &shown, tap("tag-field/close"))));
     assert!(!text.contains("#field/tag-field"), "{text}");
     assert_eq!(worn(), ["family", "travel"]);
+    assert!(sheet("﹟C#").contains("Tagged 1 note"));
+    assert!(worn().iter().any(|name| name == "C#"));
 }
 
 #[test]
@@ -175,7 +179,23 @@ fn a_hash_typed_in_the_tag_field_finds_the_tag_and_never_makes_a_second_one() {
     let shown = last(send(
         &handle,
         &shown,
-        text_change("field/tag-field", 2, "#travel"),
+        text_change("field/tag-field", 2, "  # #Tr"),
+    ));
+    let text = rendered(&shown);
+    assert!(text.contains("candidate \"#travel\""), "{text}");
+    assert!(text.contains("Create “Tr”"), "{text}");
+    let shown = last(send(
+        &handle,
+        &shown,
+        text_change("field/tag-field", 3, "＃TRAVEL "),
+    ));
+    let text = rendered(&shown);
+    assert!(text.contains("candidate \"#travel\""), "{text}");
+    assert!(!text.contains("Create “"), "{text}");
+    let shown = last(send(
+        &handle,
+        &shown,
+        text_change("field/tag-field", 4, "#travel"),
     ));
     let text = rendered(&shown);
     assert!(text.contains("candidate \"#travel\""), "{text}");
