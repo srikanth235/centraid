@@ -17,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -32,6 +33,9 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import centraid.core.v1.Room
 import centraid.core.v1.RoomAction
+import centraid.core.v1.RoomBand
+import centraid.core.v1.RoomTab
+import centraid.core.v1.RoomPhotoZoom
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomMark
@@ -281,6 +285,33 @@ class PhotoGridLazyTest {
         assertEquals(0..5, thumbnailRows(0, 4, 10_000))
         assertEquals(499..505, thumbnailRows(500, 504, 10_000))
         assertEquals(996..999, thumbnailRows(997, 999, 1_000))
+    }
+
+    @Test
+    fun showingZoomWhileScrollingDoesNotResizeTheLibraryFooter() {
+        val grid = RoomPhotoGrid(
+            library = true,
+            zoom = RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL,
+            sections = listOf(RoomPhotoSection(tiles = List(120) { RoomPhotoTile(selector_id = "photo/$it") })),
+        )
+        val room = Room(
+            key = "photos",
+            kind = RoomKind.ROOM_KIND_APP_PLACE,
+            band = RoomBand(
+                home_selector_id = "home",
+                tabs = listOf(RoomTab(selector_id = "tab/photos", label = "Library", icon = "Photos", selected = true)),
+            ),
+            ready = RoomReady(blocks = listOf(RoomBlock(photo_grid = grid))),
+        )
+        rule.setContent { CentraidTheme(dark = false) { RoomView(room = room, onTap = {}, onChange = {}) } }
+        val footer = rule.onNodeWithTag("room-glass-footer", useUnmergedTree = true)
+        val zoom = rule.onNodeWithTag("photo-zoom-bar", useUnmergedTree = true)
+        val before = footer.fetchSemanticsNode().boundsInRoot
+        zoom.assertIsNotDisplayed()
+        rule.onNodeWithTag("photo-grid-lazy-list").performTouchInput { swipeDown() }
+        zoom.assertIsDisplayed()
+        assertEquals(before, footer.fetchSemanticsNode().boundsInRoot)
+        org.junit.Assert.assertTrue(zoom.fetchSemanticsNode().boundsInRoot.bottom <= before.top)
     }
 
     @Test

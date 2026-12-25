@@ -157,6 +157,30 @@ internal class LibraryThumbnails private constructor(
     }
 }
 
+internal fun decodeVaultTile(file: File, limit: Int): ImageBitmap? {
+    val bounds = imageBounds(file) ?: return pdfPage(file, 0, limit)?.asImageBitmap()
+    val bitmap = decodeSampled(file, contentImageSampleSize(bounds.first, bounds.second, limit)) ?: return null
+    val edge = minOf(bitmap.width, bitmap.height)
+    val square = Bitmap.createBitmap(bitmap, (bitmap.width - edge) / 2, (bitmap.height - edge) / 2, edge, edge)
+    square.prepareToDraw()
+    return square.asImageBitmap()
+}
+
+@Composable
+internal fun VaultTile(cache: LibraryThumbnails, ref: String, path: String, modifier: Modifier) {
+    val edge = TILE_IMAGE_MAX_DIMENSION
+    val image = key(cache, ref, path) {
+        produceState(initialValue = cache.peek(ref, edge, path)) {
+            if (value == null) {
+                value = cache.load(ref, path, edge) { decodeVaultTile(File(path), edge) }
+            }
+        }
+    }
+    image.value?.let {
+        Image(bitmap = it, contentDescription = null, modifier = modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    }
+}
+
 @Composable
 internal fun LibraryTile(cache: LibraryThumbnails, ref: String, path: String?, edge: Int, modifier: Modifier) {
     val resolver = LocalContext.current.contentResolver

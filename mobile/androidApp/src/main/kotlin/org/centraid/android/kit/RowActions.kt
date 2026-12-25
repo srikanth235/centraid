@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,7 +39,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -157,43 +157,40 @@ public fun KitSwipeRow(
     // THE SETTLE under a finger lifted or a row tapped shut: a spring, or a snap with animations off.
     val settle = motion(spring<Float>())
     var menu by remember { mutableStateOf(false) }
-    val graphite = appAccent("locker").fill
+    val revealed by remember { derivedStateOf { offset.value <= -0.5f } }
+    val ground = LocalRowGround.current
     Box(modifier.onSizeChanged { width = it.width }) {
-        // THE ACTIONS sit behind the row, at the end edge; Delete is the one nearest it.
-        Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.End) {
-            swipeActions.forEach { action ->
-                val fill = when (action.tone) {
-                    KitRowAction.Tone.Neutral -> graphite
-                    KitRowAction.Tone.Amber -> StateColor.Amber.fill
-                    KitRowAction.Tone.Red -> StateColor.Red.fill
-                }
-                Box(
-                    Modifier
-                        .layout { measurable, constraints ->
-                            val share = ceil(maxOf(reveal, -offset.value) / swipeActions.size).toInt()
-                            val key = measurable.measure(constraints.constrain(Constraints.fixedWidth(share)))
-                            layout(key.width, key.height) { key.place(0, 0) }
+        if (revealed) {
+            val graphite = appAccent("locker").fill
+            Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.End) {
+                swipeActions.forEach { action ->
+                    val fill = when (action.tone) {
+                        KitRowAction.Tone.Neutral -> graphite
+                        KitRowAction.Tone.Amber -> StateColor.Amber.fill
+                        KitRowAction.Tone.Red -> StateColor.Red.fill
+                    }
+                    Box(
+                        Modifier
+                            .layout { measurable, constraints ->
+                                val share = ceil(maxOf(reveal, -offset.value) / swipeActions.size).toInt()
+                                val key = measurable.measure(constraints.constrain(Constraints.fixedWidth(share)))
+                                layout(key.width, key.height) { key.place(0, 0) }
+                            }
+                            .fillMaxHeight()
+                            .clipToBounds()
+                            .background(fill)
+                            .clickable {
+                                offset.settleTo(0f, settle)
+                                action.onPress()
+                            }
+                            .testTag("row-action-${action.id}")
+                            .semantics { role = Role.Button },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (action.icon.isNotEmpty()) CentraidIcon(iconKey = action.icon, tint = Color.White, size = 20.dp)
+                            Text(action.label, style = kitTextStyle(KitType.Meta), color = Color.White, maxLines = 2, textAlign = TextAlign.Center)
                         }
-                        .fillMaxHeight()
-                        .clipToBounds()
-                        .background(fill)
-                        .clickable {
-                            offset.settleTo(0f, settle)
-                            action.onPress()
-                        }
-                        .testTag("row-action-${action.id}")
-                        // BEHIND THE ROW, NOT ON IT: while the row is shut these keys are covered, so a screen reader
-                        // would land on a button nobody can see (and read the same word once per row). Its actions are
-                        // the row's own custom actions below, and the row's long press is the same menu.
-                        .semantics {
-                            role = Role.Button
-                            if (offset.value > -1f) hideFromAccessibility()
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (action.icon.isNotEmpty()) CentraidIcon(iconKey = action.icon, tint = Color.White, size = 20.dp)
-                        Text(action.label, style = kitTextStyle(KitType.Meta), color = Color.White, maxLines = 2, textAlign = TextAlign.Center)
                     }
                 }
             }
@@ -201,7 +198,7 @@ public fun KitSwipeRow(
         Box(
             Modifier
                 .offset { IntOffset(offset.value.roundToInt(), 0) }
-                .background(LocalRowGround.current ?: Surface.card)
+                .then(if (revealed || ground == null) Modifier.background(ground ?: Surface.card) else Modifier)
                 // EVERY ACTION BY NAME FOR A SCREEN READER: the swipe is a gesture it does not make.
                 .semantics { customActions = menuActions.filter { it.enabled }.map { action -> CustomAccessibilityAction(action.label) { action.onPress(); true } } }
                 .draggable(

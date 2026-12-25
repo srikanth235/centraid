@@ -37,6 +37,7 @@ import java.util.Base64
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertNull
@@ -52,6 +53,28 @@ import org.robolectric.annotation.Config
 class ContentImageTest {
     @get:Rule val temporary = TemporaryFolder()
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun vaultGridCropsTheCenterAndNeverReusesAnotherPathOrClosedScope() = runBlocking {
+        val source = Bitmap.createBitmap(32, 16, Bitmap.Config.ARGB_8888)
+        source.eraseColor(android.graphics.Color.RED)
+        for (x in 8 until 24) for (y in 0 until 16) source.setPixel(x, y, android.graphics.Color.BLUE)
+        val file = temporary.newFile("landscape.png")
+        file.outputStream().use { source.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val cache = LibraryThumbnails()
+        val tile = requireNotNull(cache.load("photo", file.path, 32) { decodeVaultTile(file, 32) })
+        assertEquals(16, tile.width)
+        assertEquals(16, tile.height)
+        val pixels = IntArray(256)
+        tile.readPixels(pixels)
+        assertTrue(pixels.all { it == android.graphics.Color.BLUE })
+        assertSame(tile, cache.peek("photo", 32, file.path))
+        assertNull(cache.peek("photo", 32, "elsewhere"))
+        cache.close()
+        assertNull(cache.peek("photo", 32, file.path))
+        assertNull(decodeVaultTile(temporary.newFile("empty"), 32))
+    }
 
     @Test
     fun contentImageDecoderRunsOffTheMainLooperAndReadsAValidImage() = runBlocking {

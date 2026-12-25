@@ -110,6 +110,7 @@ import org.centraid.android.kit.StageKey
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.LibraryThumbnails
 import org.centraid.android.kit.LibraryTile
+import org.centraid.android.kit.VaultTile
 import org.centraid.android.kit.TILE_IMAGE_MAX_DIMENSION
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.StateColor
@@ -295,6 +296,12 @@ internal fun PhotoGridCanvas(
     val shelfColumns = remember(resolverScope) { if (grid.selecting) 4 else 3 }
     val columns = if (grid.library) photoGridColumns(grid.zoom) else shelfColumns
 
+    val vaultTiles = remember(resolver.scopeKey, grid.library) {
+        if (grid.library && resolver.scopeKey.isNotEmpty()) LibraryThumbnails() else null
+    }
+    androidx.compose.runtime.DisposableEffect(vaultTiles) {
+        onDispose { vaultTiles?.close() }
+    }
     val gutter = if (grid.in_page && !LocalBlockInSection.current) KitGeometry.GUTTER else 0.dp
     BoxWithConstraints(
         modifier.fillMaxWidth().padding(horizontal = gutter).testTag("canvas-photo-grid"),
@@ -547,6 +554,7 @@ internal fun PhotoGridCanvas(
                                     derivedStateOf { resolvedPaths[tile.thumb?.ref.orEmpty()] }
                                 }.value,
                                 thumbnails = resolver.thumbnails.takeIf { grid.library && !tile.original_coming },
+                                vaultTiles = vaultTiles.takeUnless { tile.original_coming },
                                 onTap = onTap,
                                 selecting = grid.selecting,
                                 modifier = Modifier.size(item.row.sideDp.dp),
@@ -561,23 +569,16 @@ internal fun PhotoGridCanvas(
             }
             val scrubber = grid.scrubber
             if (grid.library && scrubber != null && !grid.selecting) {
-                val window by remember(state, counts, total) {
-                    derivedStateOf {
-                        val info = state.layoutInfo.visibleItemsInfo
-                        val last = info.lastOrNull()?.index ?: 0
-                        val fromNewestTop = countPrefix.getOrElse(last + 1) { countPrefix.last() }
-                        maxOf(total - fromNewestTop, 0) to info.sumOf { counts.getOrElse(it.index) { 0 } }
-                    }
-                }
                 Box(
                     Modifier.matchParentSize().padding(top = headerInset + 8.dp, bottom = 96.dp),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
-                    PhotoScrollIndicator(
+                    LibraryScrollIndicator(
+                        state = state,
+                        counts = counts,
+                        countPrefix = countPrefix,
                         total = total,
-                        topFromOldest = window.first,
-                        visible = window.second,
-                        a11yLabel = scrubber.a11y_label,
+                        label = scrubber.a11y_label,
                         onDragging = { held -> if (held) awayState?.value = true },
                         onPosition = { fromOldest ->
                             val fromNewest = total - 1 - fromOldest
@@ -606,6 +607,27 @@ internal fun PhotoGridCanvas(
             photoGrid()
         }
     }
+}
+
+@Composable
+private fun LibraryScrollIndicator(
+    state: androidx.compose.foundation.lazy.LazyListState,
+    counts: List<Int>,
+    countPrefix: List<Int>,
+    total: Int,
+    label: String,
+    onDragging: (Boolean) -> Unit,
+    onPosition: (Int) -> Unit,
+) {
+    val window by remember(state, counts, total) {
+        derivedStateOf {
+            val info = state.layoutInfo.visibleItemsInfo
+            val last = info.lastOrNull()?.index ?: 0
+            val fromNewestTop = countPrefix.getOrElse(last + 1) { countPrefix.last() }
+            maxOf(total - fromNewestTop, 0) to info.sumOf { counts.getOrElse(it.index) { 0 } }
+        }
+    }
+    PhotoScrollIndicator(total, window.first, window.second, label, onDragging, onPosition)
 }
 
 internal val LocalPhotoScrollDate = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<String>?> { null }
@@ -692,6 +714,7 @@ private fun PhotoTileCell(
     tile: RoomPhotoTile,
     resolvedPath: String?,
     thumbnails: LibraryThumbnails?,
+    vaultTiles: LibraryThumbnails?,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
     selecting: Boolean = false,
@@ -723,6 +746,8 @@ private fun PhotoTileCell(
         val fromLibrary = imagePath?.startsWith("content:") ?: (thumbnails?.peek(ref, LIBRARY_EDGE) != null)
         if (thumbnails != null && fromLibrary) {
             LibraryTile(thumbnails, ref, imagePath, LIBRARY_EDGE, Modifier.testTag(tag))
+        } else if (vaultTiles != null && resolvedPath?.startsWith("/") == true && shouldResolvePhotoReference(ref)) {
+            VaultTile(vaultTiles, ref, resolvedPath, Modifier.testTag(tag))
         } else if (!imagePath.isNullOrEmpty()) {
             ContentImage(imagePath, Modifier.testTag(tag), maxDimension = TILE_IMAGE_MAX_DIMENSION)
         } else {

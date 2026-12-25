@@ -88,6 +88,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import org.centraid.android.kit.rememberReducedMotion
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
@@ -699,6 +700,35 @@ private fun RoomStandardLayout(
                     }
                 }
             }
+            val zoom = readyBlocks.firstOrNull()?.photo_grid
+                ?.takeIf { photoLibrary && showBand && it.zoom != RoomPhotoZoom.ROOM_PHOTO_ZOOM_UNSPECIFIED }?.zoom
+            if (zoom != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .readableColumn()
+                        .padding(bottom = with(density) { footerHeightPx.toDp() })
+                        .layout { measurable, constraints ->
+                            val bar = measurable.measure(constraints)
+                            layout(bar.width, bar.height) {
+                                if (photoAway.value) bar.placeRelative(0, 0)
+                            }
+                        }
+                        .bandStrip(),
+                ) {
+                    PhotoZoomBar(zoom) { chosen ->
+                        if (chosen != zoom) {
+                            onCanvas(
+                                RoomCanvasEvent(
+                                    selector_id = "photo-grid-zoom",
+                                    photo_zoom = RoomPhotoZoomed(zoom = chosen),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
             val overToolbar = if (toolbarHeight.intValue > 0) PAGE_REST else 0.dp
             Box(
                 Modifier
@@ -736,23 +766,7 @@ private fun RoomStandardLayout(
                     )
                     room.foot != null -> RoomFoot(room, onTap, Modifier.background(roomGround()))
                     room.action_bar != null -> RoomActionBarSlot(room.action_bar!!, onTap)
-                    showBand -> {
-                        val zoom = room.ready?.blocks?.firstOrNull()?.photo_grid
-                            ?.takeIf { it.viewer == null && it.zoom != RoomPhotoZoom.ROOM_PHOTO_ZOOM_UNSPECIFIED }?.zoom
-                        if (photoAway.value && zoom != null) {
-                            PhotoZoomBar(zoom) { chosen ->
-                                if (chosen != zoom) {
-                                    onCanvas(
-                                        RoomCanvasEvent(
-                                            selector_id = "photo-grid-zoom",
-                                            photo_zoom = RoomPhotoZoomed(zoom = chosen),
-                                        ),
-                                    )
-                                }
-                            }
-                        }
-                        RoomBandSlot(room.band!!, onTap, locked = readyBlocks.any { it.wall != null })
-                    }
+                    showBand -> RoomBandSlot(room.band!!, onTap, locked = readyBlocks.any { it.wall != null })
                 }
             }
         }
