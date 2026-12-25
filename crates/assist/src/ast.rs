@@ -21,6 +21,7 @@ pub enum Statement {
 pub enum SelectStmt {
     Table(Box<TableSelect>),
     FreeAt(String),
+    ClashesAt(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +114,10 @@ pub enum BoolExpr {
         op: CmpOp,
         value: PredValue,
     },
+    IsNull {
+        column: String,
+        negated: bool,
+    },
     And(Box<Self>, Box<Self>),
     Or(Box<Self>, Box<Self>),
 }
@@ -203,6 +208,12 @@ impl fmt::Display for SelectStmt {
             Self::FreeAt(t) => write!(
                 f,
                 "{} free_at({})",
+                centraid_domain::chat_dialect::SELECT_KW,
+                fmt_sql_str(t)
+            ),
+            Self::ClashesAt(t) => write!(
+                f,
+                "{} clashes_at({})",
                 centraid_domain::chat_dialect::SELECT_KW,
                 fmt_sql_str(t)
             ),
@@ -348,6 +359,13 @@ impl fmt::Display for BoolExpr {
                     CmpOp::Ge => ">=",
                 };
                 write!(f, "{column} {sym} {value}")
+            }
+            Self::IsNull { column, negated } => {
+                if *negated {
+                    write!(f, "{column} IS NOT NULL")
+                } else {
+                    write!(f, "{column} IS NULL")
+                }
             }
             Self::And(a, b) => write!(f, "({a} AND {b})"),
             Self::Or(a, b) => write!(f, "({a} OR {b})"),

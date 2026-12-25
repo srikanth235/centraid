@@ -335,11 +335,18 @@ pub const KINDS: &[ChatKind] = &[
             unit: None,
             values: &[],
         }],
-        links: &[ChatLink {
-            kind: "album",
-            label: "albums",
-            via: "entry",
-        }],
+        links: &[
+            ChatLink {
+                kind: "album",
+                label: "albums",
+                via: "entry",
+            },
+            ChatLink {
+                kind: "person",
+                label: "people",
+                via: "depicts",
+            },
+        ],
         trash: true,
         container: false,
         writable: true,

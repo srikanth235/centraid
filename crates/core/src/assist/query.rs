@@ -2758,19 +2758,94 @@ pub(super) fn resolve_mentions(
     Ok(hits)
 }
 
+pub(super) fn resolve_trashed_mentions(
+    conn: &Connection,
+    surface: &str,
+    allowed_kinds: &[&str],
+) -> Result<Vec<CeixHit>, String> {
+    let cleaned = fold_quotes(surface.trim());
+    let surface_folded = centraid_ontology::text::fold_like_index(&cleaned);
+    let surface_words = centraid_ontology::text::search_words(&cleaned);
+    if surface_folded.is_empty() || surface_words.is_empty() {
+        return Ok(Vec::new());
+    }
+    let trashed_q = compile::recent_trashed(200);
+    let mut stmt = conn
+        .prepare_cached(&trashed_q.sql)
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, Vec<u8>>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (raw_id, ekind, title) = row.map_err(|e| e.to_string())?;
+        if ekind.starts_with("locker") || title.trim().is_empty() {
+            continue;
+        }
+        let Ok(cat) = catalog(&ekind) else {
+            continue;
+        };
+        if !allowed_kinds.is_empty() && !allowed_kinds.contains(&cat.id) {
+            continue;
+        }
+        let t_clean = fold_quotes(&title);
+        let t_folded = centraid_ontology::text::fold_like_index(&t_clean);
+        let t_words = centraid_ontology::text::search_index_words(&t_clean);
+        let exact = t_folded == surface_folded;
+        let matched = exact
+            || contains_whole_phrase(&t_folded, &surface_folded)
+            || surface_words.iter().all(|sw| {
+                t_words.iter().any(|tw| {
+                    token_matches_word(sw, tw)
+                        || (sw.chars().count() >= 5
+                            && sw.chars().next() == tw.chars().next()
+                            && damerau_levenshtein_le_1(sw, tw))
+                })
+            });
+        if matched {
+            let entity_id =
+                centraid_vault::id::format_id_bytes(&raw_id).map_err(|e| e.to_string())?;
+            out.push(CeixHit {
+                kind: cat.id.to_owned(),
+                entity_id,
+                title,
+                exact,
+                line: None,
+            });
+        }
+    }
+    out.sort_by_key(|h| !h.exact);
+    Ok(out)
+}
+
 const GROUND_FILLER_WORDS: &[&str] = &[
     "all",
     "any",
+    "ask",
+    "asked",
+    "ate",
     "been",
     "before",
     "after",
     "between",
     "bigger",
     "biggest",
+    "bring",
+    "brought",
     "buy",
     "bought",
     "calendar",
+    "came",
+    "cheapest",
     "check",
+    "come",
+    "coming",
     "compare",
     "cost",
     "costs",
@@ -2784,8 +2859,10 @@ const GROUND_FILLER_WORDS: &[&str] = &[
     "documents",
     "done",
     "due",
+    "earliest",
     "edit",
     "email",
+    "ever",
     "event",
     "events",
     "every",
@@ -2794,13 +2871,21 @@ const GROUND_FILLER_WORDS: &[&str] = &[
     "except",
     "expense",
     "expenses",
+    "few",
+    "fill",
+    "filled",
+    "filling",
     "find",
     "finish",
     "finished",
     "folder",
     "folders",
     "free",
+    "gave",
+    "get",
+    "getting",
     "give",
+    "given",
     "going",
     "had",
     "has",
@@ -2811,14 +2896,23 @@ const GROUND_FILLER_WORDS: &[&str] = &[
     "item",
     "items",
     "just",
+    "keep",
+    "kept",
     "know",
     "last",
     "late",
     "largest",
+    "leave",
+    "leaving",
+    "left",
+    "let",
     "list",
     "lists",
     "log",
+    "long",
     "look",
+    "lot",
+    "lots",
     "lowest",
     "make",
     "many",
@@ -2836,6 +2930,7 @@ const GROUND_FILLER_WORDS: &[&str] = &[
     "much",
     "need",
     "needs",
+    "never",
     "next",
     "none",
     "note",
@@ -2872,12 +2967,18 @@ const GROUND_FILLER_WORDS: &[&str] = &[
     "reminders",
     "remove",
     "rename",
+    "said",
+    "say",
+    "saying",
     "schedule",
     "search",
     "see",
     "set",
+    "short",
     "show",
     "since",
+    "small",
+    "smallest",
     "some",
     "sort",
     "spend",
@@ -2885,6 +2986,8 @@ const GROUND_FILLER_WORDS: &[&str] = &[
     "spent",
     "still",
     "sum",
+    "take",
+    "taking",
     "task",
     "tasks",
     "tell",
@@ -2899,6 +3002,7 @@ const GROUND_FILLER_WORDS: &[&str] = &[
     "today",
     "todo",
     "todos",
+    "told",
     "tomorrow",
     "total",
     "transaction",
@@ -2906,7 +3010,11 @@ const GROUND_FILLER_WORDS: &[&str] = &[
     "trash",
     "under",
     "until",
+    "up",
     "update",
+    "use",
+    "used",
+    "using",
     "week",
     "weeks",
     "were",
@@ -2916,6 +3024,7 @@ const GROUND_FILLER_WORDS: &[&str] = &[
     "year",
     "years",
     "yesterday",
+    "yet",
     "january",
     "february",
     "march",
@@ -3543,6 +3652,41 @@ pub(super) fn ground_matches(
                 id,
                 title,
                 "open".to_owned(),
+                "",
+                false,
+            );
+        }
+    }
+
+    if centraid_assist::asks_to_restore(user_text) {
+        let trashed_q = compile::recent_trashed(200);
+        let mut stmt = conn
+            .prepare_cached(&trashed_q.sql)
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (raw_id, ekind, title) = row.map_err(|e| e.to_string())?;
+            if ekind.starts_with("locker") || title.trim().is_empty() {
+                continue;
+            }
+            let Ok(cat) = catalog(&ekind) else {
+                continue;
+            };
+            let id = centraid_vault::id::format_id_bytes(&raw_id).map_err(|e| e.to_string())?;
+            push_hit(
+                &mut raw_hits,
+                cat.id.to_owned(),
+                id,
+                title,
+                "in trash".to_owned(),
                 "",
                 false,
             );
@@ -5874,5 +6018,287 @@ mod tests {
             "{:?}",
             res.cards
         );
+    }
+
+    #[test]
+    fn wave1_places_depicts_nulls_org_and_trash_restore() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+        let person_id = handle
+            .command(
+                "person.add",
+                &serde_json::json!({"title": "Kavya Menon"}),
+                "p-kavya",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "person.add_org",
+                &serde_json::json!({
+                    "id": person_id,
+                    "org": "Apollo Clinic",
+                    "role": "Doctor"
+                }),
+                "po-apollo",
+            )
+            .unwrap();
+        let place_id = handle
+            .command(
+                "place.add",
+                &serde_json::json!({"title": "Cubbon Park"}),
+                "pl-cubbon",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let blob_hash = "0".repeat(64);
+        handle
+            .command(
+                "blob.stage",
+                &serde_json::json!({"hash": blob_hash, "size": 4}),
+                "b-photo",
+            )
+            .unwrap();
+        let photo_id = handle
+            .command(
+                "photo.add",
+                &serde_json::json!({
+                    "title": "Park bench",
+                    "blob": blob_hash,
+                    "media_type": "image/jpeg",
+                    "taken_at": "2026-12-10T10:00:00Z",
+                    "place_id": place_id
+                }),
+                "ph-park",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "edge.add",
+                &serde_json::json!({
+                    "from": photo_id,
+                    "rel": "depicts",
+                    "to": person_id
+                }),
+                "e-depicts",
+            )
+            .unwrap();
+        handle
+            .command(
+                "event.propose",
+                &serde_json::json!({
+                    "title": "Morning walk",
+                    "starts": "2026-12-12T07:00",
+                    "ends": "2026-12-12T08:00",
+                    "place_id": place_id
+                }),
+                "ev-park",
+            )
+            .unwrap();
+        handle
+            .command(
+                "task.add",
+                &serde_json::json!({"title": "Someday task"}),
+                "t-nodue",
+            )
+            .unwrap();
+        handle
+            .command(
+                "task.add",
+                &serde_json::json!({"title": "Dated task", "due": "2026-12-20"}),
+                "t-due",
+            )
+            .unwrap();
+        let trashed_id = handle
+            .command(
+                "person.add",
+                &serde_json::json!({"title": "Omar Siddiqui"}),
+                "p-omar",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "entity.trash",
+                &serde_json::json!({"id": trashed_id}),
+                "trash-omar",
+            )
+            .unwrap();
+        let locker_id = handle.with_vault(|v| Ok(v.ids().next())).unwrap();
+        let lk_out = handle
+            .command(
+                "locker.add_item",
+                &serde_json::json!({
+                    "item_id": locker_id,
+                    "title": "Secret Wifi",
+                    "type": "login"
+                }),
+                "lk-wifi",
+            )
+            .unwrap();
+        assert!(!lk_out.output.is_null(), "{lk_out:?}");
+        handle
+            .command(
+                "entity.trash",
+                &serde_json::json!({"id": locker_id}),
+                "trash-lk",
+            )
+            .unwrap();
+
+        let door = handle.assist_door();
+        let state = crate::assist::SessionState::default();
+
+        let people = door
+            .execute_scoped_query(
+                &ReadPlan {
+                    kind: "person".to_owned(),
+                    filters: BTreeMap::from([(
+                        "query".to_owned(),
+                        SlotValue::Text("Apollo Clinic".to_owned()),
+                    )]),
+                    ..Default::default()
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert!(
+            people
+                .cards
+                .iter()
+                .any(|c| c.title == "Kavya Menon" && c.said.contains("Apollo Clinic")),
+            "{:?}",
+            people.cards
+        );
+
+        let ph_place = door
+            .execute_scoped_query(
+                &ReadPlan {
+                    kind: "photo".to_owned(),
+                    filters: BTreeMap::from([(
+                        "at_place".to_owned(),
+                        SlotValue::Text("Cubbon Park".to_owned()),
+                    )]),
+                    ..Default::default()
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(ph_place.cards.len(), 1, "{:?}", ph_place.cards);
+        assert_eq!(ph_place.cards[0].title, "Park bench");
+
+        let ph_person = door
+            .execute_scoped_query(
+                &ReadPlan {
+                    kind: "photo".to_owned(),
+                    filters: BTreeMap::from([(
+                        "with_person".to_owned(),
+                        SlotValue::Text(person_id.clone()),
+                    )]),
+                    ..Default::default()
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(ph_person.cards.len(), 1);
+
+        let ph_unfiled = door
+            .execute_scoped_query(
+                &ReadPlan {
+                    kind: "photo".to_owned(),
+                    filters: BTreeMap::from([(
+                        "in_album_null".to_owned(),
+                        SlotValue::Text("true".to_owned()),
+                    )]),
+                    ..Default::default()
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(ph_unfiled.cards.len(), 1);
+
+        let ev_place = door
+            .execute_scoped_query(
+                &ReadPlan {
+                    kind: "event".to_owned(),
+                    filters: BTreeMap::from([(
+                        "at_place".to_owned(),
+                        SlotValue::Text("Cubbon Park".to_owned()),
+                    )]),
+                    ..Default::default()
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(ev_place.cards.len(), 1);
+        assert_eq!(ev_place.cards[0].title, "Morning walk");
+
+        let due_null = door
+            .execute_scoped_query(
+                &ReadPlan {
+                    kind: "task".to_owned(),
+                    filters: BTreeMap::from([(
+                        "due_null".to_owned(),
+                        SlotValue::Text("true".to_owned()),
+                    )]),
+                    ..Default::default()
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(due_null.cards.len(), 1);
+        assert_eq!(due_null.cards[0].title, "Someday task");
+
+        let grounded = door.ground_matches("restore Omar from trash", &state, "Asia/Kolkata");
+        assert!(
+            grounded
+                .iter()
+                .any(|m| m.title == "Omar Siddiqui" && m.detail == "in trash"),
+            "{grounded:?}"
+        );
+        let lk_grounded =
+            door.ground_matches("restore Secret Wifi from trash", &state, "Asia/Kolkata");
+        assert!(
+            !lk_grounded.iter().any(|m| m.title.contains("Secret")),
+            "{lk_grounded:?}"
+        );
+        let hits = door.resolve_trashed_mention("Omar", &[]);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].entity_id, trashed_id);
+        let lk_hits = door.resolve_trashed_mention("Secret Wifi", &[]);
+        assert!(lk_hits.is_empty(), "{lk_hits:?}");
+
+        let preview = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "entity.restore".to_owned(),
+                    slots: BTreeMap::from([("id".to_owned(), SlotValue::Text(trashed_id))]),
+                }],
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(preview.steps[0].kind, "person", "{:?}", preview.steps);
     }
 }

@@ -183,7 +183,7 @@ impl Source {
             }
             "photo" => "t.media_type || coalesce(' · ' || t.taken_at,'')",
             "person" => {
-                "ltrim(coalesce(nullif(t.role,''),'') || coalesce(' · ' || nullif(t.org,''),'') || coalesce(' · ' || (SELECT group_concat(CASE WHEN cp.label IS NOT NULL AND cp.label!='' THEN cp.kind || ' (' || cp.label || '): ' || cp.value ELSE cp.kind || ': ' || cp.value END, ', ') FROM contact_point cp WHERE cp.person_id=t.id),'') || coalesce(' · ' || (SELECT group_concat(coalesce(pd.label,pd.kind) || ': ' || pd.date, ', ') FROM person_date pd WHERE pd.person_id=t.id),'') || coalesce(' · last contact: ' || nullif(t.last_touch_at,''),''),' ·')"
+                "ltrim(coalesce(nullif(t.role,''),'') || coalesce(' · ' || coalesce(nullif(t.org,''), (SELECT group_concat(CASE WHEN nullif(po.role,'') IS NOT NULL AND nullif(po.org,'') IS NOT NULL THEN po.role || ' at ' || po.org ELSE coalesce(nullif(po.org,''), nullif(po.role,'')) END, ', ') FROM person_org po WHERE po.person_id=t.id)),'') || coalesce(' · ' || (SELECT group_concat(CASE WHEN cp.label IS NOT NULL AND cp.label!='' THEN cp.kind || ' (' || cp.label || '): ' || cp.value ELSE cp.kind || ': ' || cp.value END, ', ') FROM contact_point cp WHERE cp.person_id=t.id),'') || coalesce(' · ' || (SELECT group_concat(coalesce(pd.label,pd.kind) || ': ' || pd.date, ', ') FROM person_date pd WHERE pd.person_id=t.id),'') || coalesce(' · last contact: ' || nullif(t.last_touch_at,''),''),' ·')"
             }
             "workout" => "t.starts || ' · ' || coalesce(t.moving_s,0) || ' seconds'",
             "account" => "t.currency || ' · ' || t.type",
@@ -326,7 +326,7 @@ fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
                     source.title
                 ),
                 "person" => format!(
-                    "coalesce({},'') || ' ' || coalesce(t.nickname,'') || ' ' || coalesce(t.role,'') || ' ' || coalesce(t.org,'') || ' ' || coalesce(t.department,'')",
+                    "coalesce({},'') || ' ' || coalesce(t.nickname,'') || ' ' || coalesce(t.role,'') || ' ' || coalesce(t.org,'') || ' ' || coalesce(t.department,'') || ' ' || coalesce((SELECT group_concat(coalesce(po.org,'') || ' ' || coalesce(po.role,''), ' ') FROM person_org po WHERE po.person_id=t.id),'')",
                     source.title
                 ),
                 _ => source.title.to_owned(),
@@ -700,7 +700,7 @@ fn predicate_sql(
             continue;
         }
         if name == "in_album" && kind.id == "photo" {
-            if let Ok(id) = centraid_vault::id::parse_id_bytes(val) {
+            if let Some(id) = centraid_vault::id::parse_uuid_bytes(val) {
                 let p = bind(values, Bind::Blob(id.to_vec()));
                 clauses.push(format!(
                     "EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse JOIN entity ae ON ae.id=ax.from_id AND ae.deleted_at IS NULL JOIN grouping ag ON ag.id=ae.id AND ag.kind='album' WHERE ax.to_id=e.id AND ax.rel='contains' AND ax.from_id={p})"
@@ -727,7 +727,7 @@ fn predicate_sql(
                 ("task", "parent_task") => "task",
                 _ => unreachable!(),
             };
-            if let Ok(id) = centraid_vault::id::parse_id_bytes(val) {
+            if let Some(id) = centraid_vault::id::parse_uuid_bytes(val) {
                 let p = bind(values, Bind::Blob(id.to_vec()));
                 clauses.push(format!(
                     "EXISTS (SELECT 1 FROM entity pe WHERE pe.id=e.parent_id AND pe.kind='{parent_kind}' AND pe.deleted_at IS NULL AND pe.id={p})"
@@ -741,7 +741,7 @@ fn predicate_sql(
             continue;
         }
         if name == "about_person" && matches!(kind.id, "task" | "note") {
-            if let Ok(id) = centraid_vault::id::parse_id_bytes(val) {
+            if let Some(id) = centraid_vault::id::parse_uuid_bytes(val) {
                 let p = bind(values, Bind::Blob(id.to_vec()));
                 clauses.push(format!(
                     "EXISTS (SELECT 1 FROM edge px JOIN entity pe ON pe.id=px.to_id AND pe.kind='person' AND pe.deleted_at IS NULL WHERE px.from_id=e.id AND px.rel='about' AND px.to_id={p})"
@@ -755,7 +755,7 @@ fn predicate_sql(
             continue;
         }
         if name == "with_person" && kind.id == "event" {
-            if let Ok(id) = centraid_vault::id::parse_id_bytes(val) {
+            if let Some(id) = centraid_vault::id::parse_uuid_bytes(val) {
                 let p = bind(values, Bind::Blob(id.to_vec()));
                 clauses.push(format!(
                     "EXISTS (SELECT 1 FROM event_guest g WHERE g.event_id=e.id AND g.person_id={p})"
@@ -766,6 +766,74 @@ fn predicate_sql(
                     "EXISTS (SELECT 1 FROM event_guest g WHERE g.event_id=e.id AND (instr(lower(replace(replace(coalesce(g.name,''),'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0 OR EXISTS (SELECT 1 FROM entity pe WHERE pe.id=g.person_id AND pe.deleted_at IS NULL AND instr(lower(replace(replace(pe.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0)))"
                 ));
             }
+            continue;
+        }
+        if name == "with_person" && kind.id == "photo" {
+            if let Some(id) = centraid_vault::id::parse_uuid_bytes(val) {
+                let p = bind(values, Bind::Blob(id.to_vec()));
+                clauses.push(format!(
+                    "EXISTS (SELECT 1 FROM edge dx WHERE dx.from_id=e.id AND dx.rel='depicts' AND dx.to_id={p})"
+                ));
+            } else {
+                let p = bind(values, Bind::Text(val.clone()));
+                clauses.push(format!(
+                    "EXISTS (SELECT 1 FROM edge dx JOIN entity de ON de.id=dx.to_id AND de.deleted_at IS NULL WHERE dx.from_id=e.id AND dx.rel='depicts' AND instr(lower(replace(replace(de.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0)"
+                ));
+            }
+            continue;
+        }
+        if name == "at_place" && matches!(kind.id, "photo" | "event") {
+            if let Some(id) = centraid_vault::id::parse_uuid_bytes(val) {
+                let p = bind(values, Bind::Blob(id.to_vec()));
+                clauses.push(format!("t.place_id={p}"));
+            } else {
+                let p = bind(values, Bind::Text(val.clone()));
+                let loc = if kind.id == "event" {
+                    format!(
+                        " OR instr(lower(replace(replace(coalesce(t.location,''),'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0"
+                    )
+                } else {
+                    String::new()
+                };
+                clauses.push(format!(
+                    "(EXISTS (SELECT 1 FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL AND (instr(lower(replace(replace(pe.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0 OR EXISTS (SELECT 1 FROM place pl WHERE pl.id=pe.id AND (instr(lower(replace(replace(coalesce(pl.locality,''),'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0 OR instr(lower(replace(replace(coalesce(pl.address,''),'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0)))){loc})"
+                ));
+            }
+            continue;
+        }
+        if let Some(stem) = name.strip_suffix("_null") {
+            let is_null = match val.to_ascii_lowercase().as_str() {
+                "true" | "1" => true,
+                "false" | "0" => false,
+                _ => return Err(format!("Invalid boolean for {name}").into()),
+            };
+            let not = if is_null { "NOT " } else { "" };
+            let is_kw = if is_null { "IS NULL" } else { "IS NOT NULL" };
+            let clause = match (kind.id, stem) {
+                ("task", "due") => format!("t.due {is_kw}"),
+                ("task", "completed") => format!("t.done_at {is_kw}"),
+                ("task", "in_list" | "parent_task")
+                | ("document", "in_folder")
+                | ("note", "in_notebook") => format!("e.parent_id {is_kw}"),
+                ("photo" | "event", "at_place") => format!("t.place_id {is_kw}"),
+                ("photo", "in_album") => format!(
+                    "{not}EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse WHERE ax.to_id=e.id AND ax.rel='contains')"
+                ),
+                ("photo", "with_person") => format!(
+                    "{not}EXISTS (SELECT 1 FROM edge dx WHERE dx.from_id=e.id AND dx.rel='depicts')"
+                ),
+                ("event", "with_person") => {
+                    format!("{not}EXISTS (SELECT 1 FROM event_guest g WHERE g.event_id=e.id)")
+                }
+                ("task" | "note", "about_person") => format!(
+                    "{not}EXISTS (SELECT 1 FROM edge px WHERE px.from_id=e.id AND px.rel='about')"
+                ),
+                _ => {
+                    let f = field(kind, stem, source)?;
+                    format!("{} {is_kw}", f.expr)
+                }
+            };
+            clauses.push(clause);
             continue;
         }
         if matches!(name.as_str(), "query" | "text") && kind.id == "photo" {
@@ -1755,6 +1823,17 @@ pub fn card(name: &str, key: Vec<u8>) -> Result<(&'static ChatKind, Compiled)> {
         sql.push_str(" AND e.kind=?2 AND e.deleted_at IS NULL");
     }
     Ok((kind, Compiled { sql, binds }))
+}
+
+pub fn recent_trashed(limit: usize) -> Compiled {
+    Compiled {
+        sql: format!(
+            "SELECT id, kind, title FROM entity INDEXED BY entity_trashed \
+             WHERE deleted_at IS NOT NULL AND kind != 'locker_item' \
+             ORDER BY deleted_at DESC LIMIT {limit}"
+        ),
+        binds: Vec::new(),
+    }
 }
 
 #[cfg(test)]

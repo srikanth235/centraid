@@ -263,8 +263,8 @@ mod tests {
             AssistSchema::compiled(),
             &LexedTurn::extract(text, &[], None),
             &[],
-            false,
-            0,
+            None,
+            &[],
         )
     }
 
@@ -306,12 +306,39 @@ mod tests {
 
     #[test]
     fn match_handles_not_integer_limit_and_grounded_years() {
+        use centraid_assist::ground::VaultMatch;
+        let matches = vec![
+            VaultMatch {
+                handle: "@m1".to_owned(),
+                kind: "transaction".to_owned(),
+                entity_id: String::new(),
+                title: "Blue Bottle".to_owned(),
+                detail: "merchant".to_owned(),
+                overlap_words: Vec::new(),
+            },
+            VaultMatch {
+                handle: "@m2".to_owned(),
+                kind: "place".to_owned(),
+                entity_id: String::new(),
+                title: "Mysuru".to_owned(),
+                detail: String::new(),
+                overlap_words: Vec::new(),
+            },
+            VaultMatch {
+                handle: "@m3".to_owned(),
+                kind: "album".to_owned(),
+                entity_id: "0102030405060708090a0b0c0d0e0f01".to_owned(),
+                title: "Goa".to_owned(),
+                detail: String::new(),
+                overlap_words: Vec::new(),
+            },
+        ];
         let g = compile_gbnf(
             AssistSchema::compiled(),
             &LexedTurn::extract("add brunch on new year's day", &[], None),
             &[],
-            false,
-            3,
+            None,
+            &matches,
         );
         assert!(gbnf_accepts(
             &g,
@@ -319,11 +346,19 @@ mod tests {
         ));
         assert!(gbnf_accepts(
             &g,
-            &select_where("*", "transactions", "NOT about(@m2)")
+            &select_where("*", "transactions", "NOT about(@m1)")
         ));
         assert!(gbnf_accepts(
             &g,
             &select_where("*", "photos", "in_album = ref(@m3)")
+        ));
+        assert!(!gbnf_accepts(
+            &g,
+            &select_where("*", "photos", "in_album = ref(@m2)")
+        ));
+        assert!(gbnf_accepts(
+            &g,
+            &select_where("*", "photos", "at_place = ref(@m2)")
         ));
         assert!(!gbnf_accepts(
             &g,
@@ -341,8 +376,8 @@ mod tests {
             AssistSchema::compiled(),
             &LexedTurn::extract("show top 2.5 notes", &[], None),
             &[],
-            false,
-            0,
+            None,
+            &[],
         );
         let notes_q = centraid_domain::chat_dialect::select_cols("*", "notes");
         assert!(!gbnf_accepts(&g_float, &format!("{notes_q} LIMIT 2.5")));

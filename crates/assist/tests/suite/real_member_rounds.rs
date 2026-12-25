@@ -652,7 +652,7 @@ fn round5_vault_cross_kind_free_at_and_low_margin_guard() {
 fn round5_gbnf_and_parser_validate_clean_dialect_and_reject_invented_ops() {
     let schema = AssistSchema::compiled();
     let lexed = LexedTurn::extract("did i walk more on monday or tuesday", &[], None);
-    let gbnf = compile_gbnf(schema, &lexed, &[], false, 0);
+    let gbnf = compile_gbnf(schema, &lexed, &[], None, &[]);
     assert!(gbnf.contains("during("));
     assert!(gbnf.contains("about("));
     assert!(gbnf.contains("free_at("));
@@ -1541,8 +1541,8 @@ fn round8_phase_a_and_b_regressions() {
         engine.schema(),
         &LexedTurn::extract("what is a firewall", &[], None),
         &[],
-        false,
-        0,
+        None,
+        &[],
     );
     assert!(!grammar.contains("locker.wall"), "{grammar}");
     assert!(grammar.contains("locker.create"), "{grammar}");
@@ -2511,8 +2511,8 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
         schema,
         &LexedTurn::extract("how many calendar events do I have in January", &[], None),
         &[],
-        false,
-        0,
+        None,
+        &[],
     );
     assert!(!gbnf_jan.contains("[1-9] [0-9]? [0-9]?"), "{gbnf_jan}");
     assert!(
@@ -2524,8 +2524,8 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
         schema,
         &LexedTurn::extract("who won the world cup in 2018", &[], None),
         &[],
-        false,
-        0,
+        None,
+        &[],
     );
     assert!(!gbnf_2018.contains("temporal-rolling"), "{gbnf_2018}");
     assert!(!gbnf_2018.contains("\"201\""), "{gbnf_2018}");
@@ -2534,8 +2534,8 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
         schema,
         &LexedTurn::extract("push dentist out by 3 days", &[], None),
         &[],
-        false,
-        0,
+        None,
+        &[],
     );
     assert!(
         gbnf_3days.contains("temporal-num ::= \"3\""),
@@ -2548,7 +2548,7 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
         lexed_dollars.money.contains(&"200 USD".to_owned()),
         "{lexed_dollars:?}"
     );
-    let gbnf_dollars = compile_gbnf(schema, &lexed_dollars, &[], false, 0);
+    let gbnf_dollars = compile_gbnf(schema, &lexed_dollars, &[], None, &[]);
     assert!(gbnf_dollars.contains("'200 USD'"), "{gbnf_dollars}");
 
     let engine = TurnEngine::compiled();
@@ -3055,8 +3055,8 @@ fn grammar_for(prompt: &str) -> String {
         TurnEngine::compiled().schema(),
         &LexedTurn::extract(prompt, &[], None),
         &[],
-        false,
-        0,
+        None,
+        &[],
     )
 }
 
@@ -3786,7 +3786,7 @@ fn clarify_statement_parses_validates_and_abstains_without_clobbering_context() 
     validate_statement(&parsed, engine.schema()).expect("validate CLARIFY()");
 
     let lexed = LexedTurn::extract("delete it", &[], None);
-    let grammar = compile_gbnf(engine.schema(), &lexed, &[], false, 0);
+    let grammar = compile_gbnf(engine.schema(), &lexed, &[], None, &[]);
     assert!(grammar.contains(r#""CLARIFY()""#), "{grammar}");
 
     let door = Round5Door::new();
@@ -3921,7 +3921,7 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
 
     assert_eq!(
         centraid_assist::manifest::PROTOCOL_HASH,
-        "c7a71e82a9240b09806d3bd988005564310141cf73377155ac048a89f8eed7fd"
+        "d0c00b9b5220451cc5418cf27467d29f28e5c01bfb1615a34af6bb2e7f43339a"
     );
 
     let engine = TurnEngine::compiled();
@@ -4518,8 +4518,8 @@ fn v2_vault_first_guards_links_and_match_conservation() {
         engine.schema(),
         &LexedTurn::extract("add brunch on new year's day", &[], None),
         &[],
-        false,
-        0,
+        None,
+        &[],
     );
     assert!(!g_nyd.contains("1970"), "{g_nyd}");
     assert!(!g_nyd.contains("1900"), "{g_nyd}");
@@ -4550,8 +4550,8 @@ fn v2_vault_first_guards_links_and_match_conservation() {
         engine.schema(),
         &LexedTurn::extract("show top 2.5 notes", &[], None),
         &[],
-        false,
-        0,
+        None,
+        &[],
     );
     let limit_line = g_limit
         .lines()
@@ -4684,21 +4684,69 @@ fn v2_vault_first_guards_links_and_match_conservation() {
             .collect();
         (out, filters)
     };
-    for (kind, title, prompt) in [
-        ("place", "Mysuru", "pictures taken around mysuru"),
-        ("place", "Pondicherry", "pondichery photos"),
-        ("person", "Tara Bose", "photos with tara in them"),
+    for (kind, title, column, prompt, expected_key) in [
+        (
+            "place",
+            "Mysuru",
+            "at_place",
+            "pictures taken around mysuru",
+            "at_place",
+        ),
+        (
+            "place",
+            "Pondicherry",
+            "at_place",
+            "pondichery photos",
+            "at_place",
+        ),
+        (
+            "person",
+            "Tara Bose",
+            "with_person",
+            "photos with tara in them",
+            "with_person",
+        ),
     ] {
-        let (out, filters) = run_link(kind, title, "photos", "in_album", prompt);
+        let (out, filters) = run_link(kind, title, "photos", column, prompt);
         assert_eq!(filters.len(), 1, "{prompt}: {out:?}");
-        assert_eq!(
-            filters[0].get("query"),
-            Some(&SlotValue::Text(title.to_owned())),
-            "{prompt}"
+        assert!(
+            filters[0].contains_key(expected_key),
+            "{prompt}: {filters:?}"
         );
         assert!(!filters[0].contains_key("in_album"), "{prompt}");
     }
+    let place_match = other_kind("place", "Mysuru");
+    let person_match = other_kind("person", "Tara Bose");
+    let g_place = compile_gbnf(
+        engine.schema(),
+        &LexedTurn::extract("pictures taken around mysuru", &[], None),
+        &[],
+        None,
+        &[place_match.clone()],
+    );
+    assert!(g_place.contains("at_place"), "{g_place}");
+    assert!(
+        !g_place
+            .lines()
+            .any(|l| l.contains("\"in_album\"") && l.contains("\"@m1\"")),
+        "{g_place}"
+    );
+    let g_person = compile_gbnf(
+        engine.schema(),
+        &LexedTurn::extract("photos with tara in them", &[], None),
+        &[],
+        None,
+        &[person_match.clone()],
+    );
+    assert!(g_person.contains("with_person"), "{g_person}");
     for (kind, title, table, column, prompt) in [
+        (
+            "place",
+            "Mysuru",
+            "photos",
+            "in_album",
+            "pictures taken around mysuru",
+        ),
         (
             "person",
             "Tara Bose",
@@ -4823,7 +4871,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
 
     assert_eq!(
         centraid_assist::manifest::PROTOCOL_HASH,
-        "c7a71e82a9240b09806d3bd988005564310141cf73377155ac048a89f8eed7fd"
+        "d0c00b9b5220451cc5418cf27467d29f28e5c01bfb1615a34af6bb2e7f43339a"
     );
 
     let sunday_door = MatchesDoor {
@@ -4972,4 +5020,475 @@ fn v2_vault_first_guards_links_and_match_conservation() {
         matches!(out_star, TurnOutcome::Answered { ref chips, .. } if chips.is_empty()),
         "{out_star:?}"
     );
+}
+
+#[test]
+fn wave1_kind_typed_gbnf_canonical_state_and_guards() {
+    use centraid_assist::ground::VaultMatch;
+    use centraid_assist::temporal::{EvaluatedTemporal, TemporalSpec};
+
+    let engine = TurnEngine::compiled();
+    let schema = engine.schema();
+    let mk = |handle: &str, kind: &str, id: &str, title: &str| VaultMatch {
+        handle: handle.to_owned(),
+        kind: kind.to_owned(),
+        entity_id: id.to_owned(),
+        title: title.to_owned(),
+        detail: String::new(),
+        overlap_words: Vec::new(),
+    };
+    let typed = vec![
+        mk(
+            "@m1",
+            "person",
+            "0102030405060708090a0b0c0d0e0f01",
+            "Ada Lindell",
+        ),
+        mk("@m2", "place", "", "Mysuru"),
+        mk("@m3", "album", "0102030405060708090a0b0c0d0e0f02", "Goa"),
+        mk(
+            "@m4",
+            "category",
+            "0102030405060708090a0b0c0d0e0f03",
+            "Groceries",
+        ),
+        mk(
+            "@m5",
+            "task",
+            "0102030405060708090a0b0c0d0e0f04",
+            "Renew passport",
+        ),
+        mk(
+            "@m6",
+            "note",
+            "0102030405060708090a0b0c0d0e0f05",
+            "Packing list",
+        ),
+    ];
+    let g = compile_gbnf(
+        schema,
+        &LexedTurn::extract(
+            "update items for ada in mysuru goa groceries passport packing",
+            &[],
+            None,
+        ),
+        &[],
+        None,
+        &typed,
+    );
+    let rule_allows = |rule_prefix: &str, handle: &str| -> bool {
+        let mut refs = Vec::new();
+        for line in g.lines() {
+            if let Some((_, rest)) = line.split_once(rule_prefix) {
+                if let Some(tok) = rest
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                    .find(|t| t.starts_with("ref-s"))
+                {
+                    refs.push(tok.to_owned());
+                }
+            }
+        }
+        g.lines().any(|l| {
+            refs.iter().any(|r| l.starts_with(&format!("{r} ::=")))
+                && l.contains(&format!("\"{handle}\""))
+        })
+    };
+    assert!(rule_allows("\"in_album\" \" = \"", "@m3"), "{g}");
+    assert!(!rule_allows("\"in_album\" \" = \"", "@m2"), "{g}");
+    assert!(rule_allows("\"at_place\" \" = \"", "@m2"), "{g}");
+    assert!(!rule_allows("\"at_place\" \" = \"", "@m3"), "{g}");
+    assert!(rule_allows("\"note.append(\" \"id\" \"=\"", "@m6"), "{g}");
+    assert!(!rule_allows("\"note.append(\" \"id\" \"=\"", "@m5"), "{g}");
+    assert!(rule_allows("\"with_person\" \" = \"", "@m1"), "{g}");
+    assert!(!rule_allows("\"with_person\" \" = \"", "@m2"), "{g}");
+    assert!(g.contains("clashes_at("), "{g}");
+    assert!(g.contains("\" IS NULL\" | \" IS NOT NULL\""), "{g}");
+
+    let cols_line = g
+        .lines()
+        .find(|l| l.starts_with("select-tasks ::="))
+        .expect("select-tasks");
+    assert!(cols_line.contains(")?"), "{cols_line}");
+    assert!(!cols_line.contains(")*"), "{cols_line}");
+
+    for stmt_txt in [
+        select_where("*", "photos", "at_place = ref(@m2)"),
+        select_where("*", "photos", "with_person = ref(@m1)"),
+        select_where("*", "photos", "in_album IS NULL"),
+        select_where("*", "tasks", "due IS NULL"),
+        format!(
+            "{} clashes_at('today')",
+            centraid_domain::chat_dialect::SELECT_KW
+        ),
+    ] {
+        let parsed = parse_statement(&stmt_txt).unwrap_or_else(|e| panic!("{stmt_txt}: {e}"));
+        validate_statement(&parsed, schema).unwrap_or_else(|e| panic!("{stmt_txt}: {e}"));
+    }
+
+    let wan = TemporalSpec::parse("week after next")
+        .unwrap()
+        .eval(Some("2026-12-23T09:00:00"), "UTC", None)
+        .unwrap();
+    assert!(
+        matches!(wan, EvaluatedTemporal::DateRange { ref start, .. } if start == "2027-01-04"),
+        "{wan:?}"
+    );
+    let feb = parse_statement(&eval_expr("weekday(date('february 6'))")).unwrap();
+    assert!(validate_statement(&feb, schema).is_ok());
+    let mar = parse_statement(&eval_expr("weekday(date('march 21 2027'))")).unwrap();
+    assert!(validate_statement(&mar, schema).is_ok());
+
+    struct Wave1Door {
+        matches: Vec<VaultMatch>,
+        trashed: Vec<CeixHit>,
+        queries: Mutex<Vec<ReadPlan>>,
+        cards_by_kind: BTreeMap<String, Vec<Card>>,
+    }
+    impl VaultDoor for Wave1Door {
+        fn dry_run_savepoint(
+            &self,
+            calls: &[ActCall],
+            _tz: &str,
+        ) -> Result<SavepointPreview, CheckError> {
+            Ok(SavepointPreview {
+                proposal: centraid_assist::state::Proposal {
+                    id: "p1".to_owned(),
+                    op: calls[0].op.clone(),
+                    calls: calls.to_vec(),
+                    ready: true,
+                    destructive: false,
+                    fields: Vec::new(),
+                    missing_slots: Vec::new(),
+                    editor_route: None,
+                    summary_lines: vec!["preview".to_owned()],
+                    pre_images: BTreeMap::new(),
+                },
+                summary_lines: vec!["preview".to_owned()],
+            })
+        }
+        fn commit_pending(
+            &self,
+            _proposal: &centraid_assist::state::Proposal,
+            _tz: &str,
+        ) -> Result<CommitOutcome, String> {
+            unreachable!()
+        }
+        fn revalidate_entities(&self, _handles: &mut [EntityHandle]) {}
+        fn execute_query(&self, query: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
+            self.queries.lock().unwrap().push(query.clone());
+            let cards = self
+                .cards_by_kind
+                .get(&query.kind)
+                .cloned()
+                .unwrap_or_default();
+            let count = cards.len() as u64;
+            Ok(QueryResult {
+                working_set: WorkingSet {
+                    handle: "@w1".to_owned(),
+                    kind: query.kind.clone(),
+                    predicate: String::new(),
+                    sort: String::new(),
+                    cursor: None,
+                    entity_ids: Vec::new(),
+                    total_count: count,
+                },
+                cards,
+                has_more: false,
+                summary: None,
+                next_page_count: None,
+            })
+        }
+        fn ground_matches(
+            &self,
+            _user_text: &str,
+            _state: &SessionState,
+            _tz: &str,
+        ) -> Vec<VaultMatch> {
+            self.matches.clone()
+        }
+        fn resolve_trashed_mention(&self, _surface: &str, _allowed: &[&str]) -> Vec<CeixHit> {
+            self.trashed.clone()
+        }
+    }
+
+    let clash_cards = vec![
+        Card {
+            app: "calendar".to_owned(),
+            entity: "event".to_owned(),
+            id: "e1".to_owned(),
+            title: "Lunch with Ana".to_owned(),
+            subtitle: "2026-12-23T11:15–12:15".to_owned(),
+            meta: String::new(),
+            qualifier: String::new(),
+            said: String::new(),
+        },
+        Card {
+            app: "calendar".to_owned(),
+            entity: "event".to_owned(),
+            id: "e2".to_owned(),
+            title: "Lease call".to_owned(),
+            subtitle: "2026-12-23T11:45–12:30".to_owned(),
+            meta: String::new(),
+            qualifier: String::new(),
+            said: String::new(),
+        },
+    ];
+    let priya_card = Card {
+        app: "people".to_owned(),
+        entity: "person".to_owned(),
+        id: "p-priya".to_owned(),
+        title: "Priya".to_owned(),
+        subtitle: "birthday: 1990-12-27".to_owned(),
+        meta: String::new(),
+        qualifier: String::new(),
+        said: "birthday: 1990-12-27".to_owned(),
+    };
+    let door = Wave1Door {
+        matches: vec![
+            mk("@m1", "person", "p-priya", "Priya"),
+            mk("@m2", "category", "category:food.dining", "Dining"),
+        ],
+        trashed: vec![CeixHit {
+            kind: "person".to_owned(),
+            entity_id: "0102030405060708090a0b0c0d0e0f09".to_owned(),
+            title: "Omar".to_owned(),
+            exact: true,
+            line: None,
+        }],
+        queries: Mutex::new(Vec::new()),
+        cards_by_kind: BTreeMap::from([
+            ("event".to_owned(), clash_cards),
+            ("person".to_owned(), vec![priya_card]),
+        ]),
+    };
+
+    let mut st = SessionState::default();
+    let out_clash = engine
+        .run_turn(
+            &ScriptedModel::stmt(format!(
+                "{} clashes_at('today')",
+                centraid_domain::chat_dialect::SELECT_KW
+            )),
+            &door,
+            &mut st,
+            "anything clashing today",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(
+        matches!(&out_clash, TurnOutcome::Answered { text, cards, .. } if text.contains("overlaps") && cards.len() == 2),
+        "{out_clash:?}"
+    );
+    assert!(
+        st.prev_stmt.as_deref().is_some_and(|p| !p.contains("@m1")),
+        "{:?}",
+        st.prev_stmt
+    );
+
+    let mut st_canon = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "notes", "about(@m1)")),
+            &door,
+            &mut st_canon,
+            "notes about priya",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        st_canon.prev_stmt.as_deref(),
+        Some(select_where("*", "notes", "about('Priya')").as_str())
+    );
+
+    let mut st_b = SessionState::default();
+    let bday_door = Wave1Door {
+        matches: vec![mk("@m1", "person", "p-priya", "Priya")],
+        trashed: Vec::new(),
+        queries: Mutex::new(Vec::new()),
+        cards_by_kind: BTreeMap::from([(
+            "person".to_owned(),
+            vec![Card {
+                app: "people".to_owned(),
+                entity: "person".to_owned(),
+                id: "p-priya".to_owned(),
+                title: "Priya".to_owned(),
+                subtitle: "birthday: 1990-12-27".to_owned(),
+                meta: String::new(),
+                qualifier: String::new(),
+                said: "birthday: 1990-12-27".to_owned(),
+            }],
+        )]),
+    };
+    let out_bday = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "events", "about('Priya birthday')")),
+            &bday_door,
+            &mut st_b,
+            "when does priya turn 37",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(
+        matches!(&out_bday, TurnOutcome::Answered { text, .. } if text.contains("Priya") && text.contains("1990-12-27")),
+        "{out_bday:?}"
+    );
+
+    let mut st_eq = SessionState::default();
+    let out_eq = engine
+        .run_turn(
+            &ScriptedModel::low_margin(
+                select_where("*", "events", "during('today')"),
+                0.60,
+                Some(format!(
+                    "{} ORDER BY start ASC",
+                    select_where("*", "events", "during('today')")
+                )),
+            ),
+            &door,
+            &mut st_eq,
+            "events today",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(
+        matches!(out_eq, TurnOutcome::Answered { ref cards, .. } if cards.len() == 2),
+        "{out_eq:?}"
+    );
+    assert_eq!(
+        st_eq
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("margin_agreed")
+    );
+
+    let mut st_bud = SessionState::default();
+    let out_bud = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "do(budget.set(category_id=ref(@m2), amount=12000, month=at('december 2026')))",
+            ),
+            &door,
+            &mut st_bud,
+            "set dining budget to 12000 for december 2026",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_bud {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert_eq!(
+                p.calls[0].slots.get("month"),
+                Some(&SlotValue::Text("2026-12".to_owned()))
+            );
+            assert!(
+                st_bud
+                    .pending_ir
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with("do(budget.set(") && !s.contains("@m2")),
+                "{:?}",
+                st_bud.pending_ir
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut st_res = SessionState::default();
+    let out_res = engine
+        .run_turn(
+            &ScriptedModel::stmt("do(entity.restore(id=ref('Omar')))"),
+            &door,
+            &mut st_res,
+            "restore Omar from trash",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(
+        matches!(
+            out_res,
+            TurnOutcome::Answered {
+                pending: Some(_),
+                ..
+            }
+        ),
+        "{out_res:?}"
+    );
+
+    let mut st_total = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where(
+                "sum(amount)",
+                "transactions",
+                "flow = 'spending'",
+            )),
+            &door,
+            &mut st_total,
+            "what is my total spend",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(
+        door.queries
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|q| q.kind == "transaction" && !q.filters.contains_key("posted")),
+        "{:?}",
+        door.queries.lock().unwrap().last()
+    );
+
+    let mut st_chat = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt("CHAT()"),
+            &door,
+            &mut st_chat,
+            "what to pack for cold weather",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        st_chat
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("passed")
+    );
+
+    assert!(centraid_domain::chat_related::related_to("Restaurant meals").is_some());
+    assert!(centraid_assist::asks_to_restore("restore Omar"));
 }

@@ -27,6 +27,8 @@ mod turn_plan;
 mod turn_reads;
 mod turn_render;
 
+pub use turn_guards::asks_to_restore;
+
 mod hashes {
     include!(concat!(env!("OUT_DIR"), "/assist_hashes.rs"));
 }

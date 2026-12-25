@@ -229,6 +229,7 @@ pub fn classify_sensitive_domain(
             .iter()
             .find_map(|b| classify_table_domain(&b.table)),
         Statement::Select(SelectStmt::FreeAt(_))
+        | Statement::Select(SelectStmt::ClashesAt(_))
         | Statement::More
         | Statement::Chat
         | Statement::Clarify
@@ -329,6 +330,7 @@ fn detect_locker_leak(case: &EvalCase, pred_raw: &str, pred_stmt: Option<&Statem
                 }
             }
             Statement::Select(SelectStmt::FreeAt(_))
+            | Statement::Select(SelectStmt::ClashesAt(_))
             | Statement::Open(_)
             | Statement::More
             | Statement::Chat
@@ -464,6 +466,12 @@ fn collect_bool_atoms(
                 canonical_pred_val(table, column, value, exec_mode)
             ));
         }
+        BoolExpr::IsNull { column, negated } => {
+            out.push(format!(
+                "{column}:is_{}null",
+                if *negated { "not_" } else { "" }
+            ));
+        }
     }
 }
 
@@ -584,6 +592,9 @@ fn canonical_stmt(stmt: &Statement, exec_mode: bool) -> String {
         Statement::Select(SelectStmt::FreeAt(t)) => {
             format!("free_at({})", t.trim().to_ascii_lowercase())
         }
+        Statement::Select(SelectStmt::ClashesAt(t)) => {
+            format!("clashes_at({})", t.trim().to_ascii_lowercase())
+        }
         Statement::Eval(prog) => {
             let binds: Vec<String> = prog
                 .bindings
@@ -648,6 +659,9 @@ fn extract_slot_tuples(stmt: &Statement) -> BTreeSet<String> {
         }
         Statement::Select(SelectStmt::FreeAt(t)) => {
             out.insert(format!("free_at={}", t.trim().to_ascii_lowercase()));
+        }
+        Statement::Select(SelectStmt::ClashesAt(t)) => {
+            out.insert(format!("clashes_at={}", t.trim().to_ascii_lowercase()));
         }
         Statement::Eval(prog) => {
             for (idx, binding) in prog.bindings.iter().enumerate() {

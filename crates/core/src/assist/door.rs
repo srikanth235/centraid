@@ -716,6 +716,15 @@ impl CoreDoor {
                         && let Some(ent) = &pre_entity
                     {
                         ent.kind.clone()
+                    } else if command == "entity.restore"
+                        && pre_entity.is_none()
+                        && !step_id.is_empty()
+                        && let Some(ent) =
+                            super::query::trusted_entity(outer.connection(), &step_id)
+                                .ok()
+                                .flatten()
+                    {
+                        ent.kind
                     } else {
                         raw_kind.to_owned()
                     };
@@ -1336,6 +1345,20 @@ impl VaultDoor for CoreDoor {
         .unwrap_or_default()
     }
 
+    fn resolve_trashed_mention(&self, surface: &str, allowed_kinds: &[&str]) -> Vec<CeixHit> {
+        self.with(|v| {
+            v.read(|conn| {
+                Ok(super::query::resolve_trashed_mentions(
+                    conn,
+                    surface,
+                    allowed_kinds,
+                ))
+            })
+            .map_err(|e| e.to_string())?
+        })
+        .unwrap_or_default()
+    }
+
     fn ground_matches(
         &self,
         user_text: &str,
@@ -1730,7 +1753,7 @@ fn resolve_slots(
         {
             let guest_obj = |s: &str| -> Value {
                 let trimmed = s.trim();
-                if centraid_vault::id::try_parse_id_bytes(trimmed).is_some() {
+                if centraid_vault::id::parse_uuid_bytes(trimmed).is_some() {
                     serde_json::json!({ "person_id": trimmed })
                 } else if trimmed.contains('@') {
                     serde_json::json!({ "address": trimmed })

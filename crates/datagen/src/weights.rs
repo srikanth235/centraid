@@ -392,7 +392,8 @@ mod tests {
 
         for (user_text, target, has_focus) in samples {
             let lexed = LexedTurn::extract(user_text, &[], None);
-            let grammar = compile_gbnf(schema, &lexed, &[], has_focus, 0);
+            let focus_kind = has_focus.then_some("task");
+            let grammar = compile_gbnf(schema, &lexed, &[], focus_kind, &[]);
             assert!(
                 gbnf_accepts(&grammar, &target),
                 "GBNF rejected valid target for {user_text:?}: {target}"
@@ -413,7 +414,7 @@ mod tests {
         }
 
         let lexed = LexedTurn::extract("empty trash and create album", &[], None);
-        let grammar = compile_gbnf(schema, &lexed, &[], false, 0);
+        let grammar = compile_gbnf(schema, &lexed, &[], None, &[]);
         for bad in [
             "do(entity.empty_trash(due_only=true, due_only=true))",
             "do(container.create(title='Tahoe Trip'))",

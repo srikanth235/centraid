@@ -4,7 +4,7 @@ pub const SUBQUERY_ID_PREFIX: &str = "(SELECT id FROM ";
 pub const EVAL_KW: &str = "EVAL";
 pub const EVAL_PREFIX: &str = "EVAL ";
 
-pub const READS_SYNTAX_GUIDE: &str = "READS: SELECT cols|count(*)|sum|avg|min|max(col) FROM table [WHERE ...] [GROUP BY col] [ORDER BY col [ASC|DESC]] [LIMIT n] | SELECT free_at(t)";
+pub const READS_SYNTAX_GUIDE: &str = "READS: SELECT cols|count(*)|sum|avg|min|max(col) FROM tbl [WHERE ...] [GROUP BY col] [ORDER BY col [ASC|DESC]] [LIMIT n] | SELECT free_at|clashes_at(t); IS [NOT] NULL";
 pub const SCALAR_SYNTAX_GUIDE: &str = "CALC: [$1 = SELECT agg|date_col FROM tbl ...; [$2 = ...;]] EVAL expr (+ - * / %, n unit, expr in unit, today(), date(t), days(t), weekday(d))";
 pub const WRITES_SYNTAX_GUIDE: &str = "WRITES: do(op(k=v, ...), ...) up to 3 steps ($1/$2 refs, id=(SELECT id FROM ...), at(t), shift=interval 'N units').";
 

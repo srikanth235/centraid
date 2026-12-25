@@ -119,6 +119,13 @@ pub(crate) fn user_asks_all_time(text: &str) -> bool {
         || words.contains(" overall ")
         || words.contains(" so far ")
         || words.contains(" ever ")
+        || words.contains(" total spend ")
+        || words.contains(" total spent ")
+        || words.contains(" total cost ")
+        || words.contains(" total paid ")
+        || words.contains(" spent in total ")
+        || words.contains(" spent overall ")
+        || words.contains(" altogether ")
 }
 
 pub(crate) fn user_mentions_explicit_date(text: &str) -> bool {
@@ -960,7 +967,9 @@ fn collect_temporals(stmt: &Statement, out: &mut Vec<String>) {
         }
     }
     match stmt {
-        Statement::Select(SelectStmt::FreeAt(raw)) => out.push(raw.clone()),
+        Statement::Select(SelectStmt::FreeAt(raw) | SelectStmt::ClashesAt(raw)) => {
+            out.push(raw.clone());
+        }
         Statement::Select(SelectStmt::Table(t)) => walk_table(t, out),
         Statement::Eval(prog) => {
             for t in &prog.bindings {
@@ -1074,6 +1083,9 @@ fn temporal_is_grounded(spec: &TemporalSpec, words: &[String], spaced: &str, tod
                         || has_word("last")
                 }
                 RelShift::Next => !has_past_cue(spaced),
+                RelShift::AfterNext => {
+                    has(" after next ") || has(" following ") || has(" week after ")
+                }
             }
         }
         TemporalSpec::Period {
@@ -1096,6 +1108,10 @@ fn temporal_is_grounded(spec: &TemporalSpec, words: &[String], spaced: &str, tod
                 || (*unit == PeriodUnit::Month && has_month_num(words, next_month))
                 || (*unit == PeriodUnit::Year && has_word(&next_year))
         }
+        TemporalSpec::Period {
+            shift: RelShift::AfterNext,
+            ..
+        } => has(" after next ") || has(" following ") || has_future_cue(spaced),
         TemporalSpec::Weekday { day, part, .. } => {
             weekday_in_words(*day, words)
                 && part.is_none_or(|p| day_suffix_grounded(p, words, spaced))
@@ -1590,6 +1606,15 @@ fn dropped_vowel_4_eq(word: &str, cue: &str) -> bool {
     }
     let wb = word.as_bytes();
     let cb = cue.as_bytes();
+    if wb == &cb[..3]
+        && cb[3] == b'e'
+        && matches!(
+            cue,
+            "move" | "save" | "make" | "take" | "wipe" | "hide" | "file"
+        )
+    {
+        return true;
+    }
     if wb[0] != cb[0] || matches!(wb[1], b'a' | b'e' | b'i' | b'o' | b'u' | b'y') {
         return false;
     }
@@ -1619,7 +1644,7 @@ pub(crate) fn said_phrase(user_text: &str, phrase: &str) -> bool {
     normalize_spaced_words(user_text).contains(&normalize_spaced_words(phrase))
 }
 
-pub(crate) fn asks_to_restore(user_text: &str) -> bool {
+pub fn asks_to_restore(user_text: &str) -> bool {
     let spaced = normalize_spaced_words(user_text);
     [
         "restore",
@@ -1831,7 +1856,6 @@ pub(crate) fn has_slot_type_mismatch(steps: &[DoStep], user_text: &str, lexed: &
 pub(crate) fn is_live_internet_question(user_text: &str) -> bool {
     let spaced = normalize_spaced_words(user_text);
     const LIVE_CUES: &[&str] = &[
-        " weather ",
         " forecast ",
         " temperature outside ",
         " going to rain ",
@@ -1849,7 +1873,25 @@ pub(crate) fn is_live_internet_question(user_text: &str) -> bool {
         " score of the game ",
         " who is winning ",
     ];
-    LIVE_CUES.iter().any(|c| spaced.contains(c))
+    if LIVE_CUES.iter().any(|c| spaced.contains(c)) {
+        return true;
+    }
+    if spaced.contains(" weather ") {
+        const GENERAL_ADVICE: &[&str] = &[
+            " tip ",
+            " tips ",
+            " pack ",
+            " packing ",
+            " wear ",
+            " clothes ",
+            " clothing ",
+            " explain ",
+            " what is ",
+            " why does ",
+        ];
+        return !GENERAL_ADVICE.iter().any(|c| spaced.contains(c));
+    }
+    false
 }
 
 #[cfg(test)]

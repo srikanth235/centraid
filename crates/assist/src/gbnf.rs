@@ -1,21 +1,112 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::exec::reference_accepts;
+use crate::ground::VaultMatch;
 use crate::lex::LexedTurn;
 use crate::manifest::{ActionCard, FieldType};
 use crate::schema::{AssistSchema, ColType, canonicalize_action_fields, supports_bulk_subquery};
 use crate::temporal::gbnf_temporal_rules_with_nums;
 use crate::turn_guards::month_name_for_num;
 
+#[derive(Default)]
+struct HandlePools {
+    refs: BTreeMap<(bool, Vec<u8>), String>,
+    abouts: BTreeMap<Vec<u8>, String>,
+    rules: Vec<String>,
+}
+
+impl HandlePools {
+    fn intern_ref(&mut self, handles: Vec<u8>, allow_it: bool) -> String {
+        if handles.is_empty() && !allow_it {
+            return "ref-str".to_owned();
+        }
+        let key = (allow_it, handles);
+        if let Some(name) = self.refs.get(&key) {
+            return name.clone();
+        }
+        let name = format!("ref-s{}", self.refs.len() + 1);
+        let mut alts = vec!["sql-str".to_owned()];
+        for idx in &key.1 {
+            alts.push(gbnf_str(&format!("@m{idx}")));
+        }
+        if key.0 {
+            alts.push("\"it\"".to_owned());
+        }
+        self.rules
+            .push(format!("{name} ::= \"ref(\" ({}) \")\"", alts.join(" | ")));
+        self.refs.insert(key, name.clone());
+        name
+    }
+
+    fn intern_about(&mut self, handles: Vec<u8>) -> String {
+        if handles.is_empty() {
+            return "sql-str".to_owned();
+        }
+        if let Some(name) = self.abouts.get(&handles) {
+            return name.clone();
+        }
+        let name = format!("about-s{}", self.abouts.len() + 1);
+        let mut alts = vec!["sql-str".to_owned()];
+        for idx in &handles {
+            alts.push(gbnf_str(&format!("@m{idx}")));
+        }
+        self.rules.push(format!("{name} ::= {}", alts.join(" | ")));
+        self.abouts.insert(handles, name.clone());
+        name
+    }
+}
+
+fn kind_matches(candidate: &str, expected: &str) -> bool {
+    candidate == expected
+        || matches!(
+            (expected, candidate),
+            ("transaction", "txn")
+                | ("txn", "transaction")
+                | ("list", "task_list")
+                | ("task_list", "list")
+        )
+}
+
+fn about_accepts(table_kind: &str, match_kind: &str) -> bool {
+    match table_kind {
+        "vault" => true,
+        "transaction" | "budget" => matches!(
+            match_kind,
+            "transaction" | "txn" | "category" | "account" | "person" | "place"
+        ),
+        "photo" => matches!(match_kind, "photo" | "album" | "place" | "person"),
+        "event" => matches!(match_kind, "event" | "place" | "person"),
+        "task" => matches!(
+            match_kind,
+            "task" | "task_list" | "list" | "person" | "place"
+        ),
+        "note" => matches!(match_kind, "note" | "notebook" | "person" | "place"),
+        "document" => matches!(match_kind, "document" | "folder" | "person" | "place"),
+        "person" => matches!(match_kind, "person" | "place"),
+        other => kind_matches(match_kind, other),
+    }
+}
+
+fn matching_handles(matches: &[VaultMatch], pred: impl Fn(&str) -> bool) -> Vec<u8> {
+    matches
+        .iter()
+        .take(8)
+        .enumerate()
+        .filter_map(|(i, m)| pred(&m.kind).then_some((i + 1) as u8))
+        .collect()
+}
+
 #[must_use]
 pub fn compile_gbnf(
     schema: &AssistSchema,
     lexed: &LexedTurn,
     extra_actions: &[ActionCard],
-    has_focus: bool,
-    match_count: usize,
+    focus_kind: Option<&str>,
+    matches: &[VaultMatch],
 ) -> String {
     let mut rules = Vec::new();
     let mut root_alts = Vec::new();
+    let mut pools = HandlePools::default();
 
     let mut owned_extras: Vec<ActionCard> = extra_actions
         .iter()
@@ -85,25 +176,7 @@ pub fn compile_gbnf(
     push_during_lit_rules(lexed, &mut rules);
     rules.push(r#"sql-str ::= "'" [^'\n\r\\{}]+ "'""#.to_owned());
     rules.push(r#"str-list ::= "[" sql-str (", " sql-str)* "]""#.to_owned());
-    let capped_matches = match_count.min(8);
-    let mut ref_alts = vec!["sql-str"];
-    if capped_matches > 0 {
-        let mh_alts: Vec<String> = (1..=capped_matches)
-            .map(|i| gbnf_str(&format!("@m{i}")))
-            .collect();
-        rules.push(format!("match-handle ::= {}", mh_alts.join(" | ")));
-        rules.push("about-arg ::= sql-str | match-handle".to_owned());
-        ref_alts.push("match-handle");
-    } else {
-        rules.push("about-arg ::= sql-str".to_owned());
-    }
-    if has_focus {
-        ref_alts.push("\"it\"");
-    }
-    rules.push(format!(
-        "ref-expr ::= \"ref(\" ({}) \")\"",
-        ref_alts.join(" | ")
-    ));
+    rules.push(r#"ref-str ::= "ref(" sql-str ")""#.to_owned());
     rules.push(r#"at-expr ::= "at(" at-temporal-lit ")""#.to_owned());
     rules.push(r#"bool-lit ::= "true" | "false""#.to_owned());
     rules.push(r#"cmp-eq ::= " = " | " != ""#.to_owned());
@@ -118,7 +191,7 @@ pub fn compile_gbnf(
 
     let sel_prefix = gbnf_str(centraid_domain::chat_dialect::SELECT_PREFIX);
     rules.push(format!(
-        r#"free-at-select ::= {sel_prefix} "free_at(" during-lit ")""#,
+        r#"free-at-select ::= {sel_prefix} ("free_at(" during-lit ")" | "clashes_at(" during-lit ")")"#,
     ));
 
     let mut table_select_alts = Vec::new();
@@ -130,7 +203,7 @@ pub fn compile_gbnf(
         let tid = &table.name;
         let rid = gbnf_rule_id(tid);
         let sel_cols = build_select_cols_rule(table);
-        let where_rules = build_where_rules(table, &mut enum_pool);
+        let where_rules = build_where_rules(table, &mut enum_pool, focus_kind, matches, &mut pools);
         rules.extend(where_rules);
         rules.push(format!("cols-{rid} ::= {sel_cols}"));
 
@@ -255,15 +328,23 @@ pub fn compile_gbnf(
                 let r1 = format!("do-s1-{idx}");
                 let r2 = format!("do-s2-{idx}");
                 let r3 = format!("do-s3-{idx}");
-                build_do_rule_indexed(&r1, idx, card, 0, bulk, lexed, &mut rules);
-                build_do_rule_indexed(&r2, idx, card, 1, bulk, lexed, &mut rules);
-                build_do_rule_indexed(&r3, idx, card, 2, bulk, lexed, &mut rules);
+                build_do_rule_indexed(
+                    &r1, idx, card, 0, bulk, lexed, focus_kind, matches, &mut pools, &mut rules,
+                );
+                build_do_rule_indexed(
+                    &r2, idx, card, 1, bulk, lexed, focus_kind, matches, &mut pools, &mut rules,
+                );
+                build_do_rule_indexed(
+                    &r3, idx, card, 2, bulk, lexed, focus_kind, matches, &mut pools, &mut rules,
+                );
                 s1_alts.push(r1);
                 s2_alts.push(r2);
                 s3_alts.push(r3);
             } else {
                 let r = format!("do-op-{idx}");
-                build_do_rule_indexed(&r, idx, card, 0, bulk, lexed, &mut rules);
+                build_do_rule_indexed(
+                    &r, idx, card, 0, bulk, lexed, focus_kind, matches, &mut pools, &mut rules,
+                );
                 s1_alts.push(r.clone());
                 s2_alts.push(r.clone());
                 s3_alts.push(r);
@@ -290,6 +371,7 @@ pub fn compile_gbnf(
         root_alts.push("open-call");
     }
 
+    rules.extend(pools.rules);
     root_alts.push(r#""MORE()""#);
     root_alts.push(r#""CHAT()""#);
     root_alts.push(r#""CLARIFY()""#);
@@ -363,7 +445,7 @@ pub(crate) fn build_select_cols_rule(table: &crate::schema::TableDef) -> String 
 
     let _ = tid;
     format!(
-        "\"*\" | ({items} (\", \" {items})*)",
+        "\"*\" | ({items} (\", \" {items})?)",
         items = format!("({})", item_alts.join(" | "))
     )
 }
@@ -411,9 +493,12 @@ fn push_eval_expr_rules(suffix: &str, regs: &[&str], rules: &mut Vec<String>) {
     ));
 }
 
-pub(crate) fn build_where_rules(
+fn build_where_rules(
     table: &crate::schema::TableDef,
     enum_pool: &mut BTreeSet<(String, Vec<String>)>,
+    focus_kind: Option<&str>,
+    matches: &[VaultMatch],
+    pools: &mut HandlePools,
 ) -> Vec<String> {
     let rid = gbnf_rule_id(&table.name);
     let mut atoms = Vec::new();
@@ -421,10 +506,18 @@ pub(crate) fn build_where_rules(
         atoms.push("\"during(\" during-lit \")\"".to_owned());
     }
     if table.searchable {
-        atoms.push("\"about(\" about-arg \")\"".to_owned());
-        atoms.push("\"NOT about(\" about-arg \")\"".to_owned());
-        atoms.push("ref-expr".to_owned());
-        atoms.push("\"NOT \" ref-expr".to_owned());
+        let about_handles = matching_handles(matches, |mk| about_accepts(&table.kind_id, mk));
+        let about_rule = pools.intern_about(about_handles);
+        let tbl_handles = matching_handles(matches, |mk| {
+            table.kind_id == "vault" || kind_matches(mk, &table.kind_id)
+        });
+        let tbl_allow_it = focus_kind
+            .is_some_and(|fk| table.kind_id == "vault" || kind_matches(fk, &table.kind_id));
+        let tbl_ref_rule = pools.intern_ref(tbl_handles, tbl_allow_it);
+        atoms.push(format!("\"about(\" {about_rule} \")\""));
+        atoms.push(format!("\"NOT about(\" {about_rule} \")\""));
+        atoms.push(tbl_ref_rule.clone());
+        atoms.push(format!("\"NOT \" {tbl_ref_rule}"));
     }
     for col in &table.columns {
         match col.ty {
@@ -440,6 +533,10 @@ pub(crate) fn build_where_rules(
             }
             ColType::Date => {
                 atoms.push(format!("{} cmp-ord at-expr", gbnf_str(&col.name)));
+                atoms.push(format!(
+                    "{} (\" IS NULL\" | \" IS NOT NULL\")",
+                    gbnf_str(&col.name)
+                ));
             }
             ColType::Money => {
                 atoms.push(format!("{} cmp-ord money-lit", gbnf_str(&col.name)));
@@ -450,8 +547,15 @@ pub(crate) fn build_where_rules(
             ColType::Text => {
                 atoms.push(format!("{} cmp-eq sql-str", gbnf_str(&col.name)));
             }
-            ColType::LinkRef(_) => {
-                atoms.push(format!("{} \" = \" ref-expr", gbnf_str(&col.name)));
+            ColType::LinkRef(target_kind) => {
+                let link_handles = matching_handles(matches, |mk| kind_matches(mk, target_kind));
+                let link_allow_it = focus_kind.is_some_and(|fk| kind_matches(fk, target_kind));
+                let link_ref_rule = pools.intern_ref(link_handles, link_allow_it);
+                atoms.push(format!("{} \" = \" {link_ref_rule}", gbnf_str(&col.name)));
+                atoms.push(format!(
+                    "{} (\" IS NULL\" | \" IS NOT NULL\")",
+                    gbnf_str(&col.name)
+                ));
             }
             ColType::Enum(_) => {}
         }
@@ -466,13 +570,17 @@ pub(crate) fn build_where_rules(
     vec![atom_rule, and_rule, or_rule]
 }
 
-pub(crate) fn build_do_rule_indexed(
+#[allow(clippy::too_many_arguments)]
+fn build_do_rule_indexed(
     rule_name: &str,
     card_idx: usize,
     card: &ActionCard,
     step_idx: usize,
     bulk: bool,
     lexed: &LexedTurn,
+    focus_kind: Option<&str>,
+    matches: &[VaultMatch],
+    pools: &mut HandlePools,
     rules: &mut Vec<String>,
 ) {
     if card.fields.is_empty() {
@@ -486,7 +594,9 @@ pub(crate) fn build_do_rule_indexed(
     let mut req_parts = Vec::new();
     let mut opt_parts = Vec::new();
     for (f_idx, f) in card.fields.iter().enumerate() {
-        let val_rule = do_field_value_rule(card_idx, f_idx, f, step_idx, bulk, lexed);
+        let val_rule = do_field_value_rule(
+            &card.op, card_idx, f_idx, f, step_idx, bulk, lexed, focus_kind, matches, pools,
+        );
         let pair = format!("{} \"=\" {val_rule}", gbnf_str(&f.name));
         if f.required {
             req_parts.push(pair);
@@ -542,13 +652,18 @@ pub(crate) fn build_do_rule_indexed(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn do_field_value_rule(
+    op: &str,
     card_idx: usize,
     f_idx: usize,
     field: &crate::manifest::FieldCard,
     step_idx: usize,
     bulk: bool,
     lexed: &LexedTurn,
+    focus_kind: Option<&str>,
+    matches: &[VaultMatch],
+    pools: &mut HandlePools,
 ) -> String {
     if field.name == "shift" {
         return "interval-lit".to_owned();
@@ -594,7 +709,10 @@ fn do_field_value_rule(
             format!("({})", alts.join(" | "))
         }
         FieldType::EntityRef | FieldType::Set => {
-            let mut alts = vec!["ref-expr".to_owned()];
+            let handles = matching_handles(matches, |mk| reference_accepts(op, &field.name, mk));
+            let allow_it = focus_kind.is_some_and(|fk| reference_accepts(op, &field.name, fk));
+            let ref_rule = pools.intern_ref(handles, allow_it);
+            let mut alts = vec![ref_rule];
             if step_idx >= 1 {
                 alts.push("\"$1\"".to_owned());
             }
@@ -604,7 +722,11 @@ fn do_field_value_rule(
             if bulk && (field.name == "id" || field.name == "ids") {
                 alts.push("id-subquery".to_owned());
             }
-            format!("({})", alts.join(" | "))
+            if alts.len() == 1 {
+                alts.pop().unwrap()
+            } else {
+                format!("({})", alts.join(" | "))
+            }
         }
     }
 }
@@ -636,7 +758,25 @@ mod tests {
     fn gbnf_compiles_with_valid_rules_and_root() {
         let schema = AssistSchema::compiled();
         let lexed = LexedTurn::extract("what is 18 percent of 2450", &[], None);
-        let gbnf = compile_gbnf(schema, &lexed, &[], false, 2);
+        let matches = vec![
+            VaultMatch {
+                handle: "@m1".to_owned(),
+                kind: "person".to_owned(),
+                entity_id: "p1".to_owned(),
+                title: "Ada".to_owned(),
+                detail: String::new(),
+                overlap_words: Vec::new(),
+            },
+            VaultMatch {
+                handle: "@m2".to_owned(),
+                kind: "album".to_owned(),
+                entity_id: "a1".to_owned(),
+                title: "Goa".to_owned(),
+                detail: String::new(),
+                overlap_words: Vec::new(),
+            },
+        ];
+        let gbnf = compile_gbnf(schema, &lexed, &[], None, &matches);
         assert!(gbnf.contains("root ::="));
         assert!(gbnf.contains("select-tasks ::="));
         assert!(gbnf.contains("eval-stmt ::="));
@@ -644,8 +784,11 @@ mod tests {
         assert!(gbnf.contains("temporal-lit ::="));
         assert!(gbnf.contains("interval-lit ::="));
         assert!(gbnf.contains("limit-lit ::="));
-        assert!(gbnf.contains("match-handle ::= \"@m1\" | \"@m2\""));
-        assert!(gbnf.contains("\"NOT about(\" about-arg \")\""));
+        assert!(gbnf.contains("clashes_at("));
+        assert!(gbnf.contains("\" IS NULL\" | \" IS NOT NULL\""));
+        assert!(gbnf.contains("\"NOT about(\" about-s"));
+        assert!(gbnf.contains("\"@m1\""));
+        assert!(gbnf.contains("\"@m2\""));
         assert!(gbnf.contains("\"18\""));
         assert!(gbnf.contains("\"2450\""));
     }

@@ -273,6 +273,7 @@ pub struct SessionState {
     pub active_page: Option<String>,
     pub focus_entity: Option<EntityHandle>,
     pub pending_proposal: Option<Proposal>,
+    pub pending_ir: Option<String>,
     pub proposal_choices: Vec<crate::result::Chip>,
     pub last_undo_summary: Option<String>,
     pub last_undo_calls: Vec<ActCall>,
@@ -344,6 +345,7 @@ impl SessionState {
             focus_entity: checkpoint.focus_entity,
             working_sets: checkpoint.working_sets,
             pending_proposal: None,
+            pending_ir: None,
             proposal_choices: Vec::new(),
             last_undo_summary: checkpoint.last_undo_summary,
             last_undo_calls: checkpoint.last_undo_calls,
@@ -529,6 +531,7 @@ impl SessionState {
             self.push_salient(entity);
         }
         self.pending_proposal = None;
+        self.pending_ir = None;
         self.proposal_choices.clear();
         self.last_undo_calls.clear();
         self.last_undo_summary = Some(truncate_chars(&undo_summary, 120));
@@ -542,6 +545,7 @@ impl SessionState {
     pub fn retract_pending(&mut self) -> bool {
         let had = self.pending_proposal.is_some();
         self.pending_proposal = None;
+        self.pending_ir = None;
         self.proposal_choices.clear();
         had
     }

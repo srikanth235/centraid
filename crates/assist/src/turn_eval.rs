@@ -51,7 +51,7 @@ pub(crate) fn eval_temporal_filter(raw: &str, now: &Zoned) -> Result<(String, St
 pub(crate) fn check_number_provenance(stmt: &Statement, lexed: &LexedTurn) -> Option<String> {
     let mut bad = Vec::new();
     match stmt {
-        Statement::Select(SelectStmt::FreeAt(_)) => {}
+        Statement::Select(SelectStmt::FreeAt(_) | SelectStmt::ClashesAt(_)) => {}
         Statement::Select(SelectStmt::Table(t)) => {
             collect_unproven_table_numbers(t, lexed, &mut bad);
         }

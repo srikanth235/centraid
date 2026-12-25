@@ -88,7 +88,7 @@ fn runtime_added_and_mutated_action_cards_pass_prompt_gbnf_and_validation_withou
     );
 
     let schema = AssistSchema::compiled().with_extra_actions(&extras);
-    let gbnf = compile_gbnf(AssistSchema::compiled(), &lexed, &extras, false, 0);
+    let gbnf = compile_gbnf(AssistSchema::compiled(), &lexed, &extras, None, &[]);
     assert!(gbnf.contains("vehicle.log_service("), "{gbnf}");
     assert!(gbnf.contains("\"oil_change\""), "{gbnf}");
 

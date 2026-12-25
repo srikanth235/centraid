@@ -169,11 +169,11 @@ impl AssistSchema {
 
         let mut lines = vec![
             "<|im_start|>system".to_owned(),
-            "Translate the user message into one Centraid statement. Never invent columns, ops, or values. Emit CLARIFY() when the request is ambiguous, missing a target/date, or unsupported."
+            "Translate to one Centraid statement. Never invent columns, ops, or values. Emit CLARIFY() if ambiguous, missing target/date, or unsupported."
                 .to_owned(),
             centraid_domain::chat_dialect::READS_SYNTAX_GUIDE.to_owned(),
             centraid_domain::chat_dialect::SCALAR_SYNTAX_GUIDE.to_owned(),
-            "PREDICATES: during(t) primary date, about('text'|@mN) fuzzy match, NOT about('text'|@mN) exclude, ref('name'|@mN|it) exact item, NOT ref('name'|@mN). Use @mN from MATCHES when an item fits; ignore unrelated MATCHES. Use 'last monday' for past weekdays, 'day after tomorrow', 'this year', 'overdue'."
+            "PREDICATES: during(t), about('text'|@mN), NOT about('text'|@mN), ref('name'|@mN|it), NOT ref('name'|@mN). Use fitting @mN; ignore unrelated MATCHES. Dates: 'last monday', 'day after tomorrow', 'this year', 'overdue'."
                 .to_owned(),
             centraid_domain::chat_dialect::WRITES_SYNTAX_GUIDE.to_owned(),
             "OTHER: OPEN(\"id\") | MORE() | CHAT() | CLARIFY() | UNDO() | CANCEL()".to_owned(),
@@ -268,6 +268,9 @@ fn table_from_kind(kind: &ChatKind) -> TableDef {
             push_col(col_name.to_owned(), ColType::LinkRef(link.kind), None);
         }
     }
+    if matches!(kind.id, "photo" | "event") {
+        push_col("at_place".to_owned(), ColType::LinkRef("place"), None);
+    }
 
     let searchable = kind.id != "daily_figure";
 
@@ -322,6 +325,7 @@ fn executable_link_col_name(kind_id: &str, via: &str, target_kind: &str) -> Opti
         ("document", "folder_column", "folder") => Some("in_folder"),
         ("note", "entry", "notebook") => Some("in_notebook"),
         ("photo", "entry", "album") => Some("in_album"),
+        ("photo", "depicts", "person") => Some("with_person"),
         _ => None,
     }
 }

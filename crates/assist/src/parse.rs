@@ -275,11 +275,26 @@ fn parse_direct_unit_conversion(question: &str) -> Option<EvalExpr> {
     })
 }
 
+fn strip_ordinal_day(tok: &str) -> Option<&str> {
+    let trimmed = tok
+        .strip_suffix("st")
+        .or_else(|| tok.strip_suffix("nd"))
+        .or_else(|| tok.strip_suffix("rd"))
+        .or_else(|| tok.strip_suffix("th"))
+        .unwrap_or(tok);
+    (!trimmed.is_empty()
+        && trimmed.len() <= 2
+        && trimmed.bytes().all(|b| b.is_ascii_digit())
+        && trimmed.parse::<u8>().is_ok_and(|d| (1..=31).contains(&d)))
+    .then_some(trimmed)
+}
+
 fn normalize_calc_temporal(raw: &str) -> Option<String> {
     let cleaned = raw
         .trim()
         .replace(['\'', '’'], "")
         .replace(" the ", " ")
+        .replace(" of ", " ")
         .trim()
         .to_owned();
     let stripped = cleaned
@@ -292,7 +307,40 @@ fn normalize_calc_temporal(raw: &str) -> Option<String> {
         "new years eve" | "new year eve" => "new years eve".to_owned(),
         "christmas day" => "christmas".to_owned(),
         "valentines" | "valentine day" => "valentines day".to_owned(),
-        other => other.to_owned(),
+        other => {
+            let parts: Vec<&str> = other.split_whitespace().collect();
+            match parts.as_slice() {
+                [day_raw, month]
+                    if crate::temporal::parse_month_name(month).is_some()
+                        && strip_ordinal_day(day_raw).is_some() =>
+                {
+                    format!("{month} {}", strip_ordinal_day(day_raw).unwrap())
+                }
+                [day_raw, month, year]
+                    if crate::temporal::parse_month_name(month).is_some()
+                        && strip_ordinal_day(day_raw).is_some()
+                        && year.len() == 4
+                        && year.bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    format!("{month} {} {year}", strip_ordinal_day(day_raw).unwrap())
+                }
+                [month, day_raw]
+                    if crate::temporal::parse_month_name(month).is_some()
+                        && strip_ordinal_day(day_raw).is_some() =>
+                {
+                    format!("{month} {}", strip_ordinal_day(day_raw).unwrap())
+                }
+                [month, day_raw, year]
+                    if crate::temporal::parse_month_name(month).is_some()
+                        && strip_ordinal_day(day_raw).is_some()
+                        && year.len() == 4
+                        && year.bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    format!("{month} {} {year}", strip_ordinal_day(day_raw).unwrap())
+                }
+                _ => other.to_owned(),
+            }
+        }
     };
     let spec = TemporalSpec::parse(&normalized).ok()?;
     match spec {
@@ -334,6 +382,19 @@ fn normalize_calc_temporal(raw: &str) -> Option<String> {
 }
 
 fn parse_direct_date_math(question: &str) -> Option<EvalExpr> {
+    if let Some(target) = [
+        "what day of the week is ",
+        "which day of the week is ",
+        "what weekday is ",
+        "which weekday is ",
+        "what day is ",
+    ]
+    .iter()
+    .find_map(|p| question.strip_prefix(p))
+    {
+        let date_str = normalize_calc_temporal(target)?;
+        return Some(EvalExpr::Weekday(Box::new(EvalExpr::DateOf(date_str))));
+    }
     let q = ["how many ", "calculate ", "what is ", "what's "]
         .iter()
         .find_map(|p| question.strip_prefix(p))
@@ -414,7 +475,7 @@ pub fn parse_statement(input: &str) -> Result<Statement, ParseError> {
 
 pub fn validate_statement(stmt: &Statement, schema: &AssistSchema) -> Result<(), ParseError> {
     match stmt {
-        Statement::Select(SelectStmt::FreeAt(t)) => {
+        Statement::Select(SelectStmt::FreeAt(t) | SelectStmt::ClashesAt(t)) => {
             TemporalSpec::parse(t).map_err(|e| ParseError::Schema(e.to_string()))?;
             Ok(())
         }
@@ -671,6 +732,23 @@ fn validate_bool_expr(expr: &BoolExpr, table: &crate::schema::TableDef) -> Resul
         BoolExpr::And(a, b) | BoolExpr::Or(a, b) => {
             validate_bool_expr(a, table)?;
             validate_bool_expr(b, table)
+        }
+        BoolExpr::IsNull { column, .. } => {
+            let cdef = table
+                .columns
+                .iter()
+                .find(|c| c.name == *column)
+                .ok_or_else(|| {
+                    ParseError::Schema(format!("unknown column `{column}` on `{}`", table.name))
+                })?;
+            if matches!(cdef.ty, ColType::Date | ColType::LinkRef(_) | ColType::Text) {
+                Ok(())
+            } else {
+                Err(ParseError::Schema(format!(
+                    "column `{}.{column}` does not support IS NULL",
+                    table.name
+                )))
+            }
         }
         BoolExpr::Cmp { column, op, value } => {
             let cdef = table
@@ -976,6 +1054,13 @@ impl<'a> Parser<'a> {
             self.expect_char(')')?;
             return Ok(SelectStmt::FreeAt(t));
         }
+        if self.starts_with_ci_kw("clashes_at") {
+            self.eat_kw("clashes_at");
+            self.expect_char('(')?;
+            let t = self.parse_single_str()?;
+            self.expect_char(')')?;
+            return Ok(SelectStmt::ClashesAt(t));
+        }
 
         let table_sel = self.parse_table_select_body()?;
         Ok(SelectStmt::Table(Box::new(table_sel)))
@@ -1126,6 +1211,14 @@ impl<'a> Parser<'a> {
         }
 
         let col = self.parse_ident()?;
+        if self.eat_kw("IS") {
+            let negated = self.eat_kw("NOT");
+            self.expect_kw("NULL")?;
+            return Ok(BoolExpr::IsNull {
+                column: col,
+                negated,
+            });
+        }
         let op = self.parse_cmp_op()?;
         let val = self.parse_pred_value()?;
         Ok(BoolExpr::Cmp {

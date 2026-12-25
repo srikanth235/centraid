@@ -251,19 +251,51 @@ pub(crate) fn requested_person_details(
     cols: &[SelectItem],
 ) -> Option<String> {
     let u = user_text.to_ascii_lowercase();
-    let has_word = |words: &[&str]| {
-        u.split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|w| words.contains(&w))
+    let words: Vec<&str> = u
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has_word = |targets: &[&str]| words.iter().any(|w| targets.contains(w));
+    let has_fuzzy = |targets: &[&str]| {
+        words.iter().any(|w| {
+            targets
+                .iter()
+                .any(|t| crate::turn_guards::fuzzy_word_eq(w, t))
+        })
     };
     let has_col = |name: &str| {
         cols.iter()
             .any(|c| matches!(c, SelectItem::Column(col) if col == name))
     };
-    let wants_email = has_col("email") || has_word(&["email", "mail"]);
-    let wants_phone = has_col("phone") || has_word(&["phone", "mobile", "cell", "number"]);
-    let wants_birthday = has_col("birthday") || has_word(&["birthday", "bday", "birth"]);
-    let wants_address = has_col("address") || has_word(&["address"]);
-    if !(wants_email || wants_phone || wants_birthday || wants_address) {
+    let wants_email = has_col("email") || has_word(&["email", "mail"]) || has_fuzzy(&["email"]);
+    let wants_phone = has_col("phone")
+        || has_word(&[
+            "phone", "mobile", "cell", "number", "digits", "call", "reach", "contact",
+        ])
+        || has_fuzzy(&["phone", "mobile", "number"]);
+    let wants_birthday = has_col("birthday")
+        || has_word(&["birthday", "bday", "birth", "born", "turn", "turns", "age"])
+        || (has_word(&["big"]) && has_word(&["day"]))
+        || has_fuzzy(&["birthday"]);
+    let wants_address = has_col("address")
+        || has_word(&["address", "live", "lives", "living", "city", "home"])
+        || has_fuzzy(&["address"]);
+    let wants_org = has_col("org")
+        || has_word(&[
+            "company",
+            "org",
+            "organization",
+            "organisation",
+            "employer",
+            "firm",
+            "work",
+            "works",
+            "working",
+            "clinic",
+            "studio",
+            "hospital",
+        ]);
+    if !(wants_email || wants_phone || wants_birthday || wants_address || wants_org) {
         return None;
     }
     let said = strip_wiki_links(&card.said);
@@ -272,10 +304,17 @@ pub(crate) fn requested_person_details(
         .map(str::trim)
         .filter(|seg| {
             let l = seg.to_ascii_lowercase();
+            let is_contact_or_meta = l.contains("email")
+                || l.contains('@')
+                || l.contains("phone")
+                || l.contains("birthday")
+                || l.contains("address")
+                || l.starts_with("last contact:");
             (wants_email && (l.contains("email") || l.contains('@')))
                 || (wants_phone && l.contains("phone"))
                 || (wants_birthday && l.contains("birthday"))
                 || (wants_address && l.contains("address"))
+                || (wants_org && !seg.is_empty() && !is_contact_or_meta)
         })
         .collect();
     if picked.is_empty() {

@@ -85,6 +85,23 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
             filter(kind, "in_album", "01890000-0000-7000-8000-000000000001"),
         ));
         out.push(("in_album title".into(), filter(kind, "in_album", "Goa")));
+        out.push((
+            "in_album null".into(),
+            filter(kind, "in_album_null", "true"),
+        ));
+        out.push((
+            "at_place id".into(),
+            filter(kind, "at_place", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push(("at_place title".into(), filter(kind, "at_place", "Goa")));
+        out.push((
+            "with_person id".into(),
+            filter(kind, "with_person", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push((
+            "with_person title".into(),
+            filter(kind, "with_person", "Ada"),
+        ));
     }
     if kind.id == "note" {
         out.push((
@@ -120,6 +137,11 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
             "with_person title".into(),
             filter(kind, "with_person", "Ada"),
         ));
+        out.push((
+            "at_place id".into(),
+            filter(kind, "at_place", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push(("at_place title".into(), filter(kind, "at_place", "Goa")));
     }
     if kind.id == "daily_figure" {
         let mut weighed = filter(kind, "metric", "weight_kg");
@@ -134,6 +156,7 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
         due.fields
             .extend(filter(kind, "due_before", "2026-11-05").fields);
         out.push(("open and due by".into(), due));
+        out.push(("due null".into(), filter(kind, "due_null", "true")));
         out.push((
             "in_list id".into(),
             filter(kind, "in_list", "01890000-0000-7000-8000-000000000001"),

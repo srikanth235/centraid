@@ -262,6 +262,10 @@ pub trait VaultDoor: Send + Sync {
         Vec::new()
     }
 
+    fn resolve_trashed_mention(&self, _surface: &str, _allowed_kinds: &[&str]) -> Vec<CeixHit> {
+        Vec::new()
+    }
+
     fn ground_matches(
         &self,
         _user_text: &str,
@@ -546,7 +550,10 @@ impl TurnEngine {
             .collect();
         let extra_actions = self.runtime_extra_actions();
         let ocr_active = state.active_ocr_lines();
-        let pending_summary = state.pending_proposal.as_ref().map(|p| p.op.as_str());
+        let pending_summary = state
+            .pending_ir
+            .as_deref()
+            .or_else(|| state.pending_proposal.as_ref().map(|p| p.op.as_str()));
         let ctx = PromptContext {
             today_line: &today_line,
             prev_stmt: state.prev_stmt.as_deref(),
@@ -566,8 +573,8 @@ impl TurnEngine {
             &self.schema,
             &lexed,
             &extra_actions,
-            active_focus.is_some(),
-            ground_matches.len(),
+            active_focus.as_ref().map(|(k, _)| k.as_str()),
+            &ground_matches,
         );
         let lora_mode = if model.has_adapter() {
             LoraMode::On
@@ -716,7 +723,8 @@ impl TurnEngine {
         let prev_stmt_before = state.prev_stmt.clone();
         if matches!(
             stmt,
-            Statement::Select(SelectStmt::FreeAt(_)) | Statement::Eval(_)
+            Statement::Select(SelectStmt::FreeAt(_) | SelectStmt::ClashesAt(_))
+                | Statement::Eval(_)
         ) && ungrounded_temporal(
             &stmt,
             user_text,
@@ -740,9 +748,9 @@ impl TurnEngine {
             return Ok(outcome);
         }
 
-        if !matches!(stmt, Statement::Clarify) {
-            state.prev_stmt = Some(stmt.to_string());
-        }
+        let canonical_stmt =
+            canonicalize_stmt_for_history(&stmt, &ground_matches, active_focus.as_ref());
+        let canonical_ir = canonical_stmt.to_string();
         trace.selected_ir = Some(stmt.to_string());
 
         let mut guard_status = Some("passed".to_owned());
@@ -766,6 +774,8 @@ impl TurnEngine {
                 .filter(|stmt| unused_month(stmt, &lexed.months, now.date()).is_none()))
         };
 
+        let is_clarify_or_cancel = matches!(stmt, Statement::Clarify | Statement::Cancel);
+        let is_do = matches!(stmt, Statement::Do(_));
         let outcome = match stmt {
             Statement::Open(id) => {
                 if vision.is_none()
@@ -877,6 +887,15 @@ impl TurnEngine {
                 &mut guard_status,
                 &mut executed_query,
             ),
+            Statement::Select(SelectStmt::ClashesAt(t)) => Self::run_clashes_at(
+                &t,
+                &now,
+                door,
+                state,
+                tz,
+                &mut guard_status,
+                &mut executed_query,
+            ),
             Statement::Eval(prog) => self.run_eval_program(
                 &prog,
                 user_text,
@@ -921,7 +940,7 @@ impl TurnEngine {
                         }
                         _ => None,
                     };
-                    let agreed = if let Some(alt_sel) = other
+                    let agreed_tag = if let Some(alt_sel) = other
                         && alt_sel != table_sel.as_ref()
                         && let Some(t1) = self.schema.table(&table_sel.table)
                         && let Some(t2) = self.schema.table(&alt_sel.table)
@@ -943,12 +962,16 @@ impl TurnEngine {
                             door,
                             state,
                         ) {
-                        q1 == q2
+                        if plans_equivalent(&q1, &q2) {
+                            Some("margin_agreed")
+                        } else {
+                            None
+                        }
                     } else {
-                        false
+                        None
                     };
-                    if agreed {
-                        guard_status = Some("margin_agreed".to_owned());
+                    if let Some(tag) = agreed_tag {
+                        guard_status = Some(tag.to_owned());
                         self.run_table_select(
                             &table_sel,
                             user_text,
@@ -1029,6 +1052,51 @@ impl TurnEngine {
                 on_event,
             )?,
         };
+
+        let guard_rejected = matches!(
+            guard_status.as_deref(),
+            Some(
+                "model_clarify"
+                    | "low_margin_read"
+                    | "low_margin_write"
+                    | "write_ungrounded"
+                    | "temporal_ungrounded"
+                    | "do_lowering_error"
+                    | "target_not_found"
+                    | "choice_clarify"
+                    | "query_failed"
+                    | "match_conservation_chips"
+                    | "unexpected_restore"
+                    | "unexpected_remove"
+                    | "unexpected_destructive"
+                    | "slot_type_mismatch"
+                    | "duplicate_title_clarify"
+                    | "unit_mismatch"
+                    | "math_failed"
+                    | "compile_error"
+            )
+        );
+        if !is_clarify_or_cancel && !guard_rejected {
+            state.prev_stmt = Some(canonical_ir.clone());
+        }
+        if is_do {
+            if let TurnOutcome::Answered {
+                pending: Some(ref p),
+                ..
+            } = outcome
+                && p.ready
+            {
+                state.pending_ir = Some(canonical_ir);
+            } else if !matches!(
+                outcome,
+                TurnOutcome::Answered {
+                    pending: Some(_),
+                    ..
+                }
+            ) {
+                state.pending_ir = None;
+            }
+        }
 
         trace.raw_alternate_ir = alternate_raw;
         trace.guard_status = guard_status;
@@ -1642,6 +1710,122 @@ impl TurnEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn run_clashes_at(
+        t: &str,
+        now: &Zoned,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+        guard_status: &mut Option<String>,
+        executed_query: &mut Option<String>,
+    ) -> TurnOutcome {
+        match eval_temporal_zoned(t, now) {
+            Ok(eval) => {
+                let window_label = plain_date_label(t, &eval, now.date());
+                let filter_val = match &eval {
+                    EvaluatedTemporal::Instant(s) => {
+                        let end = s
+                            .parse::<jiff::civil::DateTime>()
+                            .ok()
+                            .and_then(|dt| dt.checked_add(jiff::Span::new().minutes(1)).ok())
+                            .map(|dt| dt.strftime("%Y-%m-%dT%H:%M").to_string())
+                            .unwrap_or_else(|| s.clone());
+                        format!("{s}..{end}")
+                    }
+                    EvaluatedTemporal::DateTimeRange { start, end }
+                    | EvaluatedTemporal::DateRange { start, end } => format!("{start}..{end}"),
+                    EvaluatedTemporal::Date(d) | EvaluatedTemporal::BeforeDate(d) => d.clone(),
+                };
+                let mut filters = BTreeMap::new();
+                filters.insert("start".to_owned(), SlotValue::Text(filter_val.clone()));
+                let query = ReadPlan {
+                    kind: "event".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters,
+                    aggregate: None,
+                    page: Some(50),
+                    marks_free_time: true,
+                    ..Default::default()
+                };
+                *executed_query = Some(format!("clashes_at({filter_val})"));
+                match door.execute_scoped_query(&query, state, tz) {
+                    Ok(res) => {
+                        let timed: Vec<(&Card, (jiff::civil::DateTime, jiff::civil::DateTime))> =
+                            res.cards
+                                .iter()
+                                .filter(|c| {
+                                    c.qualifier != FREE_TIME
+                                        && !c.subtitle.to_ascii_lowercase().contains(" cancelled")
+                                })
+                                .filter_map(|c| Some((c, parse_event_span(&c.subtitle)?)))
+                                .collect();
+                        let mut clashes: Vec<String> = Vec::new();
+                        let mut clash_ids: BTreeSet<String> = BTreeSet::new();
+                        for i in 0..timed.len() {
+                            for j in (i + 1)..timed.len() {
+                                let (ca, (sa, ea)) = timed[i];
+                                let (cb, (sb, eb)) = timed[j];
+                                if sa < eb && sb < ea {
+                                    clashes.push(format!(
+                                        "{} overlaps {}",
+                                        summarize_card(ca),
+                                        summarize_card(cb)
+                                    ));
+                                    clash_ids.insert(ca.id.clone());
+                                    clash_ids.insert(cb.id.clone());
+                                }
+                            }
+                        }
+                        let mut cards: Vec<Card> = res
+                            .cards
+                            .into_iter()
+                            .filter(|c| clash_ids.contains(&c.id))
+                            .collect();
+                        for card in &mut cards {
+                            card.qualifier.clear();
+                        }
+                        let body = if clashes.is_empty() {
+                            "No clashes.".to_owned()
+                        } else {
+                            format!("Yes, you have a clash: {}.", clashes.join("; "))
+                        };
+                        TurnOutcome::Answered {
+                            text: with_header(&window_label, &body),
+                            cards,
+                            chips: Vec::new(),
+                            guide: None,
+                            pending: None,
+                        }
+                    }
+                    Err(_detail) => {
+                        *guard_status = Some("query_failed".to_owned());
+                        TurnOutcome::Answered {
+                            text:
+                                "I couldn't run that lookup cleanly. Could you try rephrasing it?"
+                                    .to_owned(),
+                            cards: Vec::new(),
+                            chips: Vec::new(),
+                            guide: None,
+                            pending: None,
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                *guard_status = Some("temporal_parse_error".to_owned());
+                TurnOutcome::Answered {
+                    text: format!("I couldn't resolve that time ({e})."),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn run_eval_program(
         &self,
         prog: &EvalProgram,
@@ -1897,6 +2081,30 @@ impl TurnEngine {
                 }
                 *executed_query = Some(sel.to_string());
                 let mut outcome = self.run_query(&query, door, state, tz, Some(&header), on_event);
+                if sel.table == "events"
+                    && query.aggregate.is_none()
+                    && matches!(&outcome, TurnOutcome::Answered { cards, .. } if cards.is_empty())
+                    && asks_about_birthday(user_text)
+                    && let Some(person_plan) = birthday_person_plan(&query, ground_matches, state)
+                {
+                    let mut p_out = self.run_query(&person_plan, door, state, tz, None, on_event);
+                    if let TurnOutcome::Answered {
+                        ref mut text,
+                        ref cards,
+                        ..
+                    } = p_out
+                        && !cards.is_empty()
+                    {
+                        let details: Vec<String> = cards
+                            .iter()
+                            .filter_map(|c| requested_person_details(c, user_text, &[]))
+                            .collect();
+                        if !details.is_empty() {
+                            *text = details.join("\n");
+                            outcome = p_out;
+                        }
+                    }
+                }
                 if sel.table == "people"
                     && query.aggregate.is_none()
                     && let TurnOutcome::Answered {
@@ -3307,11 +3515,12 @@ impl FilterContext<'_> {
     ) -> Result<(), String> {
         let link_key = match (self.table.kind_id.as_str(), m.kind.as_str()) {
             ("photo", "album") => Some("in_album"),
+            ("photo" | "event", "place") => Some("at_place"),
+            ("photo" | "event", "person") => Some("with_person"),
             ("note", "notebook") => Some("in_notebook"),
             ("document", "folder") => Some("in_folder"),
             ("task", "task_list") => Some("in_list"),
             ("task" | "note", "person") => Some("about_person"),
-            ("event", "person") => Some("with_person"),
             _ => None,
         };
         if let Some(key) = link_key {
@@ -3337,7 +3546,6 @@ impl FilterContext<'_> {
         column: &'k str,
         target_kind: &str,
         (kind, entity_id, title): (&str, &str, &str),
-        named: bool,
     ) -> Result<(&'k str, String), String> {
         let is_target =
             |kind: &str| kind == target_kind || (target_kind == "task_list" && kind == "list");
@@ -3357,9 +3565,6 @@ impl FilterContext<'_> {
             [hit] => return Ok((column, hit.entity_id.clone())),
             _ => return Ok((column, title.to_owned())),
         }
-        if named && self.table.kind_id == "photo" && matches!(kind, "place" | "person") {
-            return Ok(("query", title.to_owned()));
-        }
         Err(WHICH_RECORD.to_owned())
     }
 
@@ -3371,6 +3576,13 @@ impl FilterContext<'_> {
             BoolExpr::About(term) => term.clone(),
             BoolExpr::AboutMatch(n) => self.match_by_num(*n)?.title.clone(),
             BoolExpr::Not(inner) => format!("excluding {}", self.branch_label(inner)?),
+            BoolExpr::IsNull { column, negated } => {
+                if *negated {
+                    format!("with {column}")
+                } else {
+                    format!("no {column}")
+                }
+            }
             BoolExpr::Cmp { column, op, value } => {
                 let shown = match value {
                     PredValue::Str(s) | PredValue::Number(s) => s.clone(),
@@ -3459,6 +3671,26 @@ impl FilterContext<'_> {
                 let m = self.match_by_num(*n)?;
                 self.apply_about_match(m, filters, header_parts)?;
             }
+            BoolExpr::IsNull { column, negated } => {
+                let base_key = match (table.kind_id.as_str(), column.as_str()) {
+                    ("transaction", "posted_on") => "posted",
+                    ("event", "starts") => "start",
+                    ("task", "due") => "due",
+                    (_, other) => other,
+                };
+                self.insert(
+                    filters,
+                    &format!("{base_key}_null"),
+                    SlotValue::Bool(!negated),
+                )?;
+                let label = match (column.as_str(), *negated) {
+                    ("due", false) => "No due date".to_owned(),
+                    ("due", true) => "With due date".to_owned(),
+                    (col, false) => format!("No {col}"),
+                    (col, true) => format!("With {col}"),
+                };
+                header_parts.push(label);
+            }
             BoolExpr::Not(inner) => match inner.as_ref() {
                 BoolExpr::About(term) => {
                     exclude_queries.push(term.clone());
@@ -3496,12 +3728,44 @@ impl FilterContext<'_> {
                 }
                 RefTarget::Match(n) => {
                     let m = self.match_by_num(*n)?;
-                    if m.kind == table.kind_id && !m.entity_id.is_empty() {
+                    if table.kind_id == "person" && m.kind == "person" && !m.entity_id.is_empty() {
+                        let user_folded = fold_like_index(user_text);
+                        let title_folded = fold_like_index(&m.title);
+                        let full_said =
+                            !title_folded.is_empty() && user_folded.contains(&title_folded);
+                        let homonyms: Vec<Handle> = if !full_said && !m.overlap_words.is_empty() {
+                            self.matches
+                                .iter()
+                                .filter(|o| {
+                                    o.kind == "person"
+                                        && !o.entity_id.is_empty()
+                                        && o.overlap_words
+                                            .iter()
+                                            .any(|w| m.overlap_words.contains(w))
+                                })
+                                .map(|o| Handle::Entity(o.entity_id.clone()))
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        if homonyms.len() > 1 {
+                            self.insert(filters, "id", SlotValue::HandleList(homonyms))?;
+                            header_parts.push(
+                                m.overlap_words
+                                    .first()
+                                    .map_or_else(|| m.title.clone(), |w| capitalised(w)),
+                            );
+                        } else {
+                            self.insert(filters, "id", SlotValue::Text(m.entity_id.clone()))?;
+                            header_parts.push(m.title.clone());
+                        }
+                    } else if m.kind == table.kind_id && !m.entity_id.is_empty() {
                         self.insert(filters, "id", SlotValue::Text(m.entity_id.clone()))?;
+                        header_parts.push(m.title.clone());
                     } else {
                         self.insert(filters, "query", SlotValue::Text(m.title.clone()))?;
+                        header_parts.push(m.title.clone());
                     }
-                    header_parts.push(m.title.clone());
                 }
                 RefTarget::Name(name) => {
                     let name_folded = fold_like_index(name);
@@ -3545,11 +3809,13 @@ impl FilterContext<'_> {
             BoolExpr::Cmp { column, op, value } => {
                 let link_target_kind = match (table.kind_id.as_str(), column.as_str()) {
                     ("photo", "in_album") => Some("album"),
+                    ("photo" | "event", "at_place") => Some("place"),
+                    ("photo" | "event", "with_person") => Some("person"),
                     ("note", "in_notebook") => Some("notebook"),
                     ("document", "in_folder") => Some("folder"),
                     ("task", "in_list") => Some("task_list"),
                     ("task", "parent_task") => Some("task"),
-                    ("task" | "note", "about_person") | ("event", "with_person") => Some("person"),
+                    ("task" | "note", "about_person") => Some("person"),
                     _ => None,
                 };
                 if let Some(target_kind) = link_target_kind {
@@ -3559,12 +3825,10 @@ impl FilterContext<'_> {
                     let (key, resolved, label) = match value {
                         PredValue::Ref(RefTarget::Match(n)) => {
                             let m = self.match_by_num(*n)?;
-                            let named = title_is_said(&m.title, user_text);
                             let (key, val) = self.link_filter(
                                 column,
                                 target_kind,
                                 (&m.kind, &m.entity_id, &m.title),
-                                named,
                             )?;
                             (key, val, m.title.clone())
                         }
@@ -3574,7 +3838,6 @@ impl FilterContext<'_> {
                                 column,
                                 target_kind,
                                 (&focus.kind, &focus.entity_id, &focus.title),
-                                true,
                             )?;
                             (key, val, focus.title)
                         }
@@ -4450,6 +4713,14 @@ fn lower_do_step(
         }
     }
 
+    if step.op == "budget.set"
+        && let Some(SlotValue::Text(month)) = slots.get_mut("month")
+        && month.len() >= 7
+        && month.as_bytes()[4] == b'-'
+    {
+        month.truncate(7);
+    }
+
     Ok(vec![ActCall { op, slots }])
 }
 
@@ -4546,6 +4817,11 @@ fn resolve_ref_slot(
             SlotValue::Handle(Handle::Ambiguous(amb_id))
         }
         RefTarget::Name(surface) => {
+            if points_at_the_list(surface, user_text)
+                && let Ok(val) = visible_item(op, field, user_text, state)
+            {
+                return val;
+            }
             let allowed_kinds: Vec<&str> = KINDS
                 .iter()
                 .map(|k| k.id)
@@ -4656,6 +4932,21 @@ fn write_candidates(
                 last_committed: false,
                 deleted: false,
             });
+        }
+    }
+    if op.ends_with(".restore") {
+        for h in door.resolve_trashed_mention(surface, allowed_kinds) {
+            if h.line.is_none() && fits(&h.kind) && seen_ids.insert(h.entity_id.clone()) {
+                cands.push(EntityHandle {
+                    handle: format!("@h{}", cands.len() + 1),
+                    kind: h.kind.clone(),
+                    entity_id: h.entity_id.clone(),
+                    title: h.title.clone(),
+                    exact: h.exact || h.title.eq_ignore_ascii_case(surface),
+                    last_committed: false,
+                    deleted: false,
+                });
+            }
         }
     }
     for e in &state.salience_ring {
@@ -4896,13 +5187,6 @@ fn is_table_or_date_word(word: &str) -> bool {
     ) || word.chars().all(|c| c.is_ascii_digit())
 }
 
-fn title_is_said(title: &str, user_text: &str) -> bool {
-    let said = normalized_words(&fold_like_index(user_text));
-    normalized_words(&fold_like_index(title))
-        .iter()
-        .any(|t| said.iter().any(|w| fuzzy_word_eq(w, t)))
-}
-
 fn title_word_matches_kept(word: &str, kept: &BTreeSet<String>) -> bool {
     if kept.contains(word) {
         return true;
@@ -4943,6 +5227,7 @@ fn check_dropped_match(
             "id",
             "category",
             "in_album",
+            "at_place",
             "in_notebook",
             "in_folder",
             "in_list",
@@ -5020,12 +5305,12 @@ fn check_dropped_match(
         let relevant = m.kind == table.kind_id
             || matches!(
                 (table.kind_id.as_str(), m.kind.as_str()),
-                ("photo", "album")
-                    | ("note", "notebook")
+                ("photo", "album" | "place" | "person")
+                    | ("event", "place" | "person")
+                    | ("note", "notebook" | "person")
                     | ("document", "folder")
-                    | ("task", "task_list")
+                    | ("task", "task_list" | "person")
                     | ("transaction" | "budget", "category")
-                    | ("task" | "note" | "event", "person")
             );
         relevant
             && m.overlap_words
@@ -5039,11 +5324,12 @@ fn check_dropped_match(
     let mut narrowed = query.clone();
     let link_key = match (table.kind_id.as_str(), m.kind.as_str()) {
         ("photo", "album") => Some("in_album"),
+        ("photo" | "event", "place") => Some("at_place"),
         ("note", "notebook") => Some("in_notebook"),
         ("document", "folder") => Some("in_folder"),
         ("task", "task_list") => Some("in_list"),
         ("task" | "note", "person") => Some("about_person"),
-        ("event", "person") => Some("with_person"),
+        ("event" | "photo", "person") => Some("with_person"),
         _ => None,
     };
     let (narrow_label, all_label) = {
@@ -5107,6 +5393,262 @@ fn check_dropped_match(
         chips,
         guide: None,
         pending: None,
+    })
+}
+
+fn parse_event_span(subtitle: &str) -> Option<(jiff::civil::DateTime, jiff::civil::DateTime)> {
+    let parse_dt = |raw: &str| {
+        raw.parse::<jiff::civil::DateTime>()
+            .ok()
+            .or_else(|| raw.get(..16)?.parse::<jiff::civil::DateTime>().ok())
+    };
+    let first = subtitle.split(" · ").next()?.trim();
+    let (start_raw, end_raw) = first
+        .split_once('–')
+        .map_or((first, None), |(s, e)| (s.trim(), Some(e.trim())));
+    if !start_raw.contains('T') {
+        return None;
+    }
+    let start = parse_dt(start_raw)?;
+    let end = end_raw
+        .and_then(|raw| {
+            if raw.contains('T') {
+                parse_dt(raw)
+            } else {
+                let hhmm = raw.get(..5)?;
+                let (h, m) = hhmm.split_once(':')?;
+                let time = jiff::civil::time(h.parse().ok()?, m.parse().ok()?, 0, 0);
+                Some(jiff::civil::DateTime::from_parts(start.date(), time))
+            }
+        })
+        .or_else(|| start.checked_add(jiff::Span::new().minutes(60)).ok())?;
+    (end >= start).then_some((start, end))
+}
+
+fn canonicalize_ref_target(
+    target: &RefTarget,
+    matches: &[crate::ground::VaultMatch],
+    focus: Option<&(String, String)>,
+) -> RefTarget {
+    match target {
+        RefTarget::Match(n) => usize::from(*n)
+            .checked_sub(1)
+            .and_then(|i| matches.get(i))
+            .map_or_else(|| target.clone(), |m| RefTarget::Name(m.title.clone())),
+        RefTarget::It => focus.map_or_else(|| target.clone(), |(_, t)| RefTarget::Name(t.clone())),
+        other => other.clone(),
+    }
+}
+
+fn canonicalize_bool(
+    expr: &BoolExpr,
+    matches: &[crate::ground::VaultMatch],
+    focus: Option<&(String, String)>,
+) -> BoolExpr {
+    match expr {
+        BoolExpr::AboutMatch(n) => usize::from(*n)
+            .checked_sub(1)
+            .and_then(|i| matches.get(i))
+            .map_or_else(|| expr.clone(), |m| BoolExpr::About(m.title.clone())),
+        BoolExpr::Ref(t) => BoolExpr::Ref(canonicalize_ref_target(t, matches, focus)),
+        BoolExpr::Cmp { column, op, value } => BoolExpr::Cmp {
+            column: column.clone(),
+            op: *op,
+            value: match value {
+                PredValue::Ref(t) => PredValue::Ref(canonicalize_ref_target(t, matches, focus)),
+                other => other.clone(),
+            },
+        },
+        BoolExpr::Not(inner) => BoolExpr::Not(Box::new(canonicalize_bool(inner, matches, focus))),
+        BoolExpr::And(l, r) => BoolExpr::And(
+            Box::new(canonicalize_bool(l, matches, focus)),
+            Box::new(canonicalize_bool(r, matches, focus)),
+        ),
+        BoolExpr::Or(l, r) => BoolExpr::Or(
+            Box::new(canonicalize_bool(l, matches, focus)),
+            Box::new(canonicalize_bool(r, matches, focus)),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn canonicalize_table_select(
+    sel: &TableSelect,
+    matches: &[crate::ground::VaultMatch],
+    focus: Option<&(String, String)>,
+) -> TableSelect {
+    let mut out = sel.clone();
+    out.filter = sel
+        .filter
+        .as_ref()
+        .map(|f| canonicalize_bool(f, matches, focus));
+    out
+}
+
+fn canonicalize_stmt_for_history(
+    stmt: &Statement,
+    matches: &[crate::ground::VaultMatch],
+    focus: Option<&(String, String)>,
+) -> Statement {
+    match stmt {
+        Statement::Select(SelectStmt::Table(t)) => Statement::Select(SelectStmt::Table(Box::new(
+            canonicalize_table_select(t, matches, focus),
+        ))),
+        Statement::Eval(prog) => Statement::Eval(EvalProgram {
+            bindings: prog
+                .bindings
+                .iter()
+                .map(|b| canonicalize_table_select(b, matches, focus))
+                .collect(),
+            expr: prog.expr.clone(),
+        }),
+        Statement::Do(steps) => Statement::Do(
+            steps
+                .iter()
+                .map(|s| DoStep {
+                    op: s.op.clone(),
+                    args: s
+                        .args
+                        .iter()
+                        .map(|(k, v)| {
+                            let nv = match v {
+                                DoValue::Ref(t) => {
+                                    DoValue::Ref(canonicalize_ref_target(t, matches, focus))
+                                }
+                                DoValue::SelectIds(t) => DoValue::SelectIds(Box::new(
+                                    canonicalize_table_select(t, matches, focus),
+                                )),
+                                other => other.clone(),
+                            };
+                            (k.clone(), nv)
+                        })
+                        .collect(),
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn canonical_plan(query: &ReadPlan) -> ReadPlan {
+    let mut out = query.clone();
+    for (k, v) in &mut out.filters {
+        if matches!(
+            k.as_str(),
+            "query" | "text" | "category" | "merchant" | "location" | "tag"
+        ) && let SlotValue::Text(s) = v
+        {
+            *s = s.trim().to_ascii_lowercase();
+        }
+    }
+    out.exclude_queries = out
+        .exclude_queries
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .collect();
+    out.exclude_queries.sort();
+    out.exclude_queries.dedup();
+    out.exclude_ids.sort();
+    out.exclude_ids.dedup();
+    if out.aggregate.is_some() && out.group_by.is_none() {
+        out.sort = None;
+        out.limit = None;
+    }
+    if out.limit.is_none() && out.aggregate.is_none() {
+        let is_default_sort = match (out.kind.as_str(), out.sort.as_deref()) {
+            ("event", Some("oldest")) => true,
+            (
+                "transaction" | "note" | "photo" | "document" | "workout" | "daily_figure",
+                Some("newest"),
+            ) => true,
+            _ => false,
+        };
+        if is_default_sort {
+            out.sort = None;
+        }
+    }
+    out
+}
+
+fn plans_equivalent(q1: &ReadPlan, q2: &ReadPlan) -> bool {
+    canonical_plan(q1) == canonical_plan(q2)
+}
+
+fn asks_about_birthday(user_text: &str) -> bool {
+    let lower = user_text.to_ascii_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has = |targets: &[&str]| words.iter().any(|w| targets.contains(w));
+    has(&["birthday", "bday", "birth", "born", "turn", "turns", "age"])
+        || (has(&["big"]) && has(&["day"]))
+        || words.iter().any(|w| fuzzy_word_eq(w, "birthday"))
+}
+
+fn birthday_person_plan(
+    query: &ReadPlan,
+    matches: &[crate::ground::VaultMatch],
+    _state: &SessionState,
+) -> Option<ReadPlan> {
+    let mut filters = BTreeMap::new();
+    if let Some(person) = query
+        .filters
+        .get("with_person")
+        .or_else(|| query.filters.get("about_person"))
+    {
+        filters.insert("id".to_owned(), person.clone());
+        return Some(ReadPlan {
+            kind: "person".to_owned(),
+            filters,
+            ..Default::default()
+        });
+    }
+    if let Some(SlotValue::Text(raw)) = query.filters.get("query") {
+        let lower = raw.to_ascii_lowercase();
+        if let Some(m) = matches.iter().find(|m| {
+            m.kind == "person"
+                && !m.entity_id.is_empty()
+                && lower.contains(&m.title.to_ascii_lowercase())
+        }) {
+            filters.insert("id".to_owned(), SlotValue::Text(m.entity_id.clone()));
+        } else {
+            let cleaned: String = raw
+                .split_whitespace()
+                .filter(|w| {
+                    let wl = w
+                        .trim_matches(|c: char| !c.is_alphanumeric())
+                        .to_ascii_lowercase();
+                    !wl.is_empty()
+                        && !matches!(wl.as_str(), "birthday" | "bday" | "birth" | "big" | "day")
+                })
+                .map(|w| {
+                    w.strip_suffix("'s")
+                        .or_else(|| w.strip_suffix("’s"))
+                        .unwrap_or(w)
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !cleaned.is_empty() {
+                filters.insert("query".to_owned(), SlotValue::Text(cleaned));
+            }
+        }
+        if !filters.is_empty() {
+            return Some(ReadPlan {
+                kind: "person".to_owned(),
+                filters,
+                ..Default::default()
+            });
+        }
+    }
+    let person = matches
+        .iter()
+        .find(|m| m.kind == "person" && !m.entity_id.is_empty())?;
+    filters.insert("id".to_owned(), SlotValue::Text(person.entity_id.clone()));
+    Some(ReadPlan {
+        kind: "person".to_owned(),
+        filters,
+        ..Default::default()
     })
 }
 

@@ -64,6 +64,7 @@ pub enum RelShift {
     This,
     Last,
     Next,
+    AfterNext,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +211,18 @@ impl TemporalSpec {
         }
         if tokens.as_slice() == ["day", "after", "tomorrow"] {
             return Ok(Self::DayAfterTomorrow);
+        }
+        if tokens.as_slice() == ["week", "after", "next"] {
+            return Ok(Self::Period {
+                shift: RelShift::AfterNext,
+                unit: PeriodUnit::Week,
+            });
+        }
+        if tokens.as_slice() == ["month", "after", "next"] {
+            return Ok(Self::Period {
+                shift: RelShift::AfterNext,
+                unit: PeriodUnit::Month,
+            });
         }
 
         let (base_tokens, opt_suffix) = match tokens.split_last() {
@@ -728,7 +741,7 @@ pub fn gbnf_temporal_rules_with_nums(nums: &[String]) -> String {
         } else {
             r#"temporal-point-body ::= "today" | "yesterday" | "tomorrow" | "day before yesterday" | "day after tomorrow" | temporal-weekday | temporal-day-suffix | temporal-exact | temporal-holiday | temporal-pod | temporal-hhmm"#
         },
-        r#"temporal-period ::= ("this" | "last" | "next") " " ("week" | "weekend" | "month" | "year")"#,
+        r#"temporal-period ::= ("this" | "last" | "next") " " ("week" | "weekend" | "month" | "year") | ("week" | "month") " after next""#,
     ];
     if has_grounded {
         lines.push(
@@ -807,6 +820,7 @@ fn eval_period(
         RelShift::This => 0,
         RelShift::Last => -1,
         RelShift::Next => 1,
+        RelShift::AfterNext => 2,
     };
     match unit {
         PeriodUnit::Week => {
@@ -829,6 +843,7 @@ fn eval_period(
                     RelShift::This => 0,
                     RelShift::Last => -1,
                     RelShift::Next => 1,
+                    RelShift::AfterNext => 2,
                 };
             let y = i16::try_from(total_months.div_euclid(12))
                 .map_err(|_| TemporalError::Overflow(label.to_owned()))?;
@@ -846,6 +861,7 @@ fn eval_period(
                     RelShift::This => 0,
                     RelShift::Last => -1,
                     RelShift::Next => 1,
+                    RelShift::AfterNext => 2,
                 };
             let start =
                 Date::new(y, 1, 1).map_err(|_| TemporalError::Overflow(label.to_owned()))?;
@@ -981,6 +997,10 @@ fn resolve_weekday(
         Some(RelShift::Next) => {
             let mon_this = -today_idx;
             mon_this + 7 + target_idx
+        }
+        Some(RelShift::AfterNext) => {
+            let mon_this = -today_idx;
+            mon_this + 14 + target_idx
         }
     };
     shift_days(today, offset, label)

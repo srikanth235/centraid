@@ -99,6 +99,11 @@ fn parse_uuid_36(s: &str) -> Option<[u8; 16]> {
     Some(out)
 }
 
+#[must_use]
+pub fn parse_uuid_bytes(s: &str) -> Option<[u8; 16]> {
+    parse_uuid_36(s)
+}
+
 /// Parse a string identifier into its 16-byte binary storage form, or `None` when empty.
 #[must_use]
 pub fn try_parse_id_bytes(s: &str) -> Option<[u8; 16]> {
@@ -346,6 +351,9 @@ mod tests {
         let bytes = parse_id_bytes(u).expect("valid uuid");
         assert_eq!(bytes.len(), 16);
         assert_eq!(format_id_bytes(&bytes).expect("formats"), u);
+        assert_eq!(parse_uuid_bytes(u), Some(bytes));
+        assert_eq!(parse_uuid_bytes("Cubbon Park"), None);
+        assert_eq!(parse_uuid_bytes("category:food"), None);
     }
 
     #[test]
