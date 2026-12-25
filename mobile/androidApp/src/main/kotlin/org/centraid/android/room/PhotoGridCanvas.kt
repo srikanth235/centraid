@@ -808,9 +808,9 @@ private fun PhotoTileCell(
         }
         val fromLibrary = imagePath?.startsWith("content:") ?: (thumbnails?.peek(ref, LIBRARY_EDGE) != null)
         if (thumbnails != null && fromLibrary) {
-            LibraryTile(thumbnails, ref, imagePath, LIBRARY_EDGE, Modifier.graphicsLayer().testTag(tag), motion::beforeRead)
+            LibraryTile(thumbnails, ref, imagePath, LIBRARY_EDGE, Modifier.testTag(tag), motion::beforeRead)
         } else if (vaultTiles != null && resolvedPath?.startsWith("/") == true && shouldResolvePhotoReference(ref)) {
-            VaultTile(vaultTiles, ref, resolvedPath, Modifier.graphicsLayer().testTag(tag), motion::beforeRead)
+            VaultTile(vaultTiles, ref, resolvedPath, Modifier.testTag(tag), motion::beforeRead)
         } else if (!imagePath.isNullOrEmpty()) {
             ContentImage(imagePath, Modifier.testTag(tag), maxDimension = TILE_IMAGE_MAX_DIMENSION)
         } else {
