@@ -503,6 +503,13 @@ final class PhotosLibraryTests: XCTestCase {
         }
     }
 
+    func testTheHeaderIsDarkOnlyOverPhotosThatFillThePage() {
+        XCTAssertEqual(PhotoHeaderGround.over(.all), .photos)
+        XCTAssertEqual(PhotoHeaderGround.over(nil), .photos)
+        XCTAssertEqual(PhotoHeaderGround.over(.months), .page)
+        XCTAssertEqual(PhotoHeaderGround.over(.years), .page)
+    }
+
     private func settle() {
         for _ in 0..<10 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
     }

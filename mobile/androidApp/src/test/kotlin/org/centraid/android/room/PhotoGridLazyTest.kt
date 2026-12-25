@@ -379,6 +379,40 @@ class PhotoGridLazyTest {
     }
 
     @Test
+    fun theHeaderIsDarkOnlyOverPhotosThatFillThePage() {
+        var zoom by mutableStateOf(RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL)
+        val sections = (1..12).map { month ->
+            RoomPhotoSection(
+                heading = "Month $month",
+                date = "Month $month",
+                tiles = (0 until 12).map { RoomPhotoTile(selector_id = "tile/$month/$it", thumb = RoomThumb(ref = "$month/$it")) },
+            )
+        }
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                PhotoGridCanvas(
+                    grid = RoomPhotoGrid(library = true, zoom = zoom, sections = sections),
+                    onTap = {},
+                    onChange = {},
+                    onCanvas = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        for ((next, dark) in listOf(
+            RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL to true,
+            RoomPhotoZoom.ROOM_PHOTO_ZOOM_MONTHS to false,
+            RoomPhotoZoom.ROOM_PHOTO_ZOOM_YEARS to false,
+            RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL to true,
+        )) {
+            zoom = next
+            rule.waitForIdle()
+            assertEquals("$next has photos under its header", true, PhotoLibraryChrome.underHeader)
+            assertEquals("$next", dark, PhotoLibraryChrome.overPhotos)
+        }
+    }
+
+    @Test
     fun aDragMarksThePhotosUnderTheFingerAndASecondOneUnmarksThem() {
         var marked by mutableStateOf(emptySet<String>())
         rule.setContent {

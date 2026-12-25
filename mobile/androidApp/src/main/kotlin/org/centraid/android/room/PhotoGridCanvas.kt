@@ -363,6 +363,7 @@ internal fun PhotoGridCanvas(
                 onDispose {
                     awayState?.value = false
                     PhotoLibraryChrome.underHeader = false
+                    PhotoLibraryChrome.dated = false
                     dateState?.value = ""
                 }
             }
@@ -371,6 +372,7 @@ internal fun PhotoGridCanvas(
             val headerInset = LocalPhotoHeaderInset.current
             val headerInsetPx = with(LocalDensity.current) { headerInset.toPx() }
             if (grid.library) {
+                SideEffect { PhotoLibraryChrome.dated = columns != photoGridColumns(RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL) }
                 LaunchedEffect(state, headerInsetPx) {
                     snapshotFlow { state.layoutInfo.reachesUnder(headerInsetPx) }
                         .collect { PhotoLibraryChrome.underHeader = it }
@@ -638,6 +640,8 @@ internal val PHOTO_HEADER_INSET = 84.dp
 
 internal object PhotoLibraryChrome {
     var underHeader by mutableStateOf(false)
+    var dated by mutableStateOf(false)
+    val overPhotos: Boolean get() = underHeader && !dated
 }
 
 internal val LocalPhotoScrollAway = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<Boolean>?> { null }

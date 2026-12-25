@@ -211,7 +211,7 @@ public class MainActivity : FragmentActivity() {
                 val barsHidden = PhotoViewerChrome.hidden
                 val ground = if (barsHidden) Color.Black else rust.pageGround()
                 val underStatusBar = rust.underStatusBar()
-                val overPhotos = PhotoLibraryChrome.underHeader
+                val overPhotos = PhotoLibraryChrome.overPhotos
                 val view = LocalView.current
                 val darkScheme = centraidDark()
                 SideEffect {

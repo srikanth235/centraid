@@ -294,7 +294,12 @@ struct RoomView: View {
         return ready.blocks.contains { if case .photoGrid? = $0.kind { true } else { false } }
     }
 
-    private var photosUnderBar: Bool { photoLibrary && photoScroll.underBar }
+    private var photosUnderBar: Bool { photoHeaderGround == .photos }
+
+    private var photoHeaderGround: PhotoHeaderGround {
+        guard photoLibrary, photoScroll.underBar else { return .clear }
+        return PhotoHeaderGround.over(photoZoom)
+    }
 
     /// The access line of the Library, which stands under its title and steps aside for older photos.
     private var libraryLine: Centraid_Core_V1_RoomBanner? {
@@ -415,7 +420,7 @@ struct RoomView: View {
         .overlay(alignment: .top) {
             if photoLibrary {
                 VStack(spacing: 0) {
-                    PhotoLibraryHeader(header: shownHeader, titled: largeRootTitleInContent, overPhotos: photosUnderBar, onTap: callbacks.tap)
+                    PhotoLibraryHeader(header: shownHeader, titled: largeRootTitleInContent, ground: photoHeaderGround, onTap: callbacks.tap)
                     if let libraryLine {
                         RoomBannerBlock(banner: libraryLine, onTap: callbacks.tap)
                             .opacity(photoScroll.away ? 0 : 1)
@@ -694,7 +699,7 @@ struct RoomView: View {
         }
         if largeLeadingTitle && !header.hasBack && !header.title.isEmpty
             && !largeRootTitleInContent {
-            RootBarTitle(title: header.title, steady: room.selection.on)
+            RootBarTitle(title: header.title, steady: room.selection.on, roomScheme: scheme)
         }
     }
 
@@ -1988,16 +1993,27 @@ private struct RoomActionBarView: View {
     }
 }
 
+enum PhotoHeaderGround {
+    case clear, page, photos
+
+    static func over(_ zoom: Centraid_Core_V1_RoomPhotoZoom?) -> PhotoHeaderGround {
+        zoom == .months || zoom == .years ? .page : .photos
+    }
+}
+
 /// What stands under the Photos title: the count or the date, and the filter in use. It is part of
-/// the page until photographs scroll under it, and only then does it lay a dark ground over them.
+/// the page until something scrolls under it: a dark ground over edge-to-edge photographs, the
+/// page's own over dated ones.
 struct PhotoLibraryHeader: View {
     let header: Centraid_Core_V1_RoomHeader
     /// The largest text leaves no room for the title beside the keys, so it stands under them.
     var titled = false
-    let overPhotos: Bool
+    let ground: PhotoHeaderGround
     let onTap: (String) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var overPhotos: Bool { ground == .photos }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -2022,25 +2038,29 @@ struct PhotoLibraryHeader: View {
             }
         }
         .background(alignment: .top) {
-            scrim
-                .opacity(overPhotos ? 1 : 0)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: overPhotos)
+            ZStack(alignment: .top) {
+                scrim(Surface.tile.opacity(0.7), fade: 80)
+                    .opacity(overPhotos ? 1 : 0)
+                scrim(Surface.page, fade: PageFadeMetrics.top)
+                    .opacity(ground == .page ? 1 : 0)
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: ground)
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var scrim: some View {
+    private func scrim(_ shade: Color, fade: CGFloat) -> some View {
         GeometryReader { geometry in
             let barHeight = max(0, geometry.frame(in: .global).minY)
             VStack(spacing: 0) {
-                Surface.tile.opacity(0.7)
+                shade
                     .frame(height: barHeight + geometry.size.height)
                 LinearGradient(
-                    colors: [Surface.tile.opacity(0.7), .clear],
+                    colors: [shade, shade.opacity(0)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 80)
+                .frame(height: fade)
             }
             .offset(y: -barHeight)
         }

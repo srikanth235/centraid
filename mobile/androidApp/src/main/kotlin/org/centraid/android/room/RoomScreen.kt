@@ -439,7 +439,7 @@ private fun RoomStandardLayout(
         LocalPhotoScrollDate provides photoDate,
         LocalHeaderGround provides when {
             !photoLibrary -> HeaderGround.Page
-            PhotoLibraryChrome.underHeader -> HeaderGround.Photos
+            PhotoLibraryChrome.overPhotos -> HeaderGround.Photos
             else -> HeaderGround.LibraryPage
         },
         LocalPhotoHeaderInset provides photoHeaderInset,
@@ -653,7 +653,7 @@ private fun RoomStandardLayout(
                     Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .height(24.dp)
+                        .height(HEADER_FADE)
                         .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(ground, ground.copy(alpha = 0f))))
                         .testTag("room-header-fade"),
                 )
@@ -681,7 +681,7 @@ private fun RoomStandardLayout(
                     Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .photoHeaderShade { scrim },
+                        .photoHeaderShade(roomGround().takeIf { PhotoLibraryChrome.dated }) { scrim },
                 ) {
                     Column(
                         Modifier
@@ -1002,18 +1002,22 @@ private val FOOT_FADE = 32.dp
 
 private val PAGE_REST = 24.dp
 
-/** Even behind the words, and fading only below them. */
-internal fun Modifier.photoHeaderShade(strength: () -> Float): Modifier = drawBehind {
-    val shade = Color.Black.copy(alpha = PHOTO_HEADER_SHADE * strength())
+/** Even behind the words, and fading only below them: dark over edge-to-edge photos, [page] over dated ones. */
+internal fun Modifier.photoHeaderShade(page: Color? = null, strength: () -> Float): Modifier = drawBehind {
+    val shade = page?.copy(alpha = strength()) ?: Color.Black.copy(alpha = PHOTO_HEADER_SHADE * strength())
     val words = size.height - PHOTO_HEADER_FADE.toPx()
+    val fade = if (page == null) PHOTO_HEADER_FADE else HEADER_FADE
     drawRect(shade, size = Size(size.width, words))
     drawRect(
-        Brush.verticalGradient(listOf(shade, Color.Transparent), startY = words, endY = size.height),
+        Brush.verticalGradient(listOf(shade, shade.copy(alpha = 0f)), startY = words, endY = words + fade.toPx()),
         topLeft = Offset(0f, words),
+        size = Size(size.width, fade.toPx()),
     )
 }.padding(bottom = PHOTO_HEADER_FADE)
 
 private const val PHOTO_HEADER_SHADE = 0.7f
+
+private val HEADER_FADE = 24.dp
 
 internal val PHOTO_HEADER_FADE = 80.dp
 
