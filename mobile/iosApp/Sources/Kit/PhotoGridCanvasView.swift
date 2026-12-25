@@ -1,4 +1,5 @@
 import AVFoundation
+import Observation
 import SwiftUI
 
 typealias PhotoSlideshowSleep = @MainActor (Duration) async throws -> Void
@@ -25,12 +26,17 @@ struct PhotoSectionLayout: Equatable, Sendable, Identifiable {
 /// Where the Library grid stands, for the chrome around it: whether it is scrolled away from the
 /// newest photo at the foot (the band folds to one key and the zoom switch shows), and the date at the
 /// scroll position, which the header's subtitle reads in place of the count.
-final class PhotoScrollState: ObservableObject {
-    @Published var away = false
-    @Published var date = ""
-    @Published var dragging = false
-    @Published var underBar = false
-    var switchHeight: CGFloat = 0
+@Observable
+final class PhotoScrollState {
+    var away = false
+    var date = ""
+    var dragging = false
+    var underBar = false
+    @ObservationIgnored var switchHeight: CGFloat = 0
+
+    func subtitle(fallback: String) -> String {
+        (away || dragging) && !date.isEmpty ? date : fallback
+    }
 }
 
 /// Where the thumb of the scroll indicator stands; read by the indicator alone, so a scroll redraws
@@ -48,6 +54,10 @@ private struct PhotoScrollStateKey: EnvironmentKey {
     static var defaultValue: PhotoScrollState? { nil }
 }
 
+private struct PhotoLibraryFilteredKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private struct PhotoHeaderInsetKey: EnvironmentKey {
     static let defaultValue = PhotoGridMath.headerInset
 }
@@ -61,6 +71,11 @@ private struct OverMediaKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    var photoLibraryFiltered: Bool {
+        get { self[PhotoLibraryFilteredKey.self] }
+        set { self[PhotoLibraryFilteredKey.self] = newValue }
+    }
+
     var photoHeaderInset: CGFloat {
         get { self[PhotoHeaderInsetKey.self] }
         set { self[PhotoHeaderInsetKey.self] = newValue }
@@ -332,16 +347,19 @@ struct PhotoGridCanvasView: View {
     let callbacks: RoomCallbacks
     let slideshowSleep: PhotoSlideshowSleep
     private let contentLoadID: PhotoGridReferences
+    private let place: String
 
     init(
         grid: Centraid_Core_V1_RoomPhotoGrid,
         callbacks: RoomCallbacks,
+        place: String = "",
         slideshowSleep: @escaping PhotoSlideshowSleep = { duration in
             try await Task.sleep(for: duration)
         }
     ) {
         self.grid = grid
         self.callbacks = callbacks
+        self.place = place
         self.slideshowSleep = slideshowSleep
         contentLoadID = PhotoGridReferences(grid: grid, scope: callbacks.photoScope)
     }
@@ -529,7 +547,7 @@ struct PhotoGridCanvasView: View {
         }
         .padding(.top, window.leadingHeight)
         .padding(.bottom, grid.library ? window.trailingHeight : 72)
-        .keepsPlace(underBar: grid.library)
+        .keepsPlace(place, underBar: grid.library)
         .onGeometryChange(for: CGFloat.self) { content in
             content.frame(in: .named("photo-scroll")).maxY
         } action: { foot in
@@ -619,7 +637,7 @@ struct PhotoGridCanvasView: View {
                 }
             }
             .onAppear {
-                returning = pagePlace?.kept("") != nil
+                returning = pagePlace?.kept(place) != nil
                 updateLayout(geo.size)
             }
             .onChange(of: geo.size) { _, size in

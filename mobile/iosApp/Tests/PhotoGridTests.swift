@@ -541,6 +541,50 @@ final class PhotosLibraryTests: XCTestCase {
         XCTAssertEqual(foot(), window.bounds.height - band, accuracy: 1, "after scrolling away and back")
     }
 
+    func testAOnePhotoFilterAndAnEmptyPageDoNotReplaceTheLibraryPosition() throws {
+        let store = RoomStore(core: PhotoContentPathTestCore(path: ""))
+        let place = PagePlace(places: PagePlaces(), page: 1)
+        func screen(photos: Int) -> some View {
+            let shown = Centraid_Core_V1_RoomShown.with { shown in
+                shown.instance = 1
+                shown.room.key = "photos"
+                shown.room.kind = .appPlace
+                shown.room.header.title = "Photos"
+                if photos < 120 { shown.room.header.filter.chip = .init() }
+                shown.room.state = .ready(.with { ready in
+                    if photos > 0 {
+                        ready.blocks = [.with { $0.photoGrid = grid(photos: photos) }]
+                    }
+                })
+            }
+            return NavigationStack {
+                RoomView(shown: shown, store: store)
+                    .environment(\.pagePlace, place)
+            }
+        }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        let host = UIHostingController(rootView: screen(photos: 120))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        func list(_ view: UIView) -> UIScrollView? {
+            (view as? UIScrollView) ?? view.subviews.lazy.compactMap(list).first
+        }
+        window.layoutIfNeeded()
+        settle()
+        let scroll = try XCTUnwrap(list(host.view))
+        scroll.contentOffset.y = 1_200
+        settle()
+        for count in [1, 0] {
+            host.rootView = screen(photos: count)
+            settle()
+            host.rootView = screen(photos: 120)
+            settle()
+            let restored = try XCTUnwrap(list(host.view))
+            XCTAssertEqual(restored.contentOffset.y, 1_200, accuracy: 1)
+        }
+    }
+
     private func grid(photos: Int) -> Centraid_Core_V1_RoomPhotoGrid {
         .with { grid in
             grid.library = true

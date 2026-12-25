@@ -108,7 +108,7 @@ struct RoomView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var typing = RoomTyping()
     @State private var moreMenuPresented = false
-    @StateObject private var photoScroll = PhotoScrollState()
+    @State private var photoScroll = PhotoScrollState()
     @State private var photoHeaderInset = PhotoGridMath.headerInset
 
     #if DEBUG
@@ -222,16 +222,6 @@ struct RoomView: View {
         return !hero.carded
     }
 
-    /// What scrolls at the head of the content: Home's lockup, or a pushed page's title and scope
-    /// line. In the scroll so a large text size never pins it over the page.
-    private var shownHeader: Centraid_Core_V1_RoomHeader {
-        var header = room.header
-        if photoLibrary, photoScroll.away || photoScroll.dragging, !photoScroll.date.isEmpty {
-            header.subtitle = photoScroll.date
-        }
-        return header
-    }
-
     private var editorTitleBelow: Bool {
         room.kind == .editor && room.hasHeader && headerSave == nil && editorHeaderSave == nil && bandTypeSize >= Theme.reflowSize && !room.header.title.isEmpty
     }
@@ -257,19 +247,19 @@ struct RoomView: View {
         guard titleInContent else { return nil }
         let title = heroFirst ? "" : room.header.title
         let chip = room.header.filter.hasChip
-        guard !title.isEmpty || !shownHeader.subtitle.isEmpty || !shownHeader.crumbs.isEmpty || chip else { return nil }
+        guard !title.isEmpty || !room.header.subtitle.isEmpty || !room.header.crumbs.isEmpty || chip else { return nil }
         return AnyView(
             VStack(alignment: .leading, spacing: 0) {
                 KitHeader(title: title)
-                if !shownHeader.crumbs.isEmpty {
-                    RoomCrumbBar(crumbs: shownHeader.crumbs, onTap: callbacks.tap)
-                    Text(shownHeader.crumbsCaption)
+                if !room.header.crumbs.isEmpty {
+                    RoomCrumbBar(crumbs: room.header.crumbs, onTap: callbacks.tap)
+                    Text(room.header.crumbsCaption)
                         .kitType(.meta)
                         .foregroundStyle(Surface.meta)
                         .padding(.horizontal, CentraidGeometry.pageMargin)
                         .padding(.bottom, 6)
-                } else if !shownHeader.subtitle.isEmpty {
-                    RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
+                } else if !room.header.subtitle.isEmpty {
+                    RoomSubtitleBar(header: room.header, onTap: callbacks.tap)
                 }
                 if chip {
                     RoomFilterChipBar(chip: room.header.filter.chip, onTap: callbacks.tap)
@@ -361,6 +351,7 @@ struct RoomView: View {
         .environment(\.roomPhotoPaths, callbacks.photoPaths)
         .environment(\.roomDocumentFile, callbacks.documentFile)
         .environment(\.photoScroll, photoScroll)
+        .environment(\.photoLibraryFiltered, photoLibrary && room.header.filter.hasChip)
         .environment(\.photoHeaderInset, photoHeaderInset)
         .environment(\.overMedia, photosUnderBar ? scheme : nil)
         .environment(\.platesOverPhotos, showsPhotos)
@@ -408,8 +399,8 @@ struct RoomView: View {
     private func standardRoom(largeLeadingTitle: Bool, readable: Bool) -> some View {
         VStack(spacing: 0) {
             if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, !largeRootTitleInContent,
-               !shownHeader.subtitle.isEmpty || shownHeader.hasLead {
-                RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
+               !room.header.subtitle.isEmpty || room.header.hasLead {
+                RoomSubtitleBar(header: room.header, onTap: callbacks.tap)
                     .readableColumn(readable, alignment: .leading)
             }
             if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, !largeRootTitleInContent, room.header.filter.hasChip {
@@ -423,7 +414,7 @@ struct RoomView: View {
         .overlay(alignment: .top) {
             if photoLibrary {
                 VStack(spacing: 0) {
-                    PhotoLibraryHeader(header: shownHeader, titled: largeRootTitleInContent, ground: photoHeaderGround, onTap: callbacks.tap)
+                    PhotoLibraryHeader(header: room.header, titled: largeRootTitleInContent, ground: photoHeaderGround, onTap: callbacks.tap)
                     if let libraryLine {
                         RoomBannerBlock(banner: libraryLine, onTap: callbacks.tap)
                             .opacity(photoScroll.away ? 0 : 1)
@@ -2014,6 +2005,7 @@ struct PhotoLibraryHeader: View {
     let ground: PhotoHeaderGround
     let onTap: (String) -> Void
 
+    @Environment(\.photoScroll) private var scrollState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var overPhotos: Bool { ground == .photos }
@@ -2029,7 +2021,7 @@ struct PhotoLibraryHeader: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("kit-header-title")
             }
-            Text(header.subtitle)
+            Text(scrollState?.subtitle(fallback: header.subtitle) ?? header.subtitle)
                 .kitType(.meta)
                 .foregroundStyle(overPhotos ? Color.white : Surface.meta)
                 .fixedSize(horizontal: false, vertical: true)

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Observation
 import XCTest
 @testable import CentraidApp
 
@@ -89,6 +90,20 @@ final class PhotoWindowTests: XCTestCase {
             )
             XCTAssertEqual(visible, row.indices)
         }
+    }
+
+    func testScrollingDateOnlyInvalidatesTheSubtitle() {
+        let position = PhotoScrollState()
+        position.date = "November 2020"
+        XCTAssertEqual(position.subtitle(fallback: "4151 photos"), "4151 photos")
+        position.away = true
+        withObservationTracking {
+            _ = (position.away, position.underBar)
+        } onChange: {
+            XCTFail("Changing the month invalidated the surrounding room")
+        }
+        position.date = "December 2020"
+        XCTAssertEqual(position.subtitle(fallback: "4151 photos"), "December 2020")
     }
 
     func testHeaderDateComesFromTheVisibleRowAfterAPageMoves() throws {

@@ -45,6 +45,7 @@ enum RoomToneStyle {
 }
 
 struct RoomBlockView: View {
+    @Environment(\.photoLibraryFiltered) private var photoLibraryFiltered
     let block: Centraid_Core_V1_RoomBlock
     let callbacks: RoomCallbacks
 
@@ -119,7 +120,14 @@ struct RoomBlockView: View {
         case .calendarGrid(let grid)?:
             CalendarGridCanvasView(grid: grid, onTap: callbacks.tap, onCanvas: callbacks.canvas)
         case .photoGrid(let grid)?:
-            PhotoGridCanvasView(grid: grid, callbacks: callbacks)
+            if grid.library {
+                // A filtered list and its empty state must not overwrite the library's saved offset.
+                let place = photoLibraryFiltered ? "photo-filtered" : "photo-library"
+                PhotoGridCanvasView(grid: grid, callbacks: callbacks, place: place)
+                    .id(place)
+            } else {
+                PhotoGridCanvasView(grid: grid, callbacks: callbacks)
+            }
         case .noteEditor(let editor)?:
             NoteEditorCanvasView(editor: editor, onTap: callbacks.tap, onCanvas: callbacks.canvas, callbacks: callbacks)
         case .chart(let chart)?:
