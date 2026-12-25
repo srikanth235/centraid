@@ -1,6 +1,6 @@
 {
   "current": {
-    "protocol_hash": "c7a71e82a9240b09806d3bd988005564310141cf73377155ac048a89f8eed7fd",
+    "protocol_hash": "d0c00b9b5220451cc5418cf27467d29f28e5c01bfb1615a34af6bb2e7f43339a",
     "base": {
       "url": "https://huggingface.co/srikanth235/centraid-assist-weights/resolve/1f3643163366ec3e2d27252611f8cd8e439debb3/Qwen3.5-0.8B-Q4_0-embq4k.gguf",
       "file_name": "Qwen3.5-0.8B-Q4_0-embq4k.gguf",
@@ -51,22 +51,22 @@
     },
     "adapter": {
       "asset": {
-        "url": "https://huggingface.co/srikanth235/centraid-assist-weights/resolve/f55ea55be002502af012361131a319f9d8cc7074/centraid-meta-lora-v23.gguf",
-        "file_name": "centraid-meta-lora-v23.gguf",
-        "sha256": "a8d0969e3581d7e5f332cd41aa3cda8599a1f12644203eadfaf44d173ac73527",
+        "url": "https://huggingface.co/srikanth235/centraid-assist-weights/resolve/931375340e71b0f0609b30eebd899aa5afc43891/centraid-meta-lora-v24.gguf",
+        "file_name": "centraid-meta-lora-v24.gguf",
+        "sha256": "c98c93525491e7091b4c8df0fbcd6896694f545b7ab663dd0dc2dd069852f18d",
         "bytes": 20468736
       },
-      "dataset_tag": "srikanth235/centraid-assist-data@v23",
-      "dataset_sha256": "b07a5077a52254465d996ef6350ba950370038e6d44fff0e885c37a99e8df94b",
-      "heldout_tag": "srikanth235/centraid-assist-heldout@v23",
-      "trained_catalog_hash": "33a23421d334f91061688f01975d1b93f25c484b960130134c9f6035431f6822",
-      "protocol_hash": "c7a71e82a9240b09806d3bd988005564310141cf73377155ac048a89f8eed7fd",
+      "dataset_tag": "srikanth235/centraid-assist-data@v24",
+      "dataset_sha256": "9e1612ee24b3d0e3f0318d7fb08a9142f7c8fd091a6cdf22cda6e768d5f77c77",
+      "heldout_tag": "srikanth235/centraid-assist-heldout@v24",
+      "trained_catalog_hash": "c1e3cc35780d7b87ac3f1b45d1bae1d6950b192e4deb5fa4fef84d98a95228bf",
+      "protocol_hash": "d0c00b9b5220451cc5418cf27467d29f28e5c01bfb1615a34af6bb2e7f43339a",
       "base_sha256": "d91bde48ce8ba781ed757cfd35373081f4e8c497219b1da10fda06fbbd24f1c6",
-      "git_commit": "78b6d61320bc0ccccaafd77beb76751655858459",
-      "seed": 53,
+      "git_commit": "f360f934c1f32ae49065519df15241215cf5d84a",
+      "seed": 54,
       "eval": {
-        "id_em": 0.9889,
-        "unseen_em": 0.9884,
+        "id_em": 0.9896,
+        "unseen_em": 0.605,
         "schema_mutation_em": 1.0
       }
     }
