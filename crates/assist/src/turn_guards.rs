@@ -983,7 +983,7 @@ fn collect_temporals(stmt: &Statement, out: &mut Vec<String>) {
     }
 }
 
-fn fuzzy_word_eq(word: &str, target: &str) -> bool {
+pub(crate) fn fuzzy_word_eq(word: &str, target: &str) -> bool {
     if word == target {
         return true;
     }

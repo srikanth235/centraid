@@ -4644,6 +4644,91 @@ fn v2_vault_first_guards_links_and_match_conservation() {
         Some(&SlotValue::Text(album_match.entity_id.clone()))
     );
 
+    let other_kind = |kind: &str, title: &str| VaultMatch {
+        handle: "@m1".to_owned(),
+        kind: kind.to_owned(),
+        entity_id: if kind == "place" {
+            String::new()
+        } else {
+            "0102030405060708090a0b0c0d0e0f12".to_owned()
+        },
+        title: title.to_owned(),
+        detail: String::new(),
+        overlap_words: Vec::new(),
+    };
+    let run_link = |kind: &str, title: &str, table: &str, column: &str, prompt: &str| {
+        let door = MatchesDoor {
+            inner: Round5Door::new(),
+            matches: vec![other_kind(kind, title)],
+        };
+        let out = engine
+            .run_turn(
+                &ScriptedModel::stmt(select_where("*", table, &format!("{column} = ref(@m1)"))),
+                &door,
+                &mut SessionState::default(),
+                prompt,
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        let filters: Vec<_> = door
+            .inner
+            .queries
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|q| q.filters.clone())
+            .collect();
+        (out, filters)
+    };
+    for (kind, title, prompt) in [
+        ("place", "Mysuru", "pictures taken around mysuru"),
+        ("place", "Pondicherry", "pondichery photos"),
+        ("person", "Tara Bose", "photos with tara in them"),
+    ] {
+        let (out, filters) = run_link(kind, title, "photos", "in_album", prompt);
+        assert_eq!(filters.len(), 1, "{prompt}: {out:?}");
+        assert_eq!(
+            filters[0].get("query"),
+            Some(&SlotValue::Text(title.to_owned())),
+            "{prompt}"
+        );
+        assert!(!filters[0].contains_key("in_album"), "{prompt}");
+    }
+    for (kind, title, table, column, prompt) in [
+        (
+            "person",
+            "Tara Bose",
+            "photos",
+            "in_album",
+            "pictures taken around mysuru",
+        ),
+        (
+            "place",
+            "Mysuru",
+            "events",
+            "with_person",
+            "who is coming to mysuru",
+        ),
+        (
+            "folder",
+            "Garage",
+            "events",
+            "with_person",
+            "what is on my garage list",
+        ),
+    ] {
+        let (out, filters) = run_link(kind, title, table, column, prompt);
+        assert!(filters.is_empty(), "{prompt}: {filters:?}");
+        assert!(
+            matches!(&out, TurnOutcome::Answered { text, .. } if text.starts_with("Which record do you mean?")),
+            "{prompt}: {out:?}"
+        );
+    }
+
     let agreed_door = MatchesDoor {
         inner: Round5Door::new(),
         matches: vec![album_match.clone()],

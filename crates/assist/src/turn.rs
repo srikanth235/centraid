@@ -37,7 +37,7 @@ use crate::turn_eval::{
 pub use crate::turn_guards::strip_wiki_links;
 use crate::turn_guards::{
     asks_to_restore, capability_summary, classify_locker_secret_request, explicit_kind_in_text,
-    has_slot_type_mismatch, is_bare_hhmm, is_bare_weekday, is_between_date_question,
+    fuzzy_word_eq, has_slot_type_mismatch, is_bare_hhmm, is_bare_weekday, is_between_date_question,
     is_capability_question, is_compose_request, is_destructive_op, is_external_send_request,
     is_live_internet_question, month_name_for_num, normalized_words, open_guide_is_grounded,
     parse_human_amount_to_minor, said_phrase, strip_markdown_noise, strip_thinking,
@@ -3332,6 +3332,37 @@ impl FilterContext<'_> {
         Ok(())
     }
 
+    fn link_filter<'k>(
+        &self,
+        column: &'k str,
+        target_kind: &str,
+        (kind, entity_id, title): (&str, &str, &str),
+        named: bool,
+    ) -> Result<(&'k str, String), String> {
+        let is_target =
+            |kind: &str| kind == target_kind || (target_kind == "task_list" && kind == "list");
+        if kind == target_kind && !entity_id.is_empty() {
+            return Ok((column, entity_id.to_owned()));
+        }
+        if is_target(kind)
+            || self
+                .matches
+                .iter()
+                .any(|m| is_target(&m.kind) && m.title == title)
+        {
+            return Ok((column, title.to_owned()));
+        }
+        match named_hits(self.door, self.state, target_kind, title).as_slice() {
+            [] => {}
+            [hit] => return Ok((column, hit.entity_id.clone())),
+            _ => return Ok((column, title.to_owned())),
+        }
+        if named && self.table.kind_id == "photo" && matches!(kind, "place" | "person") {
+            return Ok(("query", title.to_owned()));
+        }
+        Err(WHICH_RECORD.to_owned())
+    }
+
     fn branch_label(&self, expr: &BoolExpr) -> Result<String, String> {
         Ok(match expr {
             BoolExpr::And(l, r) => {
@@ -3525,24 +3556,27 @@ impl FilterContext<'_> {
                     if *op != CmpOp::Eq {
                         return Err(FILTER_CONFLICT.to_owned());
                     }
-                    let (resolved, label) = match value {
+                    let (key, resolved, label) = match value {
                         PredValue::Ref(RefTarget::Match(n)) => {
                             let m = self.match_by_num(*n)?;
-                            let val = if m.kind == target_kind && !m.entity_id.is_empty() {
-                                m.entity_id.clone()
-                            } else {
-                                m.title.clone()
-                            };
-                            (val, m.title.clone())
+                            let named = title_is_said(&m.title, user_text);
+                            let (key, val) = self.link_filter(
+                                column,
+                                target_kind,
+                                (&m.kind, &m.entity_id, &m.title),
+                                named,
+                            )?;
+                            (key, val, m.title.clone())
                         }
                         PredValue::Ref(RefTarget::It) => {
                             let focus = self.live_focus()?;
-                            let val = if focus.kind == target_kind {
-                                focus.entity_id
-                            } else {
-                                focus.title.clone()
-                            };
-                            (val, focus.title)
+                            let (key, val) = self.link_filter(
+                                column,
+                                target_kind,
+                                (&focus.kind, &focus.entity_id, &focus.title),
+                                true,
+                            )?;
+                            (key, val, focus.title)
                         }
                         PredValue::Ref(RefTarget::Name(n)) | PredValue::Str(n) => {
                             let trimmed = n.trim();
@@ -3550,15 +3584,16 @@ impl FilterContext<'_> {
                                 return Ok(());
                             }
                             let hits = named_hits(door, state, target_kind, trimmed);
-                            if hits.len() == 1 {
+                            let (val, label) = if hits.len() == 1 {
                                 (hits[0].entity_id.clone(), hits[0].title.clone())
                             } else {
                                 (trimmed.to_owned(), capitalised(trimmed))
-                            }
+                            };
+                            (column.as_str(), val, label)
                         }
                         _ => return Err(WHICH_RECORD.to_owned()),
                     };
-                    self.insert(filters, column, SlotValue::Text(resolved))?;
+                    self.insert(filters, key, SlotValue::Text(resolved))?;
                     header_parts.push(label);
                     return Ok(());
                 }
@@ -4859,6 +4894,13 @@ fn is_table_or_date_word(word: &str) -> bool {
             | "nov"
             | "dec"
     ) || word.chars().all(|c| c.is_ascii_digit())
+}
+
+fn title_is_said(title: &str, user_text: &str) -> bool {
+    let said = normalized_words(&fold_like_index(user_text));
+    normalized_words(&fold_like_index(title))
+        .iter()
+        .any(|t| said.iter().any(|w| fuzzy_word_eq(w, t)))
 }
 
 fn title_word_matches_kept(word: &str, kept: &BTreeSet<String>) -> bool {
