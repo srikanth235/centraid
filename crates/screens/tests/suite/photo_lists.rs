@@ -146,6 +146,86 @@ fn turned_to(handle: &Handle, shown: &wire::RoomShown, index: u32) -> wire::Room
 }
 
 #[test]
+fn library_drags_only_change_shown_tiles_and_keep_live_picks_across_windows() {
+    use centraid_domain::apps::photos::{LIBRARY_WINDOW, TILES_AT_ONCE};
+    use wire::room_canvas_event::Kind::{PhotoRun, PhotoScrub};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-window-selection");
+    let width = LIBRARY_WINDOW.decl.bound;
+    let ids = (0..width + TILES_AT_ONCE + 4)
+        .map(|i| photo(&handle, &format!("Photo {i}"), TAKEN[0], json!({})))
+        .collect::<Vec<_>>();
+    let event = |shown, selector: &str, kind| {
+        last(send(
+            &handle,
+            shown,
+            wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+                selector_id: selector.to_owned(),
+                kind: Some(kind),
+            }),
+        ))
+    };
+    let scrub = |position| {
+        PhotoScrub(wire::RoomPhotoScrubbed {
+            position,
+            windowed: true,
+        })
+    };
+    let run = |photo_ids, picked| PhotoRun(wire::RoomPhotoRunPicked { photo_ids, picked });
+    let count = |shown: &wire::RoomShown| {
+        shown
+            .room
+            .as_ref()
+            .and_then(|room| room.selection.as_ref())
+            .expect("select mode")
+            .count
+    };
+    let library = open(&handle, "photos");
+    let newest = event(&library, "photo-grid-scrub", scrub(1));
+    let shown = tiles(&newest);
+    assert_eq!(shown.len(), width);
+    let outside = ids
+        .iter()
+        .find(|id| !shown.contains(id))
+        .expect("older tile");
+    let picks = shown[width - TILES_AT_ONCE - 1..].to_vec();
+    let selected = u32::try_from(picks.len()).expect("selection fits");
+    let idle = event(&newest, "photo-grid-run", run(picks.clone(), true));
+    let selecting = last(send(&handle, &idle, tap("header/select")));
+    assert_eq!(count(&selecting), 0);
+    let mut mixed = picks.clone();
+    mixed.push(outside.clone());
+    let picked = event(&selecting, "photo-grid-run", run(mixed, true));
+    assert_eq!(count(&picked), selected);
+    let older = event(&picked, "photo-grid-scrub", scrub(u32::MAX));
+    let visible = tiles(&older);
+    assert!(visible.contains(outside));
+    assert!(picks.iter().all(|id| !visible.contains(id)));
+    assert_eq!(count(&older), selected);
+    let stale = event(&older, "photo-grid-run", run(picks.clone(), false));
+    assert_eq!(count(&stale), selected);
+    command(
+        &handle,
+        "flag.set",
+        json!({ "ids": [picks[0]], "flag": "archived" }),
+        "archive",
+    );
+    command(
+        &handle,
+        "entity.trash",
+        json!({ "ids": [picks[1]] }),
+        "trash",
+    );
+    let updated = event(&stale, "photo-grid-scrub", scrub(u32::MAX));
+    assert_eq!(count(&updated), selected - 2);
+    let back = event(&updated, "photo-grid-scrub", scrub(1));
+    assert_eq!(count(&back), selected - 2);
+    let unpicked = event(&back, "photo-grid-run", run(picks[2..].to_vec(), false));
+    assert_eq!(count(&unpicked), 0);
+}
+
+#[test]
 fn a_swipe_stays_in_the_list_a_photo_was_opened_from_and_runs_the_way_the_grid_does() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "photo-lists");

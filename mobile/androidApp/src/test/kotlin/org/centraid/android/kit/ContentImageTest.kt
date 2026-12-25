@@ -18,6 +18,7 @@ import org.robolectric.Shadows.shadowOf
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.CountDownLatch
 import android.os.ParcelFileDescriptor
+import android.os.CancellationSignal
 import android.os.Bundle
 import android.os.Build
 import android.net.Uri
@@ -34,7 +35,12 @@ import android.os.Looper
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 import java.util.Base64
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -129,6 +135,28 @@ class ContentImageTest {
         assertEquals(16L, cache.sizeBytes)
         cache.clearScope(scope)
         assertEquals(0L, cache.sizeBytes)
+    }
+
+    @Test
+    fun cancellingAnInFlightThumbnailSignalsTheBlockedReader() = runBlocking {
+        val started = CompletableDeferred<CancellationSignal>()
+        val release = CountDownLatch(1)
+        val request = launch(Dispatchers.IO) {
+            cancellableThumbnail { signal ->
+                started.complete(signal)
+                release.await()
+                signal.throwIfCanceled()
+                null
+            }
+        }
+        try {
+            val signal = withTimeout(5_000) { started.await() }
+            request.cancel()
+            assertTrue(signal.isCanceled)
+        } finally {
+            release.countDown()
+            request.cancelAndJoin()
+        }
     }
 
     @Test

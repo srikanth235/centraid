@@ -1112,6 +1112,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "people.with_notes",
                 "photos.library",
                 "photos.library_grid",
+                "photos.library_window",
                 "photos.by_taken",
                 "photos.taken_between",
                 "reminders.open_undated",
@@ -1160,6 +1161,29 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
     );
     assert_eq!(photo_rows.len(), shape.photos);
     assert!(photo_pages > 1);
+
+    let window = photos::LIBRARY_WINDOW.decl.bound;
+    for offset in [
+        0,
+        1,
+        window / 2,
+        window,
+        photo_rows.len() / 2,
+        photo_rows.len() - 1,
+        photo_rows.len(),
+    ] {
+        let start = offset.min(photo_rows.len());
+        let page = reader
+            .run(
+                &photos::LIBRARY_WINDOW,
+                &Args::new().int("newer", i64::try_from(start).expect("fixture size")),
+            )
+            .expect("window at known rank");
+        assert_eq!(
+            page.rows.into_iter().map(|row| row.id).collect::<Vec<_>>(),
+            photo_rows[start..(start + window).min(photo_rows.len())]
+        );
+    }
 
     // This corpus gives every photo the same timestamp. The id breaks every tie.
     let at = photo_rows.len() / 2;

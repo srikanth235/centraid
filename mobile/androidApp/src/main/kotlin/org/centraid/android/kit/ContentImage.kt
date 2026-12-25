@@ -20,6 +20,8 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import android.provider.MediaStore
 import android.util.Size
 import androidx.compose.ui.platform.LocalContext
@@ -30,6 +32,7 @@ import java.io.File
 import java.util.LinkedHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 internal val LocalContentImageCacheScope = compositionLocalOf { "" }
 
@@ -130,7 +133,7 @@ internal class LibraryThumbnails private constructor(
         return LibraryThumbnails(scope, shown.associateTo(HashMap()) { it.key to it.value })
     }
 
-    suspend fun load(ref: String, path: String, edge: Int, decode: () -> ImageBitmap?): ImageBitmap? {
+    suspend fun load(ref: String, path: String, edge: Int, decode: suspend () -> ImageBitmap?): ImageBitmap? {
         fresh(ref, path, edge)?.let { return it }
         val image = withContext(mediaReads) { decode() } ?: return null
         synchronized(this) {
@@ -172,12 +175,15 @@ internal fun squareTile(bitmap: Bitmap, limit: Int): ImageBitmap {
 }
 
 @Composable
-internal fun VaultTile(cache: LibraryThumbnails, ref: String, path: String, modifier: Modifier) {
+internal fun VaultTile(cache: LibraryThumbnails, ref: String, path: String, modifier: Modifier, beforeRead: suspend () -> Unit = {}) {
     val edge = TILE_IMAGE_MAX_DIMENSION
     val image = key(cache, ref, path) {
         produceState(initialValue = cache.peek(ref, edge, path)) {
             if (value == null) {
-                value = cache.load(ref, path, edge) { decodeVaultTile(File(path), edge) }
+                value = cache.load(ref, path, edge) {
+                    beforeRead()
+                    decodeVaultTile(File(path), edge)
+                }
             }
         }
     }
@@ -187,13 +193,21 @@ internal fun VaultTile(cache: LibraryThumbnails, ref: String, path: String, modi
 }
 
 @Composable
-internal fun LibraryTile(cache: LibraryThumbnails, ref: String, path: String?, edge: Int, modifier: Modifier) {
+internal fun LibraryTile(
+    cache: LibraryThumbnails,
+    ref: String,
+    path: String?,
+    edge: Int,
+    modifier: Modifier,
+    beforeRead: suspend () -> Unit = {},
+) {
     val resolver = LocalContext.current.contentResolver
     val image = key(ref, edge) {
         produceState(initialValue = cache.peek(ref, edge, path), cache, path) {
             if (path != null) {
                 cache.load(ref, path, edge) {
-                    val bitmap = mediaThumbnail(resolver, path, edge) ?: return@load null
+                    beforeRead()
+                    val bitmap = cancellableThumbnail { mediaThumbnail(resolver, path, edge, it) } ?: return@load null
                     squareTile(bitmap, edge)
                 }?.let { value = it }
             }
@@ -289,13 +303,32 @@ private fun storedRotation(resolver: ContentResolver, path: String): Int =
         if (it.moveToFirst()) it.getInt(0) else 0
     } ?: 0
 
-internal fun mediaThumbnail(resolver: ContentResolver, path: String, edge: Int): Bitmap? {
+internal suspend fun cancellableThumbnail(read: (CancellationSignal) -> Bitmap?): Bitmap? =
+    suspendCancellableCoroutine { continuation ->
+        val signal = CancellationSignal()
+        continuation.invokeOnCancellation { signal.cancel() }
+        if (continuation.isActive) {
+            val bitmap = try {
+                read(signal)
+            } catch (_: OperationCanceledException) {
+                null
+            }
+            continuation.resumeWith(Result.success(bitmap))
+        }
+    }
+
+internal fun mediaThumbnail(
+    resolver: ContentResolver,
+    path: String,
+    edge: Int,
+    signal: CancellationSignal? = null,
+): Bitmap? {
     val match = mediaPath.matchEntire(path) ?: return null
     val id = match.groupValues[2].toLongOrNull() ?: return null
     if (edge <= 0) return null
     return mediaRead {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            resolver.loadThumbnail(Uri.parse(path), Size(edge, edge), null)
+            resolver.loadThumbnail(Uri.parse(path), Size(edge, edge), signal)
         } else if (match.groupValues[1] == "video") {
             MediaStore.Video.Thumbnails.getThumbnail(resolver, id, MediaStore.Video.Thumbnails.MINI_KIND, null)
         } else {

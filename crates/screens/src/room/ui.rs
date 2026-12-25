@@ -73,6 +73,7 @@ pub struct Ui {
     selecting: bool,
     picked: BTreeSet<String>,
     listed: Vec<String>,
+    listed_here: usize,
     filters: BTreeSet<String>,
     lens: Option<String>,
     scroll: Option<Scroll>,
@@ -154,10 +155,10 @@ impl Ui {
                 .cloned()
                 .collect()
         } else {
-            let rows = if self.listed.is_empty() {
-                &handlers.rows
+            let rows = if self.listed_here == 0 {
+                handlers.rows.as_slice()
             } else {
-                &self.listed
+                &self.listed[..self.listed_here]
             };
             let mut seen = BTreeSet::new();
             rows.iter()
@@ -398,6 +399,13 @@ impl Ui {
     /// Make `id` picked or not picked, the way a drag across tiles sets a run. True when the target
     /// set is full and the pick was refused.
     pub fn set_picked(&mut self, id: &str, on: bool) -> bool {
+        if !self.selecting
+            || !self.listed[..self.listed_here]
+                .iter()
+                .any(|listed| listed == id)
+        {
+            return false;
+        }
         if !on {
             self.picked.remove(id);
             return false;
@@ -429,11 +437,30 @@ impl Ui {
 
     /// What the room lists now: what "select all" takes. The builder says it on each build.
     pub fn list(&mut self, ids: impl IntoIterator<Item = String>) {
+        self.list_window(ids, Vec::new());
+    }
+
+    pub(super) fn list_window(
+        &mut self,
+        ids: impl IntoIterator<Item = String>,
+        retained: Vec<String>,
+    ) {
         self.listed = ids.into_iter().collect();
+        self.listed_here = self.listed.len();
+        self.listed.extend(retained);
         self.picked.retain(|id| self.listed.contains(id));
     }
 
     pub fn pick_all(&mut self) -> bool {
+        if self.listed_here < self.listed.len() {
+            for id in &self.listed[..self.listed_here] {
+                if self.picked.len() == MAX_TARGETS {
+                    break;
+                }
+                self.picked.insert(id.clone());
+            }
+            return self.listed.len() > MAX_TARGETS;
+        }
         self.picked = self.listed.iter().take(MAX_TARGETS).cloned().collect();
         self.listed.len() > MAX_TARGETS
     }
@@ -497,6 +524,24 @@ impl Ui {
 mod tests {
     use super::super::selector::{Handler, Sel};
     use super::*;
+
+    #[test]
+    fn selecting_all_across_windows_keeps_manual_picks_at_the_limit() {
+        let mut ui = Ui::default();
+        ui.select_mode(true);
+        let prior: Vec<_> = (0..MAX_TARGETS - 2).map(|i| format!("prior-{i}")).collect();
+        ui.list(prior.clone());
+        assert!(!ui.pick_all());
+        ui.list_window(["a", "b", "c"].map(str::to_owned), prior.clone());
+        assert!(!ui.set_picked("c", true));
+        assert!(ui.pick_all());
+        assert_eq!(ui.picked_count(), MAX_TARGETS);
+        assert!(prior.iter().all(|id| ui.is_picked(id)));
+        assert!(ui.is_picked("a") && ui.is_picked("c") && !ui.is_picked("b"));
+        ui.list(["a", "b", "c"].map(str::to_owned));
+        assert!(!ui.pick_all());
+        assert_eq!(ui.picked().collect::<Vec<_>>(), ["a", "b", "c"]);
+    }
 
     #[test]
     fn a_private_search_stays_private_until_its_query_changes() {

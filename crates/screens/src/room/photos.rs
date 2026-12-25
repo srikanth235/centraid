@@ -84,6 +84,8 @@ pub fn registry() -> Registry {
                     return Some(Box::new(LibraryPage {
                         gallery: gallery.clone(),
                         loaded: PAGE,
+                        window: None,
+                        tally: None,
                         zoom: None,
                     }));
                 }
@@ -1084,14 +1086,24 @@ fn add_menu(sel: &mut Sel, camera: bool) -> wire::RoomMenu {
 /// The most photos a drag of the scroll indicator loads at once; past it the grid pages as it scrolls.
 const JUMP_MAX_TILES: usize = 2_000;
 
+fn window_start(target: u32, total: usize) -> usize {
+    let width = reads::LIBRARY_WINDOW.decl.bound;
+    let last = total.saturating_sub(width).div_ceil(4) * 4;
+    ((target as usize).saturating_sub(width / 2) / 4 * 4).min(last)
+}
+
 struct LibraryPage {
     gallery: Gallery,
     loaded: usize,
+    window: Option<u32>,
+    tally: Option<(reads::Stamp, reads::Tally)>,
     zoom: Option<wire::RoomPhotoZoom>,
 }
 
 /// The newest photos of the Library, or of its starred ones, and how many there are in all.
 struct Newest {
+    newer_count: Option<u32>,
+    listed_elsewhere: Vec<String>,
     tiles: Vec<reads::PhotoTile>,
     more: bool,
     total: usize,
@@ -1099,8 +1111,66 @@ struct Newest {
 }
 
 impl LibraryPage {
+    fn library_tally(&mut self, b: &mut Build<'_>) -> Result<reads::Tally, super::door::Refused> {
+        b.read(&reads::LIBRARY_COUNT.decl);
+        let stamp = b.run(&reads::STAMP, &Args::new())?.rows.pop();
+        if let Some((prior, tally)) = &self.tally
+            && stamp.as_ref() == Some(prior)
+        {
+            return Ok(*tally);
+        }
+        let tally = b
+            .run(&reads::LIBRARY_COUNT, &Args::new())?
+            .rows
+            .pop()
+            .unwrap_or(reads::Tally {
+                count: 0,
+                videos: 0,
+            });
+        self.tally = stamp.map(|stamp| (stamp, tally));
+        Ok(tally)
+    }
+
+    fn window_at(
+        &mut self,
+        b: &mut Build<'_>,
+        target: u32,
+    ) -> Result<Newest, super::door::Refused> {
+        let tally = self.library_tally(b)?;
+        let total = usize::try_from(tally.count).unwrap_or(0);
+        let start = window_start(target, total);
+        let mut tiles = b
+            .run(
+                &reads::LIBRARY_WINDOW,
+                &Args::new().int("newer", i64::try_from(start).unwrap_or(0)),
+            )?
+            .rows;
+        tiles.reverse();
+        let mut listed_elsewhere = Vec::new();
+        if b.ui.selecting() && b.ui.picked_count() != 0 {
+            let visible = tiles.iter().map(|t| t.id.as_str()).collect::<BTreeSet<_>>();
+            let other =
+                b.ui.picked()
+                    .filter(|id| !visible.contains(id))
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+            for ids in other.chunks(reads::TILES_AT_ONCE) {
+                listed_elsewhere
+                    .extend(b.run(&reads::LIBRARY_MEMBERS, &reads::tiles_of(ids))?.rows);
+            }
+        }
+        Ok(Newest {
+            newer_count: Some(u32::try_from(start).unwrap_or(0)),
+            listed_elsewhere,
+            more: start + tiles.len() < total,
+            total,
+            videos: usize::try_from(tally.videos).unwrap_or(0),
+            tiles,
+        })
+    }
+
     fn newest(
-        &self,
+        &mut self,
         b: &mut Build<'_>,
         only_starred: bool,
     ) -> Result<Newest, super::door::Refused> {
@@ -1108,11 +1178,16 @@ impl LibraryPage {
             let starred = self.gallery.list(b, &Scope::Starred)?;
             let from = starred.ids.len().saturating_sub(self.loaded);
             return Ok(Newest {
+                newer_count: None,
+                listed_elsewhere: Vec::new(),
                 tiles: gallery::tiles(b, &starred.ids[from..])?,
                 more: from > 0,
                 total: starred.ids.len(),
                 videos: starred.videos,
             });
+        }
+        if let Some(target) = self.window {
+            return self.window_at(b, target);
         }
         let page = b.pages(
             &reads::LIBRARY_GRID,
@@ -1123,24 +1198,19 @@ impl LibraryPage {
         let mut tiles = page.rows;
         tiles.reverse();
         let more = page.next.is_some();
-        let counted = if more {
-            b.run(&reads::LIBRARY_COUNT, &Args::new())?.rows.pop()
+        let (total, videos) = if more {
+            let tally = self.library_tally(b)?;
+            (
+                usize::try_from(tally.count).unwrap_or(0),
+                usize::try_from(tally.videos).unwrap_or(0),
+            )
         } else {
-            None
+            let videos = tiles.iter().filter(|tile| tile.form == "video").count();
+            (tiles.len(), videos)
         };
-        let (total, videos) = counted.map_or_else(
-            || {
-                let videos = tiles.iter().filter(|tile| tile.form == "video").count();
-                (tiles.len(), videos)
-            },
-            |all| {
-                (
-                    usize::try_from(all.count).unwrap_or(0),
-                    usize::try_from(all.videos).unwrap_or(0),
-                )
-            },
-        );
         Ok(Newest {
+            newer_count: None,
+            listed_elsewhere: Vec::new(),
             tiles,
             more,
             total,
@@ -1183,12 +1253,12 @@ impl RoomScreen for LibraryPage {
                 .build();
         }
 
-        let ids: Vec<String> = if term.is_empty() {
-            rows.iter().map(|r| r.id.clone()).collect()
+        if term.is_empty() {
+            b.ui.list_window(rows.iter().map(|r| r.id.clone()), newest.listed_elsewhere);
         } else {
-            b.ui.search_hits().iter().map(|r| r.id.clone()).collect()
-        };
-        b.ui.list(ids);
+            let ids: Vec<_> = b.ui.search_hits().iter().map(|r| r.id.clone()).collect();
+            b.ui.list(ids);
+        }
 
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
@@ -1316,7 +1386,10 @@ impl RoomScreen for LibraryPage {
             } else {
                 zoom
             };
-            let scrubber = if !selecting && !only_starred && newest.total > 1 {
+            let scrubber = if (!selecting || newest.newer_count.is_some())
+                && !only_starred
+                && newest.total > 1
+            {
                 Some(wire::RoomPhotoScrubber {
                     total: u32::try_from(newest.total).unwrap_or(u32::MAX),
                     a11y_label: words::scrub_a11y(EN),
@@ -1330,6 +1403,7 @@ impl RoomScreen for LibraryPage {
                 next_page_selector_id: next_page,
                 viewer: None,
                 scrubber,
+                newer_count: newest.newer_count,
                 selecting,
                 library: true,
                 in_page: false,
@@ -1445,6 +1519,9 @@ impl RoomScreen for LibraryPage {
             };
         }
         if let Input::Canvas(wire::room_canvas_event::Kind::PhotoRun(run)) = input {
+            if tag != "run" {
+                return Outcome::default();
+            }
             let full = run
                 .photo_ids
                 .iter()
@@ -1456,8 +1533,13 @@ impl RoomScreen for LibraryPage {
             };
         }
         if let Input::Canvas(wire::room_canvas_event::Kind::PhotoScrub(scrubbed)) = input {
-            let through = (scrubbed.position as usize).saturating_add(50);
-            self.loaded = self.loaded.max(through.min(JUMP_MAX_TILES));
+            if scrubbed.windowed {
+                self.window = Some(scrubbed.position.saturating_sub(1));
+            } else {
+                self.window = None;
+                let through = (scrubbed.position as usize).saturating_add(PAGE);
+                self.loaded = self.loaded.max(through.min(JUMP_MAX_TILES));
+            }
             return Outcome::default();
         }
         if let Input::Canvas(wire::room_canvas_event::Kind::PhotoZoom(z)) = input {
@@ -4407,6 +4489,25 @@ pub(super) fn empty_trash_warning(b: &mut Build<'_>) -> Result<String, super::do
         })
         .collect();
     Ok(unbacked_warning(b.door, &photos))
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    #[test]
+    fn every_jump_covers_the_requested_tile_and_keeps_rows_aligned() {
+        let width = reads::LIBRARY_WINDOW.decl.bound;
+        for total in [1, width, width + 1, 2_051, 4_151] {
+            for target in 0..total {
+                let start = window_start(u32::try_from(target).expect("test rank fits"), total);
+                assert_eq!(start % 4, 0);
+                assert!((start..start + width).contains(&target));
+            }
+            let end = window_start(u32::MAX, total);
+            assert!((end..end + width).contains(&(total - 1)));
+        }
+    }
 }
 
 #[cfg(test)]
