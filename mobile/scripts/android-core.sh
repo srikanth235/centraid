@@ -22,6 +22,15 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 abi="${1:-arm64-v8a}"
+if [ "$#" -gt 2 ]; then
+  echo "usage: android-core.sh [arm64-v8a|x86_64] [--release]" >&2
+  exit 2
+fi
+case "${2:-}" in
+  "") profile=dev; output=debug ;;
+  --release) profile=release; output=release ;;
+  *) echo "usage: android-core.sh [arm64-v8a|x86_64] [--release]" >&2; exit 2 ;;
+esac
 api="${CENTRAID_ANDROID_API:-24}"
 ndk_version="${CENTRAID_NDK:-27.0.12077973}"
 sdk="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
@@ -50,7 +59,7 @@ if [ ! -d "$toolchain" ]; then
   exit 1
 fi
 
-echo "==> building $triple"
+echo "==> building $triple ($profile)"
 upper="$(echo "$triple" | tr 'a-z-' 'A-Z_')"
 export "CARGO_TARGET_${upper}_LINKER=$toolchain/${cc_prefix}${api}-clang"
 export "CC_${triple//-/_}=$toolchain/${cc_prefix}${api}-clang"
@@ -65,7 +74,7 @@ export ANDROID_NDK="$sdk/ndk/$ndk_version"
 export ANDROID_PLATFORM="android-$api"
 # `--features llama`: a phone's library carries the engine, and the feature is off
 # by default so the PR gate's workspace build compiles no llama.cpp (R-CHAT-10).
-(cd "$root" && cargo build -p centraid-core-ffi --features llama --target "$triple")
+(cd "$root" && cargo build -p centraid-core-ffi --features llama --target "$triple" --profile "$profile")
 
 # Cargo writes where CARGO_TARGET_DIR says (one target dir per worktree), and a
 # relative one is read from the workspace root, where the build above ran.
@@ -74,5 +83,10 @@ case "$target_dir" in /*) ;; *) target_dir="$root/$target_dir" ;; esac
 
 out="$root/mobile/androidApp/src/main/jniLibs/$abi"
 mkdir -p "$out"
-cp "$target_dir/$triple/debug/libcentraid_core_ffi.so" "$out/"
+library="$target_dir/$triple/$output/libcentraid_core_ffi.so"
+if [ "$profile" = release ]; then
+  "$toolchain/llvm-strip" --strip-unneeded -o "$out/libcentraid_core_ffi.so" "$library"
+else
+  cp "$library" "$out/"
+fi
 echo "==> $out/libcentraid_core_ffi.so"

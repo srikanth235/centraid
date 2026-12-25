@@ -38,6 +38,15 @@ mobile/scripts/android-core.sh x86_64
 (cd mobile && ./gradlew -Pcentraid.android=true -Pcentraid.android.debugAbi=x86_64 :androidApp:assembleDebug)
 ```
 
+For a release measurement, build the optimized native library before assembling the Android release variant. The script strips symbols from the packaging copy and keeps Cargo’s original library. Both profiles write to the same ABI directory, so rerun the matching core command when switching profiles.
+
+```sh
+mobile/scripts/android-core.sh arm64-v8a --release
+(cd mobile && ./gradlew -Pcentraid.android=true :androidApp:assembleRelease)
+```
+
+Sign the unsigned APK with a local test key for device testing. Use the same signing key and application ID for updates to a disposable test install.
+
 ## Android, end to end
 
 Connect a disposable device or start an emulator matching the debug build. Check the device list and install the build. With multiple devices, select the intended target for ADB and the [device flows](maestro/README.md).
