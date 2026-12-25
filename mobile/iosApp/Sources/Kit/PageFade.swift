@@ -11,8 +11,15 @@ private struct PageTopKey: EnvironmentKey {
     static let defaultValue: PageTop? = nil
 }
 
-private struct PageHasBarKey: EnvironmentKey {
-    static let defaultValue = false
+/// What stands at a page's foot: a floating glass bar (tabs, selecting, search), or one on the page's own colour.
+enum PageBar {
+    case none, glass, solid
+
+    func fadesPage(isGlass: Bool) -> Bool { self == .solid || (self == .glass && !isGlass) }
+}
+
+private struct PageBarKey: EnvironmentKey {
+    static let defaultValue = PageBar.none
 }
 
 extension EnvironmentValues {
@@ -21,22 +28,22 @@ extension EnvironmentValues {
         set { self[PageTopKey.self] = newValue }
     }
 
-    /// The page has a bar floating at its foot (tabs, selecting, search).
-    var pageHasBar: Bool {
-        get { self[PageHasBarKey.self] }
-        set { self[PageHasBarKey.self] = newValue }
+    var pageBar: PageBar {
+        get { self[PageBarKey.self] }
+        set { self[PageBarKey.self] = newValue }
     }
 }
 
 enum PageFadeMetrics {
     static let top: CGFloat = 16
     static let bottom: CGFloat = 32
-    /// What a page keeps clear below its last row, so the row never rests in the fade.
+    /// What a page keeps clear between its last row and the bar.
     static let rest: CGFloat = 40
 }
 
 extension View {
-    /// On a page's vertical `ScrollView`: what scrolls under the page top and the bar fades into the page.
+    /// On a page's vertical `ScrollView`: what scrolls under the page top or a solid bar fades into the page.
+    /// A glass bar needs none.
     func pageFades() -> some View { modifier(PageFades()) }
 
     /// The page's own colour behind a bar the page scrolls under, fading out above it.
@@ -53,12 +60,18 @@ extension View {
 
 private struct PageFades: ViewModifier {
     @State private var top = PageTop()
-    @Environment(\.pageHasBar) private var hasBar
+    @Environment(\.pageBar) private var bar
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var fadesAtFoot: Bool {
+        bar.fadesPage(isGlass: BandMetrics.isGlass(reduceTransparency: reduceTransparency, contrast: contrast))
+    }
 
     func body(content: Content) -> some View {
         content
             .environment(\.pageTop, top)
-            .contentMargins(.bottom, hasBar ? PageFadeMetrics.rest : 12, for: .scrollContent)
+            .contentMargins(.bottom, bar == .none ? 12 : PageFadeMetrics.rest, for: .scrollContent)
             .hidesScrollEdges()
             .overlay(alignment: .top) {
                 VStack(spacing: 0) {
@@ -70,7 +83,7 @@ private struct PageFades: ViewModifier {
                 .allowsHitTesting(false)
             }
             .overlay(alignment: .bottom) {
-                if hasBar {
+                if fadesAtFoot {
                     VStack(spacing: 0) {
                         LinearGradient(colors: [Surface.page.opacity(0), Surface.page], startPoint: .top, endPoint: .bottom)
                             .frame(height: PageFadeMetrics.bottom)

@@ -16,7 +16,9 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.Room
+import centraid.core.v1.RoomActionBar
 import centraid.core.v1.RoomBand
+import centraid.core.v1.RoomBarKey
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomHeader
 import centraid.core.v1.RoomKind
@@ -27,6 +29,7 @@ import centraid.core.v1.RoomTab
 import centraid.core.v1.StatusKind
 import org.centraid.design.CentraidGeometry
 import org.centraid.android.theme.CentraidTheme
+import org.centraid.android.kit.BandPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -58,6 +61,17 @@ class RoomMessageTest {
     private fun top(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot().top
 
     @Test
+    fun thePageFadesBehindAFloatingBarAndAboveASolidOne() {
+        var room by mutableStateOf(page)
+        rule.setContent { CentraidTheme(dark = false) { RoomView(room = room, onTap = {}, onChange = {}) } }
+        assertEquals(top("room-glass-footer") + BandPolicy.BAND_TOP_GAP.dp, top("room-foot-fade"))
+
+        room = page.copy(band = null, action_bar = RoomActionBar(keys = listOf(RoomBarKey(selector_id = "share", icon = "Share", label = "Share"))))
+        rule.waitForIdle()
+        assertTrue(top("room-foot-fade") < top("room-glass-footer"))
+    }
+
+    @Test
     fun aMessageLiesOverThePageAboveTheBarAndMovesNeither() {
         var room by mutableStateOf(page)
         var notice by mutableStateOf<RoomStatusLine?>(null)
@@ -69,7 +83,7 @@ class RoomMessageTest {
         repeat(8) { rule.onNodeWithTag("room-scroll-content").performTouchInput { swipeUp() } }
         val row = top("note/29")
         val bar = top("room-glass-footer")
-        assertTrue("the last row rests clear of the fade", rule.onNodeWithTag("note/29", useUnmergedTree = true).getUnclippedBoundsInRoot().bottom <= top("room-foot-fade"))
+        assertTrue("the last row rests clear of the bar", rule.onNodeWithTag("note/29", useUnmergedTree = true).getUnclippedBoundsInRoot().bottom <= bar)
 
         room = page.copy(status_line = RoomStatusLine(sentence = "Note added", action_label = "Undo", action_selector_id = "undo"))
         rule.onNodeWithTag("room-status-line").assertIsDisplayed()

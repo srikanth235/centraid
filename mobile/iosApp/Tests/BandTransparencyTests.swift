@@ -10,4 +10,11 @@ final class BandTransparencyTests: XCTestCase {
         XCTAssertFalse(BandMetrics.isGlass(reduceTransparency: false, contrast: .increased))
         XCTAssertFalse(BandMetrics.usesLiquidGlass(reduceTransparency: true, contrast: .standard))
     }
+
+    func testAPageScrollsUnderGlassWithoutAFadeAndFadesIntoASolidBar() {
+        XCTAssertFalse(PageBar.glass.fadesPage(isGlass: true))
+        XCTAssertTrue(PageBar.glass.fadesPage(isGlass: false))
+        XCTAssertTrue(PageBar.solid.fadesPage(isGlass: true))
+        XCTAssertFalse(PageBar.none.fadesPage(isGlass: false))
+    }
 }

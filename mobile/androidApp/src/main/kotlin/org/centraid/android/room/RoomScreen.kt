@@ -321,9 +321,11 @@ private fun RoomStandardLayout(
 ) {
     val isEditor = room.kind == RoomKind.ROOM_KIND_EDITOR
     val showBand = !isEditor && room.band != null && room.selection?.on != true && room.search?.open_ != true
+    val pinned = room.ready?.blocks.orEmpty().mapNotNull { it.section }.filter { it.pinned }
     val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null ||
-        room.ready?.blocks.orEmpty().any { it.section?.pinned == true && it.section?.ruled != true }
-    val ruledFoot = room.ready?.blocks.orEmpty().any { it.section?.pinned == true && it.section?.ruled == true }
+        pinned.any { !it.ruled }
+    val solidFoot = room.action_bar != null || pinned.any { it.ruled }
+    val floats = room.foot == null && room.action_bar == null && pinned.isEmpty() && !rememberHighTextContrast()
     val walled = room.ready?.blocks?.firstOrNull()?.wall != null
     val listState = key(walled) { rememberRoomListState(dense = room.key == "notes") }
     val photoAway = remember(room.key) { mutableStateOf(false) }
@@ -660,16 +662,16 @@ private fun RoomStandardLayout(
             }
             if (!photoLibrary && hasBar && footerHeightPx > 0) {
                 val ground = roomGround()
-                Column(
+                val footer = with(density) { footerHeightPx.toDp() }
+                Box(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        .height(if (floats) footer - BandPolicy.BAND_TOP_GAP.dp else footer + FOOT_FADE)
                         .then(LocalBandHazeState.current?.let { Modifier.hazeSource(it, zIndex = 1f) } ?: Modifier)
+                        .background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground), endY = with(density) { (if (floats) BAND_FADE else FOOT_FADE).toPx() }))
                         .testTag("room-foot-fade"),
-                ) {
-                    Box(Modifier.fillMaxWidth().height(FOOT_FADE).background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground))))
-                    Box(Modifier.fillMaxWidth().height(with(density) { footerHeightPx.toDp() }).background(ground))
-                }
+                )
             }
             if (photoLibrary) {
                 val scrim by animateFloatAsState(
@@ -742,7 +744,7 @@ private fun RoomStandardLayout(
                     .fillMaxWidth()
                     .readableColumn()
                     .bandStrip()
-                    .then(if (room.action_bar != null || ruledFoot) Modifier.background(roomGround()) else Modifier)
+                    .then(if (solidFoot) Modifier.background(roomGround()) else Modifier)
                     .onSizeChanged { footerHeightPx = it.height }
                     .navigationFootPadding()
                     .testTag("room-glass-footer"),
@@ -996,9 +998,9 @@ private fun Modifier.sheetRest(): Modifier = navigationBarsPadding().padding(bot
 private val RoomBlock.looseRow: RoomRow?
     get() = row?.takeIf { it.box_hue.isEmpty() }
 
-/** Kept clear below a page's last row, so it never rests in the fade above the bar. */
 private val FOOT_REST = 40.dp
 private val FOOT_FADE = 32.dp
+private val BAND_FADE = 16.dp
 
 private val PAGE_REST = 24.dp
 
