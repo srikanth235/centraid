@@ -89,7 +89,7 @@ struct StatusLineView: View {
             let stacked = StatusLineVerb.standsBelow(status.actionLabel, largest: dynamicTypeSize.isAccessibilitySize)
             let layout = stacked
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                : AnyLayout(HStackLayout(spacing: 8))
+                : AnyLayout(HStackLayout(spacing: 12))
             let line = layout {
                 Text(status.sentence)
                     .kitType(.row)
@@ -105,9 +105,9 @@ struct StatusLineView: View {
                             .fixedSize(horizontal: !stacked, vertical: true)
                             .multilineTextAlignment(.leading)
                             .foregroundStyle(Theme.adaptive("onAccent"))
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, 14)
                             .padding(.vertical, stacked ? 4 : 0)
-                            .frame(minHeight: 28)
+                            .frame(minHeight: 32)
                             .background(Surface.ink, in: KitPillShape())
                             .padding(.vertical, stacked ? 8 : 0)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
@@ -152,15 +152,11 @@ struct KitStatusPill: ViewModifier {
     var refused = false
 
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    private var beside: Bool { acts && !dynamicTypeSize.isAccessibilitySize }
 
     func body(content: Content) -> some View {
         content
             .padding(.leading, 16)
-            .padding(.trailing, beside ? 6 : 16)
-            .padding(.vertical, acts && (refused || !beside) ? 6 : 0)
+            .padding(.trailing, acts ? 6 : 16)
             .frame(minHeight: CentraidGeometry.targetMinCoarse)
             .background(Surface.card, in: shape)
             .overlay(shape.strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))

@@ -147,6 +147,9 @@ reach = "manual: no screen: a design sheet, part or system surface"
 [Welcome]
 reach = "manual: needs an item id, typed text or a staged state"
 
+[WelcomeShort]
+reach = "manual: needs an item id, typed text or a staged state"
+
 [HomeWidgets]
 room = "home"
 world = "demo"

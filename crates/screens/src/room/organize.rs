@@ -293,6 +293,8 @@ pub(super) fn worn_tags(b: &mut Build<'_>, id: &str) -> Option<wire::RoomBlock> 
 fn typed_label(value: Option<&str>) -> String {
     value
         .unwrap_or_default()
+        .trim_start()
+        .trim_start_matches('#')
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

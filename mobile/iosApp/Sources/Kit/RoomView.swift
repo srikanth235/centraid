@@ -191,6 +191,11 @@ struct RoomView: View {
 
     private var lockedUp: Bool { room.hasHeader && room.header.hasLockup }
 
+    private var introOnly: Bool {
+        guard case .ready(let ready)? = room.state, ready.blocks.count == 1, case .intro? = ready.blocks[0].kind else { return false }
+        return true
+    }
+
     /// A pushed page draws its title large at the top of its content, under the round back key, and
     /// scrolls it away with the content; a hero first (a person, a workout) is the title itself.
     private var titleInContent: Bool { room.kind == .pushedPage && room.hasHeader && !ownsChrome && !compactBar }
@@ -445,7 +450,7 @@ struct RoomView: View {
                 roomToolbar(largeLeadingTitle: largeLeadingTitle)
             }
         }
-        .toolbar(covered || lockedUp || ownsChrome || (room.kind == .chat && store.drawer != nil) ? .hidden : .automatic, for: .navigationBar)
+        .toolbar(covered || lockedUp || introOnly || ownsChrome || (room.kind == .chat && store.drawer != nil) ? .hidden : .automatic, for: .navigationBar)
         // THE CONTENT SCROLLS UNDER THE BAND (#1284): the chrome is an inset, so a list ends a band's height
         // above the foot and shows through the clear gaps around the band's glass, never a page-coloured strip.
         .safeAreaInset(edge: .bottom, spacing: 0) {

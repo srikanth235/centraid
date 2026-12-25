@@ -11,7 +11,9 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import centraid.core.v1.Confirm
 import centraid.core.v1.CourtyardMark
 import centraid.core.v1.PairLaptopEvent
@@ -206,6 +208,23 @@ class CourtyardScreensTest {
             }
         }
         rule.runOnIdle { assertEquals(1, closed) }
+    }
+
+    @Test
+    fun makingAVaultShowsTheMarkWithItsWordsCentredUnderIt() {
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                VaultWordsScreen(
+                    WordsMakeState(phase = WordsMakeState.Phase.PHASE_MAKING, title = "Making your vault", body = "This takes a moment."),
+                    onEvent = {},
+                    onDone = {},
+                )
+            }
+        }
+        val page = rule.onNodeWithTag("words-making").getUnclippedBoundsInRoot()
+        val title = rule.onNodeWithTag("words-making-title").getUnclippedBoundsInRoot()
+        assertEquals((page.left + page.right).value / 2, (title.left + title.right).value / 2, 1f)
+        rule.onNodeWithText("This takes a moment.").assertIsDisplayed()
     }
 
     @Test

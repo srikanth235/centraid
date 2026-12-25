@@ -444,6 +444,7 @@ private fun RoomStandardLayout(
             )
             .testTag("room-${room.key.ifEmpty { room.kind.name.lowercase() }}"),
     ) {
+        val introOnly = readyBlocks.singleOrNull()?.intro != null
         val viewerOwnsChrome = room.ready?.blocks?.firstOrNull()?.photo_grid?.viewer?.owns_chrome == true
         val headerSave = if (isEditor) explicitSaveOf(readyBlocks) else null
         val headerContent: @Composable () -> Unit = {
@@ -474,7 +475,7 @@ private fun RoomStandardLayout(
                 header.filter?.chip?.let { chip -> RoomFilterChipBar(chip, onTap) }
             }
         }
-        if (!photoLibrary) headerContent()
+        if (!photoLibrary && !introOnly) headerContent()
 
         Box(
             Modifier
@@ -570,8 +571,10 @@ private fun RoomStandardLayout(
                                     block,
                                     onTap = onTap,
                                     onChange = onChange,
-                                    modifier = if (block.intro != null && readyBlocks.size == 1) {
-                                        Modifier.heightIn(min = with(density) { listState.layoutInfo.viewportSize.height.toDp() })
+                                    modifier = if (introOnly) {
+                                        with(listState.layoutInfo) {
+                                            Modifier.heightIn(min = with(density) { (viewportSize.height - beforeContentPadding - afterContentPadding).coerceAtLeast(0).toDp() })
+                                        }
                                     } else if (photoLibrary && index == 0) {
                                         Modifier.fillParentMaxHeight()
                                     } else {

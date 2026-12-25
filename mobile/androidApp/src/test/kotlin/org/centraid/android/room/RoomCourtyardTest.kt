@@ -1,6 +1,8 @@
 package org.centraid.android.room
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -85,6 +87,43 @@ class RoomCourtyardTest {
         rule.onNodeWithTag("block-intro").assertIsDisplayed()
         rule.onNodeWithContentDescription("Centraid").assertIsDisplayed()
     }
+
+    private fun welcome() = RoomBlock(
+        intro = RoomIntro(
+            title = "Welcome to Centraid",
+            body = "Your apps, backups, chat and data, all yours.",
+            points = listOf(
+                RoomIntroPoint(title = "Apps, on this phone", body = "Photos, notes, documents, money and more, with no account to make."),
+                RoomIntroPoint(title = "Backups, encrypted", body = "Pair a backup device. It keeps a copy it can’t open."),
+                RoomIntroPoint(title = "Chat, kept private", body = "Ask about your own things. It never leaves this phone."),
+                RoomIntroPoint(title = "Data, always yours", body = "Import and export all of it, in open formats, any time."),
+            ),
+            primary = RoomAction(selector_id = "welcome/start", label = "Get started", enabled = true),
+            secondary = RoomAction(selector_id = "welcome/restore", label = "Restore backup", enabled = true),
+        ),
+    )
+
+    private fun assertWelcomeStandsStill() {
+        show(welcome())
+        rule.waitForIdle()
+        val range = rule.onNodeWithTag("room-scroll-content").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        val page = rule.onNodeWithTag("block-intro").getUnclippedBoundsInRoot()
+        val scroll = rule.onNodeWithTag("room-scroll-content").getUnclippedBoundsInRoot()
+        assertEquals("page ${page.bottom - page.top} in ${scroll.bottom - scroll.top}", 0f, range.maxValue())
+        rule.onNodeWithTag("welcome/start").assertIsDisplayed()
+        rule.onNodeWithTag("welcome/restore").assertIsDisplayed()
+    }
+
+    @Test
+    fun welcomeFitsATallPhoneWithoutScrolling() = assertWelcomeStandsStill()
+
+    @Test
+    @Config(qualifiers = "w411dp-h707dp-xhdpi-v34", sdk = [34])
+    fun welcomeFitsAShortPhoneWithoutScrolling() = assertWelcomeStandsStill()
+
+    @Test
+    @Config(qualifiers = "w360dp-h700dp-xhdpi-v34", sdk = [34])
+    fun welcomeFitsASmallPhoneWithoutScrolling() = assertWelcomeStandsStill()
 
     @Test
     fun aLongWaitDrawsTheCourtyardLoaderInPlaceOfTheBar() {

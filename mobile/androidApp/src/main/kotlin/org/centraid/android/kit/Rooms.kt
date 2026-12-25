@@ -717,9 +717,17 @@ public fun StatusLine(status: String, modifier: Modifier = Modifier) {
     }
 }
 
+private val StatusSentenceInset = 10.dp
+private val StatusVerbInset = 6.dp
+
 /** A solid capsule sized to its words, or a card for a refusal, over the page and above its bar. */
 @Composable
-public fun Modifier.kitStatusPill(acts: Boolean = true, refused: Boolean = false, card: Boolean = false): Modifier {
+public fun Modifier.kitStatusPill(
+    acts: Boolean = true,
+    refused: Boolean = false,
+    card: Boolean = false,
+    vertical: Dp = StatusSentenceInset,
+): Modifier {
     // At the largest text a fully round shape would clip the first and last letters of a wrapped sentence.
     val largest = rememberLargestText()
     val shape = when {
@@ -732,7 +740,7 @@ public fun Modifier.kitStatusPill(acts: Boolean = true, refused: Boolean = false
         .shadow(6.dp, shape)
         .background(Surface.card, shape)
         .border(CentraidGeometry.HAIRLINE.dp, Surface.border, shape)
-        .padding(start = 16.dp, end = if (largest || !acts) 16.dp else 6.dp, top = 10.dp, bottom = 10.dp)
+        .padding(start = 16.dp, end = if (largest || !acts) 16.dp else StatusVerbInset, top = vertical, bottom = vertical)
 }
 
 /**
@@ -801,8 +809,9 @@ public fun StatusLine(
     AnimatedVisibility(visible = gone != message, modifier = modifier, exit = fadeOut()) {
     Box(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
     val below = statusVerbStandsBelow(line.action_label) && onAct != null
+    val beside = line.action_label.isNotEmpty() && onAct != null && !below
     val pill = Modifier
-        .kitStatusPill(acts = line.action_label.isNotEmpty() && onAct != null && !below, refused = line.refused, card = below)
+        .kitStatusPill(acts = beside, refused = line.refused, card = below, vertical = if (beside) 0.dp else StatusSentenceInset)
         .testTag("room-status-line")
         .statusDismissible(message) { gone = message }
     if (below && onAct != null) {
@@ -817,9 +826,9 @@ public fun StatusLine(
             line.sentence,
             KitType.Row,
             Surface.ink,
-            Modifier.weight(1f, fill = false),
+            Modifier.weight(1f, fill = false).padding(vertical = if (beside) StatusSentenceInset else 0.dp),
         )
-        if (line.action_label.isNotEmpty() && onAct != null) {
+        if (beside && onAct != null) {
             UndoPill(line.action_label, onAct, actTag)
         }
     }
@@ -837,22 +846,28 @@ internal fun UndoPill(label: String, onClick: () -> Unit, tag: String, below: Bo
         Modifier
             .heightIn(min = KitGeometry.ROW_MIN)
             .clickable(onClick = onClick)
-            .padding(start = if (below) 0.dp else 8.dp, top = 6.dp, bottom = 6.dp)
+            .padding(start = if (below) 0.dp else 12.dp, top = StatusVerbInset, bottom = StatusVerbInset)
             .testTag(tag)
             .semantics { role = Role.Button },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            style = kitTextStyle(KitType.Action),
-            color = centraidColor("onAccent"),
-            maxLines = if (below) Int.MAX_VALUE else 1,
-            softWrap = below,
-            modifier = Modifier
-                .clip(RoundedCornerShape(if (below) CornerSize(14.dp) else CornerSize(50)))
+        Box(
+            Modifier
+                .testTag("$tag-pill")
+                .clip(RoundedCornerShape(if (below) CornerSize(16.dp) else CornerSize(50)))
                 .background(Surface.ink)
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-        )
+                .heightIn(min = 32.dp)
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                style = kitTextStyle(KitType.Action),
+                color = centraidColor("onAccent"),
+                maxLines = if (below) Int.MAX_VALUE else 1,
+                softWrap = below,
+            )
+        }
     }
 }
 

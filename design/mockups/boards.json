@@ -88,6 +88,7 @@
           "title": "Welcome, Home, Backup and Chat",
           "boards": [
             {"name": "Welcome", "title": "1 · Welcome (onboarding)"},
+            {"name": "WelcomeShort", "title": "1 · Welcome on a short phone"},
             {"name": "HomeWidgets", "title": "2 · Home as widgets"},
             {"name": "HomeAdd", "title": "2 · Home, + tapped"},
             {"name": "HomeAddTyped", "title": "2 · Home, + with words typed"},

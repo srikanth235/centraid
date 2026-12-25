@@ -86,6 +86,24 @@ class RoomMessageTest {
     }
 
     @Test
+    fun undoSitsEvenlyInAPillNoTallerThanItsRow() {
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                RoomView(
+                    room = page.copy(status_line = RoomStatusLine(sentence = "Reminder added", action_label = "Undo", action_selector_id = "undo")),
+                    onTap = {},
+                    onChange = {},
+                )
+            }
+        }
+        val pill = rule.onNodeWithTag("room-status-line").getUnclippedBoundsInRoot()
+        val verb = rule.onNodeWithTag("undo-pill", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals(44f, (pill.bottom - pill.top).value, 0.5f)
+        assertEquals(6f, (verb.top - pill.top).value, 0.5f)
+        assertEquals(6f, (pill.bottom - verb.bottom).value, 0.5f)
+    }
+
+    @Test
     fun aLongMessageStaysAboveTheBarOnHomeToo() {
         var sentence by mutableStateOf("Reminder added")
         rule.setContent {

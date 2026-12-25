@@ -16,13 +16,16 @@ import com.google.android.gms.auth.blockstore.RetrieveBytesRequest
 import com.google.android.gms.auth.blockstore.StoreBytesData
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailabilityLight
+import com.google.android.gms.tasks.Task
 import java.io.File
+import java.io.IOException
 import java.security.KeyStore
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * THE SHELL'S TWO SECRET STORES (#1135, lane H2): the performer of the generic
@@ -58,8 +61,9 @@ internal object SecretStores {
      * backup, which may be off: no API answers that.
      */
     suspend fun probe(context: Context): SyncedSecretsStatus {
+        if (playServicesAbsent(context)) return SyncedSecretsStatus(accepts = false)
         val encrypted = effectAttempt {
-            Blockstore.getClient(context).isEndToEndEncryptionAvailable.await()
+            Blockstore.getClient(context).isEndToEndEncryptionAvailable.answer()
         }.getOrDefault(false)
         return SyncedSecretsStatus(accepts = encrypted)
     }
@@ -130,7 +134,27 @@ internal object SecretStores {
 
     // ---- synchronised (Block Store) ------------------------------------------------
 
+    private const val BLOCK_STORE_WAIT_MS = 8_000L
+
+    // Without Play services a Block Store task neither succeeds nor fails, so no call waits on one unbounded.
+    private suspend fun <T : Any> Task<T>.answer(): T =
+        withTimeoutOrNull(BLOCK_STORE_WAIT_MS) { await() } ?: throw IOException("Block Store did not answer")
+
+    // A phone without either Play package can report SERVICE_INVALID (missing Play Store).
+    // Only confirmed absence of Play services permits device-only enrolment.
+    private fun playServicesAbsent(context: Context): Boolean {
+        val availability = GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context)
+        if (availability != ConnectionResult.SERVICE_MISSING && availability != ConnectionResult.SERVICE_INVALID) return false
+        return try {
+            context.packageManager.getApplicationInfo("com.google.android.gms", PackageManager.MATCH_UNINSTALLED_PACKAGES)
+            false
+        } catch (_: PackageManager.NameNotFoundException) {
+            true
+        }
+    }
+
     private suspend fun syncedSet(context: Context, key: String, value: String): Boolean {
+        if (playServicesAbsent(context)) return false
         val bytes = value.encodeToByteArray()
         val stored = Blockstore.getClient(context).storeBytes(
             StoreBytesData.Builder()
@@ -138,37 +162,31 @@ internal object SecretStores {
                 .setKey(key)
                 .setShouldBackupToCloud(true)
                 .build(),
-        ).await()
+        ).answer()
         return stored == bytes.size
     }
 
-    private suspend fun syncedGet(context: Context, key: String): String? =
-        Blockstore.getClient(context).retrieveBytes(
+    private suspend fun syncedGet(context: Context, key: String): String? {
+        if (playServicesAbsent(context)) return null
+        return Blockstore.getClient(context).retrieveBytes(
             RetrieveBytesRequest.Builder().setKeys(listOf(key)).build(),
-        ).await().blockstoreDataMap[key]?.bytes?.decodeToString(throwOnInvalidSequence = true)
+        ).answer().blockstoreDataMap[key]?.bytes?.decodeToString(throwOnInvalidSequence = true)
+    }
 
     private suspend fun syncedDelete(context: Context, key: String): Boolean {
+        if (playServicesAbsent(context)) return true
         Blockstore.getClient(context).deleteBytes(
             DeleteBytesRequest.Builder().setKeys(listOf(key)).build(),
-        ).await()
+        ).answer()
         // Block Store returns false on a successful delete of an already absent key.
         return true
     }
 
     private suspend fun syncedList(context: Context, prefix: String): List<Pair<String, String>> {
-        // A phone without either Play package can report SERVICE_INVALID (missing Play Store).
-        // Only confirmed absence of Play services permits device-only enrolment.
-        val availability = GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context)
-        if (availability == ConnectionResult.SERVICE_MISSING || availability == ConnectionResult.SERVICE_INVALID) {
-            try {
-                context.packageManager.getApplicationInfo("com.google.android.gms", PackageManager.MATCH_UNINSTALLED_PACKAGES)
-            } catch (_: PackageManager.NameNotFoundException) {
-                return emptyList()
-            }
-        }
+        if (playServicesAbsent(context)) return emptyList()
         return Blockstore.getClient(context).retrieveBytes(
             RetrieveBytesRequest.Builder().setRetrieveAll(true).build(),
-        ).await().blockstoreDataMap
+        ).answer().blockstoreDataMap
             .filterKeys { it.startsWith(prefix) }
             .map { (key, data) -> key to data.bytes.decodeToString(throwOnInvalidSequence = true) }
     }

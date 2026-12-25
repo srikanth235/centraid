@@ -143,6 +143,51 @@ fn a_typed_tag_is_kept_by_done_and_by_leaving_the_field_and_a_worn_or_empty_word
     assert_eq!(worn(), ["family", "travel"]);
 }
 
+#[test]
+fn a_hash_typed_in_the_tag_field_finds_the_tag_and_never_makes_a_second_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "tag-hash");
+    command(
+        &handle,
+        "note.create",
+        json!({ "title": "Other", "body": "#travel", "format": "plain" }),
+        "other",
+    );
+    let note = command(
+        &handle,
+        "note.create",
+        json!({ "title": "Trip", "body": "Packing", "format": "plain" }),
+        "note",
+    )["id"]
+        .as_str()
+        .expect("a note")
+        .to_owned();
+    let shown = open(&handle, &format!("notes/note/{note}"));
+    let shown = last(send(&handle, &shown, tap("tag-field/open")));
+    let shown = last(send(
+        &handle,
+        &shown,
+        text_change("field/tag-field", 1, "#tr"),
+    ));
+    let text = rendered(&shown);
+    assert!(text.contains("candidate \"#travel\""), "{text}");
+    assert!(text.contains("Create “tr”"), "{text}");
+    let shown = last(send(
+        &handle,
+        &shown,
+        text_change("field/tag-field", 2, "#travel"),
+    ));
+    let text = rendered(&shown);
+    assert!(text.contains("candidate \"#travel\""), "{text}");
+    assert!(!text.contains("Create “"), "{text}");
+    send(&handle, &shown, tap("tag-field/return"));
+    let titles: Vec<String> = tag_ids(&handle)
+        .into_iter()
+        .map(|(_, title)| title)
+        .collect();
+    assert_eq!(titles, ["travel"]);
+}
+
 fn trigger(trigger: &str, query: &str) -> centraid_api_proto::core_v1::room_event::Kind {
     centraid_api_proto::core_v1::room_event::Kind::Canvas(
         centraid_api_proto::core_v1::RoomCanvasEvent {

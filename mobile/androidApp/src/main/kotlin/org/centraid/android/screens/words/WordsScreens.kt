@@ -91,7 +91,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDataType
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -123,6 +125,7 @@ import org.centraid.android.kit.KitTonalButton
 import org.centraid.android.kit.KitGeometry
 import org.centraid.android.theme.centraidType
 import org.centraid.design.CentraidGeometry
+import org.centraid.android.kit.CourtyardLoader
 import org.centraid.android.kit.KitSpinner
 import org.centraid.android.kit.NoAutofill
 import org.centraid.android.theme.LocalCentraidTokens
@@ -164,6 +167,10 @@ internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -
     WordsLifecycle(state.finished, onDone) { onEvent(WordsMakeEvent(dismissed = WordsDismissed())) }
 
     NoAutofill()
+    if (state.phase == WordsMakeState.Phase.PHASE_CHECKING || state.phase == WordsMakeState.Phase.PHASE_MAKING) {
+        VaultMaking(state.title, state.body)
+        return
+    }
     WordsPage(
         testTag = "words-make",
         description = state.accessibility_label,
@@ -192,10 +199,34 @@ internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -
     ) {
         WordsHead(state.title, state.body)
         WordsNotice(state.notice)
-        if (state.phase == WordsMakeState.Phase.PHASE_CHECKING || state.phase == WordsMakeState.Phase.PHASE_MAKING) {
-            Box(Modifier.fillMaxWidth().testTag("words-making"), contentAlignment = Alignment.Center) {
-                KitSpinner()
-            }
+    }
+}
+
+@Composable
+private fun VaultMaking(title: String, body: String) {
+    Box(Modifier.fillMaxSize().background(Surface.page).testTag("words-making"), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            CourtyardLoader(size = 128.dp)
+            Text(
+                title,
+                style = kitTextStyle(KitType.Section),
+                color = Surface.ink,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 32.dp).semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                }.testTag("words-making-title"),
+            )
+            Text(
+                body,
+                style = kitTextStyle(KitType.Row),
+                color = Surface.body,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
     }
 }
