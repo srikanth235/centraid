@@ -98,7 +98,10 @@ fn a_zoned_time_is_the_instant_its_wall_clock_is_and_a_skipped_clock_is_refused(
         "event.propose",
         json!({ "title": "Gap", "starts": "2026-03-29T02:30", "zone": "Europe/Paris" }),
     );
-    assert!(sentence.contains("does not exist"), "{sentence}");
+    assert!(
+        sentence.contains("That time doesn’t exist because the clocks change. Choose another."),
+        "{sentence}"
+    );
     // An instant stated with its own `Z` is held as it is, in the clock's one form.
     let instant = event(
         &w,
@@ -215,12 +218,18 @@ fn the_calendar_is_the_events_home_and_a_move_is_the_shared_verb() {
     assert!(sentence.contains("calendar"), "{sentence}");
     let project = w.container("task_list", "Roof");
     let sentence = w.refused("entity.move", json!({ "id": &id, "parent": &project }));
-    assert!(sentence.contains("does not go inside"), "{sentence}");
+    assert!(
+        sentence.contains("That event can’t go inside a task list."),
+        "{sentence}"
+    );
     let sentence = w.refused(
         "event.propose",
         json!({ "title": "Lost", "starts": "2026-03-05", "calendar_id": &project }),
     );
-    assert!(sentence.contains("does not go inside"), "{sentence}");
+    assert!(
+        sentence.contains("That event can’t go inside a task list."),
+        "{sentence}"
+    );
     // Trashing the calendar takes its events; a restore brings back exactly those.
     w.ok("entity.trash", json!({ "id": &home }));
     assert!(text(&w, "SELECT deleted_at FROM entity WHERE id = ?1", &[&id]).is_some());
@@ -316,7 +325,10 @@ fn an_edit_changes_what_it_states_and_a_moved_start_keeps_the_length() {
     // The same event in the trash is refused an edit, with the trash's sentence.
     w.ok("entity.trash", json!({ "id": &id }));
     let sentence = w.refused("event.edit", json!({ "id": &id, "title": "Nope" }));
-    assert!(sentence.contains("trash"), "{sentence}");
+    assert!(
+        sentence.contains("Restore “Design review” from Trash first."),
+        "{sentence}"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -411,12 +423,18 @@ fn guests_are_added_edited_and_removed_and_a_guest_not_in_people_is_still_a_gues
         "event.respond",
         json!({ "id": &id, "address": "nobody@example.com", "status": "accepted" }),
     );
-    assert!(sentence.contains("not invited"), "{sentence}");
+    assert!(
+        sentence.contains("That guest isn’t invited to this event."),
+        "{sentence}"
+    );
     let sentence = w.refused(
         "event.edit",
         json!({ "id": &id, "guests": [{ "address": "two words" }] }),
     );
-    assert!(sentence.contains("not an address"), "{sentence}");
+    assert!(
+        sentence.contains("“two words” isn’t an email or phone number."),
+        "{sentence}"
+    );
     w.ok("event.edit", json!({ "id": &id, "guests": [] }));
     assert!(rows(&w).is_empty());
 }
@@ -626,7 +644,7 @@ fn a_day_of_a_series_is_skipped_moved_and_put_back_by_its_wall_clock() {
         json!({ "id": &id, "original_start": "2026-03-10T09:00:00", "action": "skip" }),
     );
     assert!(
-        sentence.contains("not one the event lands on"),
+        sentence.contains("The event doesn’t happen on that day."),
         "{sentence}"
     );
     // A day may be moved as far as the member likes.
@@ -653,7 +671,10 @@ fn a_day_of_a_series_is_skipped_moved_and_put_back_by_its_wall_clock() {
         "event.edit_occurrence",
         json!({ "id": &one, "original_start": "2026-03-05", "action": "skip" }),
     );
-    assert!(sentence.contains("does not repeat"), "{sentence}");
+    assert!(
+        sentence.contains("That event doesn’t repeat."),
+        "{sentence}"
+    );
 }
 
 #[test]
@@ -881,7 +902,7 @@ fn splitting_at_the_first_day_is_the_edit_of_the_whole_series_and_a_day_off_the_
         json!({ "id": &id, "original_start": "2026-03-03T09:00:00", "title": "Nope" }),
     );
     assert!(
-        sentence.contains("not one the event lands on"),
+        sentence.contains("The event doesn’t happen on that day."),
         "{sentence}"
     );
     let once = event(
@@ -892,7 +913,10 @@ fn splitting_at_the_first_day_is_the_edit_of_the_whole_series_and_a_day_off_the_
         "event.split",
         json!({ "id": &once, "original_start": "2026-03-05", "title": "Nope" }),
     );
-    assert!(sentence.contains("does not repeat"), "{sentence}");
+    assert!(
+        sentence.contains("That event doesn’t repeat."),
+        "{sentence}"
+    );
 }
 
 #[test]
@@ -1107,7 +1131,7 @@ fn event_coords_conference_url_and_attachments_propose_edit_occurrence_and_split
             "event.propose",
             json!({ "title": "Bad coords", "starts": "2026-03-02T09:00", "lat": 37.7 })
         )
-        .contains("together")
+        .contains("Enter both latitude and longitude.")
     );
     assert!(
         w.refused(
@@ -1148,7 +1172,7 @@ fn event_coords_conference_url_and_attachments_propose_edit_occurrence_and_split
     // Paired lat/lon enforced on edit and edit_occurrence.
     assert!(
         w.refused("event.edit", json!({ "id": &id, "lat": 40.0 }))
-            .contains("together")
+            .contains("Enter both latitude and longitude.")
     );
     assert!(
         w.refused(
@@ -1160,7 +1184,7 @@ fn event_coords_conference_url_and_attachments_propose_edit_occurrence_and_split
                 "lon": -74.0
             })
         )
-        .contains("together")
+        .contains("Enter both latitude and longitude.")
     );
 
     let occ = w.ok(

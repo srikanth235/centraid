@@ -131,6 +131,8 @@ pub fn clock_source(read: &ReadDecl) -> Option<String> {
             let validated_day_column = value.eq_ignore_ascii_case("h.posted_on")
                 && ((read.name == "money.match_proposals"
                     && sql == crate::apps::money::MATCH_PROPOSALS.decl.sql)
+                    || (read.name == "money.match_proposal_count"
+                        && sql == crate::apps::money::MATCH_PROPOSAL_COUNT.decl.sql)
                     || (read.name == "money.match_candidates"
                         && sql == crate::apps::money::MATCH_CANDIDATES.decl.sql));
             if (!direct_day_param && !fixed_literal && !validated_day_column)

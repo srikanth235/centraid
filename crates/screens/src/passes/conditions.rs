@@ -14,27 +14,32 @@ pub enum Reason {
     SessionOpened,
     BecameActive,
     AfterCommit,
-    AfterImport,
+    /// The network changed.
     Connectivity,
+    /// The wait after something that did not answer is over.
+    Retry,
     Scheduled,
     BackUpNow,
     EnteredBackground,
     Restored,
     Paired,
+    /// The member changed what is backed up, or over which network.
+    RuleChanged,
 }
 
 impl Reason {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::SessionOpened,
         Self::BecameActive,
         Self::AfterCommit,
-        Self::AfterImport,
         Self::Connectivity,
+        Self::Retry,
         Self::Scheduled,
         Self::BackUpNow,
         Self::EnteredBackground,
         Self::Restored,
         Self::Paired,
+        Self::RuleChanged,
     ];
 
     #[must_use]
@@ -42,11 +47,25 @@ impl Reason {
         matches!(
             self,
             Self::AfterCommit
-                | Self::AfterImport
                 | Self::BackUpNow
                 | Self::EnteredBackground
                 | Self::Restored
                 | Self::Paired
+        )
+    }
+
+    /// Whether a gateway that did not answer a moment ago is tried again at once.
+    #[must_use]
+    pub fn reaches_now(self) -> bool {
+        matches!(
+            self,
+            Self::BecameActive
+                | Self::Connectivity
+                | Self::Scheduled
+                | Self::BackUpNow
+                | Self::Restored
+                | Self::Paired
+                | Self::RuleChanged
         )
     }
 
@@ -92,6 +111,16 @@ pub struct Conditions {
 }
 
 impl Conditions {
+    #[must_use]
+    pub fn check_request(&self) -> wire::CheckBackupRequest {
+        wire::CheckBackupRequest {
+            rule: self.rules.rule.wire() as i32,
+            metered: self.link.metered.unwrap_or(true),
+            exclude_videos: !self.rules.include_videos,
+            ..Default::default()
+        }
+    }
+
     /// The request this pass carries. **Null becomes the expensive answer**:
     /// metered, and not charging (`phone.proto`'s own defaults for an unknown
     /// link). A guess wrong towards cheap spends a member's data plan; a guess
@@ -110,6 +139,7 @@ impl Conditions {
             exclude_videos: !self.rules.include_videos,
             // THE MEMBER'S TAP AND NOTHING ELSE (#1080 A24).
             asked: reason.asked(),
+            reach_now: reason.reaches_now(),
         }
     }
 }

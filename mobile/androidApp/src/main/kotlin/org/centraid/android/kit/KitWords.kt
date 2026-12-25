@@ -1,0 +1,10 @@
+package org.centraid.android.kit
+
+/**
+ * THE KIT'S OWN FIXED WORDS (#1135): `org.centraid.design.KitWords`, generated
+ * from the Rust catalogue (`crates/screens/src/strings/shared.rs`) by
+ * `cargo xtask design`, so Compose and SwiftUI say the same
+ * thing and neither spells it. Every kit composable still takes each word as a
+ * parameter defaulting to these, so a screen whose view carries the word passes it.
+ */
+public typealias KitWords = org.centraid.design.KitWords

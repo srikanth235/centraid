@@ -1,11 +1,51 @@
 import SwiftUI
 
+extension Binding where Value: Sendable {
+    /// Hands over each keystroke as it is made. `onChange` runs at most once a frame, so the last letters
+    /// of quick typing never reached the core.
+    @MainActor
+    func onTyping(_ act: @escaping @MainActor (Value) -> Void) -> Binding<Value> {
+        Binding(get: { wrappedValue }, set: { next in
+            wrappedValue = next
+            act(next)
+        })
+    }
+}
+
 struct RoomTextSync: Equatable, Sendable {
     private(set) var lastSentSeq: UInt64 = 0
+    /// The newest text the core was told or the field took from it.
+    private(set) var sent: String?
 
     mutating func nextSeq() -> UInt64 {
         lastSentSeq &+= 1
         return lastSentSeq
+    }
+
+    mutating func send(_ text: String) -> UInt64 {
+        sent = text
+        return nextSeq()
+    }
+
+    mutating func adopted(_ remote: String) {
+        sent = remote
+    }
+
+    /// What a field drawn on screen (again) shows. While its own edits are unanswered the core's value is an
+    /// older one, so the typing stays and is said `again`: the page may have dropped it.
+    mutating func appear(remoteValue: String, acceptedSeq: UInt64) -> (text: String, again: UInt64?) {
+        if let sent, acceptedSeq < lastSentSeq { return (sent, send(sent)) }
+        resume(after: acceptedSeq)
+        sent = remoteValue
+        return (remoteValue, nil)
+    }
+
+    mutating func take(_ remote: String, acceptedSeq: UInt64, shown: String) -> String? {
+        guard acceptedSeq >= lastSentSeq else { return nil }
+        resume(after: acceptedSeq)
+        guard remote != shown else { return nil }
+        sent = remote
+        return remote
     }
 
     /// A field drawn again (a new view, the same field) carries on after the edits the core took,
@@ -22,14 +62,45 @@ struct RoomTextSync: Equatable, Sendable {
     func shouldAdopt(remoteValue: String, acceptedSeq: UInt64, localText: String) -> Bool {
         remoteValue != localText && acceptedSeq >= lastSentSeq
     }
+}
 
-    func shouldAdoptSecret(
-        remoteValue: String,
-        acceptedSeq: UInt64,
-        localText: String,
-        masked: Bool
-    ) -> Bool {
-        !masked && shouldAdopt(remoteValue: remoteValue, acceptedSeq: acceptedSeq, localText: localText)
+/// Each field's typing, held by the room so a view drawn anew carries on from what the member typed.
+final class RoomTyping {
+    var fields: [String: RoomTextSync] = [:]
+    var search: RoomSearchDraft?
+}
+
+private struct RoomTypingKey: EnvironmentKey {
+    static var defaultValue: RoomTyping? { nil }
+}
+
+/// Scrolls the page as little as it takes to show the view with this id.
+struct RoomReveal: Sendable {
+    let show: @MainActor @Sendable (String) -> Void
+}
+
+private struct RoomRevealKey: EnvironmentKey {
+    static var defaultValue: RoomReveal? { nil }
+}
+
+private struct RoomPageHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    var roomPageHeight: CGFloat {
+        get { self[RoomPageHeightKey.self] }
+        set { self[RoomPageHeightKey.self] = newValue }
+    }
+
+    var roomReveal: RoomReveal? {
+        get { self[RoomRevealKey.self] }
+        set { self[RoomRevealKey.self] = newValue }
+    }
+
+    var roomTyping: RoomTyping? {
+        get { self[RoomTypingKey.self] }
+        set { self[RoomTypingKey.self] = newValue }
     }
 }
 
@@ -49,7 +120,9 @@ struct RoomTextField: View {
     var prominent = false
     var bare = false
     var quiet = false
+    var drawsSuggestions = true
     let onTap: (String) -> Void
+    let onSend: (UInt64) -> Void
 
     @State private var typed = ""
     @State private var sync = RoomTextSync()
@@ -60,7 +133,8 @@ struct RoomTextField: View {
     @Environment(\.appAccent) private var accent
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var lastSent = ""
+    @Environment(\.roomTyping) private var typing
+    @Environment(\.roomReveal) private var reveal
 
     private var wrapsLine: Bool {
         guard dynamicTypeSize >= Theme.reflowSize else { return false }
@@ -70,19 +144,28 @@ struct RoomTextField: View {
         }
     }
 
+    private var hasUnit: Bool { !suffix.isEmpty }
+    private var unitOnOneLine: Bool { hasUnit && dynamicTypeSize < Theme.reflowSize }
+    private var unitWidth: CGFloat { dynamicTypeSize < Theme.reflowSize ? 72 : 160 }
+
     private var spokenLabel: String {
         let visibleLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
         if !visibleLabel.isEmpty { return visibleLabel }
         return hint.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var rung: KitType { quiet ? .meta : inCard && prominent ? .section : .row }
+
     private var accessiblePrompt: Text {
-        Text(hint).foregroundColor(text.row || quiet ? Surface.meta : Surface.body)
+        let face = Theme.face(for: CentraidTypeStyle(family: "sans", fontSize: rung.size, lineHeight: rung.lineHeight, weight: 400))
+        return Text(hint)
+            .font(.custom(face.fontName, size: rung.size, relativeTo: Theme.swiftUITextStyle(forPointSize: rung.size)))
+            .foregroundColor(Surface.meta)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: inCard || !infoSelectorID.isEmpty ? 2 : 6) {
-            if !label.isEmpty, !text.row, !labelHidden, !(inCard && preview != nil && infoSelectorID.isEmpty) {
+            if !label.isEmpty, !text.row, !unitOnOneLine, !labelHidden, !(inCard && preview != nil && infoSelectorID.isEmpty) {
                 Text(label)
                     .kitType(.meta)
                     .foregroundStyle(inCard ? Surface.meta : Surface.body)
@@ -115,8 +198,13 @@ struct RoomTextField: View {
                     KitCheckBox(state: .off, label: "", round: true, tint: accent.fill, action: {})
                         .allowsHitTesting(false)
                         .padding(.vertical, -10)
+                        .padding(.horizontal, KitCheckBox.columnInset)
                         .accessibilityHidden(true)
                 }
+            }
+            if unitOnOneLine {
+                Text(label).kitType(.row).foregroundStyle(Surface.ink).accessibilityHidden(true)
+                Spacer(minLength: 0)
             }
             HStack(spacing: 8) {
                 if text.kind == .search {
@@ -127,7 +215,7 @@ struct RoomTextField: View {
                     Text(label).kitType(.row).foregroundStyle(Surface.ink).fixedSize()
                 }
                 inputControl
-                    .multilineTextAlignment(text.row ? .trailing : .leading)
+                    .multilineTextAlignment(text.row ? .trailing : hasUnit ? .center : .leading)
                     .accessibilityIdentifier(selectorID)
                     .accessibilityLabel(spokenLabel)
                     .accessibilityHint(error)
@@ -136,7 +224,6 @@ struct RoomTextField: View {
                     .onSubmit(submit)
                 if !infoSelectorID.isEmpty {
                     Button {
-                        sendShown()
                         onTap(infoSelectorID)
                     } label: {
                         CentraidIconView(iconKey: "Info", tint: accent.fill, size: 20)
@@ -149,18 +236,20 @@ struct RoomTextField: View {
                     .accessibilityIdentifier(infoSelectorID)
                 }
             }
-                .kitType(quiet ? .meta : inCard && prominent ? .section : .row)
+                .kitType(rung)
                 .foregroundStyle(quiet ? Surface.meta : Surface.ink)
-                .padding(.horizontal, inCard || bare ? 0 : 12)
+                .padding(.horizontal, hasUnit ? 8 : inCard || bare ? 0 : 12)
                 .padding(.vertical, text.row ? 4 : inCard || bare ? 2 : 10)
-                .frame(minHeight: text.row ? CentraidGeometry.targetMinCoarse : inCard || quiet || !infoSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
+                .frame(minHeight: text.row ? CentraidGeometry.targetMinCoarse : hasUnit ? 36 : inCard || quiet || !infoSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
                 .background {
-                    if !inCard && !bare {
+                    if hasUnit {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Surface.fill)
+                    } else if !inCard && !bare {
                         RoundedRectangle(cornerRadius: text.compact ? CentraidScale.cardRadius : 10, style: .continuous).fill(Surface.card)
                     }
                 }
                 .overlay {
-                    if !inCard && !bare && (!text.compact || !error.isEmpty) {
+                    if !hasUnit && !inCard && !bare && (!text.compact || !error.isEmpty) {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .strokeBorder(
                                 error.isEmpty ? Surface.border : StateColor.red.text,
@@ -168,14 +257,16 @@ struct RoomTextField: View {
                             )
                     }
                 }
-                .frame(maxWidth: suffix.isEmpty ? .infinity : 88)
-            if !suffix.isEmpty {
+                .frame(maxWidth: hasUnit ? unitWidth : .infinity)
+            if hasUnit {
                 Text(suffix).kitType(.row).foregroundStyle(Surface.ink)
             }
             }
             .padding(.top, infoSelectorID.isEmpty ? 0 : 10)
-            if !bare, text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
+            if drawsSuggestions, text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
                 KitSuggestionList(suggest: text.suggest, onTap: onTap)
+                    .id("\(selectorID)-suggest")
+                    .onAppear { reveal?.show("\(selectorID)-suggest") }
             }
             if !error.isEmpty {
                 Text(error)
@@ -185,44 +276,27 @@ struct RoomTextField: View {
                 Text(note)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
-                    .padding(.leading, infoSelectorID.isEmpty ? 0 : 44 + 12)
+                    .padding(.leading, infoSelectorID.isEmpty ? 0 : 32 + 12)
                     .accessibilityIdentifier("\(selectorID)-note")
             }
         }
         .onAppear {
-            sync.resume(after: text.acceptedSeq)
-            typed = text.value
-            lastSent = text.value
+            if let held = typing?.fields[selectorID] { sync = held }
+            let shown = sync.appear(remoteValue: text.value, acceptedSeq: text.acceptedSeq)
+            typed = shown.text
+            typing?.fields[selectorID] = sync
+            if let again = shown.again { onEdit(again, shown.text) }
             if focusedOnAppear && !initialFocusConsumed {
                 initialFocusConsumed = true
                 isFocused = true
             }
         }
         .onChange(of: typed) { _, next in
-            if wrapsLine, next.contains("\n") {
-                typed = next.replacingOccurrences(of: "\n", with: "")
-                submit()
-                return
-            }
-            let limited = applyLimit(next)
-            if limited != next {
-                typed = limited
-                return
-            }
-            if sync.isEcho(limited, remoteValue: text.value, acceptedSeq: text.acceptedSeq) { return }
-            lastSent = limited
-            onEdit(sync.nextSeq(), limited)
+            let kept = kept(next)
+            if kept != next { typed = kept }
         }
-        .onChange(of: text.value) { _, remote in
-            if sync.shouldAdopt(remoteValue: remote, acceptedSeq: text.acceptedSeq, localText: typed) {
-                typed = remote
-            }
-        }
-        .onChange(of: text.acceptedSeq) { _, _ in
-            if sync.shouldAdopt(remoteValue: text.value, acceptedSeq: text.acceptedSeq, localText: typed) {
-                typed = text.value
-            }
-        }
+        .onChange(of: text.value) { _, remote in take(remote) }
+        .onChange(of: text.acceptedSeq) { _, _ in take(text.value) }
         .onChange(of: focusedOnAppear) { _, now in
             if now {
                 initialFocusConsumed = true
@@ -234,64 +308,75 @@ struct RoomTextField: View {
     /// Return adds what was typed and keeps the keyboard up for the next one.
     private func submit() {
         guard !text.submitSelectorID.isEmpty else { return }
-        sendShown()
-        onTap(text.submitSelectorID)
+        let seq = sync.send("")
+        typing?.fields[selectorID] = sync
+        typed = ""
+        onSend(seq)
         DispatchQueue.main.async { isFocused = true }
     }
 
-    /// A key that acts on the text sends what the field shows first, so a keystroke whose change
-    /// has not gone out yet is not left behind.
-    private func sendShown() {
-        guard typed != lastSent, typed != text.value else { return }
-        lastSent = typed
-        onEdit(sync.nextSeq(), typed)
+    private func edited(_ next: String) {
+        let kept = kept(next)
+        if kept != sync.sent {
+            let seq = sync.send(kept)
+            typing?.fields[selectorID] = sync
+            onEdit(seq, kept)
+        }
+        if wrapsLine, next.contains("\n") { submit() }
+    }
+
+    private func take(_ remote: String) {
+        let taken = sync.take(remote, acceptedSeq: text.acceptedSeq, shown: typed)
+        typing?.fields[selectorID] = sync
+        if let taken { typed = taken }
     }
 
     @ViewBuilder
     private var inputControl: some View {
+        let entry = $typed.onTyping(edited)
         switch text.kind {
         case .paragraph:
-            TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
-                .lineLimit(text.row || quiet || text.compact ? 1... : 3...)
+            TextField("", text: entry, prompt: accessiblePrompt, axis: .vertical)
+                .lineLimit(text.lines > 0 ? Int(text.lines)...Int(text.lines) : text.row || quiet || text.compact ? 1...Int.max : 3...Int.max)
         case .source:
-            TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
+            TextField("", text: entry, prompt: accessiblePrompt, axis: .vertical)
                 .lineLimit(6...)
                 .font(.system(.body, design: .monospaced))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
         case .email:
-            TextField("", text: $typed, prompt: accessiblePrompt)
+            TextField("", text: entry, prompt: accessiblePrompt)
                 .keyboardType(.emailAddress)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
         case .phone:
-            TextField("", text: $typed, prompt: accessiblePrompt)
+            TextField("", text: entry, prompt: accessiblePrompt)
                 .keyboardType(.phonePad)
         case .url:
-            TextField("", text: $typed, prompt: accessiblePrompt)
+            TextField("", text: entry, prompt: accessiblePrompt)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
         case .number:
-            TextField("", text: $typed, prompt: accessiblePrompt)
+            TextField("", text: entry, prompt: accessiblePrompt)
                 .keyboardType(.decimalPad)
         case .search:
-            TextField("", text: $typed, prompt: accessiblePrompt)
+            TextField("", text: entry, prompt: accessiblePrompt)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
         case .line, .unspecified, .UNRECOGNIZED:
             if wrapsLine {
-                TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
+                TextField("", text: entry, prompt: accessiblePrompt, axis: .vertical)
                     .lineLimit(1...6)
             } else {
-                TextField("", text: $typed, prompt: accessiblePrompt)
+                TextField("", text: entry, prompt: accessiblePrompt)
             }
         }
     }
 
-    private func applyLimit(_ value: String) -> String {
-        guard text.maxChars > 0, value.count > Int(text.maxChars) else { return value }
-        return String(value.prefix(Int(text.maxChars)))
+    private func kept(_ typed: String) -> String {
+        let line = wrapsLine ? typed.replacingOccurrences(of: "\n", with: "") : typed
+        return text.maxChars > 0 ? String(line.prefix(Int(text.maxChars))) : line
     }
 }
 
@@ -304,36 +389,47 @@ struct RoomMoneyField: View {
     let onEntry: (UInt64, String) -> Void
 
     @State private var typed = ""
-    @State private var lastSent = ""
     @State private var sync = RoomTextSync()
     @FocusState private var isFocused: Bool
     @Environment(\.roomCardField) private var inCard
+    @Environment(\.roomTyping) private var typing
+    @Environment(\.roomStacked) private var stacked
+    @Environment(\.roomOneLine) private var oneLine
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var figure: KitType { oneLine ? .row : stacked ? .title : .section }
+    private var atLineEnd: Bool { oneLine && dynamicTypeSize < Theme.reflowSize }
 
     var body: some View {
         VStack(alignment: .leading, spacing: inCard ? 0 : 6) {
-            if !label.isEmpty {
+            if !label.isEmpty, !oneLine {
                 Text(label)
                     .kitType(.meta)
                     .foregroundStyle(inCard ? Surface.meta : Surface.body)
                     .accessibilityHidden(true)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: symbol.last?.isLetter == true ? 6 : 0) {
                 Text(symbol)
-                    .kitType(.section)
-                    .foregroundStyle(Surface.meta)
+                    .kitType(figure)
+                    .kitStrong(oneLine)
+                    .foregroundStyle(stacked ? Surface.ink : Surface.meta)
                     .accessibilityHidden(true)
-                TextField("", text: $typed)
+                TextField("", text: $typed.onTyping(edited))
                     .keyboardType(.decimalPad)
                     .focused($isFocused)
-                    .kitType(.section)
+                    .kitType(figure)
+                    .kitStrong(oneLine)
                     .monospacedDigit()
+                    .fixedSize(horizontal: atLineEnd, vertical: false)
                     .foregroundStyle(Surface.ink)
                     .accessibilityLabel(label.isEmpty ? money.currency : label)
                     .accessibilityIdentifier(selectorID)
             }
             .padding(.horizontal, inCard ? 0 : 12)
             .padding(.vertical, inCard ? 2 : 10)
-            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+            .frame(minWidth: atLineEnd ? 72 : nil, maxWidth: atLineEnd ? nil : .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: atLineEnd ? .trailing : .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { isFocused = true }
             .background {
                 if !inCard { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Surface.card) }
             }
@@ -353,15 +449,20 @@ struct RoomMoneyField: View {
             }
         }
         .onAppear {
-            typed = money.entry
-            lastSent = money.entry
+            if let held = typing?.fields[selectorID] { sync = held }
+            // The core counts no edits for an amount, so what was typed here is the newer of the two.
+            typed = sync.sent ?? money.entry
+            sync.adopted(typed)
+            typing?.fields[selectorID] = sync
             if focusedOnAppear { isFocused = true }
         }
-        .onChange(of: typed) { _, next in
-            guard next != lastSent else { return }
-            lastSent = next
-            onEntry(sync.nextSeq(), next)
-        }
+    }
+
+    private func edited(_ next: String) {
+        guard next != sync.sent else { return }
+        let seq = sync.send(next)
+        typing?.fields[selectorID] = sync
+        onEntry(seq, next)
     }
 
     private var symbol: String {

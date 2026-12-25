@@ -52,6 +52,17 @@ pub fn demo_seed() -> Result<[u8; 64], String> {
         .map_err(|error| error.to_string())
 }
 
+/// The directory the demo vault is kept in, the one a restore of it lands on.
+///
+/// # Errors
+/// Never for the constant words.
+pub fn demo_home() -> Result<String, String> {
+    let seed = centraid_identity::phrase::Seed::from_bytes(demo_seed()?);
+    centraid_identity::derive::restore_vault_keys(&seed, DEMO_VAULT_INDEX)
+        .map(|keys| keys.identity.home_name())
+        .map_err(|error| error.to_string())
+}
+
 #[derive(Clone)]
 struct SetClock(Arc<AtomicI64>);
 
@@ -138,7 +149,7 @@ impl Seeder {
         } else {
             Err(format!(
                 "{name} refused {input}: {}",
-                outcome.reason.unwrap_or_default()
+                outcome.detail.or(outcome.reason).unwrap_or_default()
             ))
         }
     }
@@ -379,6 +390,7 @@ impl Seeder {
                 "energy_kcal",
                 "heart_bpm",
                 "climb_m",
+                "offset_min",
             ] {
                 if let Some(value) = row.get(name) {
                     fields.insert(name.to_owned(), value.clone());

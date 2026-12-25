@@ -3,6 +3,7 @@ use crate::common;
 use std::collections::BTreeSet;
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_core::CoreError;
 use centraid_media::sealed::{self, CHUNK_BYTES, Class, Name};
 
 use common::*;
@@ -52,6 +53,7 @@ fn one_gateway_holds_only_ciphertext_and_a_second_pairing_is_refused() {
     stage(&phone, thumb_of(&photo_handle, &thumb), &thumb);
     let still = bytes_of("a photograph the library holds", 150_001);
     followed_library_photo(&phone, "lib-still", "image/heic", &still);
+    note(&phone, "Quarrelsome zebra", "Meet by the lighthouse");
 
     // THE FIRST PASS: the records and the app's own bytes. The library item was only hashed at
     // import (nothing is sealed there), so the pass asks the shell for it.
@@ -130,8 +132,8 @@ fn one_gateway_holds_only_ciphertext_and_a_second_pairing_is_refused() {
         "an idle pass sends a head read and little else"
     );
 
-    // THE CANARY (#1080 invariant): no plaintext, no plaintext hash and no key reaches either
-    // gateway's directory.
+    // THE CANARY (#1080 invariant): no plaintext, no name, no plaintext hash and no key reaches
+    // either gateway's directory.
     let keys = keys();
     {
         let gateway = &one;
@@ -159,6 +161,19 @@ fn one_gateway_holds_only_ciphertext_and_a_second_pairing_is_refused() {
             }
         }
         for (path, held) in &files {
+            for word in [
+                "Quarrelsome",
+                "zebra",
+                "lighthouse",
+                "lib-still",
+                "image/heic",
+            ] {
+                assert!(
+                    !contains(held, word.as_bytes()),
+                    "{word} is in {}",
+                    path.display()
+                );
+            }
             for key in [
                 keys.backup.k_backup(),
                 keys.backup.k_name(),
@@ -240,6 +255,14 @@ fn the_members_rule_decides_each_class_and_video_originals_never_cross_a_metered
     let film_chunks = names_of(Class::Originals, &film);
     let thumb_chunks = names_of(Class::Thumbnails, &thumb);
 
+    let unread = status(&phone);
+    assert_eq!(
+        waiting(&unread, wire::WaitReason::Wifi),
+        0,
+        "no pass has read the link: {unread:?}"
+    );
+    assert!(waiting(&unread, wire::WaitReason::Window) > 0, "{unread:?}");
+
     let held = drain(&phone, metered(wire::TransferRule::WifiOnly, false));
     assert_eq!(held.stopped, wire::DrainStop::Empty as i32, "{held:?}");
     assert_eq!(held.confirmed_parts, 0, "{held:?}");
@@ -306,6 +329,10 @@ fn the_members_rule_decides_each_class_and_video_originals_never_cross_a_metered
         1,
         "the film waits for a link that is not metered"
     );
+    owned_photo(&phone, "a photograph the rule lets cross", 20_000);
+    let added = status(&phone);
+    assert_eq!(waiting(&added, wire::WaitReason::Wifi), 1, "{added:?}");
+    assert!(waiting(&added, wire::WaitReason::Window) > 0, "{added:?}");
 
     // ON AN UNMETERED LINK THE FILM CROSSES TOO.
     let home_again = drain(&phone, at_home());
@@ -619,6 +646,7 @@ fn a_gateway_older_than_this_build_is_told_to_be_updated() {
                 gateway_id: stub.gateway_id.hex(),
                 token: token.hex(),
             }],
+            ..Default::default()
         }),
     );
     // A vault with something to back up, so a pass would have work for a gateway.
@@ -755,6 +783,8 @@ fn forgetting_a_gateway_revokes_this_phones_token_there() {
     let forgot = forget(&handle, &id);
     assert!(forgot.forgotten && forgot.revoked, "{forgot:?}");
     assert_eq!(tokens(&kept), 0, "the gateway forgot the token too");
+    let kept_there = status(&handle).forgotten.expect("the last gateway");
+    assert!(!kept_there.label.is_empty() && kept_there.last_ack_ms.is_some());
 
     // A GATEWAY THAT IS GONE IS FORGOTTEN ANYWAY, and the answer says its
     // token was not revoked.
@@ -1191,13 +1221,14 @@ fn a_metered_pass_does_not_clear_an_earlier_refusal() {
         "{offline:?}"
     );
     let offline_status = status(&phone);
-    assert!(waiting(&offline_status, wire::WaitReason::Refused) > 0);
+    assert_eq!(waiting(&offline_status, wire::WaitReason::Refused), 0);
     let row = &offline_status.destinations[0];
-    assert_eq!(row.reach, wire::WaitReason::Refused as i32);
-    assert_eq!(row.reach_state, wire::DestinationReach::Refused as i32);
+    assert_eq!(row.reach, wire::WaitReason::Gateway as i32);
+    assert_eq!(row.reach_state, wire::DestinationReach::Unreachable as i32);
 
-    // Once the gateway has room again and a step actually runs, the refusal clears.
     home.cable().mend();
+    let still_full = drain(&phone, at_home());
+    assert_eq!(still_full.stopped, wire::DrainStop::Refused as i32);
     home.spawned.fill_disk(false);
     let recovered = drain(&phone, at_home());
     assert_eq!(
@@ -1446,6 +1477,7 @@ fn short_code_pairing_resolves_sealed_envelope_and_backs_up() {
             credentials: None,
             payload: String::new(),
             short_code: code.format(),
+            ..Default::default()
         }),
     ) else {
         panic!("a pairing answers");
@@ -1500,6 +1532,7 @@ fn a_code_issued_in_the_previous_hour_still_pairs() {
             credentials: None,
             payload: String::new(),
             short_code: code.format(),
+            ..Default::default()
         }),
     ) else {
         panic!("a pairing answers");
@@ -1583,4 +1616,96 @@ fn twenty_four_words_only_discovery_restores_full_vault_in_r3_order() {
         bytes.store().path_of(photo_hash).expect("reads").is_some(),
         "R3 phase 3: original restored"
     );
+}
+
+#[test]
+fn an_address_that_cannot_be_published_is_not_tried_again_on_every_pass() {
+    let relay = LocalPkarrRelay::refusing();
+    let home = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone_with(dir.path(), |config| {
+        config.with_pkarr_relays(vec![relay.url.clone()])
+    });
+    pair(&phone, &home);
+    let paired = relay.calls();
+    assert!(paired > 0, "pairing publishes the address");
+
+    let unasked = wire::DrainRequest {
+        reach_now: false,
+        ..at_home()
+    };
+    for title in ["One", "Two", "Three"] {
+        note(&phone, title, "words");
+        let answer = drain(&phone, unasked);
+        assert_eq!(answer.stopped, wire::DrainStop::Empty as i32, "{answer:?}");
+    }
+    assert_eq!(relay.calls(), paired, "it waits its turn");
+
+    drain(&phone, at_home());
+    assert!(relay.calls() > paired);
+}
+
+#[test]
+fn a_stopped_pairing_ends_and_leaves_no_gateway() {
+    let relay = LocalPkarrRelay::silent();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone_with(dir.path(), |config| {
+        config.with_pkarr_relays(vec![relay.url.clone()])
+    });
+    let attempt = |attempt: u64, stop: bool| {
+        try_ask(
+            &phone,
+            wire::request::Kind::PairPhone(wire::PairRequest {
+                short_code: "K7QM-4XPD".to_owned(),
+                attempt,
+                stop,
+                ..Default::default()
+            }),
+        )
+    };
+    std::thread::scope(|scope| {
+        let pairing = scope.spawn(|| attempt(7, false));
+        while relay.calls() == 0 {
+            assert!(!pairing.is_finished(), "the lookup reaches the relay");
+            std::thread::yield_now();
+        }
+        attempt(7, true).expect("a stop answers");
+        assert!(matches!(
+            pairing.join().expect("the attempt ends"),
+            Err(CoreError::Cancelled { .. })
+        ));
+    });
+    assert!(status(&phone).destinations.is_empty());
+
+    attempt(8, true).expect("a stop answers");
+    assert!(
+        matches!(attempt(8, false), Err(CoreError::Cancelled { .. })),
+        "a stop that arrives before its attempt still ends it"
+    );
+}
+
+#[test]
+fn a_stop_ends_only_the_attempt_it_names() {
+    let home = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    let ask_with = |attempt: u64, stop: bool, credentials| {
+        let wire::response::Kind::PairPhone(paired) = ask(
+            &phone,
+            wire::request::Kind::PairPhone(wire::PairRequest {
+                payload: home.payload(),
+                attempt,
+                stop,
+                credentials,
+                ..Default::default()
+            }),
+        ) else {
+            panic!("a pairing answers");
+        };
+        paired
+    };
+    ask_with(1, true, None);
+    let paired = ask_with(2, false, None);
+    assert!(paired.destination.is_some());
+    assert_eq!(status(&phone).destinations.len(), 1);
 }

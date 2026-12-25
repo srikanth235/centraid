@@ -44,6 +44,9 @@ message SecretOp {
     OP_DELETE = 3;
     // Answer every key that starts with `key`, with its value.
     OP_LIST = 4;
+    // Device store only. If the store cannot be read, keep it as it is and move to a
+    // new empty one; a readable store is left active. Answers `ok` in both cases.
+    OP_SET_ASIDE = 5;
   }
   Op op = 1;
   SecretStore store = 2;
@@ -76,6 +79,9 @@ message SecretBatched {
   repeated SecretAnswer answers = 1;
 }
 
+// The member confirmed restoring a separate copy of a vault that could not open.
+message VaultRestoreChosen {}
+
 // What a vault door answered when it ran on a worker thread
 // (`Ctx::vault_async`): the core's encoded `Response`, or its typed refusal.
 // Carried inside `OffThreadDone.bytes`.
@@ -86,13 +92,10 @@ message VaultCalled {
   optional Error error = 2;
 }
 
-// Ask the platform whether its synchronised secret store would carry a key to
-// another device right now (iCloud Keychain on, Google Play services present).
+// Ask the platform whether its synchronised secret store takes a key. Neither platform says
+// whether that store leaves the phone: iCloud Keychain or Google backup may be off.
 message SyncedSecretsProbe {}
 
 message SyncedSecretsStatus {
-  bool synchronizing = 1;
-  // False on Android: Block Store returns a key only in the new-phone setup
-  // flow, so the written words are the common way back there.
-  bool restores_after_setup = 2;
+  bool accepts = 1;
 }

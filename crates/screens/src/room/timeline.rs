@@ -176,50 +176,15 @@ fn load(b: &mut Build<'_>, kind: Kind, id: &str) -> Result<Loaded, String> {
     Ok(Loaded { entries, shown })
 }
 
-fn clock(door: &dyn Door, instant: &str) -> String {
+pub(super) fn clock(door: &dyn Door, instant: &str) -> String {
     let local = door
         .wall_time(instant)
         .unwrap_or_else(|| instant.to_owned());
     door.clock_at(&local)
 }
 
-fn local_day(door: &dyn Door, instant: &str) -> String {
-    door.wall_time(instant)
-        .unwrap_or_else(|| instant.to_owned())
-        .get(..10)
-        .unwrap_or(instant)
-        .to_owned()
-}
-
-fn day_heading(door: &dyn Door, instant: &str) -> String {
-    civil::relative_day(EN, &local_day(door, instant), &door.today())
-}
-
-/// `Today · 09:15`.
-fn page_title(door: &dyn Door, instant: &str) -> String {
-    let day = local_day(door, instant);
-    let today = door.today();
-    let near = [0, 1, -1]
-        .iter()
-        .any(|shift| civil::plus_days(&today, *shift).as_deref() == Some(day.as_str()));
-    let heading = if near {
-        civil::relative_day(EN, &day, &today)
-    } else {
-        civil::short_day(EN, &day)
-    };
-    fill(
-        &shared::version_when(EN),
-        &[("day", &heading), ("time", &clock(door, instant))],
-    )
-}
-
-fn day_and_month(door: &dyn Door, instant: &str) -> String {
-    let day = local_day(door, instant);
-    format!(
-        "{} {}",
-        civil::day_of_month_of(&day).unwrap_or_default(),
-        civil::month_of(EN, &day)
-    )
+pub(super) fn day_heading(door: &dyn Door, instant: &str) -> String {
+    civil::heading(EN, &door.local_day(instant), &door.today())
 }
 
 fn lower_first(text: &str) -> String {
@@ -447,31 +412,31 @@ fn note_summary(newer: &Entry, older: Option<&Entry>) -> String {
     }
 }
 
-fn size_words(size: Option<i64>) -> String {
-    super::docs::format_bytes(size.unwrap_or_default())
+fn size_words(size: Option<i64>) -> Option<String> {
+    super::docs::said_size(size.unwrap_or_default())
 }
 
 fn doc_summary(newer: &Entry, older: Option<&Entry>) -> String {
     let Some(older) = older else {
-        return fill(
-            &doc_words::history_added(EN),
-            &[("size", &size_words(newer.size))],
+        return size_words(newer.size).map_or_else(
+            || doc_words::history_added(EN),
+            |size| fill(&doc_words::history_added_size(EN), &[("size", &size)]),
         );
     };
     if newer.blob != older.blob {
-        return fill(
-            &doc_words::history_replaced(EN),
-            &[
-                ("from", &size_words(older.size)),
-                ("to", &size_words(newer.size)),
-            ],
-        );
+        return match (size_words(older.size), size_words(newer.size)) {
+            (Some(from), Some(to)) => fill(
+                &doc_words::history_replaced_sizes(EN),
+                &[("from", &from), ("to", &to)],
+            ),
+            _ => doc_words::history_replaced(EN),
+        };
     }
     if newer.title.trim() != older.title.trim() && !older.title.trim().is_empty() {
-        return fill(
-            &doc_words::history_renamed(EN),
-            &[("title", &quote(&older.title))],
-        );
+        let was = super::doc_kind::name_of(&older.title);
+        let ending_only = was == super::doc_kind::name_of(&newer.title);
+        let was = if ending_only { &older.title } else { was };
+        return fill(&doc_words::history_renamed(EN), &[("title", &quote(was))]);
     }
     doc_words::history_edited(EN)
 }
@@ -526,8 +491,7 @@ impl RoomScreen for HistoryPage {
                 .back(&mut b.sel, &back_label)
                 .ready(vec![blocks::empty(
                     super::blocks::glyph("History", ""),
-                    &shared::empty_versions_title(EN),
-                    &doc_words::versions_empty_body(EN),
+                    &shared::empty_versions_body(EN),
                     None,
                 )])
                 .build();
@@ -606,6 +570,15 @@ fn legend() -> wire::RoomRichLine {
             marked(Span::Removed, &words::version_mark_removed(EN)),
         ],
     )
+}
+
+/// Text as it was written, its links and checks drawn and none of them live.
+pub(super) fn still_text(body: &str) -> wire::RoomBlock {
+    let lines = rich_text::parse(body)
+        .iter()
+        .map(|line| rich_text::still_line(line, plain_spans(line)))
+        .collect();
+    blocks::rich_prose(body, lines)
 }
 
 fn plain_spans(line: &rich_text::Line) -> Vec<wire::RoomRichSpan> {
@@ -774,10 +747,9 @@ impl RoomScreen for VersionPage {
         match self.kind {
             Kind::Note => {
                 let words = blocks::rich_prose(&note_text(entry), marked_lines(entry, older));
-                for (id, held) in [
-                    ("section/legend", blocks::rich_prose("", vec![legend()])),
-                    ("section/words", words),
-                ] {
+                let legend = older.map(|_| blocks::small_rich_prose(vec![legend()]));
+                for (id, held) in [("section/legend", legend), ("section/words", Some(words))] {
+                    let Some(held) = held else { continue };
                     content.push(
                         blocks::section(&mut b.sel, id, "")
                             .style(wire::RoomSectionStyle::Card)
@@ -802,7 +774,7 @@ impl RoomScreen for VersionPage {
                 let blob = entry.blob.clone().filter(|_| drawn).unwrap_or_default();
                 let thumb = wire::RoomThumb {
                     r#ref: String::new(),
-                    alt: entry.title.clone(),
+                    alt: super::doc_kind::name_of(&entry.title).to_owned(),
                     hue_key: "docs".to_owned(),
                     media_type: if blob.is_empty() {
                         String::new()
@@ -819,19 +791,23 @@ impl RoomScreen for VersionPage {
                     thumb,
                     Handler::Tag("file".to_owned()),
                 );
-                card.caption.clone_from(&entry.title);
+                super::doc_kind::name_of(&entry.title).clone_into(&mut card.caption);
                 let mut file = blocks::section(&mut b.sel, "section/version-file", "")
                     .style(wire::RoomSectionStyle::Card)
-                    .block(blocks::media_block(card))
-                    .block(blocks::footer(&size_words(entry.size)));
+                    .block(blocks::media_block(card));
+                if let Some(size) = size_words(entry.size) {
+                    file = file.block(blocks::footer(&size));
+                }
                 if let Some(newer) = newer.filter(|newer| newer.blob != entry.blob) {
-                    file = file.block(blocks::footer(&fill(
-                        &doc_words::version_replaced_by(EN),
-                        &[
-                            ("next", &size_words(newer.size)),
-                            ("day", &day_and_month(b.door, &newer.ended)),
-                        ],
-                    )));
+                    let day = super::said::day_in_line(EN, b.door, &newer.ended);
+                    let line = match size_words(newer.size) {
+                        Some(next) => fill(
+                            &doc_words::version_replaced_by(EN),
+                            &[("next", &next), ("day", &day)],
+                        ),
+                        None => fill(&doc_words::version_replaced_on(EN), &[("day", &day)]),
+                    };
+                    file = file.block(blocks::footer(&line));
                 }
                 content.push(file.into_block());
             }
@@ -872,16 +848,13 @@ impl RoomScreen for VersionPage {
             );
         }
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&page_title(b.door, &entry.ended))
+            .title(&super::said::titled(EN, b.door, &entry.ended))
             .back_from(b, &shared::history_title(EN))
             .ready(content)
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = export::handle(e, tag, input) {
-            return outcome;
-        }
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         match (tag, self.which) {
             ("copy", _) => export::copy(&self.text, &words::version_copied(EN)),
             ("restore", Which::Seq(seq)) => {
@@ -1013,7 +986,14 @@ mod tests {
         assert_eq!(doc_summary(&first, None), "Added the file · 1.9 MB");
         assert_eq!(
             doc_summary(&renamed, Some(&first)),
-            "Renamed from “Passport.pdf”"
+            "Renamed from “Passport”"
+        );
+        assert_eq!(
+            doc_summary(
+                &doc("Trip.md", "a", 2_000),
+                Some(&doc("Trip.txt", "a", 2_000))
+            ),
+            "Renamed from “Trip.txt”"
         );
         assert_eq!(
             doc_summary(&replaced, Some(&renamed)),

@@ -65,6 +65,7 @@ pub(crate) fn run_cancellable(
         pkarr_relays,
         Some(owner),
     )
+    .inspect_err(log_unchecked)
 }
 
 pub(crate) fn run_over_damaged(
@@ -88,6 +89,49 @@ pub(crate) fn run_over_damaged(
         pkarr_relays,
         None,
     )
+    .inspect_err(log_unchecked)
+}
+
+fn log_unchecked(error: &CoreError) {
+    if let Some(reason) = unchecked_reason(error) {
+        tracing::warn!(%reason, "a restore failed a check");
+    }
+}
+
+fn unchecked_reason(error: &CoreError) -> Option<String> {
+    if error.code() != wire::ErrorCode::Internal {
+        return None;
+    }
+    let said = match error {
+        CoreError::Invariant { context } => context.clone(),
+        CoreError::Vault(vault) => format!("the vault: {}", variant_of(vault)),
+        other => variant_of(other),
+    };
+    let words: Vec<&str> = said
+        .split_whitespace()
+        .map(|word| {
+            if word.contains(['/', '\\']) {
+                "<path>"
+            } else if word
+                .split(|c: char| !c.is_ascii_hexdigit())
+                .any(|run| run.len() >= 16)
+            {
+                "<id>"
+            } else {
+                word
+            }
+        })
+        .collect();
+    Some(words.join(" "))
+}
+
+fn variant_of(error: &impl std::fmt::Debug) -> String {
+    let shown = format!("{error:?}");
+    shown
+        .split([' ', '(', '{'])
+        .next()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 #[doc(hidden)]
@@ -105,6 +149,62 @@ struct Candidate {
     payload: PairPayload,
     relay_custom: bool,
     slot: Option<u8>,
+}
+
+/// The backup device the vault at `held` is paired with, by its own ledger: a restore reaches it
+/// without a code, because the key alone proves the vault.
+fn paired_here(held: &Path) -> Option<Candidate> {
+    use centraid_gateway::rules::ids::Secret;
+    use centraid_gateway::rules::payload::PAYLOAD_VERSION;
+
+    if !centraid_vault::backup::state::DeviceState::path_for(held).exists() {
+        return None;
+    }
+    let row = centraid_vault::backup::state::DeviceState::open_beside(held)
+        .ok()?
+        .paired_gateway()
+        .ok()??;
+    Some(Candidate {
+        relay_custom: row.relay_custom,
+        slot: row.discovery_slot,
+        payload: PairPayload {
+            relay_custom: Some(row.relay_custom),
+            v: PAYLOAD_VERSION,
+            gw: row.gateway_id.parse().ok()?,
+            relay: row.relay_url,
+            addrs: row.addrs,
+            secret: Secret::from_bytes([0; 16]),
+            exp_ms: 0,
+            label: Some(row.label).filter(|label| !label.trim().is_empty()),
+        },
+    })
+}
+
+/// Whether the ledger of the vault at `held` says no backup device ever had it. One that cannot be
+/// read says nothing.
+fn never_paired(held: &Path) -> bool {
+    use centraid_vault::backup::state::DeviceState;
+
+    DeviceState::path_for(held).exists()
+        && DeviceState::open_beside(held).is_ok_and(|ledger| {
+            matches!(ledger.paired_gateway(), Ok(None))
+                && matches!(ledger.forgotten_gateway(), Ok(None))
+        })
+}
+
+/// What this phone already has for a key, whose vaults are kept under `root`.
+pub(crate) fn here(root: &Path, seed: &centraid_identity::Seed) -> Result<wire::PhraseFound> {
+    let keys = centraid_identity::derive::restore_vault_keys(seed, 0).map_err(|error| {
+        CoreError::InvalidRequest {
+            detail: error.to_string(),
+        }
+    })?;
+    let held = vault_dir(root, &Keyring::of(keys)).join(HELD);
+    Ok(wire::PhraseFound {
+        vault: held.exists(),
+        device: paired_here(&held).map(|known| pair::label_of(&known.payload)),
+        never_paired: never_paired(&held),
+    })
 }
 
 fn discover_slot_candidates(
@@ -191,7 +291,7 @@ fn discover_slot_candidates(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_controlled(
+pub(super) fn run_controlled(
     vault_file: &Path,
     request: &wire::RestoreRequest,
     runtime: &tokio::runtime::Handle,
@@ -206,49 +306,62 @@ fn run_controlled(
         stop.check()?;
     }
     let seed = seed_of(request)?;
-    let mut candidates = discover_slot_candidates(&seed, &request.indices, pkarr_relays, runtime);
-    if !request.payload.trim().is_empty() {
-        let payload = pair::resolve_payload(&request.payload, "", pkarr_relays, runtime, false)?;
-        let matching = candidates
-            .iter()
-            .position(|c| c.payload.gw == payload.gw)
-            .map(|at| candidates.remove(at));
-        candidates.insert(
-            0,
-            Candidate {
-                relay_custom: matching.as_ref().map_or_else(
-                    || {
-                        payload
-                            .relay_custom
-                            .unwrap_or_else(|| super::is_custom_relay_url(payload.relay.as_deref()))
-                    },
-                    |c| c.relay_custom,
-                ),
-                slot: matching.and_then(|c| c.slot),
-                payload,
-            },
-        );
-    }
-    let mut error = None;
-    let first =
-        candidates.iter().enumerate().find_map(|(at, candidate)| {
-            match pair::first_contact(&candidate.payload, runtime) {
-                Ok(client) => Some((at, client)),
-                Err(why) => {
-                    error = Some(why);
-                    None
-                }
-            }
-        });
-    let (at, client) = first.ok_or_else(|| error.unwrap_or_else(|| CoreError::Unavailable {
-        reason: "no backup gateway was found for these 24 words; scan a gateway's pairing code or check your connection".to_owned(),
-    }))?;
-    let primary_candidate = candidates.remove(at);
-    let payload = primary_candidate.payload.clone();
     let root = vault_file
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .to_path_buf();
+    let known = centraid_identity::derive::restore_vault_keys(
+        &seed,
+        request.indices.first().copied().unwrap_or(0),
+    )
+    .ok()
+    .and_then(|keys| paired_here(&vault_dir(&root, &Keyring::of(keys)).join(HELD)));
+    let named = if request.payload.trim().is_empty() {
+        known.clone()
+    } else {
+        let payload = runtime.block_on(pair::resolve_payload(
+            &request.payload,
+            "",
+            pkarr_relays,
+            false,
+        ))?;
+        Some(Candidate {
+            relay_custom: payload
+                .relay_custom
+                .unwrap_or_else(|| super::is_custom_relay_url(payload.relay.as_deref())),
+            slot: None,
+            payload,
+        })
+    };
+    let mut error = None;
+    let mut reach =
+        |candidate: &Candidate| match runtime.block_on(pair::first_contact(&candidate.payload)) {
+            Ok(client) => Some((candidate.clone(), client)),
+            Err(why) => {
+                error = Some(why);
+                None
+            }
+        };
+    // THE DEVICE THE MEMBER NAMED, OR THE ONE THIS PHONE KNOWS, IS ASKED FIRST: the lookup over the
+    // internet runs only when it did not answer.
+    let mut listed = None;
+    let first = named.as_ref().and_then(&mut reach).or_else(|| {
+        listed
+            .insert(discover_slot_candidates(
+                &seed,
+                &request.indices,
+                pkarr_relays,
+                runtime,
+            ))
+            .iter()
+            .find_map(&mut reach)
+    });
+    let (primary_candidate, client) = first.ok_or_else(|| {
+        error.unwrap_or_else(|| CoreError::Unavailable {
+            reason: "no backup gateway was found for these 24 words; scan a gateway's pairing code or check your connection".to_owned(),
+        })
+    })?;
+    let payload = primary_candidate.payload.clone();
     client.set_stop(cancellation.clone().map(|held| {
         std::sync::Arc::new(move || held.check().is_err()) as centraid_gateway::client::Stop
     }));
@@ -295,7 +408,22 @@ fn run_controlled(
             ..Default::default()
         });
     }
+    // ASKED BEFORE ANYTHING IS LAID DOWN: a restore that will be stopped downloads nothing.
+    if request.use_older || request.confirm_unproven {
+        let here = here_of(owner, &homes_of(&seed, &root, &request.indices)?);
+        if let Some(here) = here.filter(|here| unanswered(here, &request.replace_here)) {
+            return Ok(wire::RestoreResponse {
+                device: pair::label_of(&payload),
+                vault_here: Some(here),
+                ..Default::default()
+            });
+        }
+    }
     let scan = Scan {
+        seed: &seed,
+        known,
+        listed: std::cell::RefCell::new(listed),
+        pkarr_relays,
         payload: &payload,
         relay_custom: primary_candidate.relay_custom,
         slot: primary_candidate.slot,
@@ -306,6 +434,7 @@ fn run_controlled(
         confirm_unproven: request.confirm_unproven,
         consents: &request.consents,
         replace: &request.replace_unsent,
+        agreed: &request.replace_here,
         credentials: request.credentials.as_ref(),
         only,
         owner,
@@ -373,6 +502,7 @@ fn run_controlled(
                             vault_id,
                             reason: "this phone has changes outside this backup".to_owned(),
                             claimed: false,
+                            newer_here: true,
                         });
                         true
                     }
@@ -402,26 +532,23 @@ fn run_controlled(
             ..Default::default()
         });
     }
-    if !offers.is_empty() {
+    if !offers.is_empty() || !unproven.is_empty() {
         staged.iter().for_each(Staged::forget);
+        let asked: Vec<u32> = (offers.iter().map(|offer| offer.index))
+            .chain(unproven.iter().map(|newest| newest.index))
+            .collect();
+        let here = here_of(owner, &homes_of(&seed, &root, &asked)?);
+        if here.as_ref().is_some_and(stops) {
+            (offers, unproven) = (Vec::new(), Vec::new());
+        } else if !offers.is_empty() {
+            unproven.clear();
+        }
         return Ok(wire::RestoreResponse {
             device: pair::label_of(&payload),
-            vaults: Vec::new(),
             gap_scanned,
-            unclaimed: Vec::new(),
             older_offers: offers,
-            tokens: Vec::new(),
-            unproven_newest: Vec::new(),
-            credentials_to_store: Vec::new(),
-            unsent_local: Vec::new(),
-        });
-    }
-    if !unproven.is_empty() {
-        staged.iter().for_each(Staged::forget);
-        return Ok(wire::RestoreResponse {
-            device: pair::label_of(&payload),
-            gap_scanned,
             unproven_newest: unproven,
+            vault_here: here,
             ..Default::default()
         });
     }
@@ -456,6 +583,7 @@ fn run_controlled(
     let left_alone = newer.len();
     let mut unclaimed = std::mem::take(&mut newer);
     let mut first_refusal = None;
+    let mut here = None;
     for mut one in staged {
         match scan.claim(&mut one, before_claim, after_claim) {
             Ok(restored) => vaults.push(restored),
@@ -465,11 +593,16 @@ fn run_controlled(
                     vault_id: one.keyring.vault_hex(),
                     reason: error.to_string(),
                     claimed: true,
+                    newer_here: false,
                 });
             }
             Err(ClaimFailure::Ask(ask)) => {
                 one.forget();
                 asks.push(ask);
+            }
+            Err(ClaimFailure::Here(standing)) => {
+                one.forget();
+                here = Some(*standing);
             }
             Err(ClaimFailure::Claim(error)) => {
                 let error = scan.checkpoint().err().unwrap_or(error);
@@ -479,6 +612,7 @@ fn run_controlled(
                     vault_id: one.keyring.vault_hex(),
                     reason: error.to_string(),
                     claimed: false,
+                    newer_here: false,
                 });
                 first_refusal.get_or_insert(error);
             }
@@ -500,10 +634,41 @@ fn run_controlled(
         unproven_newest: Vec::new(),
         credentials_to_store: Vec::new(),
         unsent_local: asks,
+        vault_here: here,
     })
 }
 
-fn seed_of(request: &wire::RestoreRequest) -> Result<centraid_identity::Seed> {
+/// Where the vaults the seed opens at `indices` are kept on this phone; the first with none named.
+fn homes_of(seed: &centraid_identity::Seed, root: &Path, indices: &[u32]) -> Result<Vec<PathBuf>> {
+    let indices = if indices.is_empty() { &[0] } else { indices };
+    indices
+        .iter()
+        .map(|index| {
+            centraid_identity::derive::restore_vault_keys(seed, *index)
+                .map(|keys| vault_dir(root, &Keyring::of(keys)))
+                .map_err(|error| CoreError::InvalidRequest {
+                    detail: error.to_string(),
+                })
+        })
+        .collect()
+}
+
+fn here_of(
+    owner: Option<&crate::handle::HandleState>,
+    homes: &[PathBuf],
+) -> Option<wire::VaultHere> {
+    owner?.vaults()?.vault_here(homes)
+}
+
+fn stops(here: &wire::VaultHere) -> bool {
+    here.stop != wire::vault_here::Stop::Unspecified as i32
+}
+
+fn unanswered(here: &wire::VaultHere, agreed: &str) -> bool {
+    stops(here) || here.vault_id != agreed
+}
+
+pub(crate) fn seed_of(request: &wire::RestoreRequest) -> Result<centraid_identity::Seed> {
     match (request.phrase.trim(), request.seed.as_deref()) {
         ("", Some(bytes)) => {
             let raw: [u8; 64] = bytes.try_into().map_err(|_| CoreError::InvalidRequest {
@@ -543,6 +708,11 @@ fn discard(file: &Path) {
     discard_node_cache(file);
 }
 
+/// Delete the copy a restore laid down beside the vault at `kept` and never put in its place.
+pub(crate) fn discard_unplaced(kept: &Path) {
+    discard(&kept.with_file_name(RESTORING));
+}
+
 fn discard_node_cache(file: &Path) {
     let cache = centraid_vault::backup::state::DeviceState::path_for(file);
     for suffix in ["", "-wal", "-shm", "-journal"] {
@@ -553,6 +723,12 @@ fn discard_node_cache(file: &Path) {
 }
 
 struct Scan<'a> {
+    seed: &'a centraid_identity::Seed,
+    /// The device this phone's own copy of the vault is paired with.
+    known: Option<Candidate>,
+    /// The devices the vault's own record on the internet names, once it was read.
+    listed: std::cell::RefCell<Option<Vec<Candidate>>>,
+    pkarr_relays: Option<&'a [String]>,
     payload: &'a PairPayload,
     relay_custom: bool,
     slot: Option<u8>,
@@ -563,6 +739,8 @@ struct Scan<'a> {
     confirm_unproven: bool,
     consents: &'a [wire::RestoreConsent],
     replace: &'a [wire::UnsentConsent],
+    /// The vault in front the member agreed to have removed; empty for none.
+    agreed: &'a str,
     credentials: Option<&'a wire::WriterCredentials>,
     only: Option<&'a Path>,
     owner: Option<&'a crate::handle::HandleState>,
@@ -629,6 +807,8 @@ enum ClaimFailure {
     Claim(CoreError),
     Adopt(CoreError),
     Ask(wire::UnsentLocal),
+    /// The vault in front may not go: the member is asked or stopped again.
+    Here(Box<wire::VaultHere>),
 }
 
 enum Standing {
@@ -853,6 +1033,9 @@ impl Scan<'_> {
                         taken_at_ms: i64::try_from(restore.root.taken_at_ms).unwrap_or(i64::MAX),
                         label: pair::label_of(self.payload),
                         consent: Some(consent(head.name.as_bytes())),
+                        bytes: restore.bytes().unwrap_or(0),
+                        elsewhere: self.elsewhere(&keyring, index, head.set_at_ms)?,
+                        replaces: vault_dir(root, &keyring).join(HELD).exists(),
                     }));
                 }
                 Err(error @ CoreError::BackupUnreadable { .. }) => {
@@ -934,6 +1117,9 @@ impl Scan<'_> {
                         taken_at_ms,
                         label: pair::label_of(self.payload),
                         consent: Some(consent(head.name.as_bytes())),
+                        bytes: 0,
+                        elsewhere: Vec::new(),
+                        replaces: dir.join(HELD).exists(),
                     }));
                 }
                 let held = dir.join(HELD);
@@ -1002,6 +1188,54 @@ impl Scan<'_> {
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// The other devices this vault is known to use that did not answer, or that hold a newer
+    /// backup than the one set at `newest_ms`.
+    fn elsewhere(
+        &self,
+        keyring: &Keyring,
+        index: u32,
+        newest_ms: i64,
+    ) -> Result<Vec<wire::BackupElsewhere>> {
+        let mut listed = self.listed.borrow_mut();
+        let listed = listed.get_or_insert_with(|| {
+            discover_slot_candidates(self.seed, &[index], self.pkarr_relays, self.runtime)
+        });
+        let mut asked = std::collections::BTreeSet::from([self.payload.gw.hex()]);
+        let mut found = Vec::new();
+        for other in self.known.iter().chain(listed.iter()) {
+            self.checkpoint()?;
+            if !asked.insert(other.payload.gw.hex()) {
+                continue;
+            }
+            let newer_ms = match self.newest_on(keyring, other) {
+                Ok(Some(at)) if at > newest_ms => at,
+                Ok(_) => continue,
+                Err(_) => 0,
+            };
+            found.push(wire::BackupElsewhere {
+                name: other.payload.label.clone().unwrap_or_default(),
+                newer_ms,
+            });
+        }
+        Ok(found)
+    }
+
+    /// When the newest backup of the vault on `other` was set; `None` when it holds none.
+    fn newest_on(&self, keyring: &Keyring, other: &Candidate) -> Result<Option<i64>> {
+        let client = self.runtime.block_on(pair::first_contact(&other.payload))?;
+        let Some(grant) = pair::read_grant(&client, keyring, &other.payload.gw, self.runtime)?
+        else {
+            return Ok(None);
+        };
+        client.set_token(grant.token);
+        Ok(self
+            .runtime
+            .block_on(client.head_state(&keyring.vault_id(), &other.payload.gw))
+            .map_err(pair::pairing_error)?
+            .head
+            .map(|head| head.set_at_ms))
     }
 
     fn taken_at_of(
@@ -1167,6 +1401,37 @@ impl Scan<'_> {
         before_claim: &mut dyn FnMut(u32),
         after_claim: &mut dyn FnMut(u32),
     ) -> std::result::Result<wire::RestoredVault, ClaimFailure> {
+        self.claimed(staged, before_claim, after_claim)
+            .inspect_err(|_| {
+                if let (Some(vaults), Some(home)) = (self.vaults(), staged.file.parent()) {
+                    vaults.keep_here(home);
+                }
+            })
+    }
+
+    fn vaults(&self) -> Option<&std::sync::Arc<dyn crate::vaults::Vaults>> {
+        self.owner?.vaults()
+    }
+
+    fn make_room(&self, staged: &Staged) -> std::result::Result<(), ClaimFailure> {
+        let (Some(vaults), Some(home)) = (self.vaults(), staged.file.parent()) else {
+            return Ok(());
+        };
+        match vaults
+            .make_room(home, self.agreed)
+            .map_err(ClaimFailure::Claim)?
+        {
+            Some(here) => Err(ClaimFailure::Here(Box::new(here))),
+            None => Ok(()),
+        }
+    }
+
+    fn claimed(
+        &self,
+        staged: &mut Staged,
+        before_claim: &mut dyn FnMut(u32),
+        after_claim: &mut dyn FnMut(u32),
+    ) -> std::result::Result<wire::RestoredVault, ClaimFailure> {
         for _ in 0..CLAIM_ATTEMPTS {
             self.checkpoint().map_err(ClaimFailure::Claim)?;
             before_claim(staged.index);
@@ -1182,6 +1447,8 @@ impl Scan<'_> {
             }
             self.preserve_sibling_checkpoints(staged)
                 .map_err(ClaimFailure::Claim)?;
+            self.make_room(staged)?;
+            self.note_claim(staged);
             match pair::try_claim(
                 staged.store.client(),
                 staged.writer_tokens[&staged.gateway.hex()],
@@ -1277,6 +1544,39 @@ impl Scan<'_> {
                 staged.index
             ),
         }))
+    }
+
+    /// Tells the copy this restore replaces that a claim is on its way, before it is sent: if the
+    /// restore stops here, that copy comes back and must not write until the gateway has said
+    /// whose claim stands (`drive::settle_claim`). A copy another phone took over stays so.
+    fn note_claim(&self, staged: &Staged) {
+        let kept = staged.file.with_file_name(HELD);
+        if !kept.exists() {
+            return;
+        }
+        let gateway = staged.gateway.hex();
+        let note = |plane: &Plane| -> Result<()> {
+            if !plane.state_path().exists() {
+                return Ok(());
+            }
+            let ledger = plane.state()?;
+            if ledger
+                .gateway(&gateway)
+                .map_err(plane_error)?
+                .is_some_and(|row| row.superseded().is_none())
+            {
+                ledger.set_claim_sent(&gateway, true).map_err(plane_error)?;
+                plane.hold_pending(&gateway, staged.writer_tokens[&gateway]);
+            }
+            Ok(())
+        };
+        let noted = match self.owner.and_then(|owner| owner.core_over(&kept)) {
+            Some(core) => note(core.plane()),
+            None => note(&Plane::of(&kept)),
+        };
+        if let Err(error) = noted {
+            tracing::warn!(%error, "the copy being replaced was not told of the claim");
+        }
     }
 
     fn adopt_retrying(
@@ -1427,6 +1727,7 @@ impl Scan<'_> {
         row.reach_ms = Some(now);
         row.discovery_slot = Some(staged.slot.unwrap_or(0));
         row.discovery_dirty = true;
+        row.writer_token = Some(*paired.token.hash().as_bytes());
         ledger.add_gateway(&row).map_err(plane_error)?;
         ledger
             .observe_gateway_incarnation(&gateway_id, &staged.incarnation)
@@ -1582,7 +1883,7 @@ fn reset_device_files(plane: &Plane) {
 
 #[cfg(test)]
 #[path = "../../tests/common/writer.rs"]
-mod test_writer;
+pub(super) mod test_writer;
 
 #[cfg(test)]
 mod cancellation_tests {
@@ -1632,6 +1933,7 @@ mod cancellation_tests {
                     credentials: None,
                     payload: gateway.payload().to_json(),
                     short_code: String::new(),
+                    ..Default::default()
                 }),
             );
             ask(
@@ -2079,5 +2381,142 @@ fn move_head_to_older(
         Err(error) => Err(CoreError::Unavailable {
             reason: format!("the backup device did not take the older backup as its head: {error}"),
         }),
+    }
+}
+
+#[cfg(test)]
+mod unchecked_tests {
+    use super::*;
+    use crate::{Core, CoreConfig, Handle};
+    use std::sync::Arc;
+
+    const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+
+    struct Holds(Handle);
+
+    impl crate::vaults::Vaults for Holds {
+        fn foreground_id(&self) -> Option<String> {
+            None
+        }
+        fn foreground_core(&self) -> Option<Handle> {
+            None
+        }
+        fn held(&self) -> Vec<crate::vaults::HeldVault> {
+            Vec::new()
+        }
+        fn core_of(&self, _: &str) -> Option<Handle> {
+            None
+        }
+        fn awake(&self) -> Vec<Handle> {
+            vec![self.0.clone()]
+        }
+        fn holdings(&self) -> wire::Holdings {
+            wire::Holdings::default()
+        }
+        fn bring_to_front(&self, _: &str) -> bool {
+            false
+        }
+        fn freeze(&self, _: &str, _: &str, _: u64) {}
+        fn close_all(&self) {}
+    }
+
+    fn ask(handle: &Handle, kind: wire::request::Kind) -> Result<wire::response::Kind> {
+        super::test_writer::with_writer_credentials(kind, |request| {
+            handle
+                .call(&wire::Request {
+                    kind: Some(request),
+                })
+                .map(|reply| reply.kind.expect("an answer"))
+        })
+    }
+
+    #[test]
+    fn a_vault_held_outside_its_directory_fails_the_check_and_says_which() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let gateway_dir = tempfile::tempdir().expect("a directory");
+        let gateway = runtime
+            .block_on(centraid_gateway::server::harness::spawn(gateway_dir.path()))
+            .expect("the gateway starts");
+        let seed = || {
+            centraid_identity::RecoveryPhrase::parse(WORDS)
+                .expect("words")
+                .seed()
+        };
+        let config = |path: PathBuf| {
+            CoreConfig::new(path)
+                .with_seed(seed(), 0)
+                .with_pkarr_relays(Vec::new())
+        };
+        let old_dir = tempfile::tempdir().expect("a directory");
+        let old = Core::open(config(old_dir.path().join("vault.db"))).expect("opens");
+        old.with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("founds");
+        ask(
+            &old,
+            wire::request::Kind::PairPhone(wire::PairRequest {
+                credentials: None,
+                payload: gateway.payload().to_json(),
+                short_code: String::new(),
+                ..Default::default()
+            }),
+        )
+        .expect("pairs");
+        ask(
+            &old,
+            wire::request::Kind::Drain(wire::DrainRequest {
+                wants_snapshot: true,
+                rule: wire::TransferRule::WifiOnly as i32,
+                ..wire::DrainRequest::default()
+            }),
+        )
+        .expect("drains");
+        old.close();
+
+        let phone = tempfile::tempdir().expect("a directory");
+        let placed = phone.path().join("placed");
+        std::fs::create_dir(&placed).expect("a directory");
+        let held = Core::open(config(placed.join("vault.db"))).expect("opens");
+        let mut front =
+            CoreConfig::new(phone.path().join("custody.db")).with_pkarr_relays(Vec::new());
+        front.create = false;
+        let front = Core::open(front).expect("the restore door opens");
+        front.attach_vaults(Arc::new(Holds(held)));
+        let refused = ask(
+            &front,
+            wire::request::Kind::Restore(wire::RestoreRequest {
+                phrase: WORDS.to_owned(),
+                payload: gateway.payload().to_json(),
+                confirm_unproven: true,
+                ..wire::RestoreRequest::default()
+            }),
+        )
+        .expect_err("the second copy is refused");
+
+        assert_eq!(refused.code(), wire::ErrorCode::Internal);
+        assert_eq!(
+            unchecked_reason(&refused).as_deref(),
+            Some("the vault this phone holds is not in its own directory")
+        );
+        front.close();
+        runtime.block_on(gateway.shutdown());
+    }
+
+    #[test]
+    fn the_logged_reason_holds_no_path_or_id() {
+        let error = CoreError::Invariant {
+            context: format!(
+                "keeping /var/mobile/Documents/centraid-vault-0123456789abcdef/vault.db: node {} is not held",
+                "ab".repeat(32)
+            ),
+        };
+        assert_eq!(
+            unchecked_reason(&error).as_deref(),
+            Some("keeping <path> node <id> is not held")
+        );
+        assert_eq!(unchecked_reason(&CoreError::Unpaired), None);
     }
 }

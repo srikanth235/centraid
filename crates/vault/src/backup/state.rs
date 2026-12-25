@@ -7,7 +7,9 @@ pub use sync::*;
 pub(crate) use sync::{capture_commit_delta, install_commit_capture};
 
 use std::collections::BTreeSet;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use centraid_media::sealed::{Name, PlaintextHash};
 
@@ -85,6 +87,10 @@ pub struct GatewayNotesRecord {
     pub sample_checked: u64,
     pub sample_of: u64,
     pub manifest_unreadable: bool,
+    /// When a check last opened the backup or failed to; 0 before one has.
+    pub verdict_ms: u64,
+    /// The last check that got that far found the newest backup damaged.
+    pub verdict_damaged: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +116,12 @@ pub struct Gateway {
     pub discovery_dirty: bool,
     pub discovery_published_ms: Option<i64>,
     pub claim_owed: bool,
+    /// A restore on this phone asked for the writer's place here, and nobody has asked the gateway
+    /// since whether it got it. Until then nothing may be written to this copy.
+    pub claim_sent: bool,
+    /// The hash of the token this copy writes with. The shell can hold two: one is saved before a
+    /// claim, and a phone stopped there never learnt which of them stands.
+    pub writer_token: Option<[u8; 32]>,
     pub checked_ms: Option<i64>,
     pub checked_head: Option<Name>,
     pub checked_bytes: u64,
@@ -153,16 +165,37 @@ impl Gateway {
                 sample_checked: 0,
                 sample_of: 0,
                 manifest_unreadable: false,
+                verdict_ms: 0,
+                verdict_damaged: false,
             },
             discovery_slot: None,
             discovery_dirty: true,
             discovery_published_ms: None,
             claim_owed: false,
+            claim_sent: false,
+            writer_token: None,
             checked_ms: None,
             checked_head: None,
             checked_bytes: 0,
             readback_ms: 0,
         }
+    }
+
+    /// The epoch another phone took this vault over at. While this phone's own claim is unsettled,
+    /// a takeover the gateway spoke of may be that claim, so it names nobody.
+    #[must_use]
+    pub const fn superseded(&self) -> Option<u64> {
+        if self.claim_sent {
+            None
+        } else {
+            self.moved_epoch
+        }
+    }
+
+    /// Whether this phone knows itself to be the vault's writer here.
+    #[must_use]
+    pub const fn is_writer(&self) -> bool {
+        !self.claim_sent && self.moved_epoch.is_none()
     }
 }
 
@@ -203,6 +236,7 @@ pub struct Device {
     pub newest: Option<(Name, u64)>,
 }
 
+#[derive(Debug)]
 pub struct DeviceState {
     connection: Connection,
     path: PathBuf,
@@ -247,8 +281,9 @@ const GATEWAY_COLUMNS: &str = "gateway_id, addrs, relay_url, relay_custom, label
      reach, moved_epoch, reach_ms, paired_ms, sample_counter, \
      scrub_cursor, regressed, collected_ms, held_count, held_purge_at_ms, \
      refusal_code, damaged_flag, sample_checked, sample_of, manifest_unreadable, \
-     discovery_slot, discovery_dirty, discovery_published_ms, claim_owed, \
-     checked_ms, checked_head, checked_bytes, acked_writes, readback_ms";
+     discovery_slot, discovery_dirty, discovery_published_ms, claim_owed, claim_sent, writer_token, \
+     checked_ms, checked_head, checked_bytes, acked_writes, readback_ms, verdict_ms, \
+     verdict_damaged";
 
 pub(crate) fn has_state_header(connection: &Connection) -> Result<bool> {
     let head = state_head_version(STATE_LADDER);
@@ -264,9 +299,190 @@ pub(crate) fn has_state_header(connection: &Connection) -> Result<bool> {
     }
 }
 
+#[cfg(feature = "backup-test-support")]
+thread_local! {
+    static OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COMMITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "backup-test-support")]
+#[must_use]
+pub fn commits_on_this_thread() -> usize {
+    COMMITS.with(std::cell::Cell::get)
+}
+
+#[cfg(feature = "backup-test-support")]
+#[must_use]
+pub fn opens_on_this_thread() -> usize {
+    OPENS.with(std::cell::Cell::get)
+}
+
+const IDLE_LEDGERS: usize = 2;
+
+const ASIDE: &str = "damaged";
+
+/// The file itself first: SQLite drops a log it finds beside no database.
+fn sidecars(path: &Path) -> [PathBuf; 4] {
+    ["", "-wal", "-shm", "-journal"].map(|suffix| {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        PathBuf::from(file)
+    })
+}
+
+#[derive(Clone, Debug)]
+pub struct LedgerPool(Arc<Mutex<Idle>>);
+
+#[derive(Debug)]
+struct Idle {
+    path: PathBuf,
+    held: Vec<(Option<(u64, u64)>, DeviceState)>,
+    generation: u64,
+    retired: usize,
+}
+
+pub struct Ledger {
+    state: Option<DeviceState>,
+    file: Option<(u64, u64)>,
+    generation: u64,
+    pool: LedgerPool,
+}
+
+pub struct LedgersRetired(LedgerPool);
+
+#[cfg(unix)]
+fn file_of(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::metadata(path)
+        .ok()
+        .map(|meta| (meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_of(_path: &Path) -> Option<(u64, u64)> {
+    None
+}
+
+impl LedgerPool {
+    #[must_use]
+    pub fn beside(vault_path: &Path) -> Self {
+        Self(Arc::new(Mutex::new(Idle {
+            path: DeviceState::path_for(vault_path),
+            held: Vec::new(),
+            generation: 0,
+            retired: 0,
+        })))
+    }
+
+    fn idle(&self) -> MutexGuard<'_, Idle> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn take(&self) -> Result<Ledger> {
+        let (path, generation, held) = {
+            let mut idle = self.idle();
+            let file = file_of(&idle.path);
+            idle.held
+                .retain(|(held, _)| file.is_some() && *held == file);
+            (idle.path.clone(), idle.generation, idle.held.pop())
+        };
+        let (file, state) = match held {
+            Some(held) => held,
+            None => {
+                let state = DeviceState::open(&path)?;
+                (file_of(&path), state)
+            }
+        };
+        Ok(Ledger {
+            state: Some(state),
+            file,
+            generation,
+            pool: self.clone(),
+        })
+    }
+
+    #[must_use]
+    pub fn retire(&self) -> LedgersRetired {
+        let closing = {
+            let mut idle = self.idle();
+            idle.generation += 1;
+            idle.retired += 1;
+            std::mem::take(&mut idle.held)
+        };
+        drop(closing);
+        LedgersRetired(self.clone())
+    }
+}
+
+impl Drop for LedgersRetired {
+    fn drop(&mut self) {
+        let mut idle = self.0.idle();
+        idle.retired -= 1;
+    }
+}
+
+impl Deref for Ledger {
+    type Target = DeviceState;
+
+    fn deref(&self) -> &DeviceState {
+        self.state
+            .as_ref()
+            .expect("a ledger is held until it drops")
+    }
+}
+
+impl Drop for Ledger {
+    fn drop(&mut self) {
+        let Some(state) = self.state.take() else {
+            return;
+        };
+        if !state.connection.is_autocommit() {
+            return;
+        }
+        let mut idle = self.pool.idle();
+        if idle.retired == 0 && idle.generation == self.generation && idle.held.len() < IDLE_LEDGERS
+        {
+            idle.held.push((self.file, state));
+        }
+    }
+}
+
 impl DeviceState {
+    pub fn grouped<T, E>(
+        &self,
+        failed: fn(super::PlaneError) -> E,
+        run: impl FnOnce() -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        if !self.connection.is_autocommit() {
+            return run();
+        }
+        let sql = |sql: &str| {
+            self.connection
+                .execute_batch(sql)
+                .map_err(|error| failed(error.into()))
+        };
+        sql("BEGIN IMMEDIATE")?;
+        let value = run().and_then(|value| sql("COMMIT").map(|()| value));
+        if value.is_err() {
+            let _ = self.connection.execute_batch("ROLLBACK");
+        }
+        value
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::open_with_ladder(path, STATE_LADDER)
+        #[cfg(feature = "backup-test-support")]
+        OPENS.with(|opens| opens.set(opens.get() + 1));
+        let state = Self::open_with_ladder(path, STATE_LADDER)?;
+        #[cfg(feature = "backup-test-support")]
+        let state = {
+            let mut state = state;
+            state.connection.commit_hook(Some(|| {
+                COMMITS.with(|commits| commits.set(commits.get() + 1));
+                false
+            }))?;
+            state
+        };
+        Ok(state)
     }
 
     pub(crate) fn open_with_ladder(path: impl AsRef<Path>, ladder: &[Migration]) -> Result<Self> {
@@ -329,6 +545,70 @@ impl DeviceState {
         Self::open(Self::path_for(vault_path))
     }
 
+    /// Whether the record at `path` is broken for good. A file that is busy, locked by the phone
+    /// or on a full disk is not.
+    #[must_use]
+    pub fn is_damaged(path: &Path) -> bool {
+        if !path.exists() {
+            return false;
+        }
+        let checked = Self::open(path)
+            .and_then(|state| Ok(crate::file::quick_check(&state.connection)?))
+            .err();
+        matches!(
+            checked,
+            Some(super::PlaneError::Vault(
+                crate::error::VaultError::Damaged { .. }
+            ))
+        )
+    }
+
+    /// Give the record at `path` a name of its own, so a new one can start. Nothing is deleted
+    /// and no earlier one is overwritten.
+    ///
+    /// # Errors
+    /// The filesystem's refusal.
+    pub fn set_aside(path: &Path) -> Result<()> {
+        let taken = |aside: &Path| {
+            sidecars(aside)
+                .iter()
+                .any(|file| file.symlink_metadata().is_ok())
+        };
+        let mut aside = path.with_added_extension(ASIDE);
+        let mut next = 2_u32;
+        while taken(&aside) {
+            aside = path.with_added_extension(format!("{ASIDE}{next}"));
+            next += 1;
+        }
+        for (from, to) in sidecars(path).iter().zip(sidecars(&aside)) {
+            match std::fs::rename(from, to) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(error.into());
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Delete what [`Self::set_aside`] kept beside `path`.
+    ///
+    /// # Errors
+    /// The filesystem's refusal.
+    pub fn drop_asides(path: &Path) -> Result<()> {
+        let Some((dir, name)) = path.parent().zip(path.file_name()) else {
+            return Ok(());
+        };
+        let kept = format!("{}.{ASIDE}", name.to_string_lossy());
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy().starts_with(&kept) {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
@@ -373,8 +653,8 @@ impl DeviceState {
             }
         };
         self.connection.execute(
-            "INSERT INTO gateway (gateway_id, addrs, relay_url, relay_custom, label, epoch, paired_ms, discovery_slot, discovery_dirty, claim_owed)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9)
+            "INSERT INTO gateway (gateway_id, addrs, relay_url, relay_custom, label, epoch, paired_ms, discovery_slot, discovery_dirty, claim_owed, reach_ms, claim_sent, writer_token)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10, ?11, ?12)
              ON CONFLICT (gateway_id) DO UPDATE SET
                addrs = excluded.addrs,
                relay_url = excluded.relay_url,
@@ -383,12 +663,17 @@ impl DeviceState {
                discovery_slot = COALESCE(excluded.discovery_slot, gateway.discovery_slot),
                discovery_dirty = 1,
                claim_owed = excluded.claim_owed,
+               claim_sent = excluded.claim_sent,
+               writer_token = excluded.writer_token,
+               reach_ms = COALESCE(excluded.reach_ms, gateway.reach_ms),
                acked_writes = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.acked_writes ELSE 0 END,
                readback_ms = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.readback_ms ELSE 0 END,
                conf = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.conf END,
                conf_ms = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.conf_ms END,
                generation = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.generation ELSE 0 END,
                regressed = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.regressed ELSE 0 END,
+               verdict_ms = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.verdict_ms ELSE 0 END,
+               verdict_damaged = CASE WHEN gateway.epoch = excluded.epoch THEN gateway.verdict_damaged ELSE 0 END,
                epoch = excluded.epoch",
             params![
                 gateway.gateway_id,
@@ -400,12 +685,25 @@ impl DeviceState {
                 signed(gateway.paired_ms),
                 slot,
                 i64::from(gateway.claim_owed),
+                gateway.reach_ms.map(signed),
+                i64::from(gateway.claim_sent),
+                gateway.writer_token,
             ],
         )?;
         if previous_epoch != Some(gateway.epoch) {
-            self.connection
-                .execute("UPDATE blob_state SET gateway_confirmed=0", [])?;
+            self.unconfirm_blobs()?;
         }
+        Ok(())
+    }
+
+    fn unconfirm_blobs(&self) -> Result<()> {
+        self.connection.execute(
+            "UPDATE blob_state SET gateway_confirmed=0,
+             restore_pending=CASE WHEN wait_reason=5 AND must_backup=0 THEN 1 ELSE restore_pending END,
+             attempts=attempts*must_backup,
+             wait_reason=CASE WHEN wait_reason=5 THEN 0 ELSE wait_reason END",
+            [],
+        )?;
         Ok(())
     }
 
@@ -436,11 +734,15 @@ impl DeviceState {
                 sample_checked: unsigned(row.get("sample_checked")?),
                 sample_of: unsigned(row.get("sample_of")?),
                 manifest_unreadable: row.get("manifest_unreadable")?,
+                verdict_ms: unsigned(row.get("verdict_ms")?),
+                verdict_damaged: row.get("verdict_damaged")?,
             },
             discovery_slot: row.get("discovery_slot")?,
             discovery_dirty: row.get("discovery_dirty")?,
             discovery_published_ms: row.get("discovery_published_ms")?,
             claim_owed: row.get("claim_owed")?,
+            claim_sent: row.get("claim_sent")?,
+            writer_token: row.get("writer_token")?,
             checked_ms: row.get("checked_ms")?,
             checked_head: None,
             checked_bytes: unsigned(row.get("checked_bytes")?),
@@ -496,19 +798,33 @@ impl DeviceState {
             state
                 .connection
                 .execute("DELETE FROM gateway WHERE gateway_id=?1", [gateway_id])?;
-            state
-                .connection
-                .execute("UPDATE blob_state SET gateway_confirmed=0", [])?;
-            Ok(())
+            state.unconfirm_blobs()
         })
     }
 
     pub fn forget_gateway(&self, gateway_id: &str) -> Result<()> {
         let tx = self.connection.unchecked_transaction()?;
         tx.execute("INSERT INTO discovery_removal(slot,gateway_id) SELECT discovery_slot,gateway_id FROM gateway WHERE gateway_id=?1 AND discovery_slot IS NOT NULL ON CONFLICT(slot) DO UPDATE SET gateway_id=excluded.gateway_id",[gateway_id])?;
+        tx.execute(
+            "INSERT INTO forgotten_gateway(slot,label,last_ack_ms) SELECT 0,label,conf_ms FROM gateway WHERE gateway_id=?1
+             ON CONFLICT(slot) DO UPDATE SET label=excluded.label,last_ack_ms=excluded.last_ack_ms",
+            [gateway_id],
+        )?;
         tx.execute("DELETE FROM gateway WHERE gateway_id=?1", [gateway_id])?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// The gateway last forgotten: its name and when it last acknowledged a backup.
+    pub fn forgotten_gateway(&self) -> Result<Option<(String, Option<i64>)>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT label,last_ack_ms FROM forgotten_gateway",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
     }
 
     pub fn discovery_removals(&self) -> Result<Vec<(u8, String)>> {
@@ -537,10 +853,7 @@ impl DeviceState {
                 "UPDATE gateway SET conf=NULL,conf_ms=NULL,acked_writes=0,checked_ms=NULL,checked_head=NULL,checked_bytes=0 WHERE gateway_id=?1",
                 [gateway_id],
             )?;
-            state
-                .connection
-                .execute("UPDATE blob_state SET gateway_confirmed=0", [])?;
-            Ok(())
+            state.unconfirm_blobs()
         })
     }
 
@@ -563,6 +876,14 @@ impl DeviceState {
                 moved_epoch.map(signed),
                 signed(now_ms)
             ],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_claim_sent(&self, gateway_id: &str, sent: bool) -> Result<()> {
+        self.connection.execute(
+            "UPDATE gateway SET claim_sent = ?2 WHERE gateway_id = ?1",
+            params![gateway_id, i64::from(sent)],
         )?;
         Ok(())
     }
@@ -668,6 +989,16 @@ impl DeviceState {
         Ok(())
     }
 
+    /// Let go of the checkpoint a pairing found at the gateway ([`Gateway::paired_ms`]).
+    pub fn unpin_paired(&self, gateway_id: &str) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM pinned_checkpoint WHERE gateway_id = ?1
+             AND noted_ms = (SELECT paired_ms FROM gateway WHERE gateway_id = ?1)",
+            [gateway_id],
+        )?;
+        Ok(())
+    }
+
     pub fn pinned_checkpoints(&self, gateway_id: &str) -> Result<Vec<Name>> {
         let mut stmt = self.connection.prepare(
             "SELECT root_name FROM pinned_checkpoint WHERE gateway_id = ?1 ORDER BY noted_ms, root_name",
@@ -724,7 +1055,9 @@ impl DeviceState {
                 damaged_flag = ?6,
                 sample_checked = ?7,
                 sample_of = ?8,
-                manifest_unreadable = ?9
+                manifest_unreadable = ?9,
+                verdict_ms = ?10,
+                verdict_damaged = ?11
              WHERE gateway_id = ?1",
             params![
                 gateway_id,
@@ -736,6 +1069,8 @@ impl DeviceState {
                 signed(notes.sample_checked),
                 signed(notes.sample_of),
                 i64::from(notes.manifest_unreadable),
+                signed(notes.verdict_ms),
+                i64::from(notes.verdict_damaged),
             ],
         )?;
         Ok(())
@@ -895,7 +1230,11 @@ impl DeviceState {
             )));
         }
         let ref_key = local.os_ref.as_deref().unwrap_or("");
-        let transaction = self.connection.unchecked_transaction()?;
+        self.transaction(|state| state.put_local_inner(local, ref_key))
+    }
+
+    fn put_local_inner(&self, local: &LocalBytes, ref_key: &str) -> Result<()> {
+        let transaction = &self.connection;
         transaction.execute(
             "DELETE FROM local_bytes WHERE hash = ?1 AND source = ?2 AND ref = ?3",
             params![
@@ -913,8 +1252,7 @@ impl DeviceState {
                 i64::from(local.edited)
             ],
         )?;
-        transaction.execute("UPDATE blob_state SET source_kind=CASE WHEN EXISTS(SELECT 1 FROM local_bytes WHERE hash=?1 AND source='store') THEN 0 ELSE 1 END,os_locator=(SELECT ref FROM local_bytes WHERE hash=?1 AND source='os' ORDER BY seq DESC LIMIT 1) WHERE hash=?1",[local.hash.as_bytes().as_slice()])?;
-        transaction.commit()?;
+        transaction.execute("UPDATE blob_state SET source_kind=CASE WHEN EXISTS(SELECT 1 FROM local_bytes WHERE hash=?1 AND source='store') THEN 0 ELSE 1 END,os_locator=(SELECT ref FROM local_bytes WHERE hash=?1 AND source='os' ORDER BY seq DESC LIMIT 1),wait_reason=CASE WHEN source_kind=2 AND wait_reason IN (3,5) THEN 0 ELSE wait_reason END WHERE hash=?1",[local.hash.as_bytes().as_slice()])?;
         Ok(())
     }
 

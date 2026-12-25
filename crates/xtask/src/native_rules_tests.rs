@@ -32,7 +32,7 @@ fn health_native_reader_cannot_gain_write_permissions_or_apis() {
     );
     write(
         &root,
-        "mobile/androidApp/src/main/kotlin/dev/centraid/android/session/HealthFollowReader.kt",
+        "mobile/androidApp/src/main/kotlin/org/centraid/android/session/HealthFollowReader.kt",
         "internal object HealthFollowReader { fun bad() { client.insertRecords(records); client.deleteRecords(req) } }",
     );
     write(
@@ -65,7 +65,7 @@ fn selected_health_data_is_read_only_on_both_native_shells() {
     );
     write(
         &root,
-        "mobile/androidApp/src/main/kotlin/dev/centraid/android/session/HealthFollowReader.kt",
+        "mobile/androidApp/src/main/kotlin/org/centraid/android/session/HealthFollowReader.kt",
         "internal object HealthFollowReader { fun ok() { client.readRecords(request) } }",
     );
     write(
@@ -306,7 +306,7 @@ fn a_status_line_close_key_is_caught() {
     );
     write(
         &root,
-        "mobile/androidApp/src/main/kotlin/dev/centraid/android/kit/Rooms.kt",
+        "mobile/androidApp/src/main/kotlin/org/centraid/android/kit/Rooms.kt",
         "fun StatusLine(status: String) {\n    Icon(Icons.Default.Close)\n}\n",
     );
     let text = findings(&status_line_no_close_key(&root));
@@ -346,12 +346,12 @@ fn a_second_keyboard_toolbar_is_caught() {
     );
     write(
         &root,
-        "mobile/androidApp/src/main/kotlin/dev/centraid/android/room/NoteEditorCanvas.kt",
+        "mobile/androidApp/src/main/kotlin/org/centraid/android/room/NoteEditorCanvas.kt",
         "internal fun KeyboardToolbar() {}",
     );
     write(
         &root,
-        "mobile/androidApp/src/main/kotlin/dev/centraid/android/room/Other.kt",
+        "mobile/androidApp/src/main/kotlin/org/centraid/android/room/Other.kt",
         "fun ImeActionBar() {}",
     );
     let text = findings(&one_keyboard_toolbar(&root));
@@ -394,7 +394,7 @@ fn an_accent_loading_placeholder_is_caught() {
     );
     write(
         &root,
-        "mobile/androidApp/src/main/kotlin/dev/centraid/android/kit/ReadState.kt",
+        "mobile/androidApp/src/main/kotlin/org/centraid/android/kit/ReadState.kt",
         "fun RowSkeleton() { SkeletonBar() }\nfun SkeletonBar() { Box(Modifier.background(centraidColor(\"skel\"))) }\n",
     );
     let text = findings(&skeleton_is_neutral(&root));

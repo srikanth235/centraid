@@ -158,3 +158,56 @@ final class BoldTextLayoutTests: XCTestCase {
         XCTAssertEqual(Set(points).count, 1, "caption2 sizes \(points)")
     }
 }
+
+@MainActor
+final class LargestTextFitTests: XCTestCase {
+    private func size<V: View>(_ view: V, width: CGFloat) -> CGSize {
+        let host = UIHostingController(rootView: view.environment(\.dynamicTypeSize, .accessibility5))
+        return host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+    }
+
+    func testTheNoteStyleKeyStaysTheSizeOfItsNeighboursAndHoldsItsLetters() {
+        let letters = size(Text("Aa").kitType(.key, scales: false).fixedSize(), width: 400)
+        let key = size(NoteStyleKeyGlyph(), width: 400)
+        let neighbour = size(KitKeyboardGlyph(iconKey: "Hash"), width: 400)
+        XCTAssertEqual(key.width, neighbour.width, accuracy: 0.5)
+        XCTAssertEqual(key.height, neighbour.height, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(key.width, letters.width - 0.5)
+        XCTAssertGreaterThanOrEqual(key.width, 44)
+    }
+
+    func testAPickerRowStacksSoNoWordBreaks() {
+        var choice = Centraid_Core_V1_RoomChoice()
+        choice.selectorID = "kind"
+        choice.label = "Measurement"
+        choice.style = .menu
+        var option = Centraid_Core_V1_RoomOption()
+        option.id = "weight"
+        option.label = "Weight"
+        option.selected = true
+        choice.options = [option]
+        let callbacks = RoomCallbacks(
+            tap: { _ in },
+            send: { _, _, _ in },
+            change: { _, _, _ in },
+            canvas: { _ in },
+            photoPaths: nil,
+            photoTilePaths: nil,
+            videoSource: nil,
+            documentFile: nil,
+            photoScope: ""
+        )
+        let row = RoomChoiceBlock(choice: choice, callbacks: callbacks)
+        XCTAssertEqual(size(row, width: 393).height, size(row, width: 2000).height, accuracy: 0.5)
+    }
+
+    func testTheComposerPlaceholderWraps() {
+        func height(_ placeholder: String) -> CGFloat {
+            var words = ChatComposerView.Words()
+            words.placeholder = placeholder
+            let composer = ChatComposerView(text: .constant(""), words: words, enabled: true, streaming: false)
+            return size(composer, width: 393).height
+        }
+        XCTAssertGreaterThan(height("Ask anything about your week"), height("Ask"))
+    }
+}

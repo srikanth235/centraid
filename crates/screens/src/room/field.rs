@@ -4,6 +4,7 @@
 //! both; the shell adopts Rust's value only when it differs and no edit above its last `seq` is
 //! unsent, so the caret never jumps.
 
+use crate::strings::{Locale, fill, shared};
 use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
@@ -96,6 +97,7 @@ impl std::fmt::Debug for TextField {
 pub struct Fields {
     by_name: BTreeMap<String, TextField>,
     limits: BTreeMap<String, usize>,
+    errors: BTreeMap<String, String>,
     mentions: BTreeSet<String>,
     sheet: Option<(String, String, String)>,
     pins: BTreeMap<String, Vec<(String, String)>>,
@@ -221,16 +223,38 @@ impl Fields {
     /// The shell's committed edit of field `name`, under the limit its builder declared.
     pub fn change(&mut self, name: &str, seq: u64, text: &str) -> Taken {
         let max = self.limits.get(name).copied().unwrap_or(0);
+        self.errors.remove(name);
         let taken = self
             .by_name
             .entry(name.to_owned())
             .or_default()
             .change(seq, text, max);
+        if taken == Taken::Applied && max > 0 && text.chars().nth(max).is_some() {
+            let sentence = fill(&shared::field_cut(Locale::En), &[("n", &max.to_string())]);
+            self.refuse(name, &sentence);
+        }
         if taken == Taken::Applied && self.mentions.contains(name) {
             self.sheet = trailing_trigger(self.value(name).unwrap_or_default())
                 .map(|(trigger, query)| (name.to_owned(), trigger.to_owned(), query));
         }
         taken
+    }
+
+    /// The shell emptied field `name` to send it and counted that as `seq`: what is answered next is
+    /// newer than any answer to the letters before it.
+    pub fn sent(&mut self, name: &str, seq: u64) {
+        let field = self.by_name.entry(name.to_owned()).or_default();
+        field.seq = field.seq.max(seq);
+    }
+
+    /// What is wrong with field `name`, drawn at the field until its value changes.
+    pub fn refuse(&mut self, name: &str, sentence: &str) {
+        self.errors.insert(name.to_owned(), sentence.to_owned());
+    }
+
+    #[must_use]
+    pub fn error(&self, name: &str) -> &str {
+        self.errors.get(name).map_or("", String::as_str)
     }
 
     #[must_use]
@@ -242,11 +266,15 @@ impl Fields {
         self.by_name.get_mut(name)
     }
 
-    /// Replaces a field's zeroizing value and sequence state, for a new input identity.
+    /// Replaces a field's value and drops its picks. The sequence carries on: a shell takes a value
+    /// only when it answers its newest edit, so one counted from zero again would never be shown.
     pub fn reset(&mut self, name: &str, initial: impl Into<String>) {
         self.pins.remove(name);
+        self.errors.remove(name);
         self.by_name
-            .insert(name.to_owned(), TextField::new(initial));
+            .entry(name.to_owned())
+            .or_default()
+            .set(initial);
     }
 
     #[must_use]
@@ -317,6 +345,10 @@ mod tests {
         fields.limit("title", 3);
         assert_eq!(fields.change("title", 1, "abcdef"), Taken::Applied);
         assert_eq!(fields.value("title"), Some("abc"));
+        assert_eq!(
+            fields.error("title"),
+            "Cut to 3 characters, the most this holds."
+        );
         assert_eq!(fields.change("title", 1, "again"), Taken::Stale);
     }
 
@@ -346,12 +378,14 @@ mod tests {
     }
 
     #[test]
-    fn reset_drops_the_prior_value_and_starts_a_new_input_sequence() {
+    fn reset_replaces_the_value_and_answers_the_newest_edit() {
         let mut fields = Fields::default();
-        fields.change("value", 1, "synthetic-private-value");
+        fields.change("value", 7, "synthetic-private-value");
         fields.reset("value", "");
         assert_eq!(fields.value("value"), Some(""));
-        assert_eq!(fields.change("value", 1, "new value"), Taken::Applied);
+        assert_eq!(fields.get("value").map(TextField::seq), Some(7));
+        assert_eq!(fields.change("value", 7, "late"), Taken::Stale);
+        assert_eq!(fields.change("value", 8, "new value"), Taken::Applied);
         assert_eq!(fields.value("value"), Some("new value"));
     }
 

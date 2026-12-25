@@ -94,11 +94,6 @@ impl ChunkPipeline {
                         } else {
                             frontier.push_chunk(&bytes)?
                         };
-                        if let Some(known) = &plan.known_hashes
-                            && known.values().get(index as usize) != Some(&hash)
-                        {
-                            return Err(invariant("the blob changed while it was read"));
-                        }
                         if index == 0 && bytes.len() >= 64 * 1024 {
                             first = Some(*blake3::hash(&bytes[..64 * 1024]).as_bytes());
                         }

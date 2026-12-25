@@ -57,24 +57,34 @@ extension EnvironmentValues {
 /// glass plate behind it.
 struct RootBarTitle: ToolbarContent {
     let title: String
-    var accessibilityHidden = false
+    /// A selection's count shares its row with a menu and Done; the bar folds those away once the title grows.
+    var steady = false
     @Environment(\.overMedia) private var overMedia
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some ToolbarContent {
         if #available(iOS 26, *) {
-            ToolbarItem(placement: .topBarLeading) { label.accessibilityHidden(accessibilityHidden) }
+            ToolbarItem(placement: .topBarLeading) { label }
                 .sharedBackgroundVisibility(.hidden)
         } else {
-            ToolbarItem(placement: .topBarLeading) { label.accessibilityHidden(accessibilityHidden) }
+            ToolbarItem(placement: .topBarLeading) { label }
         }
+    }
+
+    /// Beside a title too wide for it, the bar folds the page's keys into a "…" that opens nothing.
+    static func fits(_ title: String, keys: Int, width: CGFloat, size: DynamicTypeSize) -> Bool {
+        let words = (title as NSString).size(withAttributes: [.font: Theme.uiFont(KitType.title.role, .light, size)]).width
+        let keyed = CGFloat(keys) * CentraidGeometry.targetMinCoarse + CGFloat(max(0, keys - 1)) * 8
+        return words + keyed + 2 * CentraidGeometry.pageMargin + 24 <= width
     }
 
     private var label: some View {
         Text(title)
             .kitType(.title)
-            .foregroundStyle(overMedia ? Color.white : Surface.ink)
+            .foregroundStyle(overMedia == nil ? Surface.ink : Color.white)
             .lineLimit(1)
             .fixedSize()
+            .dynamicTypeSize(steady ? min(typeSize, .large) : typeSize)
             .accessibilityAddTraits(.isHeader)
             // A BAR ITEM STOPS GROWING AT THE BAR'S OWN CAP (UIKit sizes a bar's items itself: "Recents" grows
             // 1.1x from the default to the largest size while the page's text grows 1.7x), so a long press shows
@@ -115,103 +125,63 @@ extension EnvironmentValues {
 /// A PAGE PUSHED FROM A PLACE: `PlaceHeader` with back to the NAMED parent and
 /// at most one trailing action. The parent's name is the caller's computed
 /// title, never a literal "Back".
-struct PushedPage<Trailing: View, Content: View>: View {
+struct PushedPage<Content: View>: View {
     let title: String
     let parentTitle: String
     let onBack: () -> Void
-    /// A scope line under the bar (Trash's "3 items"); the title itself is always the bar's, inline.
-    var meta: String = ""
-    /// A colour of the page's own for the title (a smart list's, a list's), with its glyph before it.
-    var titleColor: Color? = nil
-    var titleIcon: String = ""
-    var titleIdentifier: String? = nil
-    /// False keeps the full width (a Photos shelf); see `readableColumn`.
-    var readable: Bool = true
-    let trailing: () -> Trailing
-    let content: () -> Content
-
-    @Environment(\.colorScheme) private var scheme
-
-    init(
-        title: String,
-        parentTitle: String,
-        onBack: @escaping () -> Void,
-        meta: String = "",
-        titleColor: Color? = nil,
-        titleIcon: String = "",
-        titleIdentifier: String? = nil,
-        readable: Bool = true,
-        @ViewBuilder trailing: @escaping () -> Trailing,
-        @ViewBuilder content: @escaping () -> Content
-    ) {
-        self.readable = readable
-        self.title = title
-        self.parentTitle = parentTitle
-        self.onBack = onBack
-        self.meta = meta
-        self.titleColor = titleColor
-        self.titleIcon = titleIcon
-        self.titleIdentifier = titleIdentifier
-        self.trailing = trailing
-        self.content = content
-    }
+    @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(spacing: 0) {
-            if !meta.isEmpty { KitHeader(title: "", meta: meta).readableColumn(readable, alignment: .leading) }
+            KitHeader(title: title).readableColumn(alignment: .leading)
             content()
-                .readableColumn(readable)
+                .readableColumn()
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 // A FLOATING BAR AT THE FOOT (Docs' quick look, a Locker verb row) fades what scrolls
                 // under it instead of cutting through its text (#1202).
                 .contentMargins(.bottom, 12, for: .scrollContent)
                 .softBottomScrollEdge()
         }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(Surface.page.ignoresSafeArea())
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(true)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    // THE BACK KEY IS A CHEVRON ON THE HEADER KEY'S PLATE (#1173): a drill-in page
-                    // is the only place a back chevron appears. The parent's name is what a
-                    // screen reader says.
-                    Button(action: onBack) {
-                        CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 18)
-                            .headerKeyPlate()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(KitWords.backTo(parent: parentTitle))
-                    .accessibilityIdentifier("kit-pushed-back")
-                }
-                .withoutSharedGlass()
-                if titleColor != nil || titleIdentifier != nil {
-                    // THE TITLE IN THE PAGE'S OWN COLOUR (ink when it has none, so a page that names its title
-                    // by id, the Inbox's `tasks-list-title`, draws it on both shells), still inline in the top row.
-                    ToolbarItem(placement: .principal) {
-                        HStack(spacing: 6) {
-                            if !titleIcon.isEmpty { CentraidIconView(iconKey: titleIcon, tint: titleColor ?? Surface.ink, size: 20) }
-                            Text(title)
-                                .kitType(.section)
-                                .foregroundStyle(titleColor ?? Surface.ink)
-                                .lineLimit(1)
-                                .accessibilityAddTraits(.isHeader)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Surface.page.ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(NamedBack(label: parentTitle, onBack: onBack))
+    }
+}
+
+/// The way back to the page this one was opened from, named; nothing when there is none.
+struct NamedBack: ViewModifier {
+    let label: String
+    let onBack: () -> Void
+
+    func body(content: Content) -> some View {
+        if label.isEmpty {
+            content
+        } else {
+            content
+                .navigationBarBackButtonHidden(true)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: onBack) {
+                            HStack(spacing: 4) {
+                                CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 16)
+                                Text(label).kitType(.row).foregroundStyle(Surface.ink).lineLimit(1)
+                            }
+                            .headerKeyPlate(words: true)
+                            .fixedSize()
                         }
-                        // THE ID IS ON THE ROW, not the text: a toolbar item drops an id set on a view inside it
-                        // (the flows' `tasks-list-title` found nothing on iOS, #1202).
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier(titleIdentifier ?? "kit-header-title")
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(KitWords.backTo(parent: label))
+                        .accessibilityIdentifier("kit-pushed-back")
                     }
-                }
-                ToolbarItem(placement: .topBarTrailing) { trailing() }
                     .withoutSharedGlass()
-            }
+                }
+        }
     }
 }
 
 /// A sheet's full-width keys (the ink button and the text key under it): the boards draw them 50 tall.
-private let sheetButtonHeight: CGFloat = 50
+let sheetButtonHeight: CGFloat = 50
 
 /// THE ONE INK BUTTON a sheet may carry.
 struct SheetPrimary {
@@ -262,12 +232,15 @@ struct SheetRoom<Content: View>: View {
     /// collapsed to nothing (the Vaults sheet drew its title over a blank sheet). A sheet that
     /// holds a list says so here; one that holds only fields and rows does not.
     var scrollsItself: Bool = false
+    /// The sheet's own header, held above the content of a `fit` sheet while it scrolls.
+    var head: AnyView?
     let content: () -> Content
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var natural: CGFloat = 0
     @State private var floor: CGFloat = 0
+    @State private var headHeight: CGFloat = 0
 
     init(
         title: String,
@@ -278,6 +251,7 @@ struct SheetRoom<Content: View>: View {
         fit: Bool = false,
         opaqueBackground: Bool = false,
         scrollsItself: Bool = false,
+        head: AnyView? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
@@ -288,6 +262,7 @@ struct SheetRoom<Content: View>: View {
         self.fit = fit
         self.opaqueBackground = opaqueBackground
         self.scrollsItself = scrollsItself
+        self.head = head
         self.content = content
     }
 
@@ -299,8 +274,15 @@ struct SheetRoom<Content: View>: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { floor = $0 }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let head {
+                    head
+                        .background(Surface.sheet)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headHeight = $0 }
+                }
+            }
             .modifier(SheetPresentation(
-                detents: natural > 0 ? [.height(natural + SheetFit.inset(floor))] : [.medium],
+                detents: natural > 0 ? [.height(natural + headHeight + SheetFit.inset(floor))] : [.medium],
                 opaqueBackground: opaqueBackground
             ))
         } else if dynamicTypeSize.isAccessibilitySize, !scrollsItself {
@@ -500,6 +482,7 @@ struct KitInkButton: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: sheetButtonHeight)
+                .fixedSize(horizontal: false, vertical: true)
                 .background {
                     if !outlined {
                         KitPillShape().fill(enabled ? (destructive ? StateColor.red.fill : accent.fill) : Surface.border)

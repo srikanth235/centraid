@@ -32,20 +32,12 @@ final class DocumentPreview: ObservableObject {
         _ file: Centraid_Core_V1_ShellPreviewFile,
         _ done: @escaping (Centraid_Core_V1_EffectResult.OneOf_Outcome) -> Void
     ) {
-        let manager = FileManager.default
-        try? manager.removeItem(at: Self.root)
-        let folder = Self.root.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let name = Self.previewName(file.name, mediaType: file.mediaType)
-        let named = folder.appendingPathComponent(name)
-        do {
-            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-            try manager.linkItem(at: URL(fileURLWithPath: file.path), to: named)
-        } catch {
-            try? manager.removeItem(at: folder)
+        try? FileManager.default.removeItem(at: Self.root)
+        guard let named = try? Self.link(file.path, as: file.name, mediaType: file.mediaType, in: Self.root) else {
             done(.failed(ScreenStore.failure(EffectReason.unavailable)))
             return
         }
-        self.folder = folder
+        folder = named.deletingLastPathComponent()
         showing = Showing(url: named, name: file.name, mediaType: file.mediaType)
         done(.done(Centraid_Core_V1_EffectDone()))
     }
@@ -61,6 +53,20 @@ final class DocumentPreview: ObservableObject {
                 }
             }
         )
+    }
+
+    /// The bytes at `path` under their own name, in a folder of their own that the caller removes.
+    nonisolated static func link(_ path: String, as name: String, mediaType: String, in root: URL) throws -> URL {
+        let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let named = folder.appendingPathComponent(previewName(name, mediaType: mediaType))
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.linkItem(at: URL(fileURLWithPath: path), to: named)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+        return named
     }
 
     /// The document's own name, with the extension its media type reads by when the name has none.
@@ -164,6 +170,7 @@ struct DocumentViewer: View {
             }
         }
         .background(Surface.page.ignoresSafeArea())
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("doc-preview")
         .task { await load() }
     }

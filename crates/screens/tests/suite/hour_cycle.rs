@@ -8,7 +8,7 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_core::Handle;
 use serde_json::{Value, json};
 
-use super::room_support::{NOW, key_of, open, phone, text};
+use super::room_support::{NOW, change_text, key_of, open, phone, text};
 
 fn say_environment(handle: &Handle, twelve: bool) {
     handle
@@ -156,6 +156,7 @@ fn seeded() -> Vault {
     let rooms = [
         "calendar".to_owned(),
         format!("calendar/event/{across_noon}"),
+        format!("calendar/event/{across_noon}/edit"),
         format!("calendar/event/{across_noon}/versions"),
         "reminders/smart/today".to_owned(),
         format!("reminders/task/{task}"),
@@ -164,6 +165,7 @@ fn seeded() -> Vault {
         format!("notes/note/{note}"),
         format!("notes/note/{note}/versions"),
         format!("health/workout/{workout}"),
+        format!("health/workout/{workout}/edit"),
         format!("health/workout/{workout}/versions"),
         format!("photos/photo/{photo}"),
         "home".to_owned(),
@@ -350,4 +352,23 @@ fn the_widget_and_a_notification_say_the_time_the_phone_keeps() {
         said.iter().all(|body| bare_clock_times(body).is_empty()),
         "{said:?}"
     );
+}
+
+#[test]
+fn the_line_under_quick_add_reads_the_time_the_phone_keeps() {
+    let vault = seeded();
+    say_environment(&vault.handle, true);
+    let shown = open(&vault.handle, "reminders/inbox/new", false);
+    let typed = change_text(
+        &vault.handle,
+        shown.instance,
+        "field/quick",
+        "buy milk tomorrow 9am",
+    );
+    let line = text(&typed.shown[0]);
+    assert!(
+        line.contains("Tomorrow 9:00 AM, from “tomorrow 9am”"),
+        "{line}"
+    );
+    assert!(!line.contains("09:00"), "{line}");
 }

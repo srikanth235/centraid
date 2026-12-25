@@ -312,6 +312,7 @@ pub fn pair_with(handle: &Handle, payload: &str) -> wire::PairResponse {
             credentials: None,
             payload: payload.to_owned(),
             short_code: String::new(),
+            ..Default::default()
         }),
     ) else {
         panic!("a pairing answers");
@@ -363,7 +364,10 @@ pub fn hand_over_tokens(handle: &Handle) {
         .collect();
     ask(
         handle,
-        wire::request::Kind::GatewayTokens(wire::GatewayTokensRequest { tokens }),
+        wire::request::Kind::GatewayTokens(wire::GatewayTokensRequest {
+            tokens,
+            ..Default::default()
+        }),
     );
 }
 
@@ -577,6 +581,7 @@ pub fn at_home() -> wire::DrainRequest {
         wants_snapshot: true,
         exclude_videos: false,
         asked: false,
+        reach_now: true,
         records_only: false,
     }
 }

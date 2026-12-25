@@ -86,6 +86,11 @@ impl crate::handle::HandleState {
         match &request.kind {
             Some(K::Get(get)) => {
                 shell_readable(&get.key)?;
+                if self.vaults().is_some() && declaration(&get.key)?.owner == Owner::Core {
+                    return Err(crate::error::CoreError::Unavailable {
+                        reason: "no vault is open yet".to_owned(),
+                    });
+                }
                 let value = store.get(&get.key)?;
                 Ok(wire::DeviceResponse {
                     found: value.is_some(),

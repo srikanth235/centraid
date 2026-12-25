@@ -25,6 +25,28 @@ pub mod matching;
 /// The pairing screen's route name.
 pub const LAPTOP: &str = "pair.laptop";
 
+/// The setup steps a member follows on their computer.
+#[must_use]
+pub fn guide(locale: crate::strings::Locale) -> wire::SetupGuide {
+    use crate::strings::pairing as words;
+    let step = |title, detail| wire::SetupStep { title, detail };
+    wire::SetupGuide {
+        title: words::guide_title(locale),
+        steps: vec![
+            step(
+                words::guide_computer(locale),
+                words::guide_computer_detail(locale),
+            ),
+            step(
+                words::guide_install(locale),
+                words::guide_install_detail(locale),
+            ),
+            step(words::guide_run(locale), words::guide_run_detail(locale)),
+        ],
+        ready_label: words::guide_ready(locale),
+    }
+}
+
 /// Every pairing screen, registered under its route name. The pairing code's
 /// secret is spent on first use; the token the pairing mints is handed to the
 /// shared secrets, which write it to the device store (#1191 E12).
@@ -39,7 +61,7 @@ pub fn registry(secrets: &VaultSecrets) -> Registry {
 pub mod routes {
     use super::{LAPTOP, wire};
 
-    /// The pairing screen. It takes no argument.
+    /// The pairing screen, open on pairing.
     #[must_use]
     pub fn laptop() -> wire::Route {
         wire::Route {

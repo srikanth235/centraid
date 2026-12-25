@@ -86,19 +86,18 @@ fn an_edge_is_added_exactly_where_a_shape_joins_the_two_kinds() {
                     outcome.status == centraid_vault::CommandStatus::Executed,
                     want,
                     "{rel:?} {from:?} -> {to:?}: {:?}",
-                    outcome.reason
+                    outcome.detail
                 );
                 if want {
                     accepted += 1;
                 } else {
                     refused += 1;
                     assert!(
-                        outcome
-                            .reason
+                        crate::common::said(&outcome)
                             .as_deref()
                             .is_some_and(|s| s.contains("cannot be")),
                         "{rel:?} {from:?} -> {to:?}: {:?}",
-                        outcome.reason
+                        outcome.detail
                     );
                 }
             }

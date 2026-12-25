@@ -14,7 +14,7 @@
 
 name: Centraid
 options:
-  bundleIdPrefix: dev.centraid
+  bundleIdPrefix: org.centraid
   # READ FROM THE ONE FILE. XcodeGen resolves `${…}` from the environment, and
   # the hand-off command exports it from `mobile/ios-deployment-target` so the
   # floor is never typed twice.
@@ -220,7 +220,7 @@ targets:
         # snapshot into this group's container and `CentraidWidgets` reads it; the share
         # extension writes shared items to `share-inbox/` inside the same container.
         com.apple.security.application-groups:
-          - group.dev.centraid
+          - group.org.centraid
     # `Resources/Info.plist` IS XCODEGEN'S OUTPUT, NOT A SOURCE FILE (#1020).
     #
     # The keys below are the source; `xcodegen generate` writes the plist from
@@ -253,7 +253,7 @@ targets:
         # Bank statements: no system type names OFX or QFX, so without these the
         # picker's `application/x-ofx` is a dynamic type no `.ofx` file conforms to.
         UTImportedTypeDeclarations:
-          - UTTypeIdentifier: dev.centraid.ofx
+          - UTTypeIdentifier: org.centraid.ofx
             UTTypeDescription: OFX bank statement
             UTTypeConformsTo:
               - public.data
@@ -263,7 +263,7 @@ targets:
               public.mime-type:
                 - application/x-ofx
                 - application/ofx
-          - UTTypeIdentifier: dev.centraid.qfx
+          - UTTypeIdentifier: org.centraid.qfx
             UTTypeDescription: QFX bank statement
             UTTypeConformsTo:
               - public.data
@@ -277,7 +277,7 @@ targets:
         # core answers with the page (`AgendaIntentOpen`). The handler ignores any
         # other shape (`ShellModel.handleOpenURL`).
         CFBundleURLTypes:
-          - CFBundleURLName: dev.centraid.Centraid.open
+          - CFBundleURLName: org.centraid.Centraid.open
             CFBundleURLSchemes:
               - centraid
         # THE FACE, DECLARED. Copying a .ttf into the bundle registers NOTHING:
@@ -303,7 +303,7 @@ targets:
         # `submit`, and the app TERMINATES. This file is the SOURCE — the
         # committed `Resources/Info.plist` is xcodegen's output of it — so an
         # identifier that is in the plist and not here ships as not there at all,
-        # which is what `dev.centraid.upload-pass` did: the plist named it, this
+        # which is what `org.centraid.upload-pass` did: the plist named it, this
         # array did not, and the first `submitTaskRequest` on a generated build
         # would have killed the app on launch.
         #
@@ -312,17 +312,19 @@ targets:
         # `Sources/BackgroundPasses.swift`: one fact in two files, and the plist is
         # xcodegen's output of this one.
         BGTaskSchedulerPermittedIdentifiers:
-          - dev.centraid.sync-pass
-          - dev.centraid.upload-pass
-          - dev.centraid.nudge-pass
-          - dev.centraid.continued-pass
+          - org.centraid.sync-pass
+          - org.centraid.upload-pass
+          - org.centraid.nudge-pass
+          - org.centraid.continued-pass
         UIBackgroundModes:
           - fetch
           - processing
-        # WHY CENTRAID ASKS. The camera-roll backup asks; the Photos GRID does
-        # not — it reads the vault. Two planes, and the string says which one is
-        # asking.
-        NSPhotoLibraryUsageDescription: Centraid backs up your photos into your own vault.
+        # The Library says itself when only some photos are allowed and offers to choose more, so the
+        # system does not ask on its own at every launch.
+        PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
+        # The sentence says only what a yes does: photos are copied in. A backup device is paired
+        # separately and is no part of this permission (owner, #1301).
+        NSPhotoLibraryUsageDescription: Centraid copies the photos you allow into Photos, in your own vault on this phone. They go to a backup device only if you pair one.
         # WHY LOCKER ASKS FOR FACE ID (#1047, D-5). `LAContext` with
         # `.deviceOwnerAuthentication` on a Face ID phone TERMINATES an app
         # that has not declared this key; the passcode fallback needs nothing.
@@ -335,7 +337,7 @@ targets:
         # document camera, and pairing reads the QR `centraid-gateway serve`
         # or `centraid-gateway pair` prints (#1080). One key, so the sentence
         # names both; Upload runs out of process and needs none.
-        NSCameraUsageDescription: Centraid uses the camera to scan paper documents into Docs, and to read the square your laptop shows when you pair it.
+        NSCameraUsageDescription: Centraid uses the camera to take a photo into Photos, to scan paper into Docs, and to read the QR code when you pair a backup device.
         # WHY PEOPLE ASKS FOR CONTACTS: asked when the member taps "Connect your contacts" on
         # People's day-one empty state, never at launch, and read once into
         # their own vault on this phone.
@@ -348,7 +350,7 @@ targets:
         # Connect, never at launch, for the types they chose there, READ ONLY
         # (R-1129-7). The sentence says both halves: what is read, and that
         # nothing goes back.
-        NSHealthShareUsageDescription: Centraid reads the daily totals and workouts you choose from Apple Health into Health, in your own vault on this phone, and never writes anything back.
+        NSHealthShareUsageDescription: Centraid reads the daily totals, readings and workouts you choose from Apple Health into Health, in your own vault on this phone, and never writes anything back.
         # WHY CENTRAID ASKS FOR THE LOCAL NETWORK (#1047 E5; #1080). A gateway
         # is dialled at the addresses its pairing record keeps, which are
         # usually on the member's own Wi-Fi; iOS asks before an app reaches a
@@ -364,7 +366,7 @@ targets:
         # (`crates/gateway/src/server/addrs.rs`), which the core dials in turn
         # and iOS resolves through Bonjour. The phone only browses and
         # connects out; it never listens. Android does not browse yet.
-        NSLocalNetworkUsageDescription: Centraid finds and reaches your laptop on this network to back up your vault and to bring it back.
+        NSLocalNetworkUsageDescription: Centraid finds your backup device on this network, to back up your vault and to restore it.
         NSBonjourServices:
           - _centraid-gateway._tcp
         # iCloud is EXCLUDED from the replica directory in code; this is the
@@ -396,9 +398,9 @@ targets:
     platform: iOS
     settings:
       base:
-        # `dev.centraid.Centraid` is the app's id (`bundleIdPrefix` + target name); an
+        # `org.centraid.Centraid` is the app's id (`bundleIdPrefix` + target name); an
         # extension's id must extend its host's.
-        PRODUCT_BUNDLE_IDENTIFIER: dev.centraid.Centraid.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: org.centraid.Centraid.widgets
         SWIFT_VERSION: "6.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
     sources:
@@ -420,7 +422,7 @@ targets:
       path: Widgets/CentraidWidgets.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.dev.centraid
+          - group.org.centraid
     info:
       path: Widgets/Info.plist
       properties:
@@ -436,7 +438,7 @@ targets:
     platform: iOS
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.centraid.Centraid.share
+        PRODUCT_BUNDLE_IDENTIFIER: org.centraid.Centraid.share
         SWIFT_VERSION: "6.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
     sources:
@@ -450,7 +452,7 @@ targets:
       path: ShareExtension/ShareExtension.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.dev.centraid
+          - group.org.centraid
     info:
       path: ShareExtension/Info.plist
       properties:

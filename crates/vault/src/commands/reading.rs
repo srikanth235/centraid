@@ -70,7 +70,7 @@ pub const MAP: SystemMap = SystemMap {
     founds: None,
     shape,
     settle: nothing_to_settle,
-    named: nothing_to_settle,
+    added: None,
 };
 
 fn owner_defaults(
@@ -103,10 +103,10 @@ fn shape(
         .ok_or("a reading states its metric")?
         .to_owned();
     if !fields.get("value").is_some_and(Json::is_number) {
-        return Err("a reading states its value".to_owned());
+        return Err("Enter a value.".to_owned());
     }
     if !fields.contains_key("at") {
-        return Err("a reading states when it was taken".to_owned());
+        return Err("Choose when it was taken.".to_owned());
     }
     canonical_instants(fields, &["at"]);
     let connection = ctx.connection();
@@ -123,7 +123,7 @@ fn shape(
     // say so is one the vault cannot keep.
     let second = fields.get("value2").is_some_and(|value| !value.is_null());
     if second && !fields.get("value2").is_some_and(Json::is_number) {
-        return Err("a second figure must be a number".to_owned());
+        return Err("Enter a number.".to_owned());
     }
     if let Some(reason) = metric_refusal(
         connection,
@@ -206,13 +206,13 @@ pub(super) fn metric_refusal(
     if value
         .is_some_and(|v| row.min.is_some_and(|min| v < min) || row.max.is_some_and(|max| v > max))
     {
-        return Ok(Some(format!(
-            "The value is outside the range for `{code}`."
-        )));
+        return Ok(Some(
+            "That number looks too high or too low. Check it and try again.".to_string(),
+        ));
     }
     Ok((value2 != row.has_value2).then(|| {
         if row.has_value2 {
-            format!("A `{code}` reading has two figures; give both.")
+            "Enter both numbers.".to_string()
         } else {
             format!("A `{code}` reading has one figure.")
         }
@@ -232,8 +232,7 @@ fn instant(
 
 fn context_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
     let context = ctx.optional_str("context")?;
-    (context.chars().count() > CONTEXT_MAX)
-        .then(|| format!("A reading's context is at most {CONTEXT_MAX} characters."))
+    (context.chars().count() > CONTEXT_MAX).then(|| crate::error::TOO_LONG.to_owned())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -282,7 +281,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(day) = ctx.optional_str("sleep_on") {
         let valid: bool = connection.query_row("SELECT date(?1) IS ?1", [day], |r| r.get(0))?;
         if !valid {
-            return Ok(Some(format!("`{day}` is not a real day.")));
+            return Ok(Some("Enter a real date.".to_string()));
         }
     }
     Ok(context_refusal(ctx))
@@ -389,7 +388,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(day) = ctx.optional_str("sleep_on") {
         let valid: bool = connection.query_row("SELECT date(?1) IS ?1", [day], |r| r.get(0))?;
         if !valid {
-            return Ok(Some(format!("`{day}` is not a real day.")));
+            return Ok(Some("Enter a real date.".to_string()));
         }
     }
     Ok(context_refusal(ctx))

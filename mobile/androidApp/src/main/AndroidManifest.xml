@@ -41,11 +41,9 @@
          (`PhotoAccessRemedy`); a reader then asks for the unredacted bytes
          with `MediaStore.setRequireOriginal`. -->
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
-    <!-- The camera, for pair.laptop's scan of the laptop's square only
-         (#1047 E6), asked for when the member taps Scan. Declaring it means
-         Docs' Scan capture intent needs the grant too, so Docs asks for it
-         the same way (`DocsRoutes`). Not required: a phone without a camera
-         pairs by paste and hides Scan. -->
+    <!-- The camera, for pair.laptop's scan of the laptop's square (#1047 E6), Docs' Scan and Photos'
+         Take a photo, asked for when the member taps one of them. Not required: a phone without a
+         camera pairs by paste and hides the rest. -->
     <!-- Dictating a question to Chat: the microphone, listened to by the phone's own on-device
          recogniser, never a service. Asked at the first tap on the key, never at launch. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -75,24 +73,13 @@
          sheet, at the Connect tap and nowhere else. -->
     <uses-permission android:name="android.permission.health.READ_STEPS" />
     <uses-permission android:name="android.permission.health.READ_ACTIVE_CALORIES_BURNED" />
-    <uses-permission android:name="android.permission.health.READ_BASAL_METABOLIC_RATE" />
-    <uses-permission android:name="android.permission.health.READ_TOTAL_CALORIES_BURNED" />
     <uses-permission android:name="android.permission.health.READ_EXERCISE" />
     <uses-permission android:name="android.permission.health.READ_SLEEP" />
-    <uses-permission android:name="android.permission.health.READ_FLOORS_CLIMBED" />
     <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />
     <uses-permission android:name="android.permission.health.READ_WEIGHT" />
-    <uses-permission android:name="android.permission.health.READ_HEIGHT" />
-    <uses-permission android:name="android.permission.health.READ_BODY_FAT" />
-    <uses-permission android:name="android.permission.health.READ_LEAN_BODY_MASS" />
     <uses-permission android:name="android.permission.health.READ_BLOOD_PRESSURE" />
     <uses-permission android:name="android.permission.health.READ_BLOOD_GLUCOSE" />
     <uses-permission android:name="android.permission.health.READ_BODY_TEMPERATURE" />
-    <uses-permission android:name="android.permission.health.READ_BASAL_BODY_TEMPERATURE" />
-    <uses-permission android:name="android.permission.health.READ_HEART_RATE_VARIABILITY" />
-    <uses-permission android:name="android.permission.health.READ_OXYGEN_SATURATION" />
-    <uses-permission android:name="android.permission.health.READ_RESPIRATORY_RATE" />
-    <uses-permission android:name="android.permission.health.READ_VO2_MAX" />
     <uses-permission android:name="android.permission.health.READ_DISTANCE" />
     <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
     <uses-permission android:name="android.permission.health.READ_ELEVATION_GAINED" />
@@ -159,7 +146,7 @@
         android:usesCleartextTraffic="false">
         <!-- Compose handles appearance changes in place so the open route and draft survive. -->
         <activity
-            android:name="dev.centraid.android.MainActivity"
+            android:name="org.centraid.android.MainActivity"
             android:configChanges="uiMode"
             android:exported="true"
             android:theme="@style/Theme.Centraid.Starting"
@@ -180,7 +167,7 @@
 
         <!-- Health Connect opens these entries to show why the app reads selected health data. -->
         <activity
-            android:name="dev.centraid.android.health.HealthConnectRationaleActivity"
+            android:name="org.centraid.android.health.HealthConnectRationaleActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
@@ -188,8 +175,8 @@
             </intent-filter>
         </activity>
         <activity-alias
-            android:name="dev.centraid.android.health.HealthConnectViewPermissionUsage"
-            android:targetActivity="dev.centraid.android.health.HealthConnectRationaleActivity"
+            android:name="org.centraid.android.health.HealthConnectViewPermissionUsage"
+            android:targetActivity="org.centraid.android.health.HealthConnectRationaleActivity"
             android:exported="true"
             android:permission="android.permission.START_VIEW_PERMISSION_USAGE">
             <intent-filter>
@@ -200,7 +187,7 @@
         </activity-alias>
 
         <activity
-            android:name="dev.centraid.android.share.ShareInReceiverActivity"
+            android:name="org.centraid.android.share.ShareInReceiverActivity"
             android:excludeFromRecents="true"
             android:exported="true"
             android:noHistory="true"
@@ -233,7 +220,7 @@
 
         <!-- Home-screen widgets (`glance/`): home_screen only (never keyguard). -->
         <receiver
-            android:name="dev.centraid.android.glance.UpNextWidget"
+            android:name="org.centraid.android.glance.UpNextWidget"
             android:exported="true"
             android:label="@string/widget_today">
             <intent-filter>
@@ -244,7 +231,7 @@
                 android:resource="@xml/glance_up_next_info" />
         </receiver>
         <receiver
-            android:name="dev.centraid.android.glance.RemindersWidget"
+            android:name="org.centraid.android.glance.RemindersWidget"
             android:exported="true"
             android:label="@string/widget_reminders">
             <intent-filter>
@@ -255,7 +242,7 @@
                 android:resource="@xml/glance_reminders_info" />
         </receiver>
         <receiver
-            android:name="dev.centraid.android.glance.HealthWidget"
+            android:name="org.centraid.android.glance.HealthWidget"
             android:exported="true"
             android:label="@string/widget_health">
             <intent-filter>
@@ -270,23 +257,23 @@
              is exported: the job is bound only by the system's job scheduler,
              and the service is started only by this app. -->
         <service
-            android:name="dev.centraid.android.backup.BackupJobService"
+            android:name="org.centraid.android.backup.BackupJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <service
-            android:name="dev.centraid.android.backup.BackupForegroundService"
+            android:name="org.centraid.android.backup.BackupForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
         <!-- Notification receivers (`notify/`). None is exported. -->
         <receiver
-            android:name="dev.centraid.android.notify.NotifyAlarmReceiver"
+            android:name="org.centraid.android.notify.NotifyAlarmReceiver"
             android:exported="false" />
         <receiver
-            android:name="dev.centraid.android.notify.NotifyActionReceiver"
+            android:name="org.centraid.android.notify.NotifyActionReceiver"
             android:exported="false" />
         <receiver
-            android:name="dev.centraid.android.notify.NotifyBootReceiver"
+            android:name="org.centraid.android.notify.NotifyBootReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -298,7 +285,7 @@
         </receiver>
 
         <service
-            android:name="dev.centraid.android.autofill.CentraidAutofillService"
+            android:name="org.centraid.android.autofill.CentraidAutofillService"
             android:exported="true"
             android:label="Centraid"
             android:permission="android.permission.BIND_AUTOFILL_SERVICE">

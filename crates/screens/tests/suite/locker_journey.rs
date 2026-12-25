@@ -2,18 +2,63 @@
 //! open draws none again once the app leaves the foreground. What the lock and its idle limit do
 //! is tested in `crates/core/tests/suite/locker_session.rs`.
 
+use std::sync::Arc;
+
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::rooms::RoomCtx as _;
 use centraid_screens::room::snapshot;
+use centraid_vault::clock::FixedClock;
 use centraid_vault::commands::locker::field_id_of;
+use serde_json::json;
 
 use super::room_support::{
-    add_login, background, cancelled, first, foreground, open, owner_answer, owner_prompt, passed,
-    phone, refused, tap, text, unlock_wall,
+    NOW, add_login, background, cancelled, change_flag, command, first, foreground, lifecycle,
+    open, owner_answer, owner_prompt, passed, phone, phone_at, reader, refused, room_call, tap,
+    text, unlock_wall,
 };
 
 const ITEM: &str = "019a1111-1111-7111-8111-111111111111";
 const SECRET: &str = "never-render-this-secret";
+
+#[test]
+fn an_open_page_left_alone_is_locked_when_its_time_is_up() {
+    use wire::room_lifecycle::Phase;
+    use wire::room_request::Kind;
+
+    let progress = || Kind::Progress(wire::RoomDownloadProgress::default());
+    for ask in [
+        (|handle: &_| lifecycle(handle, Phase::Idle)) as fn(&_) -> _,
+        |handle: &_| {
+            room_call(
+                handle,
+                Kind::Progress(wire::RoomDownloadProgress::default()),
+            )
+        },
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let clock = Arc::new(FixedClock::at(NOW));
+        let handle = phone_at(dir.path(), "locker-left-open", clock.clone());
+        handle.locker_unlock().expect("unlock to seed");
+        let field = field_id_of(ITEM, "password");
+        add_login(&handle, ITEM, "GitHub", &field, SECRET);
+        open(&handle, "locker", true);
+        let page = open(&handle, &format!("locker/item/{ITEM}"), false);
+        let revealed = tap(&handle, page.instance, &format!("field/{field}/reveal"));
+        assert!(text(&first(revealed.clone())).contains(SECRET));
+
+        let early = room_call(&handle, progress());
+        assert!(early.shown.is_empty(), "nothing changes while time is left");
+        clock.advance_ms(i64::try_from(early.locks_in_ms).expect("a wait"));
+
+        let due = ask(&handle);
+        assert_eq!(due.locks_in_ms, 0, "a locked Locker has no time left");
+        let [wall] = due.shown.as_slice() else {
+            panic!("only the wall is drawn: {:?}", due.shown);
+        };
+        assert_eq!(wall.room.as_ref().expect("room").key, "locker");
+        assert!(!text(wall).contains("GitHub"));
+    }
+}
 
 #[test]
 fn a_closed_locker_draws_no_secret_and_an_open_one_draws_none_after_leaving() {
@@ -98,32 +143,16 @@ fn the_login_editor_lists_its_fields_in_the_boards_order() {
     let editor = open(&handle, &format!("locker/item/{ITEM}/edit"), false);
     let room = editor.room.as_ref().expect("room");
     assert!(room.secure);
-    let Some(wire::room::State::Ready(ready)) = &room.state else {
-        panic!("not ready: {room:?}");
-    };
-    let form = ready
-        .blocks
-        .iter()
-        .find_map(|block| match &block.kind {
-            Some(wire::room_block::Kind::Form(form)) => Some(form),
-            _ => None,
-        })
-        .expect("a form");
-    let labels: Vec<&str> = form
-        .fields
-        .iter()
-        .map(|field| field.label.as_str())
-        .collect();
     assert_eq!(
-        labels,
+        super::locker_form::labels(&editor),
         [
             "Title",
             "Username",
             "Password",
             "Address",
             "One-time code",
-            "Notes",
             "Recovery codes",
+            "Notes",
             "Website matching",
             "Ask before showing",
             "Tags",
@@ -131,6 +160,14 @@ fn the_login_editor_lists_its_fields_in_the_boards_order() {
         ]
     );
     assert!(!format!("{room:?}").contains(SECRET));
+
+    super::room_support::change_text(&handle, editor.instance, "field/title", "GitLab");
+    let asked = first(tap(&handle, editor.instance, "form/cancel"));
+    assert!(
+        text(&asked).contains("Discard changes?"),
+        "{}",
+        text(&asked)
+    );
 }
 
 fn ready_blocks(shown: &wire::RoomShown) -> &[wire::RoomBlock] {
@@ -141,41 +178,14 @@ fn ready_blocks(shown: &wire::RoomShown) -> &[wire::RoomBlock] {
     &ready.blocks
 }
 
-fn steps_of(shown: &wire::RoomShown) -> Option<(u32, u32, String)> {
-    ready_blocks(shown)
-        .iter()
-        .find_map(|block| match &block.kind {
-            Some(wire::room_block::Kind::Steps(steps)) => {
-                Some((steps.total, steps.reached, steps.label.clone()))
-            }
-            _ => None,
-        })
-}
-
 #[test]
-fn the_first_use_pages_draw_their_steps_as_pills_and_the_hint_under_the_add_key() {
+fn the_first_use_pages_count_no_steps_and_say_what_locker_keeps() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "locker-first-use");
     let wall = open(&handle, "locker", true);
-    assert_eq!(
-        steps_of(&wall),
-        Some((2, 1, "Step 1 of 2".to_owned())),
-        "{}",
-        text(&wall)
-    );
-    assert_eq!(
-        wall.room
-            .as_ref()
-            .unwrap()
-            .header
-            .as_ref()
-            .unwrap()
-            .subtitle,
-        "",
-        "the pills carry the step, not the subtitle"
-    );
+    assert!(!text(&wall).contains("Step"), "{}", text(&wall));
     let home = unlock_wall(&handle, &wall, passed());
-    assert_eq!(steps_of(&home), Some((2, 2, "Step 2 of 2".to_owned())));
+    assert!(!text(&home).contains("Step"), "{}", text(&home));
     let header = home.room.as_ref().unwrap().header.as_ref().unwrap();
     assert_eq!(header.subtitle, "Unlocked · locks after 5 minutes idle");
     let empty = ready_blocks(&home)
@@ -185,12 +195,11 @@ fn the_first_use_pages_draw_their_steps_as_pills_and_the_hint_under_the_add_key(
             _ => None,
         })
         .expect("the first item card");
-    assert_eq!(empty.title, "Add your first item");
-    assert!(empty.body.is_empty());
     assert_eq!(
-        empty.hint,
-        "A password, a card, a Wi\u{2011}Fi network or a code."
+        empty.title,
+        "Keep a password, a card, a Wi\u{2011}Fi network or a code."
     );
+    assert!(empty.body.is_empty());
     assert_eq!(empty.action.as_ref().unwrap().label, "Add item");
 }
 
@@ -322,4 +331,155 @@ fn a_starred_item_wears_its_star_beside_the_name() {
         hero(&open(&handle, &format!("locker/item/{ITEM}"), false)),
         "Starred"
     );
+}
+
+#[test]
+fn a_card_expiry_is_worded_as_the_card_shows_it_and_can_be_reminded() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-expiry");
+    handle.locker_unlock().expect("unlock to seed");
+    command(
+        &handle,
+        "locker.add_item",
+        json!({
+            "item_id": ITEM,
+            "type": "card",
+            "title": "Travel card",
+            "fields": [{ "field_key": "expiry", "value": "2027-08" }]
+        }),
+        "seed-card",
+    );
+    handle.locker_lock().expect("lock");
+    let wall = open(&handle, "locker", true);
+    let home = unlock_wall(&handle, &wall, passed());
+
+    let list = first(tap(&handle, home.instance, "tile/cards"));
+    assert!(
+        text(&list).contains("Card · Expires 08/27"),
+        "{}",
+        text(&list)
+    );
+    let detail = open(&handle, &format!("locker/item/{ITEM}"), false);
+    assert!(text(&detail).contains("08/27"), "{}", text(&detail));
+    assert!(!text(&detail).contains("2027-08"), "{}", text(&detail));
+
+    let editor = open(&handle, &format!("locker/item/{ITEM}/edit"), false);
+    assert!(text(&editor).contains("08/27"), "{}", text(&editor));
+    change_flag(&handle, editor.instance, "field/remind:expiry", true);
+    tap(&handle, editor.instance, "form/save");
+    let field = field_id_of(ITEM, "expiry");
+    assert_eq!(reminded(&handle), [(field.clone(), 0)]);
+    let alerts = open(&handle, "locker/alerts", false);
+    assert!(
+        text(&alerts).contains("An item shows here once its reminder is due."),
+        "{}",
+        text(&alerts)
+    );
+
+    let editor = open(&handle, &format!("locker/item/{ITEM}/edit"), false);
+    change_flag(&handle, editor.instance, "field/remind:expiry", false);
+    tap(&handle, editor.instance, "form/save");
+    assert!(reminded(&handle).is_empty());
+}
+
+fn reminded(handle: &centraid_core::Handle) -> Vec<(String, i64)> {
+    reader(handle)
+        .run(
+            &centraid_domain::apps::locker::EXPIRY_ALERTS,
+            &centraid_domain::read::Args::new().text("today", "9999-12-31"),
+        )
+        .expect("expiry alerts")
+        .rows
+        .into_iter()
+        .map(|row| (row.field_id, row.offset_min))
+        .collect()
+}
+
+#[test]
+fn expiry_alerts_name_what_is_due_soonest_first_and_a_tap_opens_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-expiry");
+    let card = |digit: char, title: &str, expiry: &str, leads: &[i64]| {
+        let id = format!("{}{digit}", &ITEM[..ITEM.len() - 1]);
+        command(
+            &handle,
+            "locker.add_item",
+            json!({ "item_id": id, "type": "card", "title": title,
+                    "fields": [{ "field_key": "expiry", "value": expiry }] }),
+            title,
+        );
+        for lead in leads {
+            command(
+                &handle,
+                "reminder.add",
+                json!({ "entity_id": id, "field_id": field_id_of(&id, "expiry"), "offset_min": lead }),
+                &format!("{title}-{lead}"),
+            );
+        }
+        id
+    };
+    handle.locker_unlock().expect("unlock to seed");
+    let travel = card('2', "Travel card", "2026-11", &[0, 10_080]);
+    card('3', "Old card", "2025-10", &[0]);
+    card('4', "Far card", "2028-08", &[0, 10_080]);
+    handle.locker_lock().expect("lock");
+    let wall = open(&handle, "locker", true);
+    unlock_wall(&handle, &wall, passed());
+
+    let alerts = open(&handle, "locker/alerts", false);
+    let rendered = text(&alerts);
+    let rows: Vec<&str> = rendered
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("row "))
+        .collect();
+    assert_eq!(rows.len(), 2, "{rendered}");
+    assert!(
+        rows[0].contains("Old card") && rows[0].contains("Expired 31 Oct 2025"),
+        "{rendered}"
+    );
+    assert!(
+        rows[1].contains("Travel card") && rows[1].contains("Expires Mon 30 Nov\""),
+        "{rendered}"
+    );
+    let row = rows[1]
+        .split_whitespace()
+        .find_map(|word| word.strip_prefix('#'))
+        .expect("a selector");
+    let snoozed = first(tap(&handle, alerts.instance, &format!("{row}/snooze")));
+    assert!(text(&snoozed).contains("Snoozed"), "{}", text(&snoozed));
+    let opened = first(tap(&handle, alerts.instance, row));
+    assert_eq!(
+        super::room_support::key_of(&opened),
+        format!("locker/item/{travel}")
+    );
+}
+
+#[test]
+fn a_locker_search_that_finds_nothing_says_so() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-search");
+    handle.locker_unlock().expect("unlock to seed");
+    command(
+        &handle,
+        "locker.add_item",
+        json!({ "item_id": ITEM, "type": "login", "title": "GitHub" }),
+        "github",
+    );
+    let found = super::search_rows::searched(&handle, "locker", "gi");
+    assert!(
+        found.contains("row #search/hit") && !found.contains("Nothing matches"),
+        "{found}"
+    );
+    let (_, page) = found.split_once("\n  ready").expect("results");
+    assert!(
+        !page.contains("Locker"),
+        "the page's title has said it: {page}"
+    );
+    let missed = super::search_rows::searched(&handle, "locker", "xyz");
+    assert!(
+        missed.contains("No matches") && missed.contains("Nothing matches “xyz”."),
+        "{missed}"
+    );
+    assert!(!missed.contains("Ask about"), "{missed}");
 }

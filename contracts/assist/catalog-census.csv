@@ -1,11 +1,12 @@
 action,kind,verb,qualifier,command,target,here,inverse,confirm,chat
 account.add,account,add,,account.add,one,,pair:entity.trash,none,direct:create
-account.edit,account,edit,,account.edit,one,,restore,none,direct:edit
+account.edit,account,edit,,account.edit,one,,pair:account.edit,none,direct:edit
 account.edit/currency,account,edit,currency,account.edit,one,,pair:account.edit/currency,outlined,handoff:destructive
 account.set_opening,account,set_opening,,account.set_opening,one,,restore,none,direct:edit:opening
 budget.set,budget,set,,budget.set,one,,pair:budget.set,none,direct:edit
 budget.set_carry,budget,set_carry,,budget.set_carry,one,,pair:budget.set_carry,none,direct:edit:carry
 category.add,category,add,,category.add,one,,pair:entity.purge,none,direct:create
+category.delete,category,delete,,category.delete,one,,none,outlined,handoff:destructive
 checkpoint.record,checkpoint,record,,checkpoint.record,one,account,pair:checkpoint.record,none,direct:log
 rule.add,rule,add,,rule.add,one,account,pair:rule.delete,none,direct:create
 rule.edit,rule,edit,,rule.edit,one,,pair:rule.edit,none,direct:edit
@@ -19,7 +20,8 @@ txn.split,txn,split,,txn.split,one,,restore,none,direct:edit:split
 txn.link_transfer,txn,link_transfer,,txn.link_transfer,one,,pair:txn.unlink_transfer,none,handoff:open
 txn.unlink_transfer,txn,unlink_transfer,,txn.unlink_transfer,one,,pair:txn.link_transfer,none,direct:unlink:transfer
 txn.confirm_match,txn,confirm_match,,txn.confirm_match,one,,restore,none,handoff:open
-txn.dismiss_match,txn,dismiss_match,,txn.dismiss_match,one,,restore,none,handoff:open
+txn.dismiss_match,txn,dismiss_match,,txn.dismiss_match,one,,pair:txn.reconsider_match,none,handoff:open
+txn.reconsider_match,txn,reconsider_match,,txn.reconsider_match,one,,pair:txn.dismiss_match,none,handoff:open
 txn.export_csv,txn,export_csv,,txn.export_csv,one,,none,owner,handoff:owner_check
 txn.export_json,txn,export_json,,txn.export_json,one,,none,owner,handoff:owner_check
 container.create,container,create,,container.create,one,home,pair:entity.trash,none,direct:create
@@ -127,6 +129,7 @@ touch.log,touch,log,,touch.log,one,person day,pair:entity.trash,none,direct:log
 touch.edit,touch,edit,,touch.edit,one,,restore,none,handoff:open
 workout.log,workout,log,,workout.log,one,person day,pair:entity.trash,none,direct:create
 workout.edit,workout,edit,,workout.edit,one,,restore,none,direct:edit
+workout_kind.add,workout_kind,add,,workout_kind.add,one,,pair:entity.purge,none,handoff:open
 reading.add,reading,add,,reading.add,one,day,pair:entity.trash,none,handoff:open
 reading.edit,reading,edit,,reading.edit,one,,restore,none,handoff:open
 measurement.log,measurement,log,,measurement.log,one,day,pair:measurement.clear,none,direct:create
@@ -134,6 +137,7 @@ measurement.clear,measurement,clear,,measurement.clear,one,,pair:measurement.log
 health.export_csv,health,export_csv,,health.export_csv,one,,none,owner,handoff:owner_check
 health.import_apple_xml,health,import_apple_xml,,health.import_apple_xml,one,,pair:entity.trash,none,handoff:pick_file
 locker.add_item,locker,add_item,,locker.add_item,one,,pair:entity.trash,none,direct:create
+locker.import,locker,import,,locker.import,one,,pair:entity.trash,none,handoff:pick_file
 locker.edit_item,locker,edit_item,,locker.edit_item,one,,restore,owner,direct:edit
 locker.duplicate_item,locker,duplicate_item,,locker.duplicate_item,one,,pair:entity.trash,none,handoff:open
 locker.set_field,locker,set_field,,locker.set_field,one,,restore,owner,direct:edit:field

@@ -65,11 +65,11 @@ if (debugAbi == "x86_64") {
 }
 
 android {
-    namespace = "dev.centraid.android"
+    namespace = "org.centraid.android"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.centraid"
+        applicationId = "org.centraid"
         // The shipped floor; raising it drops devices, so it moves only by a
         // decision, not by a toolchain default.
         minSdk = 24

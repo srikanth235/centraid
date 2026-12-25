@@ -780,6 +780,7 @@ fn try_pair(
             credentials: None,
             payload: gateway.payload(),
             short_code: String::new(),
+            ..Default::default()
         }),
     )
 }
@@ -1107,6 +1108,256 @@ fn after_a_restore_only_what_is_new_is_sent() {
         fetch(&gone_handle.content_hash).outcome,
         wire::FetchOutcome::NotInBackup as i32
     );
+}
+
+fn restore_state(phone: &centraid_core::Handle, hash: &str) -> wire::RestoreStateResponse {
+    let wire::response::Kind::RestoreState(state) = ask(
+        phone,
+        wire::request::Kind::RestoreState(wire::RestoreStateRequest {
+            content_hashes: vec![hex::decode(hash).expect("hex")],
+        }),
+    ) else {
+        panic!("a restore state answers");
+    };
+    state
+}
+
+#[test]
+fn an_original_that_no_copy_exists_of_does_not_keep_a_backup_unfinished_until_it_turns_up() {
+    let gateway = gateway();
+    let old_dir = tempfile::tempdir().expect("a directory");
+    let old = phone(old_dir.path());
+    pair(&old, &gateway);
+    let kept = bytes_of("a photograph that was backed up", 90_000);
+    let kept_handle = stage(&old, owned("image/heic", &kept), &kept);
+    add_asset(&old, &kept_handle, "photo");
+    let clip = bytes_of("a video that never was", 120_000);
+    let clip_handle = stage(&old, owned("video/quicktime", &clip), &clip);
+    add_asset(&old, &clip_handle, "video");
+    let store = centraid_blobs::ByteStore::open(old.path().with_extension("bytes")).expect("opens");
+    assert!(
+        store
+            .remove(
+                centraid_blobs::ContentHash::parse_hex(&clip_handle.content_hash).expect("hash")
+            )
+            .expect("removes")
+    );
+    drain(&old, at_home());
+
+    let new_dir = tempfile::tempdir().expect("a directory");
+    let path = PathBuf::from(&restore(new_dir.path(), &gateway).vaults[0].path);
+    let phone = reopen(&path);
+    let before = status(&phone);
+    assert_eq!(before.absent_videos, 0, "the gateway was not asked yet");
+    assert!(before.content_confirmed < before.content_total);
+    assert_eq!(
+        restore_state(&phone, &clip_handle.content_hash).absent,
+        Vec::<Vec<u8>>::new()
+    );
+
+    drain(&phone, at_home());
+    let after = drain(&phone, at_home());
+    assert_eq!(after.stopped, wire::DrainStop::Empty as i32, "{after:?}");
+    let backed = status(&phone);
+    assert_eq!(
+        (
+            backed.absent_photos,
+            backed.absent_videos,
+            backed.absent_files
+        ),
+        (0, 1, 0)
+    );
+    assert_eq!(backed.content_confirmed, backed.content_total);
+    assert_eq!((backed.photos_held, backed.photos_total), (1, 1));
+    assert_eq!(backed.pending_bytes, 0);
+    assert!(backed.waiting.is_empty(), "{:?}", backed.waiting);
+    assert!(backed.classes.iter().all(|class| class.backed_up));
+    assert_eq!(backed.destinations[0].behind_files, 0);
+    assert!(backed.restoring.is_none());
+    assert_eq!(
+        restore_state(&phone, &clip_handle.content_hash).absent,
+        vec![hex::decode(&clip_handle.content_hash).expect("hex")]
+    );
+    assert_eq!(
+        restore_state(&phone, &kept_handle.content_hash).absent,
+        Vec::<Vec<u8>>::new()
+    );
+
+    stage(&phone, owned("video/quicktime", &clip), &clip);
+    let found = status(&phone);
+    assert_eq!(found.absent_videos, 0);
+    assert_eq!((found.photos_held, found.photos_total), (1, 2));
+    assert!(found.content_confirmed < found.content_total);
+    drain(&phone, at_home());
+    let whole = status(&phone);
+    assert_eq!((whole.photos_held, whole.photos_total), (2, 2));
+    assert_eq!(whole.absent_videos, 0);
+    assert!(
+        gateway
+            .held(&vault_id())
+            .contains(&centraid_media::sealed::Name::from_bytes(
+                *chunk_of(&clip, 0, centraid_media::sealed::Class::Originals).as_bytes()
+            ))
+    );
+}
+
+#[test]
+fn videos_left_out_of_a_backup_are_told_as_not_in_it_after_a_restore() {
+    let gateway = gateway();
+    let old_dir = tempfile::tempdir().expect("a directory");
+    let old = phone(old_dir.path());
+    pair(&old, &gateway);
+    let without_videos = || wire::DrainRequest {
+        exclude_videos: true,
+        ..at_home()
+    };
+    let small = bytes_of("a short video", 120_000);
+    let long = bytes_of("a long one", centraid_media::sealed::CHUNK_BYTES + 9_000);
+    let clips = [&small, &long].map(|clip| {
+        let handle = stage(&old, owned("video/quicktime", clip), clip);
+        add_asset(&old, &handle, "video");
+        handle
+    });
+    drain(&old, without_videos());
+    assert_eq!(status(&old).left_out_items, 2);
+
+    let new_dir = tempfile::tempdir().expect("a directory");
+    let path = PathBuf::from(&restore(new_dir.path(), &gateway).vaults[0].path);
+    let phone = reopen(&path);
+    state(&path).set_exclude_videos(true).expect("still off");
+    let before = status(&phone);
+    assert_eq!((before.left_out_items, before.absent_videos), (2, 0));
+    drain(&phone, without_videos());
+    let after = status(&phone);
+    assert_eq!((after.left_out_items, after.absent_videos), (0, 2));
+    assert_eq!(after.left_out_bytes, 0);
+    assert_eq!(after.content_confirmed, after.content_total);
+    assert_eq!(after.destinations[0].behind_files, 0);
+    for clip in &clips {
+        assert_eq!(
+            restore_state(&phone, &clip.content_hash).absent,
+            vec![hex::decode(&clip.content_hash).expect("hex")]
+        );
+    }
+
+    stage(&phone, owned("video/quicktime", &small), &small);
+    let found = status(&phone);
+    assert_eq!((found.left_out_items, found.absent_videos), (1, 1));
+}
+
+#[test]
+fn an_original_the_backup_turns_out_not_to_have_is_told_so_after_it_was_asked_for() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    pair(&phone, &gateway);
+    let clip = bytes_of("a video that was left out", 60_000);
+    let handle = stage(&phone, owned("video/quicktime", &clip), &clip);
+    add_asset(&phone, &handle, "video");
+    drain(
+        &phone,
+        wire::DrainRequest {
+            exclude_videos: true,
+            ..at_home()
+        },
+    );
+    let store =
+        centraid_blobs::ByteStore::open(phone.path().with_extension("bytes")).expect("opens");
+    assert!(
+        store
+            .remove(centraid_blobs::ContentHash::parse_hex(&handle.content_hash).expect("hash"))
+            .expect("removes")
+    );
+    let absent = || restore_state(&phone, &handle.content_hash).absent.len();
+    let fetch = || {
+        let wire::response::Kind::FetchOriginal(answer) = ask(
+            &phone,
+            wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+                content_hash: hex::decode(&handle.content_hash).expect("hex"),
+            }),
+        ) else {
+            panic!("a fetch answers");
+        };
+        answer.outcome()
+    };
+    gateway.cable().cut();
+    assert_eq!(fetch(), wire::FetchOutcome::Unreachable);
+    assert_eq!(absent(), 0, "nobody answered");
+    gateway.cable().mend();
+    assert_eq!(fetch(), wire::FetchOutcome::NotInBackup);
+    assert_eq!(absent(), 1);
+}
+
+#[test]
+fn an_original_is_not_called_missing_while_the_photo_library_is_unread_or_no_gateway_was_asked() {
+    let gateway = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    let clip = bytes_of("a video only the library has", 60_000);
+    let clip_handle = stage(&phone, owned("video/quicktime", &clip), &clip);
+    add_asset(&phone, &clip_handle, "video");
+    let store =
+        centraid_blobs::ByteStore::open(phone.path().with_extension("bytes")).expect("opens");
+    assert!(
+        store
+            .remove(
+                centraid_blobs::ContentHash::parse_hex(&clip_handle.content_hash).expect("hash")
+            )
+            .expect("removes")
+    );
+    assert_eq!(status(&phone).absent_videos, 0, "no gateway is paired");
+    pair(&phone, &gateway);
+    let follow = |request: wire::FollowRequest| {
+        let wire::response::Kind::Follow(answer) =
+            ask(&phone, wire::request::Kind::Follow(request))
+        else {
+            panic!("a follow answers");
+        };
+        answer
+    };
+    follow(wire::FollowRequest {
+        verb: wire::FollowVerb::Enrol as i32,
+        system: "camera_roll".to_owned(),
+        ..Default::default()
+    });
+    let library_ask = || loop {
+        let event = phone
+            .next_event(std::time::Duration::from_millis(100))
+            .expect("an event")
+            .expect("the library is asked for");
+        if let Some(wire::event::Kind::Effect(effect)) = event.kind
+            && matches!(effect.kind, Some(wire::shell_effect::Kind::StoreRead(_)))
+        {
+            return effect.effect_id;
+        }
+    };
+    let page = |cursor: &str, complete: bool| {
+        let landed = follow(wire::FollowRequest {
+            verb: wire::FollowVerb::Pass as i32,
+            system: "camera_roll".to_owned(),
+            ask_id: library_ask(),
+            grant: wire::FollowGrant::Granted as i32,
+            input_json: json!({
+                "origin": {"ref": "camera-roll", "label": "Photos", "cursor": cursor},
+                "records": [],
+                "metadata_only": true,
+                "complete": complete
+            })
+            .to_string(),
+            ..Default::default()
+        });
+        assert!(!landed.declined, "{}", landed.sentence);
+    };
+    page("half", false);
+    drain(&phone, at_home());
+    drain(&phone, at_home());
+    let unread = status(&phone);
+    assert_eq!(unread.absent_videos, 0, "the library was not read through");
+    assert!(unread.content_confirmed < unread.content_total);
+    page("done", true);
+    let read = status(&phone);
+    assert_eq!(read.absent_videos, 1);
+    assert_eq!(read.content_confirmed, read.content_total);
 }
 
 /// **A VAULT WITH NO FILES, AND ONE WHOSE LAST PASS WAS CUT SHORT** (#1080,

@@ -225,7 +225,21 @@ impl VaultIdentityKey {
     pub const fn signing(&self) -> &SigningKey {
         &self.0
     }
+
+    /// What the directory holding this vault is called. A found, a restore and the demo vault's
+    /// script all ask here, so a vault taken back lands on the copy this phone already holds and
+    /// not beside it.
+    #[must_use]
+    pub fn home_name(&self) -> String {
+        format!(
+            "{HOME_PREFIX}{}",
+            hex::encode(&self.public().to_bytes()[..8])
+        )
+    }
 }
+
+/// What every vault's directory starts with.
+pub const HOME_PREFIX: &str = "centraid-vault-";
 
 impl VaultRootKey {
     /// Construct from 32 raw bytes.

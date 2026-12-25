@@ -103,11 +103,13 @@ pub fn advance(
     if retired {
         return Ok(());
     }
-    let changed = connection.execute(
-        "UPDATE origin SET device_id = ?3, cursor = ?4
-          WHERE system = ?1 AND ref = ?2",
-        rusqlite::params![system, reference, device, cursor],
-    )?;
+    let changed = ctx.tx.unnoted(|connection| {
+        Ok(connection.execute(
+            "UPDATE origin SET device_id = ?3, cursor = ?4
+              WHERE system = ?1 AND ref = ?2",
+            rusqlite::params![system, reference, device, cursor],
+        )?)
+    })?;
     if changed == 0 {
         connection.execute(
             "INSERT INTO origin (id, system, ref, label, device_id, cursor, created_at)
@@ -132,12 +134,15 @@ pub fn advance(
 /// # Errors
 ///
 /// A write the file refuses (an origin with no device holds no cursor).
-pub(crate) fn move_to(connection: &rusqlite::Connection, origin: &str, cursor: &str) -> Result<()> {
-    connection.execute(
-        "UPDATE origin SET cursor = ?2 WHERE id = ?1",
-        rusqlite::params![crate::id::parse_id_bytes(origin)?, cursor],
-    )?;
-    Ok(())
+pub(crate) fn move_to(ctx: &CommandCtx<'_, '_>, origin: &str, cursor: &str) -> Result<()> {
+    let origin = crate::id::parse_id_bytes(origin)?;
+    ctx.tx.unnoted(|connection| {
+        connection.execute(
+            "UPDATE origin SET cursor = ?2 WHERE id = ?1",
+            rusqlite::params![origin, cursor],
+        )?;
+        Ok(())
+    })
 }
 
 #[derive(serde::Deserialize)]

@@ -95,7 +95,7 @@ struct RoomWidgetsBlock: View {
                 }
             }
         }
-        .padding(.horizontal, CentraidGeometry.widgetInset)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home-grid")
@@ -110,6 +110,10 @@ private struct RoomWidgetCard: View {
         widget.tall || widget.size == .large ? CentraidGeometry.widgetRadiusLarge : CentraidGeometry.widgetRadiusSmall
     }
 
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+    }
+
     var body: some View {
         Button {
             if !widget.selectorID.isEmpty { callbacks.tap(widget.selectorID) }
@@ -118,23 +122,30 @@ private struct RoomWidgetCard: View {
                 if case .mosaic(let mosaic)? = widget.face, widget.state == .content {
                     RoomWidgetMosaic(widget: widget, mosaic: mosaic, callbacks: callbacks)
                 } else {
-                    RoomWidgetBody(widget: widget)
+                    RoomWidgetBody(widget: widget, onTap: callbacks.tap)
                         .padding(.horizontal, CentraidGeometry.widgetPad)
                         .padding(.vertical, CentraidGeometry.widgetPad)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Surface.card)
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .clipShape(shape)
+            .contentShape([.interaction, .accessibility], shape)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(widget.selectorID)
         .accessibilityLabel(widget.a11YLabel)
+        .accessibilityActions {
+            if widget.hasSettings {
+                Button(widget.settings.label) { callbacks.tap(widget.settings.selectorID) }
+            }
+        }
     }
 }
 
 private struct RoomWidgetBody: View {
     let widget: Centraid_Core_V1_RoomWidget
+    let onTap: (String) -> Void
 
     @Environment(\.isLargestText) private var largestText
     @ScaledMetric(relativeTo: .footnote) private var glyphSide: CGFloat = 16
@@ -295,24 +306,23 @@ private struct RoomWidgetBody: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
+            settingsKey
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func lineFace(title: String, meta line2: String) -> some View {
-        let titleLines = largestText ? 2 : 1
-        return VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
             header()
             Text(title)
                 .centraidType("annotLabel")
                 .foregroundStyle(ink)
-                .lineLimit(titleLines)
-            if !line2.isEmpty, !largestText {
+                .kitLineLimit(2)
+            if !line2.isEmpty {
                 Text(line2)
                     .centraidType("annotLabel")
                     .foregroundStyle(meta)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .kitLineLimit(2)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -339,9 +349,27 @@ private struct RoomWidgetBody: View {
                 Text(day.foot)
                     .centraidType("annotLabel")
                     .foregroundStyle(meta)
+            } else if widget.hasSettings {
+                Spacer(minLength: 0)
             }
+            settingsKey
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private var settingsKey: some View {
+        if widget.hasSettings {
+            Button { onTap(widget.settings.selectorID) } label: {
+                Text(widget.settings.label)
+                    .centraidType("annotLabelOn")
+                    .foregroundStyle(AppAccent.shell.text)
+                    .frame(minHeight: 24)
+                    .hitArea()
+            }
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
+        }
     }
 
     private var invitationText: some View {

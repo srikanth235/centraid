@@ -98,10 +98,7 @@ pub(crate) fn lookup_live(
 ) -> Result<std::result::Result<Found, String>> {
     Ok(lookup(connection, id)?.and_then(|found| {
         if found.deleted_at.is_some() {
-            Err(format!(
-                "“{}” is in the trash; restore it first",
-                found.title
-            ))
+            Err(format!("Restore “{}” from Trash first.", found.title))
         } else {
             Ok(found)
         }
@@ -403,7 +400,7 @@ pub(crate) fn home_refusal(
             .map(|home| Kind::parse(home).map_or_else(|| home.clone(), Kind::noun))
             .collect();
         return Ok(Some(format!(
-            "a {} belongs in a {}",
+            "That {} has to go in a {}.",
             kind.noun(),
             homes.join(" or a ")
         )));
@@ -420,7 +417,7 @@ pub(crate) fn home_refusal(
     )?;
     if !allowed {
         return Ok(Some(format!(
-            "a {} does not go inside a {}",
+            "That {} can’t go inside a {}.",
             kind.noun(),
             parent.kind.noun()
         )));
@@ -442,7 +439,7 @@ pub(crate) fn home_refusal(
         )?;
         if parent_is_nested {
             return Ok(Some(format!(
-                "“{}” is already a subtask, and a subtask cannot have subtasks of its own",
+                "“{}” is already a subtask, so it can’t have subtasks.",
                 parent.title
             )));
         }
@@ -457,7 +454,7 @@ pub(crate) fn home_refusal(
             )?;
             if has_nested {
                 return Ok(Some(
-                    "a task that has subtasks cannot become a subtask itself".to_owned(),
+                    "A reminder with subtasks can’t become a subtask.".to_owned(),
                 ));
             }
         }
@@ -474,7 +471,7 @@ pub(crate) fn home_refusal(
             |row| row.get(0),
         )?;
         if inside {
-            return Ok(Some(format!("“{}” cannot go inside itself", parent.title)));
+            return Ok(Some(format!("“{}” can’t go inside itself.", parent.title)));
         }
     }
     Ok(None)
@@ -529,9 +526,7 @@ fn pre_move(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         Err(sentence) => return Ok(Some(sentence)),
     };
     if is_self(ctx.connection(), &found.id)? {
-        return Ok(Some(
-            "this is you; a vault cannot do without its owner".to_owned(),
-        ));
+        return Ok(Some("You can’t delete your own card.".to_owned()));
     }
     home_refusal(
         ctx.connection(),
@@ -618,13 +613,11 @@ pub const PURGE_RULES: &[(&str, &str, PurgeRule)] = &[
 /// calendar it is founded with. Neither is trashed, purged or merged away.
 pub(crate) fn protected(connection: &Connection, found: &Found) -> Result<Option<String>> {
     if is_self(connection, &found.id)? {
-        return Ok(Some(
-            "this is you; a vault cannot do without its owner".to_owned(),
-        ));
+        return Ok(Some("You can’t delete your own card.".to_owned()));
     }
     if found.id == DEFAULT_CALENDAR_ID {
         return Ok(Some(
-            "this is the calendar every vault is founded with; it cannot be removed".to_owned(),
+            "This is your first calendar, so it can’t be removed.".to_owned(),
         ));
     }
     Ok(None)
@@ -729,9 +722,8 @@ pub(crate) fn trash_one(
     trashed: &mut Vec<String>,
 ) -> Result<()> {
     if is_self(ctx.connection(), id)? {
-        return Err(VaultError::InvalidInput {
-            name: "id".to_owned(),
-            detail: "this is you; a vault cannot do without its owner".to_owned(),
+        return Err(crate::error::VaultError::Refused {
+            sentence: "You can’t delete your own card.".to_owned(),
         });
     }
     trash_row(ctx, id, None, stamp, trashed)
@@ -1084,6 +1076,52 @@ const BY_ID: &str = r#"{
   "properties": { "id": { "type": "string", "minLength": 1 } }
 }"#;
 
+/// The kinds a member picks by name, so two of one name in one place could not be told apart.
+/// A category has its own rule, by its group.
+const fn is_told_by_name(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Place
+            | Kind::List
+            | Kind::TaskList
+            | Kind::Notebook
+            | Kind::WorkoutKind
+            | Kind::TouchKind
+            | Kind::Relation
+    )
+}
+
+/// The refusal when another live item of `kind` in the same home is called `title`, whatever its
+/// case. `own` is the item being renamed; `parent` the home of one being made.
+///
+/// # Errors
+/// SQLite's refusal.
+pub(crate) fn name_refusal(
+    connection: &Connection,
+    kind: Kind,
+    title: &str,
+    own: Option<&str>,
+    parent: Option<&str>,
+) -> Result<Option<String>> {
+    if !is_told_by_name(kind) {
+        return Ok(None);
+    }
+    let own = crate::id::parse_opt_id_bytes(own)?;
+    let parent = crate::id::parse_opt_id_bytes(parent)?;
+    let other: Option<String> = connection
+        .query_row(
+            "SELECT title FROM entity INDEXED BY entity_by_title_nocase
+              WHERE kind = ?1 AND title = ?2 COLLATE NOCASE AND deleted_at IS NULL
+                AND id IS NOT ?3
+                AND parent_id IS COALESCE((SELECT parent_id FROM entity WHERE id = ?3), ?4)
+              LIMIT 1",
+            rusqlite::params![kind.as_str(), title.trim(), own, parent],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(other.map(|title| format!("“{title}” already exists.")))
+}
+
 fn pre_retitle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let found = match lookup_live(ctx.connection(), ctx.required_str("id")?)? {
         Ok(found) => found,
@@ -1100,7 +1138,11 @@ fn pre_retitle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     // A photograph may have no title at all; nothing else that is named may.
     if may_be_named && found.kind != Kind::Photo && title.is_empty() {
-        return Ok(Some(format!("a {} needs a name", found.kind.noun())));
+        let mut noun = found.kind.noun();
+        if noun == "thread" {
+            "chat".clone_into(&mut noun);
+        }
+        return Ok(Some(format!("Enter a name for the {noun}.")));
     }
     if found.kind == Kind::Category
         && let Some(sentence) =
@@ -1113,11 +1155,9 @@ fn pre_retitle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             crate::commands::tag::find_concept(ctx.connection(), Kind::Tag, &title)?
         && other != found.id
     {
-        return Ok(Some(format!(
-            "there is already a tag called “{title}”: merge the two instead"
-        )));
+        return Ok(Some(format!("“{title}” already exists.")));
     }
-    Ok(None)
+    name_refusal(ctx.connection(), found.kind, &title, Some(&found.id), None)
 }
 
 #[derive(serde::Deserialize)]
@@ -1225,32 +1265,29 @@ fn trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     Ok(serde_json::json!({ "trashed": trashed, "purge_at": crate::clock::format_iso_ms(stamp.1) }))
 }
 
-fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+fn pre_restore(ctx: &CommandCtx<'_, '_>, batch: &[String]) -> Result<Option<String>> {
     let found = match lookup(ctx.connection(), ctx.required_str("id")?)? {
         Ok(found) => found,
         Err(sentence) => return Ok(Some(sentence)),
     };
     if found.deleted_at.is_none() {
-        return Ok(Some(format!("“{}” is not in the trash", found.title)));
+        return Ok(Some(format!("“{}” isn’t in Trash.", found.title)));
     }
     // ONE ITEM COMES OUT OF A TRASHED HOLDER ("I trashed the folder but need this file"): at the
     // top level, where its kind may sit. A kind that needs a home (an event, a section) is not
     // brought back into a trashed one: the holder comes back first.
     // A photograph or document captured inside an item comes back only with the item: alone it
     // would land in the library, where it never was.
-    if let Some(title) = trashed_home(ctx.connection(), &found.id)?
+    if let Some((home, title)) = trashed_home(ctx.connection(), &found.id)?
         && !found.kind.spec().may_be_top
+        && !batch.contains(&home)
     {
-        return Ok(Some(format!(
-            "“{}” is in “{title}”, which is in the trash; restore “{title}” first",
-            found.title
-        )));
+        return Ok(Some(format!("Restore “{title}” from Trash first.")));
     }
-    if let Some(title) = trashed_capture_host(ctx.connection(), &found)? {
-        return Ok(Some(format!(
-            "“{}” is in “{title}”, which is in the trash; restore “{title}” first",
-            found.title
-        )));
+    if let Some((host, title)) = trashed_capture_host(ctx.connection(), &found)?
+        && !batch.contains(&host)
+    {
+        return Ok(Some(format!("Restore “{title}” from Trash first.")));
     }
     // THE GRACE WINDOW REFUSES NOTHING. An overdue row is emptied by the pass
     // at launch (`Vault::empty_overdue_trash`); until that pass runs it is a
@@ -1258,31 +1295,34 @@ fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// The title of a hidden capture's host when the host is in the trash.
-fn trashed_capture_host(connection: &Connection, found: &Found) -> Result<Option<String>> {
+/// A hidden capture's host, id and title, when the host is in the trash.
+fn trashed_capture_host(
+    connection: &Connection,
+    found: &Found,
+) -> Result<Option<(String, String)>> {
     if !matches!(found.kind, Kind::Photo | Kind::Document) {
         return Ok(None);
     }
     let id_bytes = crate::id::parse_id_bytes(&found.id)?;
     Ok(connection
         .query_row(
-            "SELECT h.title FROM entity e JOIN entity h ON h.id = e.parent_id
+            "SELECT h.id, h.title FROM entity e JOIN entity h ON h.id = e.parent_id
               WHERE e.id = ?1 AND e.parent_kind <> 'folder' AND h.deleted_at IS NOT NULL",
             [id_bytes],
-            |row| row.get(0),
+            |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)),
         )
         .optional()?)
 }
 
-/// The title of this row's home when the home is in the trash.
-fn trashed_home(connection: &Connection, id: &str) -> Result<Option<String>> {
+/// This row's home, id and title, when the home is in the trash.
+fn trashed_home(connection: &Connection, id: &str) -> Result<Option<(String, String)>> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     Ok(connection
         .query_row(
-            "SELECT h.title FROM entity e JOIN entity h ON h.id = e.parent_id
+            "SELECT h.id, h.title FROM entity e JOIN entity h ON h.id = e.parent_id
               WHERE e.id = ?1 AND h.deleted_at IS NOT NULL",
             [id_bytes],
-            |row| row.get(0),
+            |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)),
         )
         .optional()?)
 }
@@ -1321,6 +1361,7 @@ fn restore_row(ctx: &CommandCtx<'_, '_>, id: &str, restored: &mut Vec<String>) -
         "UPDATE entity SET deleted_at = NULL, purge_at = NULL, trashed_by = NULL WHERE id = ?1",
         [id_bytes],
     )?;
+    crate::commands::mention::resolve_waiting(ctx, id)?;
     restored.push(id.to_owned());
     for member in with_it {
         restore_row(ctx, &member, restored)?;
@@ -1331,7 +1372,8 @@ fn restore_row(ctx: &CommandCtx<'_, '_>, id: &str, restored: &mut Vec<String>) -
 /// `entity.restore`.
 fn restore(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let mut restored = Vec::new();
-    for id in ctx.target_ids() {
+    let ordered = crate::commands::history::holders_first(ctx, ctx.target_ids(), String::as_str)?;
+    for id in ordered {
         if find(ctx.connection(), &id)?.is_some_and(|found| found.deleted_at.is_some()) {
             restored.extend(restore_one(ctx, &id)?);
         }
@@ -1340,7 +1382,13 @@ fn restore(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 }
 
 fn pre_restore_each(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    ctx.check_each(pre_restore)
+    let batch = ctx.target_ids();
+    for id in &batch {
+        if let Some(sentence) = pre_restore(&ctx.for_target(id), &batch)? {
+            return Ok(Some(sentence));
+        }
+    }
+    Ok(None)
 }
 
 fn pre_purge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -1352,10 +1400,7 @@ fn pre_purge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(sentence));
     }
     if found.kind.has_trash() && found.deleted_at.is_none() {
-        return Ok(Some(format!(
-            "“{}” is not in the trash; move it there first",
-            found.title
-        )));
+        return Ok(Some(format!("Move “{}” to Trash first.", found.title)));
     }
     purge_refusal(ctx.connection(), &found)
 }
@@ -1796,7 +1841,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
 /// parked for the owner's confirmation on every non-owner-device invocation
 /// (#306 d2). It is what Locker's own purge carried; it is now the one level
 /// for `entity.purge` and `entity.empty_trash` whatever they remove.
-fn permanent(mut definition: CommandDefinition) -> CommandDefinition {
+pub(crate) fn permanent(mut definition: CommandDefinition) -> CommandDefinition {
     definition.risk = Risk::Medium;
     definition.confirm = true;
     definition

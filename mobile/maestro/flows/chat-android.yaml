@@ -4,7 +4,7 @@
 # card, so this flow never submits a message. Selectors are from the Rust room state.
 #
 # THE DEMO VAULT (`mobile/scripts/demo-vault.sh`), as `home.yaml`.
-appId: dev.centraid
+appId: org.centraid
 name: chat-android
 ---
 - evalScript: ${output.run = 'maestro-' + Date.now()}

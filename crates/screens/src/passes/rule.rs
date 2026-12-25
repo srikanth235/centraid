@@ -101,19 +101,6 @@ impl TransferRule {
     }
 }
 
-/// The heading the transfer sheet draws.
-#[must_use]
-pub fn title(locale: Locale) -> String {
-    strings::passes::transfer_title(locale)
-}
-
-/// What the sheet says under the heading, once, rather than repeating "on this
-/// phone" in all three sentences.
-#[must_use]
-pub fn subtitle(locale: Locale) -> String {
-    strings::passes::transfer_subtitle(locale)
-}
-
 /// The line the header draws when a rule is holding originals back; empty when
 /// none is.
 #[must_use]
@@ -211,8 +198,6 @@ mod tests {
             TransferRule::Manual.sentence(en),
             "Full-size photos download when you tap one; backups wait for Wi-Fi."
         );
-        assert_eq!(title(en), "Downloads");
-        assert!(subtitle(en).contains("photo previews download on any network"));
     }
 
     #[test]

@@ -504,7 +504,8 @@ pub(super) fn plan(
         refuse!("that address regular expression is not valid");
     }
     if kind == "date" {
-        let wanted = if is_month_key(item_type, plan.field_key.as_deref().unwrap_or("")) {
+        let month = is_month_key(item_type, plan.field_key.as_deref().unwrap_or(""));
+        let wanted = if month {
             normalise_date(&value)
         } else {
             let valid: bool =
@@ -514,14 +515,8 @@ pub(super) fn plan(
         };
         match wanted {
             Some(date) => value = date,
-            None => refuse!(
-                "“{value}” is not a date; write it as 2027-08-31{}",
-                if is_month_key(item_type, plan.field_key.as_deref().unwrap_or("")) {
-                    " or 08/27"
-                } else {
-                    ""
-                }
-            ),
+            None if month => refuse!("“{value}” is not a month and year; write it like 08/27"),
+            None => refuse!("“{value}” is not a date; write it like 2027-08-31"),
         }
     }
     if claimed {

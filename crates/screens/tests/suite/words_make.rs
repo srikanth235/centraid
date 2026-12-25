@@ -1,6 +1,5 @@
-//! `words.make`: make a vault, and its words (#1047 E1, R-1047-E1/E2), headless.
-//! Ports `VaultWordsSpec`: every phase, what is drawn, what is secure, when the
-//! words are dropped, and the order of the effects.
+//! `words.make`: make a vault (#1047 E1, R-1047-E1/E2), headless: every phase, what is drawn and
+//! the order of the effects. Its state has no place for a word.
 
 use crate::words_support;
 
@@ -14,7 +13,7 @@ use words_support::*;
 fn no_keychain(phone: &mut Phone) {
     // Neither store synchronises (Block Store without Google Play services).
     phone.shell.synced_works = false;
-    phone.shell.synchronizing = false;
+    phone.shell.synced_accepts = false;
 }
 
 /// A phone that will keep the key on itself alone, with no seed yet.
@@ -51,8 +50,6 @@ fn a_phone_with_no_seed_mints_and_keeps_it_without_showing_the_words_even_with_n
     phone.serve();
     let state = phone.make();
     assert!(state.finished, "{state:?}");
-    assert_ne!(state.phase, Phase::Show as i32);
-    assert!(state.words.is_empty() && !state.secure);
     // NOT CLAIMED SAVED: the Backup tab asks for it after the first backup.
     assert!(!phone.shell.device.contains_key(secrets::WORDS_SAVED));
     assert!(phone.shell.device.contains_key(secrets::LOCAL_SEED));
@@ -68,13 +65,9 @@ fn a_phone_with_no_seed_mints_and_keeps_it_without_showing_the_words_even_with_n
 #[test]
 fn a_keychain_that_will_hold_the_key_keeps_it_without_showing_the_words() {
     let mut phone = make_phone("ios");
-    let mut shown_words = false;
     phone.serve();
-    shown_words |= phone.make().phase == Phase::Show as i32;
     let state = phone.make();
     assert!(state.finished, "{state:?}");
-    assert!(!shown_words);
-    assert!(state.words.is_empty() && !state.secure);
     // The key is in the synchronised store, and not claimed saved: the Backup
     // tab still offers it.
     assert!(phone.shell.synced.contains_key(secrets::SEED_KEY));
@@ -139,6 +132,53 @@ fn a_seed_that_arrived_from_elsewhere_is_sent_to_restore_first_and_the_restore_o
 }
 
 #[test]
+fn a_new_vault_beside_a_key_from_elsewhere_gets_its_own_key_and_leaves_the_other_alone() {
+    let mut phone = make_phone("ios");
+    let elsewhere = "ab".repeat(64);
+    phone
+        .shell
+        .synced
+        .insert(secrets::SEED_KEY.to_owned(), elsewhere.clone());
+    phone.serve();
+    let state = phone.make();
+    assert_eq!(state.phase, Phase::RestoreFirst as i32);
+    assert_eq!(state.make_new_label, "Make a new vault");
+    assert_eq!(state.restore_label, "Restore my vault");
+    phone.send_make(K::MakeNew(wire::WordsMakeNewTapped {}));
+    phone.serve();
+    let state = phone.make();
+    assert!(state.finished, "{state:?}");
+    assert_eq!(phone.shell.synced.get(secrets::SEED_KEY), Some(&elsewhere));
+    assert!(!phone.shell.device.contains_key(secrets::SEED_SETTLED));
+    let log = phone.keeper.log();
+    let [made] = log.as_slice() else {
+        panic!("one vault is made: {log:?}")
+    };
+    assert!(!made.contains("own=None"), "{made}");
+    let own = phone
+        .shell
+        .synced
+        .iter()
+        .chain(phone.shell.device.iter())
+        .filter(|(key, _)| key.starts_with(secrets::OWN_SEED_PREFIX))
+        .count();
+    assert!(own > 0);
+}
+
+#[test]
+fn a_new_vault_is_made_only_when_restore_first_was_shown() {
+    let mut phone = no_keychain_phone();
+    phone.driver.start();
+    phone.send_make(K::MakeNew(wire::WordsMakeNewTapped {}));
+    phone.serve();
+    assert_eq!(phone.make().make_new_label, "");
+    assert_eq!(
+        phone.keeper.log(),
+        vec!["found own=None name=My vault seed=true".to_owned()]
+    );
+}
+
+#[test]
 fn a_founding_that_is_refused_says_so_and_try_again_founds_on_the_same_words() {
     let mut phone = no_keychain_phone();
     phone
@@ -193,4 +233,8 @@ fn a_store_that_took_nothing_refuses_the_keep_and_try_again_keeps_the_same_words
     phone.primary_make();
     assert!(phone.make().finished);
     assert!(phone.shell.device.contains_key(secrets::LOCAL_WORDS));
+    assert!(
+        !phone.shell.device.contains_key(secrets::WORDS_SAVED),
+        "a second try is not a saved copy"
+    );
 }

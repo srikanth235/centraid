@@ -16,20 +16,24 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_vault::backup::state::{DeviceState, LibraryRead};
 pub use centraid_vault::lookups::DeviceStore as Store;
-use centraid_vault::lookups::HEALTH_METRICS;
 use serde_json::{Value, json};
 
 use crate::error::{CoreError, Result};
 
-pub const HEALTH_TYPES: [&str; HEALTH_METRICS.len() + 1] = {
-    let mut types = ["workouts"; HEALTH_METRICS.len() + 1];
-    types
-        .split_at_mut(HEALTH_METRICS.len())
-        .0
-        .copy_from_slice(&HEALTH_METRICS);
-    types
-};
+pub const HEALTH_TYPES: [&str; 10] = [
+    "steps",
+    "sleep_min",
+    "active_energy_kcal",
+    "exercise_min",
+    "resting_hr_bpm",
+    "weight_kg",
+    "blood_pressure",
+    "glucose_mmol",
+    "body_temp_c",
+    "workouts",
+];
 
 /// The calendar window an ask places around the shell's clock.
 pub const CALENDAR_DAYS_BACK: u32 = 7;
@@ -107,6 +111,8 @@ struct Report {
     incomplete: bool,
     refused: Vec<String>,
     background_refused: bool,
+    limited: bool,
+    more: bool,
     /// Record count across pages in the active Camera Roll traversal.
     camera_roll_pages: Option<u32>,
 }
@@ -120,6 +126,7 @@ struct Inner {
     files_plans: BTreeMap<String, FilesPlan>,
     files_pending: BTreeMap<u64, PendingFilesRead>,
     files_last_ref: Option<String>,
+    library_from_start: Option<u64>,
 }
 
 /// The board the follower keeps in memory: asks in flight, watches, what the last pass said.
@@ -136,6 +143,7 @@ impl Default for Follower {
             files_plans: BTreeMap::new(),
             files_pending: BTreeMap::new(),
             files_last_ref: None,
+            library_from_start: None,
         }))
     }
 }
@@ -155,18 +163,32 @@ fn refused(detail: impl Into<String>) -> CoreError {
 fn is_blocking(grant: wire::FollowGrant) -> bool {
     matches!(
         grant,
-        wire::FollowGrant::Refused | wire::FollowGrant::Restricted | wire::FollowGrant::Unavailable
+        wire::FollowGrant::Refused | wire::FollowGrant::Restricted
     )
 }
 
 impl crate::handle::HandleState {
-    fn follow_enrolled(&self, store: Store) -> bool {
+    /// Whether the store is connected (`true`), or the member asked for it and the phone refused
+    /// (`false`). The refusal is kept because a phone ends the app when its access changes.
+    fn follow_habit(&self, store: Store) -> Option<bool> {
         self.device()
             .ok()
             .and_then(|device| device.get(store.command()).ok().flatten())
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .and_then(|value| value.get("on").and_then(Value::as_bool))
-            .unwrap_or(false)
+    }
+
+    fn follow_enrolled(&self, store: Store) -> bool {
+        self.follow_habit(store) == Some(true)
+    }
+
+    fn follow_waits_for_access(&self, store: Store) {
+        if store != Store::Files
+            && self.follow_habit(store).is_none()
+            && let Ok(device) = self.device()
+        {
+            let _ = device.put(store.command(), &json!({ "v": 1, "on": false }).to_string());
+        }
     }
 
     fn follow_set_habit(&self, store: Store, on: bool) {
@@ -212,8 +234,52 @@ impl crate::handle::HandleState {
         self.events().invalidate("follow");
     }
 
+    pub(crate) fn photo_library_unread(&self, state: &DeviceState) -> Result<bool> {
+        Ok(self.follow_enrolled(Store::CameraRoll)
+            && !self
+                .follower
+                .lock()
+                .reports
+                .get(&Store::CameraRoll)
+                .and_then(|report| report.blocked)
+                .is_some_and(is_blocking)
+            && state.library_read().map_err(crate::phone::plane_error)? != LibraryRead::Whole)
+    }
+
+    pub(crate) fn follow_library_again(&self) {
+        self.follower.lock().current.remove(&Store::CameraRoll);
+        if let Err(error) = self.follow_trigger(&[Store::CameraRoll]) {
+            tracing::warn!(%error, "the photo library is read again at the next trigger");
+        }
+    }
+
+    fn follow_library_landed(&self, from_start: bool, whole: bool) -> Result<()> {
+        let state = self.plane().state()?;
+        let before = state.library_read().map_err(crate::phone::plane_error)?;
+        let read = match before {
+            LibraryRead::Never if !from_start => return Ok(()),
+            LibraryRead::Whole => return Ok(()),
+            _ if whole => LibraryRead::Whole,
+            _ => LibraryRead::Begun,
+        };
+        if read != before {
+            state
+                .set_library_read(read)
+                .map_err(crate::phone::plane_error)?;
+        }
+        Ok(())
+    }
+
     fn follow_cursor(&self, store: Store) -> String {
         if !matches!(store, Store::Health | Store::CameraRoll) {
+            return String::new();
+        }
+        if store == Store::CameraRoll
+            && self
+                .plane()
+                .state()
+                .is_ok_and(|state| matches!(state.library_read(), Ok(LibraryRead::Never)))
+        {
             return String::new();
         }
         let install = self.follow_install();
@@ -253,6 +319,7 @@ impl crate::handle::HandleState {
             Store::Calendar => {
                 read.days_back = CALENDAR_DAYS_BACK;
                 read.days_on = CALENDAR_DAYS_ON;
+                read.calendar_known = self.follow_calendar_known()?;
             }
             Store::Health => {
                 read.days_back = HEALTH_DAYS_BACK;
@@ -262,7 +329,12 @@ impl crate::handle::HandleState {
                 read.cursor = self.follow_cursor(store);
                 read.ask_background = ask_permission;
             }
-            Store::CameraRoll => read.cursor = self.follow_cursor(store),
+            Store::CameraRoll => {
+                read.cursor = self.follow_cursor(store);
+                read.vault_id = self
+                    .with_vault(|vault| Ok(vault.vault_id()?))?
+                    .unwrap_or_default();
+            }
             Store::Files => {
                 let (refs, cursors) = match self.follow_files_read(id, ask_permission) {
                     Ok(result) => result,
@@ -278,11 +350,67 @@ impl crate::handle::HandleState {
             }
             _ => {}
         }
-        self.follower.lock().current.insert(store, id);
+        {
+            let mut inner = self.follower.lock();
+            inner.current.insert(store, id);
+            if store == Store::CameraRoll {
+                inner.library_from_start = read.cursor.is_empty().then_some(id);
+            }
+        }
         Ok(wire::ShellEffect {
             effect_id: id,
             kind: Some(wire::shell_effect::Kind::StoreRead(read)),
         })
+    }
+
+    fn follow_calendar_known(&self) -> Result<Vec<wire::ShellCalendarKnown>> {
+        let reader = self.reader_for_follow()?;
+        let now = crate::rooms::RoomCtx::now_ms(self);
+        let day = |offset: i64| {
+            let mut text = centraid_vault::clock::format_iso_ms(now + offset * DAY_MS);
+            text.truncate(10);
+            text
+        };
+        let from = day(-i64::from(CALENDAR_DAYS_BACK));
+        let to = day(i64::from(CALENDAR_DAYS_ON));
+        let origins = reader
+            .run(
+                &centraid_domain::apps::entity::FOLLOWED_STORES,
+                &centraid_domain::read::Args::new().text("system", Store::Calendar.as_str()),
+            )
+            .map_err(|error| refused(error.to_string()))?;
+        let mut known = Vec::new();
+        for origin in origins.rows {
+            if origin.retired_at.is_some() {
+                continue;
+            }
+            let mut external_ids = Vec::new();
+            let mut after = None;
+            loop {
+                let mut args = centraid_domain::read::Args::new()
+                    .text("ref", &origin.r#ref)
+                    .text("from", &from)
+                    .text("to", &to);
+                if let Some(cursor) = after.take() {
+                    args = args.after(cursor);
+                }
+                let page = reader
+                    .run(&centraid_domain::apps::entity::CALENDAR_SOURCE_IDS, &args)
+                    .map_err(|error| refused(error.to_string()))?;
+                external_ids.extend(page.rows.into_iter().map(|row| row.external_id));
+                after = page.next;
+                if after.is_none() {
+                    break;
+                }
+            }
+            if !external_ids.is_empty() {
+                known.push(wire::ShellCalendarKnown {
+                    r#ref: origin.r#ref,
+                    external_ids,
+                });
+            }
+        }
+        Ok(known)
     }
 
     fn follow_files_read(
@@ -841,21 +969,29 @@ impl crate::handle::HandleState {
     }
 
     fn follow_status(&self, store: Store) -> wire::FollowStatus {
-        let enrolled = self.follow_enrolled(store);
+        let habit = self.follow_habit(store);
         let inner = self.follower.lock();
         let report = inner.reports.get(&store).cloned().unwrap_or_default();
+        let asking = inner.current.contains_key(&store);
+        let blocked = report
+            .blocked
+            .unwrap_or(if habit == Some(false) && !asking {
+                wire::FollowGrant::Refused
+            } else {
+                wire::FollowGrant::Unspecified
+            });
         wire::FollowStatus {
-            enrolled,
-            blocked: report
-                .blocked
-                .map_or(wire::FollowGrant::Unspecified, |grant| grant) as i32,
+            enrolled: habit == Some(true),
+            blocked: blocked as i32,
             read: report.read.is_some(),
             count: report.read.unwrap_or_default(),
             doubted: report.doubted,
             incomplete: report.incomplete,
             refused: report.refused,
             background_refused: report.background_refused,
-            asking: inner.current.contains_key(&store),
+            asking,
+            limited: report.limited,
+            more: report.more,
         }
     }
 
@@ -873,13 +1009,15 @@ impl crate::handle::HandleState {
                 .find(|store| store.key() == system)
                 .ok_or_else(|| refused(format!("`{system}` is not a followed store")))
         };
-        if self.moved_here()
+        if verb != wire::FollowVerb::Status
+            && self.is_read_only()
             && matches!(
                 verb,
                 wire::FollowVerb::Enrol
                     | wire::FollowVerb::Trigger
                     | wire::FollowVerb::Pass
                     | wire::FollowVerb::Stop
+                    | wire::FollowVerb::Settle
             )
         {
             return Ok(wire::FollowResponse::default());
@@ -887,7 +1025,10 @@ impl crate::handle::HandleState {
         let _camera = (request.system == "camera_roll"
             && matches!(
                 verb,
-                wire::FollowVerb::Enrol | wire::FollowVerb::Pass | wire::FollowVerb::Stop
+                wire::FollowVerb::Enrol
+                    | wire::FollowVerb::Pass
+                    | wire::FollowVerb::Stop
+                    | wire::FollowVerb::Settle
             ))
         .then(|| {
             self.camera_follow
@@ -901,7 +1042,7 @@ impl crate::handle::HandleState {
                     .iter()
                     .map(|(system, grant)| {
                         let store = store(system)?;
-                        if matches!(store, Store::Files | Store::Health) {
+                        if store == Store::Files {
                             return Err(refused("this store has no single permission".to_owned()));
                         }
                         let grant = wire::FollowGrant::try_from(*grant)
@@ -911,7 +1052,12 @@ impl crate::handle::HandleState {
                     .collect::<Result<Vec<_>>>()?;
                 self.observe_access(&access)
             }
-            wire::FollowVerb::Enrol => self.follow_enrol(store(&request.system)?),
+            wire::FollowVerb::Enrol => self.follow_enrol(store(&request.system)?, true),
+            wire::FollowVerb::Settle => {
+                let store = store(&request.system)?;
+                self.follow_waits_for_access(store);
+                self.follow_enrol(store, false)
+            }
             wire::FollowVerb::Trigger => {
                 let stores: Vec<Store> = if request.system.is_empty() {
                     Store::ALL.to_vec()
@@ -975,9 +1121,30 @@ impl crate::handle::HandleState {
         use wire::FollowGrant as Grant;
         let mut changed = false;
         let mut resume = Vec::new();
+        let waiting: Vec<Store> = access
+            .iter()
+            .map(|(store, _)| *store)
+            .filter(|store| self.follow_habit(*store) == Some(false))
+            .collect();
+        let mut enrol = Vec::new();
         {
             let mut inner = self.follower.lock();
             for &(store, grant) in access {
+                if matches!(grant, Grant::Granted | Grant::Limited) && waiting.contains(&store) {
+                    if !inner.current.contains_key(&store) {
+                        enrol.push(store);
+                    }
+                    continue;
+                }
+                if grant == Grant::Unspecified && waiting.contains(&store) {
+                    self.follow_set_habit(store, false);
+                    changed = true;
+                }
+                if matches!(grant, Grant::Granted | Grant::Limited) {
+                    let report = inner.reports.entry(store).or_default();
+                    changed |= report.limited != (grant == Grant::Limited);
+                    report.limited = grant == Grant::Limited;
+                }
                 let previous = inner.reports.get(&store).and_then(|report| report.blocked);
                 let blocked = match grant {
                     Grant::Refused | Grant::Restricted => Some(grant),
@@ -1004,16 +1171,23 @@ impl crate::handle::HandleState {
         if changed {
             self.follow_changed();
         }
-        self.follow_trigger(&resume)
+        let mut answer = self.follow_trigger(&resume)?;
+        for store in enrol {
+            answer.asked += self.follow_enrol(store, false)?.asked;
+        }
+        Ok(answer)
     }
 
-    fn follow_enrol(&self, store: Store) -> Result<wire::FollowResponse> {
+    fn follow_enrol(&self, store: Store, ask_permission: bool) -> Result<wire::FollowResponse> {
+        if !ask_permission && store == Store::Files && !self.follow_enrolled(store) {
+            return Ok(wire::FollowResponse::default());
+        }
         {
             let mut inner = self.follower.lock();
             inner.queued.remove(&store);
             inner.reports.entry(store).or_default().blocked = None;
         }
-        let ask = self.follow_ask(store, true)?;
+        let ask = self.follow_ask(store, ask_permission)?;
         self.follow_push(ask);
         self.follow_changed();
         Ok(wire::FollowResponse {
@@ -1099,9 +1273,14 @@ impl crate::handle::HandleState {
                     inner.files_plans.clear();
                 }
             }
-            blocked if is_blocking(blocked) => {
+            blocked if is_blocking(blocked) || blocked == wire::FollowGrant::Unavailable => {
+                if is_blocking(blocked) {
+                    self.follow_waits_for_access(store);
+                }
                 let mut inner = self.follower.lock();
-                inner.queued.remove(&store);
+                if is_blocking(blocked) {
+                    inner.queued.remove(&store);
+                }
                 inner.reports.entry(store).or_default().blocked = Some(blocked);
                 if store == Store::Files {
                     inner.files_pending.remove(&request.ask_id);
@@ -1113,12 +1292,12 @@ impl crate::handle::HandleState {
                 if !matches!(store, Store::Files | Store::CameraRoll) {
                     self.follow_watch(store, true);
                 }
-                self.follower
-                    .lock()
-                    .reports
-                    .entry(store)
-                    .or_default()
-                    .blocked = None;
+                {
+                    let mut inner = self.follower.lock();
+                    let report = inner.reports.entry(store).or_default();
+                    report.blocked = None;
+                    report.limited = granted == wire::FollowGrant::Limited;
+                }
                 let mut merge_request = request.clone();
                 let mut files_incomplete = false;
                 let mut should_merge = true;
@@ -1193,22 +1372,31 @@ impl crate::handle::HandleState {
         if matches!(store, Store::Files | Store::CameraRoll) && !response.declined {
             self.follow_watch(store, true);
         }
+        if landed && store == Store::CameraRoll {
+            let from_start = self.follower.lock().library_from_start == Some(request.ask_id);
+            self.follow_library_landed(from_start, !camera_roll_has_more)?;
+        }
         if landed && !camera_roll_has_more && !files_has_more {
             self.follow_read(store, request.ask_id)?;
         }
-        if camera_roll_has_more && !response.declined {
-            self.follower.lock().queued.insert(store);
-        }
-        if files_has_more && !response.declined {
-            self.follower.lock().queued.insert(store);
-        }
-        let queued = self.follower.lock().queued.remove(&store);
+        let queued = {
+            let mut inner = self.follower.lock();
+            let more = (camera_roll_has_more || files_has_more) && !response.declined;
+            inner.reports.entry(store).or_default().more = more;
+            if more {
+                inner.queued.insert(store);
+            }
+            inner.queued.remove(&store)
+        };
         if queued && self.follow_enrolled(store) {
             let ask = self.follow_ask(store, false)?;
             self.follow_push(ask);
             response.asked = 1;
         }
         self.follow_changed();
+        if store == Store::CameraRoll {
+            self.backup_moved();
+        }
         Ok(response)
     }
 
@@ -1470,6 +1658,12 @@ impl crate::handle::HandleState {
                 }
                 origin.insert("device_id".to_owned(), Value::String(install.clone()));
             }
+            if store == Store::Calendar
+                && grant != wire::FollowGrant::Granted
+                && let Some(object) = input.as_object_mut()
+            {
+                object.remove("gone");
+            }
             if let Some(records) = input.get_mut("records").and_then(Value::as_array_mut) {
                 for record in records.iter_mut().filter_map(Value::as_object_mut) {
                     record
@@ -1506,6 +1700,12 @@ impl crate::handle::HandleState {
                 response.declined = true;
                 response.sentence = outcome.reason.unwrap_or_default();
                 break;
+            }
+            if matches!(store, Store::Contacts | Store::Calendar) {
+                let left_out = outcome.output.get("refused").and_then(Value::as_u64);
+                let left_out = u32::try_from(left_out.unwrap_or(0)).unwrap_or(u32::MAX);
+                count = count.saturating_sub(left_out);
+                incomplete |= store == Store::Calendar && left_out > 0;
             }
             doubted += u32::try_from(
                 outcome
@@ -1646,6 +1846,9 @@ impl crate::handle::HandleState {
             self.follow_watch(store, true);
         }
         self.follow_changed();
+        if store == Store::CameraRoll {
+            self.backup_moved();
+        }
         Ok(wire::FollowResponse {
             output_json: json!({ "stopped": stopped }).to_string(),
             ..Default::default()

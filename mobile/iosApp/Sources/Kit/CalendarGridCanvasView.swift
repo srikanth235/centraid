@@ -43,6 +43,12 @@ enum CalendarGridMath {
         size >= Theme.reflowSize ? 66 : hourGutterWidth
     }
 
+    /// A title and the same without its last word, and so on down to its first.
+    static func titleCuts(_ title: String) -> [String] {
+        let words = title.split(separator: " ")
+        return words.indices.reversed().map { words[...$0].joined(separator: " ") }
+    }
+
     static var hourLabels: [String] {
         hourLabels(locale: .current, timeZone: .current)
     }
@@ -301,6 +307,7 @@ struct CalendarGridCanvasView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.pagePlace) private var pagePlace
 
     private var gutterWidth: CGFloat { CalendarGridMath.hourGutterWidth(for: dynamicTypeSize) }
 
@@ -321,9 +328,6 @@ struct CalendarGridCanvasView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !grid.viewLabel.isEmpty {
-                navigationStrip
-            }
             switch grid.view {
             case .day:
                 dayView
@@ -331,126 +335,17 @@ struct CalendarGridCanvasView: View {
                 weekView
             case .month:
                 monthView
-            case .list:
-                listView
             case .year:
                 yearView
+            case .list:
+                EmptyView()
             case .unspecified, .UNRECOGNIZED:
                 monthView
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .overlay(alignment: .bottomLeading) {
-            if grid.viewLabel.isEmpty, !grid.todaySelectorID.isEmpty {
-                Button { onTap(grid.todaySelectorID) } label: {
-                    Text(grid.todayLabel.isEmpty ? KitWords.TODAY : grid.todayLabel)
-                        .kitType(.key)
-                        .foregroundStyle(Surface.ink)
-                        .padding(.horizontal, 18)
-                        .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                        .background(Surface.card, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Surface.line, lineWidth: CentraidGeometry.hairline))
-                        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(grid.todaySelectorID)
-                .padding(.leading, CentraidGeometry.pageMargin)
-                .padding(.bottom, 12)
-            }
-        }
+        .modifier(StepSwipe(grid: grid, onTap: onTap))
         .modifier(OptionalIdentifier(identifier: grid.createSelectorID))
-    }
-
-    private var navigationStrip: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if grid.view == .year {
-                yearStepper
-            }
-            HStack(spacing: 8) {
-                if grid.hasViewMenu {
-                    Menu {
-                        RoomMenuContent(menu: grid.viewMenu, onTap: onTap)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(grid.viewLabel)
-                                .kitType(.key)
-                                .foregroundStyle(Surface.ink)
-                            CentraidIconView(iconKey: "ChevronDown", tint: Surface.meta, size: 14)
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                        .background(Surface.card, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Surface.line, lineWidth: CentraidGeometry.hairline))
-                    }
-                    .accessibilityLabel(grid.viewLabel)
-                    .accessibilityIdentifier(grid.viewMenu.selectorID)
-                }
-                if grid.view == .year {
-                    if !grid.rangeLabel.isEmpty {
-                        Text(grid.rangeLabel)
-                            .kitType(.meta)
-                            .kitHeld()
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .foregroundStyle(Surface.meta)
-                    }
-                    Spacer(minLength: 0)
-                } else {
-                    Spacer(minLength: 0)
-                    if !grid.todaySelectorID.isEmpty {
-                        roundKey(label: grid.todayLabel, icon: "", identifier: grid.todaySelectorID)
-                    }
-                    roundKey(label: grid.prevLabel, icon: "ChevronLeft", identifier: grid.prevSelectorID)
-                    roundKey(label: grid.nextLabel, icon: "ChevronRight", identifier: grid.nextSelectorID)
-                }
-            }
-            if grid.view != .year, !grid.rangeLabel.isEmpty {
-                Text(grid.rangeLabel)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
-                    .padding(.top, 10)
-            }
-        }
-        .padding(.horizontal, CentraidGeometry.pageMargin)
-        .padding(.top, 6)
-        .padding(.bottom, 8)
-    }
-
-    private var yearStepper: some View {
-        HStack(spacing: 10) {
-            roundKey(label: grid.prevLabel, icon: "ChevronLeft", identifier: grid.prevSelectorID)
-            Text(String(grid.anchorDay.prefix(4)))
-                .kitType(.title)
-                .foregroundStyle(Surface.ink)
-                .frame(maxWidth: .infinity)
-                .accessibilityAddTraits(.isHeader)
-            roundKey(label: grid.nextLabel, icon: "ChevronRight", identifier: grid.nextSelectorID)
-        }
-        .padding(.bottom, 8)
-    }
-
-    @ViewBuilder
-    private func roundKey(label: String, icon: String, identifier: String) -> some View {
-        if !identifier.isEmpty {
-            Button { onTap(identifier) } label: {
-                Group {
-                    if icon.isEmpty {
-                        Text(label)
-                            .kitType(.key)
-                            .foregroundStyle(Surface.ink)
-                            .padding(.horizontal, 14)
-                    } else {
-                        CentraidIconView(iconKey: icon, tint: Surface.ink, size: 16)
-                    }
-                }
-                .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
-                .background(Surface.card, in: Capsule())
-                .overlay(Capsule().strokeBorder(Surface.line, lineWidth: CentraidGeometry.hairline))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(label)
-            .accessibilityIdentifier(identifier)
-        }
     }
 
     private func weekStrip(days: [Centraid_Core_V1_RoomCalendarDay]) -> some View {
@@ -484,7 +379,6 @@ struct CalendarGridCanvasView: View {
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
         .overlay(alignment: .bottom) { KitHairline() }
-        .modifier(StepSwipe(prev: grid.prevSelectorID, next: grid.nextSelectorID, onTap: onTap))
     }
 
     private func stripNumber(_ day: Centraid_Core_V1_RoomCalendarDay) -> some View {
@@ -507,7 +401,7 @@ struct CalendarGridCanvasView: View {
             }
     }
 
-    private func allDayLane(day: String, items: [Centraid_Core_V1_RoomCalendarItem], limit: CGFloat) -> some View {
+    private func allDayLane(day: Centraid_Core_V1_RoomCalendarDay, items: [Centraid_Core_V1_RoomCalendarItem], limit: CGFloat) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(grid.allDayLabel.replacingOccurrences(of: "-", with: "\u{2011}"))
                 .kitType(.badge)
@@ -536,11 +430,9 @@ struct CalendarGridCanvasView: View {
                         ScrollView {
                             VStack(spacing: 0) {
                                 if !dayLayout.allDayItems.isEmpty {
-                                    allDayLane(day: dayLayout.day.day, items: dayLayout.allDayItems, limit: .infinity)
+                                    allDayLane(day: dayLayout.day, items: dayLayout.allDayItems, limit: .infinity)
                                 }
-                                if !grid.overdue.isEmpty {
-                                    overdueLane(limit: .infinity)
-                                }
+                                if !grid.overdueLabel.isEmpty { overdueLine }
                                 VStack(spacing: 8) {
                                     ForEach(dayLayout.timedPlacements.sorted { $0.startMinute < $1.startMinute }) { placement in
                                         timedItemBlock(item: placement.item, compact: false)
@@ -548,29 +440,28 @@ struct CalendarGridCanvasView: View {
                                     }
                                 }
                                 .padding(.horizontal, CentraidGeometry.pageMargin)
-                                .padding(.vertical, 8)
-                                .padding(.bottom, 24)
+                                .padding(.top, 8)
                             }
+                            .keepsPlace(dayLayout.day.day)
                         }
+                        .pageFades()
                     } else {
                         GeometryReader { space in
                             VStack(spacing: 0) {
                                 if !dayLayout.allDayItems.isEmpty {
-                                    allDayLane(day: dayLayout.day.day, items: dayLayout.allDayItems, limit: space.size.height * 0.38)
+                                    allDayLane(day: dayLayout.day, items: dayLayout.allDayItems, limit: space.size.height * 0.38)
                                 }
-                                if !grid.overdue.isEmpty {
-                                    overdueLane(limit: space.size.height * 0.42)
-                                }
+                                if !grid.overdueLabel.isEmpty { overdueLine }
                                 ScrollViewReader { proxy in
                                     ScrollView {
                                         HStack(alignment: .top, spacing: 0) {
                                             hourGutter
                                             dayTimeColumn(dayLayout: dayLayout, compact: false)
                                         }
-                                        .padding(.bottom, 24)
+                                        .keepsPlace(dayLayout.day.day)
                                     }
-                                    .clipped()
-                                    .onAppear { proxy.scrollTo("hour-\(openingHour)", anchor: .top) }
+                                    .pageFades()
+                                    .onAppear { openAtHour(proxy, unlessKept: dayLayout.day.day) }
                                 }
                             }
                         }
@@ -583,15 +474,29 @@ struct CalendarGridCanvasView: View {
     }
 
     @State private var allDayHeight: CGFloat = 0
+    @State private var unfoldedDay = ""
 
-    private func allDayStrip(day: String, items: [Centraid_Core_V1_RoomCalendarItem], limit: CGFloat) -> some View {
+    private func allDayStrip(day: Centraid_Core_V1_RoomCalendarDay, items: [Centraid_Core_V1_RoomCalendarItem], limit: CGFloat) -> some View {
         let gap: CGFloat = 6
         let row = CentraidGeometry.targetMinCoarse + gap
         let count = min(4, max(1, ((limit - gap) / row).rounded(.down)))
         let cap = count * row + gap
-        let chips = VStack(spacing: gap) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+        let folded = !day.moreLabel.isEmpty && unfoldedDay != day.day
+        let chips = VStack(alignment: .leading, spacing: gap) {
+            ForEach(Array(items.prefix(folded ? 2 : items.count).enumerated()), id: \.offset) { _, item in
                 allDayChip(item: item)
+            }
+            if folded {
+                Button { unfoldedDay = day.day } label: {
+                    Text(day.moreLabel)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .padding(.horizontal, 8)
+                        .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("calendar-all-day-more")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -610,10 +515,10 @@ struct CalendarGridCanvasView: View {
         }
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.45) {
-            emitCreate(day: day, minute: 0, allDay: true)
+            emitCreate(day: day.day, minute: 0, allDay: true)
         }
-        .accessibilityAction(named: Text(KitWords.createCalendarEvent(day: day))) {
-            emitCreate(day: day, minute: 0, allDay: true)
+        .accessibilityAction(named: Text(KitWords.createCalendarEvent(day: day.day))) {
+            emitCreate(day: day.day, minute: 0, allDay: true)
         }
     }
 
@@ -675,7 +580,6 @@ struct CalendarGridCanvasView: View {
                 }
             }
             .overlay(alignment: .bottom) { KitHairline() }
-            .modifier(StepSwipe(prev: grid.prevSelectorID, next: grid.nextSelectorID, onTap: onTap))
 
             if dayLayouts.contains(where: { !$0.allDayItems.isEmpty }) {
                 HStack(alignment: .top, spacing: 0) {
@@ -724,8 +628,9 @@ struct CalendarGridCanvasView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
-                    .padding(.bottom, 24)
+                    .keepsPlace("week")
                 }
+                .pageFades()
             } else {
             ScrollViewReader { proxy in
             ScrollView {
@@ -740,9 +645,10 @@ struct CalendarGridCanvasView: View {
                             }
                     }
                 }
-                .padding(.bottom, 24)
+                .keepsPlace("week")
             }
-            .onAppear { proxy.scrollTo("hour-\(openingHour)", anchor: .top) }
+            .pageFades()
+            .onAppear { openAtHour(proxy, unlessKept: "week") }
             }
             }
         }
@@ -757,116 +663,29 @@ struct CalendarGridCanvasView: View {
         return first.map { max(Int($0) / 60 - 1, 0) } ?? 8
     }
 
-    @State private var overdueContentHeight: CGFloat = 0
+    private func openAtHour(_ proxy: ScrollViewProxy, unlessKept part: String) {
+        if pagePlace?.kept(part) == nil { proxy.scrollTo("hour-\(openingHour)", anchor: .top) }
+    }
 
-    private func overdueLane(limit: CGFloat) -> some View {
-        let visible = grid.overdue.prefix(overdueRowsShown)
-        let rows = VStack(spacing: 0) {
-            ForEach(Array(visible.enumerated()), id: \.offset) { _, item in
-                overdueRow(item: item)
+    private var overdueLine: some View {
+        Button { onTap(grid.overdueSelectorID) } label: {
+            HStack(spacing: 8) {
+                Text(grid.overdueLabel)
+                    .kitType(.row)
+                    .foregroundStyle(Surface.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
             }
+            .frame(minHeight: CentraidGeometry.targetMinCoarse)
+            .contentShape(Rectangle())
         }
-        return VStack(alignment: .leading, spacing: 0) {
-            Button { onTap(grid.overdueSelectorID) } label: {
-                HStack(spacing: 8) {
-                    Text(grid.overdueLabel)
-                        .centraidType("bodyStrong")
-                        .kitHeld()
-                        .foregroundStyle(Surface.meta)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 8)
-                    Text("\(grid.overdue.count)")
-                        .centraidType(KitType.meta.role)
-                        .kitHeld()
-                        .monospacedDigit()
-                        .foregroundStyle(Surface.meta)
-                    CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
-                }
-                .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(grid.overdueSelectorID.isEmpty)
-            .accessibilityIdentifier(grid.overdueSelectorID)
-            .padding(.horizontal, CentraidGeometry.pageMargin)
-            .padding(.top, 8)
-            .padding(.bottom, 2)
-            let base = overdueRowHeight * CGFloat(min(grid.overdue.count, overdueRowsShown))
-            let available = max(CentraidGeometry.targetMinCoarse, limit - CentraidGeometry.targetMinCoarse - 16)
-            if pageScrolls {
-                rows.padding(.bottom, 6)
-            } else {
-            ScrollView {
-                VStack(spacing: 0) {
-                    rows.onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                        overdueContentHeight = $0
-                    }
-                    ForEach(Array(grid.overdue.dropFirst(overdueRowsShown).enumerated()), id: \.offset) { _, item in
-                        overdueRow(item: item)
-                    }
-                }
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(height: min(available, overdueContentHeight > 0 ? overdueContentHeight : base))
-            .clipped()
-            .padding(.bottom, 6)
-            }
-        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(grid.overdueSelectorID)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
         .overlay(alignment: .bottom) { KitHairline() }
     }
 
     private var pageScrolls: Bool { dynamicTypeSize >= Theme.reflowSize }
-    private var overdueRowsShown: Int { pageScrolls ? grid.overdue.count : 3 }
-    @ScaledMetric(relativeTo: .body) private var overdueRowHeight: CGFloat = 44
-
-    private func overdueRow(item: Centraid_Core_V1_RoomCalendarItem) -> some View {
-        let ring = CanvasHue.color(for: "reminders", scheme: scheme, accent: accent)
-        return Button { onTap(item.selectorID) } label: {
-            HStack(alignment: .firstLineCenter, spacing: 10) {
-                Circle()
-                    .strokeBorder(ring, lineWidth: 1.6)
-                    .frame(width: 18, height: 18)
-                    .frame(height: CentraidGeometry.targetMinCoarse)
-                    .modifier(CalendarCheckTap(item: item, onTap: onTap))
-                if pageScrolls {
-                    VStack(alignment: .leading, spacing: 4) {
-                        overdueTitle(item.title)
-                        overdueTime(item.timeLabel)
-                    }
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    overdueTitle(item.title)
-                        .padding(.vertical, 6)
-                    Spacer(minLength: 8)
-                    overdueTime(item.timeLabel)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-            }
-            .padding(.horizontal, CentraidGeometry.pageMargin)
-            .frame(maxWidth: .infinity, minHeight: overdueRowHeight, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(item.a11YLabel.isEmpty ? item.title : item.a11YLabel)
-        .accessibilityIdentifier(item.selectorID)
-    }
-
-    private func overdueTitle(_ title: String) -> some View {
-        Text(title)
-            .kitType(.row)
-            .foregroundStyle(Surface.ink)
-            .fixedSize(horizontal: false, vertical: true)
-            .alignFirstLineCenter()
-    }
-
-    private func overdueTime(_ time: String) -> some View {
-        Text(time)
-            .kitType(.meta)
-            .foregroundStyle(Surface.meta)
-            .fixedSize(horizontal: false, vertical: true)
-    }
 
     private var hourGutter: some View {
         VStack(spacing: 0) {
@@ -913,6 +732,17 @@ struct CalendarGridCanvasView: View {
                     }
                 }
 
+                ForEach(dayLayout.timedPlacements) { placement in
+                    let laneWidth = (compact ? colWidth : colWidth - CentraidGeometry.pageMargin + 4) / CGFloat(max(placement.laneCount, 1))
+                    let top = CalendarGridMath.minuteOffset(placement.startMinute)
+                    let bottom = CalendarGridMath.minuteOffset(placement.endMinute)
+                    let blockHeight = max(bottom - top, minimumTimedItemHeight)
+
+                    timedItemBlock(item: placement.item, compact: compact, shared: placement.laneCount > 1)
+                        .frame(width: max(laneWidth - 4, 8), height: blockHeight)
+                        .offset(x: CGFloat(placement.lane) * laneWidth + 2, y: top)
+                }
+
                 if dayLayout.day.today, grid.nowMinute < 1440 {
                     let nowY = CalendarGridMath.minuteOffset(grid.nowMinute)
                     if compact {
@@ -926,6 +756,7 @@ struct CalendarGridCanvasView: View {
                         }
                         .offset(x: -3.5, y: nowY - 3.5)
                         .accessibilityHidden(true)
+                        .allowsHitTesting(false)
                     } else {
                         ZStack(alignment: .topLeading) {
                             Rectangle()
@@ -946,20 +777,9 @@ struct CalendarGridCanvasView: View {
                                 .offset(x: 6 - gutterWidth, y: nowY)
                         }
                         .accessibilityHidden(true)
+                        .allowsHitTesting(false)
                     }
                 }
-
-                ForEach(dayLayout.timedPlacements) { placement in
-                    let laneWidth = (compact ? colWidth : colWidth - CentraidGeometry.pageMargin + 4) / CGFloat(max(placement.laneCount, 1))
-                    let top = CalendarGridMath.minuteOffset(placement.startMinute)
-                    let bottom = CalendarGridMath.minuteOffset(placement.endMinute)
-                    let blockHeight = max(bottom - top, minimumTimedItemHeight)
-
-                    timedItemBlock(item: placement.item, compact: compact)
-                        .frame(width: max(laneWidth - 4, 8), height: blockHeight)
-                        .offset(x: CGFloat(placement.lane) * laneWidth + 2, y: top)
-                }
-
             }
         }
         .frame(maxWidth: .infinity)
@@ -968,7 +788,7 @@ struct CalendarGridCanvasView: View {
 
     /// An event is a tinted block with its calendar's bar. A reminder, and a tentative event, is a
     /// dashed amber outline.
-    private func timedItemBlock(item: Centraid_Core_V1_RoomCalendarItem, compact: Bool) -> some View {
+    private func timedItemBlock(item: Centraid_Core_V1_RoomCalendarItem, compact: Bool, shared: Bool = false) -> some View {
         let dashed = item.kind == .task || item.tentative
         let color = dashed && item.hueKey.isEmpty
             ? StateColor.amber.text
@@ -983,24 +803,27 @@ struct CalendarGridCanvasView: View {
                         .fill(borderColor)
                         .frame(width: 3)
                 }
-                HStack(alignment: .firstLineCenter, spacing: 4) {
+                let layout = compact && !pageScrolls
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                    : AnyLayout(HStackLayout(alignment: .firstLineCenter, spacing: 4))
+                layout {
                     if item.kind != .event {
                         itemLeadingMark(item: item, color: color, size: 12)
                     }
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(item.title)
-                            .kitType(pageScrolls ? .row : (compact ? .badge : .meta))
+                        blockTitle(item.title, compact: compact, shared: shared)
+                            .kitType(pageScrolls ? .row : (compact ? .cell : .meta))
                             .dynamicTypeSize(...(pageScrolls ? DynamicTypeSize.accessibility5 : Theme.reflowSize))
                             .kitStrong()
                             .strikethrough(item.done)
                             .foregroundStyle(item.done ? Surface.meta : words)
-                            .lineLimit(pageScrolls ? nil : (compact ? 2 : 3))
+                            .lineLimit(pageScrolls ? nil : 3)
                             .alignFirstLineCenter()
                         if !compact && !item.timeLabel.isEmpty {
                             Text(item.detail.isEmpty ? item.timeLabel : "\(item.timeLabel) · \(item.detail)")
                                 .centraidType((pageScrolls ? KitType.meta : KitType.badge).role)
                                 .dynamicTypeSize(...(pageScrolls ? DynamicTypeSize.accessibility5 : Theme.reflowSize))
-                                .foregroundStyle(item.done ? Surface.meta : words.opacity(0.85))
+                                .foregroundStyle(item.done ? Surface.meta : words)
                                 .lineLimit(pageScrolls ? nil : 1)
                         }
                     }
@@ -1028,6 +851,14 @@ struct CalendarGridCanvasView: View {
         .accessibilityIdentifier(item.selectorID)
     }
 
+    @ViewBuilder private func blockTitle(_ title: String, compact: Bool, shared: Bool = false) -> some View {
+        if compact, !pageScrolls {
+            CalendarShortTitle(title: title, thin: shared)
+        } else {
+            Text(title)
+        }
+    }
+
     // MARK: - Month view
 
     private var monthView: some View {
@@ -1038,7 +869,7 @@ struct CalendarGridCanvasView: View {
                     ForEach(Array(grid.weekdayHeader.enumerated()), id: \.offset) { index, initial in
                         Text(initial)
                             .kitType(.badge)
-                            .foregroundStyle(index >= 5 ? Theme.color("textFaint", scheme) : Surface.meta)
+                            .foregroundStyle(dayLayouts.prefix(7).dropFirst(index).first?.day.weekend == true ? Theme.color("textFaint", scheme) : Surface.meta)
                             .frame(maxWidth: .infinity)
                     }
                 }
@@ -1052,8 +883,9 @@ struct CalendarGridCanvasView: View {
                 }
                 .padding(.horizontal, 12)
             }
-            .padding(.bottom, 24)
+            .keepsPlace("month")
         }
+        .pageFades()
     }
 
     private func monthCellLines(_ day: Centraid_Core_V1_RoomCalendarDay) -> some View {
@@ -1063,11 +895,9 @@ struct CalendarGridCanvasView: View {
                     RoundedRectangle(cornerRadius: 1)
                         .fill(CanvasHue.color(for: item.hueKey, scheme: scheme, accent: accent))
                         .frame(width: 2, height: 11)
-                    Text(item.title)
+                    CalendarShortTitle(title: item.title)
                         .kitType(.cell)
                         .foregroundStyle(day.inScope ? Surface.ink : Theme.color("textFaint", scheme))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
                 }
             }
             if !day.moreLabel.isEmpty {
@@ -1141,94 +971,15 @@ struct CalendarGridCanvasView: View {
 
     private func compactEventPill(item: Centraid_Core_V1_RoomCalendarItem) -> some View {
         let color = CanvasHue.color(for: item.hueKey, scheme: scheme, accent: accent)
-        return Text(item.title)
-            .kitType(.badge)
+        return CalendarShortTitle(title: item.title)
+            .kitType(.cell)
             .kitHeld()
             .strikethrough(item.done)
             .foregroundStyle(item.done ? Surface.meta : CanvasHue.text(for: item.hueKey, scheme: scheme, accent: accent))
-            .lineLimit(1)
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(color.opacity(item.done ? 0.08 : 0.18), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-    }
-
-    // MARK: - List view
-
-    private var listView: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            if dayLayouts.isEmpty, !grid.emptyLine.isEmpty {
-                Text(grid.emptyLine)
-                    .kitType(.row)
-                    .foregroundStyle(Surface.meta)
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
-                    .padding(.vertical, 24)
-            }
-            ForEach(dayLayouts) { dayLayout in
-                if !dayLayout.day.items.isEmpty {
-                    Button { emitPickDay(dayLayout.day.day) } label: {
-                        HStack(spacing: 6) {
-                            Text(dayLayout.day.label)
-                                .kitType(.group)
-                                .foregroundStyle(dayLayout.day.today ? accent.text : Surface.meta)
-                                .accessibilityAddTraits(.isHeader)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, CentraidGeometry.pageMargin)
-                        .padding(.top, 14)
-                        .padding(.bottom, 6)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    ForEach(Array(dayLayout.day.items.enumerated()), id: \.offset) { _, item in
-                        calendarItemRow(item: item)
-                    }
-                }
-            }
-        }
-        .readableColumn()
-    }
-
-    private func calendarItemRow(item: Centraid_Core_V1_RoomCalendarItem) -> some View {
-        let color = CanvasHue.color(for: item.hueKey, scheme: scheme, accent: accent)
-        return Button { onTap(item.selectorID) } label: {
-            HStack(alignment: .firstLineCenter, spacing: 12) {
-                itemLeadingMark(item: item, color: color, size: 18)
-                    .frame(width: 18)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                        .kitType(.row)
-                        .strikethrough(item.done)
-                        .foregroundStyle(item.done ? Surface.meta : Surface.ink)
-                        .kitLineLimit(2, wide: 6)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .alignFirstLineCenter()
-                    let under = [item.timeLabel, item.detail].filter { !$0.isEmpty }.joined(separator: " · ")
-                    if !under.isEmpty {
-                        Text(under)
-                            .kitType(.meta)
-                            .foregroundStyle(item.overdue ? StateColor.red.text : Surface.meta)
-                            .kitLineLimit(1, wide: 3)
-                    }
-                }
-                Spacer(minLength: 8)
-            }
-            .padding(.horizontal, CentraidGeometry.pageMargin)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(Surface.line)
-                    .frame(height: CentraidGeometry.hairline)
-                    .padding(.leading, CentraidGeometry.pageMargin)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(item.a11YLabel.isEmpty ? item.title : item.a11YLabel)
-        .accessibilityIdentifier(item.selectorID)
     }
 
     @ViewBuilder
@@ -1280,7 +1031,7 @@ struct CalendarGridCanvasView: View {
                                 .foregroundStyle(Surface.ink)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
-                            LazyVGrid(columns: miniColumns, spacing: 3) {
+                            LazyVGrid(columns: miniColumns, spacing: 0) {
                                 ForEach(Array(grid.weekdayHeader.enumerated()), id: \.offset) { _, initial in
                                     yearCell(initial, color: Surface.meta)
                                 }
@@ -1310,18 +1061,22 @@ struct CalendarGridCanvasView: View {
                 }
             }
             .padding(.horizontal, CentraidGeometry.pageMargin)
-            .padding(.vertical, 8)
+            .padding(.top, 8)
+            .keepsPlace("year")
         }
+        .pageFades()
     }
 
     @ScaledMetric(relativeTo: .caption2) private var yearDigitSize: CGFloat = 9
 
     private func yearCell(_ text: String, color: Color, bold: Bool = false) -> some View {
         Text(text)
-            .font(.system(size: yearDigitSize, weight: bold ? .bold : .regular, design: .monospaced))
+            .font(.centraid(yearDigitSize, weight: bold ? .bold : .regular))
+            .monospacedDigit()
             .foregroundStyle(color)
             .lineLimit(1)
-            .frame(maxWidth: .infinity, minHeight: yearDigitSize * 1.6)
+            // The board's line pitch: four rows of month cards stand above the bottom bar.
+            .frame(maxWidth: .infinity, minHeight: yearDigitSize * 1.45)
     }
 
     // MARK: - Canvas events
@@ -1349,27 +1104,29 @@ struct CalendarGridCanvasView: View {
     }
 }
 
-/// A horizontal swipe on the week strip steps to the previous or next period, as the board's strip does.
+/// A sideways swipe steps one period back or on; screen readers get the same two as named actions.
 private struct StepSwipe: ViewModifier {
-    let prev: String
-    let next: String
+    let grid: Centraid_Core_V1_RoomCalendarGrid
     let onTap: (String) -> Void
 
     func body(content: Content) -> some View {
         content
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 30)
-                    .onEnded { drag in
-                        guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
-                        if drag.translation.width < -40, !next.isEmpty { onTap(next) }
-                        if drag.translation.width > 40, !prev.isEmpty { onTap(prev) }
-                    }
-            )
+            .background(SidewaysPan(onEnd: { distance in
+                guard let distance else { return }
+                if distance < -50 { step(grid.nextSelectorID) }
+                if distance > 50 { step(grid.prevSelectorID) }
+            }))
+            .accessibilityAction(named: Text(grid.prevLabel)) { step(grid.prevSelectorID) }
+            .accessibilityAction(named: Text(grid.nextLabel)) { step(grid.nextSelectorID) }
             .accessibilityScrollAction { edge in
-                if edge == .trailing, !next.isEmpty { onTap(next) }
-                if edge == .leading, !prev.isEmpty { onTap(prev) }
+                if edge == .trailing { step(grid.nextSelectorID) }
+                if edge == .leading { step(grid.prevSelectorID) }
             }
+    }
+
+    private func step(_ selector: String) {
+        if !selector.isEmpty { onTap(selector) }
     }
 }
 
@@ -1390,6 +1147,46 @@ private struct CalendarHourMarkView: View {
         .fixedSize()
         .kitHeld()
         .foregroundStyle(Surface.meta)
+    }
+}
+
+/// One line of as many whole words as the column holds; the first alone may shrink to fit. In a thin
+/// lane the words turn down the block instead.
+private struct CalendarShortTitle: View {
+    let title: String
+    var thin = false
+
+    var body: some View {
+        let cuts = CalendarGridMath.titleCuts(title)
+        ViewThatFits(in: .horizontal) {
+            ForEach(cuts, id: \.self) { Text($0).lineLimit(1) }
+            if thin {
+                ViewThatFits(in: .vertical) {
+                    ForEach(cuts, id: \.self) { cut in
+                        TurnedDown { Text(cut).lineLimit(1).rotationEffect(.degrees(90)) }
+                    }
+                    Color.clear.frame(width: 0, height: 0)
+                }
+            } else {
+                Text(cuts.last ?? title).lineLimit(1).minimumScaleFactor(0.75)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct TurnedDown: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let text = subviews.first else { return .zero }
+        let size = text.sizeThatFits(ProposedViewSize(width: proposal.height, height: nil))
+        return CGSize(width: size.height, height: size.width)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(
+            at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
+            proposal: ProposedViewSize(width: bounds.height, height: bounds.width)
+        )
     }
 }
 

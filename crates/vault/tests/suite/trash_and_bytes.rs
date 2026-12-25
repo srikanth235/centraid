@@ -53,7 +53,7 @@ impl World {
             outcome.status,
             CommandStatus::Executed,
             "{name}: {:?}",
-            outcome.reason
+            outcome.detail
         );
         outcome.output
     }

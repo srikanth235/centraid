@@ -35,10 +35,14 @@ CREATE TABLE gateway (
   discovery_dirty     INTEGER NOT NULL DEFAULT 1 CHECK (discovery_dirty IN (0, 1)),
   discovery_published_ms INTEGER CHECK (discovery_published_ms IS NULL OR discovery_published_ms >= 0),
   claim_owed          INTEGER NOT NULL DEFAULT 0 CHECK (claim_owed IN (0, 1)),
+  claim_sent          INTEGER NOT NULL DEFAULT 0 CHECK (claim_sent IN (0, 1)),
+  writer_token        BLOB CHECK (writer_token IS NULL OR length(writer_token) = 32),
   checked_ms          INTEGER CHECK (checked_ms IS NULL OR checked_ms >= 0),
   checked_head        BLOB CHECK (checked_head IS NULL OR length(checked_head) = 32),
   checked_bytes       INTEGER NOT NULL DEFAULT 0 CHECK (checked_bytes >= 0),
   readback_ms INTEGER NOT NULL DEFAULT 0 CHECK(readback_ms>=0),
+  verdict_ms          INTEGER NOT NULL DEFAULT 0 CHECK (verdict_ms >= 0),
+  verdict_damaged     INTEGER NOT NULL DEFAULT 0 CHECK (verdict_damaged IN (0, 1)),
   CHECK ((conf IS NULL) = (conf_ms IS NULL))
 ) STRICT;
 CREATE UNIQUE INDEX gateway_singleton ON gateway((1));
@@ -85,6 +89,12 @@ CREATE TABLE pinned_checkpoint (
   PRIMARY KEY (gateway_id, root_name)
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE forgotten_gateway (
+  slot        INTEGER PRIMARY KEY CHECK (slot = 0),
+  label       TEXT NOT NULL,
+  last_ack_ms INTEGER CHECK (last_ack_ms IS NULL OR last_ack_ms >= 0)
+) STRICT;
+
 CREATE TABLE discovery_removal (
   slot INTEGER PRIMARY KEY CHECK (slot = 0),
   gateway_id TEXT NOT NULL
@@ -115,6 +125,7 @@ CREATE TABLE sync_meta (
  policy_photos_cellular INTEGER CHECK(policy_photos_cellular IS NULL OR policy_photos_cellular IN(0,1)),
  policy_public_relay INTEGER CHECK(policy_public_relay IS NULL OR policy_public_relay IN(0,1)),
  library_oldest INTEGER NOT NULL DEFAULT 0 CHECK(library_oldest IN(0,1)),
+ library_read INTEGER NOT NULL DEFAULT 0 CHECK(library_read IN(0,1,2)),
  library_newest_credit INTEGER NOT NULL DEFAULT 67108864 CHECK(library_newest_credit<=67108864),
  library_oldest_credit INTEGER NOT NULL DEFAULT 16777216 CHECK(library_oldest_credit<=16777216)
 ) STRICT;
@@ -139,6 +150,7 @@ CREATE TABLE blob_state (
  tier INTEGER NOT NULL CHECK (tier IN (0,1,2)),
  must_backup INTEGER NOT NULL CHECK (must_backup IN (0,1)),
  forbid_metered INTEGER NOT NULL CHECK (forbid_metered IN (0,1)),
+ photos INTEGER NOT NULL DEFAULT 0 CHECK (photos >= 0),
  priority_ts_ms INTEGER NOT NULL,
  gateway_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (gateway_confirmed IN (0,1)),
  restore_pending INTEGER NOT NULL DEFAULT 0 CHECK(restore_pending IN(0,1)),
@@ -154,6 +166,8 @@ CREATE INDEX idx_blob_retry ON blob_state(retry_after_ms ASC)
  WHERE gateway_confirmed = 0 AND must_backup = 1 AND retry_after_ms > 0;
 CREATE INDEX idx_blob_oldest ON blob_state(tier,priority_ts_ms,hash)
  WHERE gateway_confirmed = 0 AND must_backup = 1;
+CREATE INDEX idx_blob_absent ON blob_state(tier,hash)
+ WHERE gateway_confirmed = 0 AND source_kind = 2 AND wait_reason = 5;
 CREATE INDEX idx_blob_ready_small ON blob_state(tier,priority_ts_ms DESC,hash)
  WHERE gateway_confirmed = 0 AND must_backup = 1 AND wait_reason = 0 AND size<=4194304;
 
@@ -163,6 +177,8 @@ CREATE TABLE sync_stats (
  held INTEGER NOT NULL DEFAULT 0 CHECK (held >= 0),
  total_bytes INTEGER NOT NULL DEFAULT 0 CHECK (total_bytes >= 0),
  held_bytes INTEGER NOT NULL DEFAULT 0 CHECK (held_bytes >= 0),
+ photos INTEGER NOT NULL DEFAULT 0 CHECK (photos >= 0),
+ photos_held INTEGER NOT NULL DEFAULT 0 CHECK (photos_held >= 0),
  forbid_metered INTEGER NOT NULL DEFAULT 0 CHECK (forbid_metered >= 0),
  os_pending INTEGER NOT NULL DEFAULT 0 CHECK (os_pending >= 0),
  local_count INTEGER NOT NULL DEFAULT 0 CHECK(local_count>=0),
@@ -179,6 +195,8 @@ CREATE TRIGGER blob_state_stats_insert AFTER INSERT ON blob_state BEGIN
  held=held+new.must_backup*new.gateway_confirmed,
  total_bytes=total_bytes+new.size*new.must_backup,
  held_bytes=held_bytes+new.size*new.must_backup*new.gateway_confirmed,
+ photos=photos+new.must_backup*new.photos,
+ photos_held=photos_held+new.must_backup*new.photos*new.gateway_confirmed,
  forbid_metered=forbid_metered+new.must_backup*new.forbid_metered*(1-new.gateway_confirmed),
  os_pending=os_pending+new.must_backup*(1-new.gateway_confirmed)*(new.source_kind=1 AND new.wait_reason IN(0,4)),
  waiting_wifi=waiting_wifi+new.must_backup*(1-new.gateway_confirmed)*(new.wait_reason=10),
@@ -194,6 +212,8 @@ CREATE TRIGGER blob_state_stats_delete AFTER DELETE ON blob_state BEGIN
  held=held-old.must_backup*old.gateway_confirmed,
  total_bytes=total_bytes-old.size*old.must_backup,
  held_bytes=held_bytes-old.size*old.must_backup*old.gateway_confirmed,
+ photos=photos-old.must_backup*old.photos,
+ photos_held=photos_held-old.must_backup*old.photos*old.gateway_confirmed,
  forbid_metered=forbid_metered-old.must_backup*old.forbid_metered*(1-old.gateway_confirmed),
  os_pending=os_pending-old.must_backup*(1-old.gateway_confirmed)*(old.source_kind=1 AND old.wait_reason IN(0,4)),
  waiting_wifi=waiting_wifi-old.must_backup*(1-old.gateway_confirmed)*(old.wait_reason=10),
@@ -209,6 +229,8 @@ CREATE TRIGGER blob_state_stats_update AFTER UPDATE ON blob_state BEGIN
  held=held-old.must_backup*old.gateway_confirmed,
  total_bytes=total_bytes-old.size*old.must_backup,
  held_bytes=held_bytes-old.size*old.must_backup*old.gateway_confirmed,
+ photos=photos-old.must_backup*old.photos,
+ photos_held=photos_held-old.must_backup*old.photos*old.gateway_confirmed,
  forbid_metered=forbid_metered-old.must_backup*old.forbid_metered*(1-old.gateway_confirmed),
  os_pending=os_pending-old.must_backup*(1-old.gateway_confirmed)*(old.source_kind=1 AND old.wait_reason IN(0,4)),
  waiting_wifi=waiting_wifi-old.must_backup*(1-old.gateway_confirmed)*(old.wait_reason=10),
@@ -222,6 +244,8 @@ CREATE TRIGGER blob_state_stats_update AFTER UPDATE ON blob_state BEGIN
  held=held+new.must_backup*new.gateway_confirmed,
  total_bytes=total_bytes+new.size*new.must_backup,
  held_bytes=held_bytes+new.size*new.must_backup*new.gateway_confirmed,
+ photos=photos+new.must_backup*new.photos,
+ photos_held=photos_held+new.must_backup*new.photos*new.gateway_confirmed,
  forbid_metered=forbid_metered+new.must_backup*new.forbid_metered*(1-new.gateway_confirmed),
  os_pending=os_pending+new.must_backup*(1-new.gateway_confirmed)*(new.source_kind=1 AND new.wait_reason IN(0,4)),
  waiting_wifi=waiting_wifi+new.must_backup*(1-new.gateway_confirmed)*(new.wait_reason=10),

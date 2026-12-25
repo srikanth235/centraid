@@ -282,6 +282,19 @@ impl<'a> Restore<'a> {
             root: *root,
         })
     }
+    /// The records and every file the backup names, in bytes, from the two nodes at its top.
+    pub fn bytes(&self) -> Result<u64> {
+        let node = fetch_node(self.keys, self.store, &self.root.blob_set_root)?;
+        let Node::BlobSet(blobs) = Node::decode(&node)? else {
+            return Err(invariant("blob root does not name a blob set"));
+        };
+        Ok(self
+            .root
+            .page_size
+            .saturating_mul(self.root.page_count)
+            .saturating_add(blobs.stats.total_bytes))
+    }
+
     pub fn visit_range_batches(
         &self,
         visit: &mut dyn FnMut(u64, &[RecordsRef]) -> Result<()>,

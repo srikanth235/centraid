@@ -52,21 +52,9 @@ fn a_commit_that_edits_one_table_reports_that_table_only() {
 
     // `entity` too, and that is CORRECT rather than noise: a person is an entity
     // and its kind row, written in this commit, and a screen reading entities
-    // has to re-read. What must NOT be here is the search index, the write counter or a
-    // table this commit never touched.
-    assert!(
-        outcome.tables.contains(&"person".to_owned()),
-        "{:?}",
-        outcome.tables
-    );
-    assert!(
-        outcome
-            .tables
-            .iter()
-            .all(|table| table == "person" || table == "entity"),
-        "the census named a table the commit did not write: {:?}",
-        outcome.tables
-    );
+    // has to re-read. `search:person` tells an open search which kind's words changed. What must
+    // NOT be here is an index table, the write counter or a table this commit never touched.
+    assert_eq!(outcome.tables, ["entity", "person", "search:person"]);
     assert!(outcome.rows >= 1, "at least the inserted row was seen");
 
     // AND THE NEXT COMMIT STARTS FROM EMPTY. A hook left installed, or a

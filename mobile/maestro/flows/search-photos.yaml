@@ -9,7 +9,7 @@
 #
 # A photograph's cell is `tile/<asset id>` (`crates/screens/tests/rooms/photos_library.txt`); the room's
 # search field is `search` and its close key `search/close`.
-appId: dev.centraid.Centraid
+appId: org.centraid.Centraid
 name: search-photos
 ---
 - evalScript: ${output.run = 'maestro-' + Date.now()}

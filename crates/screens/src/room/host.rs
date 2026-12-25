@@ -29,6 +29,8 @@ enum UndoRecord {
         heads: Vec<(String, Option<i64>)>,
     },
     Restore(Vec<(String, i64, i64)>),
+    /// Several steps the member took as one, in the order they were taken.
+    Many(Vec<UndoRecord>),
 }
 
 pub struct RoomRuntime {
@@ -39,7 +41,9 @@ pub struct RoomRuntime {
     vault: Mutex<Option<VaultBinding>>,
     platform: Mutex<String>,
     biometry: Mutex<String>,
+    no_camera: AtomicBool,
     first_weekday: AtomicU32,
+    currency: Mutex<String>,
     photo_delete_supported: AtomicBool,
     time_zone: Mutex<Option<String>>,
     facts: Mutex<Option<wire::RoomDeviceFacts>>,
@@ -64,7 +68,9 @@ impl RoomRuntime {
             vault: Mutex::new(None),
             platform: Mutex::new(String::new()),
             biometry: Mutex::new(String::new()),
+            no_camera: AtomicBool::new(false),
             first_weekday: AtomicU32::new(1),
+            currency: Mutex::new(String::new()),
             photo_delete_supported: AtomicBool::new(false),
             time_zone: Mutex::new(None),
             facts: Mutex::new(None),
@@ -238,6 +244,39 @@ fn inverse_input(
     serde_json::Value::Object(result)
 }
 
+/// The inverse for the changed items that got no version of their own, when others did: a tag
+/// taken off a note edits its words, and off a photo it does not.
+fn unversioned_inverse(
+    inverse: &ActionDecl,
+    act_input: &serde_json::Value,
+    output: &serde_json::Value,
+    restored: &[serde_json::Value],
+) -> Option<UndoRecord> {
+    if restored.is_empty() || !inverse.input.iter().any(|field| field.name == "ids") {
+        return None;
+    }
+    let restored: BTreeSet<&str> = restored
+        .iter()
+        .filter_map(|item| item.get("id")?.as_str())
+        .collect();
+    let rest: Vec<&serde_json::Value> = output
+        .get("changed_ids")?
+        .as_array()?
+        .iter()
+        .filter(|id| id.as_str().is_some_and(|id| !restored.contains(id)))
+        .collect();
+    if rest.is_empty() {
+        return None;
+    }
+    let mut input = inverse_input(inverse, act_input, output);
+    input["ids"] = serde_json::json!(rest);
+    Some(UndoRecord::Pair {
+        command: inverse.command.to_owned(),
+        input,
+        heads: Vec::new(),
+    })
+}
+
 fn restore_many_receipts(
     output: &serde_json::Value,
 ) -> (
@@ -300,24 +339,8 @@ fn latest_revision(
             &centraid_domain::apps::entity::REVISION_HEAD,
             &centraid_domain::read::Args::new().text("id", entity_id),
         )
-        .map_err(|error| Refused(error.to_string()))?;
+        .map_err(Refused::unread)?;
     Ok(answer.rows.first().map(|row| row.seq))
-}
-
-/// The title a toast names one record by, while it is live; `None` for none or an untitled one.
-fn live_title(ctx: &dyn RoomCtx, entity_id: &str) -> Option<String> {
-    let reader = ctx.reader().ok()?;
-    reader
-        .run(
-            &centraid_domain::apps::entity::META_BY_ID,
-            &centraid_domain::read::Args::new().text("id", entity_id),
-        )
-        .ok()?
-        .rows
-        .into_iter()
-        .next()
-        .map(|row| row.title)
-        .filter(|title| !title.trim().is_empty())
 }
 
 impl CtxDoor<'_> {
@@ -334,6 +357,7 @@ impl CtxDoor<'_> {
         command: &str,
         input: &serde_json::Value,
     ) -> std::result::Result<centraid_vault::commands::CommandOutcome, Refused> {
+        dev_fail("save")?;
         Self::settle(self.ctx.command(command, input, &self.key()))
     }
 
@@ -358,6 +382,48 @@ impl CtxDoor<'_> {
     ) -> std::result::Result<serde_json::Value, Refused> {
         self.run_command_outcome(command, input)
             .map(|outcome| outcome.output)
+    }
+}
+
+/// A debug build run with `CENTRAID_DEV_FAIL=read` or `=save` refuses every read or save, so a
+/// screen's failure can be looked at on a phone.
+fn dev_fail(what: &str) -> std::result::Result<(), Refused> {
+    if cfg!(debug_assertions) && std::env::var("CENTRAID_DEV_FAIL").is_ok_and(|asked| asked == what)
+    {
+        return Err(Refused(words::act_refused(Locale::En)));
+    }
+    Ok(())
+}
+
+impl CtxDoor<'_> {
+    fn unchanged_since(&self, record: &UndoRecord) -> std::result::Result<(), Refused> {
+        if let UndoRecord::Pair { heads, .. } = record {
+            for (id, expected) in heads {
+                // A failed revision read is not evidence that the row still matches the
+                // command's receipt. Propagate the refusal so the inverse remains available.
+                if latest_revision(self.ctx, id)? != *expected {
+                    return Err(Refused(words::act_changed_since(Locale::En)));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn take_back(&self, record: &UndoRecord) -> std::result::Result<(), Refused> {
+        match record {
+            UndoRecord::Pair { command, input, .. } => self.run_command(command, input).map(|_| ()),
+            UndoRecord::Restore(pairs) => self
+                .run_command(
+                    "history.restore_many",
+                    &serde_json::json!({
+                        "items": pairs.iter().rev().map(|(id, seq, version)| {
+                            serde_json::json!({ "id": id, "seq": seq, "expected_rev": version })
+                        }).collect::<Vec<_>>()
+                    }),
+                )
+                .map(|_| ()),
+            UndoRecord::Many(steps) => steps.iter().rev().try_for_each(|step| self.take_back(step)),
+        }
     }
 }
 
@@ -388,6 +454,18 @@ impl Door for CtxDoor<'_> {
             && super::follow::status(self, "camera_roll").is_none_or(|status| {
                 status.blocked == wire::FollowGrant::Unspecified as i32 && !status.incomplete
             })
+    }
+
+    fn currency(&self) -> String {
+        self.runtime
+            .currency
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn has_camera(&self) -> bool {
+        !self.runtime.no_camera.load(Ordering::Acquire)
     }
 
     fn first_weekday(&self) -> u32 {
@@ -499,6 +577,32 @@ impl Door for CtxDoor<'_> {
         self.ctx.locker_lock().map_err(|error| Refused::of(&error))
     }
 
+    fn locker_import_read(
+        &self,
+        path: &std::path::Path,
+        name: &str,
+    ) -> std::result::Result<(), Refused> {
+        self.ctx
+            .locker_import_read(path, name)
+            .map_err(|error| Refused::of(&error))
+    }
+
+    fn locker_import_preview(
+        &self,
+    ) -> Option<std::sync::Arc<centraid_core::locker_import::ImportPreview>> {
+        self.ctx.locker_import_preview()
+    }
+
+    fn locker_import_add(&self) -> std::result::Result<Done, Refused> {
+        let input = self
+            .ctx
+            .locker_import_sealed()
+            .map_err(|error| Refused::of(&error))?;
+        let done = self.act(&Act::new("locker.import", input))?;
+        self.ctx.locker_import_forget();
+        Ok(done)
+    }
+
     fn locker_reveal_field(
         &self,
         item_id: &str,
@@ -530,14 +634,22 @@ impl Door for CtxDoor<'_> {
             .map_err(|error| Refused::of(&error))
     }
 
+    fn live_state(&self, id: &str) -> std::result::Result<serde_json::Value, Refused> {
+        self.ctx
+            .live_state(id)
+            .map_err(|error| Refused::unread(&error))
+    }
+
     fn locker_earlier_preview(
         &self,
         item_id: &str,
         seq: i64,
+        against: Option<i64>,
     ) -> std::result::Result<super::door::LockerEarlierPreview, Refused> {
         self.ctx
-            .locker_earlier_preview(item_id, seq)
+            .locker_earlier_preview(item_id, seq, against)
             .map(|preview| super::door::LockerEarlierPreview {
+                added: preview.added,
                 title: preview.title,
                 item_type: preview.item_type,
                 fields: preview
@@ -553,6 +665,7 @@ impl Door for CtxDoor<'_> {
                         value: field.value,
                         revealable: field.revealable,
                         changed: field.changed,
+                        gone: field.gone,
                     })
                     .collect(),
                 passkeys: preview
@@ -583,21 +696,13 @@ impl Door for CtxDoor<'_> {
 
     fn act(&self, act: &Act) -> std::result::Result<Done, Refused> {
         let decl = decl_of(&act.name).ok_or_else(|| Refused(words::act_refused(Locale::En)))?;
-        let only_id = act
-            .input
-            .get("ids")
-            .and_then(serde_json::Value::as_array)
-            .filter(|ids| ids.len() == 1)
-            .and_then(|ids| ids[0].as_str())
-            .map(str::to_owned);
-        let trashed_title = (decl.verb == "trash" && (act.back || act.replace.is_some()))
-            .then(|| {
-                only_id.as_deref().and_then(|id| {
-                    super::health::name_of(self, id).or_else(|| live_title(self.ctx, id))
-                })
-            })
-            .flatten();
+        let subject = if act.quiet {
+            super::acted::Subject::told(decl, &act.input)
+        } else {
+            super::acted::Subject::read(self, decl, &act.input)
+        };
         let outcome = if act.quiet {
+            dev_fail("save")?;
             Self::settle(
                 self.ctx
                     .autosave_command(decl.command, &act.input, &self.key()),
@@ -722,7 +827,15 @@ impl Door for CtxDoor<'_> {
                     let updated_report = output
                         .get("updated_items")
                         .and_then(serde_json::Value::as_array);
-                    let mut restore_items = if let Some(items) = updated_report {
+                    // A command that takes itself back and says what it replaced also wrote outside the
+                    // record, where a revision does not reach.
+                    let by_receipt = decl.command == inverse.command
+                        && output
+                            .get("replaced")
+                            .is_some_and(serde_json::Value::is_object);
+                    let mut restore_items = if by_receipt {
+                        Vec::new()
+                    } else if let Some(items) = updated_report {
                         items
                             .iter()
                             .filter_map(|item| {
@@ -772,6 +885,13 @@ impl Door for CtxDoor<'_> {
                     let created_report = output
                         .get("created_items")
                         .and_then(serde_json::Value::as_array);
+                    let untouched = |id: &str| {
+                        let settled = settled_by_id.get(id).filter(|settled| settled.created)?;
+                        Some(serde_json::json!({
+                            "id": id,
+                            "expected_rev": settled.edit_version,
+                        }))
+                    };
                     let created_items =
                         if !matches!(inverse.command, "entity.trash" | "entity.purge") {
                             Vec::new()
@@ -780,10 +900,7 @@ impl Door for CtxDoor<'_> {
                                 .iter()
                                 .filter_map(|item| {
                                     let id = item.get("id")?.as_str()?;
-                                    settled_by_id
-                                        .get(id)
-                                        .is_some_and(|settled| settled.created)
-                                        .then(|| serde_json::json!({"id": id, "expected_rev": 0}))
+                                    untouched(id)
                                 })
                                 .collect::<Vec<_>>()
                         } else {
@@ -801,12 +918,7 @@ impl Door for CtxDoor<'_> {
                                     serde_json::Value::String(id) => vec![id.clone()],
                                     _ => Vec::new(),
                                 })
-                                .filter(|id| {
-                                    settled_by_id
-                                        .get(id.as_str())
-                                        .is_some_and(|settled| settled.created)
-                                })
-                                .map(|id| serde_json::json!({"id": id, "expected_rev": 0}))
+                                .filter_map(|id| untouched(&id))
                                 .collect::<Vec<_>>()
                         };
                     let statement_layouts = output
@@ -822,6 +934,8 @@ impl Door for CtxDoor<'_> {
                         || !measurements.is_empty()
                         || !budgets.is_empty()
                     {
+                        let rest =
+                            unversioned_inverse(inverse, &act.input, &output, &restore_items);
                         let mut input = serde_json::Map::new();
                         if !restore_items.is_empty() {
                             input.insert(
@@ -858,10 +972,14 @@ impl Door for CtxDoor<'_> {
                         if !budgets.is_empty() {
                             input.insert("budgets".to_owned(), serde_json::Value::Array(budgets));
                         }
-                        Some(UndoRecord::Pair {
+                        let restore = UndoRecord::Pair {
                             command: "history.restore_many".to_owned(),
                             input: serde_json::Value::Object(input),
                             heads: Vec::new(),
+                        };
+                        Some(match rest {
+                            Some(rest) => UndoRecord::Many(vec![rest, restore]),
+                            None => restore,
                         })
                     } else {
                         let input = inverse_input(inverse, &act.input, &output);
@@ -909,6 +1027,7 @@ impl Door for CtxDoor<'_> {
                             serde_json::json!({
                                 "id": entity.id,
                                 "expected_rev": 0,
+                                "erase": true,
                             })
                         })
                         .collect::<Vec<_>>();
@@ -949,32 +1068,44 @@ impl Door for CtxDoor<'_> {
                 |generation| Some(generation.saturating_add(1)),
             );
         }
-        let named = |template: String, title: Option<String>, generic: String| {
-            title.map_or(generic, |title| {
-                crate::strings::fill(&template, &[("title", &title)])
-            })
-        };
-        let sentence = match decl.verb {
-            "trash" => named(
-                crate::strings::shared::trash_moved(Locale::En),
-                trashed_title,
-                words::act_trashed(Locale::En),
-            ),
-            "restore" => named(
-                crate::strings::shared::trash_restored(Locale::En),
-                only_id.as_deref().filter(|_| act.back).and_then(|id| {
-                    super::health::name_of(self, id).or_else(|| live_title(self.ctx, id))
-                }),
-                words::act_restored(Locale::En),
-            ),
-            _ => words::act_done(Locale::En),
-        };
+        let sentence = super::acted::sentence(self, decl, subject, &act.input, &output);
         Ok(Done {
             sentence,
             undo,
             supersedes_undo,
             output: Some(output),
         })
+    }
+
+    fn act_together(&self, acts: &[Act]) -> std::result::Result<bool, Refused> {
+        let mut steps = Vec::new();
+        for act in acts {
+            match self.act(act) {
+                Ok(done) if done.undo => steps.extend(
+                    self.runtime
+                        .last
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .take(),
+                ),
+                Ok(_) => {}
+                Err(refused) => {
+                    while let Some(step) = steps.pop() {
+                        let _ = self.take_back(&step);
+                    }
+                    return Err(refused);
+                }
+            }
+        }
+        let undo = !steps.is_empty();
+        if undo {
+            *self
+                .runtime
+                .last
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(UndoRecord::Many(steps));
+        }
+        Ok(undo)
     }
 
     fn undo(&self) -> std::result::Result<Done, Refused> {
@@ -987,38 +1118,20 @@ impl Door for CtxDoor<'_> {
         let Some(record) = record else {
             return Err(Refused(words::act_refused(Locale::En)));
         };
-        let result = match &record {
-            UndoRecord::Pair {
-                command,
-                input,
-                heads,
-            } => {
-                let mut changed = false;
-                for (id, expected) in heads {
-                    // A failed revision read is not evidence that the row still matches the
-                    // command's receipt. Propagate the refusal so the inverse remains available.
-                    if latest_revision(self.ctx, id)? != *expected {
-                        changed = true;
-                        break;
-                    }
-                }
-                if changed {
-                    Err(Refused(words::act_changed_since(Locale::En)))
-                } else {
-                    self.run_command(command, input).map(|_| ())
-                }
-            }
-            UndoRecord::Restore(pairs) => self
-                .run_command(
-                    "history.restore_many",
-                    &serde_json::json!({
-                        "items": pairs.iter().rev().map(|(id, seq, version)| {
-                            serde_json::json!({ "id": id, "seq": seq, "expected_rev": version })
-                        }).collect::<Vec<_>>()
-                    }),
-                )
-                .map(|_| ()),
+        let mut steps = match record {
+            UndoRecord::Many(steps) => steps,
+            step => vec![step],
         };
+        // Every step is checked before any is taken back, so a changed record leaves all of them.
+        let mut result = steps.iter().try_for_each(|step| self.unchanged_since(step));
+        while result.is_ok()
+            && let Some(step) = steps.pop()
+        {
+            result = self.take_back(&step);
+            if result.is_err() {
+                steps.push(step);
+            }
+        }
         if let Err(refused) = result {
             let mut last = self
                 .runtime
@@ -1026,7 +1139,10 @@ impl Door for CtxDoor<'_> {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             if last.is_none() {
-                *last = Some(record);
+                *last = match steps.len() {
+                    0 | 1 => steps.pop(),
+                    _ => Some(UndoRecord::Many(steps)),
+                };
             }
             return Err(refused);
         }
@@ -1115,6 +1231,7 @@ impl Door for CtxDoor<'_> {
     }
 
     fn reader(&self) -> std::result::Result<centraid_domain::read::Reader, Refused> {
+        dev_fail("read")?;
         self.ctx.reader().map_err(|error| Refused::of(&error))
     }
 
@@ -1170,10 +1287,11 @@ impl RoomHost for RoomRuntime {
         // Locker's idle lock fires inside the core when it is next asked; when that ask is this
         // request, forget what Locker rooms revealed before anything is drawn.
         let epoch = ctx.locker_epoch();
-        if !ctx.locker_unlocked() && ctx.locker_epoch() != epoch {
+        let locked_itself = !ctx.locker_unlocked() && ctx.locker_epoch() != epoch;
+        if locked_itself {
             rooms.forget_locker_reveals(&door);
         }
-        let shown = match &request.kind {
+        let mut shown = match &request.kind {
             Some(K::Open(open)) => {
                 if !open.platform.is_empty() {
                     open.platform.clone_into(
@@ -1184,10 +1302,16 @@ impl RoomHost for RoomRuntime {
                             && open.photo_delete_supported,
                         Ordering::Release,
                     );
+                    self.no_camera.store(open.no_camera, Ordering::Release);
                 }
                 if (1..=7).contains(&open.first_weekday) {
                     self.first_weekday
                         .store(open.first_weekday, Ordering::Release);
+                }
+                if centraid_domain::money::currency_name(&open.currency).is_some() {
+                    open.currency.clone_into(
+                        &mut self.currency.lock().unwrap_or_else(PoisonError::into_inner),
+                    );
                 }
                 if !open.biometry.is_empty() {
                     open.biometry.clone_into(
@@ -1242,10 +1366,14 @@ impl RoomHost for RoomRuntime {
             Some(K::Lifecycle(lifecycle)) => {
                 match wire::room_lifecycle::Phase::try_from(lifecycle.phase).ok() {
                     Some(wire::room_lifecycle::Phase::Background) => {
+                        ctx.locker_import_forget();
                         rooms.background(&door, || ctx.locker_lock())
                     }
                     Some(wire::room_lifecycle::Phase::Foreground) => {
                         rooms.returned(&door, || ctx.locker_lock())
+                    }
+                    Some(wire::room_lifecycle::Phase::Idle) if !ctx.locker_unlocked() => {
+                        rooms.lock_locker(&door)
                     }
                     _ => Vec::new(),
                 }
@@ -1256,6 +1384,12 @@ impl RoomHost for RoomRuntime {
                 });
             }
         };
+        if locked_itself && matches!(&request.kind, Some(K::Facts(_) | K::Progress(_))) {
+            shown.extend(rooms.lock_locker(&door));
+        }
+        if !rooms.reviews_an_import() {
+            ctx.locker_import_forget();
+        }
         let effects = rooms.take_effects();
         if effects.iter().any(|effect| {
             effect.kind.as_ref().is_some_and(
@@ -1268,9 +1402,6 @@ impl RoomHost for RoomRuntime {
     }
 
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]) {
-        if tables.iter().any(|s| super::rooms::invalidates_search(s)) {
-            ctx.search_invalidate();
-        }
         let door = CtxDoor { ctx, runtime: self };
         let (shown, effects) = {
             let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1340,6 +1471,7 @@ fn response(
             .collect(),
         effects,
         secure_epoch,
+        locks_in_ms: ctx.locker_locks_in_ms(),
     }
 }
 

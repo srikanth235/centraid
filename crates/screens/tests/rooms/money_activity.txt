@@ -1,46 +1,48 @@
 room app_place key="money"
   header title="Money"
+    key menu sym="MoreHoriz" "More" #key/menu
+      menu #menu
+        section
+          item "Select" #menu/select
     key add sym="Plus" "New transaction" #key/add
-    filter clear=#filter/clear
+    filter clear=#filter/clear show="Show 5"
       menu #money/filter
-        section
-          item "Select" #filter/select
-        section
-          item "Filter" chevron opens_filters #filter/open
       menu title="Filter" sheet #filter/sheet
         section "Show"
-          item "Uncategorized" #filter/uncategorized
+          item "No category" #filter/uncategorized
           item "Pending" #filter/pending
+          item "Transfers" #filter/transfers
         section "Account"
           item "All accounts" checked #filter/account/all
           item "Checking" #filter/account/01900000-0000-7000-8000-000000000101
           item "Savings" #filter/account/01900000-0000-7000-8000-000000000102
         section "Category"
           item "All categories" checked #filter/category/all
-          item "Clothes and household" #filter/category/category:shopping.general
+        section "Food"
           item "Dining out" #filter/category/category:food.dining
-          item "Entertainment and travel" #filter/category/category:fun.entertainment
-          item "Fees and taxes" #filter/category/category:fees
-          item "Food" #filter/category/category:food
-          item "Fuel" #filter/category/category:transport.fuel
-          item "Fun and travel" #filter/category/category:fun
-          item "Groceries" #filter/category/01900000-0000-7000-8000-000000000201
           item "Groceries" #filter/category/category:food.groceries
-          item "Health" #filter/category/category:health
+        section "Fun and travel"
+          item "Entertainment and travel" #filter/category/category:fun.entertainment
+          item "Subscriptions" #filter/category/category:fun.subscriptions
+        section "Health"
           item "Health care" #filter/category/category:health.care
+        section "Housing"
           item "Home and repairs" #filter/category/category:housing.home
-          item "Housing" #filter/category/category:housing
-          item "Income" #filter/category/category:income
+          item "Rent or mortgage" #filter/category/category:housing.rent
+        section "Income"
           item "Other income" #filter/category/category:income.other
           item "Pay" #filter/category/category:income.pay
+        section "Shopping"
+          item "Clothes and household" #filter/category/category:shopping.general
+        section "Transport"
+          item "Fuel" #filter/category/category:transport.fuel
+          item "Transit and rideshare" #filter/category/category:transport.transit
+        section "Utilities"
           item "Phone and internet" #filter/category/category:utilities.phone
           item "Power, gas and water" #filter/category/category:utilities.bills
-          item "Rent or mortgage" #filter/category/category:housing.rent
-          item "Shopping" #filter/category/category:shopping
-          item "Subscriptions" #filter/category/category:fun.subscriptions
-          item "Transit and rideshare" #filter/category/category:transport.transit
-          item "Transport" #filter/category/category:transport
-          item "Utilities" #filter/category/category:utilities
+        section "No group"
+          item "Fees and taxes" #filter/category/category:fees
+          item "Groceries" #filter/category/01900000-0000-7000-8000-000000000201
   band home=#band/home search=#band/search more=#band/more
     tab "Activity" sym="ListDots" selected #tab/activity
     tab "Spending" sym="Pie" #tab/spending
@@ -48,16 +50,9 @@ room app_place key="money"
     menu title="Money" sheet #band/more/menu
       section
         item "Accounts" secondary="Balances and statement checks" sym="Card" chevron #more/accounts
-        item "Categories" secondary="Groups and categories" sym="Tag" chevron #more/categories
-        item "Rules" secondary="Name and file rows" sym="Lines" chevron #more/rules
-        item "Budgets" secondary="Monthly plans by category" sym="BarChart2" chevron #more/budgets
-        item "Recurring" secondary="Bills and income that repeat" sym="Repeat" chevron #more/recurring
-        item "Transfers" secondary="Moves between your accounts" sym="Transfer" chevron #more/transfers
-        item "New transaction" secondary="Enter one by hand" sym="Plus" chevron #more/new-txn
-        item "Match lines" secondary="Pair statement lines with entries" sym="ListDots" chevron #more/match-lines
-        item "Match dismissals" secondary="Pairs you turned down" sym="X" chevron #more/dismissals
-        item "Import statement" secondary="CSV, OFX or QFX" sym="Download" chevron #more/import-csv
-        item "Export" secondary="Transactions as a spreadsheet" sym="Upload" chevron #more/export
+        item "Categories and rules" secondary="How payments are filed" sym="Tag" chevron #more/categories-rules
+        item "Budgets and recurring" secondary="Monthly plans and repeats" sym="BarChart2" chevron #more/plans
+        item "Import and export" secondary="Statements in, spreadsheet out" sym="Download" chevron #more/import-export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     choice link "Month" #month
@@ -73,53 +68,74 @@ room app_place key="money"
       option "February 2026" id="2026-02"
       option "January 2026" id="2026-01"
       option "December 2025" id="2025-12"
-    figure "Spent in November" "$84.50" trailing="4 days left"
+    figure "Spent in November" "$84.50"
       column "In" "$4,200.00"
       column "Out" "$84.50"
       column "Net" "+$4,115.50" tone=net
+    row #review-banner "To review" mark=initials:2/state.amber a11y="2 to review"
     figure caption="Monthly totals count posted entries. Daily totals include pending entries." bare
-    section #section/activity/2026-11-24 "Tue 24 November" count="-$84.50" style=day
+    section #section/activity/2026-11-24 "Tuesday 24 November" count="-$84.50" style=day
       row #row/01900000-0000-7000-8000-000000000301 "Market Fresh" meta="Groceries · Checking" trailing="-$84.50" mark=glyph:Tag/tinted chips_inline swipe="Move to trash" #row/01900000-0000-7000-8000-000000000301/trash
         menu #row/01900000-0000-7000-8000-000000000301/menu
           section
-            item "Open" #row/01900000-0000-7000-8000-000000000301/menu/open
-            item "Edit" #row/01900000-0000-7000-8000-000000000301/menu/edit
-            item "Star" #row/01900000-0000-7000-8000-000000000301/menu/star
-            item "Select" #row/01900000-0000-7000-8000-000000000301/menu/select
-            item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000301/menu/trash
-    section #section/activity/2026-11-20 "Fri 20 November" count="-$24.00" style=day
-      row #row/01900000-0000-7000-8000-000000000303 "Corner Cafe" meta="Checking" trailing="-$24.00" chips="No category":warning,"Pending":warning mark=initials:C/round chips_inline pending swipe="Move to trash" #row/01900000-0000-7000-8000-000000000303/trash
+            item "Share" sym="Share" #row/01900000-0000-7000-8000-000000000301/menu/share
+            item "Star" sym="Star" #row/01900000-0000-7000-8000-000000000301/menu/star
+            item "Tag" sym="Tag" #row/01900000-0000-7000-8000-000000000301/menu/tag
+            item "Link to…" sym="Link" #row/01900000-0000-7000-8000-000000000301/menu/link-to
+            item "Link transfer" sym="Transfer" #row/01900000-0000-7000-8000-000000000301/menu/transfer
+            item "History" sym="History" #row/01900000-0000-7000-8000-000000000301/menu/versions
+            item "Select" sym="CheckCircle" #row/01900000-0000-7000-8000-000000000301/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #row/01900000-0000-7000-8000-000000000301/menu/trash
+    section #section/activity/2026-11-20 "Friday 20 November" count="-$24.00" style=day
+      row #row/01900000-0000-7000-8000-000000000303 "Corner Cafe" meta="Checking" trailing="-$24.00" chips="No category":warning,"Pending":warning mark=initials:C chips_inline pending swipe="Move to trash" #row/01900000-0000-7000-8000-000000000303/trash
         menu #row/01900000-0000-7000-8000-000000000303/menu
           section
-            item "Open" #row/01900000-0000-7000-8000-000000000303/menu/open
-            item "Edit" #row/01900000-0000-7000-8000-000000000303/menu/edit
-            item "Star" #row/01900000-0000-7000-8000-000000000303/menu/star
-            item "Select" #row/01900000-0000-7000-8000-000000000303/menu/select
-            item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000303/menu/trash
-    section #section/activity/2026-11-15 "Sun 15 November" count="+$4,200.00" style=day
-      row #row/01900000-0000-7000-8000-000000000302 "Payroll" meta="Checking" trailing="+$4,200.00":net chips="No category":warning mark=initials:P/round chips_inline swipe="Move to trash" #row/01900000-0000-7000-8000-000000000302/trash
+            item "Share" sym="Share" #row/01900000-0000-7000-8000-000000000303/menu/share
+            item "Star" sym="Star" #row/01900000-0000-7000-8000-000000000303/menu/star
+            item "Tag" sym="Tag" #row/01900000-0000-7000-8000-000000000303/menu/tag
+            item "Link to…" sym="Link" #row/01900000-0000-7000-8000-000000000303/menu/link-to
+            item "Link transfer" sym="Transfer" #row/01900000-0000-7000-8000-000000000303/menu/transfer
+            item "History" sym="History" #row/01900000-0000-7000-8000-000000000303/menu/versions
+            item "Select" sym="CheckCircle" #row/01900000-0000-7000-8000-000000000303/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #row/01900000-0000-7000-8000-000000000303/menu/trash
+    section #section/activity/2026-11-15 "Sunday 15 November" count="+$4,200.00" style=day
+      row #row/01900000-0000-7000-8000-000000000302 "Payroll" meta="Checking" trailing="+$4,200.00":net chips="No category":warning mark=initials:P chips_inline swipe="Move to trash" #row/01900000-0000-7000-8000-000000000302/trash
         menu #row/01900000-0000-7000-8000-000000000302/menu
           section
-            item "Open" #row/01900000-0000-7000-8000-000000000302/menu/open
-            item "Edit" #row/01900000-0000-7000-8000-000000000302/menu/edit
-            item "Star" #row/01900000-0000-7000-8000-000000000302/menu/star
-            item "Select" #row/01900000-0000-7000-8000-000000000302/menu/select
-            item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000302/menu/trash
-    section #section/activity/2026-11-10 "Tue 10 November" style=day
+            item "Share" sym="Share" #row/01900000-0000-7000-8000-000000000302/menu/share
+            item "Star" sym="Star" #row/01900000-0000-7000-8000-000000000302/menu/star
+            item "Tag" sym="Tag" #row/01900000-0000-7000-8000-000000000302/menu/tag
+            item "Link to…" sym="Link" #row/01900000-0000-7000-8000-000000000302/menu/link-to
+            item "Link transfer" sym="Transfer" #row/01900000-0000-7000-8000-000000000302/menu/transfer
+            item "History" sym="History" #row/01900000-0000-7000-8000-000000000302/menu/versions
+            item "Select" sym="CheckCircle" #row/01900000-0000-7000-8000-000000000302/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #row/01900000-0000-7000-8000-000000000302/menu/trash
+    section #section/activity/2026-11-10 "Tuesday 10 November" style=day
       row #row/01900000-0000-7000-8000-000000000305 "Transfer from Checking" meta="Transfer · not counted as spending" trailing="$500.00" mark=glyph:Transfer/tinted dimmed chips_inline swipe="Move to trash" #row/01900000-0000-7000-8000-000000000305/trash
         menu #row/01900000-0000-7000-8000-000000000305/menu
           section
-            item "Open" #row/01900000-0000-7000-8000-000000000305/menu/open
-            item "Edit" #row/01900000-0000-7000-8000-000000000305/menu/edit
-            item "Star" #row/01900000-0000-7000-8000-000000000305/menu/star
-            item "Select" #row/01900000-0000-7000-8000-000000000305/menu/select
-            item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000305/menu/trash
+            item "Share" sym="Share" #row/01900000-0000-7000-8000-000000000305/menu/share
+            item "Star" sym="Star" #row/01900000-0000-7000-8000-000000000305/menu/star
+            item "Tag" sym="Tag" #row/01900000-0000-7000-8000-000000000305/menu/tag
+            item "Link to…" sym="Link" #row/01900000-0000-7000-8000-000000000305/menu/link-to
+            item "Unlink transfer" sym="Transfer" #row/01900000-0000-7000-8000-000000000305/menu/transfer
+            item "History" sym="History" #row/01900000-0000-7000-8000-000000000305/menu/versions
+            item "Select" sym="CheckCircle" #row/01900000-0000-7000-8000-000000000305/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #row/01900000-0000-7000-8000-000000000305/menu/trash
       row #row/01900000-0000-7000-8000-000000000304 "Transfer to Savings" meta="Transfer · not counted as spending" trailing="$500.00" mark=glyph:Transfer/tinted dimmed chips_inline swipe="Move to trash" #row/01900000-0000-7000-8000-000000000304/trash
         menu #row/01900000-0000-7000-8000-000000000304/menu
           section
-            item "Open" #row/01900000-0000-7000-8000-000000000304/menu/open
-            item "Edit" #row/01900000-0000-7000-8000-000000000304/menu/edit
-            item "Star" #row/01900000-0000-7000-8000-000000000304/menu/star
-            item "Select" #row/01900000-0000-7000-8000-000000000304/menu/select
-            item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000304/menu/trash
+            item "Share" sym="Share" #row/01900000-0000-7000-8000-000000000304/menu/share
+            item "Star" sym="Star" #row/01900000-0000-7000-8000-000000000304/menu/star
+            item "Tag" sym="Tag" #row/01900000-0000-7000-8000-000000000304/menu/tag
+            item "Link to…" sym="Link" #row/01900000-0000-7000-8000-000000000304/menu/link-to
+            item "Unlink transfer" sym="Transfer" #row/01900000-0000-7000-8000-000000000304/menu/transfer
+            item "History" sym="History" #row/01900000-0000-7000-8000-000000000304/menu/versions
+            item "Select" sym="CheckCircle" #row/01900000-0000-7000-8000-000000000304/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #row/01900000-0000-7000-8000-000000000304/menu/trash
   search placeholder="Search transactions" #search

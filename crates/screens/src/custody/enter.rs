@@ -3,8 +3,9 @@
 //! One grid, three purposes:
 //!
 //! * **Restore**: a fresh install, or a phone told to restore first. The words
-//!   bring every vault back from the gateway whose pairing code is pasted (or
-//!   scanned) beside them. The control waits for both (#1080 A23).
+//!   bring every vault back from the gateway whose pairing code is typed (or
+//!   scanned) beside them. The control waits for both (#1080 A23), except when
+//!   this phone holds the vault already: its gateway needs no code (#1301).
 //! * **Rekey**: Locker's "needs your 24 words" wall, or pairing's NEEDS_WORDS.
 //!   The words go back to this phone's own vaults, which reopen keyed. The
 //!   origin names which door, and the body explains the words in that door's
@@ -36,11 +37,13 @@ use wire::{WordsEnterOrigin as Origin, WordsEnterPurpose as Purpose};
 
 use centraid_gateway::rules::payload::PairPayload;
 
-use super::door::{self, Judged, Verdict};
+use super::door::{self, Here, Judged, Source, Verdict};
 use super::enrollment::{Env, Job, Out, Progress, Refusal, Rekeyed, Restored, Runner};
 use super::keeper::{Absent, Keeper, KeeperSlot};
 use super::secrets::{VaultSecrets, WORDS};
+use crate::backup::{claim, states};
 use crate::kit::owner::{Answer, Leaving, NoPasscode, OwnerGate};
+use crate::pairing::laptop::{code_of, code_shown, is_text, ticket_of};
 use crate::room::blocks::{ROOM_A, ROOM_B, ROOM_C, ROOM_D, RoomProgress, courtyard, room_bar};
 use crate::screen::{Ctx, Screen};
 use crate::strings::{Locale, custody as words, fill};
@@ -96,7 +99,10 @@ enum Notice {
     /// The phrase's own verdict, when the words on screen have one worth saying.
     None,
     Unreachable,
+    WrongCode,
+    CodeNotFound,
     NothingHeld,
+    NewerHere,
     NotTaken,
     DidNotCheck,
     Refusal(Refusal),
@@ -105,6 +111,13 @@ enum Notice {
     /// The owner check's own sentence (`Enter::owner_line`).
     Owner,
 }
+
+/// The kinds that say what a vault holds. A Locker item is not one, and neither is what every new
+/// vault starts with.
+const SAID_KINDS: [&str; 10] = [
+    "photo", "note", "document", "person", "event", "task", "txn", "workout", "reading", "touch",
+];
+const SAID_AT_MOST: usize = 3;
 
 /// Why a restore stopped with nothing to take (`Phase::Stopped`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +128,8 @@ enum Stopped {
     Newer,
     /// A claim landed and the vault could not be kept here: restore again.
     Unfinished,
+    /// The backup is of another vault, and the one here may not go yet (`Enter::vault_here`).
+    First,
 }
 
 /// Which backup the member said yes to, and the consents that name it.
@@ -134,14 +149,19 @@ pub struct Enter {
     origin: Origin,
     /// The locale of the last event, for sentences made when an answer lands.
     locale: Locale,
-    /// The platform of the last event ("ios", "android"), for where a held key came from.
-    platform: String,
     started: bool,
     finished: bool,
     /// The seed question is still being read: nothing is drawn yet.
     loading: bool,
     cells: Vec<String>,
+    /// The word last typed in, by its place in `cells`: it is not judged while it may still grow.
+    typing_at: Option<usize>,
+    /// The code as its boxes hold it, or the pairing text a QR code carried.
     endpoint: String,
+    /// What this phone already has for the key in hand.
+    here: Here,
+    /// The member asked to type a code although this phone knows the device.
+    code_wanted: bool,
     /// The backup device by the name the last answer gave it; the pairing code names it when
     /// it holds the name itself.
     device: Option<String>,
@@ -162,15 +182,19 @@ pub struct Enter {
     /// The vaults whose copy here holds changes no backup has, while the member decides
     /// (drawn as `Phase::Offer`, with "Replace anyway"); empty otherwise (#1301).
     unsent: Vec<door::UnsentAt>,
+    /// The vault here, when the backup is of another one: asked about (drawn as `Phase::Offer`), or
+    /// the reason the restore stopped (#1301).
+    vault_here: Option<Box<wire::VaultHere>>,
+    /// The vault here the member agreed to have removed, for this restore only.
+    replacing: Option<String>,
+    /// When the older backup the member said yes to was taken, to date the question after it.
+    older_ms: Option<i64>,
     /// The yes this restore already has to an older or unproven backup. Replace anyway goes ahead
     /// with it: without it the core asks that question again, and the two stops never end.
     agreed: Option<Agreed>,
     /// The member's zone and clock, as the last event said, for dating the offer.
     zone: String,
     cycle: crate::kit::civil::HourCycle,
-    /// A held-seed restore: the name of each vault on its own words it will
-    /// also ask for (R-1047-E18).
-    held_keys: Vec<String>,
     /// The owner check a restore asks first; a brand-new phone may have no
     /// passcode, so it warns and goes ahead.
     gate: OwnerGate,
@@ -221,12 +245,14 @@ impl Enter {
             },
             origin,
             locale: Locale::En,
-            platform: String::new(),
             started: false,
             finished: false,
             loading: false,
             cells: blank_cells(),
+            typing_at: None,
             endpoint: String::new(),
+            here: Here::default(),
+            code_wanted: false,
             device: None,
             camera: false,
             verdict: None,
@@ -236,10 +262,12 @@ impl Enter {
             offers: Vec::new(),
             unproven: Vec::new(),
             unsent: Vec::new(),
+            vault_here: None,
+            replacing: None,
+            older_ms: None,
             agreed: None,
             zone: String::new(),
             cycle: crate::kit::civil::HourCycle::default(),
-            held_keys: Vec::new(),
             gate: OwnerGate::default(),
             going: None,
             owner_line: String::new(),
@@ -260,6 +288,20 @@ impl Enter {
         self.purpose != Purpose::Rekey || self.offer_restore
     }
 
+    /// The device a restore can reach with the key alone, unless the member wants a code.
+    fn known(&self) -> Option<&str> {
+        self.here.device.as_deref().filter(|_| !self.code_wanted)
+    }
+
+    fn scanned(&self) -> bool {
+        is_text(&self.endpoint)
+    }
+
+    /// Whether there is a device to ask: one this phone knows, a scanned code or all 8 characters.
+    fn device_ready(&self) -> bool {
+        self.known().is_some() || self.scanned() || code_of(&self.endpoint).is_some()
+    }
+
     /// The core called exactly these words a phrase.
     fn valid(&self) -> bool {
         self.verdict
@@ -277,7 +319,7 @@ impl Enter {
             keeper,
         };
         let progress = self.runner.begin(job, &env);
-        self.progressed(progress)
+        self.progressed(progress, ctx)
     }
 
     fn answered(&mut self, result: &wire::EffectResult, ctx: &Ctx) -> Vec<wire::Effect> {
@@ -290,7 +332,7 @@ impl Enter {
             keeper,
         };
         match self.runner.answered(result, &env) {
-            Some(progress) => self.progressed(progress),
+            Some(progress) => self.progressed(progress, ctx),
             None => Vec::new(),
         }
     }
@@ -305,24 +347,24 @@ impl Enter {
             keeper,
         };
         match self.runner.off_thread(done, &env) {
-            Some(progress) => self.progressed(progress),
+            Some(progress) => self.progressed(progress, ctx),
             None => Vec::new(),
         }
     }
 
-    fn progressed(&mut self, progress: Progress) -> Vec<wire::Effect> {
+    fn progressed(&mut self, progress: Progress, ctx: &Ctx) -> Vec<wire::Effect> {
         if let Some(out) = progress.out {
             // A late answer to a screen that was left changes nothing.
             if !self.finished {
-                self.job_done(out);
+                self.job_done(out, ctx);
             }
         }
         progress.effects
     }
 
-    fn job_done(&mut self, out: Out) {
+    fn job_done(&mut self, out: Out, ctx: &Ctx) {
         match out {
-            Out::Done => self.opened(),
+            Out::Done => self.opened(ctx),
             Out::Restored(outcome) => self.restored(outcome),
             Out::Rekeyed(outcome) => self.rekeyed(outcome),
             _ => {}
@@ -332,8 +374,9 @@ impl Enter {
     /// A RESTORE OPENED WHILE A SEED IS HELD RESTORES FROM IT. iCloud Keychain,
     /// or Block Store inside Android's setup wizard, may have put the key on
     /// this phone before the app first ran. A vault on its own words the
-    /// keychain carried counts as held too (R-1047-E18).
-    fn opened(&mut self) {
+    /// keychain carried counts as held too (R-1047-E18). The key of a vault that never had a backup
+    /// device opens none, so there the member types the key of the backup they want.
+    fn opened(&mut self, ctx: &Ctx) {
         if !self.loading {
             return;
         }
@@ -342,12 +385,13 @@ impl Enter {
             self.notice = Notice::Refusal(Refusal::StoreUnavailable);
             return;
         }
-        let owned = self.secrets.own_seeds();
-        if self.secrets.seed().is_some() || !owned.is_empty() {
-            self.purpose = Purpose::RestoreHeld;
-        }
-        if self.purpose == Purpose::RestoreHeld {
-            self.held_keys = owned.into_iter().map(|entry| entry.label).collect();
+        let keys = self.secrets.keys_held();
+        if let Some(key) = keys.first() {
+            let here = door::here(ctx, &Source::Seed(key.seed_hex.clone()));
+            if !(keys.len() == 1 && here.never_paired) {
+                self.purpose = Purpose::RestoreHeld;
+                self.here = here;
+            }
         }
     }
 
@@ -361,6 +405,7 @@ impl Enter {
             return;
         }
         let parts: Vec<&str> = text.split([' ', '\n', '\t']).collect();
+        self.typing_at = Some(at - 1);
         if parts.len() <= 1 {
             self.cells[at - 1] = text.to_owned();
             return;
@@ -374,6 +419,7 @@ impl Enter {
                 continue;
             }
             self.cells[at] = (*part).to_owned();
+            self.typing_at = Some(at);
             at += 1;
         }
     }
@@ -382,15 +428,58 @@ impl Enter {
         self.notice = Notice::None;
         self.offer_restore = false;
         self.verdict = door::check(ctx, &self.cells);
+        self.here = if self.valid() {
+            door::here(ctx, &Source::Words(self.cells.clone()))
+        } else {
+            Here::default()
+        };
+    }
+
+    fn typed_code(&mut self, text: &str) {
+        self.notice = Notice::None;
+        self.device = None;
+        self.endpoint = if is_text(text) {
+            ticket_of(text)
+        } else {
+            code_shown(text)
+        };
+    }
+
+    /// The payload a restore asks with: none when this phone knows the device.
+    fn payload(&self) -> &str {
+        if self.known().is_some() {
+            ""
+        } else {
+            &self.endpoint
+        }
+    }
+
+    /// The first word that is not on the list, once it cannot still be growing.
+    fn wrong(&self) -> Option<usize> {
+        let verdict = self.verdict.as_ref()?;
+        let full = verdict.verdict != Judged::Incomplete;
+        self.cells
+            .iter()
+            .zip(&verdict.cells)
+            .enumerate()
+            .find(|(at, (typed, cell))| {
+                !typed.trim().is_empty()
+                    && !cell.known
+                    && (cell.suggestions.is_empty() || full && self.typing_at != Some(*at))
+            })
+            .map(|(at, _)| at)
     }
 
     fn entering(&self) -> bool {
         self.phase == Phase::Entering && !self.loading
     }
 
-    /// The restore that answers the stop shown: yes to its older or unproven backup, or Replace
-    /// anyway on top of that yes.
+    /// The restore that answers the stop shown: yes to its older or unproven backup, to removing the
+    /// vault here, or Replace anyway on top of those.
     fn go_ahead(&mut self) -> Job {
+        if let Some(here) = self.vault_here.take() {
+            self.replacing = Some(here.vault_id);
+        }
         // REPLACE ANYWAY is the permission for what the stop showed, for this one job. The
         // list is taken, so nothing here can offer it to a second attempt.
         let replacing = !self.unsent.is_empty();
@@ -398,33 +487,64 @@ impl Enter {
             .into_iter()
             .filter_map(|local| local.consent)
             .collect();
-        if !replacing {
-            self.agreed = Some(if self.unproven.is_empty() {
-                let offers = self.offers.iter();
-                Agreed::Older(offers.filter_map(|offer| offer.consent.clone()).collect())
-            } else {
-                let newest = self.unproven.iter();
-                Agreed::Unproven(newest.filter_map(|offer| offer.consent.clone()).collect())
-            });
+        if !replacing && !self.unproven.is_empty() {
+            let newest = self.unproven.iter();
+            self.agreed = Some(Agreed::Unproven(
+                newest.filter_map(|offer| offer.consent.clone()).collect(),
+            ));
+        } else if !replacing && !self.offers.is_empty() {
+            self.older_ms = self.offers.first().map(|offer| offer.offered_taken_at_ms);
+            let offers = self.offers.iter();
+            self.agreed = Some(Agreed::Older(
+                offers.filter_map(|offer| offer.consent.clone()).collect(),
+            ));
         }
         let typed = self.cells.clone();
         self.work();
         let held = self.purpose == Purpose::RestoreHeld;
         let job = match (held, self.agreed.clone()) {
-            (true, None) => Job::held(&self.endpoint),
-            (false, None) => Job::restore(typed, &self.endpoint),
-            (true, Some(Agreed::Older(yes))) => Job::held_older(&self.endpoint).with_consents(yes),
+            (true, None) => Job::held(self.payload()),
+            (false, None) => Job::restore(typed, self.payload()),
+            (true, Some(Agreed::Older(yes))) => Job::held_older(self.payload()).with_consents(yes),
             (false, Some(Agreed::Older(yes))) => {
-                Job::restore_older(typed, &self.endpoint).with_consents(yes)
+                Job::restore_older(typed, self.payload()).with_consents(yes)
             }
             (true, Some(Agreed::Unproven(yes))) => {
-                Job::held_unproven(&self.endpoint).with_consents(yes)
+                Job::held_unproven(self.payload()).with_consents(yes)
             }
             (false, Some(Agreed::Unproven(yes))) => {
-                Job::restore_unproven(typed, &self.endpoint).with_consents(yes)
+                Job::restore_unproven(typed, self.payload()).with_consents(yes)
             }
         };
         job.with_unsent_permission(permission)
+            .replacing(self.replacing.as_deref().unwrap_or_default())
+    }
+
+    /// Where the way on from a stop is: back up, set a backup up, or save the key. The restore is
+    /// started again afterwards, from nothing.
+    fn go_first(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
+        use wire::vault_here::Stop;
+        let Some(here) = self.vault_here.take() else {
+            return Vec::new();
+        };
+        let route = match here.stop() {
+            Stop::NoBackup => crate::backup::routes::add_destination(false),
+            Stop::KeyNotSaved => super::routes::show(),
+            Stop::Unsent | Stop::Unspecified => {
+                if !here.left_out && !here.read_only {
+                    self.secrets
+                        .conductor()
+                        .ask(ctx, wire::pass_asked::Ask::BackUpNow);
+                }
+                crate::backup::routes::home()
+            }
+        };
+        self.close();
+        vec![wire::Effect {
+            kind: Some(wire::effect::Kind::OpenRoute(wire::OpenRoute {
+                route: Some(route),
+            })),
+        }]
     }
 
     fn primary(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
@@ -437,14 +557,19 @@ impl Enter {
             let job = self.go_ahead();
             return self.begin(job, ctx);
         }
+        if self.phase == Phase::Stopped && self.stopped == Some(Stopped::First) {
+            return self.go_first(ctx);
+        }
         if !self.entering() {
             return Vec::new();
         }
         self.agreed = None;
+        self.replacing = None;
+        self.older_ms = None;
         // A RESTORE NAMES ITS GATEWAY (#1080 A23): the core refuses one with no
         // pairing code, and that refusal would read as "could not reach your
         // backup device". The control is disabled; a stray tap does nothing.
-        if self.restores() && self.endpoint.trim().is_empty() {
+        if self.restores() && !self.device_ready() {
             return Vec::new();
         }
         if self.gate.asking() {
@@ -476,15 +601,15 @@ impl Enter {
             Go::Offered => {
                 self.purpose = Purpose::Restore;
                 self.work();
-                self.begin(Job::restore(typed, &self.endpoint), ctx)
+                self.begin(Job::restore(typed, self.payload()), ctx)
             }
             Go::Held => {
                 self.work();
-                self.begin(Job::held(&self.endpoint), ctx)
+                self.begin(Job::held(self.payload()), ctx)
             }
             Go::Typed => {
                 self.work();
-                self.begin(Job::restore(typed, &self.endpoint), ctx)
+                self.begin(Job::restore(typed, self.payload()), ctx)
             }
         }
     }
@@ -513,6 +638,7 @@ impl Enter {
 
     fn work(&mut self) {
         self.phase = Phase::Working;
+        self.records = None;
         self.offer_restore = false;
         self.notice = Notice::None;
     }
@@ -541,27 +667,53 @@ impl Enter {
                 self.offers = offers;
                 self.unproven.clear();
                 self.unsent.clear();
+                self.vault_here = None;
                 self.phase = Phase::Offer;
                 self.notice = Notice::None;
             }
             Restored::Unproven(newest) => {
                 self.device = newest.first().map(|offer| offer.label.clone());
+                let here = newest.first().and_then(|offer| offer.here.clone());
                 self.unproven = newest;
                 self.offers.clear();
                 self.unsent.clear();
+                self.vault_here = None;
                 self.phase = Phase::Offer;
                 self.notice = Notice::None;
+                if let Some(here) = here {
+                    self.met(here);
+                }
+            }
+            Restored::Here(here) => {
+                self.offers.clear();
+                self.unproven.clear();
+                self.unsent.clear();
+                self.phase = Phase::Offer;
+                self.notice = Notice::None;
+                self.met(here);
             }
             Restored::Unsent(local) => {
                 self.device = local.first().map(|ask| ask.device.clone());
                 self.unsent = local;
                 self.offers.clear();
                 self.unproven.clear();
+                self.vault_here = None;
                 self.phase = Phase::Offer;
                 self.notice = Notice::None;
             }
             Restored::Unreachable => self.back(Notice::Unreachable),
-            Restored::NothingHeld => self.back(Notice::NothingHeld),
+            Restored::WrongCode => {
+                self.back(Notice::WrongCode);
+                if self.scanned() {
+                    self.endpoint.clear();
+                }
+            }
+            Restored::CodeNotFound => self.back(Notice::CodeNotFound),
+            Restored::NewerHere => self.back(Notice::NewerHere),
+            Restored::NothingHeld(device) => {
+                self.device = Some(device);
+                self.back(Notice::NothingHeld);
+            }
             Restored::NotTaken => self.back(Notice::NotTaken),
             Restored::Unfinished(device) => {
                 self.device = Some(device);
@@ -572,6 +724,19 @@ impl Enter {
             Restored::NewerBuild => self.stop(Stopped::Newer),
             Restored::Refused(why) => self.back(Notice::Refusal(why)),
         }
+    }
+
+    /// The backup is of another vault than the one here. A stop has no way on from this page, so
+    /// what was typed goes with it.
+    fn met(&mut self, here: Box<wire::VaultHere>) {
+        if here.stop() != wire::vault_here::Stop::Unspecified {
+            self.unproven.clear();
+            self.cells = blank_cells();
+            self.verdict = None;
+            self.replacing = None;
+            self.stop(Stopped::First);
+        }
+        self.vault_here = Some(here);
     }
 
     fn rekeyed(&mut self, outcome: Rekeyed) {
@@ -615,13 +780,15 @@ impl Enter {
         self.purpose = purpose;
         self.origin = origin;
         self.cells = blank_cells();
+        self.typing_at = None;
         self.endpoint.clear();
+        self.here = Here::default();
+        self.code_wanted = false;
         self.device = None;
         self.camera = false;
         self.verdict = None;
         self.notice = Notice::None;
         self.offer_restore = false;
-        self.held_keys.clear();
     }
 
     fn event(&mut self, event: wire::WordsEnterEvent, ctx: &Ctx) -> Vec<wire::Effect> {
@@ -631,6 +798,12 @@ impl Enter {
         let typing = entering && self.purpose != Purpose::RestoreHeld;
         match event.kind {
             Some(K::Typed(typed)) if typing => {
+                let at = typed.position as usize;
+                // A WORD SENT AGAIN UNCHANGED is one the member has left: it is judged as it stands.
+                if at > 0 && self.cells.get(at - 1) == Some(&typed.text) {
+                    self.typing_at = self.typing_at.filter(|typing| *typing != at - 1);
+                    return Vec::new();
+                }
                 self.spread(typed.position, &typed.text);
                 self.edited(ctx);
                 Vec::new()
@@ -639,19 +812,19 @@ impl Enter {
                 let at = picked.position as usize;
                 if (1..=WORDS).contains(&at) {
                     self.cells[at - 1] = picked.word;
+                    self.typing_at = Some(at - 1);
                     self.edited(ctx);
                 }
                 Vec::new()
             }
             Some(K::Endpoint(endpoint)) if entering => {
-                self.endpoint = endpoint.text;
+                self.typed_code(&endpoint.text);
                 Vec::new()
             }
-            // A SCAN FILLS THE CODE'S FIELD as a paste would; the restore still
-            // waits for the primary, because the words may not be in yet.
+            // A SCAN STANDS IN FOR THE CODE; the restore still waits for the primary, because the
+            // words may not be in yet.
             Some(K::Scanned(scanned)) if entering && self.restores() => {
-                self.endpoint = scanned.payload;
-                self.notice = Notice::None;
+                self.typed_code(&scanned.payload);
                 Vec::new()
             }
             // A PHOTO WITH NO SQUARE keeps what was typed and says what to do.
@@ -667,14 +840,22 @@ impl Enter {
             // A DIFFERENT BACKUP DEVICE: back to the scan step, the code field empty.
             Some(K::Another(_))
                 if self.phase == Phase::Offer
-                    || (self.phase == Phase::Stopped && self.stopped != Some(Stopped::Newer)) =>
+                    || (self.phase == Phase::Stopped
+                        && !matches!(self.stopped, Some(Stopped::Newer | Stopped::First))) =>
             {
                 self.offers.clear();
                 self.unproven.clear();
                 self.unsent.clear();
+                self.vault_here = None;
                 self.endpoint.clear();
                 self.device = None;
+                self.code_wanted = true;
                 self.back(Notice::None);
+                Vec::new()
+            }
+            Some(K::Another(_)) if entering && self.known().is_some() => {
+                self.code_wanted = true;
+                self.notice = Notice::None;
                 Vec::new()
             }
             Some(K::RestoreBytes(bytes)) if self.phase == Phase::Working => {
@@ -689,6 +870,7 @@ impl Enter {
             Some(K::UseWords(_)) if entering && self.purpose == Purpose::RestoreHeld => {
                 self.purpose = Purpose::Restore;
                 self.notice = Notice::None;
+                self.here = Here::default();
                 Vec::new()
             }
             _ => Vec::new(),
@@ -706,31 +888,19 @@ impl Enter {
             .iter()
             .filter(|cell| !cell.trim().is_empty())
             .count();
-        // A word with no suggestions cannot still be mid-typing, so it is named at once.
-        let dead_end = self
-            .cells
-            .iter()
-            .zip(&verdict.cells)
-            .position(|(typed, cell)| {
-                !typed.trim().is_empty() && !cell.known && cell.suggestions.is_empty()
-            });
-        if let (Judged::Incomplete, Some(at)) = (verdict.verdict, dead_end) {
+        if let Some(at) = self.wrong() {
             return fill(
                 &words::unknown_word(locale),
                 &[("n", &(at + 1).to_string())],
             );
         }
         match verdict.verdict {
-            Judged::Valid => String::new(),
+            Judged::Valid | Judged::UnknownWord => String::new(),
             Judged::Incomplete => match filled {
                 0 => String::new(),
                 1 => words::count_one(locale),
                 n => fill(&words::count_many(locale), &[("n", &n.to_string())]),
             },
-            Judged::UnknownWord => fill(
-                &words::unknown_word(locale),
-                &[("n", &verdict.first_unknown.to_string())],
-            ),
             Judged::BadChecksum => words::bad_checksum(locale),
             Judged::TooMany => words::count_too_many(locale),
         }
@@ -748,7 +918,7 @@ impl Enter {
         );
         let day = local
             .get(..10)
-            .map(|day| crate::kit::civil::day_month(self.locale, day));
+            .map(|day| crate::kit::civil::short(self.locale, day, ""));
         [
             day.unwrap_or_default(),
             crate::kit::civil::clock_for(self.locale, &local, self.cycle),
@@ -759,17 +929,108 @@ impl Enter {
         .join(" · ")
     }
 
-    /// The ask a restore makes when it cannot prove it holds the newest backup: the date and the
-    /// name of the newest one it found (the first, when several vaults are asked at once).
+    /// The backup a restore found, before it takes anything: whose it is, what it replaces and
+    /// whether a newer one may exist (the first, when several vaults are asked at once).
     fn unproven_body(&self) -> String {
         let Some(newest) = self.unproven.first() else {
             return String::new();
         };
-        crate::backup::states::restore_ask(
+        states::restore_ask(
             self.locale,
-            &self.when(newest.taken_at_ms),
             &newest.label,
+            newest.replaces,
+            &self.elsewhere(newest),
         )
+    }
+
+    fn elsewhere(&self, newest: &door::UnprovenAt) -> Vec<(String, String)> {
+        newest
+            .elsewhere
+            .iter()
+            .map(|(name, newer_ms)| {
+                let when = if *newer_ms > 0 {
+                    self.when(*newer_ms)
+                } else {
+                    String::new()
+                };
+                (name.clone(), when)
+            })
+            .collect()
+    }
+
+    fn replace_body(&self, here: &wire::VaultHere) -> String {
+        let mut said = vec![fill(
+            &words::other_body(self.locale),
+            &[("device", &here.device)],
+        )];
+        if let Some(newest) = self.unproven.first() {
+            said.extend(states::elsewhere_said(self.locale, &self.elsewhere(newest)));
+        }
+        said.join(" ")
+    }
+
+    /// The vault here in the app's words: its name, or what it holds. A Locker item is not spoken of.
+    fn replaced(&self, here: &wire::VaultHere) -> String {
+        let what = if here.name.is_empty() {
+            let mut said: Vec<_> = (here.held.iter())
+                .filter(|held| SAID_KINDS.contains(&held.kind.as_str()) && held.count > 0)
+                .collect();
+            said.sort_by_key(|held| std::cmp::Reverse(held.count));
+            let counted = said.into_iter().take(SAID_AT_MOST);
+            counted
+                .map(|held| crate::room::trash::count_of(&held.kind, held.count))
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            here.name.clone()
+        };
+        if what.is_empty() {
+            return what;
+        }
+        fill(&words::other_here(self.locale), &[("what", &what)])
+    }
+
+    fn first_body(&self, here: &wire::VaultHere) -> String {
+        use wire::vault_here::Stop;
+        match (here.stop(), here.items) {
+            (Stop::NoBackup, _) => words::first_body_none(self.locale),
+            (Stop::KeyNotSaved, _) => words::first_key_body(self.locale),
+            _ if here.read_only => words::first_body_moved(self.locale),
+            (_, Some(items)) if here.left_out => words::first_body_videos(self.locale, items),
+            (_, Some(items)) => words::first_body(self.locale, items),
+            (_, None) => words::first_body_some(self.locale),
+        }
+    }
+
+    fn first_action(&self, here: &wire::VaultHere) -> String {
+        use wire::vault_here::Stop;
+        match here.stop() {
+            Stop::NoBackup => words::first_action_none(self.locale),
+            Stop::KeyNotSaved => words::show_again_primary(self.locale),
+            _ if here.left_out || here.read_only => words::first_action_open(self.locale),
+            _ => words::first_action(self.locale),
+        }
+    }
+
+    fn unproven_rows(&self) -> Vec<wire::WordsOfferRow> {
+        let found = self
+            .unproven
+            .first()
+            .map(|newest| (newest.taken_at_ms, newest.bytes))
+            .or_else(|| self.older_ms.map(|at| (at, 0)));
+        found
+            .map(|(taken_at_ms, bytes)| wire::WordsOfferRow {
+                title: self.when(taken_at_ms),
+                detail: if bytes > 0 {
+                    claim::bytes(bytes)
+                } else {
+                    String::new()
+                },
+                opens: false,
+                icon: "Clock".to_owned(),
+            })
+            .into_iter()
+            .collect()
     }
 
     fn unsent_body(&self) -> String {
@@ -788,6 +1049,7 @@ impl Enter {
         self.device
             .clone()
             .filter(|name| !name.is_empty())
+            .or_else(|| self.known().map(str::to_owned))
             .or_else(|| device_of(&self.endpoint))
             .unwrap_or_else(|| words::unsent_device(self.locale))
     }
@@ -803,6 +1065,7 @@ impl Enter {
                 &[("date", &self.when(local.taken_at_ms))],
             ),
             opens: false,
+            ..wire::WordsOfferRow::default()
         }]
     }
 
@@ -912,6 +1175,7 @@ impl Enter {
                     &[("date", &self.when(offer.newest_taken_at_ms))],
                 ),
                 opens: false,
+                ..wire::WordsOfferRow::default()
             },
             wire::WordsOfferRow {
                 title: offer.device.clone(),
@@ -920,6 +1184,7 @@ impl Enter {
                     &[("date", &self.when(offer.offered_taken_at_ms))],
                 ),
                 opens: true,
+                ..wire::WordsOfferRow::default()
             },
         ]
     }
@@ -933,18 +1198,46 @@ impl Enter {
                 Stopped::None => words::stopped_none_detail(locale),
                 Stopped::Newer => words::stopped_newer_detail(locale),
                 Stopped::Unfinished => words::stopped_unfinished_detail(locale),
+                Stopped::First => return Vec::new(),
             },
             opens: false,
+            ..wire::WordsOfferRow::default()
         }]
+    }
+
+    fn of_device(&self, sentence: &str) -> String {
+        fill(sentence, &[("device", &self.device_name())])
+    }
+
+    /// What the restore needs beside the key, and what it replaces on this phone.
+    fn needs(&self, plain: String) -> String {
+        let need = match self.known() {
+            Some(device) => fill(
+                &words::restore_known_body(self.locale),
+                &[("device", device)],
+            ),
+            None => plain,
+        };
+        if self.here.vault {
+            format!("{need} {}", words::restore_replaces(self.locale))
+        } else {
+            need
+        }
     }
 
     fn notice_text(&self) -> String {
         let locale = self.locale;
         match self.notice {
             Notice::None => String::new(),
-            Notice::Unreachable => words::restore_unreachable(locale),
-            Notice::NothingHeld => words::restore_nothing_held(locale),
-            Notice::NotTaken => words::restore_not_taken(locale),
+            Notice::Unreachable => self.of_device(&words::restore_unreachable(locale)),
+            Notice::WrongCode => crate::strings::pairing::not_taken(locale),
+            Notice::CodeNotFound => crate::strings::pairing::not_found(locale),
+            Notice::NothingHeld if self.purpose == Purpose::RestoreHeld => {
+                self.of_device(&words::restore_held_nothing(locale))
+            }
+            Notice::NothingHeld => self.of_device(&words::restore_nothing_held(locale)),
+            Notice::NewerHere => words::restore_newer_here(locale),
+            Notice::NotTaken => self.of_device(&words::restore_not_taken(locale)),
             Notice::DidNotCheck => words::restore_did_not_check(locale),
             Notice::Refusal(Refusal::NotAPhrase) => words::not_a_phrase(locale),
             Notice::Refusal(Refusal::DifferentWords) => words::different_words(locale),
@@ -968,6 +1261,7 @@ impl Enter {
         // A RESTORE IS RUNNING (#1209, R3): the vault opens when its records are back, then the
         // previews, then the originals, newest first, in the background.
         let restoring_now = phase == Phase::Working && !rekey && !self.loading;
+        let coming_back = restoring_now && (self.records.is_some() || self.agreed.is_some());
         if self.loading {
             return wire::WordsEnterState {
                 phase: Phase::Working as i32,
@@ -978,10 +1272,7 @@ impl Enter {
         let grid = !held
             && !self.finished
             && (phase == Phase::Entering || (phase == Phase::Working && rekey));
-        let typing_on = self
-            .verdict
-            .as_ref()
-            .is_none_or(|verdict| verdict.verdict == Judged::Incomplete);
+        let wrong = self.wrong();
         let cells = if grid {
             self.cells
                 .iter()
@@ -991,16 +1282,15 @@ impl Enter {
                         .verdict
                         .as_ref()
                         .and_then(|verdict| verdict.cells.get(at));
-                    let prompt = fill(&words::word_prompt(locale), &[("n", &(at + 1).to_string())]);
+                    let spoken = fill(&words::word_prompt(locale), &[("n", &(at + 1).to_string())]);
                     wire::WordEntry {
                         position: u32::try_from(at + 1).unwrap_or(u32::MAX),
-                        prompt: prompt.clone(),
                         typed: typed.clone(),
                         mark: if typed.trim().is_empty() {
                             wire::word_entry::Mark::Empty
                         } else if judged.is_some_and(|cell| cell.known) {
                             wire::word_entry::Mark::Known
-                        } else if typing_on
+                        } else if wrong != Some(at)
                             && judged.is_some_and(|cell| !cell.suggestions.is_empty())
                         {
                             wire::word_entry::Mark::Typing
@@ -1014,7 +1304,7 @@ impl Enter {
                                 .map(|cell| cell.suggestions.clone())
                                 .unwrap_or_default()
                         },
-                        accessibility_label: prompt,
+                        accessibility_label: spoken,
                     }
                 })
                 .collect()
@@ -1026,10 +1316,25 @@ impl Enter {
         let asking = !self.unproven.is_empty();
         let unsent = offering && !self.unsent.is_empty();
         let stopped = self.stopped.filter(|_| phase == Phase::Stopped);
-        let title = if let Some(why) = stopped {
+        let replace = self.vault_here.as_deref().filter(|_| offering);
+        let first = self
+            .vault_here
+            .as_deref()
+            .filter(|_| stopped == Some(Stopped::First));
+        let title = if replace.is_some() {
+            words::other_title(locale)
+        } else if let Some(here) = first {
+            if here.stop() == wire::vault_here::Stop::KeyNotSaved {
+                words::first_key_title(locale)
+            } else {
+                words::first_title(locale)
+            }
+        } else if let Some(why) = stopped {
             match why {
                 Stopped::Newer => words::stopped_newer_title(locale),
-                Stopped::None | Stopped::Unfinished => words::stopped_none_title(locale),
+                Stopped::None | Stopped::Unfinished | Stopped::First => {
+                    words::stopped_none_title(locale)
+                }
             }
         } else if unsent {
             words::unsent_title(locale)
@@ -1041,18 +1346,22 @@ impl Enter {
             words::rekeyed_title(locale)
         } else if rekey {
             words::rekey_title(locale)
-        } else if restoring_now && self.records.is_some() {
+        } else if coming_back {
             words::restoring_records_title(locale)
         } else if held || restoring_now {
             words::restore_held_title(locale)
         } else {
             words::restore_title(locale)
         };
-        let body = if let Some(why) = stopped {
+        let body = if let Some(here) = replace {
+            self.replace_body(here)
+        } else if let Some(here) = first {
+            self.first_body(here)
+        } else if let Some(why) = stopped {
             match why {
                 Stopped::None => words::stopped_none_body(locale),
                 Stopped::Newer => words::stopped_newer_body(locale),
-                Stopped::Unfinished => words::restore_unfinished(locale),
+                Stopped::Unfinished | Stopped::First => words::restore_unfinished(locale),
             }
         } else if offering {
             self.offer_body()
@@ -1064,14 +1373,14 @@ impl Enter {
             words::rekey_pair_body(locale)
         } else if rekey {
             words::rekey_body(locale)
-        } else if restoring_now && self.records.is_some() {
+        } else if coming_back {
             words::restoring_records_body(locale)
         } else if restoring_now {
             words::restoring_body(locale)
         } else if held {
-            words::restore_held_body(locale)
+            self.needs(words::restore_held_body(locale))
         } else {
-            words::restore_body(locale)
+            self.needs(words::restore_body(locale))
         };
         let entering = phase == Phase::Entering;
         let primary = match phase {
@@ -1079,13 +1388,15 @@ impl Enter {
             Phase::Entering if rekey => words::rekey_primary(locale),
             Phase::Entering => words::restore_primary(locale),
             Phase::Done => words::done(locale),
+            Phase::Offer if replace.is_some() => words::other_action(locale),
+            Phase::Stopped => first.map_or_else(String::new, |here| self.first_action(here)),
             Phase::Offer if unsent => words::unsent_action(locale),
             Phase::Offer if asking => crate::strings::custody::ask_restore_action(locale),
             Phase::Offer => self.offer_action(),
             _ => String::new(),
         };
         // THE SCAN IS DRAWN WHEREVER THE CODE'S FIELD IS, and only while entering.
-        let scans = self.restores() && !done && entering;
+        let takes_code = self.restores() && entering && self.known().is_none();
         let notice = if self.notice == Notice::None {
             if entering && !held {
                 self.verdict_notice()
@@ -1096,11 +1407,11 @@ impl Enter {
             self.notice_text()
         };
         wire::WordsEnterState {
-            courtyard: (restoring_now && self.records.is_some()).then(|| courtyard(ROOM_A, ROOM_B)),
-            footer: if restoring_now && self.records.is_some() {
+            courtyard: (coming_back).then(|| courtyard(ROOM_A, ROOM_B)),
+            footer: if coming_back {
                 words::restoring_records_footer(locale)
             } else {
-                String::new()
+                replace.map_or_else(String::new, |here| self.replaced(here))
             },
             phase: phase as i32,
             origin: if rekey {
@@ -1115,36 +1426,52 @@ impl Enter {
             cells,
             // THE CODE'S FIELD IS DRAWN WHEREVER THE PRIMARY RESTORES (#1080
             // A23): every restore, and the re-key that offers one instead.
-            endpoint_label: if self.restores() && entering {
+            endpoint_label: if takes_code {
                 words::endpoint_prompt(locale)
             } else {
                 String::new()
             },
-            endpoint_placeholder: if self.restores() && entering {
+            endpoint_placeholder: if takes_code {
                 crate::strings::pairing::paste_label(locale)
             } else {
                 String::new()
             },
-            endpoint: if self.restores() && entering {
+            code_slots: if takes_code && !self.scanned() { 8 } else { 0 },
+            scanned_label: if takes_code && self.scanned() {
+                words::restore_scanned(locale)
+            } else {
+                String::new()
+            },
+            scanned_device: if takes_code && self.scanned() {
+                device_of(&self.endpoint).unwrap_or_default()
+            } else {
+                String::new()
+            },
+            wrong_position: wrong
+                .filter(|_| grid)
+                .and_then(|at| u32::try_from(at + 1).ok())
+                .unwrap_or_default(),
+            endpoint: if takes_code && !self.scanned() {
                 self.endpoint.clone()
             } else {
                 String::new()
             },
-            scan_label: if scans {
+            scan_label: if takes_code {
                 words::pair_scan(locale)
             } else {
                 String::new()
             },
-            scan_camera: scans && self.camera,
-            photo_label: if scans && self.camera {
+            scan_camera: takes_code && self.camera,
+            photo_label: if takes_code && self.camera {
                 words::pair_photo(locale)
             } else {
                 String::new()
             },
             primary_enabled: match phase {
-                Phase::Entering if self.restores() && self.endpoint.trim().is_empty() => false,
+                Phase::Entering if self.restores() && !self.device_ready() => false,
                 Phase::Entering => held || self.offer_restore || self.valid(),
                 Phase::Done | Phase::Offer => true,
+                Phase::Stopped => first.is_some(),
                 _ => false,
             },
             primary_label: primary,
@@ -1152,29 +1479,32 @@ impl Enter {
             offer_rows: match stopped {
                 Some(why) => self.stopped_rows(why),
                 None if unsent => self.unsent_rows(),
+                None if replace.is_some() || offering && asking => self.unproven_rows(),
                 None if offering => self.offer_rows(),
                 None => Vec::new(),
             },
-            steps: if restoring_now && self.records.is_some() {
+            steps: if coming_back {
                 self.restore_steps()
             } else {
                 Vec::new()
             },
-            another_label: if (offering && !unsent)
-                || stopped.is_some_and(|why| why != Stopped::Newer)
+            another_label: if (offering && !unsent && replace.is_none())
+                || stopped.is_some_and(|why| !matches!(why, Stopped::Newer | Stopped::First))
             {
                 words::offer_another(locale)
+            } else if entering && self.restores() && self.known().is_some() {
+                words::restore_use_code(locale)
             } else {
                 String::new()
             },
-            secondary_label: if stopped.is_some() {
+            secondary_label: if stopped.is_some() && first.is_none() {
                 words::stopped_close(locale)
-            } else if entering || offering || restoring_now {
+            } else if entering || offering || restoring_now || first.is_some() {
                 words::cancel(locale)
             } else {
                 String::new()
             },
-            progress: if phase == Phase::Working && !(restoring_now && self.records.is_some()) {
+            progress: if phase == Phase::Working && !(coming_back) {
                 if rekey {
                     words::rekeying(locale)
                 } else {
@@ -1183,7 +1513,7 @@ impl Enter {
             } else {
                 String::new()
             },
-            words_label: if held && entering {
+            words_label: if held && entering && self.known().is_none() {
                 words::restore_held_words(locale)
             } else {
                 String::new()
@@ -1194,11 +1524,7 @@ impl Enter {
                 String::new()
             },
             held_place: if held && entering {
-                if self.secrets.key_in_synced_store() {
-                    super::held_place(locale, &self.platform)
-                } else {
-                    String::new()
-                }
+                words::restore_held_here(locale)
             } else {
                 String::new()
             },
@@ -1218,7 +1544,6 @@ impl Screen for Enter {
         self.locale = ctx.locale();
         self.zone = ctx.zone().to_owned();
         self.cycle = ctx.hour_cycle();
-        self.platform = ctx.platform().to_owned();
         if self.finished {
             return Vec::new();
         }
@@ -1328,7 +1653,13 @@ mod tests {
                     }])
                 });
                 let first = enter.go_ahead().answers();
-                assert_eq!(first, (older, !older, vec![yes()], Vec::new()));
+                let agreed = wire::RestoreRequest {
+                    use_older: older,
+                    confirm_unproven: !older,
+                    consents: vec![yes()],
+                    ..Default::default()
+                };
+                assert_eq!(first, agreed);
 
                 let replace = wire::UnsentConsent {
                     index: 0,
@@ -1344,7 +1675,13 @@ mod tests {
                     device: String::new(),
                 }]));
                 let second = enter.go_ahead().answers();
-                assert_eq!(second, (older, !older, vec![yes()], vec![replace]));
+                assert_eq!(
+                    second,
+                    wire::RestoreRequest {
+                        replace_unsent: vec![replace],
+                        ..agreed
+                    }
+                );
                 assert!(enter.unsent.is_empty(), "nothing is left to permit a retry");
             }
         }

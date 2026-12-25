@@ -10,7 +10,7 @@ use super::promise_support::{last, open, phone, read, rendered, send, send_all, 
 fn people_vcard_picker_previews_then_imports_the_selected_contact() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "people-vcard-import");
-    let before = read(&handle, &people_reads::LIST, &Args::new()).len();
+    let before = read(&handle, &people_reads::PICKS, &Args::new()).len();
     let people = open(&handle, "people");
     let asked = send_all(&handle, people.instance, tap("more/import"));
     let (effect, multiple) = asked
@@ -53,12 +53,12 @@ fn people_vcard_picker_previews_then_imports_the_selected_contact() {
         "{page}"
     );
     assert_eq!(
-        read(&handle, &people_reads::LIST, &Args::new()).len(),
+        read(&handle, &people_reads::PICKS, &Args::new()).len(),
         before
     );
 
     send(&handle, &preview, tap("import/confirm"));
-    let people_after = read(&handle, &people_reads::LIST, &Args::new());
+    let people_after = read(&handle, &people_reads::PICKS, &Args::new());
     assert_eq!(people_after.len(), before + 1);
     assert!(
         people_after

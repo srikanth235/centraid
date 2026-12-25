@@ -94,7 +94,7 @@ fn an_entity_has_no_version_and_a_touch_stamps_its_time_only() {
             retitled.status,
             CommandStatus::Executed,
             "{:?}",
-            retitled.reason
+            retitled.detail
         );
     }
     assert_eq!(

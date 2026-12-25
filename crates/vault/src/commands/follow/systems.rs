@@ -72,10 +72,6 @@ fn as_stated(_: &CommandCtx<'_, '_>, _: &mut Map<String, Json>) -> std::result::
     Ok(())
 }
 
-fn nothing_to_settle(_: &CommandCtx<'_, '_>, _: &str) -> Result<()> {
-    Ok(())
-}
-
 /// A line whose amount the bank changed keeps its parts adding up: the last part takes the
 /// difference.
 fn settle_line(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
@@ -155,9 +151,8 @@ const LINE: Child = Child {
 // not a phone's store and is never stopped): the vault adds a line once and a re-import adds it
 // again never. A field the member edited stays theirs and the bank's word is read beside it
 // (`follow::differences`); one they did not edit follows the bank (a pending line the bank later
-// posts). The payee a rule names is given to a line when it is added, never after. The member's
-// categories are `txn_split` and their memo is `txn.memo`: neither is stated, so neither is ever
-// overwritten.
+// posts). A rule files a line when it is added, never after. The member's categories are `txn_split`
+// and their memo is `txn.memo`: neither is stated, so neither is ever overwritten.
 pub const STATEMENT: SystemMap = SystemMap {
     system: "statement",
     command: "follow.statement",
@@ -181,7 +176,7 @@ pub const STATEMENT: SystemMap = SystemMap {
     founds: None,
     shape: as_stated,
     settle: settle_line,
-    named: crate::commands::rule::name_new_line,
+    added: Some(crate::commands::rule::file_added_lines),
 };
 
 /// The maps the vault follows. A lane's map is one row; the pass command, its schema and its
@@ -257,7 +252,7 @@ pub const SYSTEMS: &[SystemMap] = &[
         founds: Some(event::follow_home),
         shape: event::shape,
         settle: event::settle,
-        named: nothing_to_settle,
+        added: None,
     },
     crate::commands::task::PHONE_REMINDERS,
     crate::commands::person::CONTACTS,

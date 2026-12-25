@@ -3,6 +3,45 @@ import Foundation
 import SwiftProtobuf
 import os
 
+/// One request at a time, in the order sent, on a thread with the 2 MiB stack that Rust gives its
+/// own threads and its tests. A dispatch worker has 512 KiB, which a page that reads what it is
+/// linked to can use up.
+final class CoreLane: @unchecked Sendable {
+    static let stackBytes = 2 << 20
+
+    private let turn = NSCondition()
+    private var waiting: [@Sendable () -> Void] = []
+    private var stopped = false
+
+    init(_ name: String) {
+        let thread = Thread { [self] in
+            while let work = next() { autoreleasepool(invoking: work) }
+        }
+        thread.name = name
+        thread.stackSize = Self.stackBytes
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }
+
+    func async(_ work: @escaping @Sendable () -> Void) {
+        turn.withLock { waiting.append(work) }
+        turn.signal()
+    }
+
+    /// The work already sent still runs; then the thread ends.
+    func stop() {
+        turn.withLock { stopped = true }
+        turn.signal()
+    }
+
+    private func next() -> (@Sendable () -> Void)? {
+        turn.withLock {
+            while waiting.isEmpty && !stopped { turn.wait() }
+            return waiting.isEmpty ? nil : waiting.removeFirst()
+        }
+    }
+}
+
 /// THE SWIFT SIDE OF THE C ABI (#1135, lane C2): `centraid_open`, `centraid_call`,
 /// `centraid_next_event`, `centraid_free` and `centraid_close`, wrapped once.
 ///
@@ -54,16 +93,16 @@ actor Core {
     private let raw: Raw
     /// THE SCREEN RUNTIME'S LANE: one request at a time, in the order sent, so a
     /// push is never overtaken by the event it opened the screen for.
-    private let calls = DispatchQueue(label: "dev.centraid.core.call")
+    private let calls = CoreLane("org.centraid.core.call")
     /// THE BYTES' LANE: a stage streams a photograph or a document in many
     /// calls, and none of them may hold a tap behind it. The core serialises
     /// what must be serial itself.
-    private let bulk = DispatchQueue(label: "dev.centraid.core.bulk")
+    private let bulk = CoreLane("org.centraid.core.bulk")
     private var closed = false
     private let pendingCalls = DispatchGroup()
     private let stoppingPump = OSAllocatedUnfairLock(initialState: false)
 
-    /// Which queue a call waits on.
+    /// Which lane a call waits on.
     enum Lane {
         case screens
         case bulk
@@ -102,6 +141,11 @@ actor Core {
         let restore = AsyncStream<Centraid_Core_V1_RestoreBytes>.makeStream()
         restoreBytes = restore.stream
         restoreSink = restore.continuation
+    }
+
+    deinit {
+        calls.stop()
+        bulk.stop()
     }
 
     /// Open the front core over the vault directory. Blocking: call from a
@@ -157,9 +201,11 @@ actor Core {
         // cannot free its pointer in the gap before the next event call.
         // Keep the blocking close off the actor executor/UI thread.
         await withCheckedContinuation { continuation in
-            pendingCalls.notify(queue: calls) {
-                _ = centraid_close(raw.pointer)
-                continuation.resume()
+            pendingCalls.notify(queue: .global()) { [calls] in
+                calls.async {
+                    _ = centraid_close(raw.pointer)
+                    continuation.resume()
+                }
             }
         }
     }
@@ -243,7 +289,8 @@ actor Core {
             notifySink.finish()
             restoreSink.finish()
         }
-        thread.name = "dev.centraid.core.events"
+        thread.name = "org.centraid.core.events"
+        thread.stackSize = CoreLane.stackBytes
         thread.start()
     }
 }

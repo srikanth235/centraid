@@ -4,27 +4,24 @@
 use centraid_api_proto::core_v1 as wire;
 use serde_json::{Value, json};
 
-use super::blocks::{self, Confirm};
+use crate::custody::secrets::VaultSecrets;
+
+use super::blocks;
 use super::form;
 
 use super::frame::room;
-use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen};
+use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::Handler;
-use crate::backup::rule::TransferRule;
 use crate::backup::{line, reading};
-use crate::strings::{
-    Locale, home as home_words, room as words, settings as settings_words, shared,
-};
+use crate::strings::{Locale, fill, home as home_words, room as words, settings as settings_words};
 
 pub const HOME: &str = "home";
 pub const SETTINGS: &str = "settings";
-pub const SETTINGS_RECOVERY: &str = "settings/recovery-key";
 pub const SETTINGS_DETAILS: &str = "settings/details";
-pub const SETTINGS_DOWNLOADS: &str = "settings/downloads";
 
 const EN: Locale = Locale::En;
 
-const BACKUP_TABLES: [&str; 2] = ["backup", "blob"];
+const BACKUP_TABLES: [&str; 1] = ["backup"];
 
 pub const APPEARANCE_KEY: &str = "settings.appearance";
 pub const LAUNCHER_KEY: &str = "settings.app-icon";
@@ -48,25 +45,38 @@ pub fn locker_lock_delay_ms(door: &dyn super::door::Door) -> i64 {
 
 #[must_use]
 pub fn registry() -> Registry {
+    registry_with(&VaultSecrets::new())
+}
+
+#[must_use]
+pub fn registry_with(secrets: &VaultSecrets) -> Registry {
+    let secrets = secrets.clone();
     Registry::new()
-        .exact(SETTINGS, || Box::new(Settings))
-        .exact(SETTINGS_RECOVERY, || Box::new(RecoveryKeyConfirm))
+        .exact(SETTINGS, move || {
+            Box::new(Settings {
+                secrets: secrets.clone(),
+            })
+        })
         .exact(SETTINGS_DETAILS, || Box::new(ShowDetails))
-        .exact(SETTINGS_DOWNLOADS, || Box::new(Downloads))
         .merge(super::follow::registry())
         .merge(super::people::registry())
         .merge(super::money::registry())
         .merge(super::calendar::registry())
         .merge(super::reminders::registry())
         .merge(super::notes::registry())
+        .merge(super::tags::registry())
         .merge(super::docs::registry())
         .merge(super::photos::registry())
         .merge(super::health::registry())
         .merge(super::locker::registry())
         .merge(super::organize::registry())
+        .merge(super::naming::registry())
         .merge(super::person_links::registry())
+        .merge(super::around::registry())
         .merge(super::chat::registry())
+        .merge(super::trash::registry())
         .merge(super::home::registry())
+        .merge(super::home_add::registry())
         .merge(super::setup::registry())
 }
 
@@ -104,17 +114,34 @@ fn status_of(door: &dyn super::door::Door) -> Result<wire::BackupStatusResponse,
     }
 }
 
-pub(super) fn the_line(
-    door: &dyn super::door::Door,
-) -> Result<(wire::BackupLine, reading::Reading, i64), String> {
+pub(super) type Line = (wire::BackupLine, reading::Reading, i64);
+
+pub(super) fn the_line(door: &dyn super::door::Door) -> Result<Line, String> {
     let status = status_of(door)?;
-    let reading = reading::Reading::from_wire(&status);
+    Ok(line_now(door, reading::Reading::from_wire(&status)))
+}
+
+/// The line `reading` makes now.
+pub(super) fn line_now(door: &dyn super::door::Door, reading: reading::Reading) -> Line {
     let now = door.now_ms();
-    Ok((
+    (
         line::line(EN, Some(&reading), reading.frozen, false, now),
         reading,
         now,
-    ))
+    )
+}
+
+/// Whether `said` tells how long ago the last backup was.
+pub(super) fn tells_ago(said: &str, (_, reading, now): &Line) -> bool {
+    reading
+        .last_ack_ms
+        .is_some_and(|at| said.contains(&line::ago(EN, at, *now)))
+}
+
+/// "21 of 156 photos" while photos still come in, the same count Home and Backup say.
+pub(super) fn photos_coming(door: &dyn super::door::Door) -> Option<String> {
+    let status = status_of(door).ok()?;
+    line::photos_coming(EN, &reading::Reading::from_wire(&status))
 }
 
 pub(super) fn tone_of(tone: i32) -> wire::RoomTone {
@@ -125,6 +152,7 @@ pub(super) fn tone_of(tone: i32) -> wire::RoomTone {
     }
 }
 
+const BACKUP_ROW: &str = "row/backup";
 const CHOICE_WORD_MAX: usize = 12;
 const CHOICE_SEGMENTS_MAX: usize = 3;
 
@@ -166,7 +194,9 @@ fn choice_row(
     blocks::choice_block(choice)
 }
 
-struct Settings;
+struct Settings {
+    secrets: VaultSecrets,
+}
 
 impl RoomScreen for Settings {
     fn key(&self) -> String {
@@ -194,16 +224,18 @@ impl RoomScreen for Settings {
         );
         let launcher_section = if on_ios(b.door) {
             let chosen = stored(b, LAUNCHER_KEY, LAUNCHERS[0]);
-            let labels = [
-                settings_words::settings_appearance_light(EN),
-                settings_words::settings_appearance_dark(EN),
-                settings_words::settings_launcher_mono(EN),
-            ];
-            let options = LAUNCHERS
-                .iter()
-                .zip(labels)
-                .map(|(value, text)| blocks::option(value, &text, *value == chosen))
-                .collect();
+            let row = choice_row(
+                b,
+                LAUNCHER_TAG,
+                &settings_words::settings_launcher(EN),
+                None,
+                &[
+                    (LAUNCHERS[0], settings_words::settings_appearance_light(EN)),
+                    (LAUNCHERS[1], settings_words::settings_appearance_dark(EN)),
+                    (LAUNCHERS[2], settings_words::settings_launcher_mono(EN)),
+                ],
+                &chosen,
+            );
             Some(
                 blocks::section(
                     &mut b.sel,
@@ -211,16 +243,10 @@ impl RoomScreen for Settings {
                     &settings_words::settings_launcher(EN),
                 )
                 .style(wire::RoomSectionStyle::Eyebrow)
-                .block(blocks::choice_block(blocks::choice(
-                    &mut b.sel,
-                    "choice/launcher",
-                    "",
-                    wire::RoomChoiceStyle::Segmented,
-                    false,
-                    options,
-                    LAUNCHER_TAG,
+                .block(row)
+                .block(blocks::footnote(&settings_words::settings_launcher_note(
+                    EN,
                 )))
-                .block(blocks::quiet(&settings_words::settings_launcher_note(EN)))
                 .into_block(),
             )
         } else {
@@ -266,12 +292,22 @@ impl RoomScreen for Settings {
         .chevron()
         .trailing(&details_value, wire::RoomTone::Unspecified)
         .into_block();
-        let backup_meta = the_line(b.door)
-            .map(|(line, ..)| line.sentence)
+        let backup_line = the_line(b.door).ok();
+        let backup_meta = backup_line
+            .as_ref()
+            .map(|(line, ..)| line.sentence.clone())
             .unwrap_or_default();
+        if let Some(line) = backup_line.filter(|line| tells_ago(&backup_meta, line)) {
+            b.clock(move |door, room| {
+                let (line, ..) = line_now(door, line.1.clone());
+                if let Some(row) = blocks::row_of(room, BACKUP_ROW) {
+                    row.meta = line.sentence;
+                }
+            });
+        }
         let backup_row = blocks::row(
             &mut b.sel,
-            "row/backup",
+            BACKUP_ROW,
             &settings_words::settings_backup(EN),
             Handler::Tag(OPEN_BACKUP.to_owned()),
         )
@@ -279,14 +315,22 @@ impl RoomScreen for Settings {
         .mark(blocks::glyph_mark("Backup", "graphite"))
         .chevron()
         .into_block();
-        let download_row = blocks::row(
+        let restore_row = blocks::row(
             &mut b.sel,
-            "row/download",
-            &settings_words::settings_download_settings(EN),
-            Handler::Open(SETTINGS_DOWNLOADS.to_owned()),
+            "row/restore",
+            &settings_words::settings_restore(EN),
+            Handler::Tag(OPEN_RESTORE.to_owned()),
         )
-        .meta(&rule_of(b.door).short(EN))
         .mark(blocks::glyph_mark("Download", "graphite"))
+        .chevron()
+        .into_block();
+        let apps_row = blocks::row(
+            &mut b.sel,
+            "row/apps",
+            &settings_words::settings_apps(EN),
+            Handler::Open(super::setup::CONNECTED_APPS.to_owned()),
+        )
+        .mark(blocks::glyph_mark("Smartphone", "graphite"))
         .chevron()
         .into_block();
         let export_row = blocks::row(
@@ -302,7 +346,7 @@ impl RoomScreen for Settings {
             &mut b.sel,
             "row/recovery-key",
             &settings_words::settings_show_recovery_key(EN),
-            Handler::Open(SETTINGS_RECOVERY.to_owned()),
+            Handler::Tag(OPEN_RECOVERY.to_owned()),
         )
         .mark(blocks::glyph_mark("Key", "state.amber"))
         .chevron()
@@ -315,6 +359,7 @@ impl RoomScreen for Settings {
         .trailing(env!("CARGO_PKG_VERSION"), wire::RoomTone::Unspecified)
         .into_block();
 
+        let alerts_off = super::notify_words::alert_off(b);
         let mut sections = vec![
             blocks::section(
                 &mut b.sel,
@@ -323,7 +368,9 @@ impl RoomScreen for Settings {
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(appearance_block)
-            .block(blocks::quiet(&settings_words::settings_appearance_note(EN)))
+            .block(blocks::footnote(&settings_words::settings_appearance_note(
+                EN,
+            )))
             .into_block(),
             blocks::section(
                 &mut b.sel,
@@ -332,7 +379,15 @@ impl RoomScreen for Settings {
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(units_block)
-            .block(blocks::quiet(&settings_words::settings_units_note(EN)))
+            .block(blocks::footnote(&settings_words::settings_units_note(EN)))
+            .into_block(),
+            blocks::section(
+                &mut b.sel,
+                "section/apps",
+                &settings_words::settings_apps_section(EN),
+            )
+            .style(wire::RoomSectionStyle::Eyebrow)
+            .block(apps_row)
             .into_block(),
             blocks::section(
                 &mut b.sel,
@@ -341,9 +396,11 @@ impl RoomScreen for Settings {
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(locker_lock_block)
-            .block(blocks::quiet(&settings_words::settings_locker_lock_note(
-                EN,
-            )))
+            .block(blocks::footnote(&if locker_lock == "minute" {
+                settings_words::settings_locker_lock_note_minute(EN)
+            } else {
+                settings_words::settings_locker_lock_note(EN)
+            }))
             .into_block(),
             blocks::section(
                 &mut b.sel,
@@ -351,6 +408,7 @@ impl RoomScreen for Settings {
                 &settings_words::settings_notifications(EN),
             )
             .style(wire::RoomSectionStyle::Eyebrow)
+            .blocks(alerts_off)
             .block(details_row)
             .into_block(),
             blocks::section(
@@ -360,7 +418,7 @@ impl RoomScreen for Settings {
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(backup_row)
-            .block(download_row)
+            .block(restore_row)
             .block(export_row)
             .into_block(),
             blocks::section(
@@ -380,10 +438,10 @@ impl RoomScreen for Settings {
             .block(version)
             .into_block(),
         ];
-        if !key_prompt_answered(b.door) {
+        if self.secrets.needs_a_saved_copy() {
             sections.insert(
                 sections.len() - 1,
-                blocks::quiet(&settings_words::settings_recovery_only_here(EN)),
+                blocks::footnote(&settings_words::settings_recovery_unsaved(EN)),
             );
         }
         if let Some(launcher) = launcher_section {
@@ -397,8 +455,27 @@ impl RoomScreen for Settings {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::notify_words::alert_settings(tag) {
+            return outcome;
+        }
         if tag == OPEN_BACKUP {
-            return open_backup();
+            return open_backup_page(crate::backup::routes::from_settings());
+        }
+        if tag == OPEN_RESTORE {
+            return Outcome::effect(
+                "restore:opened",
+                wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
+                    route: Some(crate::custody::routes::restore()),
+                }),
+            );
+        }
+        if tag == OPEN_RECOVERY {
+            return Outcome::effect(
+                "recovery:opened",
+                wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
+                    route: Some(crate::custody::routes::show()),
+                }),
+            );
         }
         if tag == OPEN_EXPORT {
             return Outcome::effect(
@@ -472,8 +549,6 @@ impl ShowDetails {
                 blocks::notice(
                     &mut b.sel,
                     &format!("{id}/{n}"),
-                    "calendar",
-                    "",
                     &settings_words::settings_details_source(EN),
                     &title,
                     &body,
@@ -501,6 +576,8 @@ impl RoomScreen for ShowDetails {
             shown,
         )
         .build();
+        let door = b.door;
+        let sample = |words: &str, at: &str| fill(words, &[("time", &door.time_at(at))]);
         let on = Self::samples(
             b,
             "section/on",
@@ -508,11 +585,17 @@ impl RoomScreen for ShowDetails {
             [
                 (
                     settings_words::settings_details_sample_task(EN),
-                    settings_words::settings_details_sample_task_when(EN),
+                    sample(
+                        &settings_words::settings_details_sample_task_when(EN),
+                        "09:00",
+                    ),
                 ),
                 (
                     settings_words::settings_details_sample_event(EN),
-                    settings_words::settings_details_sample_event_when(EN),
+                    sample(
+                        &settings_words::settings_details_sample_event_when(EN),
+                        "14:00",
+                    ),
                 ),
             ],
         );
@@ -531,22 +614,27 @@ impl RoomScreen for ShowDetails {
                 ),
             ],
         );
+        let mut content = Vec::from_iter(super::notify_words::alert_off(b));
+        content.extend([
+            form::form(
+                vec![switch],
+                Vec::new(),
+                form::Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
+            ),
+            blocks::footnote(&settings_words::settings_details_note(EN)),
+            on,
+            off,
+        ]);
         room(wire::RoomKind::Sheet, SETTINGS_DETAILS)
             .title(&settings_words::settings_notifications(EN))
-            .ready(vec![
-                form::form(
-                    vec![switch],
-                    Vec::new(),
-                    form::Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
-                ),
-                blocks::quiet(&settings_words::settings_details_note(EN)),
-                on,
-                off,
-            ])
+            .ready(content)
             .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::notify_words::alert_settings(tag) {
+            return outcome;
+        }
         let ("details", Input::Flag(on)) = (tag, input) else {
             return Outcome::default();
         };
@@ -559,132 +647,265 @@ impl RoomScreen for ShowDetails {
     }
 }
 
-fn rule_of(door: &dyn super::door::Door) -> TransferRule {
-    TransferRule::of(door.device_get(crate::backup::rule::RULE_KEY).as_deref())
-}
-
-fn key_prompt_answered(door: &dyn super::door::Door) -> bool {
-    door.device_get(crate::backup::rule::KEY_PROMPT_KEY)
-        .is_some_and(|text| !text.is_empty())
-}
-
-/// The transfer rule as a sheet: one radio list, set per phone.
-struct Downloads;
-
-impl RoomScreen for Downloads {
-    fn key(&self) -> String {
-        SETTINGS_DOWNLOADS.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let current = rule_of(b.door);
-        let options = TransferRule::ALL
-            .into_iter()
-            .map(|rule| blocks::option(rule.stored(), &rule.sentence(EN), rule == current))
-            .collect();
-        let choice = blocks::choice_block(blocks::choice(
-            &mut b.sel,
-            "downloads/rule",
-            "",
-            wire::RoomChoiceStyle::List,
-            false,
-            options,
-            "rule",
-        ));
-        let mut done = blocks::action(
-            &mut b.sel,
-            "downloads/done",
-            &shared::kit_done(EN),
-            "",
-            Handler::Tag("done".to_owned()),
-        );
-        done.primary = true;
-        room(wire::RoomKind::Sheet, SETTINGS_DOWNLOADS)
-            .title(&settings_words::settings_downloads(EN))
-            .foot(done)
-            .ready(vec![
-                blocks::quiet(&settings_words::settings_downloads_note(EN)),
-                choice,
-            ])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        match (tag, input) {
-            ("done", _) => Outcome {
-                nav: Nav::Pop,
-                ..Outcome::default()
-            },
-            ("rule", Input::Option(choice)) => {
-                match e.door.device_put(crate::backup::rule::RULE_KEY, choice) {
-                    Ok(()) => Outcome::default(),
-                    Err(_) => Outcome::refuse(&settings_words::settings_downloads_refused(EN)),
-                }
-            }
-            _ => Outcome::default(),
-        }
-    }
-}
-
-/// Backup is the native `backup.home` screen, main's Backup page: the band's Backup tab, Home's
-/// status line and Settings' Backup row all open it.
+/// Backup is the native `backup.home` screen, main's Backup page: the band's Backup tab and Home's
+/// status line select it, and Settings' Backup row opens it inside Settings.
 pub const OPEN_BACKUP: &str = "backup:open";
 const OPEN_EXPORT: &str = "settings:export";
+const OPEN_RESTORE: &str = "settings:restore";
+const OPEN_RECOVERY: &str = "settings:recovery-key";
 
 #[must_use]
 pub fn open_backup() -> Outcome {
-    Outcome::effect(
-        "backup:opened",
-        wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
-            route: Some(crate::backup::routes::home()),
-        }),
-    )
+    open_backup_page(crate::backup::routes::home())
 }
 
-struct RecoveryKeyConfirm;
-
-impl RoomScreen for RecoveryKeyConfirm {
-    fn key(&self) -> String {
-        SETTINGS_RECOVERY.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let confirm = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Owner,
-                title: &settings_words::settings_recovery_key(EN),
-                body: &shared::owner_reason_reveal(EN),
-                warning: "",
-                confirm_label: &settings_words::settings_show_recovery_key(EN),
-                confirm: Handler::Tag("recovery:owner".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, SETTINGS_RECOVERY)
-            .ready(vec![confirm])
-            .build()
-    }
-
-    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        if tag == "recovery:owner" {
-            let mut outcome = Outcome::effect(
-                "recovery:opened",
-                wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen {
-                    route: Some(crate::custody::routes::show()),
-                }),
-            );
-            outcome.nav = Nav::Pop;
-            return outcome;
-        }
-        Outcome::default()
-    }
+fn open_backup_page(route: wire::Route) -> Outcome {
+    Outcome::effect(
+        "backup:opened",
+        wire::shell_effect::Kind::OpenScreen(wire::ShellOpenScreen { route: Some(route) }),
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::choice_needs_menu;
+    use std::cell::{Cell, RefCell};
+
+    use super::super::around::tests::{made, vault};
+    use super::super::door::{Done, Door, Refused};
+    use super::super::rooms::Rooms;
+    use super::super::selector::Act;
+    use super::*;
+
+    const MINUTE_MS: i64 = 60_000;
+
+    struct Phone {
+        path: std::path::PathBuf,
+        now: Cell<i64>,
+        acked: i64,
+        found: String,
+        asked: RefCell<Vec<&'static str>>,
+    }
+
+    impl Phone {
+        fn new(handle: &centraid_core::Handle) -> Self {
+            let (path, now) = handle
+                .with_vault(|vault| Ok((vault.path().to_owned(), vault.clock().now_ms())))
+                .expect("a vault");
+            Self {
+                path,
+                now: Cell::new(now + 2 * MINUTE_MS),
+                acked: now,
+                found: String::new(),
+                asked: RefCell::default(),
+            }
+        }
+    }
+
+    impl Door for Phone {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _: &Act) -> Result<Done, Refused> {
+            unreachable!("looking does not act")
+        }
+
+        fn undo(&self) -> Result<Done, Refused> {
+            unreachable!("looking does not undo")
+        }
+
+        fn now_ms(&self) -> i64 {
+            self.now.get()
+        }
+
+        fn device_get(&self, _: &str) -> Option<String> {
+            self.asked.borrow_mut().push("device");
+            None
+        }
+
+        fn reader(&self) -> Result<centraid_domain::read::Reader, Refused> {
+            self.asked.borrow_mut().push("vault");
+            centraid_domain::read::Reader::open(&self.path).map_err(Refused::unread)
+        }
+
+        fn call(&self, request: &wire::Request) -> Result<wire::Response, Refused> {
+            self.asked.borrow_mut().push("core");
+            let Some(wire::request::Kind::BackupStatus(_)) = &request.kind else {
+                return Err(Refused("not asked here".to_owned()));
+            };
+            Ok(wire::Response {
+                kind: Some(wire::response::Kind::BackupStatus(
+                    wire::BackupStatusResponse {
+                        acked_at_ms: Some(self.acked),
+                        destinations: vec![wire::Destination {
+                            gateway_id: "study".to_owned(),
+                            label: "Study computer".to_owned(),
+                            last_seen_ms: self.acked,
+                            last_ack_ms: self.acked,
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    },
+                )),
+            })
+        }
+
+        fn search_latest(
+            &self,
+            _: &centraid_search::runner::Job,
+        ) -> Option<centraid_search::runner::Status> {
+            self.asked.borrow_mut().push("search");
+            Some(centraid_search::runner::Status::Ready(Ok(
+                centraid_search::runner::Batch {
+                    page: centraid_search::Page {
+                        rows: vec![centraid_search::Target {
+                            entity: "thread".to_owned(),
+                            id: self.found.clone(),
+                            ..Default::default()
+                        }],
+                        next: None,
+                    },
+                    corrected: String::new(),
+                    indexing: false,
+                    scope: String::new(),
+                },
+            )))
+        }
+    }
+
+    fn minute() -> wire::RoomEvent {
+        wire::RoomEvent {
+            kind: Some(wire::room_event::Kind::Minute(wire::RoomMinute {})),
+        }
+    }
+
+    /// Opens `key`, lets the minutes pass that turn `says` into each of `then`, and checks that
+    /// only those are drawn and that nothing is read again for any of them.
+    fn ages(
+        rooms: &mut Rooms,
+        phone: &Phone,
+        opened: &wire::RoomShown,
+        says: &str,
+        then: &[(i64, &str)],
+    ) {
+        let text = |shown: &wire::RoomShown| format!("{:?}", shown.room);
+        assert!(text(opened).contains(says), "{}", text(opened));
+        assert!(opened.room.as_ref().is_some_and(|room| room.tells_time));
+        phone.asked.borrow_mut().clear();
+        let mut tick = |after: i64| {
+            phone.now.set(phone.now.get() + after);
+            rooms
+                .event(phone, opened.instance, &minute())
+                .expect("the minute is taken")
+                .map(|shown| text(&shown.wire()))
+        };
+        assert_eq!(tick(1), None, "no word changed");
+        for (after, said) in then {
+            let shown = tick(*after).expect("the words changed");
+            assert!(shown.contains(said) && !shown.contains(says), "{shown}");
+            assert_eq!(tick(1), None, "said once");
+        }
+        assert_eq!(*phone.asked.borrow(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_page_says_how_long_ago_the_backup_was_each_minute_without_reading_again() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let handle = vault(dir.path(), "aging");
+        made(
+            &handle,
+            "note.create",
+            serde_json::json!({ "title": "Plans", "body": "" }),
+        );
+        for (key, registry) in [
+            (HOME, super::super::home::registry()),
+            (SETTINGS, registry()),
+            (
+                super::super::setup::COURTYARD,
+                super::super::setup::registry(),
+            ),
+        ] {
+            let phone = Phone::new(&handle);
+            let mut rooms = Rooms::new(registry);
+            let opened = rooms.open(&phone, key, "main", true).expect(key).wire();
+            ages(
+                &mut rooms,
+                &phone,
+                &opened,
+                "Backed up 2 minutes ago",
+                &[
+                    (MINUTE_MS, "Backed up 3 minutes ago"),
+                    (57 * MINUTE_MS, "Backed up 1 hour ago"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn a_chat_found_by_search_says_how_long_ago_it_was_each_minute() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let handle = vault(dir.path(), "aging-chat");
+        let saved = handle
+            .command(
+                "thread.save_turn",
+                &serde_json::json!({ "turn": {
+                    "question": { "text": "plan the trip" },
+                    "answer": { "outcome": "answered", "text": "ok" }
+                } }),
+                "turn",
+            )
+            .expect("a chat");
+        let phone = Phone {
+            found: saved.output["thread_id"]
+                .as_str()
+                .expect("its id")
+                .to_owned(),
+            ..Phone::new(&handle)
+        };
+        let mut rooms = Rooms::new(super::super::chat::registry());
+        let shown = rooms
+            .open(&phone, super::super::chat::THREADS, "main", true)
+            .expect("the chats")
+            .wire();
+        assert!(!shown.room.as_ref().is_some_and(|room| room.tells_time));
+        let mut send = |shown: &wire::RoomShown, kind| {
+            rooms
+                .event(
+                    &phone,
+                    shown.instance,
+                    &wire::RoomEvent { kind: Some(kind) },
+                )
+                .expect("taken")
+                .expect("shown")
+                .wire()
+        };
+        let field = |shown: &wire::RoomShown| {
+            let room = shown.room.as_ref().expect("a room");
+            room.search.as_ref().expect("a search").selector_id.clone()
+        };
+        let opened = send(
+            &shown,
+            wire::room_event::Kind::Tap(wire::RoomTap {
+                selector_id: field(&shown),
+                ..Default::default()
+            }),
+        );
+        let found = send(
+            &opened,
+            wire::room_event::Kind::Change(wire::RoomChange {
+                selector_id: field(&opened),
+                seq: 1,
+                value: Some(wire::room_change::Value::Text("trip".to_owned())),
+            }),
+        );
+        ages(
+            &mut rooms,
+            &phone,
+            &found,
+            "2 min ago",
+            &[(MINUTE_MS, "3 min ago"), (57 * MINUTE_MS, "1 hr ago")],
+        );
+    }
 
     fn options(texts: &[&str]) -> Vec<(&'static str, String)> {
         texts.iter().map(|text| ("v", (*text).to_owned())).collect()

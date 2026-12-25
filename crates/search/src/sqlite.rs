@@ -59,6 +59,23 @@ pub struct QueryStats {
     pub reranked_rows: usize,
 }
 
+/// One kind's titles that start with a letter, in order: a walk of the titles' index from the last
+/// one shown.
+pub const STARTS_WITH: &str = "SELECT e.rowid,e.id,e.display_title,e.folded_title,e.summary_json \
+     FROM ix.search_entry e INDEXED BY search_entry_title \
+     WHERE e.kind=?1 AND (e.folded_title,e.rowid)>(?2,?3) AND e.folded_title<?4 \
+       AND (?6=0 OR e.flags & 2=0) \
+       AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid) \
+     ORDER BY e.folded_title,e.rowid LIMIT ?5";
+
+/// Where a one-letter search goes on from: the kind it reached and the last title shown.
+#[derive(Default, Serialize, Deserialize)]
+struct Started {
+    kind: usize,
+    title: String,
+    rowid: i64,
+}
+
 pub struct SqliteDoor<'a> {
     connection: &'a Connection,
     words: &'a Words,
@@ -731,6 +748,112 @@ impl<'a> SqliteDoor<'a> {
             Ok(accepted.first().map(|(w, _)| w.clone()))
         })
     }
+    fn starting(
+        &self,
+        request: &SearchRequest,
+        kind: Kind,
+        letter: &str,
+        from: &Started,
+        limit: usize,
+    ) -> Result<Vec<(Target, Started)>, SearchError> {
+        let (title, rowid) = if from.title.is_empty() {
+            (letter, -1)
+        } else {
+            (from.title.as_str(), from.rowid)
+        };
+        let mut statement = self
+            .connection
+            .prepare_cached(STARTS_WITH)
+            .map_err(sqlite)?;
+        let mut rows = statement
+            .query(params![
+                kind.as_str(),
+                title,
+                rowid,
+                format!("{letter}{}", char::MAX),
+                (limit + request.excluded_ids.len()) as i64,
+                notes_scope(request)
+            ])
+            .map_err(sqlite)?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next().map_err(sqlite)? {
+            let id = centraid_vault::id::get_id(row, 1).map_err(sqlite)?;
+            if request.excluded_ids.contains(&id) || found.len() == limit {
+                continue;
+            }
+            let title: String = row.get(2).map_err(sqlite)?;
+            let title_highlights = title
+                .chars()
+                .next()
+                .map(|first| crate::Highlight {
+                    start: 0,
+                    length: first.len_utf16() as u32,
+                })
+                .into_iter()
+                .collect();
+            found.push((
+                Target {
+                    entity: kind.as_str().to_owned(),
+                    id,
+                    subtitle: centraid_ontology::strings::search::kind_label(kind.as_str())
+                        .to_owned(),
+                    title,
+                    summary: row.get(4).map_err(sqlite)?,
+                    title_highlights,
+                    ..Target::default()
+                },
+                Started {
+                    kind: from.kind,
+                    title: row.get(3).map_err(sqlite)?,
+                    rowid: row.get(0).map_err(sqlite)?,
+                },
+            ));
+        }
+        Ok(found)
+    }
+
+    fn starting_page(&self, request: &SearchRequest, letter: &str) -> Result<Answer, SearchError> {
+        let kinds = kinds_of(&request.kinds)?;
+        let limit = request.page.limit.min(MAX_MATCH_ROWS);
+        let mut from = match &request.page.after {
+            Some(after) => serde_json::from_str::<Started>(&after.sort_key)
+                .map_err(|_| SearchError::Sqlite("invalid search cursor".to_owned()))?,
+            None => Started::default(),
+        };
+        let mut rows = Vec::new();
+        while rows.len() < limit
+            && let Some(kind) = kinds.get(from.kind)
+        {
+            let wanted = limit - rows.len();
+            let found = self.starting(request, *kind, letter, &from, wanted)?;
+            let full = found.len() == wanted;
+            let next = Started {
+                kind: from.kind + 1,
+                ..Started::default()
+            };
+            for (target, at) in found {
+                rows.push(target);
+                from = at;
+            }
+            if !full {
+                from = next;
+            }
+        }
+        let next = (rows.len() == limit && from.kind < kinds.len())
+            .then(|| {
+                Ok::<_, SearchError>(PageCursor {
+                    sort_key: serde_json::to_string(&from)
+                        .map_err(|error| SearchError::Sqlite(error.to_string()))?,
+                    pk: rows.last().map_or_else(String::new, |row| row.id.clone()),
+                })
+            })
+            .transpose()?;
+        Ok(Answer::Data {
+            page: Page { rows, next },
+            window: limit,
+        })
+    }
+
     pub fn mentions(&self, query: &str, limit: usize) -> Result<Vec<Target>, SearchError> {
         let kinds: Vec<_> = SEARCHABLE
             .iter()
@@ -826,6 +949,9 @@ impl Search for SqliteDoor<'_> {
                 window: request.page.limit.min(8),
             });
         }
+        if let Some(letter) = crate::one_letter(&request.query) {
+            return self.starting_page(request, &letter);
+        }
         {
             let kinds = kinds_of(&request.kinds)?;
             match_expression(&request.query)?;
@@ -894,12 +1020,25 @@ impl Search for SqliteDoor<'_> {
         request: &EachRequest,
     ) -> Result<Vec<Target>, SearchError> {
         let kinds = kinds_of(&request.kinds)?;
-        match_expression(&request.query)?;
         let mut group_request =
             SearchRequest::across(request.kinds.clone(), &request.query, request.per_kind);
         group_request
             .original_query
             .clone_from(&request.original_query);
+        if let Some(letter) = crate::one_letter(&request.query) {
+            let group_request = group_request.excluding(request.excluded_ids.clone());
+            let mut found = Vec::new();
+            for kind in &kinds {
+                let start = Started::default();
+                found.extend(
+                    self.starting(&group_request, *kind, &letter, &start, request.per_kind)?
+                        .into_iter()
+                        .map(|(target, _)| target),
+                );
+            }
+            return Ok(found);
+        }
+        match_expression(&request.query)?;
         let mut binds = Vec::<rusqlite::types::Value>::new();
         let mut wanted = Vec::new();
         for (group, kind) in kinds.iter().enumerate() {

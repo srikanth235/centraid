@@ -128,6 +128,65 @@ fn a_photo_the_camera_roll_holds_asks_before_it_is_deleted() {
 }
 
 #[test]
+fn a_photo_whose_original_only_the_phone_library_holds_is_sent_from_there() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "send-from-library");
+    let photo = add_photo(&handle, Some("library-item-9"), "from-roll");
+    let answer = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
+                refs: vec![wire::ContentRef {
+                    content_id: photo.clone(),
+                    owner_type: "photo".to_owned(),
+                    owner_id: photo.clone(),
+                    ..Default::default()
+                }],
+            })),
+        })
+        .expect("the lookup answers");
+    let Some(wire::response::Kind::ContentUrls(urls)) = answer.kind else {
+        panic!("not a lookup answer");
+    };
+    std::fs::remove_file(urls.urls[0].path.as_ref().expect("the store's copy"))
+        .expect("the store's copy goes");
+    stage_from_library(&handle, "library-item-9");
+    let viewer = viewer_of(&handle, &photo, true);
+    assert!(!rendered(&viewer).contains("Download original"));
+    let response = send(&handle, &viewer, tap("viewer/verb/send"));
+    let item = response
+        .effects
+        .iter()
+        .find_map(|effect| match &effect.kind {
+            Some(wire::shell_effect::Kind::Share(share)) => share.items.first(),
+            _ => None,
+        })
+        .expect("the photo is handed over");
+    assert_eq!((&*item.os_ref, &*item.path), ("library-item-9", ""));
+    assert!(item.strip_location);
+}
+
+#[test]
+fn deleting_from_the_phone_asks_the_shell_with_the_true_size_of_the_photo() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "delete-choice-size");
+    let photo = add_photo(&handle, Some("library-item-6"), "from-roll");
+    let viewer = viewer_of(&handle, &photo, true);
+    let asked = last(send(&handle, &viewer, tap("viewer/verb/trash")));
+    let response = send(&handle, &asked, tap("delete/both"));
+    let items = response
+        .effects
+        .iter()
+        .find_map(|effect| match &effect.kind {
+            Some(wire::shell_effect::Kind::PhotoDelete(delete)) => Some(&delete.items),
+            _ => None,
+        })
+        .expect("the phone is asked to delete");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].os_ref, "library-item-6");
+    assert_eq!(items[0].byte_size, TINY_PNG.len() as u64);
+}
+
+#[test]
 fn the_question_follows_the_access_the_core_holds_when_the_shell_said_yes_at_launch() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "delete-choice-access");
@@ -199,4 +258,65 @@ fn a_video_the_phone_cannot_produce_says_so_under_the_photo() {
     let said = last(send(&handle, &viewer, tap("viewer/original-unavailable")));
     let text = rendered(&said);
     assert!(text.contains("original_error"), "{text}");
+}
+
+#[test]
+fn a_photo_no_backup_has_says_so_and_offers_no_second_try() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-in-no-backup");
+    let photo = add_photo(&handle, None, "photo");
+    let ledger = centraid_vault::backup::state::DeviceState::open_beside(handle.path())
+        .expect("the ledger opens");
+    let hash = centraid_vault::backup::naming::PlaintextHash::of(TINY_PNG);
+    ledger
+        .mark_restore_sources()
+        .expect("this phone has no copy");
+    let said = |handle: &Handle| {
+        let viewer = viewer_of(handle, &photo, true);
+        rendered(&last(send(
+            handle,
+            &viewer,
+            tap("viewer/original-unavailable"),
+        )))
+    };
+    let asking = said(&handle);
+    assert!(asking.contains("Try again"), "{asking}");
+    assert!(!asking.contains("in the backup"), "{asking}");
+
+    ledger
+        .mark_bytestore_missing(&hash)
+        .expect("the gateway has none");
+    let gone = said(&handle);
+    assert!(gone.contains("This photo wasn’t in the backup."), "{gone}");
+    assert!(!gone.contains("Try again"), "{gone}");
+    assert!(!gone.contains("viewer/original-load"), "{gone}");
+}
+
+#[test]
+fn a_trashed_photo_is_a_tile_with_its_days_left_and_opens_to_restore() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-trash-grid");
+    let id = add_photo(&handle, None, "photo");
+    command(
+        &handle,
+        "entity.trash",
+        json!({ "ids": [&id] }),
+        "trash-photo",
+    );
+
+    let trash = open_on(&handle, "photos/trash", false, true);
+    let page = rendered(&trash);
+    assert!(page.contains("Kept for 30 days"), "{page}");
+    assert!(page.contains("photo_grid all in_page"), "{page}");
+    assert!(page.contains("badge=\"30 days\""), "{page}");
+    assert!(!page.contains("Delete forever"), "{page}");
+
+    let opened = last(send(&handle, &trash, tap(&format!("trash/{id}"))));
+    let page = rendered(&opened);
+    for expected in ["In Trash. Erases Sat 26 Dec.", "Delete forever", "Restore"] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+
+    let back = last(send(&handle, &opened, tap("trash/restore")));
+    assert!(!rendered(&back).contains(&id), "{}", rendered(&back));
 }

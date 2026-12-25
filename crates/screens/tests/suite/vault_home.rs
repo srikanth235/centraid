@@ -161,6 +161,179 @@ fn answer_launch_prompt(phone: &mut Phone, topic: &str) {
     phone.driver.serve(&mut phone.shell);
 }
 
+fn choose_restore(phone: &mut Phone, topic: &str) {
+    let request = phone
+        .driver
+        .effects
+        .iter()
+        .rfind(|req| {
+            matches!(
+                req.effect.as_ref().and_then(|e| e.kind.as_ref()),
+                Some(wire::effect::Kind::Announce(note)) if note.topic == topic
+            )
+        })
+        .expect("launch prompt")
+        .clone();
+    phone.driver.effects.clear();
+    phone.driver.send(
+        request.instance,
+        wire::screen_event::Kind::EffectResult(wire::EffectResult {
+            effect_id: request.effect_id,
+            outcome: Some(wire::effect_result::Outcome::VaultRestoreChosen(
+                wire::VaultRestoreChosen {},
+            )),
+        }),
+    );
+    phone.driver.serve(&mut phone.shell);
+}
+
+fn prompts(phone: &Phone) -> Vec<String> {
+    phone
+        .driver
+        .effects
+        .iter()
+        .filter_map(|req| match req.effect.as_ref()?.kind.as_ref()? {
+            wire::effect::Kind::Announce(note) => Some(note.topic.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn kept_copies(dir: &std::path::Path, file: &str) -> Vec<Vec<u8>> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|entry| std::fs::read(entry.unwrap().path().join(file)).ok())
+        .collect()
+}
+
+fn unreadable_phone(dir: &std::path::Path) -> Phone {
+    let mut phone = Phone::on(dir, None);
+    phone
+        .shell
+        .device
+        .insert("sqlcipher-root-v1".into(), "07".repeat(32));
+    phone.shell.refuse_listing = Some(wire::SecretStore::Device);
+    phone.launch();
+    assert_eq!(prompts(&phone), ["vault.unavailable"]);
+    phone
+}
+
+fn protected_vault() -> (Scratch, std::path::PathBuf, Vec<u8>) {
+    let dir = scratch();
+    lay_down(&dir, "mine", "Mine");
+    protect(&dir);
+    let file = dir.join("mine/vault.db");
+    let before = std::fs::read(&file).unwrap();
+    (dir, file, before)
+}
+
+fn relaunch(dir: &std::path::Path, phone: Phone) -> Phone {
+    let stores = phone.shell.clone();
+    drop(phone);
+    let mut next = Phone::on(dir, None);
+    next.shell = stores;
+    next.launch();
+    next
+}
+
+#[test]
+fn an_unreadable_store_is_set_aside_and_a_separate_copy_is_restored() {
+    let (dir, file, before) = protected_vault();
+    let mut phone = unreadable_phone(&dir);
+    choose_restore(&mut phone, "vault.unavailable");
+    assert!(restore_is_open(&phone));
+    assert!(prompts(&phone).is_empty());
+    assert_eq!(phone.shell.set_aside.len(), 1);
+    assert_eq!(
+        phone.shell.set_aside[0]["sqlcipher-root-v1"],
+        "07".repeat(32)
+    );
+    assert!(phone.shell.device.contains_key("sqlcipher-recovery-v1"));
+    assert!(phone.holdings().vaults.is_empty());
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+}
+
+#[test]
+fn quitting_after_setting_aside_opens_to_vault_locked() {
+    let (dir, file, before) = protected_vault();
+    let mut phone = unreadable_phone(&dir);
+    choose_restore(&mut phone, "vault.unavailable");
+    let mut next = relaunch(&dir, phone);
+    assert_eq!(prompts(&next), ["vault.key-missing"]);
+    assert!(!restore_is_open(&next));
+    assert!(next.holdings().vaults.is_empty());
+    answer_launch_prompt(&mut next, "vault.key-missing");
+    assert!(restore_is_open(&next));
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+}
+
+#[test]
+fn a_store_that_cannot_be_set_aside_reports_unavailable_once_more() {
+    let (dir, file, before) = protected_vault();
+    let mut phone = unreadable_phone(&dir);
+    phone.shell.refuse_set_aside = true;
+    let store = phone.shell.device.clone();
+    choose_restore(&mut phone, "vault.unavailable");
+    assert_eq!(prompts(&phone), ["vault.unavailable"]);
+    assert!(!restore_is_open(&phone));
+    assert_eq!(phone.shell.device, store);
+    assert!(!dir.join(".recovered").exists());
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+}
+
+#[test]
+fn a_readable_store_restores_without_setting_anything_aside() {
+    let dir = scratch();
+    protect(&dir);
+    std::fs::create_dir_all(dir.join("broken/vault.db")).unwrap();
+    let mut phone = launch_protected(&dir, None);
+    assert_eq!(prompts(&phone), ["vault.unavailable"]);
+    choose_restore(&mut phone, "vault.unavailable");
+    assert!(restore_is_open(&phone));
+    assert!(phone.shell.set_aside.is_empty());
+    assert!(dir.join("broken/vault.db").is_dir());
+}
+
+#[test]
+fn an_unreadable_recovery_copy_is_kept_and_a_second_failure_keeps_every_copy() {
+    let (dir, file, before) = protected_vault();
+    let prior = dir.join(".recovered");
+    lay_down(&prior, "old", "Recovered");
+    protect(&prior);
+    let recovered = std::fs::read(prior.join("old/vault.db")).unwrap();
+    let mut phone = unreadable_phone(&dir);
+    choose_restore(&mut phone, "vault.unavailable");
+    assert!(restore_is_open(&phone));
+    assert_eq!(
+        kept_copies(&dir, "old/vault.db"),
+        std::slice::from_ref(&recovered)
+    );
+
+    let mut next = relaunch(&dir, phone);
+    assert_eq!(prompts(&next), ["vault.key-missing"]);
+    next.shell.refuse_listing = Some(wire::SecretStore::Device);
+    let mut again = relaunch(&dir, next);
+    assert_eq!(prompts(&again), ["vault.unavailable"]);
+    choose_restore(&mut again, "vault.unavailable");
+    assert!(restore_is_open(&again));
+    assert_eq!(again.shell.set_aside.len(), 2);
+    assert_eq!(kept_copies(&dir, "old/vault.db"), [recovered]);
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+}
+
+#[test]
+fn only_the_unavailable_page_can_ask_for_a_separate_copy() {
+    let (dir, file, before) = protected_vault();
+    let mut phone = Phone::on(&dir, None);
+    phone.launch();
+    choose_restore(&mut phone, "vault.key-missing");
+    assert_eq!(prompts(&phone), ["vault.key-missing"]);
+    assert!(!restore_is_open(&phone));
+    assert!(phone.shell.set_aside.is_empty());
+    assert!(!dir.join(".recovered").exists());
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+}
+
 fn restore_is_open(phone: &Phone) -> bool {
     phone.driver.effects.iter().any(|r| {
         matches!(

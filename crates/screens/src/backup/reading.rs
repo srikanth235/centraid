@@ -68,13 +68,14 @@ pub struct Destination {
     /// HOW IT STANDS AGAINST THE VAULT (#1188, NB1): files it has not acknowledged whole, and
     /// the plaintext bytes of those.
     pub behind_files: u64,
+    /// Photos it holds whole, of all there are ([`Reading::photos_total`]).
+    pub photos_held: u64,
+    pub photos_total: u64,
     pub behind_bytes: u64,
     /// Its head names no snapshot, or an older one than this phone took.
     pub records_behind: bool,
     /// Why it is behind, by the core's `WaitReason` number; zero when it answered.
     pub reach: i32,
-    /// The size limit it refused a part for, in bytes, when `reach` is "too large"; else 0.
-    pub refused_limit_bytes: u64,
     /// Its head went backwards: it holds an older backup than this phone sent (B4).
     pub rolled_back: bool,
     /// When this phone paired with it, phone clock; `None` when the core did not say.
@@ -88,6 +89,8 @@ pub struct Destination {
     pub paused: bool,
     /// It runs a protocol older than this phone needs (E13).
     pub too_old: bool,
+    /// A restore here claimed the vault and never finished, and it has not said whose it is (#1301).
+    pub unsettled: bool,
     /// One kept old backup there cannot be read, so collection there is stopped (E9).
     pub unreadable_backup: bool,
     /// Read-back found a stored piece damaged; it is queued to be sent again (E10).
@@ -98,6 +101,10 @@ pub struct Destination {
     pub held_until_ms: Option<i64>,
     /// How many of those the member may undo (every hold is signed by the vault key, so all).
     pub held_undoable: u64,
+    /// When a check last opened the backup there or failed to; `None` before one did.
+    pub checked_at_ms: Option<i64>,
+    /// That check found the newest backup damaged. It stands until a later check opens it.
+    pub newest_damaged: bool,
 }
 
 /// Where one backup device stands, best first: the order is the ranking, so the greatest is the worst (#1188, NB1).
@@ -121,6 +128,9 @@ pub enum Footing {
     Paused,
     /// It runs an older version than this phone needs (#1191).
     TooOld,
+    /// A restore here claimed the vault and never finished, and it has not said whose the vault
+    /// is: this phone is read-only until it does (#1301).
+    Unsettled,
     /// Another phone took over there (#1191).
     Moved,
 }
@@ -132,6 +142,8 @@ impl Destination {
             Footing::Moved
         } else if self.too_old {
             Footing::TooOld
+        } else if self.unsettled {
+            Footing::Unsettled
         } else if self.paused {
             Footing::Paused
         } else if self.rolled_back {
@@ -165,6 +177,13 @@ pub struct Reading {
     pub content_confirmed: u64,
     pub pending_writes: u64,
     pub discovery_pending: u64,
+    /// Every photo once, those still to come in from the camera roll among them, and of those the
+    /// ones the backup device holds.
+    pub photos_total: u64,
+    pub photos_held: u64,
+    /// The backup device last forgotten, and when it last acknowledged a backup; only while none is
+    /// paired.
+    pub forgotten: Option<(String, Option<i64>)>,
     /// Sealed bytes waiting to move.
     pub pending_bytes: u64,
     /// What the spool holds on this phone right now.
@@ -183,6 +202,10 @@ pub struct Reading {
     /// WHAT IS BACKED UP, PER CLASS (#1209): records, thumbnails, originals, with the counts and
     /// the reasons the core gives. Backed up here means every paired device holds the class.
     pub classes: Vec<ClassRow>,
+    /// How many times the backup device has been asked and the outcome learned.
+    pub gateway_tries: u64,
+    /// The check in hand: parts read, and parts to read.
+    pub checking: Option<(u64, u64)>,
     /// WHAT A RESTORE STILL HAS TO BRING BACK (#1209, R3), while one is owed.
     pub restoring: Option<wire::RestoreProgress>,
     /// Every app's bytes, the videos left out not among them, and of those
@@ -192,11 +215,14 @@ pub struct Reading {
     /// The videos the member left out, and their bytes.
     pub left_out_items: u64,
     pub left_out_bytes: u64,
+    /// Originals no copy exists of, in no other count here: photos, videos and files.
+    pub absent_photos: u64,
+    pub absent_videos: u64,
+    pub absent_files: u64,
+    pub record_damaged: bool,
     /// THIS PHONE'S VAULT IS DAMAGED (#1191, V21): the quick check at open or before a head found
     /// it, so no new backup is made and the restore door is offered.
     pub damaged: bool,
-    /// What the last read-back read: `(pieces read, pieces stored)` (E10); `None` before one ran.
-    pub sample: Option<(u64, u64)>,
 }
 
 impl Reading {
@@ -209,14 +235,21 @@ impl Reading {
             .saturating_add(self.discovery_pending)
     }
 
-    /// Whether every paired device holds the vault's records as of the newest snapshot. A core
-    /// that names no classes says nothing against it.
+    /// Whether every paired device holds the vault's records as of the newest snapshot, in a copy
+    /// no check found damaged. A core that names no classes says nothing against it.
     #[must_use]
     pub fn records_held(&self) -> bool {
         self.pending_writes == 0
+            && !self.newest_damaged()
             && self
                 .class(wire::BackupClass::Records)
                 .is_none_or(|class| class.backed_up)
+    }
+
+    /// Whether the last check found the newest backup damaged.
+    #[must_use]
+    pub fn newest_damaged(&self) -> bool {
+        self.destinations.iter().any(|d| d.newest_damaged)
     }
 
     /// One class's aggregate row, when the core sent it.
@@ -255,10 +288,11 @@ impl Reading {
                     pair_again: destination.pair_again,
                     held_bytes: destination.held_bytes,
                     behind_files: destination.behind_files,
+                    photos_held: status.photos_held,
+                    photos_total: status.photos_total,
                     behind_bytes: destination.behind_bytes,
                     records_behind: destination.records_behind,
                     reach: destination.reach,
-                    refused_limit_bytes: destination.refused_limit_bytes,
                     rolled_back: destination.rolled_back,
                     paired_at_ms: Some(destination.paired_at_ms).filter(|at| *at > 0),
                     classes: destination
@@ -271,12 +305,15 @@ impl Reading {
                     moved: destination.reach_state == wire::DestinationReach::Moved as i32,
                     paused: destination.reach_state == wire::DestinationReach::Frozen as i32,
                     too_old: destination.reach_state == wire::DestinationReach::GatewayOld as i32,
+                    unsettled: destination.reach_state == wire::DestinationReach::Unsettled as i32,
                     damage_found: destination.reach_state
                         == wire::DestinationReach::Repairing as i32,
                     unreadable_backup: destination.manifest_unreadable,
                     held_files: u64::from(destination.held_count),
                     held_until_ms: Some(destination.held_purge_at_ms).filter(|at| *at > 0),
                     held_undoable: u64::from(destination.held_undoable),
+                    checked_at_ms: Some(destination.checked_at_ms).filter(|at| *at > 0),
+                    newest_damaged: destination.newest_damaged,
                 })
                 .collect(),
             last_snapshot_ms: status.last_snapshot_ms,
@@ -286,6 +323,12 @@ impl Reading {
             content_confirmed: status.content_confirmed,
             pending_writes: status.pending_writes,
             discovery_pending: status.discovery_pending,
+            photos_total: status.photos_total,
+            photos_held: status.photos_held,
+            forgotten: status
+                .forgotten
+                .as_ref()
+                .map(|gateway| (gateway.label.clone(), gateway.last_ack_ms)),
             pending_bytes: status.pending_bytes,
             spool_bytes: status.spool_bytes,
             waiting,
@@ -293,20 +336,23 @@ impl Reading {
             first_item_ms: status.first_item_ms.filter(|at| *at > 0),
             frozen: status.frozen,
             classes: status.classes.iter().map(ClassRow::from_wire).collect(),
+            gateway_tries: status.gateway_tries,
+            checking: status
+                .checking
+                .as_ref()
+                .map(|check| (check.done, check.total)),
             restoring: status.restoring,
             total_bytes: status.total_bytes,
             confirmed_bytes: status.confirmed_bytes,
             left_out_items: status.left_out_items,
             left_out_bytes: status.left_out_bytes,
+            absent_photos: status.absent_photos,
+            absent_videos: status.absent_videos,
+            absent_files: status.absent_files,
+            record_damaged: status.record_damaged,
             // A DAMAGED VAULT IS NOT IN THE STATUS: it is the open error `VAULT_DAMAGED`, and the
             // vault does not open, so no reading is made of it.
             damaged: false,
-            // THE LAST READ-BACK: 0 of 0 is "none has run".
-            sample: status
-                .destinations
-                .first()
-                .filter(|d| d.sample_checked > 0 && d.sample_of > 0)
-                .map(|d| (u64::from(d.sample_checked), u64::from(d.sample_of))),
         }
     }
 }

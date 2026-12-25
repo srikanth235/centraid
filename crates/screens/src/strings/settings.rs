@@ -25,44 +25,33 @@ catalog! {
     );
     plain settings_details_source = ("Centraid · now", "Centraid · now");
     plain settings_details_sample_task = ("Call the dentist", "Call the dentist");
-    plain settings_details_sample_task_when = ("Tomorrow at 09:00 · Home", "Tomorrow at 09:00 · Home");
+    plain settings_details_sample_task_when = ("Tomorrow at {time} · Home", "Tomorrow at {time} · Home");
     plain settings_details_sample_event = ("Design review", "Design review");
-    plain settings_details_sample_event_when = ("Today at 14:00 · Studio B", "Today at 14:00 · Studio B");
+    plain settings_details_sample_event_when = ("Today at {time} · Studio B", "Today at {time} · Studio B");
     plain settings_details_refused = ("Couldn’t save that. Try again.", "Couldn’t save that. Try again.");
     plain settings_locker = ("Locker", "Locker");
     plain settings_locker_lock = ("Lock Locker", "Lock Locker");
     plain settings_locker_lock_now = ("Immediately", "Immediately");
     plain settings_locker_lock_minute = ("After 1 minute", "After 1 minute");
-    plain settings_locker_lock_note = (
-        "Locker locks when you leave it, and after 5 minutes without use. Revealed values hide when it locks.",
-        "Locker locks when you leave it, and after 5 minutes without use. Revealed values hide when it locks."
-    );
+    plain settings_locker_lock_note = ("Locks when you leave the app, or after 5 minutes without use.", "Locks when you leave the app, or after 5 minutes without use.");
+    plain settings_locker_lock_note_minute = ("Locks 1 minute after you leave, or after 5 minutes without use.", "Locks 1 minute after you leave, or after 5 minutes without use.");
+    plain settings_apps_section = ("Apps", "Apps");
+    plain settings_apps = ("Connected apps", "Connected apps");
+    plain settings_restore = ("Restore from a backup", "Restore from a backup");
     plain settings_locker_lock_refused = ("Couldn’t save your Locker setting. Try again.", "Couldn’t save your Locker setting. Try again.");
     plain settings_units_refused = ("Couldn’t save your units. Try again.", "Couldn’t save your units. Try again.");
-    plain settings_rule_refused = ("Couldn’t save your download settings. Try again.", "Couldn’t save your download settings. Try again.");
     plain settings_appearance_refused = ("Couldn’t save your appearance. Try again.", "Couldn’t save your appearance. Try again.");
     plain settings_units_metric = ("Metric", "Metric");
     plain settings_units_imperial = ("Imperial", "Imperial");
     plain settings_units_note = ("Distances, weights and temperatures. System follows your region.", "Distances, weights and temperatures. System follows your region.");
-    plain settings_download_settings = ("Download settings", "Download settings");
-    plain settings_downloads = ("Downloads", "Downloads");
-    plain settings_downloads_note = (
-        "Set per phone, not per vault; photo previews download on any network.",
-        "Set per phone, not per vault; photo previews download on any network."
-    );
-    plain settings_downloads_refused = ("Couldn’t save that. Try again.", "Couldn’t save that. Try again.");
-    plain settings_recovery_only_here = (
-        "Your recovery key is only on this phone. Save a copy.",
-        "Your recovery key is only on this phone. Save a copy."
-    );
+    plain settings_recovery_unsaved = ("Save a copy of your recovery key. Without it, losing this phone can lose your vault.", "Save a copy of your recovery key. Without it, losing this phone can lose your vault.");
     plain settings_export = ("Export everything", "Export everything");
     plain settings_export_title = ("Export everything", "Export everything");
     plain settings_export_lede = (
-        "One archive, a folder per app. Locker exports on its own.",
-        "One archive, a folder per app. Locker exports on its own."
+        "One zip file, with a folder for each app. Locker isn’t in it. Export it from Locker.",
+        "One zip file, with a folder for each app. Locker isn’t in it. Export it from Locker."
     );
-    plain settings_export_all = ("Everything on this phone", "Everything on this phone");
-    plain settings_export_all_value = ("8 apps; Locker exports on its own", "8 apps; Locker exports on its own");
+    plain settings_export_action = ("Export", "Export");
     plain settings_backup = ("Backup", "Backup");
     plain settings_recovery_key = ("Recovery key", "Recovery key");
     plain settings_show_recovery_key = ("Show recovery key", "Show recovery key");

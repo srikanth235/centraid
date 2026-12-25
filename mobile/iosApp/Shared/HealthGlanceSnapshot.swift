@@ -5,7 +5,7 @@ import Foundation
 struct HealthGlanceSnapshot: Codable, Equatable, Sendable {
     static let supportedVersion = 1
     static let fileName = "health-glance.json"
-    static let widgetKind = "dev.centraid.widget.health"
+    static let widgetKind = "org.centraid.widget.health"
     static let deviceKey = "widget.health"
     static let appGroup = TodayGlanceSnapshot.appGroup
 

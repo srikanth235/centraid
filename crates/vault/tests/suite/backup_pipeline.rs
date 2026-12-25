@@ -394,6 +394,31 @@ fn a_link_change_retries_policy_waits_without_advancing_the_injected_clock() {
 }
 
 #[test]
+fn a_file_that_does_not_match_its_name_waits_and_the_others_go() {
+    let _serial = pipeline_lock();
+    let rig = Rig::new("one-damaged-file");
+    let broken = rig.add_original(b"a photo that was damaged on this phone");
+    let whole = rig.add_original(b"another photo");
+    let file = rig
+        .vault()
+        .blobs()
+        .expect("a content store")
+        .path_of(&broken.to_hex())
+        .expect("reads")
+        .expect("a file");
+    std::fs::write(file, b"a photo that was changed! on this phone").expect("the file changes");
+    let store = MemoryStore::new("desk");
+    store.set_clock_ms(T0);
+    rig.pair(&store);
+    rig.snapshot(T0);
+    finish(&mut GatewayPass::new(&rig.env(T0), &store).expect("a pass"));
+    assert!(rig.state.blob_confirmed(&whole).expect("reads"));
+    assert!(!rig.state.blob_confirmed(&broken).expect("reads"));
+    let counts = rig.state.blob_status().expect("status").without_absent();
+    assert_eq!((counts.tiers[1].held, counts.tiers[1].total), (1, 2));
+}
+
+#[test]
 fn gc_refreshes_in_flight_names_after_its_walk_even_after_the_young_object_lease() {
     use centraid_media::sealed::{self, PlaintextHash};
     use centraid_vault::backup::{retention, state::PartialIngest};
@@ -1419,17 +1444,20 @@ fn an_old_catalog_reply_cannot_replace_a_newer_phone_observation() {
     rig.snapshot(T0);
     finish(&mut GatewayPass::new(&rig.env(T0), &store).unwrap());
     let before = store.checkpoint();
-    let once = Cell::new(false);
+    let asked = Cell::new(0_u32);
+    let others = Cell::new(1_u32);
     let watched = Watching {
         inner: &store,
         bundle: Box::new(|_| {}),
         head: Box::new(|_| {}),
         catalog: Some(Box::new(|| {
-            if once.replace(true) {
+            asked.set(asked.get() + 1);
+            if asked.get() > others.get() {
                 return;
             }
             let next =
-                sealed::seal_blob_chunk(&rig.keys, b"a concurrent committed mutation").unwrap();
+                sealed::seal_blob_chunk(&rig.keys, format!("mutation {}", asked.get()).as_bytes())
+                    .unwrap();
             store
                 .bundle(&[Outgoing::of(next.name, next.object)])
                 .unwrap();
@@ -1439,6 +1467,14 @@ fn an_old_catalog_reply_cannot_replace_a_newer_phone_observation() {
                 .unwrap();
         })),
     };
+    assert!(
+        !rig.state
+            .observe_gateway_store(&watched, &store.incarnation().unwrap())
+            .unwrap()
+    );
+    assert_eq!(asked.get(), 2, "the old reply is dropped and asked again");
+    assert!(rig.state.blob_confirmed(&hash).unwrap());
+    others.set(u32::MAX);
     assert!(
         rig.state
             .observe_gateway_store(&watched, &store.incarnation().unwrap())

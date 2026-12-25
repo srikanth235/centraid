@@ -1,8 +1,8 @@
-//! `concept.merge`: two words of one kind that are one (a tag, a category, a kind of workout or
-//! touch, a relation). Everything that named the one that goes names the one that stays, and then
-//! the one that goes is purged: the edges and links it was on, the parts of lines filed under it,
-//! its rules and budgets, the workouts and touches of its kind, the concepts inside it and what is
-//! homed in it.
+//! `concept.merge`: two names of one kind that are one (a tag, a category, a kind of workout or
+//! touch, a relation, a list, a notebook). Everything that named the one that goes names the one
+//! that stays, and then the one that goes is purged: the edges and links it was on, the parts of
+//! lines filed under it, its rules and budgets, the workouts and touches of its kind, the headings
+//! of a task list, the concepts inside it and what is homed in it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -48,6 +48,10 @@ struct BudgetConflict {
     source_carry: bool,
     destination_amount: i64,
     destination_carry: bool,
+}
+
+const fn is_merged(kind: Kind) -> bool {
+    kind.is_concept() || matches!(kind, Kind::List | Kind::TaskList | Kind::Notebook)
 }
 
 fn default_merge_currency(connection: &rusqlite::Connection) -> Result<String> {
@@ -130,7 +134,7 @@ fn budget_choice_refusal(
                     .is_none()
                 {
                     return Ok(Some(format!(
-                        "The combined budget for {} ({}) is too large to represent.",
+                        "The combined budget for {} ({}) is too large. Check both amounts.",
                         row.month, row.currency
                     )));
                 }
@@ -256,7 +260,7 @@ fn apply_budget_choices(
 fn pre_merge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let (from, into) = (ctx.required_str("from")?, ctx.required_str("into")?);
     if from == into {
-        return Ok(Some("a word cannot be merged into itself".to_owned()));
+        return Ok(Some("Choose two different items.".to_owned()));
     }
     let mut kinds = Vec::new();
     for id in [from, into] {
@@ -264,9 +268,9 @@ fn pre_merge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             Ok(found) => found,
             Err(sentence) => return Ok(Some(sentence)),
         };
-        if !found.kind.is_concept() {
+        if !is_merged(found.kind) {
             return Ok(Some(format!(
-                "“{}” is a {}, and only a tag, category, kind of workout or touch, or relation is merged",
+                "“{}” is a {}, which can’t be merged.",
                 found.title,
                 found.kind.noun()
             )));
@@ -289,6 +293,20 @@ fn pre_merge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         }
     }
     Ok(None)
+}
+
+/// A task that changes list leaves its heading, so a merge puts each back under its own.
+fn tasks_under_headings(
+    connection: &rusqlite::Connection,
+    list: [u8; 16],
+) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT t.id, t.section_id FROM task_section s JOIN task t ON t.section_id = s.id
+              WHERE s.list_id = ?1",
+        )?
+        .query_map([list], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
@@ -331,7 +349,19 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             .title;
         crate::commands::note::retag_notes(ctx, winner, &loser_title, Some(&winner_title))?;
     }
+    let under_headings = tasks_under_headings(connection, loser_bytes)?;
     let homed = repoint_homes(ctx, loser, winner)?;
+    connection.execute(
+        "UPDATE task_section SET list_id = ?2, position = position
+           + (SELECT COALESCE(MAX(position), 0) + 1 FROM task_section WHERE list_id = ?2)
+          WHERE list_id = ?1",
+        rusqlite::params![loser_bytes, winner_bytes],
+    )?;
+    let mut keep_heading =
+        connection.prepare_cached("UPDATE task SET section_id = ?2 WHERE id = ?1")?;
+    for (task, heading) in under_headings {
+        keep_heading.execute(rusqlite::params![task, heading])?;
+    }
     let mut purged = Vec::new();
     purge_one(ctx, loser, &mut purged)?;
     for id in named {

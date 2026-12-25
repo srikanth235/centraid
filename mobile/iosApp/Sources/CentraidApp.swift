@@ -33,6 +33,9 @@ struct CentraidApp: App {
     /// than failing the task — for a submit whose identifier has no handler.
     init() {
         BackgroundPasses.register()
+        #if os(iOS)
+        FilePerformer.removeAbandonedCopies()
+        #endif
     }
 
     var body: some Scene {
@@ -81,9 +84,10 @@ struct CentraidApp: App {
             // screen at that moment, and the mask is what it captures.
             .overlay { if shell.masked { Color.black.ignoresSafeArea() } }
             // THE MEMBER'S APPEARANCE (R-CHROME-7): nil follows the phone.
-            .preferredColorScheme(shell.preferredScheme ?? ShellModel.uiTestScheme)
+            .background(WindowAppearance(scheme: shell.preferredScheme ?? ShellModel.uiTestScheme))
             // THE SYSTEM TEXT SIZE, CAPPED ONCE (design/behaviour.md § Accessibility): every
             // role but `band` follows it up to `xxxLarge`, here and nowhere else.
+            .kitScaledFont(CentraidScale.rowSize)
             .dynamicTypeSize(...Theme.textSizeCap)
             .onChange(of: scenePhase) { _, phase in
                 switch phase {
@@ -118,6 +122,7 @@ private struct BackupPlaceView: View {
         if store.navigation?.selectedTab == RustScreens.backupTab,
            let instance = store.entries(of: RustScreens.backupTab).first?.instance {
             RustScreenView(shell: shell, store: store, instance: instance, entry: nil)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Surface.page.ignoresSafeArea())
                 .overlay(alignment: .bottom) {
                     HomeBand(
@@ -126,6 +131,8 @@ private struct BackupPlaceView: View {
                         },
                         onSelect: { shell.selectBandPlace($0) }
                     )
+                    .frame(maxWidth: .infinity)
+                    .pageFoot()
                 }
         }
     }
@@ -144,6 +151,9 @@ private struct ShellRoot: View {
         } else if shell.vaultDamaged {
             VaultDamagedView()
                 .onAppear { LaunchHandoff.shared.firstScreenDrawn() }
+        } else if shell.vaultUnopened {
+            VaultDamagedView(issue: .unavailable, proceed: shell.openCore)
+                .onAppear { LaunchHandoff.shared.firstScreenDrawn() }
         } else {
             BarePaper()
         }
@@ -151,15 +161,22 @@ private struct ShellRoot: View {
 }
 
 private struct ShellPlaces: View {
-    let shell: ShellModel
+    @ObservedObject var shell: ShellModel
     @ObservedObject var rooms: RoomStore
     @ObservedObject var screens: ScreenStore
+    @Environment(\.scenePhase) private var scenePhase
 
     private var backupSelected: Bool { screens.navigation?.selectedTab == RustScreens.backupTab }
+    private var roomInFront: Bool {
+        scenePhase == .active && !backupSelected && shell.path.isEmpty && shell.sheet == nil
+    }
 
     var body: some View {
         if let issue = screens.vaultIssue {
-            VaultDamagedView(issue: issue, proceed: screens.continueVaultLaunch)
+            VaultDamagedView(
+                issue: issue, proceed: screens.continueVaultLaunch,
+                restoreCopy: screens.restoreSeparateVaultCopy
+            )
                 .onAppear { LaunchHandoff.shared.firstScreenDrawn() }
         } else {
             RoomHostView(store: rooms)
@@ -169,7 +186,30 @@ private struct ShellPlaces: View {
                 .overlay {
                     BackupPlaceView(shell: shell, store: screens)
                 }
+                .task(id: roomInFront ? rooms.agingInstance : nil) {
+                    if roomInFront, let instance = rooms.agingInstance { await rooms.keepTime(of: instance) }
+                }
         }
     }
 }
 #endif
+
+/// `preferredColorScheme` holds the clock and battery to its scheme too, and left them black over photographs.
+private struct WindowAppearance: UIViewRepresentable {
+    let scheme: ColorScheme?
+
+    func makeUIView(context: Context) -> Holder { Holder() }
+
+    func updateUIView(_ holder: Holder, context: Context) { holder.style = UIUserInterfaceStyle(scheme) }
+
+    final class Holder: UIView {
+        var style = UIUserInterfaceStyle.unspecified { didSet { apply() } }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            apply()
+        }
+
+        private func apply() { window?.overrideUserInterfaceStyle = style }
+    }
+}

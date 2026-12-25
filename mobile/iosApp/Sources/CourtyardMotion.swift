@@ -116,8 +116,11 @@ enum CourtyardTiming {
     static let launchRoom: Double = 0.36
     static let launchStagger: Double = 0.06
     static let handoff: Double = 0.45
+    /// The hand-off's two parts: the mark reaches its place on the bare page, then the page uncovers.
+    static let slide: Double = handoff * 0.65
+    static let uncover: Double = handoff - slide
     static let fill: Double = 0.45
-    static let loaderCycle: Double = 0.6
+    static let loaderCycle: Double = 1.6
     static let snapBack: Double = 0.3
     static let rise: Double = 0.3
     static let riseStagger: Double = 0.08
@@ -128,7 +131,7 @@ enum CourtyardTiming {
     static var riseTotal: Double { rise + riseStagger * Double(welcomeRows - 1) }
 
     static var all: [Double] {
-        [launchTotal, handoff, fill, loaderCycle, snapBack, riseTotal]
+        [launchTotal, handoff, fill, snapBack, riseTotal]
     }
 }
 

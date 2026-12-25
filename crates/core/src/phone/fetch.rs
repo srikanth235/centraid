@@ -6,7 +6,9 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_blobs::{ByteStore, ContentHash};
 use centraid_media::sealed::{self, BackupKeys, Name, PlaintextHash};
 use centraid_vault::backup::content::{MemoryBudget, SEAL_RESERVATION_BYTES};
-use centraid_vault::backup::state::{BlobRow, DeviceState, LocalBytes, LocalSource};
+use centraid_vault::backup::state::{
+    BlobRow, DeviceState, EXCLUDED_UNASKED_PAGE, LocalBytes, LocalSource,
+};
 use centraid_vault::backup::store::{Store, StoreError};
 
 use super::link::GatewayStore;
@@ -205,7 +207,10 @@ pub(crate) fn fetch_original_cancellable(
             announce_arrival(handle, &hash)?;
             return Ok(answer(wire::FetchOutcome::Landed, Some(path)));
         }
-        Assembled::Missing => wire::FetchOutcome::NotInBackup,
+        Assembled::Missing => {
+            ledger.mark_bytestore_missing(&hash).map_err(plane_error)?;
+            wire::FetchOutcome::NotInBackup
+        }
         Assembled::Untrusted => wire::FetchOutcome::Untrusted,
         Assembled::Damaged => wire::FetchOutcome::Damaged,
         Assembled::Unreachable => wire::FetchOutcome::Unreachable,
@@ -239,6 +244,17 @@ fn remember_local(state: &DeviceState, hash: PlaintextHash) -> Result<()> {
             edited: false,
         })
         .map_err(plane_error)
+}
+
+pub(crate) fn found_again(state: &DeviceState, hash: &PlaintextHash) -> Result<()> {
+    if state
+        .blob_row(hash)
+        .map_err(plane_error)?
+        .is_some_and(|row| row.source_kind == 2)
+    {
+        remember_local(state, *hash)?;
+    }
+    Ok(())
 }
 
 fn remember_restored(state: &DeviceState, hash: PlaintextHash) -> Result<()> {
@@ -513,6 +529,51 @@ pub(crate) fn bring_originals(
         interrupted |= fetched.interrupted;
     }
     Ok(advanced && !interrupted && !batch(1)?.is_empty())
+}
+
+pub(crate) fn ask_about_excluded(
+    handle: &Handle,
+    keyring: &Keyring,
+    state: &DeviceState,
+    runtime: &tokio::runtime::Handle,
+    cancellation: Option<crate::handle::Cancellation>,
+) -> Result<bool> {
+    let unasked = state.excluded_unasked().map_err(plane_error)?;
+    if unasked.is_empty() {
+        return Ok(false);
+    }
+    let Some(gateway) = state.paired_gateway().map_err(plane_error)? else {
+        return Ok(false);
+    };
+    let tokens = handle.plane().tokens();
+    let Some(token) = tokens.get(&gateway.gateway_id) else {
+        return Ok(false);
+    };
+    let mut store =
+        GatewayStore::for_gateway(&gateway, *token, keyring.vault.identity.signing(), runtime)?;
+    store.set_cancellation(cancellation);
+    let name = |hash: &PlaintextHash, size: u64| {
+        if size <= sealed::CHUNK_BYTES as u64 {
+            sealed::chunk_name(&keyring.backup, hash)
+        } else {
+            sealed::manifest_name(&keyring.backup, hash)
+        }
+    };
+    let names: Vec<_> = unasked
+        .iter()
+        .map(|(hash, size)| name(hash, *size))
+        .collect();
+    let missing = match centraid_vault::backup::store::missing(&store, &names) {
+        Ok(missing) => missing,
+        Err(error @ StoreError::Moved { .. }) => return Err(store_error(error)),
+        Err(_) => return Ok(false),
+    };
+    for ((hash, _), name) in unasked.iter().zip(&names) {
+        state
+            .note_excluded_asked(hash, !missing.contains(name))
+            .map_err(plane_error)?;
+    }
+    Ok(unasked.len() == EXCLUDED_UNASKED_PAGE)
 }
 
 #[cfg(test)]

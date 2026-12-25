@@ -16,6 +16,7 @@ enum EffectReason {
     static let notWatched = "not_watched"
     static let noWindow = "no_window"
     static let unsupported = "unsupported"
+    static let location = "location"
     static let cancelled = "cancelled"
     static let failed = "failed"
 }

@@ -50,7 +50,7 @@ struct RoomPhotoShelvesBlock: View {
             }
         }
         .task(id: "\(callbacks.photoScope)|\(refs.joined(separator: "|"))") {
-            guard let resolve = callbacks.photoPaths, !refs.isEmpty else { return }
+            guard let resolve = callbacks.photoTilePaths ?? callbacks.photoPaths, !refs.isEmpty else { return }
             let loaded = await resolve(refs)
             guard !Task.isCancelled else { return }
             paths = loaded

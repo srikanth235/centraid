@@ -244,15 +244,10 @@ fn parameter_value(
             "year" => 2026,
             "now" => centraid_vault::clock::parse_iso_ms("2026-06-15T12:00:00.000Z").expect("now"),
             "days" => 90,
-            "pending_only" | "uncategorized_only" | "offset_min" => 0,
+            "pending_only" | "uncategorized_only" | "transfers_only" | "starred_only"
+            | "codes_only" | "offset_min" => 0,
             "from_iso" | "from" => {
                 centraid_vault::clock::parse_iso_ms("2025-01-01T00:00:00.000Z").expect("from_iso")
-            }
-            "at" if decl.name.starts_with("entity.around_before") => {
-                centraid_vault::clock::parse_iso_ms("2035-01-01T00:00:00.000Z").expect("at")
-            }
-            "at" if decl.name.starts_with("entity.around_after") => {
-                centraid_vault::clock::parse_iso_ms("2020-01-01T00:00:00.000Z").expect("at")
             }
             "from_ms" => {
                 centraid_vault::clock::parse_iso_ms("2020-01-01T00:00:00.000Z").expect("from_ms")
@@ -277,10 +272,12 @@ fn parameter_value(
                 "task_id" => Some("task"),
                 "series_id" => Some("event"),
                 "account" => Some("account"),
+                "txn" => Some("txn"),
                 "album" => Some("album"),
                 "place" => Some("place"),
                 "tag" => Some("tag"),
                 "source" | "destination" | "category" => Some("category"),
+                "id" if decl.name == "photos.photo_albums" => Some("photo"),
                 _ => None,
             };
             if name == "person"
@@ -290,7 +287,7 @@ fn parameter_value(
                 )
             {
                 Bound::Text(ids.reading_person.clone())
-            } else if name == "tag" && decl.name == "notes.by_tag" {
+            } else if name == "tag" && decl.name == "tags.wearers" {
                 Bound::Text(
                     world
                         .vault
@@ -302,6 +299,34 @@ fn parameter_value(
                             )?)
                         })
                         .expect("a seeded overflow note tag"),
+                )
+            } else if decl.name == "shared.trashed_with" {
+                Bound::Text(
+                    world
+                        .vault
+                        .read(|connection| {
+                            Ok(connection.query_row(
+                                "SELECT id FROM entity WHERE title = 'Audit trashed shelf'",
+                                [],
+                                |row| centraid_vault::id::get_id(row, 0),
+                            )?)
+                        })
+                        .expect("a trashed folder of folders"),
+                )
+            } else if decl.name == "people.touch_by_id" {
+                Bound::Text(
+                    world
+                        .vault
+                        .read(|connection| {
+                            Ok(connection.query_row(
+                                "SELECT x.from_id FROM edge x JOIN entity e ON e.id = x.from_id
+                                  WHERE x.rel = 'with' AND e.kind = 'touch' AND e.deleted_at IS NULL
+                                  GROUP BY x.from_id ORDER BY COUNT(*) DESC LIMIT 1",
+                                [],
+                                |row| centraid_vault::id::get_id(row, 0),
+                            )?)
+                        })
+                        .expect("a touch with more people than a page"),
                 )
             } else if name == "series_id" {
                 Bound::Text(
@@ -337,13 +362,31 @@ fn parameter_value(
                 "now_text" => "2026-06-15T12:00:00.000Z".to_owned(),
                 "kind" if decl.name.contains("container_matches") => "folder".to_owned(),
                 "kind" if decl.name == "entity.in_home" => "document".to_owned(),
+                "kind" if decl.name == "tags.wearers" => "note".to_owned(),
                 "kind" if decl.name.contains("containers_by_kind") => "folder".to_owned(),
+                "member" => "document".to_owned(),
+                "kind" if decl.name == "people.labels" => "touch_kind".to_owned(),
                 "kind" if decl.name.starts_with("locker.") => "login".to_owned(),
                 "kind" => "person".to_owned(),
                 "query" if decl.name.starts_with("notes.") => "year-three".to_owned(),
                 "query" if decl.name.contains("container_matches") => "audit".to_owned(),
                 "query" => "Person".to_owned(),
                 "form" => "photo".to_owned(),
+                "payee" => world
+                    .vault
+                    .read(|connection| {
+                        Ok(connection.query_row(
+                            "SELECT e.title FROM entity e JOIN txn t ON t.id = e.id
+                              WHERE e.deleted_at IS NULL AND e.title <> ''
+                                AND NOT EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id = t.id)
+                                AND NOT EXISTS (SELECT 1 FROM transfer x
+                                      WHERE t.id IN (x.outflow_id, x.inflow_id))
+                              ORDER BY e.id LIMIT 1",
+                            [],
+                            |row| row.get::<_, String>(0),
+                        )?)
+                    })
+                    .expect("a payee without a category"),
                 "item_type" => world
                     .vault
                     .read(|connection| {
@@ -364,6 +407,7 @@ fn parameter_value(
                 "from_md" => "01-01".to_owned(),
                 "to_md" => "12-31".to_owned(),
                 "ref" if decl.name == "entity.file_source_ids" => "audit-files".to_owned(),
+                "ref" if decl.name == "entity.calendar_source_ids" => "audit-calendar".to_owned(),
                 "ref" => "camera-roll".to_owned(),
                 "account_id" | "category_id" => String::new(),
                 _ => String::new(),
@@ -685,6 +729,21 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         "txn.link_transfer",
         json!({ "id": transfer_out, "other_id": transfer_in }),
     );
+    let (owner, minor): (String, i64) = world
+        .vault
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT t.account_id, t.amount_minor FROM txn t WHERE t.id = ?1",
+                [centraid_vault::id::parse_id_bytes(&id_for(&world, "txn"))?.as_slice()],
+                |row| Ok((centraid_vault::id::get_id(row, 0)?, row.get(1)?)),
+            )?)
+        })
+        .expect("the transaction every read asks about");
+    world.made(
+        "txn.add",
+        json!({ "account_id": if owner == account { &second_account } else { &account },
+                "posted_on": "2026-06-14", "amount_minor": -minor, "title": "Audit other side" }),
+    );
     let audit_thread = ids.first_thread.clone();
     world.ok("entity.trash", json!({ "id": audit_thread }));
     assert!(!spanning_event.is_empty());
@@ -740,6 +799,16 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         json!({ "origin": { "ref": account, "label": "Audit statement", "fills": account },
                 "records": records }),
     );
+    let current = world.made(
+        "account.add",
+        json!({ "title": "Audit current", "type": "checking", "currency": "USD" }),
+    );
+    world.ok(
+        "follow.statement",
+        json!({ "origin": { "ref": current, "label": "Audit current", "fills": current },
+                "records": [{ "external_id": "audit-current", "fields": {
+                    "title": "Audit current", "posted_on": "2026-06-14", "amount_minor": -700 } }] }),
+    );
     let match_hand = world.made(
         "txn.add",
         json!({ "account_id": account, "posted_on": "2026-06-15",
@@ -760,6 +829,40 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         "txn.dismiss_match",
         json!({ "hand_id": match_hand, "statement_id": match_statement }),
     );
+    let someone = id_for(&world, "person");
+    let named = world
+        .vault
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT title FROM entity WHERE id = ?1",
+                [centraid_vault::id::parse_id_bytes(&someone).expect("person id")],
+                |row| row.get::<_, String>(0),
+            )?)
+        })
+        .expect("the person's name");
+    let shelf = id_for(&world, "folder");
+    let list = id_for(&world, "task_list");
+    for offset in 3..5 {
+        world.ok(
+            "link.add",
+            json!({ "a": someone, "b": id_at(&world, "photo", offset) }),
+        );
+    }
+    for index in 0..55 {
+        let note = world.made(
+            "note.create",
+            json!({ "title": format!("Audit tied {index:02}"), "body": format!("[[{named}]]") }),
+        );
+        world.ok("link.add", json!({ "a": someone, "b": note }));
+        world.made(
+            "container.create",
+            json!({ "kind": "folder", "id": format!("ff000000-0000-7000-8000-{index:012x}"), "title": format!("Audit shelf {index:02}"), "parent": shelf }),
+        );
+        world.ok(
+            "task_list.section_add",
+            json!({ "id": list, "title": format!("Audit section {index:02}") }),
+        );
+    }
     // Put the page boundary inside one touch with more participants than a page.
     let participants: Vec<_> = (0..55)
         .map(|offset| id_at(&world, "person", offset))
@@ -777,6 +880,22 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "amount_minor": -17, "title": "Audit trashed transaction" }),
     );
     world.ok("entity.trash", json!({ "id": trashed_txn }));
+    let trashed_reading = world.made(
+        "reading.add",
+        json!({ "metric": "weight_kg", "at": "2026-06-20T08:00:00.000Z", "value": 61.0 }),
+    );
+    world.ok("entity.trash", json!({ "id": trashed_reading }));
+    let trashed_shelf = world.made(
+        "container.create",
+        json!({ "kind": "folder", "title": "Audit trashed shelf" }),
+    );
+    for index in 0..55 {
+        world.made(
+            "container.create",
+            json!({ "kind": "folder", "title": format!("Audit trashed {index:02}"), "parent": trashed_shelf }),
+        );
+    }
+    world.ok("entity.trash", json!({ "id": trashed_shelf }));
     // File follower rows are source facts, not a user command. Seed one correctly shaped source
     // directly so the source-id listing is tested without pretending a native Files import ran.
     let fixture_db = Connection::open(world.vault.path()).expect("open fixture for source row");
@@ -839,6 +958,29 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
             rusqlite::params![source_b.as_slice(), origin_b.as_slice(), origin_at_ms],
         )
         .expect("seed a valid Files source record with the origin device binding");
+    let calendar_origin =
+        centraid_vault::id::parse_id_bytes("origin:audit-calendar").expect("origin id");
+    let calendar_source =
+        centraid_vault::id::parse_id_bytes("source:audit-event").expect("source id");
+    fixture_db
+        .execute(
+            "INSERT INTO origin (id, system, ref, label, device_id, fills, fills_kind, config, created_at) \
+             VALUES (?1, 'calendar', 'audit-calendar', 'Audit calendar', 'review-phone', NULL, NULL, NULL, ?2)",
+            rusqlite::params![calendar_origin.as_slice(), origin_at_ms],
+        )
+        .expect("found an enrolled calendar origin");
+    fixture_db
+        .execute(
+            "INSERT INTO source (stated_shape, id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at) \
+             SELECT 1, ?1, ?2, 'calendar', 'uid:audit', 'review-phone', v.id, 'event', '{}', ?3 \
+               FROM event v JOIN entity e ON e.id = v.id WHERE e.deleted_at IS NULL LIMIT 1",
+            rusqlite::params![
+                calendar_source.as_slice(),
+                calendar_origin.as_slice(),
+                origin_at_ms
+            ],
+        )
+        .expect("seed a followed event with the origin device binding");
     let roll_origin = centraid_vault::id::parse_id_bytes("origin:audit-roll").expect("origin id");
     let roll_source = centraid_vault::id::parse_id_bytes("source:audit-roll").expect("source id");
     fixture_db
@@ -929,6 +1071,8 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "chat.messages",
                 "chat.message_cards",
                 "chat.message_attachments",
+                "connected.linked",
+                "connected.named_in",
                 "docs.top_level",
                 "docs.library",
                 "docs.library_oldest",
@@ -938,22 +1082,14 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "docs.library_by_size",
                 "docs.in_folder",
                 "docs.starred",
+                "docs.subfolders",
                 "entity.in_home",
-                "entity.around_after_photo",
-                "entity.around_before_photo",
-                "entity.around_after_workout",
-                "entity.around_before_workout",
-                "entity.around_after_note",
-                "entity.around_before_note",
-                "entity.around_after_document",
-                "entity.around_before_document",
-                "entity.around_photo",
-                "entity.around_workout",
-                "entity.around_note",
-                "entity.around_document",
+                "entity.linked",
                 "entity.by_kind_recent",
+                "entity.containers_by_kind",
                 "entity.titles_by_kind_page",
                 "health.workouts",
+                "health.workouts_filtered",
                 "health.workouts_in_range",
                 "health.readings_by_metric",
                 "health.latest_reading",
@@ -962,27 +1098,27 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "money.txn_by_category",
                 "money.category_amounts",
                 "notes.list",
+                "notes.newest_own",
                 "notes.list_by_title",
                 "notes.in_notebook",
-                "notes.by_tag",
                 "notes.about_kind",
                 "people.roster",
                 "people.derived_contacts",
                 "people.recent_touches",
-                "people.list",
+                "people.touch_by_id",
                 "people.contact_points",
                 "people.list_members",
-                "people.list_candidates",
+                "people.picks",
+                "people.with_notes",
                 "photos.library",
                 "photos.library_grid",
                 "photos.by_taken",
                 "photos.taken_between",
-                "photos.by_form",
-                "photos.album_members",
-                "photos.unplaced",
                 "reminders.open_undated",
                 "reminders.inbox",
                 "reminders.in_list",
+                "reminders.sections",
+                "shared.trashed_with",
             ],
         "expected the known high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
     );
@@ -997,7 +1133,7 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
     let reader = world.reader();
 
     let (people_rows, people_pages) =
-        walk_ids(&reader, &people::LIST, Args::new(), shape.people, |row| {
+        walk_ids(&reader, &people::PICKS, Args::new(), shape.people, |row| {
             row.id.clone()
         });
     assert!(people_rows.contains(&ids.first_person));
@@ -1051,7 +1187,7 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
         (rank.newer, rank.older),
         (at as i64, (photo_rows.len() - at - 1) as i64)
     );
-    assert_eq!(rank.first, photo_rows[0]);
+    assert_eq!(rank.first, photo_rows[photo_rows.len() - 1]);
     let jump = |rank: &photos::LibraryRank| {
         Args::new()
             .text("current", &photo_rows[at])
@@ -1065,7 +1201,7 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
         .text("owner", "")
         .int("writes", -1)
         .text("candidate", "")
-        .int("target", (at + 50) as i64);
+        .int("target", (photo_rows.len() - 1 - at - 50) as i64);
     let next = reader
         .run(&photos::LIBRARY_JUMP, &deep)
         .expect("direct jump");
@@ -1103,14 +1239,17 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
     assert_eq!(updated.newer, (at - hidden) as i64);
     assert_eq!(updated.older, rank.older - 2);
     assert_eq!(changed[8].id, photo_rows[at + 3]);
-    assert_eq!(updated.first, photo_rows[hidden]);
+    assert_eq!(updated.first, rank.first);
+    let past = Args::new()
+        .text("current", &photo_rows[at])
+        .text("owner", "")
+        .int("writes", -1)
+        .text("candidate", "")
+        .int("target", updated.older + 1);
     let shifted = reader
-        .run(&photos::LIBRARY_JUMP, &deep)
+        .run(&photos::LIBRARY_JUMP, &past)
         .expect("jump past hidden photos");
-    assert_eq!(
-        shifted.rows[0].as_ref(),
-        Some(&photo_rows[at + 50 + hidden + 2])
-    );
+    assert_eq!(shifted.rows[0].as_ref(), Some(&photo_rows[at - 1]));
     let wrap = reader
         .run(&photos::LIBRARY_JUMP, &jump(rank))
         .expect("stale wrap");
@@ -1258,7 +1397,7 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
         walk_ids(
             &reader,
             &locker::ITEMS,
-            Args::new(),
+            Args::new().text("item_type", "").int("codes_only", 0),
             shape.locker_items,
             |row| { row.id.clone() }
         )

@@ -6,11 +6,12 @@ use centraid_domain::apps::photos as reads;
 use centraid_domain::read::Args;
 
 use super::super::blocks::{self, glyph};
-use super::super::door::Refused;
+use super::super::door::{Door, Refused};
 use super::super::frame::room;
 use super::super::screen::{Build, Event, Input, LastPage, Outcome, RoomScreen};
 use super::super::selector::Handler;
-use super::{EN, build_photo_sections};
+use super::gallery::{self, Scope};
+use super::{EN, taken_wall};
 use crate::kit::civil;
 use crate::strings::{photos as words, shared};
 
@@ -20,39 +21,41 @@ const YEARS_BACK: i32 = 30;
 /// The most photos one past day shows.
 const DAY_ROWS: usize = 200;
 
-fn photos_on(b: &mut Build<'_>, day: &str) -> Result<Vec<reads::PhotoTile>, Refused> {
-    let Some(epoch_day) = civil::epoch_day_of(day) else {
-        return Ok(Vec::new());
-    };
-    let args = Args::new()
+/// The instants a day can fall on, whichever zone it was lived in.
+pub(super) fn around(day: &str) -> Args {
+    let epoch_day = civil::epoch_day_of(day).unwrap_or(0);
+    Args::new()
         .int("from", (epoch_day - 1) * DAY_MS)
-        .int("to", (epoch_day + 2) * DAY_MS);
-    let page = b.pages(&reads::TAKEN_BETWEEN, &args, DAY_ROWS, LastPage::Keep)?;
-    Ok(page
-        .rows
-        .into_iter()
+        .int("to", (epoch_day + 2) * DAY_MS)
+}
+
+pub(super) fn taken_on(
+    door: &dyn Door,
+    rows: Vec<reads::PhotoTile>,
+    day: &str,
+) -> Vec<reads::PhotoTile> {
+    rows.into_iter()
+        .rev()
         .filter(|tile| {
             tile.taken_at.as_deref().is_some_and(|taken| {
-                b.door
-                    .wall_time(taken)
-                    .unwrap_or_else(|| taken.to_owned())
-                    .get(..10)
-                    == Some(day)
+                taken_wall(door, taken, tile.offset_min).get(..10) == Some(day)
             })
         })
-        .collect())
+        .collect()
+}
+
+pub(super) fn photos_on(b: &mut Build<'_>, day: &str) -> Result<Vec<reads::PhotoTile>, Refused> {
+    let page = b.pages(
+        &reads::TAKEN_BETWEEN,
+        &around(day),
+        DAY_ROWS,
+        LastPage::Keep,
+    )?;
+    Ok(taken_on(b.door, page.rows, day))
 }
 
 fn years_ago_title(years: i32) -> String {
     words::years_ago(EN, u64::try_from(years).unwrap_or(1))
-}
-
-/// `4 November`.
-fn day_and_month(day: &str) -> String {
-    match civil::day_of_month_of(day) {
-        Some(dom) => format!("{dom} {}", civil::month_of(EN, day)),
-        None => day.to_owned(),
-    }
 }
 
 /// The section for the top of Collections, or none on a day with nothing from a past year.
@@ -68,11 +71,12 @@ pub(super) fn section(b: &mut Build<'_>) -> Result<Option<wire::RoomBlock>, Refu
     for year in (this_year - YEARS_BACK..this_year).rev() {
         let day = format!("{year:04}-{month_day}");
         let tiles = photos_on(b, &day)?;
-        let Some(cover) = tiles.first() else {
+        let Some(cover) = tiles.last() else {
             continue;
         };
         let title = years_ago_title(this_year - year);
-        let count_label = words::photos_count(EN, tiles.len() as u64);
+        let videos = tiles.iter().filter(|tile| tile.form == "video").count();
+        let count_label = gallery::counted(tiles.len(), videos);
         cards.push(wire::RoomPhotoShelf {
             selector_id: b.sel.on(
                 format!("otd/{year}"),
@@ -97,7 +101,10 @@ pub(super) fn section(b: &mut Build<'_>) -> Result<Option<wire::RoomBlock>, Refu
     Ok(Some(
         blocks::section(&mut b.sel, "section/on-this-day", &words::on_this_day(EN))
             .style(wire::RoomSectionStyle::Title)
-            .count_label(&day_and_month(&today))
+            .count_label(&civil::yearly(
+                EN,
+                &format!("--{}", today.get(5..).unwrap_or_default()),
+            ))
             .blocks(vec![blocks::photo_shelves(cards)])
             .into_block(),
     ))
@@ -143,26 +150,20 @@ impl RoomScreen for DayPage {
             vec![blocks::empty(
                 glyph("Image", "photos"),
                 &words::empty_filtered_photos(EN),
-                "",
                 None,
             )]
         } else {
-            let sections = build_photo_sections(
-                &mut b.sel,
+            vec![super::grid_of(
+                b,
                 &tiles,
-                wire::RoomPhotoZoom::All,
+                &Scope::Day(self.day.clone()),
                 false,
-                false,
-                |_| false,
-            );
-            vec![blocks::photo_grid(wire::RoomPhotoGrid {
-                zoom: wire::RoomPhotoZoom::Unspecified as i32,
-                sections,
-                ..Default::default()
-            })]
+                String::new(),
+            )]
         };
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&title)
+            .subtitle(&civil::long(EN, &self.day, &today))
             .back(&mut b.sel, &words::collections_title(EN))
             .ready(content)
             .build()

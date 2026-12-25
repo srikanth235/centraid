@@ -61,6 +61,18 @@ fn compile(query: &str, any_word: bool) -> Result<String, SearchError> {
     })
 }
 
+/// The one letter or digit a query is, folded as titles are. It is too short for the word index;
+/// the titles' own index answers it.
+#[must_use]
+pub fn one_letter(query: &str) -> Option<String> {
+    let folded = centraid_ontology::text::fold_like_index(query.trim());
+    let mut letters = folded.chars();
+    match (letters.next(), letters.next()) {
+        (Some(letter), None) if letter.is_alphanumeric() && !segmented(letter) => Some(folded),
+        _ => None,
+    }
+}
+
 pub fn match_expression(query: &str) -> Result<String, SearchError> {
     let expression = compile(query, false)?;
     Ok(match phone_digits(query) {

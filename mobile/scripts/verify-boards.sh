@@ -25,7 +25,7 @@
 # with the demo seed. To relaunch without reseeding, hand a DEBUG build the same seed:
 #
 #   SIMCTL_CHILD_CENTRAID_DEV_SEED=<the CENTRAID_DEMO_SEED line demo-vault.sh prints> \
-#     xcrun simctl launch --terminate-running-process <udid> dev.centraid.Centraid
+#     xcrun simctl launch --terminate-running-process <udid> org.centraid.Centraid
 #
 # Then, on the screen a board draws:
 #

@@ -3,12 +3,15 @@ use centraid_domain::apps::health as health_reads;
 use centraid_domain::read::Args;
 use serde_json::json;
 
-use super::promise_support::{command, last, open, phone, read, rendered, send, tap, text_change};
+use super::promise_support::{
+    A_SITTING, clock, command, last, open, phone_at, read, rendered, send, tap, text_change,
+};
 
 #[test]
 fn editing_a_workout_opens_with_its_stored_values_and_an_untouched_save_changes_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let handle = phone(dir.path(), "workout-edit");
+    let clock = clock();
+    let handle = phone_at(dir.path(), "workout-edit", clock.clone());
     command(
         &handle,
         "follow.health",
@@ -63,6 +66,7 @@ fn editing_a_workout_opens_with_its_stored_values_and_an_untouched_save_changes_
     );
     assert_eq!((kept.moving_s, kept.distance_m), (Some(2040), Some(5300.0)));
 
+    clock.advance_ms(A_SITTING);
     let again = open(&handle, &format!("health/workout/{id}/edit"));
     let typed = last(send(
         &handle,
@@ -74,6 +78,24 @@ fn editing_a_workout_opens_with_its_stored_values_and_an_untouched_save_changes_
     assert!(detail.contains("Afternoon run"), "{detail}");
     let versions = rendered(&open(&handle, &format!("health/workout/{id}/versions")));
     assert!(versions.contains("back \"Afternoon run\""), "{versions}");
-    assert!(versions.contains("meta=\"5.2 km · 34:00\""), "{versions}");
-    assert!(versions.contains("meta=\"5.3 km · 34:00\""), "{versions}");
+    assert!(versions.contains("Changed the distance"), "{versions}");
+}
+
+#[test]
+fn every_day_figure_says_its_unit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = super::room_support::phone(dir.path(), "day-units");
+    let drawn = super::room_support::text(&super::room_support::open(
+        &handle,
+        "health/day/2026-11-26/edit",
+        false,
+    ));
+    for label in [
+        "Sleep (minutes)",
+        "Active energy (kcal)",
+        "Exercise (minutes)",
+        "Resting heart rate (bpm)",
+    ] {
+        assert!(drawn.contains(label), "{label}: {drawn}");
+    }
 }

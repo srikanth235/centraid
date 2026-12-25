@@ -1,7 +1,7 @@
 room app_place key="docs"
-  header title="Recents" subtitle="Changed lately · 5 documents in Docs"
+  header title="Docs" subtitle="5 documents"
     key add sym="Plus" "Add" #header/add
-    filter clear=#filter/clear
+    filter clear=#filter/clear show="Done"
       menu #docs-filter-menu
         section
           item "Select" #filter/select
@@ -38,52 +38,78 @@ room app_place key="docs"
     tab "Starred" sym="Star" #tab/starred
     menu title="Docs" sheet #band/more/menu
       section
-        item "Connect a folder" secondary="Changes on your phone come in. Nothing here is written back." sym="Refresh" chevron #more/follow-files
+        item "Choose a folder" secondary="Brings in files. Nothing is sent back." sym="Refresh" chevron #more/follow-files
         item "Connected folders" secondary="Folders read from Files" sym="Folder" chevron #more/followed
         item "Export" secondary="Your files as one archive" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     section #section/documents
       doc_cards
-        card #doc/01900000-0000-7000-8000-000000002043 "Voice memo" meta="Today · 4 KB" badge="MP3" sym="Music"
+        card #doc/01900000-0000-7000-8000-000000002043 "Voice memo" meta="Today · 4\u{a0}KB" badge="MP3" sym="Music"
           menu #doc/01900000-0000-7000-8000-000000002043/menu
             section
-              item "Open" #doc/01900000-0000-7000-8000-000000002043/menu/open
-              item "Star" #doc/01900000-0000-7000-8000-000000002043/menu/star
-              item "Share" #doc/01900000-0000-7000-8000-000000002043/menu/share
-              item "Select" #doc/01900000-0000-7000-8000-000000002043/menu/select
-              item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002043/menu/trash
-        card #doc/01900000-0000-7000-8000-000000002042 "Budget.xlsx" meta="Today · 2 KB" badge="XLSX" sym="Table"
+              item "Share" sym="Share" #doc/01900000-0000-7000-8000-000000002043/menu/share
+              item "Star" sym="Star" #doc/01900000-0000-7000-8000-000000002043/menu/star
+              item "Tag" sym="Tag" #doc/01900000-0000-7000-8000-000000002043/menu/tag
+              item "Link to…" sym="Link" #doc/01900000-0000-7000-8000-000000002043/menu/link-to
+              item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002043/menu/move
+              item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002043/menu/about
+              item "History" sym="History" #doc/01900000-0000-7000-8000-000000002043/menu/versions
+              item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002043/menu/select
+            section
+              item "Move to trash" sym="Trash" destructive #doc/01900000-0000-7000-8000-000000002043/menu/trash
+        card #doc/01900000-0000-7000-8000-000000002042 "Budget" meta="Today · 2\u{a0}KB" badge="XLSX" sym="Table"
           menu #doc/01900000-0000-7000-8000-000000002042/menu
             section
-              item "Open" #doc/01900000-0000-7000-8000-000000002042/menu/open
-              item "Star" #doc/01900000-0000-7000-8000-000000002042/menu/star
-              item "Share" #doc/01900000-0000-7000-8000-000000002042/menu/share
-              item "Select" #doc/01900000-0000-7000-8000-000000002042/menu/select
-              item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002042/menu/trash
-        card #doc/01900000-0000-7000-8000-000000002041 "Boundary photo" meta="Today · 120 KB" badge="JPG" sym="Image"
+              item "Share" sym="Share" #doc/01900000-0000-7000-8000-000000002042/menu/share
+              item "Star" sym="Star" #doc/01900000-0000-7000-8000-000000002042/menu/star
+              item "Tag" sym="Tag" #doc/01900000-0000-7000-8000-000000002042/menu/tag
+              item "Link to…" sym="Link" #doc/01900000-0000-7000-8000-000000002042/menu/link-to
+              item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002042/menu/move
+              item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002042/menu/about
+              item "History" sym="History" #doc/01900000-0000-7000-8000-000000002042/menu/versions
+              item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002042/menu/select
+            section
+              item "Move to trash" sym="Trash" destructive #doc/01900000-0000-7000-8000-000000002042/menu/trash
+        card #doc/01900000-0000-7000-8000-000000002041 "Boundary photo" meta="Today · 120\u{a0}KB" badge="JPG" sym="Image"
           menu #doc/01900000-0000-7000-8000-000000002041/menu
             section
-              item "Open" #doc/01900000-0000-7000-8000-000000002041/menu/open
-              item "Star" #doc/01900000-0000-7000-8000-000000002041/menu/star
-              item "Share" #doc/01900000-0000-7000-8000-000000002041/menu/share
-              item "Select" #doc/01900000-0000-7000-8000-000000002041/menu/select
-              item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002041/menu/trash
-        card #doc/01900000-0000-7000-8000-000000002040 "W-2 Form.pdf" meta="Today · 1 KB" badge="PDF" sym="FileText"
+              item "Share" sym="Share" #doc/01900000-0000-7000-8000-000000002041/menu/share
+              item "Star" sym="Star" #doc/01900000-0000-7000-8000-000000002041/menu/star
+              item "Tag" sym="Tag" #doc/01900000-0000-7000-8000-000000002041/menu/tag
+              item "Link to…" sym="Link" #doc/01900000-0000-7000-8000-000000002041/menu/link-to
+              item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002041/menu/move
+              item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002041/menu/about
+              item "History" sym="History" #doc/01900000-0000-7000-8000-000000002041/menu/versions
+              item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002041/menu/select
+            section
+              item "Move to trash" sym="Trash" destructive #doc/01900000-0000-7000-8000-000000002041/menu/trash
+        card #doc/01900000-0000-7000-8000-000000002040 "W-2 Form" meta="Today · 1\u{a0}KB" badge="PDF" sym="FileText"
           menu #doc/01900000-0000-7000-8000-000000002040/menu
             section
-              item "Open" #doc/01900000-0000-7000-8000-000000002040/menu/open
-              item "Star" #doc/01900000-0000-7000-8000-000000002040/menu/star
-              item "Share" #doc/01900000-0000-7000-8000-000000002040/menu/share
-              item "Select" #doc/01900000-0000-7000-8000-000000002040/menu/select
-              item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002040/menu/trash
-        card #doc/01900000-0000-7000-8000-000000002030 "Lease Summary" meta="Today · 1 KB" badge="TXT" sym="FileText"
+              item "Share" sym="Share" #doc/01900000-0000-7000-8000-000000002040/menu/share
+              item "Star" sym="Star" #doc/01900000-0000-7000-8000-000000002040/menu/star
+              item "Tag" sym="Tag" #doc/01900000-0000-7000-8000-000000002040/menu/tag
+              item "Link to…" sym="Link" #doc/01900000-0000-7000-8000-000000002040/menu/link-to
+              item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002040/menu/move
+              item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002040/menu/about
+              item "History" sym="History" #doc/01900000-0000-7000-8000-000000002040/menu/versions
+              item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002040/menu/select
+            section
+              item "Move to trash" sym="Trash" destructive #doc/01900000-0000-7000-8000-000000002040/menu/trash
+        card #doc/01900000-0000-7000-8000-000000002030 "Lease Summary" meta="Today · 1\u{a0}KB" badge="TXT" sym="FileText"
           menu #doc/01900000-0000-7000-8000-000000002030/menu
             section
-              item "Open" #doc/01900000-0000-7000-8000-000000002030/menu/open
-              item "Star" #doc/01900000-0000-7000-8000-000000002030/menu/star
-              item "Share" #doc/01900000-0000-7000-8000-000000002030/menu/share
-              item "Select" #doc/01900000-0000-7000-8000-000000002030/menu/select
-              item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002030/menu/trash
+              item "Share" sym="Share" #doc/01900000-0000-7000-8000-000000002030/menu/share
+              item "Star" sym="Star" #doc/01900000-0000-7000-8000-000000002030/menu/star
+              item "Tag" sym="Tag" #doc/01900000-0000-7000-8000-000000002030/menu/tag
+              item "Link to…" sym="Link" #doc/01900000-0000-7000-8000-000000002030/menu/link-to
+              item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002030/menu/move
+              item "Edit" sym="Pencil" #doc/01900000-0000-7000-8000-000000002030/menu/edit
+              item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002030/menu/about
+              item "History" sym="History" #doc/01900000-0000-7000-8000-000000002030/menu/versions
+              item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002030/menu/select
+            section
+              item "Move to trash" sym="Trash" destructive #doc/01900000-0000-7000-8000-000000002030/menu/trash
   search placeholder="Search docs" #search
   selection

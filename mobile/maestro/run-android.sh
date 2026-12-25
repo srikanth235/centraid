@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Run the flows on an Android device or emulator (#1202).
 #
-# THE FLOWS NAME THE iOS BUNDLE ID. Each flow's `appId` is `dev.centraid.Centraid`,
+# THE FLOWS NAME THE iOS BUNDLE ID. Each flow's `appId` is `org.centraid.Centraid`,
 # which is what Maestro launches on iOS; the Android applicationId is
-# `dev.centraid` (changing it would change the app's identity on every installed
+# `org.centraid` (changing it would change the app's identity on every installed
 # phone). Maestro takes no override for `appId`, so this stages a copy of the
 # flows with the id swapped and runs that. The flows themselves stay one file
 # for both platforms.
@@ -17,13 +17,13 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 device="${DEVICE:-emulator-5554}"
 maestro="${MAESTRO:-$HOME/.maestro/bin/maestro}"
-app_id="${ANDROID_APP_ID:-dev.centraid}"
+app_id="${ANDROID_APP_ID:-org.centraid}"
 [[ "$app_id" =~ ^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$ ]] || exit 2
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
 cp "$here"/flows/*.yaml "$stage"/
-sed -i.bak "s/^appId: dev\.centraid\.Centraid$/appId: $app_id/" "$stage"/*.yaml
+sed -i.bak "s/^appId: org\.centraid\.Centraid$/appId: $app_id/" "$stage"/*.yaml
 rm -f "$stage"/*.bak
 
 # THE FLOWS READ TWO KINDS OF VAULT, and onboarding.yaml and first-launch.yaml throw away whatever the

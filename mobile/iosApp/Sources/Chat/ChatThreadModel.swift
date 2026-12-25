@@ -86,19 +86,6 @@ enum ChatSendKey: Equatable {
     }
 }
 
-enum ChatDraft {
-    /// The field is drawn again beside a draft the core already holds: its next edit carries on after the
-    /// core's count, or the core drops every keystroke as stale and the field keeps text it never took.
-    static func appear(remote: String, acceptedSeq: UInt64, sync: inout RoomTextSync) -> String {
-        sync.resume(after: acceptedSeq)
-        return remote
-    }
-
-    /// Return leaves a sent draft in the field until the core answers, so it goes at once. While an answer
-    /// streams the core takes no send, and the next question being typed stays.
-    static func afterSend(draft: String, streaming: Bool) -> String { streaming ? draft : "" }
-}
-
 /// How a setup card draws its keys: a choice of two sits side by side, one outlined key stands alone.
 enum ChatSetupKeys: Equatable {
     case stacked

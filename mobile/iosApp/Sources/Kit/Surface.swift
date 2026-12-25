@@ -3,19 +3,17 @@ import UIKit
 
 /// THE REDESIGN'S SURFACES AND STATE COLOURS (#1173), read from the generated colour sets.
 ///
-/// Two page colours: `page` for every app and `plainPage` for Chat. In dark there
-/// is one page colour, so both resolve to it (the tokens say so, `surface.dark.plain_page`).
-/// Cards are white (`card`) and carry the card radius; only floating glass casts a shadow, so
+/// Every page stands on `page`. Cards are white (`card`) and carry the card radius; only floating glass casts a shadow, so
 /// nothing here has one. A sheet sits one level up in dark (`sheet`, with `sheetCard` on it).
 ///
 /// Light and dark are built into each set, so the appearance in force (the system's, or the
 /// member's own override) chooses. A view never reads a hex.
 enum Surface {
     static let page = Color(CentraidAsset.surfacePage)
-    static let plainPage = Color(CentraidAsset.surfacePlainPage)
     static let card = Color(CentraidAsset.surfaceCard)
     static let sheet = Color(CentraidAsset.surfaceSheet)
     static let sheetCard = Color(CentraidAsset.surfaceSheetCard)
+    static let chosen = Color(CentraidAsset.surfaceChosen)
     static let fill = Color(CentraidAsset.surfaceFill)
     /// THE HAIRLINES, THE CARD EDGE AND THE SECONDARY TEXT STRENGTHEN UNDER INCREASED CONTRAST (#1185),
     /// one step along the tokens that exist: a row's rule takes the card edge's colour, an edge
@@ -77,8 +75,8 @@ enum StateColor: CaseIterable {
     }
 }
 
-/// THE TYPE SCALE (#1173): titles 34 bold, the centred heroes' title 24 bold, sections 20, rows 16, meta 13, plus the 12pt group
-/// head in capitals and the 11pt badge, plus a sheet or form title at 17 bold, a key or strong row title
+/// THE TYPE SCALE (#1173): titles 34 bold, the centred heroes' title 24 bold, sections 20, rows 16, meta 13, plus the 13pt bold group
+/// head and the 11pt badge, plus a sheet or form title at 17 bold, a key or strong row title
 /// at 16 bold and an inline action at 15 bold. Sizes and weights are `CentraidScale`, the
 /// generated file; the face is the one the shell ships (`centraidTypeFaces`), so a weight with
 /// no file of its own draws at the nearest face that has one (700 draws at the semibold file).
@@ -127,25 +125,6 @@ enum KitType: String, CaseIterable {
         }
     }
 
-    var caps: Bool {
-        switch self {
-        case .title: CentraidScale.titleCaps
-        case .hero: CentraidScale.heroCaps
-        case .restoreTitle: CentraidScale.restoreTitleCaps
-        case .section: CentraidScale.sectionCaps
-        case .sheetTitle: CentraidScale.sheetTitleCaps
-        case .key: CentraidScale.keyCaps
-        case .action: CentraidScale.actionCaps
-        case .row: CentraidScale.rowCaps
-        case .meta: CentraidScale.metaCaps
-        case .group: CentraidScale.groupCaps
-        case .badge: CentraidScale.badgeCaps
-        case .hour: CentraidScale.hourCaps
-        case .ampm: CentraidScale.ampmCaps
-        case .cell: CentraidScale.cellCaps
-        }
-    }
-
     /// The line box: a tight title, an open row.
     var lineHeight: CGFloat { (size * (self == .title || self == .hero || self == .restoreTitle || self == .section ? 1.18 : 1.32)).rounded() }
 
@@ -165,10 +144,9 @@ enum KitType: String, CaseIterable {
 }
 
 extension View {
-    /// A rung of the scale, with its capitals when the rung says so.
+    /// A rung of the scale.
     func kitType(_ rung: KitType, scales: Bool = true) -> some View {
         centraidType(rung.role, scales: scales)
-            .textCase(rung.caps ? .uppercase : nil)
     }
 
     /// A white card on a card page: the card radius, no shadow, no border.
@@ -207,15 +185,17 @@ struct KitBadge: View {
 /// largest text sits against the curve with no room inside it (#1202); capping the radius keeps
 /// the words inside the straight edge.
 struct KitPillShape: InsettableShape {
+    static let standard: CGFloat = 26
     var inset: CGFloat = 0
+    var limit = KitPillShape.standard
 
     func path(in rect: CGRect) -> Path {
-        RoundedRectangle(cornerRadius: min(rect.height / 2, 26), style: .continuous)
+        RoundedRectangle(cornerRadius: min(rect.height / 2, limit), style: .continuous)
             .path(in: rect.insetBy(dx: inset, dy: inset))
     }
 
     func inset(by amount: CGFloat) -> KitPillShape {
-        KitPillShape(inset: inset + amount)
+        KitPillShape(inset: inset + amount, limit: limit)
     }
 }
 
@@ -256,14 +236,16 @@ struct KitTile: View {
     let iconKey: String
     var size: CGFloat = 32
     var fill: Color? = nil
+    var neutral = false
 
     @Environment(\.appAccent) private var accent
     @ScaledMetric private var scaleBase: CGFloat = 1
 
-    init(iconKey: String, size: CGFloat = 32, fill: Color? = nil) {
+    init(iconKey: String, size: CGFloat = 32, fill: Color? = nil, neutral: Bool = false) {
         self.iconKey = iconKey
         self.size = size
         self.fill = fill
+        self.neutral = neutral
     }
 
     /// THE TILE GROWS WITH THE TEXT BESIDE IT (#1202), up to twice its size, so a glyph is not
@@ -271,9 +253,9 @@ struct KitTile: View {
     private var side: CGFloat { size * min(scaleBase, 2) }
 
     var body: some View {
-        CentraidIconView(iconKey: iconKey, tint: fill == nil ? accent.onFill : .white, size: (side * 0.5).rounded())
+        CentraidIconView(iconKey: iconKey, tint: neutral ? Surface.ink : fill == nil ? accent.onFill : .white, size: (side * 0.5).rounded())
             .frame(width: side, height: side)
-            .background(fill ?? accent.fill, in: RoundedRectangle(cornerRadius: side * CentraidGeometry.iconChipRadiusRatio, style: .continuous))
+            .background(neutral ? Surface.fill : fill ?? accent.fill, in: RoundedRectangle(cornerRadius: side * CentraidGeometry.iconChipRadiusRatio, style: .continuous))
             .accessibilityHidden(true)
     }
 }
@@ -508,31 +490,42 @@ private struct KitTransition: ViewModifier {
 // MARK: - Text size (#1185)
 
 extension View {
-    /// A system-face size that follows the member's text size, for the text that is not a type
-    /// role (a figure, a chat chip). `.font(.system(size:))` holds its size at every setting; this
-    /// scales from the point size given, along the curve of the system style nearest to it, and
-    /// the app root's cap (`Theme.textSizeCap`) still bounds it.
+    /// Centraid's face at a size that is not a type role (a figure, a chat chip). It scales from the
+    /// point size given, along the curve of the system style nearest to it, and the app root's cap
+    /// (`Theme.textSizeCap`) still bounds it.
     func kitScaledFont(_ size: CGFloat, weight: Font.Weight = .regular) -> some View {
         modifier(KitScaledFont(size: size, weight: weight))
     }
 }
 
 private struct KitScaledFont: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var category
     let size: CGFloat
     let weight: Font.Weight
 
     func body(content: Content) -> some View {
-        content.kitSystemFont(size, weight: weight)
+        content.font(.kitScaled(size, weight: weight, at: category))
     }
 }
 
-// MARK: - System face that carries a text style (#1202)
+extension UIFont {
+    /// The sans family ships two weights: regular and medium read as 400, anything heavier as 600.
+    static func centraid(_ size: CGFloat, weight: Font.Weight = .regular) -> UIFont {
+        let heavy: Set<Font.Weight> = [.semibold, .bold, .heavy, .black]
+        return Theme.face(for: CentraidTypeStyle(
+            family: "sans", fontSize: size, lineHeight: size, weight: heavy.contains(weight) ? 600 : 400
+        ))
+    }
+}
 
 extension Font {
-    /// A SYSTEM-FACE SIZE THAT THE ACCESSIBILITY AUDIT READS AS DYNAMIC TYPE. `.system(size:)` has no
-    /// text style, so the audit reports it as unsupported however it is scaled; `UIFontMetrics` on the
-    /// nearest text style makes the font a scaled one. The size handed in is the member's, already
-    /// capped by the root (and by `kitHeld` where a badge holds), so the hold still holds.
+    static func centraid(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        Font(UIFont.centraid(size, weight: weight))
+    }
+
+    /// A SIZE THAT THE ACCESSIBILITY AUDIT READS AS DYNAMIC TYPE: `UIFontMetrics` on the nearest text
+    /// style makes the font a scaled one. The size handed in is the member's, already capped by the
+    /// root (and by `kitHeld` where a badge holds), so the hold still holds.
     static func kitScaled(_ size: CGFloat, weight: Font.Weight = .regular, at category: DynamicTypeSize) -> Font {
         let style: UIFont.TextStyle =
             switch size {
@@ -546,40 +539,6 @@ extension Font {
             default: .largeTitle
             }
         let traits = UITraitCollection(preferredContentSizeCategory: min(category, Theme.textSizeCap).contentSizeCategory)
-        let base = UIFont.systemFont(ofSize: size, weight: UIFont.Weight(weight))
-        return Font(UIFontMetrics(forTextStyle: style).scaledFont(for: base, compatibleWith: traits))
-    }
-}
-
-extension UIFont.Weight {
-    init(_ weight: Font.Weight) {
-        switch weight {
-        case .ultraLight: self = .ultraLight
-        case .thin: self = .thin
-        case .light: self = .light
-        case .medium: self = .medium
-        case .semibold: self = .semibold
-        case .bold: self = .bold
-        case .heavy: self = .heavy
-        case .black: self = .black
-        default: self = .regular
-        }
-    }
-}
-
-extension View {
-    /// `Font.kitScaled`, reading the text size from the environment.
-    func kitSystemFont(_ size: CGFloat, weight: Font.Weight = .regular) -> some View {
-        modifier(KitSystemFont(size: size, weight: weight))
-    }
-}
-
-private struct KitSystemFont: ViewModifier {
-    @Environment(\.dynamicTypeSize) private var category
-    let size: CGFloat
-    let weight: Font.Weight
-
-    func body(content: Content) -> some View {
-        content.font(.kitScaled(size, weight: weight, at: category))
+        return Font(UIFontMetrics(forTextStyle: style).scaledFont(for: .centraid(size, weight: weight), compatibleWith: traits))
     }
 }

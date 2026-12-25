@@ -46,7 +46,7 @@ fn call(handle: &Handle, request: wire::FollowRequest) -> wire::FollowResponse {
     }
 }
 
-fn enrol_store(handle: &Handle, system: &str) -> wire::ShellEffect {
+pub(crate) fn enrol_store(handle: &Handle, system: &str) -> wire::ShellEffect {
     assert_eq!(
         call(
             handle,
@@ -71,22 +71,35 @@ fn enrol_store(handle: &Handle, system: &str) -> wire::ShellEffect {
 }
 
 #[test]
-fn health_enrolment_sends_the_complete_default_selection_to_the_shell() {
+fn health_enrolment_asks_only_for_what_health_shows() {
     let dir = tempfile::tempdir().unwrap();
     let handle = open(&dir.path().join("vault.db"));
     let effect = enrol_store(&handle, "health");
     let Some(wire::shell_effect::Kind::StoreRead(request)) = effect.kind else {
         panic!("expected a Health read");
     };
-    assert_eq!(request.chosen, centraid_core::follow::HEALTH_TYPES);
-    assert!(request.chosen.iter().any(|code| code == "workouts"));
+    assert_eq!(
+        request.chosen,
+        [
+            "steps",
+            "sleep_min",
+            "active_energy_kcal",
+            "exercise_min",
+            "resting_hr_bpm",
+            "weight_kg",
+            "blood_pressure",
+            "glucose_mmol",
+            "body_temp_c",
+            "workouts",
+        ]
+    );
 }
 
 fn enrol(handle: &Handle) -> wire::ShellEffect {
     enrol_store(handle, "contacts")
 }
 
-fn drain_events(handle: &Handle) {
+pub(crate) fn drain_events(handle: &Handle) {
     while handle
         .next_event(Duration::ZERO)
         .expect("the event queue reads")
@@ -107,7 +120,7 @@ fn next_effect(handle: &Handle) -> wire::ShellEffect {
     }
 }
 
-fn next_store_read(handle: &Handle, system: &str) -> wire::ShellEffect {
+pub(crate) fn next_store_read(handle: &Handle, system: &str) -> wire::ShellEffect {
     loop {
         let effect = next_effect(handle);
         if let Some(wire::shell_effect::Kind::StoreRead(read)) = effect.kind.as_ref()
@@ -132,7 +145,7 @@ fn pass(handle: &Handle, ask: &wire::ShellEffect, input_json: String) -> wire::F
     )
 }
 
-fn pass_store(
+pub(crate) fn pass_store(
     handle: &Handle,
     system: &str,
     ask: &wire::ShellEffect,
@@ -451,7 +464,7 @@ fn a_failed_merge_clears_asking_and_reports_a_plain_sentence() {
     assert!(response.declined);
     assert_eq!(
         response.sentence,
-        "The phone store could not be read. Try again."
+        "Couldn’t read from your phone. Try again."
     );
     let status = call(
         &handle,
@@ -739,6 +752,71 @@ fn camera_roll_pages_merge_then_continue_from_the_committed_cursor() {
 }
 
 #[test]
+fn a_new_backup_record_reads_the_photo_library_from_its_beginning_once() {
+    use centraid_vault::backup::state::{DeviceState, LibraryRead};
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let path = dir.path().join("vault.sqlite3");
+    let handle = open(&path);
+    let page = |cursor: &str, complete: bool| {
+        json!({
+            "origin": {"ref": "camera-roll", "label": "Camera roll", "cursor": cursor},
+            "records": [],
+            "metadata_only": true,
+            "complete": complete
+        })
+    };
+    let asked = |effect: &wire::ShellEffect| match effect.kind.as_ref().expect("a kind") {
+        wire::shell_effect::Kind::StoreRead(read) => read.cursor.clone(),
+        other => panic!("unexpected effect {other:?}"),
+    };
+    let trigger = || {
+        drain_events(&handle);
+        let request = wire::FollowRequest {
+            verb: wire::FollowVerb::Trigger as i32,
+            system: "camera_roll".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(call(&handle, request).asked, 1);
+        next_store_read(&handle, "camera_roll")
+    };
+    let read = || {
+        DeviceState::open_beside(&path)
+            .expect("the ledger")
+            .library_read()
+            .expect("reads")
+    };
+    let first = enrol_store(&handle, "camera_roll");
+    assert_eq!(asked(&first), "");
+    assert!(!pass_store(&handle, "camera_roll", &first, page("now", true)).declined);
+    assert_eq!(read(), LibraryRead::Whole);
+    let in_flight = trigger();
+    assert_eq!(asked(&in_flight), "now", "only what changed is read");
+
+    let ledger = DeviceState::path_for(&path);
+    for suffix in ["", "-wal", "-shm"] {
+        let mut file = ledger.clone().into_os_string();
+        file.push(suffix);
+        let _ = std::fs::remove_file(file);
+    }
+    assert!(!pass_store(&handle, "camera_roll", &in_flight, page("later", true)).declined);
+    assert_eq!(
+        read(),
+        LibraryRead::Never,
+        "a page of changes is not a full read"
+    );
+
+    let again = trigger();
+    assert_eq!(asked(&again), "", "the new record has not seen the library");
+    assert!(!pass_store(&handle, "camera_roll", &again, page("half", false)).declined);
+    assert_eq!(read(), LibraryRead::Begun);
+    let rest = next_store_read(&handle, "camera_roll");
+    assert_eq!(asked(&rest), "half", "it goes on from there");
+    assert!(!pass_store(&handle, "camera_roll", &rest, page("end", true)).declined);
+    assert_eq!(read(), LibraryRead::Whole);
+    assert_eq!(asked(&trigger()), "end");
+}
+
+#[test]
 fn changed_camera_bytes_keep_the_original_and_inherit_its_moment() {
     let dir = tempfile::tempdir().expect("a vault directory");
     let handle = open(&dir.path().join("vault.sqlite3"));
@@ -1009,6 +1087,18 @@ fn camera_roll_deferred_cursor_keeps_good_assets_moving_without_a_hot_loop() {
     };
     assert_eq!(read.cursor, deferred_cursor);
 
+    let status = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Status as i32,
+            system: "camera_roll".to_owned(),
+            ..Default::default()
+        },
+    )
+    .status
+    .expect("the status is present");
+    assert!(status.incomplete && status.more, "{status:?}");
+
     // The native page has reached the end of the current scan but still carries an oversize
     // asset in its bounded deferred-ID set. It makes no cursor progress and must wait for a later
     // foreground retry instead of spinning on the same item.
@@ -1049,7 +1139,7 @@ fn camera_roll_deferred_cursor_keeps_good_assets_moving_without_a_hot_loop() {
         "the successfully staged later item remains filed once"
     );
     assert!(
-        status.incomplete,
+        status.incomplete && !status.more,
         "the deferred asset remains visible as incomplete"
     );
 
@@ -1736,4 +1826,570 @@ fn stop_following_prevents_new_camera_reads() {
         "still asked for {:?}",
         drained.need_bytes
     );
+}
+
+fn stage_answer(handle: &Handle, kind: wire::stage_request::Kind) -> wire::stage_response::Kind {
+    let response = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Stage(wire::StageRequest {
+                kind: Some(kind),
+                owner_vault_id: String::new(),
+            })),
+        })
+        .expect("staging answers");
+    let Some(wire::response::Kind::Stage(response)) = response.kind else {
+        panic!("a stage response");
+    };
+    response.kind.expect("stage kind")
+}
+
+fn held_begin(bytes: &[u8]) -> wire::StageBegin {
+    wire::StageBegin {
+        media_type: "image/jpeg".to_owned(),
+        byte_size: bytes.len() as u64,
+        source: wire::StageSource::Owned as i32,
+        held_hash: blake3::hash(bytes).as_bytes().to_vec(),
+        ..Default::default()
+    }
+}
+
+fn answered_held(handle: &Handle, begin: wire::StageBegin) -> bool {
+    match stage_answer(handle, wire::stage_request::Kind::Begin(begin.into())) {
+        wire::stage_response::Kind::Handle(held) => {
+            assert!(held.already_held);
+            true
+        }
+        wire::stage_response::Kind::Begun(begun) => {
+            stage_answer(
+                handle,
+                wire::stage_request::Kind::Abort(wire::StageAbort {
+                    staging_id: begun.staging_id,
+                }),
+            );
+            false
+        }
+        other => panic!("unexpected stage answer {other:?}"),
+    }
+}
+
+fn follow_a_photographed_contact(handle: &Handle, bytes: &[u8]) -> String {
+    let wire::stage_response::Kind::Begun(begun) = stage_answer(
+        handle,
+        wire::stage_request::Kind::Begin(held_begin(bytes).into()),
+    ) else {
+        panic!("a photo the vault does not hold is staged");
+    };
+    stage_answer(
+        handle,
+        wire::stage_request::Kind::Chunk(wire::StageChunk {
+            staging_id: begun.staging_id.clone(),
+            seq: 0,
+            payload: bytes.to_vec(),
+        }),
+    );
+    let wire::stage_response::Kind::Handle(staged) = stage_answer(
+        handle,
+        wire::stage_request::Kind::End(wire::StageEnd {
+            staging_id: begun.staging_id,
+        }),
+    ) else {
+        panic!("a handle");
+    };
+    let ask = enrol(handle);
+    let done = pass(
+        handle,
+        &ask,
+        json!({
+            "origin": {"ref": "icloud", "label": "iCloud", "device_id": "this-phone"},
+            "records": [{
+                "external_id": "contact-1",
+                "device_id": "this-phone",
+                "fields": {
+                    "title": "Grace Hopper",
+                    "avatar": staged.content_hash
+                },
+                "size": bytes.len()
+            }],
+            "complete": true
+        })
+        .to_string(),
+    );
+    assert!(!done.declined, "{}", done.sentence);
+    handle
+        .with_vault(|vault| {
+            Ok(vault.holds_avatar(
+                blake3::hash(bytes).as_bytes(),
+                i64::try_from(bytes.len()).expect("fits"),
+            )?)
+        })
+        .expect("the vault reads")
+        .then_some(())
+        .expect("the followed contact names the photo");
+    staged.content_hash
+}
+
+#[test]
+fn a_contact_photo_the_vault_holds_is_answered_at_the_begin() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.db"));
+    let photo = b"one contact photo".to_vec();
+    let hash = follow_a_photographed_contact(&handle, &photo);
+
+    assert!(answered_held(&handle, held_begin(&photo)));
+
+    let mut longer = held_begin(&photo);
+    longer.byte_size += 1;
+    assert!(!answered_held(&handle, longer));
+    assert!(!answered_held(&handle, held_begin(b"a changed photo")));
+
+    let elsewhere = tempfile::tempdir().unwrap();
+    let other = open(&elsewhere.path().join("vault.db"));
+    assert!(!answered_held(&other, held_begin(&photo)));
+
+    let stored = handle
+        .bytes()
+        .expect("a store")
+        .store()
+        .path_for(centraid_blobs::ContentHash::parse_hex(&hash).expect("a hash"));
+    std::fs::write(&stored, b"one contact phot0").expect("corrupts");
+    assert!(!answered_held(&handle, held_begin(&photo)));
+    std::fs::remove_file(&stored).expect("removes");
+    assert!(!answered_held(&handle, held_begin(&photo)));
+}
+
+#[test]
+fn a_held_photo_survives_the_trash_and_is_asked_for_again_after_a_purge() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.db"));
+    let photo = b"one contact photo".to_vec();
+    follow_a_photographed_contact(&handle, &photo);
+    let person = centraid_domain::read::Reader::open(handle.path())
+        .expect("reader opens")
+        .run(
+            &centraid_domain::apps::entity::BY_KIND_RECENT,
+            &centraid_domain::read::Args::new().text("kind", "person"),
+        )
+        .expect("the people read")
+        .rows
+        .into_iter()
+        .find(|row| row.title == "Grace Hopper")
+        .expect("the contact")
+        .id;
+    let run = |name: &str| {
+        let outcome = handle
+            .command(name, &json!({ "id": person }), name)
+            .expect("the command runs");
+        assert_eq!(
+            outcome.status,
+            centraid_vault::CommandStatus::Executed,
+            "{:?}",
+            outcome.reason
+        );
+    };
+    run("entity.trash");
+    assert!(answered_held(&handle, held_begin(&photo)));
+    run("entity.purge");
+    assert!(!answered_held(&handle, held_begin(&photo)));
+}
+
+#[test]
+fn a_held_hash_is_only_for_owned_bytes_of_a_known_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.db"));
+    let mut library = held_begin(b"photo");
+    library.source = wire::StageSource::OsLibrary as i32;
+    library.os_ref = "photo-1".to_owned();
+    let mut unsized_one = held_begin(b"photo");
+    unsized_one.byte_size = 0;
+    let mut short = held_begin(b"photo");
+    short.held_hash.truncate(8);
+    for begin in [library, unsized_one, short] {
+        assert!(
+            handle
+                .call(&wire::Request {
+                    kind: Some(wire::request::Kind::Stage(wire::StageRequest {
+                        kind: Some(wire::stage_request::Kind::Begin(begin.into())),
+                        owner_vault_id: String::new(),
+                    })),
+                })
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn a_camera_roll_ask_names_its_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.db"));
+    let ask = enrol_store(&handle, "camera_roll");
+    let Some(wire::shell_effect::Kind::StoreRead(read)) = ask.kind else {
+        panic!("a camera roll read");
+    };
+    let vault = handle
+        .with_vault(|vault| Ok(vault.vault_id()?))
+        .expect("the vault reads");
+    assert_eq!(Some(read.vault_id), vault);
+}
+
+fn calendar_read(effect: &wire::ShellEffect) -> &wire::ShellStoreRead {
+    match effect.kind.as_ref() {
+        Some(wire::shell_effect::Kind::StoreRead(read)) => read,
+        other => panic!("unexpected effect {other:?}"),
+    }
+}
+
+fn calendar_event(external_id: &str, day: &str) -> Value {
+    json!({ "external_id": external_id, "fields": {
+        "title": external_id, "starts": format!("{day}T09:00"), "ends": format!("{day}T10:00"),
+        "timing": "floating", "rule": null } })
+}
+
+fn calendar_answer(records: Vec<Value>, gone: &[&str]) -> Value {
+    let mut snapshot =
+        json!({ "origin": { "ref": "calendar:home", "label": "Home" }, "records": records });
+    if !gone.is_empty() {
+        snapshot["gone"] = json!(gone);
+    }
+    json!({ "snapshots": [snapshot] })
+}
+
+fn calendar_pass(
+    handle: &Handle,
+    ask: &wire::ShellEffect,
+    grant: wire::FollowGrant,
+    input: Value,
+) -> wire::FollowResponse {
+    call(
+        handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Pass as i32,
+            system: "calendar".to_owned(),
+            ask_id: ask.effect_id,
+            grant: grant as i32,
+            input_json: input.to_string(),
+            ..Default::default()
+        },
+    )
+}
+
+fn calendar_again(handle: &Handle) -> wire::ShellEffect {
+    drain_events(handle);
+    call(
+        handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Enrol as i32,
+            system: "calendar".to_owned(),
+            ..Default::default()
+        },
+    );
+    next_store_read(handle, "calendar")
+}
+
+fn calendar_status(handle: &Handle) -> wire::FollowStatus {
+    call(
+        handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Status as i32,
+            system: "calendar".to_owned(),
+            ..Default::default()
+        },
+    )
+    .status
+    .expect("the follow status is present")
+}
+
+fn known(effect: &wire::ShellEffect) -> Vec<String> {
+    calendar_read(effect)
+        .calendar_known
+        .iter()
+        .flat_map(|calendar| calendar.external_ids.clone())
+        .collect()
+}
+
+fn live_events(handle: &Handle) -> Vec<String> {
+    let mut titles: Vec<String> = centraid_domain::read::Reader::open(handle.path())
+        .expect("reader opens")
+        .run(
+            &centraid_domain::apps::entity::BY_KIND_RECENT,
+            &centraid_domain::read::Args::new().text("kind", "event"),
+        )
+        .expect("the events read")
+        .rows
+        .into_iter()
+        .map(|row| row.title)
+        .collect();
+    titles.sort();
+    titles
+}
+
+#[test]
+fn a_calendar_ask_names_the_followed_events_the_window_should_hold() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let first = enrol_store(&handle, "calendar");
+    assert!(calendar_read(&first).calendar_known.is_empty());
+    let mut series = calendar_event("series", "2020-01-06");
+    series["fields"]["rule"] = json!("FREQ=WEEKLY");
+    calendar_pass(
+        &handle,
+        &first,
+        wire::FollowGrant::Granted,
+        calendar_answer(
+            vec![
+                calendar_event("soon", "2026-11-28"),
+                calendar_event("old", "2026-01-05"),
+                calendar_event("far", "2027-06-01"),
+                series,
+            ],
+            &[],
+        ),
+    );
+    let next = calendar_again(&handle);
+    assert_eq!(
+        calendar_read(&next).calendar_known[0].r#ref,
+        "calendar:home"
+    );
+    assert_eq!(known(&next), ["series", "soon"]);
+    assert!(!calendar_status(&handle).incomplete);
+}
+
+#[test]
+fn only_a_granted_read_that_proves_a_deletion_trashes_an_event() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let first = enrol_store(&handle, "calendar");
+    let both = || {
+        vec![
+            calendar_event("kept", "2026-11-28"),
+            calendar_event("deleted", "2026-11-29"),
+        ]
+    };
+    calendar_pass(
+        &handle,
+        &first,
+        wire::FollowGrant::Granted,
+        calendar_answer(both(), &[]),
+    );
+    for grant in [
+        wire::FollowGrant::Cancelled,
+        wire::FollowGrant::Unavailable,
+        wire::FollowGrant::Refused,
+        wire::FollowGrant::Restricted,
+        wire::FollowGrant::Limited,
+    ] {
+        let ask = calendar_again(&handle);
+        calendar_pass(
+            &handle,
+            &ask,
+            grant,
+            calendar_answer(Vec::new(), &["deleted"]),
+        );
+        assert_eq!(live_events(&handle), ["deleted", "kept"], "{grant:?}");
+    }
+    let ask = calendar_again(&handle);
+    calendar_pass(
+        &handle,
+        &ask,
+        wire::FollowGrant::Granted,
+        calendar_answer(vec![calendar_event("kept", "2026-11-28")], &[]),
+    );
+    assert_eq!(live_events(&handle), ["deleted", "kept"]);
+
+    let ask = calendar_again(&handle);
+    calendar_pass(
+        &handle,
+        &ask,
+        wire::FollowGrant::Granted,
+        calendar_answer(vec![calendar_event("kept", "2026-11-28")], &["deleted"]),
+    );
+    assert_eq!(live_events(&handle), ["kept"]);
+    assert!(!calendar_status(&handle).incomplete);
+
+    let ask = calendar_again(&handle);
+    assert_eq!(known(&ask), ["kept"]);
+    calendar_pass(
+        &handle,
+        &ask,
+        wire::FollowGrant::Granted,
+        calendar_answer(both(), &[]),
+    );
+    assert_eq!(live_events(&handle), ["deleted", "kept"]);
+}
+
+#[test]
+fn an_event_the_member_restored_is_not_asked_about_again() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let first = enrol_store(&handle, "calendar");
+    calendar_pass(
+        &handle,
+        &first,
+        wire::FollowGrant::Granted,
+        calendar_answer(vec![calendar_event("deleted", "2026-11-29")], &[]),
+    );
+    let ask = calendar_again(&handle);
+    calendar_pass(
+        &handle,
+        &ask,
+        wire::FollowGrant::Granted,
+        calendar_answer(Vec::new(), &["deleted"]),
+    );
+    assert!(live_events(&handle).is_empty());
+    let trashed = centraid_domain::read::Reader::open(handle.path())
+        .expect("reader opens")
+        .run(
+            &centraid_domain::apps::calendar::TRASH,
+            &centraid_domain::read::Args::new(),
+        )
+        .expect("the trash reads")
+        .rows;
+    let restored = handle
+        .command("entity.restore", &json!({ "id": trashed[0].id }), "restore")
+        .expect("the command runs");
+    assert_eq!(
+        restored.status,
+        centraid_vault::CommandStatus::Executed,
+        "{:?}",
+        restored.reason
+    );
+    assert_eq!(live_events(&handle), ["deleted"]);
+    assert!(known(&calendar_again(&handle)).is_empty());
+}
+
+#[test]
+fn an_unchanged_calendar_of_five_hundred_events_is_one_list_and_writes_nothing() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let first = enrol_store(&handle, "calendar");
+    let all = || {
+        (0..500)
+            .map(|n| calendar_event(&format!("e{n:03}"), "2026-11-28"))
+            .collect::<Vec<_>>()
+    };
+    calendar_pass(
+        &handle,
+        &first,
+        wire::FollowGrant::Granted,
+        calendar_answer(all(), &[]),
+    );
+    let ask = calendar_again(&handle);
+    assert_eq!(known(&ask).len(), 500);
+    let response = calendar_pass(
+        &handle,
+        &ask,
+        wire::FollowGrant::Granted,
+        calendar_answer(all(), &[]),
+    );
+    let output: Value = serde_json::from_str(&response.output_json).expect("output");
+    assert_eq!(output["unchanged"], 500);
+    assert_eq!(output["trashed"], 0);
+}
+
+#[test]
+fn a_calendar_event_the_vault_refuses_is_said_to_be_unread() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let ask = enrol_store(&handle, "calendar");
+    let mut bad = calendar_event("bad", "2026-11-28");
+    bad["fields"]["timing"] = json!("all-day");
+    bad["fields"]["zone"] = json!("UTC");
+    calendar_pass(
+        &handle,
+        &ask,
+        wire::FollowGrant::Granted,
+        calendar_answer(vec![calendar_event("good", "2026-11-28"), bad], &[]),
+    );
+    let status = calendar_status(&handle);
+    assert_eq!(status.count, 1);
+    assert!(status.incomplete);
+}
+
+const PHONE_STORES: [&str; 5] = ["contacts", "calendar", "reminders", "health", "camera_roll"];
+
+fn store_answer(system: &str, cursor: &str) -> Value {
+    match system {
+        "contacts" => serde_json::from_str(&snapshot("First Name")).expect("the contact answer"),
+        "calendar" => calendar_answer(vec![calendar_event("dentist", "2026-11-28")], &[]),
+        "reminders" => json!({ "snapshots": [{
+            "origin": { "ref": "list:home", "label": "Home" },
+            "records": [{ "external_id": "milk",
+                "fields": { "title": "Buy milk", "status": "open", "done_at": null } }],
+            "complete": true
+        }] }),
+        "health" => {
+            let origin =
+                json!({ "system": "health", "ref": "store:apple-health", "cursor": cursor });
+            json!({
+                "workouts": { "origin": { "ref": "store:apple-health", "label": "Apple Health" },
+                    "records": [], "complete": false },
+                "totals": { "origin": origin,
+                    "days": [{ "day": "2026-11-25", "metric": "steps", "value": 8000 }] }
+            })
+        }
+        _ => json!({
+            "origin": { "ref": "camera-roll", "label": "Camera roll", "cursor": cursor },
+            "records": [{ "external_id": "photo-1", "version_token": "version-1", "fields": {
+                "media_type": "image/jpeg", "form": "image", "paired_roles": [
+                    { "role": "original", "os_ref": "photo-1", "media_type": "image/jpeg" }] } }],
+            "metadata_only": true, "complete": true
+        }),
+    }
+}
+
+fn vault_writes(handle: &Handle) -> i64 {
+    handle
+        .with_vault(|vault| Ok(vault.read(centraid_vault::clock::writes_and_written_at)?.0))
+        .expect("the write counter reads")
+}
+
+fn origin_marks(handle: &Handle, system: &str) -> (Option<String>, Option<String>) {
+    let origin = centraid_domain::read::Reader::open(handle.path())
+        .expect("reader opens")
+        .run(
+            &centraid_domain::apps::entity::FOLLOWED_STORES,
+            &centraid_domain::read::Args::new().text("system", system),
+        )
+        .expect("the origin reads")
+        .rows
+        .remove(0);
+    (origin.cursor, origin.read_at)
+}
+
+#[test]
+fn a_launch_that_finds_nothing_new_in_any_phone_store_is_no_edit_of_the_vault() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let path = dir.path().join("vault.sqlite3");
+    {
+        let handle = open(&path);
+        for system in PHONE_STORES {
+            drain_events(&handle);
+            let ask = enrol_store(&handle, system);
+            let response = pass_store(&handle, system, &ask, store_answer(system, "first"));
+            assert!(!response.declined, "{system}: {}", response.sentence);
+        }
+        assert!(vault_writes(&handle) > 0);
+    }
+
+    let handle = open(&path);
+    let before = vault_writes(&handle);
+    for system in PHONE_STORES {
+        drain_events(&handle);
+        call(
+            &handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::Trigger as i32,
+                system: system.to_owned(),
+                ..Default::default()
+            },
+        );
+        let ask = next_store_read(&handle, system);
+        let response = pass_store(&handle, system, &ask, store_answer(system, "second"));
+        assert!(!response.declined, "{system}: {}", response.sentence);
+        assert_eq!(vault_writes(&handle), before, "{system} counted as an edit");
+    }
+    for system in ["health", "camera_roll"] {
+        let (cursor, read_at) = origin_marks(&handle, system);
+        assert_eq!(cursor.as_deref(), Some("second"), "{system}");
+        assert!(read_at.is_some(), "{system}");
+    }
 }

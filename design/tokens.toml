@@ -7,7 +7,7 @@
 #   mobile/iosApp/Design/{Theme,Catalog,Words,DesignScale}.swift
 #   mobile/iosApp/Resources/Assets.xcassets/Colors/*.colorset
 #   mobile/iosApp/Resources/Fonts/*.ttf
-#   mobile/androidApp/src/main/kotlin/dev/centraid/android/design/{Tokens,Catalog,Words}.kt
+#   mobile/androidApp/src/main/kotlin/org/centraid/android/design/{Tokens,Catalog,Words}.kt
 #   mobile/androidApp/src/main/res/values/{colors,dimens}.xml
 #   mobile/androidApp/src/main/res/values-night/colors.xml
 #   mobile/androidApp/src/main/res/font/*.ttf
@@ -39,15 +39,16 @@ identity_hues = [
   ["teal", 210.0], ["slate", 255.0], ["indigo", 290.0], ["violet", 320.0],
 ]
 
-# Surfaces. Two page colours (page for every app, plain_page for Chat) and white cards.
+# Surfaces. One page colour and white cards.
 # `line` is the 1px rule between rows inside a card; `border` is a card's edge.
 [surface.light]
 page = "#F4F2EE"
-plain_page = "#FBFAF8"
 card = "#FFFFFF"
 sheet = "#F4F2EE"
 sheet_card = "#FFFFFF"
 fill = "#E9E5DE"
+# The chosen part of a segmented control, on `fill`: the lighter of the two in light and in dark.
+chosen = "#FFFFFF"
 line = "#EEEBE5"
 border = "#E4E0D8"
 # The outline of an unticked circle or box: strong enough to see on the page (3:1).
@@ -58,11 +59,11 @@ tile = "#1C1B19"
 # Dark is designed, not inverted: sheets sit one level up (sheet, sheet_card).
 [surface.dark]
 page = "#0E0D0C"
-plain_page = "#0E0D0C"
 card = "#1F1E1C"
 sheet = "#1A1918"
 sheet_card = "#2B2927"
 fill = "#2A2826"
+chosen = "#4A4641"
 line = "#2C2A27"
 border = "#3A3733"
 stroke = "#5C5852"
@@ -238,7 +239,8 @@ themed_glyph = "#22374A"
 # inscribing the rounded outer corners inside the 66dp circular safe zone.
 ios_mark_share = 0.70
 
-# Type scale, in points (sp on Android). `caps` means the text is drawn in upper case.
+# Type scale, in points (sp on Android). Every rung draws its words as written: no capitals
+# (owner, #1301).
 [type.title]
 size = 34
 weight = 600
@@ -290,11 +292,9 @@ size = 13
 weight = 400
 
 [type.group]
-size = 12
+size = 13
 weight = 600
-caps = true
 
-# Mixed case (owner, 2026-12-04): a badge reads as written, "Overdue", never in capitals.
 [type.badge]
 size = 11
 weight = 600
@@ -626,7 +626,9 @@ hairline = 1
 iconChipRadiusRatio = 0.26
 iconChipTintDark = 0.2
 iconChipTintLight = 0.13
-pageMargin = 18
+# The side inset of everything on a page: titles, header keys, cards and Home. `pageMargin` is the iPhone's, matching where the system draws the header keys.
+pageAndroidMargin = 18
+pageMargin = 20
 # Wide screens (ruling 27): page content and the floating band stand in one column this wide (dp / pt), centred.
 readableWidth = 720
 # How long a done-line with Undo stays before it fades (seconds, ruling R4); refusals, failures and progress never fade.
@@ -637,7 +639,6 @@ targetMinFine = 34
 # inner padding between them. A small widget takes two columns, a medium three, a large all six.
 widgetColumns = 6
 widgetGap = 14
-widgetInset = 20
 widgetMosaicGap = 2
 widgetPad = 12
 widgetRadiusLarge = 22
@@ -645,7 +646,6 @@ widgetRadiusSmall = 18
 widgetRowFloor = 74
 # The Android board draws the same grid with its own metrics.
 widgetAndroidGap = 12
-widgetAndroidInset = 16
 widgetAndroidMosaicGap = 4
 widgetAndroidRadiusLarge = 28
 widgetAndroidRadiusSmall = 24

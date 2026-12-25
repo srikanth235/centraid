@@ -18,7 +18,7 @@ Compose is the Android shell's rendering layer. The Rust core owns product state
 
 ## Layout and API shape
 
-- For [edge-to-edge layout](https://github.com/android/skills/blob/8e780adf75c24cefcd8d0f239c4b9cd0a4227724/system/edge-to-edge/SKILL.md), check how the [Android shell](../../../../../mobile/androidApp/src/main/kotlin/dev/centraid/android/MainActivity.kt) consumes each inset. Apply scaffold padding once and verify controls remain reachable with system bars, cutouts, gestures and an open keyboard.
+- For [edge-to-edge layout](https://github.com/android/skills/blob/8e780adf75c24cefcd8d0f239c4b9cd0a4227724/system/edge-to-edge/SKILL.md), check how the [Android shell](../../../../../mobile/androidApp/src/main/kotlin/org/centraid/android/MainActivity.kt) consumes each inset. Apply scaffold padding once and verify controls remain reachable with system bars, cutouts, gestures and an open keyboard.
 - Reusable composables accept `modifier: Modifier = Modifier` as the first optional parameter and apply it to their root. Modifier order changes behavior; for example, padding before click handling gives a different touch area than padding after it.
 - Prefer slot APIs for caller-provided content instead of Boolean flags that combine unrelated layouts. Keep composables small enough that state ownership and semantics are clear.
 - Lazy lists use stable item keys derived from item identity. Avoid index keys when entries can be inserted, removed, or reordered.

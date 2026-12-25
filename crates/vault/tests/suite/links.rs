@@ -85,12 +85,37 @@ fn every_linkable_kind_links_to_every_other_in_either_order_and_the_rest_are_ref
 }
 
 #[test]
+fn one_command_links_many_and_takes_them_off_and_one_bad_end_writes_nothing() {
+    let w = World::new("links_many");
+    let here = w.person("Ada");
+    let others: Vec<String> = (0..4).map(|n| w.person(&format!("Friend {n}"))).collect();
+    let input = json!({"a": here, "b": others[0], "more": &others[1..]});
+    assert_eq!(w.ok("link.add", input.clone())["added"], true);
+    assert_eq!(link_rows(&w), 4);
+    assert_eq!(unmirrored(&w), 0);
+    assert_eq!(w.ok("link.add", input.clone())["added"], false);
+    assert_eq!(w.ok("link.remove", input)["removed"], true);
+    assert_eq!(link_rows(&w), 0);
+
+    let label = w.made(Kind::Tag, "Nope");
+    w.refused(
+        "link.add",
+        json!({"a": here, "b": others[0], "more": [others[1], label]}),
+    );
+    w.refused(
+        "link.add",
+        json!({"a": here, "b": others[0], "more": [here]}),
+    );
+    assert_eq!(link_rows(&w), 0, "all of them or none");
+}
+
+#[test]
 fn a_thing_is_not_linked_to_itself_and_a_missing_or_trashed_end_is_refused() {
     let w = World::new("links_ends");
     let a = w.person("Ada");
     assert!(
         w.refused("link.add", json!({"a": &a, "b": &a}))
-            .contains("itself")
+            .contains("Choose a different item to link.")
     );
     assert!(
         w.refused(
@@ -103,7 +128,7 @@ fn a_thing_is_not_linked_to_itself_and_a_missing_or_trashed_end_is_refused() {
     w.ok("entity.trash", json!({"id": &b}));
     assert!(
         w.refused("link.add", json!({"a": &a, "b": &b}))
-            .contains("in the trash")
+            .contains("Restore “Bo” from Trash first.")
     );
     assert_eq!(link_rows(&w), 0);
 }

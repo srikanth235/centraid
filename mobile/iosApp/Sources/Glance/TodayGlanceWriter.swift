@@ -15,8 +15,8 @@ enum TodayGlanceWriter {
     }
 
     private static let widgetKinds = [
-        "dev.centraid.widget.upnext",
-        "dev.centraid.widget.reminders",
+        "org.centraid.widget.upnext",
+        "org.centraid.widget.reminders",
     ]
 
     static func keep(

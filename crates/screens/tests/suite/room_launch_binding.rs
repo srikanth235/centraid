@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::vaults::Vaults as _;
+use centraid_core::{Core, CoreConfig};
 use centraid_screens::room::{RoomRuntime, shell};
+use serde_json::json;
 
 fn rooms_on(phone: &Phone) {
     phone
@@ -118,4 +120,48 @@ fn a_real_switch_between_two_vaults_still_resets_every_room() {
         2,
         "a switch to another vault kept the rooms of the first"
     );
+}
+
+#[test]
+fn a_view_chosen_on_this_phone_counts_in_a_room_opened_before_the_vault() {
+    let dir = scratch();
+    lay_down(&dir, "a", "A");
+    let file = dir
+        .join("a")
+        .join(centraid_screens::vault::files::VAULT_FILE);
+    let vault = Core::open(CoreConfig::new(file)).expect("opens");
+    let event = json!({ "title": "Dentist", "starts": "2026-11-26T09:00", "ends": "2026-11-26T10:00",
+        "timing": "floating" });
+    vault
+        .command("event.propose", &event, "dentist")
+        .expect("the event is kept");
+    vault
+        .device()
+        .expect("a device store")
+        .put("view.calendar", r#"{"v":1,"lens":"month"}"#)
+        .expect("the view is kept");
+    vault.close();
+    vault.close_file().expect("the file closes whole");
+
+    let mut phone = Phone::standard(&dir);
+    phone.keep_seed();
+    rooms_on(&phone);
+    open(&phone, "home", true);
+    let early = shown(&phone, "calendar", false);
+    phone.launch();
+    phone.driver.pump(Duration::from_millis(800));
+    let late = phone
+        .driver
+        .rooms
+        .iter()
+        .rfind(|room| room.instance == early.instance)
+        .expect("the room is drawn again when the vault arrives");
+    let wire::room::State::Ready(ready) = state(late) else {
+        panic!("{late:?}");
+    };
+    let view = ready.blocks.iter().find_map(|block| match &block.kind {
+        Some(wire::room_block::Kind::CalendarGrid(grid)) => Some(grid.view()),
+        _ => None,
+    });
+    assert_eq!(view, Some(wire::RoomCalendarView::Month));
 }

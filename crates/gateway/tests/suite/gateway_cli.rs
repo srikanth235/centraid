@@ -110,3 +110,17 @@ fn pair_carries_name_and_announce_and_inherits_persisted_serve_record() {
         "{inherited_payload:?}"
     );
 }
+
+#[test]
+fn pair_without_a_data_directory_uses_the_one_under_home() {
+    let home = tempfile::tempdir().expect("a disposable home");
+    let output = gateway()
+        .env("HOME", home.path())
+        .args(["pair", "--port", "8443", "--relay", "off"])
+        .output()
+        .expect("the actual gateway executable runs");
+    assert!(output.status.success(), "{output:?}");
+    assert!(home.path().join("centraid-gateway/state.db").is_file());
+    let printed = parse_printed_payload(&String::from_utf8_lossy(&output.stdout));
+    assert!(!printed.addrs.is_empty());
+}

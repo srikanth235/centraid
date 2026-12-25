@@ -57,7 +57,7 @@ fn a_merge_inside_itself_or_across_kinds_is_refused() {
     let w = World::new("merge_refused");
     let note = w.note("N");
     let tag_id = tag(&w, &note, "A");
-    let category = w.ok(
+    let list = w.ok(
         "container.create",
         json!({ "kind": "list", "title": "Not a word" }),
     )["id"]
@@ -66,14 +66,11 @@ fn a_merge_inside_itself_or_across_kinds_is_refused() {
         .to_owned();
     assert!(
         w.refused("concept.merge", json!({ "from": &tag_id, "into": &tag_id }))
-            .contains("itself")
+            .contains("Choose two different items.")
     );
     assert!(
-        w.refused(
-            "concept.merge",
-            json!({ "from": &tag_id, "into": &category })
-        )
-        .contains("only a tag")
+        w.refused("concept.merge", json!({ "from": &tag_id, "into": &list }))
+            .contains("can only be merged into another")
     );
 }
 
@@ -354,4 +351,90 @@ fn combining_conflicting_budget_carry_requires_choice_and_sums_once() {
         ),
         "1000|1"
     );
+}
+
+#[test]
+fn a_task_list_merged_into_another_brings_its_tasks_and_headings() {
+    let w = World::new("merge_task_lists");
+    let list = |title: &str| {
+        w.ok(
+            "container.create",
+            json!({ "kind": "task_list", "title": title }),
+        )["id"]
+            .as_str()
+            .expect("a list")
+            .to_owned()
+    };
+    let (loser, winner) = (list("Shops"), list("Groceries"));
+    let heading = |list: &str, title: &str| {
+        w.ok(
+            "task_list.section_add",
+            json!({ "id": list, "title": title }),
+        );
+    };
+    heading(&winner, "Fruit");
+    heading(&loser, "Bread");
+    let bread = w.one::<String>("SELECT id FROM task_section WHERE title = 'Bread'", &[]);
+    let task = w.ok(
+        "task.add",
+        json!({ "title": "Sourdough", "parent_id": &loser, "section_id": &bread }),
+    )["id"]
+        .as_str()
+        .expect("a task")
+        .to_owned();
+    w.ok("concept.merge", json!({ "from": &loser, "into": &winner }));
+    assert!(!exists(&w, &loser));
+    assert_eq!(
+        w.one::<String>("SELECT parent_id FROM entity WHERE id = ?1", &[&task]),
+        winner
+    );
+    assert_eq!(
+        w.one::<String>("SELECT section_id FROM task WHERE id = ?1", &[&task]),
+        bread
+    );
+    assert_eq!(
+        w.strings(
+            "SELECT title FROM task_section WHERE list_id = ?1 ORDER BY position",
+            &[&winner]
+        ),
+        ["Fruit", "Bread"]
+    );
+}
+
+#[test]
+fn a_name_already_in_the_same_place_is_refused_whatever_its_case() {
+    let w = World::new("merge_names");
+    let made = |kind: &str, title: &str| {
+        w.ok("container.create", json!({ "kind": kind, "title": title }))["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned()
+    };
+    let travel = made("notebook", "Travel");
+    let trips = made("notebook", "Trips");
+    for refused in [
+        w.refused(
+            "container.create",
+            json!({ "kind": "notebook", "title": " travel " }),
+        ),
+        w.refused("entity.retitle", json!({ "id": &trips, "title": "TRAVEL" })),
+    ] {
+        assert!(refused.contains("“Travel” already exists."), "{refused}");
+    }
+    w.ok(
+        "entity.retitle",
+        json!({ "id": &travel, "title": "travel" }),
+    );
+    w.ok(
+        "container.create",
+        json!({ "kind": "notebook", "title": "Travel", "parent": &trips }),
+    );
+    made("list", "Travel");
+    w.ok("place.add", json!({ "title": "Hampi" }));
+    assert!(
+        w.refused("place.add", json!({ "title": "hampi" }))
+            .contains("“Hampi” already exists.")
+    );
+    w.ok("entity.trash", json!({ "id": &travel }));
+    made("notebook", "Travel");
 }

@@ -8,6 +8,29 @@ use super::ui::Ui;
 pub struct Frame(wire::Room);
 
 #[must_use]
+pub fn search_slot(sel: &mut Sel, ui: &Ui, placeholder: &str) -> wire::RoomSearch {
+    let open = ui.search_open();
+    wire::RoomSearch {
+        open,
+        selector_id: if open {
+            sel.on(ui.search_selector_id(), Handler::SearchTerm)
+        } else {
+            sel.on("search", Handler::SearchOpen)
+        },
+        close_selector_id: if open {
+            sel.on("search/close", Handler::SearchClose)
+        } else {
+            String::new()
+        },
+        term: ui.search_term().to_owned(),
+        accepted_seq: ui.fields.get("search").map_or(0, |field| field.seq()),
+        placeholder: placeholder.to_owned(),
+        verbatim: true,
+        ..wire::RoomSearch::default()
+    }
+}
+
+#[must_use]
 pub fn room(kind: wire::RoomKind, key: &str) -> Frame {
     Frame(wire::Room {
         kind: kind as i32,
@@ -199,6 +222,21 @@ impl Frame {
         self
     }
 
+    /// The plus, solid like every other plus, whose choices open under it.
+    #[must_use]
+    pub fn add_menu(mut self, sel: &mut Sel, id: &str, label: &str, menu: wire::RoomMenu) -> Self {
+        self.header().keys.push(wire::RoomKey {
+            selector_id: sel.anchor(id),
+            role: wire::RoomKeyRole::Add as i32,
+            icon: "Plus".to_owned(),
+            label: label.to_owned(),
+            enabled: true,
+            menu: Some(menu),
+            ..wire::RoomKey::default()
+        });
+        self
+    }
+
     /// A "…" key whose menu holds the page's less common verbs.
     #[must_use]
     pub fn menu_key(mut self, sel: &mut Sel, id: &str, label: &str, menu: wire::RoomMenu) -> Self {
@@ -295,22 +333,50 @@ impl Frame {
             filtering,
             clear_selector_id,
             chip,
+            show_label: if sheet.is_some() {
+                crate::strings::shared::kit_done(crate::strings::Locale::En)
+            } else {
+                String::new()
+            },
             filters: sheet,
         });
         self
     }
 
-    /// A filter the device keeps (not one of this page's `Ui`): lights the funnel, names itself in
-    /// the chip, and puts "Clear filters" first in the menu.
+    /// The filter sheet's action says how many items the page shows: "Show 12", "Show 50+" while
+    /// there are more to load.
     #[must_use]
-    pub fn kept_filter(mut self, sel: &mut Sel, label: &str, clear: Handler) -> Self {
-        let words = crate::strings::shared::kit_clear_filters(crate::strings::Locale::En);
-        let clear_item = super::blocks::menu_item(sel, "filter/clear", &words, clear);
+    pub fn filter_count(mut self, count: usize, more: bool) -> Self {
+        if let Some(filter) = self.header().filter.as_mut() {
+            let plus = if more { "+" } else { "" };
+            filter.show_label = crate::strings::fill(
+                &crate::strings::shared::kit_show_count(crate::strings::Locale::En),
+                &[("n", &format!("{count}{plus}"))],
+            );
+        }
+        self
+    }
+
+    /// A filter the device keeps (not one of this page's `Ui`): lights the funnel, names itself in
+    /// the chip, and puts "Clear filters" first in the menu. That one verb clears the page's own
+    /// filters too.
+    #[must_use]
+    pub fn kept_filter(mut self, sel: &mut Sel, label: &str, tag: &str) -> Self {
+        let clear_item = wire::RoomMenuItem {
+            selector_id: sel.rebind("filter/clear", Handler::ClearKept(tag.to_owned())),
+            label: crate::strings::shared::kit_clear_filters(crate::strings::Locale::En),
+            enabled: true,
+            ..wire::RoomMenuItem::default()
+        };
         if let Some(filter) = self.header().filter.as_mut() {
             filter.filtering = true;
             filter.clear_selector_id.clone_from(&clear_item.selector_id);
+            let label = match filter.chip.take() {
+                Some(chip) => format!("{} · {label}", chip.label),
+                None => label.to_owned(),
+            };
             filter.chip = Some(wire::RoomChip {
-                label: label.to_owned(),
+                label,
                 tone: wire::RoomTone::Unspecified as i32,
                 remove_selector_id: clear_item.selector_id.clone(),
                 icon: String::new(),
@@ -378,31 +444,7 @@ impl Frame {
 
     #[must_use]
     pub fn search(mut self, sel: &mut Sel, ui: &Ui, placeholder: &str) -> Self {
-        let selector_id = sel.on(
-            if ui.search_open() {
-                ui.search_selector_id()
-            } else {
-                "search".to_owned()
-            },
-            if ui.search_open() {
-                Handler::SearchTerm
-            } else {
-                Handler::SearchOpen
-            },
-        );
-        let mut search = wire::RoomSearch {
-            open: ui.search_open(),
-            selector_id,
-            term: ui.search_term().to_owned(),
-            accepted_seq: ui.fields.get("search").map_or(0, |field| field.seq()),
-            placeholder: placeholder.to_owned(),
-            verbatim: true,
-            ..wire::RoomSearch::default()
-        };
-        if ui.search_open() {
-            search.close_selector_id = sel.on("search/close", Handler::SearchClose);
-        }
-        self.0.search = Some(search);
+        self.0.search = Some(search_slot(sel, ui, placeholder));
         self
     }
 
@@ -415,33 +457,10 @@ impl Frame {
         label: &str,
         actions: Vec<wire::RoomMenuItem>,
     ) -> Self {
-        let on = ui.selecting();
-        self.0.selection = Some(wire::RoomSelection {
-            on,
-            label: if on { label.to_owned() } else { String::new() },
-            count: u32::try_from(ui.picked_count()).unwrap_or(u32::MAX),
-            done_selector_id: if on {
-                sel.on("selection/done", Handler::SelectMode(false))
-            } else {
-                String::new()
-            },
-            actions: if on { actions } else { Vec::new() },
-            more: on.then(|| {
-                let all = super::blocks::menu_item(
-                    sel,
-                    "selection/all",
-                    &super::super::strings::shared::selection_select_all(
-                        super::super::strings::Locale::En,
-                    ),
-                    Handler::SelectAll,
-                );
-                super::blocks::menu(
-                    "selection/more",
-                    vec![super::blocks::menu_section("", vec![all])],
-                    sel,
-                )
-            }),
-            icon_bar: false,
+        self.0.selection = Some(if ui.selecting() {
+            super::selecting::header(self.header(), sel, ui, label, actions)
+        } else {
+            wire::RoomSelection::default()
         });
         self
     }
@@ -461,7 +480,7 @@ impl Frame {
     #[must_use]
     pub fn failed(mut self, sel: &mut Sel, sentence: &str, retry_label: &str) -> Self {
         self.0.state = Some(wire::room::State::Failed(wire::RoomFailed {
-            sentence: sentence.to_owned(),
+            sentence: super::unread::sentence(&self.0.key, sentence),
             retry_label: retry_label.to_owned(),
             retry_selector_id: sel.on("retry", Handler::Tag("retry".to_owned())),
         }));
@@ -470,12 +489,30 @@ impl Frame {
 
     #[must_use]
     pub fn ready(mut self, blocks: Vec<wire::RoomBlock>) -> Self {
+        let trash = blocks
+            .iter()
+            .any(|block| matches!(block.kind, Some(wire::room_block::Kind::Trash(_))));
+        if trash {
+            self.header().subtitle = crate::strings::shared::trash_kept(crate::strings::Locale::En);
+        }
         self.0.state = Some(wire::room::State::Ready(wire::RoomReady { blocks }));
         self
     }
 
     #[must_use]
-    pub fn build(self) -> wire::Room {
+    pub fn build(mut self) -> wire::Room {
+        if self.0.selection.as_ref().is_some_and(|bar| bar.on) {
+            let header = self.header();
+            header.subtitle.clear();
+            header.subtitle_clear_selector_id.clear();
+        } else if self
+            .0
+            .search
+            .as_ref()
+            .is_some_and(|search| !search.term.trim().is_empty())
+        {
+            self.header().keys.clear();
+        }
         self.0
     }
 }
@@ -534,7 +571,7 @@ pub const BACK_SHOWN_MAX: usize = 13;
 /// "‹ Notes" while the parent's name is short; its first word once the name would crowd the top row
 /// ("Passport scan.pdf" reads "‹ Passport"); the chevron alone when even that is long.
 #[must_use]
-pub fn back_shown(label: &str) -> String {
+pub(super) fn back_shown(label: &str) -> String {
     let fits = |text: &str| text.chars().count() <= BACK_SHOWN_MAX;
     if fits(label) {
         return label.to_owned();
@@ -644,6 +681,28 @@ mod funnel_tests {
         let sheet = funnel.filters.expect("a sheet");
         assert_eq!(labels(&sheet), ["Clear filters", "Starred"]);
         assert_eq!(funnel.chip.expect("a chip").label, "Starred");
+    }
+
+    #[test]
+    fn a_kept_filter_and_the_pages_own_share_one_clear_and_one_chip() {
+        let mut ui = Ui::default();
+        ui.toggle_filter("filter/starred");
+        let mut sel = Sel::new();
+        let menu = blocks::menu("filter-menu", Vec::new(), &mut sel);
+        let mut item =
+            blocks::menu_item(&mut sel, "filter/starred", "Starred", Handler::FilterClear);
+        item.checked = true;
+        let filters = vec![blocks::menu_section("Show", vec![item])];
+        let frame = room(wire::RoomKind::AppPlace, "k")
+            .filter(&mut sel, menu, filters, &ui)
+            .kept_filter(&mut sel, "Completed", "view:clear");
+        let funnel = frame.0.header.and_then(|h| h.filter).expect("a funnel");
+        assert_eq!(funnel.chip.expect("a chip").label, "Starred · Completed");
+        let map = sel.finish().expect("one claim each");
+        assert_eq!(
+            map.get("filter/clear"),
+            Some(&Handler::ClearKept("view:clear".to_owned()))
+        );
     }
 
     #[test]

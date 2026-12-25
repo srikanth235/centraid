@@ -140,7 +140,7 @@ fn the_scan_finds_the_identifiers_at_all() {
 
 #[test]
 fn every_identifier_the_shell_submits_is_declared_in_the_source_and_in_the_plist() {
-    // THE DEFECT THIS WAS WRITTEN FOR: `dev.centraid.upload-pass` was in the
+    // THE DEFECT THIS WAS WRITTEN FOR: `org.centraid.upload-pass` was in the
     // plist and not in `project.yml`, and the plist is xcodegen's OUTPUT, so the
     // built bundle declared one id and the shell submitted two.
     let declared = yaml_list(KEY);
@@ -213,7 +213,7 @@ fn the_android_periodic_worker_is_a_concrete_class_and_never_the_abstract_worker
     // ABSTRACT base class; WorkManager instantiates a worker reflectively and that one has
     // no runnable body, so the work was enqueued and could never execute.
     let android = code(&read(
-        "androidApp/src/main/kotlin/dev/centraid/android/backup/PassWork.kt",
+        "androidApp/src/main/kotlin/org/centraid/android/backup/PassWork.kt",
     ));
     assert!(!android.contains("PeriodicWorkRequestBuilder<androidx.work.Worker>"));
     assert!(!android.contains("OneTimeWorkRequestBuilder<androidx.work.Worker>"));
@@ -227,7 +227,7 @@ fn the_unique_work_name_is_kept_and_the_policy_is_what_migrates_the_broken_entry
     // KEEP would keep exactly the unrunnable request a shipped build left behind.
     assert_eq!(windows::PERIODIC, "centraid-sync-pass");
     let android = code(&read(
-        "androidApp/src/main/kotlin/dev/centraid/android/backup/PassWork.kt",
+        "androidApp/src/main/kotlin/org/centraid/android/backup/PassWork.kt",
     ));
     assert!(android.contains("enqueueUniquePeriodicWork("));
     // The policy the periodic request is enqueued under is the one that migrates it in place.
@@ -247,7 +247,7 @@ fn the_unique_work_name_is_kept_and_the_policy_is_what_migrates_the_broken_entry
 #[test]
 fn android_maps_the_windows_rust_sends_onto_workmanager() {
     let android = code(&read(
-        "androidApp/src/main/kotlin/dev/centraid/android/backup/PassWork.kt",
+        "androidApp/src/main/kotlin/org/centraid/android/backup/PassWork.kt",
     ));
     assert!(android.contains("setRequiresCharging(window.requires_charging)"));
     assert!(android.contains("WindowLink.WINDOW_LINK_UNMETERED -> NetworkType.UNMETERED"));

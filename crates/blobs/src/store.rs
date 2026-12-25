@@ -163,6 +163,17 @@ impl ByteStore {
         Ok(self.path_of(hash)?.is_some())
     }
 
+    /// Whether the held file's bytes still hash to its name: one streamed read.
+    ///
+    /// # Errors
+    /// As [`Self::path_of`].
+    pub fn is_whole(&self, hash: ContentHash) -> Result<bool> {
+        match self.path_of(hash)? {
+            Some(path) => holds_its_name(&path, hash),
+            None => Ok(false),
+        }
+    }
+
     /// The blob's length, or `None` when this store does not hold it.
     ///
     /// # Errors

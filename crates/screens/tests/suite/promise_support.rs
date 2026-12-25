@@ -15,6 +15,10 @@ pub const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon
 pub const NOW: i64 = 1_795_687_200_000;
 
 pub fn bare_phone(dir: &Path, ids: &str) -> Handle {
+    bare_phone_at(dir, ids, clock())
+}
+
+fn bare_phone_at(dir: &Path, ids: &str, clock: Arc<FixedClock>) -> Handle {
     let seed = centraid_identity::RecoveryPhrase::parse(WORDS)
         .expect("the vector parses")
         .seed();
@@ -22,7 +26,7 @@ pub fn bare_phone(dir: &Path, ids: &str) -> Handle {
         CoreConfig::new(dir.join("vault.db"))
             .for_fast_test()
             .with_seed(seed, 0)
-            .with_clock(Arc::new(FixedClock::at(NOW)), Arc::new(SeededIds::new(ids))),
+            .with_clock(clock, Arc::new(SeededIds::new(ids))),
     )
     .expect("the core opens")
 }
@@ -37,7 +41,17 @@ pub fn phone_without_bytes(dir: &Path, ids: &str) -> Handle {
 }
 
 pub fn phone(dir: &Path, ids: &str) -> Handle {
-    let handle = bare_phone(dir, ids);
+    phone_at(dir, ids, Arc::new(FixedClock::at(NOW)))
+}
+
+pub const A_SITTING: i64 = 11 * 60_000;
+
+pub fn clock() -> Arc<FixedClock> {
+    Arc::new(FixedClock::at(NOW))
+}
+
+pub fn phone_at(dir: &Path, ids: &str, clock: Arc<FixedClock>) -> Handle {
+    let handle = bare_phone_at(dir, ids, clock);
     handle
         .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
         .expect("the vault is founded");
@@ -124,6 +138,7 @@ pub fn send(
 pub fn tap(selector: &str) -> wire::room_event::Kind {
     wire::room_event::Kind::Tap(wire::RoomTap {
         selector_id: selector.to_owned(),
+        ..Default::default()
     })
 }
 

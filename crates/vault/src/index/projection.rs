@@ -53,7 +53,9 @@ pub fn entries_for(connection: &Connection, numbers: &[i64]) -> Result<Vec<Entry
             | (i64::from(starred) << 2)
             | (i64::from(kind == Kind::LockerItem) << 3)
             | (i64::from(kind.is_link_end() && kind != Kind::LockerItem) << 5);
-        let title = if title.trim().is_empty() {
+        let title = if kind == Kind::Workout {
+            text::workout_name(connection, &id, &title)?.unwrap_or(title)
+        } else if title.trim().is_empty() {
             if kind == Kind::Note {
                 text::cells(connection, "SELECT sort_title FROM note WHERE id=?1", &id)?
             } else if kind == Kind::Photo {

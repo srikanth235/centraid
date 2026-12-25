@@ -1,0 +1,266 @@
+package org.centraid.android.room
+
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import centraid.core.v1.RoomChange
+import centraid.core.v1.RoomChip
+import centraid.core.v1.RoomNotice
+import centraid.core.v1.RoomTags
+import org.centraid.android.kit.CentraidIcon
+import org.centraid.android.kit.CourtyardMarkView
+import org.centraid.android.kit.KitGeometry
+import org.centraid.android.kit.KitText
+import org.centraid.android.kit.KitType
+import org.centraid.android.kit.KitWords
+import org.centraid.android.kit.Surface
+import org.centraid.android.kit.appAccent
+import org.centraid.android.kit.kitCard
+import org.centraid.android.kit.kitTextStyle
+import org.centraid.design.CentraidGeometry
+
+/** An item's tags as chips, then a dashed "Add a tag" chip, wrapping onto as many lines as they need. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun RoomTagsBlock(
+    tags: RoomTags,
+    onTap: (String) -> Unit,
+    onChange: (RoomChange) -> Unit,
+    modifier: Modifier = Modifier,
+    inset: Boolean = true,
+    onCard: Boolean = false,
+) {
+    val reveal = remember { BringIntoViewRequester() }
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    val openList = tags.input?.text?.suggest?.takeIf { suggestionListOpen(it) }
+    LaunchedEffect(openList != null, openList?.candidates?.size, imeBottom) {
+        if (openList != null) {
+            androidx.compose.runtime.withFrameNanos { }
+            reveal.bringIntoView()
+        }
+    }
+    Column(
+        modifier
+            .bringIntoViewRequester(reveal)
+            .fillMaxWidth()
+            .padding(horizontal = if (inset) KitGeometry.GUTTER else 0.dp, vertical = if (onCard) 0.dp else 4.dp)
+            .semantics { contentDescription = tags.a11y_label }
+            .testTag(tags.selector_id.ifEmpty { "block-tags" }),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        var listPressed by remember { mutableStateOf(false) }
+        TagChipRow(tags, onTap, onChange, onCard, listPressed)
+        val input = tags.input
+        val suggest = input?.text?.suggest
+        if (input != null && suggest != null && suggestionListOpen(suggest)) {
+            KitSuggestionList(
+                suggest = suggest,
+                tagPrefix = "${input.selector_id}-suggest",
+                onTap = onTap,
+                modifier = Modifier.pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        listPressed = true
+                        waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                        listPressed = false
+                    }
+                },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagChipRow(tags: RoomTags, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit, onCard: Boolean, listPressed: Boolean) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        tags.chips.forEach { chip -> TagChip(chip, onTap, onCard) }
+        val input = tags.input
+        if (input != null && input.text != null) {
+            var hadFocus by remember { mutableStateOf(false) }
+            val pressed by rememberUpdatedState(listPressed)
+            Box(
+                Modifier
+                    .width(168.dp)
+                    .onFocusChanged { state ->
+                        if (state.hasFocus) {
+                            hadFocus = true
+                        } else if (hadFocus && !pressed && tags.close_selector_id.isNotEmpty()) {
+                            hadFocus = false
+                            onTap(tags.close_selector_id)
+                        }
+                    }
+                    .padding(vertical = 8.dp)
+                    .testTag("tag-field-input"),
+            ) {
+                CompositionLocalProvider(LocalBareField provides true) {
+                    RoomFieldView(input, onTap, onChange)
+                }
+            }
+        }
+        val add = tags.add
+        if (add != null && add.label.isNotEmpty()) {
+            val shape = RoundedCornerShape(percent = 50)
+            val edge = Surface.border
+            Row(
+                Modifier
+                    .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
+                    .clip(shape)
+                    .clickable(enabled = add.enabled, role = Role.Button) { onTap(add.selector_id) }
+                    .drawBehind {
+                        val stroke = 1.dp.toPx()
+                        drawRoundRect(
+                            color = edge,
+                            topLeft = Offset(stroke / 2, stroke / 2),
+                            size = Size(size.width - stroke, size.height - stroke),
+                            cornerRadius = CornerRadius(size.height / 2),
+                            style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
+                        )
+                    }
+                    .padding(horizontal = 12.dp)
+                    .testTag(add.selector_id),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                CentraidIcon("Plus", tint = Surface.meta, size = 12.dp)
+                KitText(add.label, KitType.Meta, Surface.meta)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit, onCard: Boolean = false) {
+    val shape = RoundedCornerShape(percent = 50)
+    val removable = chip.remove_selector_id.isNotEmpty()
+    Row(
+        Modifier
+            .heightIn(min = 32.dp)
+            .clip(shape)
+            .then(
+                if (onCard) {
+                    Modifier.background(Surface.fill)
+                } else {
+                    Modifier.background(Surface.card).border(KitGeometry.HAIRLINE, Surface.border, shape)
+                },
+            )
+            .then(
+                if (chip.selector_id.isEmpty()) {
+                    Modifier
+                } else {
+                    Modifier.clickable(role = Role.Button) { onTap(chip.selector_id) }.testTag(chip.selector_id)
+                },
+            )
+            .padding(start = 12.dp, end = if (removable) 4.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (chip.icon.isNotEmpty()) CentraidIcon(chip.icon, tint = Surface.meta, size = 12.dp)
+        Text(
+            chip.label,
+            style = kitTextStyle(KitType.Meta),
+            color = if (chip.icon.isEmpty()) Surface.ink else Surface.meta,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (removable) {
+            Box(
+                Modifier
+                    .size(CentraidGeometry.TARGET_MIN_COARSE.dp)
+                    .clickable(role = Role.Button) { onTap(chip.remove_selector_id) }
+                    .semantics { contentDescription = KitWords.removeChip(chip.label) }
+                    .testTag(chip.remove_selector_id),
+                contentAlignment = Alignment.Center,
+            ) {
+                CentraidIcon("X", tint = Surface.meta, size = 10.dp)
+            }
+        }
+    }
+}
+
+/** A notification as the phone shows it: Centraid's icon, the source line, the bold title and the body. */
+@Composable
+internal fun RoomNoticeBlock(notice: RoomNotice, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = blockMargin(), vertical = 6.dp)
+            .clip(shape)
+            .background(Surface.card)
+            .border(1.dp, Surface.border, shape)
+            .padding(horizontal = KitGeometry.CARD_INSET, vertical = 14.dp)
+            .semantics(mergeDescendants = true) {}
+            .testTag(notice.selector_id.ifEmpty { "block-notice" }),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)).background(Surface.fill),
+            contentAlignment = Alignment.Center,
+        ) {
+            CourtyardMarkView(mark = null, size = 24.dp)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (notice.source.isNotEmpty()) KitText(notice.source, KitType.Meta, Surface.meta)
+            Text(
+                notice.title,
+                style = kitTextStyle(KitType.Key),
+                color = Surface.ink,
+            )
+            if (notice.body.isNotEmpty()) KitText(notice.body, KitType.Row, Surface.body)
+        }
+    }
+}

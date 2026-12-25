@@ -274,7 +274,7 @@ fn choose_bundle(
     mut healthy: impl FnMut(&ActiveBundlePointer) -> Result<(), String>,
 ) -> Result<ActiveBundlePointer, String> {
     let mut verified = std::collections::BTreeMap::new();
-    let mut last_error = "No complete bundle passed digest verification.".to_owned();
+    let mut last_error = "Couldn’t check the downloaded model. Download it again.".to_owned();
     for candidate in candidates(spec, existing, compatible, prefer_existing) {
         if candidate.digests().iter().all(|digest| {
             *verified.entry(digest.clone()).or_insert_with(|| {
@@ -373,7 +373,7 @@ fn activate_with_state(
             if report.text_ok && report.vision_ok {
                 Ok(())
             } else {
-                Err("The tool or image check failed.".into())
+                Err("Couldn’t check the new model. Try again.".into())
             }
         },
     )?;

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use centraid_api_proto::core_v1 as wire;
 use centraid_media::sealed::{self, Name, PlaintextHash, RecordsRef};
 use centraid_vault::Vault;
-use centraid_vault::backup::state::{BlobStatus, DeviceState, Gateway, Reach};
+use centraid_vault::backup::state::{Absent, BlobStatus, DeviceState, Gateway, Reach};
 use centraid_vault::backup::tree;
 
 use super::drive::Conditions;
@@ -61,7 +61,7 @@ pub(crate) fn holders(
         .paired_gateway()
         .map_err(plane_error)?
         .into_iter()
-        .filter(|gateway| gateway.moved_epoch.is_none() && gateway.conf.is_some())
+        .filter(|gateway| gateway.is_writer() && gateway.conf.is_some())
         .map(|gateway| gateway.gateway_id)
         .collect())
 }
@@ -74,7 +74,7 @@ pub(crate) fn unheld(
     let paired = state
         .paired_gateway()
         .map_err(plane_error)?
-        .is_some_and(|gateway| gateway.moved_epoch.is_none() && gateway.conf.is_some());
+        .is_some_and(|gateway| gateway.is_writer() && gateway.conf.is_some());
     let mut seen = BTreeSet::new();
     let mut missing = Vec::new();
     for hash in hashes {
@@ -85,15 +85,28 @@ pub(crate) fn unheld(
     Ok(missing)
 }
 
-pub(crate) fn restore_progress(
-    plane: &Plane,
-    _vault: &Vault,
-    _bytes: &centraid_blobs::ByteStore,
-) -> Result<Option<wire::RestoreProgress>> {
-    progress_of(&plane.state()?)
+pub(crate) type LibraryUnread<'a> = &'a dyn Fn(&DeviceState) -> Result<bool>;
+
+/// The ledger's counts, those of originals no copy exists of apart: they are in no other count.
+fn counts_of(state: &DeviceState, library_unread: LibraryUnread<'_>) -> Result<BlobStatus> {
+    let mut counts = state.blob_status().map_err(plane_error)?;
+    if counts.absent != Absent::default() && library_unread(state)? {
+        counts.absent = Absent::default();
+    }
+    Ok(counts.without_absent())
 }
 
-fn progress_of(state: &DeviceState) -> Result<Option<wire::RestoreProgress>> {
+pub(crate) fn restore_progress(
+    plane: &Plane,
+    library_unread: LibraryUnread<'_>,
+) -> Result<Option<wire::RestoreProgress>> {
+    progress_of(&*plane.state()?, library_unread)
+}
+
+fn progress_of(
+    state: &DeviceState,
+    library_unread: LibraryUnread<'_>,
+) -> Result<Option<wire::RestoreProgress>> {
     if state
         .restore_blob_page(None, 1)
         .map_err(plane_error)?
@@ -101,7 +114,7 @@ fn progress_of(state: &DeviceState) -> Result<Option<wire::RestoreProgress>> {
     {
         return Ok(None);
     }
-    let counts = state.blob_status().map_err(plane_error)?;
+    let counts = counts_of(state, library_unread)?;
     Ok(Some(wire::RestoreProgress {
         previews_total: counts.tiers[0].total,
         previews_back: counts.tiers[0].local_count,
@@ -114,27 +127,36 @@ fn progress_of(state: &DeviceState) -> Result<Option<wire::RestoreProgress>> {
 
 pub(crate) fn restore_state(
     plane: &Plane,
+    library_unread: LibraryUnread<'_>,
     request: &wire::RestoreStateRequest,
 ) -> Result<wire::RestoreStateResponse> {
     let state = plane.state()?;
-    let Some(progress) = progress_of(&state)? else {
-        return Ok(wire::RestoreStateResponse::default());
-    };
     let asked = request
         .content_hashes
         .iter()
         .take(MAX_RESTORE_STATE_HASHES)
         .map(|raw| super::hash_of(raw))
         .collect::<Result<Vec<_>>>()?;
-    let not_back = state
-        .originals_not_back(&asked)
-        .map_err(plane_error)?
-        .into_iter()
-        .map(|hash| hash.as_bytes().to_vec())
-        .collect();
+    let raw = |hashes: Vec<PlaintextHash>| {
+        hashes
+            .into_iter()
+            .map(|hash| hash.as_bytes().to_vec())
+            .collect::<Vec<_>>()
+    };
+    let mut absent = state.originals_absent(&asked).map_err(plane_error)?;
+    if !absent.is_empty() && library_unread(&state)? {
+        absent.clear();
+    }
+    let progress = progress_of(&state, library_unread)?;
+    let not_back = if progress.is_some() {
+        state.originals_not_back(&asked).map_err(plane_error)?
+    } else {
+        Vec::new()
+    };
     Ok(wire::RestoreStateResponse {
-        progress: Some(progress),
-        not_back,
+        progress,
+        not_back: raw(not_back),
+        absent: raw(absent),
     })
 }
 
@@ -149,12 +171,15 @@ pub fn backup_status(
     plane: &Plane,
     vault: Option<&Vault>,
     keys: Option<&Keyring>,
+    library_unread: LibraryUnread<'_>,
 ) -> Result<wire::BackupStatusResponse> {
     let state = plane.state()?;
     let _snapshot = state.check_read_snapshot().map_err(plane_error)?;
     let paired = state.paired_gateway().map_err(plane_error)?;
-    let counts = state.blob_status().map_err(plane_error)?;
-    let conditions = Conditions::remembered(plane, plane.asking());
+    let counts = counts_of(&state, library_unread)?;
+    let mut conditions = Conditions::remembered(plane, plane.asking());
+    // Until a pass has read the link, nothing may be said to wait for Wi-Fi.
+    conditions.metered &= plane.remembered().is_some();
     let writes = vault
         .map(|vault| vault.read(centraid_vault::clock::writes_and_written_at))
         .transpose()?
@@ -162,7 +187,7 @@ pub fn backup_status(
     let snapshot_ms = paired.as_ref().and_then(|gateway| {
         let (name, _) = gateway.conf?;
         let reference = node_ref(&state, &keys?.backup, &name)?;
-        let root = tree::root_of(&state, &reference).ok()?;
+        let root = tree::root_of(&*state, &reference).ok()?;
         i64::try_from(root.taken_at_ms).ok()
     });
     let health = BackupHealth {
@@ -171,7 +196,17 @@ pub fn backup_status(
         writes,
         snapshot_ms,
     };
-    Ok(health.status(conditions, vault.and_then(first_item_ms)))
+    let forgotten = if health.paired.is_some() {
+        None
+    } else {
+        state.forgotten_gateway().map_err(plane_error)?
+    };
+    Ok(wire::BackupStatusResponse {
+        gateway_tries: plane.gateway_tries() as u64,
+        forgotten: forgotten
+            .map(|(label, last_ack_ms)| wire::ForgottenGateway { label, last_ack_ms }),
+        ..health.status(conditions, vault.and_then(first_item_ms))
+    })
 }
 
 impl BackupHealth {
@@ -192,7 +227,7 @@ impl BackupHealth {
             .unwrap_or_default();
         let frozen = destination
             .as_ref()
-            .is_some_and(|gateway| gateway.moved_epoch.is_some());
+            .is_some_and(|gateway| gateway.superseded().is_some());
         let gateway = destination.as_ref().filter(|_| !frozen);
         let paired = gateway.is_some();
         let checkpoint = gateway.is_some_and(|gateway| gateway.conf.is_some());
@@ -210,13 +245,18 @@ impl BackupHealth {
             .map(|tier| tier.total_bytes)
             .sum::<u64>();
         let held_bytes = counts.tiers.iter().map(|tier| tier.held_bytes).sum::<u64>();
+        let photos = counts.tiers.iter().map(|tier| tier.photos).sum::<u64>();
+        let photos_held = counts
+            .tiers
+            .iter()
+            .map(|tier| tier.photos_held)
+            .sum::<u64>();
         let pending = total.saturating_sub(held);
         let refusal = notes
             .refusal_code
             .and_then(|code| wire::WaitReason::try_from(code).ok())
             .filter(|reason| *reason != wire::WaitReason::Unspecified)
-            // A missed connection tells us nothing about whether the gateway has room again.
-            .filter(|_| gateway.is_some_and(|d| matches!(d.reach, Reach::Ok | Reach::Unreachable)));
+            .filter(|_| gateway.is_some_and(|d| d.reach == Reach::Ok));
         let reason = gateway
             .and_then(|gateway| refusal.or_else(|| wait_reason_of(gateway.reach)))
             .unwrap_or_else(|| {
@@ -224,7 +264,10 @@ impl BackupHealth {
                     wire::WaitReason::Gateway
                 } else if conditions.rule == wire::TransferRule::Manual && !conditions.asked {
                     wire::WaitReason::Ask
-                } else if conditions.metered {
+                } else if !conditions
+                    .policy()
+                    .allows(centraid_media::sealed::Class::Originals, false)
+                {
                     wire::WaitReason::Wifi
                 } else {
                     wire::WaitReason::Window
@@ -325,7 +368,9 @@ impl BackupHealth {
             row.sample_checked = u32::try_from(notes.sample_checked).unwrap_or(u32::MAX);
             row.sample_of = u32::try_from(notes.sample_of).unwrap_or(u32::MAX);
             row.manifest_unreadable = notes.manifest_unreadable;
-            row.reach_state = if refusal.is_some() {
+            row.reach_state = if gateway.claim_sent && gateway.reach != Reach::TooOld {
+                wire::DestinationReach::Unsettled
+            } else if refusal.is_some() {
                 wire::DestinationReach::Refused
             } else {
                 reach_state_of(gateway.reach, notes.damaged)
@@ -333,11 +378,6 @@ impl BackupHealth {
             row.reach = refusal
                 .or_else(|| wait_reason_of(gateway.reach))
                 .unwrap_or(wire::WaitReason::Unspecified) as i32;
-            row.refused_limit_bytes = if row.reach == wire::WaitReason::TooLarge as i32 {
-                centraid_gateway::rules::limits::MAX_OBJECT_BYTES
-            } else {
-                0
-            };
             row.classes = classes.clone();
             destinations.push(row);
         }
@@ -376,6 +416,15 @@ impl BackupHealth {
                 .unwrap_or(0)
                 .saturating_sub(gateway.map_or(0, |gateway| gateway.acked_writes)),
             discovery_pending: counts.discovery_pending,
+            photos_total: photos.saturating_add(counts.discovery_pending),
+            photos_held: if paired { photos_held } else { 0 },
+            gateway_tries: 0,
+            checking: None,
+            forgotten: None,
+            absent_photos: counts.absent.photos,
+            absent_videos: counts.absent.videos,
+            absent_files: counts.absent.files,
+            record_damaged: false,
         }
     }
 }

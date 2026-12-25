@@ -1,7 +1,7 @@
 room app_place key="notes"
   header title="Notes" subtitle="4 notes"
     key add sym="Plus" "New note" #header/add
-    filter clear=#filter/clear
+    filter clear=#filter/clear show="Done"
       menu #notes-filter-menu
         section
           item "Select" #filter/select
@@ -30,35 +30,63 @@ room app_place key="notes"
       row #starred/01900000-0000-7000-8000-000000001020 "Trip Plan" snippet="Pack boots, map, and call Priya Nair." meta="Edited today · Field Notes" swipe="Move to trash" #starred/01900000-0000-7000-8000-000000001020/swipe
         menu #starred/01900000-0000-7000-8000-000000001020/menu
           section
-            item "Open" #starred/01900000-0000-7000-8000-000000001020/menu/open
-            item "Unstar" #starred/01900000-0000-7000-8000-000000001020/menu/star
-            item "Share" #starred/01900000-0000-7000-8000-000000001020/menu/share
-            item "Select" #starred/01900000-0000-7000-8000-000000001020/menu/select
-            item "Move to trash" destructive #starred/01900000-0000-7000-8000-000000001020/menu/trash
+            item "Share" sym="Share" #starred/01900000-0000-7000-8000-000000001020/menu/share
+            item "Unstar" sym="Star" #starred/01900000-0000-7000-8000-000000001020/menu/star
+            item "Tag" sym="Tag" #starred/01900000-0000-7000-8000-000000001020/menu/tag
+            item "Link to…" sym="Link" #starred/01900000-0000-7000-8000-000000001020/menu/link-to
+            item "Move to…" sym="Folder" #starred/01900000-0000-7000-8000-000000001020/menu/move
+            item "Attachments" sym="Paperclip" #starred/01900000-0000-7000-8000-000000001020/menu/attachments
+            item "Linked" sym="Layers" #starred/01900000-0000-7000-8000-000000001020/menu/linked
+            item "Properties" sym="List" #starred/01900000-0000-7000-8000-000000001020/menu/properties
+            item "History" sym="History" #starred/01900000-0000-7000-8000-000000001020/menu/versions
+            item "Select" sym="CheckCircle" #starred/01900000-0000-7000-8000-000000001020/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #starred/01900000-0000-7000-8000-000000001020/menu/trash
     section #section/notes "Notes"
       row #note/01900000-0000-7000-8000-000000001032 "Call about the lease" snippet="Ask about the renewal." meta="Edited today" chips="About · Priya Nair":accent chips_inline swipe="Move to trash" #note/01900000-0000-7000-8000-000000001032/swipe
         menu #note/01900000-0000-7000-8000-000000001032/menu
           section
-            item "Open" #note/01900000-0000-7000-8000-000000001032/menu/open
-            item "Star" #note/01900000-0000-7000-8000-000000001032/menu/star
-            item "Share" #note/01900000-0000-7000-8000-000000001032/menu/share
-            item "Select" #note/01900000-0000-7000-8000-000000001032/menu/select
-            item "Move to trash" destructive #note/01900000-0000-7000-8000-000000001032/menu/trash
+            item "Share" sym="Share" #note/01900000-0000-7000-8000-000000001032/menu/share
+            item "Star" sym="Star" #note/01900000-0000-7000-8000-000000001032/menu/star
+            item "Tag" sym="Tag" #note/01900000-0000-7000-8000-000000001032/menu/tag
+            item "Link to…" sym="Link" #note/01900000-0000-7000-8000-000000001032/menu/link-to
+            item "Move to…" sym="Folder" #note/01900000-0000-7000-8000-000000001032/menu/move
+            item "Attachments" sym="Paperclip" #note/01900000-0000-7000-8000-000000001032/menu/attachments
+            item "Linked" sym="Layers" #note/01900000-0000-7000-8000-000000001032/menu/linked
+            item "Properties" sym="List" #note/01900000-0000-7000-8000-000000001032/menu/properties
+            item "History" sym="History" #note/01900000-0000-7000-8000-000000001032/menu/versions
+            item "Select" sym="CheckCircle" #note/01900000-0000-7000-8000-000000001032/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #note/01900000-0000-7000-8000-000000001032/menu/trash
       row #note/01900000-0000-7000-8000-000000001031 "Packing" snippet="Boots" meta="Edited today" trailing="1 of 3 done":accent swipe="Move to trash" #note/01900000-0000-7000-8000-000000001031/swipe
         menu #note/01900000-0000-7000-8000-000000001031/menu
           section
-            item "Open" #note/01900000-0000-7000-8000-000000001031/menu/open
-            item "Star" #note/01900000-0000-7000-8000-000000001031/menu/star
-            item "Share" #note/01900000-0000-7000-8000-000000001031/menu/share
-            item "Select" #note/01900000-0000-7000-8000-000000001031/menu/select
-            item "Move to trash" destructive #note/01900000-0000-7000-8000-000000001031/menu/trash
+            item "Share" sym="Share" #note/01900000-0000-7000-8000-000000001031/menu/share
+            item "Star" sym="Star" #note/01900000-0000-7000-8000-000000001031/menu/star
+            item "Tag" sym="Tag" #note/01900000-0000-7000-8000-000000001031/menu/tag
+            item "Link to…" sym="Link" #note/01900000-0000-7000-8000-000000001031/menu/link-to
+            item "Move to…" sym="Folder" #note/01900000-0000-7000-8000-000000001031/menu/move
+            item "Attachments" sym="Paperclip" #note/01900000-0000-7000-8000-000000001031/menu/attachments
+            item "Linked" sym="Layers" #note/01900000-0000-7000-8000-000000001031/menu/linked
+            item "Properties" sym="List" #note/01900000-0000-7000-8000-000000001031/menu/properties
+            item "History" sym="History" #note/01900000-0000-7000-8000-000000001031/menu/versions
+            item "Select" sym="CheckCircle" #note/01900000-0000-7000-8000-000000001031/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #note/01900000-0000-7000-8000-000000001031/menu/trash
       row #note/01900000-0000-7000-8000-000000001030 "Reading List" snippet="See Trip Plan for travel books." meta="Edited today · Field Notes" swipe="Move to trash" #note/01900000-0000-7000-8000-000000001030/swipe
         menu #note/01900000-0000-7000-8000-000000001030/menu
           section
-            item "Open" #note/01900000-0000-7000-8000-000000001030/menu/open
-            item "Star" #note/01900000-0000-7000-8000-000000001030/menu/star
-            item "Share" #note/01900000-0000-7000-8000-000000001030/menu/share
-            item "Select" #note/01900000-0000-7000-8000-000000001030/menu/select
-            item "Move to trash" destructive #note/01900000-0000-7000-8000-000000001030/menu/trash
+            item "Share" sym="Share" #note/01900000-0000-7000-8000-000000001030/menu/share
+            item "Star" sym="Star" #note/01900000-0000-7000-8000-000000001030/menu/star
+            item "Tag" sym="Tag" #note/01900000-0000-7000-8000-000000001030/menu/tag
+            item "Link to…" sym="Link" #note/01900000-0000-7000-8000-000000001030/menu/link-to
+            item "Move to…" sym="Folder" #note/01900000-0000-7000-8000-000000001030/menu/move
+            item "Attachments" sym="Paperclip" #note/01900000-0000-7000-8000-000000001030/menu/attachments
+            item "Linked" sym="Layers" #note/01900000-0000-7000-8000-000000001030/menu/linked
+            item "Properties" sym="List" #note/01900000-0000-7000-8000-000000001030/menu/properties
+            item "History" sym="History" #note/01900000-0000-7000-8000-000000001030/menu/versions
+            item "Select" sym="CheckCircle" #note/01900000-0000-7000-8000-000000001030/menu/select
+          section
+            item "Move to trash" sym="Trash" destructive #note/01900000-0000-7000-8000-000000001030/menu/trash
   search placeholder="Search notes" #search
   selection

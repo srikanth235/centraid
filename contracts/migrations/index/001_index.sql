@@ -24,7 +24,7 @@ CREATE TABLE search_entry (
   facets TEXT NOT NULL,
   scope TEXT NOT NULL
 ) STRICT;
-CREATE INDEX search_entry_title ON search_entry(folded_title, kind, rowid);
+CREATE INDEX search_entry_title ON search_entry(kind, folded_title, rowid);
 CREATE INDEX search_entry_mention_title ON search_entry(folded_title, kind, rowid) WHERE flags & 32 != 0;
 CREATE INDEX search_entry_recent ON search_entry(touched_at DESC, rowid DESC) WHERE flags & 32 != 0;
 -- Contentless-delete tombstones bypass FTS secure-delete; the writer supplies original tokens (#1244).

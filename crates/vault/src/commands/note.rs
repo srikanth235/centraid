@@ -44,7 +44,7 @@ use rusqlite::OptionalExtension;
 
 use crate::commands::entity::{self, STALE_GUARD, home_refusal, lookup_live, with_rev};
 use crate::commands::inline_tag;
-use crate::commands::tag::set_tagged;
+use crate::commands::tag::{Tagging, set_tagged};
 use crate::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, arrival, deserialize_patch,
 };
@@ -65,14 +65,8 @@ pub const EXPORT_ASSET_BYTES: i64 = 64 * 1024 * 1024;
 
 fn body_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
     let body = ctx.optional_str("body")?;
-    (body.len() > BODY_BUDGET_BYTES).then(|| {
-        format!(
-            "That note is {} bytes of text, over the {BODY_BUDGET_BYTES}-byte budget; a note's \
-             words are kept in the vault row they are indexed from, so a body this long is \
-             refused rather than silently bloating the file.",
-            body.len()
-        )
-    })
+    (body.len() > BODY_BUDGET_BYTES)
+        .then(|| "That note is too long. Shorten it, or split it into two notes.".to_owned())
 }
 
 /// A sentence when `day` is not a calendar date (`note.journal_on`'s own check).
@@ -83,7 +77,7 @@ fn day_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let valid: bool = ctx
         .connection()
         .query_row("SELECT date(?1) IS ?1", [day], |row| row.get(0))?;
-    Ok((!valid).then(|| format!("“{day}” is not a day; write it as 2026-03-01")))
+    Ok((!valid).then(|| "Enter a real date, like 2026-03-01.".to_string()))
 }
 
 /// A live note: a trashed one is frozen, restore it first.
@@ -184,7 +178,7 @@ fn pre_restore_version(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         rusqlite::params![id_bytes, ctx.input["seq"].as_i64()],
         |row| row.get(0),
     )?;
-    Ok((held == 0).then(|| "That version is not in this note's history.".to_owned()))
+    Ok((held == 0).then(|| "That version is no longer here.".to_owned()))
 }
 
 // ---------------------------------------------------------------------------
@@ -212,14 +206,14 @@ pub struct Founding<'a> {
     pub properties: Option<&'a serde_json::Value>,
 }
 
-/// Derive a note's `sort_title`: its title if non-empty, else the first line of its body
+/// Derive a note's `sort_title`: its title if non-empty, else the words of its body's first line
 /// (bounded to 200 chars), else `"Untitled"`.
 pub(crate) fn compute_sort_title(title: &str, body: &str) -> String {
     if !title.is_empty() {
         return title.to_owned();
     }
-    let first_line = body.split('\n').next().unwrap_or("");
-    let bounded: String = first_line.chars().take(200).collect();
+    let first_line = crate::rich_text::parse_one(body.split('\n').next().unwrap_or(""));
+    let bounded: String = first_line.words().trim().chars().take(200).collect();
     if bounded.is_empty() {
         "Untitled".to_owned()
     } else {
@@ -340,42 +334,47 @@ pub(crate) fn set_body(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Result
     Ok(changed > 0)
 }
 
-/// A note's tags are the `#tags` in its text: the `tagged` edges are made equal to them, a new
-/// word minted. A tag the text stops saying that nothing else wears
-/// goes with it, so a word typed letter by letter leaves no stubs behind.
+/// Every `#tag` in a note's text is a tagging, and one the text stops saying goes with it unless
+/// the member put it on by hand. A tag nothing else wears then goes too, so a word typed letter by
+/// letter leaves no stubs behind.
 pub(crate) fn sync_tags(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Result<()> {
     let wanted: Vec<(String, String)> = inline_tag::labels(body)
         .into_iter()
         .map(|label| (crate::model::fold_label(&label), label))
         .collect();
     let id_bytes = crate::id::parse_id_bytes(id)?;
-    let held: Vec<(String, String)> = ctx
+    let held: Vec<(String, String, bool)> = ctx
         .connection()
         .prepare_cached(
-            "SELECT c.id, c.key FROM edge t JOIN grouping c ON c.id = t.to_id AND c.kind = 'tag'
+            "SELECT c.id, c.key, t.from_text
+               FROM edge t JOIN grouping c ON c.id = t.to_id AND c.kind = 'tag'
               WHERE t.from_id = ?1 AND t.rel = 'tagged'",
         )?
         .query_map([id_bytes], |row| {
-            Ok((crate::id::get_id(row, 0)?, row.get::<_, String>(1)?))
+            Ok((
+                crate::id::get_id(row, 0)?,
+                row.get::<_, String>(1)?,
+                row.get(2)?,
+            ))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    for (concept, key) in &held {
-        if !wanted.iter().any(|(wanted_key, _)| wanted_key == key) {
-            set_tagged(ctx, id, concept, false)?;
+    for (concept, key, from_text) in &held {
+        if *from_text && !wanted.iter().any(|(wanted_key, _)| wanted_key == key) {
+            set_tagged(ctx, id, concept, Tagging::Off)?;
             crate::commands::tag::prune_unworn(ctx, concept)?;
         }
     }
     for (key, label) in &wanted {
-        if !held.iter().any(|(_, held_key)| held_key == key) {
+        if !held.iter().any(|(_, held_key, _)| held_key == key) {
             let concept = crate::commands::tag::ensure_tag(ctx, label)?;
-            set_tagged(ctx, id, &concept, true)?;
+            set_tagged(ctx, id, &concept, Tagging::FromText)?;
         }
     }
     Ok(())
 }
 
-/// The note `id`'s text follows a tag put on it or taken off it by hand (`tag.add`, `tag.remove`).
-pub(crate) fn follow_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str, on: bool) -> Result<()> {
+/// A tag taken off note `id` by hand goes from its text too, or the next save would put it back.
+pub(crate) fn strike_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str) -> Result<()> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let body: Option<String> = ctx
         .connection()
@@ -384,12 +383,7 @@ pub(crate) fn follow_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str, on: bo
         })
         .optional()?;
     let Some(body) = body else { return Ok(()) };
-    let next = if on {
-        inline_tag::with_tag(&body, label)
-    } else {
-        inline_tag::retag(&body, label, None)
-    };
-    if set_body(ctx, id, &next)? {
+    if set_body(ctx, id, &inline_tag::retag(&body, label, None))? {
         ctx.touch(id)?;
     }
     Ok(())
@@ -1117,14 +1111,11 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 .query_row("SELECT date(?1) IS ?1", [day], |row| row.get(0))
                 .unwrap_or(false)
         });
-        let body = note.tags.iter().fold(note.body.clone(), |body, tag| {
-            inline_tag::with_tag(&body, tag)
-        });
         let id = found(
             ctx,
             &Founding {
                 title: &note.title,
-                body: &body,
+                body: &note.body,
                 notebook: notebook.as_deref(),
                 journal_on: day,
                 mood: day.and(note.mood.as_deref().map(str::trim)),
@@ -1133,6 +1124,10 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 ..Founding::default()
             },
         )?;
+        for tag in &note.tags {
+            let concept = crate::commands::tag::ensure_tag(ctx, tag)?;
+            set_tagged(ctx, &id, &concept, Tagging::ByHand)?;
+        }
         let mut attached = key
             .as_ref()
             .and_then(|key| assets.remove(key))
@@ -1176,11 +1171,10 @@ fn export(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     for asset in std::mem::take(&mut archive.assets) {
         weight += asset.size;
         if weight > EXPORT_ASSET_BYTES {
-            return Err(VaultError::InvalidInput {
-                name: "notebook_id".to_owned(),
-                detail: "the files in these notes are too many bytes for one archive; export \
-                         a smaller notebook, or the whole vault"
-                    .to_owned(),
+            return Err(VaultError::Refused {
+                sentence:
+                    "Those files are too large to export at once. Export one notebook at a time."
+                        .to_owned(),
             });
         }
         match ctx.blobs().and_then(|store| store.get(&asset.hash).ok()) {

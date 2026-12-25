@@ -283,9 +283,10 @@ pub(crate) fn workouts(connection: &Connection, one: Option<&str>) -> Result<Wor
             words(notes.as_deref().unwrap_or_default()),
         ]));
     }
-    let first = rows
-        .first()
-        .map(|found| (found.4.clone(), found.0.chars().take(10).collect()));
+    let first = rows.first().map(|(starts, _, offset_min, _, title, ..)| {
+        let day = local_time_with_offset(zone.as_ref(), starts, *offset_min);
+        (title.clone(), day.chars().take(10).collect())
+    });
     Ok((text, i64::try_from(rows.len()).unwrap_or(i64::MAX), first))
 }
 
@@ -656,14 +657,14 @@ fn pre_import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let has_xml = ctx.optional_str("xml").is_some();
     if has_path == has_xml {
         return Ok(Some(
-            "Provide either 'path' or 'xml' for the Apple Health export.".to_owned(),
+            "Provide either `path` or `xml` for the Apple Health export.".to_owned(),
         ));
     }
     if let Some(path) = ctx.optional_str("path") {
         let p = Path::new(path);
         if !p.is_file() {
             return Ok(Some(
-                "There is no readable Apple Health export file at that path.".to_owned(),
+                "Couldn’t read that Apple Health export. Choose the file again.".to_owned(),
             ));
         }
     }

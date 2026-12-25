@@ -52,6 +52,8 @@ pub struct TierStatus {
     pub held: u64,
     pub total_bytes: u64,
     pub held_bytes: u64,
+    pub photos: u64,
+    pub photos_held: u64,
     pub oldest_pending_ms: Option<i64>,
     pub forbid_metered: u64,
     pub os_pending: u64,
@@ -77,6 +79,56 @@ pub struct BlobStatus {
     pub discovery_pending: u64,
     pub discovery_cloud: u64,
     pub discovery_unreadable: u64,
+    /// What no copy exists of: the gateway was asked and this phone has none. Counted in `tiers`,
+    /// or in what is excluded.
+    pub absent: Absent,
+}
+
+/// How much of the phone's photo library this ledger has read. The place in the library is kept in
+/// the vault, which outlives the ledger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryRead {
+    Never = 0,
+    Begun = 1,
+    Whole = 2,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Absent {
+    pub tiers: [AbsentTier; 3],
+    pub excluded_count: u64,
+    pub excluded_bytes: u64,
+    pub photos: u64,
+    pub videos: u64,
+    pub files: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AbsentTier {
+    pub total: u64,
+    pub bytes: u64,
+    pub photos: u64,
+    pub forbid_metered: u64,
+}
+
+impl BlobStatus {
+    /// The same counts for what can still be backed up.
+    #[must_use]
+    pub fn without_absent(mut self) -> Self {
+        for (tier, absent) in self.tiers.iter_mut().zip(&self.absent.tiers) {
+            tier.total = tier.total.saturating_sub(absent.total);
+            tier.total_bytes = tier.total_bytes.saturating_sub(absent.bytes);
+            tier.photos = tier.photos.saturating_sub(absent.photos);
+            tier.forbid_metered = tier.forbid_metered.saturating_sub(absent.forbid_metered);
+        }
+        self.excluded_count = self
+            .excluded_count
+            .saturating_sub(self.absent.excluded_count);
+        self.excluded_bytes = self
+            .excluded_bytes
+            .saturating_sub(self.absent.excluded_bytes);
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -241,6 +293,7 @@ fn refresh_policy(connection: &Connection, hash: &PlaintextHash) -> Result<()> {
                        ELSE NOT EXISTS(SELECT 1 FROM blob_owner WHERE hash=?1)
                          OR EXISTS(SELECT 1 FROM blob_owner WHERE hash=?1 AND (is_video=0 OR is_sealed=1 OR owner_kind<>2)) END,
           forbid_metered=EXISTS(SELECT 1 FROM blob_owner WHERE hash=?1 AND is_video=1 AND is_sealed=0),
+          photos=(SELECT count(*) FROM blob_owner WHERE hash=?1 AND owner_kind=2 AND slot='blob'),
           priority_ts_ms=COALESCE((SELECT max(priority_ts_ms) FROM blob_owner WHERE hash=?1),0)
          WHERE hash=?1",
         [hash.as_bytes().as_slice()],
@@ -578,7 +631,7 @@ impl DeviceState {
 
     pub fn originals_not_back(&self, hashes: &[PlaintextHash]) -> Result<Vec<PlaintextHash>> {
         let mut statement = self.connection.prepare(
-            "SELECT 1 FROM blob_state WHERE hash=?1 AND tier>0 AND must_backup=1 AND source_kind=2",
+            "SELECT 1 FROM blob_state WHERE hash=?1 AND tier>0 AND must_backup=1 AND source_kind=2 AND NOT (gateway_confirmed=0 AND wait_reason=5)",
         )?;
         let mut seen = BTreeSet::new();
         let mut out = Vec::new();
@@ -588,6 +641,94 @@ impl DeviceState {
             }
         }
         Ok(out)
+    }
+
+    /// Those of `hashes` that are on neither side: the gateway was asked and this phone has none.
+    pub fn originals_absent(&self, hashes: &[PlaintextHash]) -> Result<Vec<PlaintextHash>> {
+        let mut statement = self.connection.prepare(
+            "SELECT 1 FROM blob_state WHERE hash=?1 AND tier>0 AND gateway_confirmed=0 AND source_kind=2 AND wait_reason=5",
+        )?;
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for hash in hashes {
+            if seen.insert(*hash) && statement.exists([hash.as_bytes().as_slice()])? {
+                out.push(*hash);
+            }
+        }
+        Ok(out)
+    }
+
+    fn absent(&self) -> Result<Absent> {
+        let mut absent = Absent::default();
+        let mut statement = self.connection.prepare(ABSENT_TIERS_SQL)?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let tier = absent
+                .tiers
+                .get_mut(usize::from(row.get::<_, u8>(0)?))
+                .ok_or_else(|| invariant("an invalid backup tier"))?;
+            *tier = AbsentTier {
+                total: unsigned(row.get(1)?),
+                bytes: unsigned(row.get(2)?),
+                photos: unsigned(row.get(3)?),
+                forbid_metered: unsigned(row.get(4)?),
+            };
+            absent.excluded_count += unsigned(row.get(5)?);
+            absent.excluded_bytes += unsigned(row.get(6)?);
+        }
+        if absent.excluded_count > 0 || absent.tiers[1..].iter().any(|tier| tier.total > 0) {
+            (absent.photos, absent.videos) =
+                self.connection.query_row(ABSENT_PHOTOS_SQL, [], |row| {
+                    Ok((unsigned(row.get(0)?), unsigned(row.get(1)?)))
+                })?;
+            absent.files = unsigned(
+                self.connection
+                    .query_row(ABSENT_FILES_SQL, [], |row| row.get(0))?,
+            );
+        }
+        Ok(absent)
+    }
+
+    /// Originals the backup leaves out and this phone has no copy of, before the gateway was asked.
+    pub fn excluded_unasked(&self) -> Result<Vec<(PlaintextHash, u64)>> {
+        let mut statement = self.connection.prepare(EXCLUDED_UNASKED_SQL)?;
+        Ok(statement
+            .query_map([], |row| Ok((hash_column(row, 0)?, unsigned(row.get(1)?))))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// One the gateway has stays owed to the restore, for when the member includes videos again.
+    pub fn note_excluded_asked(&self, hash: &PlaintextHash, at_gateway: bool) -> Result<()> {
+        self.connection.execute(
+            "UPDATE blob_state SET attempts=1,restore_pending=?2,wait_reason=?3 WHERE hash=?1",
+            params![
+                hash.as_bytes().as_slice(),
+                at_gateway,
+                if at_gateway { 0 } else { 5 }
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn library_read(&self) -> Result<LibraryRead> {
+        let read: i64 = self.connection.query_row(
+            "SELECT library_read FROM sync_meta WHERE id=1",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(match read {
+            0 => LibraryRead::Never,
+            1 => LibraryRead::Begun,
+            _ => LibraryRead::Whole,
+        })
+    }
+
+    pub fn set_library_read(&self, read: LibraryRead) -> Result<()> {
+        self.connection.execute(
+            "UPDATE sync_meta SET library_read=?1 WHERE id=1",
+            [read as i64],
+        )?;
+        Ok(())
     }
 
     pub fn mark_blob_confirmed(&self, hash: &PlaintextHash, confirmed: bool) -> Result<()> {
@@ -606,7 +747,7 @@ impl DeviceState {
 
     pub fn blob_status(&self) -> Result<BlobStatus> {
         let mut out = BlobStatus::default();
-        let mut statement=self.connection.prepare("SELECT tier,total,held,total_bytes,held_bytes,forbid_metered,excluded_count,excluded_bytes,os_pending,local_count,waiting_wifi,waiting_direct,waiting_cloud,waiting_unreadable FROM sync_stats ORDER BY tier")?;
+        let mut statement=self.connection.prepare("SELECT tier,total,held,total_bytes,held_bytes,forbid_metered,excluded_count,excluded_bytes,os_pending,local_count,waiting_wifi,waiting_direct,waiting_cloud,waiting_unreadable,photos,photos_held FROM sync_stats ORDER BY tier")?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let tier = usize::from(row.get::<_, u8>(0)?);
@@ -626,10 +767,12 @@ impl DeviceState {
                 waiting_direct: unsigned(row.get(11)?),
                 waiting_cloud: unsigned(row.get(12)?),
                 waiting_unreadable: unsigned(row.get(13)?),
+                photos: unsigned(row.get(14)?),
+                photos_held: unsigned(row.get(15)?),
             };
             out.excluded_count += unsigned(row.get(6)?);
             out.excluded_bytes += unsigned(row.get(7)?);
-            out.tiers[tier].oldest_pending_ms=self.connection.query_row("SELECT priority_ts_ms FROM blob_state WHERE gateway_confirmed=0 AND must_backup=1 AND tier=?1 ORDER BY priority_ts_ms,hash LIMIT 1",[tier as i64],|r|r.get(0)).optional()?;
+            out.tiers[tier].oldest_pending_ms=self.connection.query_row("SELECT priority_ts_ms FROM blob_state WHERE gateway_confirmed=0 AND must_backup=1 AND tier=?1 AND NOT (source_kind=2 AND wait_reason=5) ORDER BY priority_ts_ms,hash LIMIT 1",[tier as i64],|r|r.get(0)).optional()?;
         }
         out.discovery_pending = unsigned(self.connection.query_row(
             "SELECT CASE WHEN exclude_videos=1 THEN discovery_pending-discovery_video_pending ELSE discovery_pending END FROM sync_meta WHERE id=1",
@@ -642,6 +785,7 @@ impl DeviceState {
              FROM discovery_wait_counts WHERE is_video=0 OR (SELECT exclude_videos FROM sync_meta WHERE id=1)=0",
             [], |row| Ok((unsigned(row.get(0)?), unsigned(row.get(1)?))),
         )?;
+        out.absent = self.absent()?;
         Ok(out)
     }
 
@@ -831,12 +975,14 @@ impl DeviceState {
         chunks: &[PlaintextHash],
     ) -> Result<()> {
         let integrity = manifest_integrity(keys, hash, size, chunks);
-        self.put_blob_manifest_hashes(hash, size, chunks)?;
-        self.connection.execute(
-            "UPDATE blob_manifest_cache SET integrity_name=?2 WHERE hash=?1",
-            params![hash.as_bytes().as_slice(), integrity.as_bytes().as_slice()],
-        )?;
-        Ok(())
+        self.transaction(|state| {
+            state.put_blob_manifest_hashes(hash, size, chunks)?;
+            state.connection.execute(
+                "UPDATE blob_manifest_cache SET integrity_name=?2 WHERE hash=?1",
+                params![hash.as_bytes().as_slice(), integrity.as_bytes().as_slice()],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn put_blob_manifest(&self, manifest: &BlobManifest) -> Result<()> {
@@ -861,15 +1007,23 @@ impl DeviceState {
             return Err(invariant("a cached manifest has an invalid chunk count"));
         }
         let _memory = super::super::content::MemoryBudget::acquire(METADATA_IO_BYTES)?;
-        let tx = self.connection.unchecked_transaction()?;
+        self.transaction(|state| state.put_manifest_inner(hash, size, hashes))
+    }
+
+    fn put_manifest_inner(
+        &self,
+        hash: &PlaintextHash,
+        size: u64,
+        hashes: &[PlaintextHash],
+    ) -> Result<()> {
+        let tx = &self.connection;
         tx.execute("INSERT INTO blob_manifest_cache(hash,total_size,chunk_hashes) VALUES(?1,?2,?3) ON CONFLICT(hash) DO UPDATE SET total_size=excluded.total_size,chunk_hashes=excluded.chunk_hashes,integrity_name=NULL", params![hash.as_bytes().as_slice(),signed(size),rusqlite::blob::ZeroBlob(u64::try_from(hashes.len()*32).map_err(|_| invariant("a manifest length overflows"))?)])?;
         let rowid = tx.query_row(
             "SELECT rowid FROM blob_manifest_cache WHERE hash=?1",
             [hash.as_bytes().as_slice()],
             |row| row.get(0),
         )?;
-        write_hashes(&tx, "blob_manifest_cache", rowid, hashes)?;
-        tx.commit()?;
+        write_hashes(tx, "blob_manifest_cache", rowid, hashes)?;
         Ok(())
     }
 
@@ -1707,6 +1861,15 @@ impl DeviceState {
 
 impl DeviceState {
     pub fn retry_discovery_candidates(&self, now_ms: u64, unmetered: bool) -> Result<()> {
+        let waiting: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM discovery_candidate WHERE state=0 AND retry_after_ms>0 AND retry_after_ms<=?1)
+                 OR (?2 AND EXISTS(SELECT 1 FROM discovery_candidate WHERE state=0 AND wait_reason=2))",
+            params![signed(now_ms), unmetered],
+            |row| row.get(0),
+        )?;
+        if !waiting {
+            return Ok(());
+        }
         self.connection.execute(
             "UPDATE discovery_candidate SET wait_reason=0,retry_after_ms=0
              WHERE state=0 AND retry_after_ms>0 AND retry_after_ms<=?1",
@@ -1794,7 +1957,7 @@ impl DeviceState {
         self.transaction(|state| {
             state.connection.execute("DELETE FROM local_bytes WHERE hash=?1 AND source='store'",[hash.as_bytes().as_slice()])?;
             state.refresh_local_source(hash)?;
-            state.connection.execute("UPDATE blob_state SET wait_reason=CASE WHEN source_kind=1 THEN 4 ELSE 3 END,retry_after_ms=0 WHERE hash=?1",[hash.as_bytes().as_slice()])?;
+            state.connection.execute("UPDATE blob_state SET wait_reason=CASE WHEN source_kind=1 THEN 4 ELSE 5 END,retry_after_ms=0 WHERE hash=?1",[hash.as_bytes().as_slice()])?;
             Ok(())
         })
     }
@@ -1989,6 +2152,19 @@ fn bounded_blob(
     }
 }
 
+pub const EXCLUDED_UNASKED_SQL: &str = "SELECT hash,size FROM blob_state
+ WHERE source_kind=2 AND restore_pending=1 AND must_backup=0 AND gateway_confirmed=0 AND attempts=0 AND tier>0 ORDER BY hash LIMIT 500";
+pub const EXCLUDED_UNASKED_PAGE: usize = 500;
+pub const ABSENT_TIERS_SQL: &str =
+    "SELECT tier,sum(must_backup),sum(size*must_backup),sum(photos*must_backup),sum(forbid_metered*must_backup),
+ sum(1-must_backup),sum(size*(1-must_backup)) FROM blob_state
+ WHERE gateway_confirmed=0 AND source_kind=2 AND wait_reason=5 GROUP BY tier";
+pub const ABSENT_PHOTOS_SQL: &str = "SELECT count(*) FILTER(WHERE video=0),count(*) FILTER(WHERE video=1) FROM
+ (SELECT max(o.is_video AND o.slot='blob') video FROM blob_state b JOIN blob_owner o ON o.hash=b.hash AND o.owner_kind=2
+  WHERE b.gateway_confirmed=0 AND b.source_kind=2 AND b.wait_reason=5 AND b.tier>0 GROUP BY o.owner_id)";
+pub const ABSENT_FILES_SQL: &str = "SELECT count(*) FROM blob_state b
+ WHERE b.gateway_confirmed=0 AND b.source_kind=2 AND b.wait_reason=5 AND b.tier>0
+ AND NOT EXISTS(SELECT 1 FROM blob_owner o WHERE o.hash=b.hash AND o.owner_kind=2)";
 pub const DISCOVERY_READY_NEWEST_SQL: &str = "SELECT origin_id,external_id,version_token,media_type,is_video,size_hint,taken_at_ms,cloud_only,paired_roles,metadata_json,state,wait_reason,retry_after_ms,attempts FROM discovery_candidate WHERE state=0 AND wait_reason=0 ORDER BY taken_at_ms DESC,origin_id,external_id LIMIT ?1";
 pub const DISCOVERY_READY_OLDEST_SQL: &str = "SELECT origin_id,external_id,version_token,media_type,is_video,size_hint,taken_at_ms,cloud_only,paired_roles,metadata_json,state,wait_reason,retry_after_ms,attempts FROM discovery_candidate WHERE state=0 AND wait_reason=0 ORDER BY taken_at_ms ASC,origin_id DESC,external_id DESC LIMIT ?1";
 pub const READY_OS_NEWEST_SQL: &str = "SELECT hash,size,tier,must_backup,forbid_metered,priority_ts_ms,gateway_confirmed,source_kind,os_locator,wait_reason,retry_after_ms,attempts FROM blob_state WHERE gateway_confirmed=0 AND must_backup=1 AND wait_reason IN(0,4) AND source_kind=1 AND (EXISTS(SELECT 1 FROM blob_owner WHERE blob_owner.hash=blob_state.hash) OR NOT EXISTS(SELECT 1 FROM discovery_part WHERE discovery_part.hash=blob_state.hash)) ORDER BY tier,priority_ts_ms DESC,hash LIMIT ?1";
@@ -2090,6 +2266,14 @@ impl DeviceState {
     }
 
     pub fn remove_native_pause(&self, source_key: &str, version_token: &str) -> Result<()> {
+        let held: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM native_pause WHERE source_key=?1 AND version_token=?2)",
+            params![source_key, version_token],
+            |row| row.get(0),
+        )?;
+        if !held {
+            return Ok(());
+        }
         self.connection.execute(
             "DELETE FROM native_pause WHERE source_key=?1 AND version_token=?2",
             params![source_key, version_token],
@@ -2222,12 +2406,30 @@ impl DeviceState {
     }
 }
 
+/// A pass, a photograph on its way out and a records flush each read the catalog, and each read
+/// saved by one makes the others ask again.
+const CATALOG_READS: usize = 8;
+
 impl DeviceState {
     pub fn observe_gateway_store(
         &self,
         store: &dyn crate::backup::store::Store,
         incarnation: &[u8; 16],
     ) -> Result<bool> {
+        for _ in 0..CATALOG_READS {
+            if let Some(changed) = self.observe_catalog(store, incarnation)? {
+                return Ok(changed);
+            }
+        }
+        Err(invariant("the gateway changed during catalog verification"))
+    }
+
+    /// `None` when another reading was saved while this one was asked for: this one is dropped.
+    fn observe_catalog(
+        &self,
+        store: &dyn crate::backup::store::Store,
+        incarnation: &[u8; 16],
+    ) -> Result<Option<bool>> {
         use centraid_gateway::rules::{
             ids::{Digest, Incarnation},
             wire::CatalogVersion,
@@ -2258,11 +2460,13 @@ impl DeviceState {
             _ => None,
         };
         let Some(view) = store.catalog(known)? else {
-            return self.observe_gateway_incarnation(store.gateway_id(), incarnation);
+            return self
+                .observe_gateway_incarnation(store.gateway_id(), incarnation)
+                .map(Some);
         };
         self.transaction(|state| {
             if read_saved(state)? != saved {
-                return Err(invariant("the gateway changed during catalog verification"));
+                return Ok(None);
             }
             let changed=if known.is_some() && view.agrees {
                 state.connection.execute("UPDATE gateway SET incarnation=?2 WHERE gateway_id=?1",params![store.gateway_id(),incarnation.as_slice()])?;
@@ -2276,7 +2480,7 @@ impl DeviceState {
             };
             state.connection.execute("UPDATE gateway SET catalog_id=?2,catalog_sequence=?3,catalog_hash=?4 WHERE gateway_id=?1",
                 params![store.gateway_id(),view.version.id.as_bytes(),signed(view.version.sequence),view.version.hash.as_bytes()])?;
-            Ok(changed)
+            Ok(Some(changed))
         })
     }
 

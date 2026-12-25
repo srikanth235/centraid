@@ -41,8 +41,8 @@ destination="platform=iOS Simulator,id=$simulator"
 # WHAT THE APP LEFT IN ITS DOCUMENTS, for the log: the vaults the shelf adopted or founded.
 documents_listing() {
   local container
-  if container="$(xcrun simctl get_app_container "$simulator" dev.centraid.Centraid data 2>/dev/null)"; then
-    echo "==> documents of dev.centraid.Centraid"
+  if container="$(xcrun simctl get_app_container "$simulator" org.centraid.Centraid data 2>/dev/null)"; then
+    echo "==> documents of org.centraid.Centraid"
     (cd "$container" && find Documents -maxdepth 3 -not -name '*.sqlite3-*') | sed -n '1,60p'
   fi
 }
@@ -74,8 +74,8 @@ fi
 while xcrun simctl list devices | grep "$simulator" | grep -q 'Shutting Down'; do sleep 2; done
 xcrun simctl boot "$simulator" 2>/dev/null || true
 xcrun simctl bootstatus "$simulator" -b >/dev/null
-xcrun simctl terminate "$simulator" dev.centraid.Centraid || true
-xcrun simctl uninstall "$simulator" dev.centraid.Centraid || true
+xcrun simctl terminate "$simulator" org.centraid.Centraid || true
+xcrun simctl uninstall "$simulator" org.centraid.Centraid || true
 xcrun simctl install "$simulator" "$artifacts/app-derived-data/Build/Products/Debug-iphonesimulator/Centraid.app"
 # `demo-vault.sh ios` seeds the throwaway vaults, places them in the app's data
 # container on this simulator, and prints the demo seed the Locker opens under;
@@ -86,9 +86,10 @@ CENTRAID_SIMULATOR="$simulator" CENTRAID_DEMO_DIR="$staging" \
   bash "$root/mobile/scripts/demo-vault.sh" ios 2>&1 | tee "$seed_log"
 CENTRAID_DEV_SEED="$(sed -n 's/^CENTRAID_DEMO_SEED=//p' "$seed_log")"
 test -n "$CENTRAID_DEV_SEED"
-container="$(xcrun simctl get_app_container "$simulator" dev.centraid.Centraid data)"
-test -f "$container/Documents/demo-vault/vault.db" || { echo "error: demo vault was not placed in the app container" >&2; exit 1; }
-xcrun simctl terminate "$simulator" dev.centraid.Centraid || true
+demo_home="$(sed -n 's/^CENTRAID_DEMO_HOME=//p' "$seed_log")"
+container="$(xcrun simctl get_app_container "$simulator" org.centraid.Centraid data)"
+test -f "$container/Documents/$demo_home/vault.db" || { echo "error: demo vault was not placed in the app container" >&2; exit 1; }
+xcrun simctl terminate "$simulator" org.centraid.Centraid || true
 documents_listing
 ui_status=0
 mkdir -p "$artifacts/screenshots/pages"

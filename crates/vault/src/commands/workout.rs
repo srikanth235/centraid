@@ -23,10 +23,10 @@ use serde_json::{Map, Value as Json};
 use crate::commands::edge::{self, Extras};
 use crate::commands::entity::{self, STALE_GUARD, lookup_live, require, with_rev};
 use crate::commands::follow::{Gone, Match, OriginRow, SystemMap, canonical_instants};
-use crate::commands::tag::ensure_concept;
+use crate::commands::tag::{ensure_concept, find_concept};
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::{Result, VaultError};
-use crate::model::{Kind, Rel};
+use crate::model::{Kind, Rel, fold_label};
 
 /// The most a workout's own words may weigh: a size budget, the command's on purpose (a column's
 /// CHECK would have to be migrated to tune it).
@@ -78,7 +78,7 @@ pub const MAP: SystemMap = SystemMap {
     founds: None,
     shape,
     settle: nothing_to_settle,
-    named: nothing_to_settle,
+    added: None,
 };
 
 fn no_defaults(
@@ -116,7 +116,7 @@ fn shape(
     fields.entry("title").or_insert_with(|| Json::String(named));
     fields.insert("type_id".to_owned(), Json::String(kind));
     if !fields.contains_key("starts") {
-        return Err("a workout states when it started".to_owned());
+        return Err("Choose when the workout started.".to_owned());
     }
     canonical_instants(fields, &["starts", "ends"]);
     for name in ["starts", "ends"] {
@@ -138,7 +138,7 @@ fn shape(
         fields.get("ends").and_then(Json::as_str),
     ) && ends < starts
     {
-        return Err("a workout cannot end before it starts".to_owned());
+        return Err("A workout can’t end before it starts.".to_owned());
     }
     if fields.get("offset_min").is_some_and(Json::is_null) {
         fields.remove("offset_min");
@@ -204,7 +204,9 @@ fn with_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(None);
     };
     if people.len() > MAX_WITH {
-        return Ok(Some(format!("a workout is with at most {MAX_WITH} people")));
+        return Ok(Some(format!(
+            "Choose at most {MAX_WITH} people for a workout."
+        )));
     }
     for person in people.iter().filter_map(Json::as_str) {
         match lookup_live(ctx.connection(), person)? {
@@ -224,12 +226,8 @@ fn with_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 
 fn notes_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
     let notes = ctx.optional_str("notes")?;
-    (notes.len() > NOTES_BUDGET_BYTES).then(|| {
-        format!(
-            "Those notes are {} bytes, over the {NOTES_BUDGET_BYTES}-byte budget for a workout.",
-            notes.len()
-        )
-    })
+    (notes.len() > NOTES_BUDGET_BYTES)
+        .then(|| "Those notes are too long. Shorten them and try again.".to_owned())
 }
 
 fn pre_log(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -241,7 +239,7 @@ fn pre_log(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(ends) = ctx.optional_str("ends") {
         match instant(connection, ends)? {
             Ok(ends) if ends < starts => {
-                return Ok(Some("A workout cannot end before it starts.".to_owned()));
+                return Ok(Some("A workout can’t end before it starts.".to_owned()));
             }
             Ok(_) => {}
             Err(sentence) => return Ok(Some(sentence)),
@@ -391,7 +389,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .and_then(Json::as_str)
         .is_some_and(|title| title.trim().is_empty())
     {
-        return Ok(Some("A workout's title cannot be blank.".to_owned()));
+        return Ok(Some("Enter a title for the workout.".to_owned()));
     }
     // NOTHING HERE REFUSES A FOLLOWED WORKOUT (L6): the merge keeps the member's figure.
     let (starts, ends): (String, Option<String>) = connection.query_row(
@@ -421,7 +419,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         None => ends,
     };
     if ends.is_some_and(|ends| ends < starts) {
-        return Ok(Some("A workout cannot end before it starts.".to_owned()));
+        return Ok(Some("A workout can’t end before it starts.".to_owned()));
     }
     if let Some(place) = ctx.optional_str("place_id")
         && let Some(sentence) = place_refusal(connection, place)?
@@ -780,8 +778,26 @@ pub fn followed_by(connection: &rusqlite::Connection, id: &str) -> Result<Option
         .optional()?)
 }
 
+fn pre_new_kind(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let title = ctx.required_str("title")?;
+    if fold_label(title).is_empty() {
+        return Ok(Some("A workout kind needs a name.".to_owned()));
+    }
+    Ok(find_concept(ctx.connection(), Kind::WorkoutKind, title)?
+        .map(|_| "There’s already a workout kind with that name.".to_owned()))
+}
+
+fn add_kind(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let id = ensure_concept(ctx, Kind::WorkoutKind, ctx.required_str("title")?)?;
+    Ok(serde_json::json!({ "id": id }))
+}
+
 #[must_use]
 pub fn definitions() -> Vec<CommandDefinition> {
+    const NEW_KIND: &[CommandCondition] = &[CommandCondition {
+        predicate: "workout_kind_is_new_and_named",
+        check: pre_new_kind,
+    }];
     const LOG: &[CommandCondition] = &[CommandCondition {
         predicate: "a_workout_starts_on_a_day_and_does_not_end_before_in_a_place_with_people",
         check: pre_log,
@@ -863,6 +879,21 @@ pub fn definitions() -> Vec<CommandDefinition> {
             Idempotency::Idempotent,
             EDIT,
             edit,
+        ),
+        CommandDefinition::plain(
+            "workout_kind.add",
+            "workout_kind",
+            r#"{
+              "type": "object",
+              "required": ["title"],
+              "additionalProperties": false,
+              "properties": {
+                "title": { "type": "string", "minLength": 1, "maxLength": 40 }
+              }
+            }"#,
+            Idempotency::Once,
+            NEW_KIND,
+            add_kind,
         ),
     ]
 }

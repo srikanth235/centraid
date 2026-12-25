@@ -239,7 +239,14 @@ impl Vault {
             return Ok(());
         }
         Err(VaultError::Invariant {
-            context: format!("{what}: {}", outcome.reason.clone().unwrap_or_default()),
+            context: format!(
+                "{what}: {}",
+                outcome
+                    .detail
+                    .as_ref()
+                    .or(outcome.reason.as_ref())
+                    .map_or("", String::as_str)
+            ),
         })
     }
 

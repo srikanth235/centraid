@@ -620,3 +620,72 @@ fn separate_picks_with_the_same_spelling_survive_edits_and_unlink_independently(
     w.ok("link.remove_mention", json!({"source":note,"target":a}));
     assert_eq!(picks(), vec![Some(b)]);
 }
+
+#[test]
+fn a_link_follows_its_note_through_trash_and_back_whatever_is_edited_meanwhile() {
+    let w = World::new("mention_trash_follows");
+    let plan = id_of(
+        &w.ok("note.create", json!({ "title": "Old plan", "body": "x" })),
+        "id",
+    );
+    let note = id_of(
+        &w.ok(
+            "note.create",
+            json!({ "title": "Trip", "body": "See [[Old plan]]" }),
+        ),
+        "id",
+    );
+    let points_at = |w: &World| -> Vec<Option<String>> {
+        let mut found: Vec<_> = rows(w, &note).into_iter().map(|row| row.2).collect();
+        found.sort();
+        found
+    };
+    assert_eq!(points_at(&w), [Some(plan.clone())]);
+
+    w.ok("entity.trash", json!({ "ids": [&plan] }));
+    w.ok(
+        "note.edit",
+        json!({ "id": &note, "body": "- [x] See [[Old plan]]" }),
+    );
+    assert_eq!(points_at(&w), [Some(plan.clone())], "an edit keeps it");
+
+    w.ok("entity.restore", json!({ "ids": [&plan] }));
+    assert_eq!(points_at(&w), [Some(plan.clone())]);
+
+    w.ok("entity.trash", json!({ "ids": [&plan] }));
+    let again = id_of(
+        &w.ok("note.create", json!({ "title": "Old plan", "body": "y" })),
+        "id",
+    );
+    let mut both = vec![Some(plan.clone()), Some(again)];
+    both.sort();
+    assert_eq!(points_at(&w), both, "a new note of the name takes the link");
+}
+
+#[test]
+fn a_link_typed_while_its_note_is_in_trash_is_mended_by_the_restore() {
+    let w = World::new("mention_restore_mends");
+    let plan = id_of(
+        &w.ok("note.create", json!({ "title": "Old plan", "body": "x" })),
+        "id",
+    );
+    w.ok("entity.trash", json!({ "ids": [&plan] }));
+    let note = id_of(
+        &w.ok(
+            "note.create",
+            json!({ "title": "Trip", "body": "See [[old plan]]" }),
+        ),
+        "id",
+    );
+    let version =
+        |w: &World| w.one::<i64>("SELECT edit_version FROM entity WHERE id = ?1", &[&note]);
+    let before = version(&w);
+    assert_eq!(rows(&w, &note)[0].2, None);
+    w.ok("entity.restore", json!({ "ids": [&plan] }));
+    assert_eq!(rows(&w, &note)[0].2, Some(plan));
+    assert_eq!(
+        version(&w),
+        before,
+        "the note that holds the link is not edited"
+    );
+}

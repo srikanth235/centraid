@@ -275,7 +275,8 @@ pub(crate) fn forget_running(kept: &Path) {
     mark_running(kept, false);
 }
 
-/// [`recover`] for the launch: a swap this process is still running is left alone.
+/// [`recover`] for the launch: a swap this process is still running is left alone. The restored
+/// copy a cut-short swap never placed goes: nothing will place it now, and it is a vault's size.
 ///
 /// # Errors
 /// As [`recover`]. The caller must then neither open, found nor clear away this vault.
@@ -283,7 +284,15 @@ pub(crate) fn recover_at_launch(kept: &Path) -> Result<()> {
     if running(kept) {
         return Ok(());
     }
-    recover(kept)
+    let cut_short = matches!(
+        read_journal(kept)?,
+        Some((State::Aside | State::Placed, _, _))
+    );
+    recover(kept)?;
+    if cut_short {
+        super::restore::discard_unplaced(kept);
+    }
+    Ok(())
 }
 
 /// Set the vault at `kept`, its ledger and its index aside, after putting right any swap that
@@ -433,6 +442,23 @@ mod tests {
         let (dir, kept, before) = started();
         begin(&kept).expect("begins");
         recover(&kept).expect("recovers");
+        assert_eq!(snapshot(dir.path()), before);
+    }
+
+    #[test]
+    fn the_launch_after_a_kill_keeps_no_restored_copy_that_was_never_placed() {
+        let (dir, kept, before) = started();
+        lay(
+            dir.path(),
+            &[
+                ("vault.db.restoring", b"restored vault"),
+                ("vault.db.state.db", b"its ledger"),
+            ],
+        );
+        begin(&kept).expect("begins");
+        assert!(dir.path().join("vault.db.restoring").exists());
+        forget_running(&kept);
+        recover_at_launch(&kept).expect("recovers");
         assert_eq!(snapshot(dir.path()), before);
     }
 

@@ -24,18 +24,30 @@ use crate::strings::{Locale, fill, pairing as words, shared};
 
 /// The tag the pairing's off-thread answer comes back under.
 pub(super) const PAIR_TAG: &str = "pair";
+/// The tag "They don’t match" comes back under.
+pub(super) const FORGET_TAG: &str = "pair.forget";
 
 /// What the shell is told once a pairing landed, so the Backup screen reads the
 /// new destination at once.
 pub const ANNOUNCE_PAIRED: &str = "backup.destinations";
 
 #[must_use]
-pub fn build(_route: &wire::Route, secrets: &VaultSecrets) -> Option<Box<dyn Screen>> {
+pub fn build(route: &wire::Route, secrets: &VaultSecrets) -> Option<Box<dyn Screen>> {
+    let args = match &route.args {
+        Some(wire::route::Args::PairLaptop(args)) => *args,
+        _ => wire::PairLaptopRoute::default(),
+    };
     Some(Box::new(Laptop {
         secrets: secrets.clone(),
+        guide: args.guide,
+        from_backup: args.guide,
+        from_settings: args.from_settings,
         ..Laptop::default()
     }))
 }
+
+/// Numbers every attempt of this process, so a stop never ends another screen's.
+static ATTEMPTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// The pairing code's secret is spent on first use, and the code is still never
 /// printed: this type has no `Debug`.
@@ -61,6 +73,19 @@ struct Laptop {
     /// scan and no Try again.
     barred: bool,
     finished: bool,
+    /// The code field is out.
+    typing: bool,
+    /// The setup guide stands over the page.
+    guide: bool,
+    /// The guide is what Backup opened, so leaving the guide leaves the page.
+    from_backup: bool,
+    from_settings: bool,
+    /// The attempt in hand, for the core to stop.
+    attempt: u64,
+    /// Cancel was pressed and the core has not answered yet.
+    stopping: bool,
+    /// "They don’t match" is being acted on.
+    forgetting: bool,
 }
 
 impl Default for Laptop {
@@ -77,6 +102,13 @@ impl Default for Laptop {
             rekey: false,
             barred: false,
             finished: false,
+            typing: false,
+            guide: false,
+            from_backup: false,
+            from_settings: false,
+            attempt: 0,
+            stopping: false,
+            forgetting: false,
         }
     }
 }
@@ -100,7 +132,7 @@ pub fn ticket_of(payload: &str) -> String {
 /// THE CODE AS THE CORE WILL READ IT: 8 letters and numbers, spaces and a hyphen dropped.
 /// Which 8 characters are a real code is the core's to judge; this only tells a code from
 /// something else a member pasted, so no sentence has to name the wrong form's contents.
-fn code_of(typed: &str) -> Option<String> {
+pub(crate) fn code_of(typed: &str) -> Option<String> {
     let kept: Vec<char> = typed
         .chars()
         .filter(|c| *c != '-' && !c.is_whitespace())
@@ -117,7 +149,7 @@ fn code_of(typed: &str) -> Option<String> {
 /// THE CODE AS IT IS TYPED: upper case, `O` read as `0` and `I`/`L` as `1`, anything outside the
 /// Crockford alphabet dropped, at most 8 characters, a hyphen after the fourth. The core reads the
 /// same forgiveness (`ShortCode::parse`); this only keeps the field looking like `XXXX-XXXX`.
-fn code_shown(typed: &str) -> String {
+pub(crate) fn code_shown(typed: &str) -> String {
     let mut shown = String::with_capacity(9);
     let mut count = 0;
     for c in typed.chars().map(|c| c.to_ascii_uppercase()) {
@@ -142,7 +174,7 @@ fn code_shown(typed: &str) -> String {
 }
 
 /// The full pairing text is a JSON object; a pasted one is paired at once.
-fn is_text(typed: &str) -> bool {
+pub(crate) fn is_text(typed: &str) -> bool {
     let text = ticket_of(typed);
     text.starts_with('{') && text.ends_with('}')
 }
@@ -208,9 +240,30 @@ impl Laptop {
 
     fn send(&mut self, ctx: &Ctx, source: Source) {
         self.phase = Phase::Pairing;
+        self.stopping = false;
+        self.attempt = ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.notice.clear();
-        door::pair(ctx, &source, Vec::new());
+        door::pair(ctx, self.attempt, &source, Vec::new());
         self.source = Some(source);
+    }
+
+    /// Cancel while pairing: the page stays until the core has answered, because a code already
+    /// sent may still land, and a pairing the member never compared must not.
+    fn stop(&mut self, ctx: &Ctx) {
+        if std::mem::replace(&mut self.stopping, true) {
+            return;
+        }
+        if self.grants.take().is_some() {
+            self.stopped();
+        } else {
+            let _ = ctx.vault(door::stop(self.attempt));
+        }
+    }
+
+    fn stopped(&mut self) {
+        self.phase = Phase::Waiting;
+        self.stopping = false;
+        self.notice.clear();
     }
 
     fn answered(&mut self, ctx: &Ctx, locale: Locale, verdict: Verdict) -> Vec<wire::Effect> {
@@ -218,6 +271,14 @@ impl Laptop {
             return Vec::new();
         }
         match verdict {
+            Verdict::Refused(Refusal::Stopped) => {
+                self.stopped();
+                Vec::new()
+            }
+            Verdict::Prepare(_) if self.stopping => {
+                self.stopped();
+                Vec::new()
+            }
             Verdict::Prepare(tokens) => {
                 let grants = secrets::GrantStorage::new(tokens);
                 let effect = grants.effect();
@@ -228,11 +289,11 @@ impl Laptop {
             // not take wants a new code, not a gateway woken up.
             Verdict::Refused(because) => {
                 self.phase = Phase::Failed;
+                self.stopping = false;
                 self.notice = match because {
-                    Refusal::Unreachable => words::unreachable(locale),
+                    Refusal::Unreachable | Refusal::Stopped => words::unreachable(locale),
                     Refusal::NotACode => words::not_a_code(locale),
                     Refusal::NotTaken => words::not_taken(locale),
-                    Refusal::Expired => words::expired(locale),
                     Refusal::NotFound => words::not_found(locale),
                     Refusal::Moved => words::moved(locale),
                 };
@@ -241,14 +302,6 @@ impl Laptop {
                 // a fresh code, is answered the same way. The screen says so
                 // and offers nothing to retry.
                 self.barred = because == Refusal::Moved;
-                // A CODE THAT CANNOT WORK AGAIN IS CLEARED, so the field is ready for the new one;
-                // a code with a typo, or a gateway that was asleep, keeps what was typed.
-                if matches!(
-                    because,
-                    Refusal::Expired | Refusal::NotFound | Refusal::NotTaken
-                ) {
-                    self.code.clear();
-                }
                 Vec::new()
             }
             // A PAIRING WITH NOTHING TO COMPARE IS NOT ONE A MEMBER CAN CHECK,
@@ -261,6 +314,7 @@ impl Laptop {
                     Vec::new()
                 } else {
                     self.phase = Phase::Paired;
+                    self.stopping = false;
                     self.code.clear();
                     self.source = None;
                     // THE TOKEN IS KEPT IN THE DEVICE STORE (E12): the core holds it in memory only,
@@ -284,20 +338,100 @@ impl Laptop {
         }
     }
 
-    fn primary(&mut self, ctx: &Ctx) {
+    fn scan(ctx: &Ctx) -> Vec<wire::Effect> {
+        vec![wire::Effect {
+            kind: Some(wire::effect::Kind::ScanCode(wire::ScanCode {
+                photo_label: words::photo(ctx.locale()),
+            })),
+        }]
+    }
+
+    /// "They don’t match": the pairing is forgotten, and revoked on the device when it answers.
+    fn mismatch(&mut self, ctx: &Ctx) {
+        if self.phase != Phase::Paired || self.forgetting {
+            return;
+        }
+        if let Some(answer) = &self.answer {
+            self.forgetting = true;
+            self.notice.clear();
+            door::forget(ctx, &answer.gateway_id);
+        }
+    }
+
+    fn forgot(&mut self, ctx: &Ctx, forgot: &door::Forgot) -> Vec<wire::Effect> {
+        if !std::mem::take(&mut self.forgetting) {
+            return Vec::new();
+        }
+        let locale = ctx.locale();
+        if !forgot.forgotten {
+            self.notice = words::mismatch_failed(locale);
+            return Vec::new();
+        }
+        self.phase = Phase::Mismatch;
+        self.answer = None;
+        self.notice = if forgot.revoked {
+            words::mismatch_body(locale)
+        } else {
+            words::mismatch_unrevoked(locale)
+        };
+        let mut effects = vec![announce(ANNOUNCE_PAIRED)];
+        if let Some((vault_id, gateway_id)) = &forgot.forget_token {
+            let ops = self.secrets.token_delete(vault_id, gateway_id);
+            if !ops.is_empty() {
+                self.writes.clone_from(&ops);
+                effects.push(secrets::effect(ops));
+            }
+        }
+        effects
+    }
+
+    fn primary(&mut self, ctx: &Ctx) -> Vec<wire::Effect> {
+        if self.guide {
+            self.guide = false;
+            self.from_backup = false;
+            return Vec::new();
+        }
         match self.phase {
             // A BARRED REFUSAL'S ONE KEY IS DONE: pairing again would be
             // refused the same way, so there is nothing to send.
             Phase::Waiting | Phase::Failed => {
                 if self.barred {
                     self.finished = true;
-                } else {
+                } else if self.typing {
                     self.pair(ctx);
+                } else {
+                    return Self::scan(ctx);
                 }
             }
-            Phase::Paired | Phase::NeedsWords => self.finished = true,
+            Phase::Paired if !self.forgetting => {
+                self.finished = true;
+                if let Some(answer) = &self.answer {
+                    ctx.post(
+                        crate::backup::HOME,
+                        wire::ScreenEvent {
+                            kind: Some(wire::screen_event::Kind::BackupHome(
+                                wire::BackupHomeEvent {
+                                    kind: Some(wire::backup_home_event::Kind::Paired(
+                                        wire::backup_home_event::Paired {
+                                            label: device_label(ctx.locale(), answer),
+                                            from_settings: self.from_settings,
+                                        },
+                                    )),
+                                },
+                            )),
+                        },
+                    );
+                }
+            }
+            Phase::NeedsWords => self.finished = true,
+            Phase::Mismatch => {
+                self.phase = Phase::Waiting;
+                self.notice.clear();
+                self.typing = false;
+            }
             _ => {}
         }
+        Vec::new()
     }
 
     fn typed(&mut self, ctx: &Ctx, text: String) {
@@ -356,15 +490,14 @@ impl Screen for Laptop {
                 Some(P::Typed(typed)) => self.typed(ctx, typed.text),
                 // `ScanTapped` is an intent: the shell reads a code, and the
                 // machine moves only on what comes back.
-                Some(P::Scan(_)) if self.waiting() => {
-                    return vec![wire::Effect {
-                        kind: Some(wire::effect::Kind::ScanCode(wire::ScanCode {
-                            photo_label: words::photo(ctx.locale()),
-                        })),
-                    }];
-                }
-                Some(P::Primary(_)) => self.primary(ctx),
-                Some(P::Secondary(_)) if self.phase != Phase::Pairing => self.finished = true,
+                Some(P::Scan(_)) if self.waiting() => return Self::scan(ctx),
+                Some(P::Primary(_)) => return self.primary(ctx),
+                Some(P::Setup(_)) if self.waiting() => self.guide = true,
+                Some(P::TypeInstead(_)) if self.waiting() => self.typing = true,
+                Some(P::Mismatched(_)) => self.mismatch(ctx),
+                Some(P::Secondary(_)) if self.guide && !self.from_backup => self.guide = false,
+                Some(P::Secondary(_)) if self.phase == Phase::Pairing => self.stop(ctx),
+                Some(P::Secondary(_)) if self.phase != Phase::Paired => self.finished = true,
                 // `WordsTapped` IS AN INTENT: the words screen opens for a re-key
                 // in this screen's place (in pairing's terms), so the pairing is
                 // done. It is heard only where the door was drawn.
@@ -389,7 +522,7 @@ impl Screen for Laptop {
                         secrets::GrantStep::Store(ops) => return vec![secrets::effect(ops)],
                         secrets::GrantStep::Ready(tokens) => {
                             if let Some(source) = &self.source {
-                                door::pair(ctx, source, tokens);
+                                door::pair(ctx, self.attempt, source, tokens);
                             }
                         }
                         secrets::GrantStep::Failed => {
@@ -414,12 +547,21 @@ impl Screen for Laptop {
                 // A scan the member backed out of, or the camera refused, is
                 // nothing to say: the paste field is still there.
             }
+            Some(E::OffThreadDone(done)) if done.tag == FORGET_TAG => {
+                return self.forgot(ctx, &door::forgot(&done));
+            }
             Some(E::OffThreadDone(done)) if done.tag == PAIR_TAG => {
                 return self.answered(ctx, ctx.locale(), door::verdict(&done));
             }
             _ => {}
         }
         Vec::new()
+    }
+
+    fn closing(&mut self, core: &dyn centraid_core::screens::ScreenCtx) {
+        if self.phase == Phase::Pairing {
+            let _ = core.vault(door::stop(self.attempt));
+        }
     }
 
     fn view(&self, ctx: &Ctx) -> wire::ViewState {
@@ -435,6 +577,7 @@ impl Laptop {
         let phase = self.phase;
         let title = match phase {
             Phase::Paired => words::paired_title(locale),
+            Phase::Mismatch => words::mismatch_title(locale),
             // "Your words come first" only where words ARE the way out (the
             // re-key door); no vault keeps the screen's own title over its one
             // sentence.
@@ -442,25 +585,33 @@ impl Laptop {
             _ => words::title(locale),
         };
         let barred = self.barred && phase == Phase::Failed;
+        let entering = matches!(phase, Phase::Waiting | Phase::Failed) && !barred;
+        // THE CODE FIELD IS OUT once asked for, and after any failure; a pairing leaves the page as it
+        // was, so nothing jumps when it ends.
+        let standing = entering || phase == Phase::Pairing;
+        let field = standing && (self.typing || phase == Phase::Failed);
         let body = match phase {
-            // A BARRED REFUSAL IS ITS NOTICE ALONE: the instruction to paste a
-            // code would be asking for what cannot work.
-            Phase::Failed if barred => String::new(),
-            Phase::Failed | Phase::Waiting => words::ask(locale),
+            _ if field => words::ask_typed(locale),
+            _ if standing => words::ask(locale),
             Phase::Paired => self
                 .answer
                 .as_ref()
                 .map_or_else(String::new, |answer| paired_line(locale, answer)),
             _ => String::new(),
         };
-        let entering = matches!(phase, Phase::Waiting | Phase::Failed) && !barred;
         let primary = match phase {
-            Phase::Waiting | Phase::Failed if !barred => words::primary(locale),
-            // THE ACTION THAT CAN SUCCEED, OR NONE (#1080 receipt, "for the
-            // owner"): Try again under a refusal no retry changes is a key that
-            // does nothing, so a barred refusal closes instead.
-            Phase::Failed if barred => shared::kit_done(locale),
-            Phase::Paired | Phase::NeedsWords => shared::kit_done(locale),
+            Phase::Waiting | Phase::Failed if !barred => {
+                if field {
+                    words::primary(locale)
+                } else {
+                    words::scan(locale)
+                }
+            }
+            // A BARRED REFUSAL CLOSES: no retry would change the answer.
+            Phase::Failed => shared::kit_done(locale),
+            Phase::Paired => words::they_match(locale),
+            Phase::NeedsWords => shared::kit_done(locale),
+            Phase::Mismatch => shared::kit_retry(locale),
             _ => String::new(),
         };
         let accessibility_label = [title.as_str(), self.notice.as_str()]
@@ -469,41 +620,52 @@ impl Laptop {
             .copied()
             .collect::<Vec<_>>()
             .join(". ");
+        let paired = match (&phase, &self.answer) {
+            (Phase::Paired, Some(answer)) => Some(answer),
+            _ => None,
+        };
         wire::PairLaptopState {
-            joined: (phase == Phase::Paired)
-                .then(|| crate::room::blocks::courtyard(crate::room::blocks::ROOM_B, 0)),
-            joined_device: match (&phase, &self.answer) {
-                (Phase::Paired, Some(answer)) => device_label(locale, answer),
-                _ => String::new(),
-            },
+            joined: paired.map(|_| crate::room::blocks::courtyard(crate::room::blocks::ROOM_B, 0)),
+            joined_device: paired.map_or_else(String::new, |answer| device_label(locale, answer)),
             phase: phase as i32,
             title,
             body,
-            after_command: if entering {
-                words::ask_after(locale)
-            } else {
-                String::new()
-            },
-            code_slots: if entering { 8 } else { 0 },
-            payload: if entering {
+            code_slots: if field { 8 } else { 0 },
+            payload: if field {
                 self.code.clone()
             } else {
                 String::new()
             },
-            payload_label: if entering {
+            payload_label: if field {
                 words::paste_label(locale)
             } else {
                 String::new()
             },
-            payload_placeholder: if entering {
+            payload_placeholder: if field {
                 words::code_example(locale)
             } else {
                 String::new()
             },
             // ONE SCAN, ON EVERY PHONE: the camera, which offers a photo too;
             // without one (the simulator), the photo picker.
-            scan_label: if entering {
+            scan_label: if field && entering {
                 words::scan(locale)
+            } else {
+                String::new()
+            },
+            type_label: if entering && !field {
+                words::type_instead(locale)
+            } else {
+                String::new()
+            },
+            setup_label: if entering {
+                words::setup_row(locale)
+            } else {
+                String::new()
+            },
+            guide: (self.guide && entering).then(|| super::guide(locale)),
+            reject_label: if paired.is_some() {
+                words::they_differ(locale)
             } else {
                 String::new()
             },
@@ -516,47 +678,50 @@ impl Laptop {
                 String::new()
             },
             notice: self.notice.clone(),
-            primary_enabled: if entering {
+            primary_enabled: if field && entering {
                 code_of(&self.code).is_some()
             } else {
-                !primary.is_empty()
+                !primary.is_empty() && !self.forgetting
             },
             primary_label: primary,
-            secondary_label: if entering {
+            secondary_label: if entering
+                || phase == Phase::Mismatch
+                || (phase == Phase::Pairing && !self.stopping)
+            {
                 shared::kit_cancel(locale)
             } else {
                 String::new()
             },
-            progress: if phase == Phase::Pairing {
+            progress: if self.stopping {
+                words::stopping(locale)
+            } else if phase == Phase::Pairing {
                 words::pairing(locale)
+            } else if self.forgetting {
+                words::forgetting(locale)
             } else {
                 String::new()
             },
-            safety_number: match (&phase, &self.answer) {
-                (Phase::Paired, Some(answer)) => answer.safety_number.clone(),
-                _ => String::new(),
-            },
+            safety_number: paired.map_or_else(String::new, |answer| answer.safety_number.clone()),
             accessibility_label,
             finished: self.finished,
-            command: if entering {
+            command: if standing {
                 COMMAND.to_owned()
             } else {
                 String::new()
             },
-            safety_groups: match (&phase, &self.answer) {
-                (Phase::Paired, Some(answer)) => answer
+            safety_groups: paired.map_or_else(Vec::new, |answer| {
+                answer
                     .safety_number
                     .split_whitespace()
                     .map(str::to_owned)
-                    .collect(),
-                _ => Vec::new(),
-            },
-            safety_label: if phase == Phase::Paired {
+                    .collect()
+            }),
+            safety_label: if paired.is_some() {
                 words::safety_label(locale)
             } else {
                 String::new()
             },
-            safety_hint: if phase == Phase::Paired {
+            safety_hint: if paired.is_some() {
                 words::safety_hint(locale)
             } else {
                 String::new()

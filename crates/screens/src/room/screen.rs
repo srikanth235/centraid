@@ -5,7 +5,7 @@ use centraid_domain::read::{Answer, Args, RELOAD_CAP, Read, ReadContext, ReadDec
 use std::collections::BTreeSet;
 
 use super::door::Door;
-use super::selector::Sel;
+use super::selector::{Act, Sel};
 use super::ui::Ui;
 use crate::strings::{Locale, shared};
 
@@ -32,10 +32,30 @@ pub enum Nav {
     Stay,
     Push(String),
     Ask(String),
+    /// Ask whether an odd value is right, over this room; "Save anyway" runs the tag.
+    Sure(Sure),
     Pop,
+    /// Pop, and tell the room under it what the member chose here (`RoomScreen::on_answer`).
+    Answer(String),
+    /// Pop, and close the rooms under it that belong to the record with this id.
+    Leave(String),
     Replace(String),
     /// The room on top is replaced by this one and nothing else changes: the rooms under it stay.
     Swap(String),
+    /// Swap for a room opened from Home's plus: what it saves closes it onto Home, and `words` go
+    /// into its main field ([`RoomScreen::take_words`]).
+    Add {
+        route: String,
+        words: Option<String>,
+    },
+}
+
+/// The question asked of an odd value, and the tag "Save anyway" sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sure {
+    pub title: String,
+    pub body: String,
+    pub anyway: String,
 }
 
 /// What the status line says after an event.
@@ -55,6 +75,16 @@ pub struct Outcome {
     pub status: Option<Status>,
     /// A job for the shell and the tag its answer comes back under (`RoomScreen::on`, `Input::Effect`).
     pub effect: Option<(String, wire::shell_effect::Kind)>,
+    pub offer: Option<Offer>,
+}
+
+/// What a message offers in the place of its Undo. Taking it up first takes back what the message
+/// tells of, so `acts` say the whole and one Undo covers all of it.
+#[derive(Debug, Clone)]
+pub struct Offer {
+    pub label: String,
+    pub acts: Vec<Act>,
+    pub done: String,
 }
 
 impl Outcome {
@@ -77,8 +107,7 @@ impl Outcome {
     pub fn push(key: &str) -> Self {
         Self {
             nav: Nav::Push(key.to_owned()),
-            status: None,
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -86,8 +115,7 @@ impl Outcome {
     pub fn replace(key: &str) -> Self {
         Self {
             nav: Nav::Replace(key.to_owned()),
-            status: None,
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -95,8 +123,7 @@ impl Outcome {
     pub fn swap(key: &str) -> Self {
         Self {
             nav: Nav::Swap(key.to_owned()),
-            status: None,
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -104,8 +131,15 @@ impl Outcome {
     pub fn pop() -> Self {
         Self {
             nav: Nav::Pop,
-            status: None,
-            effect: None,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn answer(answer: &str) -> Self {
+        Self {
+            nav: Nav::Answer(answer.to_owned()),
+            ..Self::default()
         }
     }
 
@@ -119,7 +153,7 @@ impl Outcome {
                 refused: false,
                 seq: 0,
             }),
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -133,7 +167,7 @@ impl Outcome {
                 refused: false,
                 seq: 0,
             }),
-            effect: None,
+            ..Self::default()
         }
     }
 
@@ -147,7 +181,7 @@ impl Outcome {
                 refused: true,
                 seq: 0,
             }),
-            effect: None,
+            ..Self::default()
         }
     }
 }
@@ -165,6 +199,19 @@ pub struct Build<'a> {
     reads: ReadContext,
     watched: std::collections::BTreeSet<&'static str>,
     read_failed: bool,
+    clocks: Vec<Clock>,
+}
+
+/// Says one time on a built room again, as of the door's now.
+pub(super) type Clock = Box<dyn Fn(&dyn Door, &mut wire::Room) + Send>;
+
+/// What a build leaves the runtime beside the room.
+pub(super) struct Parts {
+    pub sel: Sel,
+    pub reads: ReadContext,
+    pub watched: BTreeSet<&'static str>,
+    pub read_failed: bool,
+    pub clocks: Vec<Clock>,
 }
 
 #[derive(Clone, Copy)]
@@ -207,17 +254,26 @@ fn walk_pages<R>(
 
 impl<'a> Build<'a> {
     pub fn new(ui: &'a mut Ui, door: &'a dyn Door, depth: usize) -> Self {
+        let mut sel = Sel::new();
+        sel.page_turns.clone_from(&ui.page_turns);
         Self {
             depth,
             parent: None,
-            sel: Sel::new(),
+            sel,
             ui,
             door,
             reader: None,
             reads: ReadContext::new(),
             watched: std::collections::BTreeSet::new(),
             read_failed: false,
+            clocks: Vec::new(),
         }
+    }
+
+    /// The room says how long ago something was. `say` puts it on the built room again each minute,
+    /// from what this build read, so it must not read the vault.
+    pub fn clock(&mut self, say: impl Fn(&dyn Door, &mut wire::Room) + Send + 'static) {
+        self.clocks.push(Box::new(say));
     }
 
     /// What the back key names: the page below this one, else `fallback` (a page opened alone).
@@ -261,7 +317,7 @@ impl<'a> Build<'a> {
         if result.is_err() {
             self.read_failed = true;
         }
-        result.map_err(|error| super::door::Refused(error.to_string()))
+        result.map_err(super::door::Refused::unread)
     }
 
     /// Reload a paged read up to `loaded` rows using bounded cursor pages, and record its tables
@@ -296,6 +352,28 @@ impl<'a> Build<'a> {
         self.load_pages(read, args, limit, last, None)
     }
 
+    /// Every row of a paged read: for a lookup, or a native menu, which holds each choice.
+    ///
+    /// # Errors
+    /// The door's or reader's refusal.
+    pub(super) fn all<R: 'static>(
+        &mut self,
+        read: &Read<R>,
+        args: &Args,
+    ) -> Result<Vec<R>, super::door::Refused> {
+        self.pages(read, args, usize::MAX, LastPage::Keep)
+            .map(|answer| answer.rows)
+    }
+
+    /// How many items of `kind` are not in Trash: a list that is read in pages says them all.
+    pub(super) fn live_of_kind(&mut self, kind: &str) -> Result<u64, super::door::Refused> {
+        self.run(
+            &centraid_domain::apps::entity::LIVE_OF_KIND,
+            &Args::new().text("kind", kind),
+        )
+        .map(|answer| answer.rows.first().map_or(0, |count| count.unsigned_abs()))
+    }
+
     fn load_pages<R: 'static>(
         &mut self,
         read: &Read<R>,
@@ -312,7 +390,7 @@ impl<'a> Build<'a> {
                 (None, Some(count)) => reader.reload(read, args, count),
                 (None, None) => reader.run(read, args),
             }
-            .map_err(|error| super::door::Refused(error.to_string()))
+            .map_err(super::door::Refused::unread)
         });
         self.read_failed |= result.is_err();
         result
@@ -325,15 +403,14 @@ impl<'a> Build<'a> {
         self.watched.extend(tables.iter().copied());
     }
 
-    pub(super) fn into_parts(
-        self,
-    ) -> (
-        Sel,
-        ReadContext,
-        std::collections::BTreeSet<&'static str>,
-        bool,
-    ) {
-        (self.sel, self.reads, self.watched, self.read_failed)
+    pub(super) fn into_parts(self) -> Parts {
+        Parts {
+            sel: self.sel,
+            reads: self.reads,
+            watched: self.watched,
+            read_failed: self.read_failed,
+            clocks: self.clocks,
+        }
     }
 }
 
@@ -365,6 +442,26 @@ pub trait RoomScreen: Send {
         false
     }
 
+    /// Whether leaving a room without a form would throw away what the member has done in it.
+    fn unsaved(&self, ui: &Ui) -> bool {
+        let _ = ui;
+        false
+    }
+
+    /// The member said to throw away what `unsaved` asked about.
+    fn discarded(&mut self, door: &dyn Door) {
+        let _ = door;
+    }
+
+    /// What a page opened again under this key takes up where it was left, until the app closes.
+    fn kept(&self) -> Option<String> {
+        None
+    }
+
+    fn take_up(&mut self, kept: &str) {
+        let _ = kept;
+    }
+
     /// Drop transient, non-persisted values before this room is covered or left.
     fn clear_ephemeral(&mut self) {}
 
@@ -372,6 +469,16 @@ pub trait RoomScreen: Send {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         let _ = (e, tag, input);
         Outcome::default()
+    }
+
+    /// The words Home's plus hands a new form, for its main field exactly as they were typed.
+    fn take_words(&mut self, e: &mut Event<'_>, words: &str) {
+        let _ = (e, words);
+    }
+
+    /// A room opened from this one closed with an answer ([`Nav::Answer`]); it is drawn again next.
+    fn on_answer(&mut self, door: &dyn Door, answer: &str) {
+        let _ = (door, answer);
     }
 
     /// The assistant's stream (`Event.assist`). `Some` draws the room again, with the outcome's

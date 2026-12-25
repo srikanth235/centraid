@@ -3,17 +3,25 @@
 use std::collections::BTreeMap;
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_search::runner::HOME_ROWS_PER_APP;
 pub use centraid_search::snippet::unlinked;
 use centraid_search::{Answer, SearchRequest};
 
 use super::blocks;
-use super::door::Door;
+use super::door::{Door, Refused};
+use super::frame::room;
 use super::home;
+use super::item_row::Cards;
+use super::screen::Build;
 use super::selector::{Handler, Sel};
 use super::ui::Ui;
 use crate::strings::{Locale, fill, shared};
 
 const EN: Locale = Locale::En;
+const ROWS_PER_PAGE: usize = 10;
+const PEOPLE_PER_PAGE: usize = 50;
+/// What Home shows of one app before "See all".
+const SHOWN_PER_APP: usize = 4;
 static SEARCH_CHANNEL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 pub fn load(ui: &mut Ui, door: &dyn Door, kinds: &[&str], term: &str) -> Result<(), String> {
@@ -32,57 +40,90 @@ fn load_inner(
     home: bool,
 ) -> Result<(), String> {
     ui.begin_search(term);
+    ui.search_today = door.today();
     ui.search_private |= kinds == ["locker_item"]
         || (home
             && centraid_search::runner::home_scope(term).is_some_and(|(app, _)| app == "locker"));
-    if ui.search_page_loaded() {
-        return Ok(());
-    }
-    let mut request = SearchRequest::across(
-        kinds.iter().map(|s| (*s).to_owned()),
-        ui.search_applied(),
-        if home { 4 } else { 10 },
-    );
-    request.page.after = ui.search_after().cloned();
     if ui.search_channel == 0 {
         ui.search_channel = SEARCH_CHANNEL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    let job = centraid_search::runner::Job {
-        channel: ui.search_channel,
-        request,
-        home,
-    };
     if kinds == ["locker_item"] {
         ui.search_scope = "locker".to_owned();
-    } else if home {
-        ui.search_scope.clear();
     }
-    let status = door.search_latest(&job).unwrap_or_else(|| {
-        centraid_search::runner::Status::Ready(
-            centraid_search::runner::load(&SyncDoor(door), &job, false).map_err(|e| e.to_string()),
-        )
-    });
-    match status {
-        centraid_search::runner::Status::Pending => ui.search_pending = true,
-        centraid_search::runner::Status::Ready(Ok(mut batch)) => {
-            if kinds == ["locker_item"] {
-                batch.scope = "locker".to_owned();
+    let page = if home {
+        HOME_ROWS_PER_APP
+    } else if kinds.contains(&"person") {
+        PEOPLE_PER_PAGE
+    } else {
+        ROWS_PER_PAGE
+    };
+    while let Some(job) = ui.next_search(home, kinds, page) {
+        let status = door.search_latest(&job).unwrap_or_else(|| {
+            centraid_search::runner::Status::Ready(
+                centraid_search::runner::load(&SyncDoor(door), &job, false)
+                    .map_err(|e| e.to_string()),
+            )
+        });
+        match status {
+            centraid_search::runner::Status::Pending => {
+                ui.search_pending = !job.refresh;
+                return Ok(());
             }
-            for hit in &mut batch.page.rows {
-                if hit.entity == "workout"
-                    && let Some(name) = super::health::name_of(door, &hit.id)
-                {
-                    hit.title = name;
+            centraid_search::runner::Status::Ready(Ok(mut batch)) => {
+                if kinds == ["locker_item"] {
+                    batch.scope = "locker".to_owned();
+                }
+                keep_tagged(&mut batch.page.rows, term);
+                if kinds.contains(&"person") {
+                    let best = usize::from(ui.search_after().is_none());
+                    in_name_order(&mut batch.page.rows, best);
+                }
+                ui.accept_search(batch);
+            }
+            centraid_search::runner::Status::Ready(Err(_)) => {
+                if !ui.finish_search() && !ui.keep_after_failed_page() {
+                    return Err(unavailable());
                 }
             }
-            ui.accept_search(batch);
-        }
-        centraid_search::runner::Status::Ready(Err(_)) => {
-            ui.search_pending = false;
-            return Err(unavailable());
         }
     }
     Ok(())
+}
+
+/// "#lisbon" finds what wears a tag that starts so, not every text with the word.
+fn keep_tagged(rows: &mut Vec<centraid_search::Target>, term: &str) {
+    let Some(wanted) = term
+        .trim()
+        .strip_prefix('#')
+        .map(centraid_vault::model::fold_label)
+        .filter(|wanted| !wanted.is_empty())
+    else {
+        return;
+    };
+    let length = u32::try_from(wanted.encode_utf16().count()).unwrap_or_default();
+    rows.retain_mut(|hit| {
+        let summary: serde_json::Value = serde_json::from_str(&hit.summary).unwrap_or_default();
+        let tag = summary["tags"].as_array().and_then(|tags| {
+            tags.iter()
+                .filter_map(serde_json::Value::as_str)
+                .find(|tag| centraid_vault::model::fold_label(tag).starts_with(&wanted))
+        });
+        let Some(tag) = tag else {
+            return false;
+        };
+        hit.snippet = tag.to_owned();
+        hit.snippet_highlights = vec![centraid_search::Highlight { start: 0, length }];
+        hit.matched_in = centraid_search::MatchedIn::Tag;
+        hit.title_highlights.clear();
+        true
+    });
+}
+
+/// The best names stay first; the rest read as a list of names does.
+fn in_name_order(rows: &mut [centraid_search::Target], best: usize) {
+    if let Some(rest) = rows.get_mut(best..) {
+        rest.sort_by_cached_key(|hit| centraid_ontology::text::fold_like_index(&hit.title));
+    }
 }
 
 struct SyncDoor<'a>(&'a dyn Door);
@@ -135,10 +176,61 @@ impl centraid_search::Search for SyncDoor<'_> {
     }
 }
 
-/// Build result sections with real item routes and a continuation selector.
-pub fn rows(sel: &mut Sel, ui: &Ui, selecting: bool) -> Vec<wire::RoomBlock> {
+pub struct Results<'a> {
+    pub title: &'a str,
+    pub placeholder: &'a str,
+    pub kinds: &'a [&'a str],
+    pub hue: &'a str,
+}
+
+/// The page `key` while a term is typed: the results in its place, or that nothing matches.
+pub fn page(
+    b: &mut Build<'_>,
+    key: &str,
+    results: Results<'_>,
+    band: fn(&mut Build<'_>, &str) -> wire::RoomBand,
+    draw: impl FnOnce(&mut Build<'_>) -> Result<Vec<wire::RoomBlock>, Refused>,
+) -> Option<wire::Room> {
+    let term = b.ui.search_term().trim().to_owned();
+    if term.is_empty() {
+        return None;
+    }
+    let loaded = load(b.ui, b.door, results.kinds, &term);
+    let frame = room(wire::RoomKind::AppPlace, key)
+        .title(results.title)
+        .band(band(b, key))
+        .search(&mut b.sel, b.ui, results.placeholder);
+    if let Err(sentence) = loaded {
+        return Some(
+            frame
+                .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
+                .build(),
+        );
+    }
+    let mut content = match draw(b) {
+        Ok(content) => content,
+        Err(refused) => {
+            return Some(
+                frame
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build(),
+            );
+        }
+    };
+    if content.is_empty()
+        && b.ui.search_hits().is_empty()
+        && !b.ui.search_pending
+        && !b.ui.search_indexing
+    {
+        content.push(blocks::no_match(results.hue, &term));
+    }
+    Some(frame.ready(content).build())
+}
+
+/// An app's own results: each kind under its name, each row as the app's list draws it.
+pub fn rows(b: &mut Build<'_>, selecting: bool) -> Vec<wire::RoomBlock> {
     let mut by_kind = BTreeMap::new();
-    for target in ui.search_hits().iter().cloned() {
+    for target in b.ui.search_hits().iter().cloned() {
         if is_container(&target.entity) {
             continue;
         }
@@ -147,48 +239,76 @@ pub fn rows(sel: &mut Sel, ui: &Ui, selecting: bool) -> Vec<wire::RoomBlock> {
             .or_insert_with(Vec::new)
             .push(target);
     }
+    let more = b.ui.search_next().is_some();
     let sections = by_kind.len();
-    if sections == 0 && ui.search_next().is_some() {
+    if sections == 0 && more {
         return vec![
-            blocks::section(sel, "search/section/containers", "")
-                .next_page(sel, "search/more")
+            blocks::section(&mut b.sel, "search/section/containers", "")
+                .next_page(&mut b.sel, "search/more")
                 .into_block(),
         ];
     }
+    let cards = match by_kind.get("locker_item") {
+        Some(items) => {
+            let ids: Vec<String> = items.iter().map(|target| target.id.clone()).collect();
+            Cards::of_locker(b, &ids)
+        }
+        None => Cards::of(
+            b,
+            by_kind
+                .values()
+                .flatten()
+                .map(|target| (target.entity.as_str(), target.id.as_str())),
+        ),
+    };
     by_kind
         .into_iter()
         .enumerate()
         .map(|(index, (kind, targets))| {
-            let heading = if kind == "txn" && ui.search_next().is_none() {
+            let heading = if kind == "txn" && !more {
                 shared::search_matches(EN, targets.len() as u64)
             } else {
-                home::kind_label(&kind)
+                kind_heading(&kind)
             };
             let rows = targets
-                .into_iter()
+                .iter()
                 .map(|target| {
                     let action = if selecting {
                         Handler::Pick(target.id.clone())
                     } else {
-                        Handler::OpenSearchResult(target_route(&target))
+                        Handler::OpenSearchResult(target_route(target))
                     };
-                    let selected = selecting && ui.is_picked(&target.id);
-                    let mut row =
-                        result_row(sel, &target, &format!("search/hit/{}", target.id), action);
-                    row.selected = selected;
+                    let mut row = hit_row(
+                        b,
+                        &cards,
+                        target,
+                        &format!("search/hit/{}", target.id),
+                        action,
+                    );
+                    row.selected = selecting && b.ui.is_picked(&target.id);
                     blocks::block(wire::room_block::Kind::Row(Box::new(row)))
                 })
                 .collect::<Vec<_>>();
-            let section =
-                blocks::section(sel, &format!("search/section/{kind}"), &heading).blocks(rows);
-            let section = if index + 1 == sections && ui.search_next().is_some() {
-                section.next_page(sel, "search/more")
+            let section = blocks::section(&mut b.sel, &format!("search/section/{kind}"), &heading)
+                .blocks(rows);
+            let section = if index + 1 == sections && more {
+                section.next_page(&mut b.sel, "search/more")
             } else {
                 section
             };
             section.into_block()
         })
         .collect()
+}
+
+fn kind_heading(kind: &str) -> String {
+    match kind {
+        "event" => crate::strings::people::section_events(EN),
+        "workout" => crate::strings::health::workouts_title(EN),
+        "metric" => crate::strings::health::search_kind_metric(EN),
+        "locker_item" => String::new(),
+        _ => app_label(app_of(kind)),
+    }
 }
 
 const APP_ORDER: [&str; 10] = [
@@ -211,7 +331,14 @@ pub(crate) fn app_of(kind: &str) -> &'static str {
     }
 }
 
-fn app_label(app: &str) -> String {
+pub(super) fn app_place(app: &str) -> usize {
+    APP_ORDER
+        .iter()
+        .position(|known| *known == app)
+        .unwrap_or(APP_ORDER.len())
+}
+
+pub(super) fn app_label(app: &str) -> String {
     use crate::strings::{home as home_words, room as room_words};
     match app {
         "photos" => home_words::app_photos(EN),
@@ -250,111 +377,114 @@ pub(crate) fn kind_icon(kind: &str) -> &'static str {
     }
 }
 
-pub(super) fn result_row(
-    sel: &mut Sel,
+/// The mark a thing wears outside its own list, the same one its list and page draw.
+pub(crate) fn mark_of(kind: &str, id: &str, title: &str) -> wire::RoomMark {
+    match kind {
+        "person" => super::people::avatar(title, id),
+        "locker_item" => super::locker::item_mark(title),
+        "photo" => blocks::thumb_mark(id, title, app_of(kind)),
+        _ => blocks::glyph_mark(kind_icon(kind), app_of(kind)),
+    }
+}
+
+/// A result as its own list draws it, with the words found marked and the matching line under it.
+fn hit_row(
+    b: &mut Build<'_>,
+    cards: &Cards,
     target: &centraid_search::Target,
-    id: &str,
+    key: &str,
     action: Handler,
 ) -> wire::RoomRow {
-    let summary: serde_json::Value = serde_json::from_str(&target.summary).unwrap_or_default();
-    let mut meta = Vec::new();
-    // A payment's row says what it is by its amount and category.
-    if target.entity != "txn" {
-        meta.push(home::kind_label(&target.entity));
-    }
-    if target.in_earlier_version {
-        meta.push(shared::search_in_earlier_version(EN));
-    }
-    if !target.in_earlier_version || target.entity == "txn" {
-        if let Some(page) = summary
-            .get("page")
-            .and_then(serde_json::Value::as_u64)
-            .filter(|p| *p > 0)
-        {
-            meta.push(fill(
-                &shared::search_page(EN),
-                &[("page", &page.to_string())],
-            ));
-        }
-        for key in ["date", "account", "category", "people", "place"] {
-            if let Some(text) = summary
-                .get(key)
-                .and_then(serde_json::Value::as_str)
-                .filter(|s| !s.is_empty())
-                && (target.entity != "txn" || key != "category")
-            {
-                let day = text
-                    .get(..10)
-                    .filter(|day| key == "date" && crate::kit::civil::epoch_day_of(day).is_some());
-                meta.push(day.map_or_else(
-                    || text.to_owned(),
-                    |day| crate::kit::civil::short_date(EN, day),
-                ));
-            }
-        }
-        if target.entity == "txn"
-            && let Some(stated) = summary
-                .get("stated_title")
-                .and_then(serde_json::Value::as_str)
-                .filter(|s| !s.is_empty())
-        {
-            meta.push(stated.to_owned());
-        }
-    }
-    let app = app_of(&target.entity);
-    let mark = if target.entity == "photo" {
-        blocks::thumb_mark(&target.id, &target.title, app)
-    } else if target.entity == "txn" {
-        blocks::initials_mark(&super::money::merchant_initial(&target.title), "", true)
-    } else {
-        blocks::glyph_mark(kind_icon(&target.entity), app)
+    let row = match cards.row(b, &target.id, key, action.clone()) {
+        Some(row) => row.build(),
+        None => plain_row(&mut b.sel, target, key, action, &b.ui.search_today),
     };
-    let mut row = blocks::row(sel, id, &target.title, action)
-        .meta(&meta.join(" · "))
-        .mark(mark)
-        .build();
-    row.chevron = target.entity == "workout";
-    if target.entity == "txn"
-        && let (Some(minor), Some(currency)) = (
-            summary
-                .get("amount_minor")
-                .and_then(serde_json::Value::as_i64),
-            summary.get("currency").and_then(serde_json::Value::as_str),
-        )
+    explained(row, target)
+}
+
+/// A result of a kind with no list row of its own: its picture or glyph, its day and its place.
+pub(super) fn plain_row(
+    sel: &mut Sel,
+    target: &centraid_search::Target,
+    key: &str,
+    action: Handler,
+    today: &str,
+) -> wire::RoomRow {
+    let summary: serde_json::Value = serde_json::from_str(&target.summary).unwrap_or_default();
+    let said = |name: &str| {
+        summary[name]
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let day = said("date").map(|text| match text.get(..10) {
+        Some(day) if crate::kit::civil::epoch_day_of(day).is_some() => {
+            crate::kit::civil::short(EN, day, today)
+        }
+        _ => text,
+    });
+    let holder = matches!(target.entity.as_str(), "notebook" | "folder" | "album")
+        .then(|| home::kind_label(&target.entity));
+    let meta = [holder, day, said("people"), said("place")]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let name = super::doc_kind::shown_name(&target.entity, &target.title);
+    blocks::row(sel, key, name, action)
+        .meta(&meta)
+        .mark(mark_of(&target.entity, &target.id, &target.title))
+        .build()
+}
+
+pub(super) fn explained(mut row: wire::RoomRow, target: &centraid_search::Target) -> wire::RoomRow {
+    row.title_highlights = title_highlights(&row.title, target);
+    if target.entity == "document"
+        && !target.in_earlier_version
+        && let Some(page) = serde_json::from_str::<serde_json::Value>(&target.summary)
+            .ok()
+            .and_then(|summary| summary["page"].as_u64())
+            .filter(|page| *page > 0)
     {
-        row.trailing = super::money::fmt_minor(minor, currency);
-        row.trailing_figure = true;
-        let category = summary
-            .get("category")
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty());
-        row.chips.push(blocks::chip(
-            &category.map_or_else(
-                || crate::strings::money::no_category_chip(EN),
-                str::to_owned,
-            ),
-            if category.is_some() {
-                wire::RoomTone::Neutral
-            } else {
-                wire::RoomTone::Warning
-            },
-        ));
+        let page = fill(&shared::search_page(EN), &[("page", &page.to_string())]);
+        row.meta = format!("{} · {page}", row.meta);
     }
-    row.title_highlights = target
-        .title_highlights
-        .iter()
-        .map(|r| wire::RoomHighlight {
-            start: r.start,
-            length: r.length,
-        })
-        .collect();
-    if let Some((reason, highlights)) = reason_of(target) {
-        reasoned(&mut row, &meta.join(" · "), &reason, highlights);
+    let Some((reason, highlights)) = reason_of(target) else {
+        return row;
+    };
+    if target.entity == "note" {
+        row.snippet = reason;
+        row.snippet_highlights = highlights;
+    } else {
+        let lead = row.meta.clone();
+        reasoned(&mut row, &lead, &reason, highlights);
     }
     row
 }
 
+/// The words found in the title, moved along when the row's own title starts with a mark.
+fn title_highlights(shown: &str, target: &centraid_search::Target) -> Vec<wire::RoomHighlight> {
+    let name = super::doc_kind::shown_name(&target.entity, &target.title);
+    let Some(lead) = shown.strip_suffix(name) else {
+        return Vec::new();
+    };
+    let units = |text: &str| u32::try_from(text.encode_utf16().count()).unwrap_or_default();
+    let (lead, end) = (units(lead), units(name));
+    target
+        .title_highlights
+        .iter()
+        .filter(|found| found.start < end)
+        .map(|found| wire::RoomHighlight {
+            start: found.start + lead,
+            length: found.length.min(end - found.start),
+        })
+        .collect()
+}
+
 fn reason_of(target: &centraid_search::Target) -> Option<(String, Vec<wire::RoomHighlight>)> {
+    if target.in_earlier_version {
+        return Some((shared::search_in_earlier_version(EN), Vec::new()));
+    }
     if !target.title_highlights.is_empty() {
         return None;
     }
@@ -390,12 +520,18 @@ fn reason_of(target: &centraid_search::Target) -> Option<(String, Vec<wire::Room
     Some((said, highlights))
 }
 
+/// `row`'s line says `lead`, then why it was found.
 pub(super) fn reasoned(
     row: &mut wire::RoomRow,
     lead: &str,
     reason: &str,
     highlights: Vec<wire::RoomHighlight>,
 ) {
+    row.snippet = String::new();
+    led(row, lead, reason, highlights);
+}
+
+fn led(row: &mut wire::RoomRow, lead: &str, reason: &str, highlights: Vec<wire::RoomHighlight>) {
     let head = if lead.is_empty() {
         String::new()
     } else {
@@ -403,7 +539,6 @@ pub(super) fn reasoned(
     };
     let shift = u32::try_from(head.encode_utf16().count()).unwrap_or_default();
     row.meta = format!("{head}{reason}");
-    row.snippet = String::new();
     row.meta_highlights = highlights
         .into_iter()
         .map(|h| wire::RoomHighlight {
@@ -427,69 +562,90 @@ fn target_route(target: &centraid_search::Target) -> String {
     }
 }
 
-pub fn everywhere(sel: &mut Sel, ui: &Ui) -> Vec<wire::RoomBlock> {
+/// Home's results: the one best match, then each app's own under its name. The best match is not
+/// said twice, and an app says "See all" only when it has more than it shows.
+pub fn everywhere(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
+    let mut hits = b.ui.search_hits().to_vec();
+    hits.sort_by_key(|target| std::cmp::Reverse(target.score));
     let mut out = Vec::new();
-    let mut best = ui.search_hits().to_vec();
-    best.sort_by_key(|t| std::cmp::Reverse(t.score));
-    let top = best
-        .iter()
-        .take(3)
-        .map(|t| {
-            let mut row = result_row(
-                sel,
-                t,
-                &format!("search/top/{}", t.id),
-                Handler::OpenSearchResult(target_route(t)),
-            );
-            row.mark = None;
-            blocks::block(wire::room_block::Kind::Row(Box::new(row)))
-        })
-        .collect::<Vec<_>>();
-    if !top.is_empty() {
+    let cards = Cards::of(
+        b,
+        hits.iter()
+            .map(|target| (target.entity.as_str(), target.id.as_str())),
+    );
+    let ranked = centraid_search::one_letter(b.ui.search_term()).is_none();
+    if ranked && !hits.is_empty() {
+        let best = hits.remove(0);
+        let mut row = hit_row(
+            b,
+            &cards,
+            &best,
+            &format!("search/top/{}", best.id),
+            Handler::OpenSearchResult(target_route(&best)),
+        );
+        let kind = home::kind_label(&best.entity);
+        let said = row.meta == kind || row.meta.starts_with(&format!("{kind} · "));
+        if !said && !matches!(best.entity.as_str(), "document" | "txn") {
+            let reason = std::mem::take(&mut row.meta);
+            let highlights = std::mem::take(&mut row.meta_highlights);
+            if reason.is_empty() {
+                row.meta = kind;
+            } else {
+                led(&mut row, &kind, &reason, highlights);
+            }
+        }
         out.push(
-            blocks::section(sel, "search/top", &shared::search_top_hit(EN))
+            blocks::section(&mut b.sel, "search/top", &shared::search_top_hit(EN))
                 .style(wire::RoomSectionStyle::Day)
                 .hue("top")
-                .blocks(top)
+                .block(blocks::block(wire::room_block::Kind::Row(Box::new(row))))
                 .into_block(),
         );
     }
     for app in APP_ORDER {
-        let mut hits = ui
-            .search_hits()
+        let mut own = hits
             .iter()
-            .filter(|t| app_of(&t.entity) == app)
+            .filter(|target| app_of(&target.entity) == app)
+            .cloned()
             .collect::<Vec<_>>();
-        hits.sort_by_key(|t| std::cmp::Reverse(t.score));
-        hits.truncate(4);
-        if hits.is_empty() {
+        if own.is_empty() {
             continue;
         }
-        let rows = hits
-            .into_iter()
-            .map(|t| {
-                blocks::block(wire::room_block::Kind::Row(Box::new(result_row(
-                    sel,
-                    t,
-                    &format!("search/hit/{}", t.id),
-                    Handler::OpenSearchResult(target_route(t)),
+        let more = own.len() > SHOWN_PER_APP;
+        own.truncate(SHOWN_PER_APP);
+        if app == "people" {
+            in_name_order(&mut own, 1);
+        }
+        let rows = own
+            .iter()
+            .map(|target| {
+                blocks::block(wire::room_block::Kind::Row(Box::new(hit_row(
+                    b,
+                    &cards,
+                    target,
+                    &format!("search/hit/{}", target.id),
+                    Handler::OpenSearchResult(target_route(target)),
                 ))))
             })
             .collect::<Vec<_>>();
-        let see_all = blocks::action(
-            sel,
-            &format!("search/all/{app}"),
-            &shared::search_see_all(EN),
-            "",
-            Handler::SearchApp(app.to_owned()),
-        );
-        out.push(
-            blocks::section(sel, &format!("search/section/{app}"), &app_label(app))
-                .hue(app)
-                .trailing(see_all)
-                .blocks(rows)
-                .into_block(),
-        );
+        let mut section = blocks::section(
+            &mut b.sel,
+            &format!("search/section/{app}"),
+            &app_label(app),
+        )
+        .hue(app)
+        .blocks(rows);
+        if more {
+            let see_all = blocks::action(
+                &mut b.sel,
+                &format!("search/all/{app}"),
+                &shared::search_see_all(EN),
+                "",
+                Handler::SearchApp(app.to_owned()),
+            );
+            section = section.trailing(see_all);
+        }
+        out.push(section.into_block());
     }
     out
 }
@@ -558,7 +714,11 @@ pub(super) fn decorate(
     search.containers = ui
         .search_hits()
         .iter()
-        .filter(|target| room_key != super::shell::HOME && is_container(&target.entity))
+        .filter(|target| {
+            room_key != super::shell::HOME
+                && app_of(&target.entity) != "photos"
+                && is_container(&target.entity)
+        })
         .map(|target| {
             let mut row = blocks::row(
                 sel,
@@ -583,28 +743,14 @@ pub(super) fn decorate(
             row
         })
         .collect();
-    if !ui.search_corrected().is_empty() {
-        search.corrected = fill(
-            &shared::search_corrected(EN),
-            &[("corrected", ui.search_corrected())],
-        );
-    }
     let private = ui.search_private || room_key == super::locker::LOCKER;
     search.ask = if private {
         None
     } else {
         ask_row(sel, ui.search_term())
     };
-    search.feedback = if ui.search_pending {
-        shared::search_searching(EN)
-    } else if ui.search_indexing {
-        shared::search_indexing(EN)
-    } else {
-        String::new()
-    };
-    search.scope_label = app_label(&ui.search_scope);
-    if ui.search_scope.is_empty() {
-        search.scope_label.clear();
+    if !ui.search_scope.is_empty() && room_key != super::locker::LOCKER {
+        search.scope_label = app_label(&ui.search_scope);
     }
     if ui.search_term().trim().is_empty() && !private {
         search.recent = recent(door)
@@ -635,6 +781,27 @@ pub(super) fn decorate(
     }
 }
 
+/// What the open search is doing, as the line under the page's title.
+pub(super) fn say_state(header: &mut wire::RoomHeader, ui: &Ui) {
+    let state = if ui.search_pending && ui.search_hits().is_empty() {
+        shared::search_searching(EN)
+    } else if ui.search_indexing {
+        shared::search_indexing(EN)
+    } else if !ui.search_corrected().is_empty() {
+        fill(
+            &shared::search_corrected(EN),
+            &[("corrected", ui.search_corrected())],
+        )
+    } else {
+        return;
+    };
+    header.subtitle = state;
+    header.subtitle_clear_selector_id.clear();
+    header.crumbs.clear();
+    header.crumbs_caption.clear();
+    header.lead = None;
+}
+
 pub(super) fn is_container(kind: &str) -> bool {
     kind == "account" || centraid_vault::lookups::CONTAINER_KIND.contains(&kind)
 }
@@ -648,12 +815,14 @@ mod tests {
     use super::*;
 
     fn said(target: centraid_search::Target) -> wire::RoomRow {
-        result_row(
+        let row = plain_row(
             &mut Sel::new(),
             &target,
             "result",
             Handler::OpenSearchResult("photos/photo/item".to_owned()),
-        )
+            "2026-11-05",
+        );
+        explained(row, &target)
     }
 
     fn bold(row: &wire::RoomRow) -> Vec<String> {
@@ -679,7 +848,7 @@ mod tests {
             matched_in: centraid_search::MatchedIn::Context,
             ..Default::default()
         });
-        assert_eq!(row.meta, "Photo · In Lisbon");
+        assert_eq!(row.meta, "In Lisbon");
         assert_eq!(bold(&row), ["Lisbon"]);
         assert!(row.snippet.is_empty() && row.snippet_highlights.is_empty());
     }
@@ -697,12 +866,12 @@ mod tests {
             matched_in: centraid_search::MatchedIn::Tag,
             ..Default::default()
         });
-        assert_eq!(row.meta, "Photo · Tagged lisbon");
+        assert_eq!(row.meta, "Tagged lisbon");
         assert_eq!(bold(&row), ["lisbon"]);
     }
 
     #[test]
-    fn a_text_match_shows_its_snippet_after_the_kind() {
+    fn a_match_inside_a_note_shows_the_line_it_is_on() {
         let row = said(centraid_search::Target {
             entity: "note".to_owned(),
             title: "Packing".to_owned(),
@@ -713,8 +882,9 @@ mod tests {
             }],
             ..Default::default()
         });
-        assert_eq!(row.meta, "Note · …gate for Lisbon…");
-        assert_eq!(bold(&row), ["Lisbon"]);
+        assert_eq!(row.snippet, "…gate for Lisbon…");
+        assert_eq!(row.snippet_highlights[0].start, 10);
+        assert!(row.meta.is_empty());
     }
 
     #[test]
@@ -728,27 +898,19 @@ mod tests {
             }],
             ..Default::default()
         });
-        assert_eq!(row.meta, "Photo");
+        assert!(row.meta.is_empty());
         assert!(row.meta_highlights.is_empty() && row.snippet.is_empty());
     }
 
     #[test]
-    fn an_earlier_money_match_retains_its_date_account_and_category() {
-        let target = centraid_search::Target {
-            entity: "txn".to_owned(),
+    fn a_match_in_an_earlier_version_says_so_after_the_rows_own_line() {
+        let row = said(centraid_search::Target {
+            entity: "photo".to_owned(),
             title: "Quick eats".to_owned(),
             in_earlier_version: true,
-            summary: serde_json::json!({"date":"2026-10-04", "account":"Amex Gold", "category":"Eating out", "amount_minor":-72000,"currency":"INR"}).to_string(),
+            summary: serde_json::json!({ "date": "2026-10-04" }).to_string(),
             ..Default::default()
-        };
-        let row = result_row(
-            &mut Sel::new(),
-            &target,
-            "result",
-            Handler::OpenSearchResult("money/txn/item".to_owned()),
-        );
-        assert_eq!(row.meta, "In an earlier version · 4 Oct · Amex Gold");
-        assert_eq!(row.chips[0].label, "Eating out");
-        assert!(row.trailing_figure);
+        });
+        assert_eq!(row.meta, "Sun 4 Oct · In an earlier version");
     }
 }

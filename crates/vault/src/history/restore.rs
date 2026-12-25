@@ -41,7 +41,7 @@ pub struct Restored {
 pub enum Scope {
     /// Everything the version captured.
     All,
-    /// Only the entity's content: a note's words, the bytes a blob slot names.
+    /// Only what a version's page shows: the title, a note's words, the bytes a blob slot names.
     Content,
 }
 
@@ -128,6 +128,12 @@ fn put_back(shape: &super::shape::Shape, state: &mut Json, change: &super::read:
     }
 }
 
+pub(crate) fn other_currency<'a>(wanted: &'a Json, now: &Json) -> Option<&'a str> {
+    let was = wanted.pointer("/account/currency")?.as_str()?;
+    let is = now.pointer("/account/currency")?.as_str()?;
+    (was != is).then_some(was)
+}
+
 /// Write `wanted` over `now` for entity `id` (see [`restore_version`]).
 fn restore_state(
     ctx: &CommandCtx<'_, '_>,
@@ -146,24 +152,30 @@ fn restore_state(
         changed: false,
         kept: Vec::new(),
     };
-    if scope == Scope::All {
-        if let (Some(was), Some(is)) = (
-            wanted.pointer("/entity/title").and_then(Json::as_str),
-            now.pointer("/entity/title").and_then(Json::as_str),
-        ) && was != is
-        {
-            // The one rename path: what waits for the old title is resolved like any rename.
-            crate::commands::entity::rename(ctx, id, was)?;
-            writer.changed = true;
-        }
-        // A version from before the home was kept names none: it says nothing about it.
-        if let (Some(was), Some(is)) = (
+    if let (Some(was), Some(is)) = (
+        wanted.pointer("/entity/title").and_then(Json::as_str),
+        now.pointer("/entity/title").and_then(Json::as_str),
+    ) && was != is
+    {
+        // The one rename path: what waits for the old title is resolved like any rename.
+        crate::commands::entity::rename(ctx, id, was)?;
+        writer.changed = true;
+    }
+    if scope == Scope::All
+        && let Some(was) = other_currency(wanted, now)
+    {
+        crate::commands::money::relabel(connection, id, was)?;
+        writer.changed = true;
+    }
+    // A version from before the home was kept names none: it says nothing about it.
+    if scope == Scope::All
+        && let (Some(was), Some(is)) = (
             wanted.pointer("/entity/parent_id"),
             now.pointer("/entity/parent_id"),
-        ) && was != is
-        {
-            writer.home(was.as_str())?;
-        }
+        )
+        && was != is
+    {
+        writer.home(was.as_str())?;
     }
     let occurrence_reset = scope == Scope::All
         && now.get("event").is_some_and(Json::is_object)

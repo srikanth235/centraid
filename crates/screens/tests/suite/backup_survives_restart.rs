@@ -50,6 +50,14 @@ impl Gateway {
         let _ = &self.runtime;
         self.spawned.payload().to_json()
     }
+
+    pub(crate) fn cut(&self) {
+        self.spawned.cable().cut();
+    }
+
+    pub(crate) fn mend(&self) {
+        self.spawned.cable().mend();
+    }
 }
 
 /// How long one look at the event door waits before the state is asked again: a poll interval,
@@ -139,6 +147,7 @@ pub(crate) fn drain_when_free(phone: &mut Phone, core: &Handle) -> wire::DrainRe
         records_only: false,
         exclude_videos: false,
         asked: false,
+        reach_now: true,
     });
     until(phone, |_| {
         match core.call(&wire::Request {
@@ -309,7 +318,7 @@ fn a_phone_the_backup_device_does_not_know_offers_pair_again_on_the_status_card(
             Some(wire::view_state::Kind::BackupHome(wire::BackupHomeState {
                 body: Some(wire::backup_home_state::Body::Data(data)),
                 ..
-            })) => Look::Ready((data.pair_again_label.clone(), data.pair_again.clone())),
+            })) => Look::Ready(data.card.as_ref().map_or(0, |card| card.action)),
             Some(wire::view_state::Kind::BackupHome(wire::BackupHomeState {
                 page:
                     Some(wire::PageState {
@@ -323,7 +332,11 @@ fn a_phone_the_backup_device_does_not_know_offers_pair_again_on_the_status_card(
             other => Look::Idle(format!("not the Backup screen: {other:?}")),
         })
     };
-    assert_eq!(card(&mut phone), (String::new(), None), "a healthy phone");
+    assert_ne!(
+        card(&mut phone),
+        wire::BackupCardAction::PairAgain as i32,
+        "a healthy phone"
+    );
 
     let mut shell = phone.shell.clone();
     shell.device.retain(|key, _| {
@@ -341,9 +354,7 @@ fn a_phone_the_backup_device_does_not_know_offers_pair_again_on_the_status_card(
         "{:?}",
         status(&core).destinations
     );
-    let (label, route) = card(&mut phone);
-    assert_eq!(label, "Pair again");
-    assert_eq!(route, Some(backup_routes::add_destination()));
+    assert_eq!(card(&mut phone), wire::BackupCardAction::PairAgain as i32);
 }
 
 #[test]
@@ -421,6 +432,10 @@ fn after_the_first_backup_the_same_phone_shows_its_24_words() {
     assert_eq!(first.pending_bytes, 0, "{first:?}");
 
     // THE MEMBER OPENS THE WORDS from the same running phone, after the first backup.
+    let backup = phone
+        .driver
+        .push("home", centraid_screens::backup::routes::from_settings());
+    phone.driver.serve(&mut phone.shell);
     let page = phone
         .driver
         .push("home", centraid_screens::custody::routes::show());
@@ -466,6 +481,24 @@ fn after_the_first_backup_the_same_phone_shows_its_24_words() {
     assert_eq!(state.words.len(), 24);
     assert_eq!(state.words[0].word, "abandon");
     assert_eq!(state.words[23].word, "art");
+
+    let key = |phone: &Phone| match &phone.driver.view(backup).kind {
+        Some(wire::view_state::Kind::BackupHome(wire::BackupHomeState {
+            body: Some(wire::backup_home_state::Body::Data(data)),
+            ..
+        })) => data.key_summary.clone(),
+        other => panic!("not Backup: {other:?}"),
+    };
+    let before = key(&phone);
+    assert_ne!(before, "Saved elsewhere");
+    phone.driver.send(
+        page,
+        wire::screen_event::Kind::WordsShow(wire::WordsShowEvent {
+            kind: Some(wire::words_show_event::Kind::Primary(wire::WordsPrimary {})),
+        }),
+    );
+    phone.driver.serve(&mut phone.shell);
+    assert_eq!(key(&phone), "Saved elsewhere", "Backup reads the new copy");
 }
 
 #[test]

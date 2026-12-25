@@ -2,21 +2,23 @@ use super::mint_uuid_v7;
 use super::screen::LastPage;
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, notes as reads};
-use centraid_domain::read::Args;
+use centraid_domain::read::{Args, Read};
 use centraid_vault::model::fold_label;
 use serde_json::json;
 use std::collections::BTreeMap;
 
-use super::blocks::{self, Confirm, glyph};
+use super::blocks::{self, glyph};
 use super::door::Door;
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
+use super::item_menu::{self, ItemMenu};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
+use super::text_editor;
 use crate::kit::rich_text;
-use crate::strings::{Locale, fill, home as home_words, notes as words, shared};
+use crate::strings::{Locale, fill, home as home_words, notes as words, shared, tags as tag_words};
 
 pub const NOTES: &str = "notes";
 pub const NOTEBOOKS: &str = "notes/notebooks";
@@ -54,25 +56,22 @@ pub fn registry() -> Registry {
                 ..NotesList::default()
             })
         })
-        .exact(NOTEBOOKS, || Box::new(NotebooksList::default()))
+        .exact(NOTEBOOKS, || {
+            Box::new(NotebooksList {
+                import: ImportHold::default(),
+                loaded: 50,
+            })
+        })
         .exact(JOURNAL, || Box::new(JournalList::default()))
-        .exact(TAGS, || Box::new(TagsList))
-        .exact(NEW_NOTE, || Box::new(NoteEditor::new_note(None, None)))
+        .exact(TAGS, || Box::new(TagsList { loaded: 50 }))
+        .exact(NEW_NOTE, || Box::new(NoteEditor::new_note(None)))
         .exact(NEW_NOTEBOOK, || Box::new(NewNotebookForm::default()))
-        .exact(TRASH, || Box::new(NotesTrash::default()))
-        .exact("notes/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
             if let Some(id) = key.strip_prefix("notes/new/in/") {
-                return Some(Box::new(NoteEditor::new_note(Some(id.to_owned()), None)));
+                return Some(Box::new(NoteEditor::new_note(Some(id.to_owned()))));
             }
             if let Some(day) = key.strip_prefix("notes/new/journal/") {
-                return Some(Box::new(JournalEntryForm {
-                    day: day.to_owned(),
-                    error: None,
-                }));
-            }
-            if let Some(id) = key.strip_prefix("notes/trash/purge/") {
-                return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
+                return Some(Box::new(JournalEntryForm::new(day)));
             }
             if let Some(title) = key.strip_prefix("notes/missing/") {
                 return Some(Box::new(MissingNoteSheet {
@@ -100,41 +99,17 @@ pub fn registry() -> Registry {
                 return Some(Box::new(NoteEditor::existing(rest.to_owned())));
             }
             if let Some(rest) = key.strip_prefix("notes/notebook/") {
-                if let Some(id) = rest.strip_suffix("/trash-confirm") {
-                    return Some(Box::new(TrashNotebookConfirm {
-                        id: id.to_owned(),
-                        leaves_page: false,
-                    }));
-                }
-                if let Some(id) = rest.strip_suffix("/rename") {
-                    return Some(Box::new(RenameForm::new(id.to_owned(), Renamed::Notebook)));
-                }
-                if let Some(id) = rest.strip_suffix("/trash-leave") {
-                    return Some(Box::new(TrashNotebookConfirm {
-                        id: id.to_owned(),
-                        leaves_page: true,
-                    }));
-                }
                 return Some(Box::new(NotebookDetail {
                     id: rest.to_owned(),
                     loaded: 50,
                 }));
             }
-            if let Some(rest) = key.strip_prefix("notes/tag/") {
-                if let Some(id) = rest.strip_suffix("/rename") {
-                    return Some(Box::new(RenameForm::new(id.to_owned(), Renamed::Tag)));
-                }
-                if let Some((from, into)) = rest.split_once("/merge/") {
-                    return Some(Box::new(MergeTagConfirm {
-                        from: from.to_owned(),
-                        into: into.to_owned(),
-                    }));
-                }
-                if let Some(id) = rest.strip_suffix("/merge") {
-                    return Some(Box::new(MergeTagPick { id: id.to_owned() }));
-                }
-                return Some(Box::new(TagDetail {
-                    id: rest.to_owned(),
+            if let Some(id) = key
+                .strip_prefix("notes/tag/")
+                .and_then(|rest| rest.strip_suffix("/merge"))
+            {
+                return Some(Box::new(MergeTagPick {
+                    id: id.to_owned(),
                     loaded: 50,
                 }));
             }
@@ -151,7 +126,9 @@ fn draft_key(door: &dyn Door, kind: &str) -> Option<String> {
     }
 }
 
-fn notes_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
+fn notes_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
+    let exports = first::holds(b, "note");
+    let sel = &mut b.sel;
     let tabs = vec![
         frame::tab(
             sel,
@@ -175,7 +152,7 @@ fn notes_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
             active_tab == JOURNAL,
         ),
     ];
-    let more_items = vec![
+    let mut more_items = vec![
         super::more::row(
             sel,
             "more/tags",
@@ -192,16 +169,18 @@ fn notes_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
             "Download",
             Handler::Tag("more:import".to_owned()),
         ),
-        super::more::row(
+    ];
+    if exports {
+        more_items.push(super::more::row(
             sel,
             "more/export",
             &words::more_export(EN),
             &words::more_export_meta(EN),
             "Upload",
             Handler::Tag("more:export".to_owned()),
-        ),
-        super::more::trash(sel, Handler::Open(TRASH.to_owned())),
-    ];
+        ));
+    }
+    more_items.push(super::more::trash(sel, Handler::Open(TRASH.to_owned())));
     let more_menu = super::more::sheet(sel, &words::title(EN), Vec::new(), more_items);
     let mut band = frame::band(
         tabs,
@@ -225,6 +204,7 @@ fn handle_more_or_nav(tag: &str) -> Option<Outcome> {
             wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
                 types: vec!["text/markdown".to_owned(), "text/plain".to_owned()],
                 multiple: true,
+                temporary: false,
             }),
         )),
         "more:export" => Some(super::export::ask(
@@ -236,63 +216,72 @@ fn handle_more_or_nav(tag: &str) -> Option<Outcome> {
     }
 }
 
+fn note_menu<'a>(sel: &'a mut Sel, at: &str, id: &str, starred: bool) -> ItemMenu<'a> {
+    let page = format!("notes/note/{id}");
+    ItemMenu::new(sel, at, id)
+        .star(starred)
+        .link()
+        .moves()
+        .own(
+            "attachments",
+            &words::menu_attachments(EN),
+            "Paperclip",
+            Handler::Open(format!("{page}/attachments")),
+        )
+        .own(
+            "linked",
+            &words::menu_linked(EN),
+            "Layers",
+            Handler::Open(format!("{page}/linked")),
+        )
+        .own(
+            "properties",
+            &words::menu_properties(EN),
+            "List",
+            Handler::Open(format!("{page}/properties")),
+        )
+        .history(&page)
+}
+
 fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::RoomMenu {
     let id = &note.id;
-    let star_act = if note.starred {
-        Act::new(
-            "flag.clear/starred",
-            json!({ "flag": "starred", "ids": [id] }),
+    note_menu(sel, &format!("{prefix}/{id}/menu"), id, note.starred)
+        .share()
+        .tag()
+        .select(id)
+        .trash(item_menu::to_trash(id, false))
+        .build()
+}
+
+fn book_menu<'a>(sel: &'a mut Sel, at: &str, id: &str) -> ItemMenu<'a> {
+    ItemMenu::new(sel, at, id)
+        .own(
+            "add",
+            &words::add_note(EN),
+            "Plus",
+            Handler::Open(format!("notes/new/in/{id}")),
         )
-    } else {
-        Act::new(
-            "flag.set/starred",
-            json!({ "flag": "starred", "ids": [id] }),
+        .own(
+            "rename",
+            &words::menu_rename(EN),
+            "Pencil",
+            Handler::Open(format!("notes/notebook/{id}/rename")),
         )
+        .trash(super::trash::move_question("notes", id))
+}
+
+pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
+    let Ok(reader) = e.door.reader() else {
+        return Outcome::refuse(&shared::read_failed(EN));
     };
-    let mut trash = blocks::menu_item(
-        sel,
-        &format!("{prefix}/{id}/menu/trash"),
-        &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-    );
-    trash.destructive = true;
-    let star_label = if note.starred {
-        words::menu_unstar(EN)
-    } else {
-        words::menu_star(EN)
+    let detail = match reader.run(&reads::BY_ID, &Args::new().text("id", id)) {
+        Ok(answer) => answer.rows.into_iter().next(),
+        Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
     };
-    let items = vec![
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/open"),
-            &words::menu_open(EN),
-            Handler::Open(format!("notes/note/{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/star"),
-            &star_label,
-            Handler::Act(star_act),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/share"),
-            &words::menu_share(EN),
-            Handler::Tag(format!("share:{id}")),
-        ),
-        blocks::menu_item(
-            sel,
-            &format!("{prefix}/{id}/menu/select"),
-            &words::menu_select(EN),
-            Handler::SelectWith(id.to_owned()),
-        ),
-        trash,
-    ];
-    blocks::menu(
-        &format!("{prefix}/{id}/menu"),
-        vec![blocks::menu_section("", items)],
-        sel,
-    )
+    let Some(note) = detail else {
+        return Outcome::refuse(&words::not_found(EN));
+    };
+    super::export::share(&note.title, "note", Some(&note.body), &words::shared(EN))
 }
 
 fn build_note_row(
@@ -310,24 +299,55 @@ fn build_note_row(
     } else {
         Handler::Open(format!("notes/note/{id}"))
     };
+    let book = note
+        .parent_id
+        .as_ref()
+        .and_then(|id| notebooks.get(id))
+        .map(String::as_str);
+    let mut row =
+        note_look(door, sel, &format!("{prefix}/{id}"), note, book, tap).selected(selected);
+    if selecting {
+        row = row.picking(selected);
+    } else {
+        let menu = note_row_menu(sel, prefix, note);
+        row = row.menu(menu).swipe(
+            sel,
+            &format!("{prefix}/{id}/swipe"),
+            &shared::trash_move(EN),
+            Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
+        );
+    }
+    row.into_block()
+}
+
+/// What a note's row says, without its menu and swipe.
+pub(super) fn note_look(
+    door: &dyn super::door::Door,
+    sel: &mut Sel,
+    key: &str,
+    note: &reads::NoteRow,
+    book: Option<&str>,
+    tap: Handler,
+) -> blocks::Row {
     let title = note.title.clone();
     let mut meta = match note.journal_on.as_deref() {
         Some(day) => match note.mood.as_deref().map(str::trim) {
-            Some(mood) if !mood.is_empty() => format!("{} · {mood}", short_day(door, day)),
-            _ => short_day(door, day),
+            Some(mood) if !mood.is_empty() => {
+                format!("{} · {mood}", super::said::day(EN, door, day))
+            }
+            _ => super::said::day(EN, door, day),
         },
         None => fill(
             &words::row_edited(EN),
             &[("day", &super::said::day_in_line(EN, door, &note.at))],
         ),
     };
-    if let Some(book) = note.parent_id.as_ref().and_then(|id| notebooks.get(id)) {
+    if let Some(book) = book {
         meta = format!("{meta} · {book}");
     }
-    let mut row = blocks::row(sel, &format!("{prefix}/{id}"), &title, tap)
+    let mut row = blocks::row(sel, key, &title, tap)
         .snippet(&snippet_of(&note.head, &title))
-        .meta(&meta)
-        .selected(selected);
+        .meta(&meta);
     if let Some(about) = &note.about_title {
         row = row
             .chip(blocks::chip(
@@ -345,47 +365,58 @@ fn build_note_row(
             wire::RoomTone::Accent,
         );
     }
-    if selecting {
-        row = row.picking(selected);
-    }
-    if !selecting {
-        let menu = note_row_menu(sel, prefix, note);
-        row = row.menu(menu).swipe(
-            sel,
-            &format!("{prefix}/{id}/swipe"),
-            &shared::trash_move(EN),
-            Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
-        );
-    }
-    row.into_block()
+    row
 }
 
-/// The body read into lines, each `[[title]]` resolved through the note's mention rows: a person
-/// is a mention chip, another item a link in its app's colour, a title nothing carries a missing
-/// link. A title the rows do not hold yet (words not saved) is a plain link.
-fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::RoomRichLine> {
-    let mut targets = BTreeMap::new();
-    let mut trashed = std::collections::BTreeSet::new();
-    if let Some(id) = id
-        && let Ok(rows) = b.run(&reads::MENTIONS, &Args::new().text("id", id))
-    {
-        for row in rows.rows {
-            if row.to_id.is_some() && row.target_kind.is_none() {
-                trashed.insert(row.ordinal);
-            }
-            let target = row
-                .to_id
+/// What a `[[title]]` of the note names.
+struct Named {
+    id: String,
+    kind: String,
+    title: String,
+    in_trash: bool,
+}
+
+/// The note's links by their place in the text: the words typed, and what they name. A link that
+/// names several items is the first live one, and is in Trash only when all of them are.
+type Links = BTreeMap<i64, (String, Option<Named>)>;
+
+fn links(b: &mut Build<'_>, id: Option<&str>) -> Links {
+    let mut links = Links::new();
+    let Some(id) = id else {
+        return links;
+    };
+    let Ok(rows) = b.run(&reads::MENTIONS, &Args::new().text("id", id)) else {
+        return links;
+    };
+    for row in rows.rows {
+        let named =
+            row.to_id
                 .zip(row.target_kind)
                 .zip(row.target_title)
-                .map(|((id, kind), title)| (id, kind, title));
-            let slot = targets
-                .entry((row.ordinal, row.wikilink.to_ascii_lowercase()))
-                .or_insert(None);
-            if slot.is_none() {
-                *slot = target;
-            }
+                .map(|((id, kind), title)| Named {
+                    id,
+                    kind,
+                    title,
+                    in_trash: row.in_trash,
+                });
+        let (_, held) = links.entry(row.ordinal).or_insert((row.wikilink, None));
+        let better = match (&*held, &named) {
+            (None, Some(_)) => true,
+            (Some(held), Some(named)) => held.in_trash && !named.in_trash,
+            (_, None) => false,
+        };
+        if better {
+            *held = named;
         }
     }
+    links
+}
+
+/// The body read into lines, each `[[title]]` resolved through `links`: a person is a mention chip,
+/// another item a link in its app's colour, an item in Trash a grey link that opens it there, and a
+/// title nothing carries a missing link. A title `links` does not hold yet (words not saved) is a
+/// plain link.
+fn rich_lines(sel: &mut Sel, links: &Links, body: &str) -> Vec<wire::RoomRichLine> {
     let mut check = |sel: &mut Sel, line: usize| -> String {
         sel.on(
             format!("check/{line}"),
@@ -395,39 +426,45 @@ fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::Room
     let mut ordinal = -1_i64;
     let mut missing = 0usize;
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let mut key_of = |id: &str| {
+        let n = seen.entry(id.to_owned()).or_insert(0);
+        *n += 1;
+        if *n == 1 {
+            format!("link/{id}")
+        } else {
+            format!("link/{id}/{n}")
+        }
+    };
     rich_text::wire_lines(
-        &mut b.sel,
+        sel,
         body,
         |sel, title| {
             ordinal += 1;
-            match targets.get(&(ordinal, title.to_ascii_lowercase())) {
-                Some(Some((to_id, kind, label))) => rich_text::LinkTarget {
-                    label: Some(label.clone()),
-                    kind: if kind == "person" {
+            let named = links
+                .get(&ordinal)
+                .filter(|(typed, _)| typed.eq_ignore_ascii_case(title))
+                .map(|(_, named)| named);
+            match named {
+                Some(Some(named)) if named.in_trash => rich_text::LinkTarget {
+                    label: Some(named.title.clone()),
+                    kind: wire::RoomRichSpanKind::Trashed,
+                    hue_key: String::new(),
+                    selector_id: super::trash::open_route(&named.kind, &named.id)
+                        .map(|page| sel.on(key_of(&named.id), Handler::Open(page)))
+                        .unwrap_or_default(),
+                },
+                Some(Some(named)) => rich_text::LinkTarget {
+                    label: Some(named.title.clone()),
+                    kind: if named.kind == "person" {
                         wire::RoomRichSpanKind::Mention
                     } else {
                         wire::RoomRichSpanKind::Link
                     },
-                    hue_key: super::chat::app_of_kind(kind).0.to_owned(),
-                    selector_id: {
-                        let n = seen.entry(to_id.clone()).or_insert(0);
-                        *n += 1;
-                        let key = if *n == 1 {
-                            format!("link/{to_id}")
-                        } else {
-                            format!("link/{to_id}/{n}")
-                        };
-                        sel.on(
-                            key,
-                            Handler::Open(super::home::route_for_entity(kind, to_id)),
-                        )
-                    },
-                },
-                Some(None) if trashed.contains(&ordinal) => rich_text::LinkTarget {
-                    label: None,
-                    kind: wire::RoomRichSpanKind::Trashed,
-                    hue_key: String::new(),
-                    selector_id: String::new(),
+                    hue_key: super::chat::app_of_kind(&named.kind).0.to_owned(),
+                    selector_id: sel.on(
+                        key_of(&named.id),
+                        Handler::Open(super::home::route_for_entity(&named.kind, &named.id)),
+                    ),
                 },
                 Some(None) => {
                     missing += 1;
@@ -453,25 +490,36 @@ fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::Room
     )
 }
 
-/// What the saved words link to: `(id, kind, title)`, each item once.
-fn outgoing_links(b: &mut Build<'_>, id: &str) -> Vec<(String, String, String)> {
-    let mut seen = std::collections::BTreeSet::new();
-    b.run(&reads::MENTIONS, &Args::new().text("id", id))
-        .map(|answer| answer.rows)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|row| Some((row.to_id?, row.target_kind?, row.target_title?)))
-        .filter(|(to_id, ..)| seen.insert(to_id.clone()))
-        .collect()
+/// The bar the editor shows while the caret stands in a link that opens nothing: what is wrong, what
+/// mends it, and where the link is.
+struct Loose {
+    label: String,
+    action: wire::RoomAction,
+    span: (u32, u32),
 }
 
-fn first_missing_link(b: &mut Build<'_>, id: Option<&str>) -> Option<String> {
-    b.run(&reads::MENTIONS, &Args::new().text("id", id?))
-        .ok()?
-        .rows
-        .into_iter()
-        .find(|row| row.to_id.is_none())
-        .map(|row| row.wikilink)
+fn loose_link(sel: &mut Sel, links: &Links, body: &str) -> Option<Loose> {
+    let (typed, named) = links
+        .values()
+        .find(|(_, named)| named.as_ref().is_none_or(|named| named.in_trash))?;
+    let span = link_span(body, typed)?;
+    let (label, says, handler) = match named {
+        Some(named) => (
+            fill(&words::link_in_trash(EN), &[("title", &named.title)]),
+            shared::trash_restore(EN),
+            Handler::Act(Act::new("entity.restore", json!({ "ids": [named.id] }))),
+        ),
+        None => (
+            fill(&words::missing_title(EN), &[("title", typed)]),
+            words::missing_create(EN),
+            Handler::Open(format!("notes/missing/{typed}")),
+        ),
+    };
+    Some(Loose {
+        label,
+        action: blocks::action(sel, "editor/missing", &says, "", handler),
+        span,
+    })
 }
 
 /// Where `[[title]]` (or `[[title|shown]]`) first stands in `body`, in UTF-16 units, its "]]" included.
@@ -511,95 +559,6 @@ fn snippet_of(head: &str, title: &str) -> String {
         .unwrap_or_default()
 }
 
-/// A note's search row says why it matched (nothing for its title, which shows it), then when it
-/// was edited and where it is filed.
-fn say_why(b: &mut Build<'_>, content: &mut [wire::RoomBlock], term: &str) {
-    let hits: Vec<centraid_search::Target> = b.ui.search_hits().to_vec();
-    let books = notebook_titles(b);
-    let wanted = term.trim().trim_start_matches('#').to_lowercase();
-    let by_tag = term.trim().starts_with('#');
-    let folded = centraid_vault::model::fold_label(&wanted);
-    for block in content {
-        let Some(wire::room_block::Kind::Section(section)) = block.kind.as_mut() else {
-            continue;
-        };
-        if by_tag {
-            let kept: Vec<_> = std::mem::take(&mut section.blocks)
-                .into_iter()
-                .filter(|row| {
-                    let Some(wire::room_block::Kind::Row(row)) = row.kind.as_ref() else {
-                        return true;
-                    };
-                    hits.iter()
-                        .find(|hit| hit.entity == "note" && row.selector_id.ends_with(&hit.id))
-                        .is_none_or(|hit| {
-                            b.run(&reads::NOTE_TAGS, &Args::new().text("id", &hit.id))
-                                .is_ok_and(|answer| {
-                                    answer.rows.iter().any(|tag| {
-                                        centraid_vault::model::fold_label(&tag.title)
-                                            .starts_with(&folded)
-                                    })
-                                })
-                        })
-                })
-                .collect();
-            section.blocks = kept;
-        }
-        for row in &mut section.blocks {
-            let Some(wire::room_block::Kind::Row(row)) = row.kind.as_mut() else {
-                continue;
-            };
-            let Some(hit) = hits
-                .iter()
-                .find(|hit| hit.entity == "note" && row.selector_id.ends_with(&hit.id))
-            else {
-                continue;
-            };
-            let Some(note) = b
-                .run(&reads::BY_ID, &Args::new().text("id", &hit.id))
-                .ok()
-                .and_then(|answer| answer.rows.into_iter().next())
-            else {
-                continue;
-            };
-            let book = note.parent_id.as_ref().and_then(|id| books.get(id));
-            row.mark = None;
-            if hit.in_earlier_version {
-                row.snippet = shared::search_in_earlier_version(EN);
-                row.snippet_highlights.clear();
-            } else if !hit.title_highlights.is_empty() {
-                row.snippet.clear();
-                row.snippet_highlights.clear();
-            } else if by_tag || row.snippet.is_empty() {
-                let tag = b
-                    .run(&reads::NOTE_TAGS, &Args::new().text("id", &hit.id))
-                    .ok()
-                    .and_then(|answer| {
-                        answer
-                            .rows
-                            .into_iter()
-                            .find(|tag| tag.title.to_lowercase().contains(&wanted))
-                    });
-                row.snippet = match (tag, book) {
-                    (Some(tag), _) => fill(&words::search_tagged(EN), &[("tag", &tag.title)]),
-                    (None, Some(book)) if book.to_lowercase().contains(&wanted) => {
-                        fill(&words::search_in_book(EN), &[("title", book)])
-                    }
-                    _ => String::new(),
-                };
-            }
-            let edited = fill(
-                &words::search_edited(EN),
-                &[("date", &short_day(b.door, &note.updated_at))],
-            );
-            row.meta = match book {
-                Some(book) => format!("{edited} · {book}"),
-                None => edited,
-            };
-        }
-    }
-}
-
 /// The line without a heading's hashes: `# Heading` loses them, `#tag` keeps its own.
 fn heading_text(line: &str) -> &str {
     let hashes = line.bytes().take_while(|byte| *byte == b'#').count();
@@ -637,16 +596,25 @@ fn tally_of(head: &str) -> Option<(usize, usize)> {
 }
 
 fn notebook_titles(b: &mut Build<'_>) -> BTreeMap<String, String> {
-    b.run(&reads::NOTEBOOKS, &Args::new())
-        .map(|answer| {
-            answer
-                .rows
+    b.all(&reads::NOTEBOOKS, &Args::new())
+        .map(|books| {
+            books
                 .into_iter()
                 .filter(|book| !book.title.trim().is_empty())
                 .map(|book| (book.id, book.title))
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The number both Home and Notes say: the member's own notes, never a starter or a journal entry.
+pub(super) fn own_count(b: &mut Build<'_>) -> Option<usize> {
+    counted(b, &reads::OWN_COUNT, &Args::new())
+}
+
+fn counted(b: &mut Build<'_>, read: &Read<i64>, args: &Args) -> Option<usize> {
+    let answer = b.run(read, args).ok()?;
+    usize::try_from(answer.rows.first().copied()?).ok()
 }
 
 fn note_display_title(title: &str, body: &str) -> String {
@@ -671,52 +639,33 @@ fn note_display_title(title: &str, body: &str) -> String {
 }
 
 fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
-    if ids.is_empty() {
-        return Vec::new();
-    }
     let mut trash = blocks::menu_item(
         sel,
         "selection/trash",
         &shared::trash_move(EN),
-        Handler::Act(Act::new("entity.trash", json!({ "ids": ids }))),
+        super::selecting::act(ids, Act::new("entity.trash", json!({ "ids": ids }))),
     );
     trash.destructive = true;
-    trash.icon = "Trash".to_owned();
-    let mut organize = blocks::menu_item(
+    let organize = blocks::menu_item(
         sel,
         "selection/organize",
         &shared::organize(EN),
-        Handler::Open(super::organize::route(ids)),
+        super::selecting::page(ids, super::organize::route),
     );
-    organize.icon = "Tag".to_owned();
-    let move_to = super::organize::move_item(sel, "selection/move", ids);
-    let mut star = blocks::menu_item(
+    let move_to = super::organize::move_item(sel, "selection/move", "note", ids);
+    let star = blocks::menu_item(
         sel,
         "selection/star",
         &words::menu_star(EN),
-        Handler::Act(Act::new(
-            "flag.set/starred",
-            json!({ "flag": "starred", "ids": ids }),
-        )),
+        super::selecting::act(
+            ids,
+            Act::new("flag.set/starred", json!({ "flag": "starred", "ids": ids })),
+        ),
     );
-    star.icon = "Star".to_owned();
-    vec![organize, move_to, star, trash]
-}
-
-fn short_day(door: &dyn super::door::Door, iso: &str) -> String {
-    super::said::day(EN, door, iso)
-}
-
-/// The same menu with its glyphs, in the order its rows were written.
-fn with_glyphs(mut menu: wire::RoomMenu, icons: &[&str]) -> wire::RoomMenu {
-    let items = menu
-        .sections
-        .iter_mut()
-        .flat_map(|section| section.items.iter_mut());
-    for (item, icon) in items.zip(icons) {
-        item.icon = (*icon).to_owned();
-    }
-    menu
+    let mut actions = vec![organize];
+    actions.extend(move_to);
+    actions.extend([star, trash]);
+    actions
 }
 
 fn first_open_card(b: &mut Build<'_>) -> wire::RoomBlock {
@@ -727,9 +676,12 @@ fn first_open_card(b: &mut Build<'_>) -> wire::RoomBlock {
             icon: "Book",
             hue: "notes",
             sentence: home_words::first_open_notes(EN),
-            action: None,
-            tail: first::Tail::Write,
-            refused: None,
+            action: (
+                Handler::Open(NEW_NOTE.to_owned()),
+                words::new_note_title(EN),
+                "Plus",
+            ),
+            also: None,
         },
     )
 }
@@ -814,9 +766,6 @@ impl ImportHold {
         }
         if tag == "import:notes:result" {
             return Some(self.picked(e, input));
-        }
-        if let Some(out) = super::export::handle(e, tag, input) {
-            return Some(out);
         }
         handle_more_or_nav(tag)
     }
@@ -904,7 +853,7 @@ fn import_page(b: &mut Build<'_>, pending: &PendingNotesImport, key: &str) -> wi
             .into_block(),
         blocks::action_stack(vec![confirm, again]),
     ];
-    let band = notes_band(&mut b.sel, key);
+    let band = notes_band(b, key);
     room(wire::RoomKind::AppPlace, key)
         .title(&words::import_title(EN))
         .band(band)
@@ -936,6 +885,7 @@ impl RoomScreen for NotesList {
             b.ui.select_mode(true);
         }
         let notebooks = notebook_titles(b);
+        let own = own_count(b);
         let only_starred = b.ui.is_filtered(FILTER_STARRED);
         let about_kind = if b.ui.is_filtered(FILTER_ABOUT_PEOPLE) {
             Some("person")
@@ -979,6 +929,8 @@ impl RoomScreen for NotesList {
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, NOTES)
                     .title(&words::title(EN))
+                    .band(notes_band(b, NOTES))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -992,6 +944,7 @@ impl RoomScreen for NotesList {
             return room(wire::RoomKind::AppPlace, NOTES)
                 .title(&words::title(EN))
                 .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+                .band(notes_band(b, NOTES))
                 .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                 .build();
         }
@@ -1005,14 +958,20 @@ impl RoomScreen for NotesList {
 
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let count_str = words::notes_count(
-            EN,
-            if term.is_empty() {
-                rows.len()
-            } else {
-                b.ui.search_hits().len()
-            } as u64,
-        );
+        let filtered = only_starred || about_kind.is_some();
+        let shown = if !term.is_empty() {
+            Some(b.ui.search_hits().len())
+        } else if let Some(kind) = about_kind {
+            counted(b, &reads::ABOUT_KIND_COUNT, &Args::new().text("kind", kind))
+        } else if only_starred {
+            counted(b, &reads::STARRED_COUNT, &Args::new())
+        } else {
+            own
+        };
+        let count_str = shown
+            .filter(|shown| *shown > 0)
+            .map(|shown| words::notes_count(EN, shown as u64))
+            .unwrap_or_default();
 
         let mut filter_starred = blocks::menu_item(
             &mut b.sel,
@@ -1068,30 +1027,17 @@ impl RoomScreen for NotesList {
 
         let mut content = Vec::new();
         if !term.is_empty() {
-            content = search_view::rows(&mut b.sel, b.ui, selecting);
-            say_why(b, &mut content, &term);
+            content = search_view::rows(b, selecting);
             if content.is_empty() {
-                let body = fill(&words::empty_search_body(EN), &[("term", &term)]);
-                content.push(blocks::empty(
-                    glyph("Search", "notes"),
-                    &words::empty_search_title(EN),
-                    &body,
-                    None,
-                ));
+                content.push(blocks::no_match("notes", &term));
             }
         } else if rows.is_empty() {
             if term.is_empty() {
                 content.push(first_open_card(b));
             } else {
-                let body = fill(&words::empty_search_body(EN), &[("term", &term)]);
-                content.push(blocks::empty(
-                    glyph("Search", "notes"),
-                    &words::empty_search_title(EN),
-                    &body,
-                    None,
-                ));
+                content.push(blocks::no_match("notes", &term));
             }
-        } else if !only_starred && about_kind.is_none() && !first::holds(b, "note") {
+        } else if !filtered && own == Some(0) {
             content.push(first_open_card(b));
             let starters: Vec<_> = rows
                 .iter()
@@ -1109,12 +1055,11 @@ impl RoomScreen for NotesList {
                     .into_block(),
             );
         } else {
-            let (starred_rows, regular_rows): (Vec<_>, Vec<_>) =
-                if !only_starred && about_kind.is_none() && term.is_empty() {
-                    rows.iter().partition(|r| r.starred)
-                } else {
-                    (Vec::new(), rows.iter().collect())
-                };
+            let (starred_rows, regular_rows): (Vec<_>, Vec<_>) = if !filtered && term.is_empty() {
+                rows.iter().partition(|r| r.starred)
+            } else {
+                (Vec::new(), rows.iter().collect())
+            };
 
             if !starred_rows.is_empty() {
                 let blocks_starred: Vec<_> = starred_rows
@@ -1162,26 +1107,28 @@ impl RoomScreen for NotesList {
 
         let sel_actions = selection_actions(&mut b.sel, &picked);
         let sel_label = words::selected_count(EN, picked.len() as u64);
-        let band = notes_band(&mut b.sel, NOTES);
+        let band = notes_band(b, NOTES);
 
-        let (filter_menu, filters) = super::frame::split_filters(filter_menu, 1);
-        room(wire::RoomKind::AppPlace, NOTES)
+        let mut page = room(wire::RoomKind::AppPlace, NOTES)
             .title(&words::title(EN))
-            .subtitle(&count_str)
-            .filter_select(&mut b.sel, filter_menu, filters, b.ui)
-            .key(
-                &mut b.sel,
-                "header/add",
-                wire::RoomKeyRole::Add,
-                "Plus",
-                &words::add_note(EN),
-                Handler::Open(NEW_NOTE.to_owned()),
-            )
-            .band(band)
-            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-            .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
-            .ready(content)
-            .build()
+            .subtitle(&count_str);
+        if filtered || selecting || own != Some(0) {
+            let (filter_menu, filters) = super::frame::split_filters(filter_menu, 1);
+            page = page.filter_select(&mut b.sel, filter_menu, filters, b.ui);
+        }
+        page.key(
+            &mut b.sel,
+            "header/add",
+            wire::RoomKeyRole::Add,
+            "Plus",
+            &words::add_note(EN),
+            Handler::Open(NEW_NOTE.to_owned()),
+        )
+        .band(band)
+        .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+        .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
+        .ready(content)
+        .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
@@ -1200,28 +1147,28 @@ impl RoomScreen for NotesList {
             self.loaded = self.loaded.saturating_add(50);
             return Outcome::default();
         }
-        if tag.starts_with("share:") {
-            let id = tag.trim_start_matches("share:");
-            let reader = match e.door.reader() {
-                Ok(reader) => reader,
-                Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-            };
-            let detail = match reader.run(&reads::BY_ID, &Args::new().text("id", id)) {
-                Ok(answer) => answer.rows.into_iter().next(),
-                Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-            };
-            let Some(note) = detail else {
-                return Outcome::refuse(&words::not_found(EN));
-            };
-            return super::export::share(&note.title, "note", Some(&note.body), &words::shared(EN));
-        }
         Outcome::default()
     }
 }
 
-#[derive(Default)]
+fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
+    search_view::page(
+        b,
+        key,
+        search_view::Results {
+            title: &words::title(EN),
+            placeholder: &words::search_placeholder(EN),
+            kinds: &["note", "notebook"],
+            hue: "notes",
+        },
+        notes_band,
+        |b| Ok(search_view::rows(b, false)),
+    )
+}
+
 struct NotebooksList {
     import: ImportHold,
+    loaded: usize,
 }
 
 impl RoomScreen for NotebooksList {
@@ -1233,19 +1180,32 @@ impl RoomScreen for NotebooksList {
         if let Some(page) = self.import.page(b, NOTEBOOKS) {
             return page;
         }
-        let books = match b.run(&reads::NOTEBOOKS, &Args::new()) {
-            Ok(answer) => answer.rows,
+        if let Some(found) = search_results(b, NOTEBOOKS) {
+            return found;
+        }
+        let read = b
+            .pages(
+                &entity_reads::CONTAINERS_BY_KIND,
+                &Args::new().text("kind", "notebook").text("member", "note"),
+                self.loaded,
+                LastPage::Keep,
+            )
+            .and_then(|books| Ok((books, b.live_of_kind("notebook")?)));
+        let (books, book_count) = match read {
+            Ok(read) => read,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, NOTEBOOKS)
                     .title(&words::notebooks_title(EN))
+                    .band(notes_band(b, NOTEBOOKS))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
         };
 
-        let count_str = words::notebooks_count(EN, books.len() as u64);
+        let count_str = words::notebooks_count(EN, book_count);
         let mut content = Vec::new();
-        if books.is_empty() {
+        if books.rows.is_empty() {
             let add = blocks::action(
                 &mut b.sel,
                 "empty/add",
@@ -1255,48 +1215,16 @@ impl RoomScreen for NotebooksList {
             );
             content.push(blocks::empty(
                 glyph("Book", "notes"),
-                &words::empty_notebooks_title(EN),
                 &words::empty_notebooks_body(EN),
                 Some(add),
             ));
         } else {
             let rows: Vec<_> = books
+                .rows
                 .iter()
                 .map(|book| {
                     let id = &book.id;
-                    let mut trash = blocks::menu_item(
-                        &mut b.sel,
-                        &format!("book/{id}/menu/trash"),
-                        &shared::trash_move(EN),
-                        Handler::Open(format!("notes/notebook/{id}/trash-confirm")),
-                    );
-                    trash.destructive = true;
-                    let menu = with_glyphs(
-                        blocks::menu(
-                            &format!("book/{id}/menu"),
-                            vec![blocks::menu_section(
-                                "",
-                                vec![
-                                    blocks::menu_item(
-                                        &mut b.sel,
-                                        &format!("book/{id}/menu/open"),
-                                        &words::menu_open(EN),
-                                        Handler::Open(format!("notes/notebook/{id}")),
-                                    ),
-                                    blocks::menu_item(
-                                        &mut b.sel,
-                                        &format!("book/{id}/menu/rename"),
-                                        &words::menu_rename(EN),
-                                        Handler::Open(format!("notes/notebook/{id}/rename")),
-                                    ),
-                                    trash,
-                                ],
-                            )],
-                            &mut b.sel,
-                        ),
-                        &["ArrowRight", "Pencil", "Trash"],
-                    );
-                    let held = held_notes(b, id);
+                    let menu = book_menu(&mut b.sel, &format!("book/{id}/menu"), id).build();
                     blocks::row(
                         &mut b.sel,
                         &format!("book/{id}"),
@@ -1304,23 +1232,24 @@ impl RoomScreen for NotebooksList {
                         Handler::Open(format!("notes/notebook/{id}")),
                     )
                     .mark(blocks::glyph_mark("Book", "notes"))
-                    .trailing(&held.to_string(), wire::RoomTone::Neutral)
+                    .trailing(&book.held.to_string(), wire::RoomTone::Neutral)
                     .menu(menu)
                     .into_block()
                 })
                 .collect();
-            content.push(
-                blocks::section(
-                    &mut b.sel,
-                    "section/notebooks",
-                    &words::section_notebooks(EN),
-                )
-                .blocks(rows)
-                .into_block(),
-            );
+            let mut sec = blocks::section(
+                &mut b.sel,
+                "section/notebooks",
+                &words::section_notebooks(EN),
+            )
+            .blocks(rows);
+            if books.next.is_some() {
+                sec = sec.next_page(&mut b.sel, "section/notebooks/more");
+            }
+            content.push(sec.into_block());
         }
 
-        let band = notes_band(&mut b.sel, NOTEBOOKS);
+        let band = notes_band(b, NOTEBOOKS);
         room(wire::RoomKind::AppPlace, NOTEBOOKS)
             .title(&words::notebooks_title(EN))
             .subtitle(&count_str)
@@ -1333,16 +1262,21 @@ impl RoomScreen for NotebooksList {
                 Handler::Open(NEW_NOTEBOOK.to_owned()),
             )
             .band(band)
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .ready(content)
             .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+            return Outcome::default();
+        }
         self.import.on(e, tag, input).unwrap_or_default()
     }
 }
 
-/// How many live notes a notebook holds: one bounded aggregate read per notebook.
+/// How many live notes a notebook holds.
 fn held_notes(b: &mut Build<'_>, id: &str) -> u64 {
     b.run(&entity_reads::HELD_COUNTS, &Args::new().text("home", id))
         .map(|held| {
@@ -1384,7 +1318,6 @@ impl RoomScreen for NotebookDetail {
                 .ready(vec![blocks::empty(
                     glyph("Book", "notes"),
                     &words::notebook_not_found(EN),
-                    "",
                     None,
                 )])
                 .build();
@@ -1406,8 +1339,15 @@ impl RoomScreen for NotebookDetail {
             }
         };
 
+        b.ui.list(answer.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        let selecting = b.ui.selecting();
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let new_in_book = format!("notes/new/in/{}", self.id);
-        let count_str = words::notes_count(EN, answer.rows.len() as u64);
+        let count_str = if answer.rows.is_empty() {
+            String::new()
+        } else {
+            words::notes_count(EN, held_notes(b, &self.id))
+        };
         let mut content = Vec::new();
         if answer.rows.is_empty() {
             let add = blocks::action(
@@ -1420,7 +1360,6 @@ impl RoomScreen for NotebookDetail {
             content.push(blocks::empty(
                 glyph("Journal", "notes"),
                 &words::empty_notebook_title(EN),
-                &words::empty_notebook_body(EN),
                 Some(add),
             ));
         } else {
@@ -1428,7 +1367,8 @@ impl RoomScreen for NotebookDetail {
                 .rows
                 .iter()
                 .map(|row| {
-                    build_note_row(b.door, &mut b.sel, "note", row, &notebooks, false, false)
+                    let on = b.ui.is_picked(&row.id);
+                    build_note_row(b.door, &mut b.sel, "note", row, &notebooks, selecting, on)
                 })
                 .collect();
             let mut sec = blocks::section(&mut b.sel, "section/notes", "").blocks(rows);
@@ -1438,52 +1378,21 @@ impl RoomScreen for NotebookDetail {
             content.push(sec.into_block());
         }
 
-        let mut trash = blocks::menu_item(
-            &mut b.sel,
-            "header/menu/trash",
-            &shared::trash_move(EN),
-            Handler::Open(format!("notes/notebook/{}/trash-leave", self.id)),
-        );
-        trash.destructive = true;
-        let menu = with_glyphs(
-            blocks::menu(
-                "header/menu",
-                vec![blocks::menu_section(
-                    "",
-                    vec![
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/add",
-                            &words::add_note(EN),
-                            Handler::Open(new_in_book),
-                        ),
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/rename",
-                            &words::menu_rename(EN),
-                            Handler::Open(format!("notes/notebook/{}/rename", self.id)),
-                        ),
-                        trash,
-                    ],
-                )],
-                &mut b.sel,
-            ),
-            &["Plus", "Pencil", "Trash"],
-        );
+        let menu = book_menu(&mut b.sel, "header/menu", &self.id).build();
+        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_label = words::selected_count(EN, picked.len() as u64);
 
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&book.title)
             .subtitle(&count_str)
             .back_from(b, &words::notebooks_title(EN))
             .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
+            .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
             .ready(content)
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if let Some(id) = tag.strip_prefix("tag-delete:") {
-            return delete_tag_now(e, id, true);
-        }
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
         }
@@ -1532,22 +1441,26 @@ impl RoomScreen for NewNotebookForm {
         if let Some(err) = &self.error {
             name_field = name_field.error(err);
         }
+        let name_val = b.ui.fields.value("name").unwrap_or("").to_owned();
+        let (name_field, free) = super::naming::judged(b, "notebook", &name_val, None, name_field);
         let save_label = shared::kit_save(EN);
         let cancel_label = shared::kit_cancel(EN);
-        let name_val = b.ui.fields.value("name").unwrap_or("");
         let save = form::explicit(
             &mut b.sel,
             Explicit {
                 save_label: &save_label,
                 cancel_label: &cancel_label,
-                save_enabled: !name_val.trim().is_empty(),
+                save_enabled: free && !name_val.trim().is_empty(),
                 dirty: self.dirty,
                 drafted: self.drafted,
                 save: Handler::Tag("save".to_owned()),
                 cancel: Handler::Tag("cancel".to_owned()),
             },
         );
-        let block = form::form(vec![name_field.build()], Vec::new(), Save::Explicit(save));
+        let block = form::ready_to_type(
+            form::form(vec![name_field.build()], Vec::new(), Save::Explicit(save)),
+            true,
+        );
         room(wire::RoomKind::Sheet, NEW_NOTEBOOK)
             .title(&words::new_notebook_title(EN))
             .ready(vec![block])
@@ -1560,6 +1473,12 @@ impl RoomScreen for NewNotebookForm {
                 let _ = e.door.device_delete(&key);
             }
             return Outcome::pop();
+        }
+        if let Some(id) = tag.strip_prefix("use:") {
+            if let Some(key) = draft_key(e.door, "notebook") {
+                let _ = e.door.device_delete(&key);
+            }
+            return Outcome::swap(&format!("notes/notebook/{id}"));
         }
         if tag == "name" && matches!(input, Input::Text(_)) {
             self.dirty = true;
@@ -1590,89 +1509,12 @@ impl RoomScreen for NewNotebookForm {
                     if let Some(key) = draft_key(e.door, "notebook") {
                         let _ = e.door.device_delete(&key);
                     }
-                    let mut out = Outcome::done(&words::notebook_created(EN), done.undo);
+                    let mut out = Outcome::done(&done.sentence, done.undo);
                     out.nav = super::screen::Nav::Pop;
                     return out;
                 }
                 Err(refused) => return Outcome::refuse(&refused.0),
             }
-        }
-        Outcome::default()
-    }
-}
-
-/// Trashing a notebook from its own page leaves for the Notebooks list, since the page is gone.
-struct TrashNotebookConfirm {
-    id: String,
-    leaves_page: bool,
-}
-
-impl RoomScreen for TrashNotebookConfirm {
-    fn key(&self) -> String {
-        let tail = if self.leaves_page {
-            "trash-leave"
-        } else {
-            "trash-confirm"
-        };
-        format!("notes/notebook/{}/{tail}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let title = b
-            .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|m| m.title)
-            .unwrap_or_else(|| shared::trash_untitled(EN));
-        let held_count: u64 = b
-            .run(
-                &entity_reads::HELD_COUNTS,
-                &Args::new().text("home", &self.id),
-            )
-            .map(|a| a.rows.iter().map(|h| h.count.max(0) as u64).sum())
-            .unwrap_or(0);
-        let body = if held_count > 0 {
-            fill(
-                &words::trash_notebook_body(EN, held_count),
-                &[("title", &title)],
-            )
-        } else {
-            fill(&words::trash_notebook_empty_body(EN), &[("title", &title)])
-        };
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &words::trash_notebook_title(EN),
-                body: &body,
-                warning: "",
-                confirm_label: &words::trash_notebook_confirm(EN),
-                confirm: Handler::Tag("confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::trash_notebook_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "confirm" {
-            let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
-            return match e.door.act(&act) {
-                Ok(done) => {
-                    let mut out = Outcome::done(&done.sentence, done.undo);
-                    out.nav = if self.leaves_page {
-                        super::screen::Nav::Replace(NOTEBOOKS.to_owned())
-                    } else {
-                        super::screen::Nav::Pop
-                    };
-                    out
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
         }
         Outcome::default()
     }
@@ -1701,34 +1543,54 @@ impl RoomScreen for JournalList {
         if let Some(page) = self.import.page(b, JOURNAL) {
             return page;
         }
+        if let Some(found) = search_results(b, JOURNAL) {
+            return found;
+        }
         let notebooks = notebook_titles(b);
         let answer = match b.pages(&reads::JOURNAL, &Args::new(), self.loaded, LastPage::Trim) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, JOURNAL)
-                    .title(&words::title(EN))
+                    .title(&words::tab_journal(EN))
+                    .band(notes_band(b, JOURNAL))
+                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
         };
 
-        let today = crate::kit::civil::civil_day_of(b.door.now_ms().div_euclid(86_400_000));
+        let today = b.door.today();
         let new_today = format!("notes/new/journal/{today}");
-        let count_str = words::entries_count(EN, answer.rows.len() as u64);
+        b.ui.list(answer.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        let selecting = b.ui.selecting();
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
+        let bare = answer.rows.is_empty();
+        let count_str = counted(b, &reads::JOURNAL_COUNT, &Args::new())
+            .filter(|entries| *entries > 0)
+            .map(|entries| words::entries_count(EN, entries as u64))
+            .unwrap_or_default();
         let mut content = Vec::new();
         if answer.rows.is_empty() {
             content.push(blocks::empty(
-                wire::RoomGlyph::default(),
-                &words::empty_journal_title(EN),
+                glyph("PenLine", "notes"),
                 &words::empty_journal_body(EN),
-                None,
+                Some(blocks::action(
+                    &mut b.sel,
+                    "empty/add",
+                    &words::add_entry(EN),
+                    "Plus",
+                    Handler::Open(new_today.clone()),
+                )),
             ));
         } else {
             let rows: Vec<_> = answer
                 .rows
                 .iter()
                 .map(|row| {
-                    build_note_row(b.door, &mut b.sel, "journal", row, &notebooks, false, false)
+                    let on = b.ui.is_picked(&row.id);
+                    build_note_row(
+                        b.door, &mut b.sel, "journal", row, &notebooks, selecting, on,
+                    )
                 })
                 .collect();
             let mut sec =
@@ -1740,27 +1602,29 @@ impl RoomScreen for JournalList {
             content.push(sec.into_block());
         }
 
-        let band = notes_band(&mut b.sel, JOURNAL);
-        let journal_menu = blocks::menu("journal-filter-menu", Vec::new(), &mut b.sel);
-        room(wire::RoomKind::AppPlace, JOURNAL)
-            .title(&words::title(EN))
-            .subtitle(if answer.rows.is_empty() {
-                ""
-            } else {
-                &count_str
-            })
-            .filter_select(&mut b.sel, journal_menu, Vec::new(), b.ui)
-            .key(
-                &mut b.sel,
-                "header/add",
-                wire::RoomKeyRole::Add,
-                "Plus",
-                &words::add_entry(EN),
-                Handler::Open(new_today),
-            )
-            .band(band)
-            .ready(content)
-            .build()
+        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_label = words::selected_count(EN, picked.len() as u64);
+        let band = notes_band(b, JOURNAL);
+        let mut page = room(wire::RoomKind::AppPlace, JOURNAL)
+            .title(&words::tab_journal(EN))
+            .subtitle(&count_str);
+        if !bare {
+            let select = blocks::menu("journal-filter-menu", Vec::new(), &mut b.sel);
+            page = page.filter_select(&mut b.sel, select, Vec::new(), b.ui);
+        }
+        page.key(
+            &mut b.sel,
+            "header/add",
+            wire::RoomKeyRole::Add,
+            "Plus",
+            &words::add_entry(EN),
+            Handler::Open(new_today),
+        )
+        .band(band)
+        .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+        .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
+        .ready(content)
+        .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
@@ -1774,10 +1638,66 @@ impl RoomScreen for JournalList {
     }
 }
 
-/// A journal entry: the day's mood and a few lines, both required.
+const JOURNAL_DRAFT: &str = "journal";
+
+fn moods() -> [String; 5] {
+    [
+        words::mood_great(EN),
+        words::mood_good(EN),
+        words::mood_okay(EN),
+        words::mood_low(EN),
+        words::mood_rough(EN),
+    ]
+}
+
+/// A journal entry: a few lines about the day, and its mood when the member picks one.
 struct JournalEntryForm {
     day: String,
+    /// The day the entry is for: the page's, or the day the words kept unsaved were written for.
+    entry_day: String,
+    loaded: bool,
+    drafted: bool,
     error: Option<String>,
+}
+
+impl JournalEntryForm {
+    fn new(day: &str) -> Self {
+        Self {
+            day: day.to_owned(),
+            entry_day: day.to_owned(),
+            loaded: false,
+            drafted: false,
+            error: None,
+        }
+    }
+
+    fn load_draft(&mut self, b: &mut Build<'_>) {
+        let Some(held) = super::draft::read(b.door, JOURNAL_DRAFT) else {
+            return;
+        };
+        let text = |name: &str| held.get(name).and_then(serde_json::Value::as_str);
+        for name in ["mood", "entry"] {
+            b.ui.fields.get_or(name, text(name).unwrap_or_default());
+        }
+        if let Some(day) = text("day") {
+            day.clone_into(&mut self.entry_day);
+        }
+        self.drafted = true;
+    }
+
+    fn keep_draft(&mut self, e: &Event<'_>) {
+        let [mood, entry] = ["mood", "entry"].map(|name| e.ui.fields.value(name).unwrap_or(""));
+        if mood.trim().is_empty() && entry.trim().is_empty() {
+            super::draft::clear(e.door, JOURNAL_DRAFT);
+            self.drafted = false;
+            return;
+        }
+        self.drafted = super::draft::write(
+            e.door,
+            JOURNAL_DRAFT,
+            &json!({ "route": self.key(), "day": self.entry_day, "mood": mood, "entry": entry }),
+        );
+    }
 }
 
 impl RoomScreen for JournalEntryForm {
@@ -1786,19 +1706,21 @@ impl RoomScreen for JournalEntryForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let mood_sheet = super::mention::take(b, "mood");
+        if !std::mem::replace(&mut self.loaded, true) {
+            self.load_draft(b);
+        }
         let entry_sheet = super::mention::take(b, "entry");
-        let mood = form::text(
+        let picked = b.ui.fields.get_or("mood", "").value().to_owned();
+        let mood = form::choice(
             &mut b.sel,
-            &mut b.ui.fields,
             "mood",
             &words::field_mood(EN),
-            wire::RoomTextKind::Line,
-            "",
-            MAX_NAME_CHARS,
-        )
-        .required()
-        .mentions(mood_sheet);
+            wire::RoomChoiceStyle::Chips,
+            moods()
+                .iter()
+                .map(|mood| blocks::option(mood, mood, *mood == picked))
+                .collect(),
+        );
         let mut entry = form::text(
             &mut b.sel,
             &mut b.ui.fields,
@@ -1808,17 +1730,15 @@ impl RoomScreen for JournalEntryForm {
             "",
             60_000,
         )
-        .required()
+        .hint(&words::field_entry_hint(EN))
         .mentions(entry_sheet);
         if let Some(err) = &self.error {
             entry = entry.error(err);
         }
-        let filled = |name: &str| {
+        let written =
             b.ui.fields
-                .value(name)
-                .is_some_and(|value| !value.trim().is_empty())
-        };
-        let save_enabled = filled("mood") && filled("entry");
+                .value("entry")
+                .is_some_and(|entry| !entry.trim().is_empty());
         let save_label = shared::kit_save(EN);
         let cancel_label = shared::kit_cancel(EN);
         let save = form::explicit(
@@ -1826,49 +1746,70 @@ impl RoomScreen for JournalEntryForm {
             Explicit {
                 save_label: &save_label,
                 cancel_label: &cancel_label,
-                save_enabled,
-                dirty: save_enabled,
-                drafted: false,
+                save_enabled: written,
+                dirty: written || !picked.is_empty(),
+                drafted: self.drafted,
                 save: Handler::Tag("save".to_owned()),
-                cancel: Handler::Back,
+                cancel: Handler::Tag("cancel".to_owned()),
             },
         );
-        let block = form::form(
-            vec![mood.build(), entry.build()],
-            Vec::new(),
-            Save::Explicit(save),
+        let block = form::ready_to_type(
+            form::form(
+                vec![entry.build(), mood.build()],
+                Vec::new(),
+                Save::Explicit(save),
+            ),
+            true,
         );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::add_entry(EN))
-            .back(&mut b.sel, &words::title(EN))
+        let mut page = room(wire::RoomKind::Sheet, &self.key()).title(&words::add_entry(EN));
+        if self.entry_day != self.day {
+            page = page.subtitle(&crate::kit::civil::long(
+                EN,
+                &self.entry_day,
+                &b.door.today(),
+            ));
+        }
+        page.back(&mut b.sel, &words::tab_journal(EN))
             .ready(vec![block])
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == "cancel" {
+            super::draft::clear(e.door, JOURNAL_DRAFT);
+            return Outcome::pop();
+        }
+        if tag == "mood"
+            && let Input::Option(mood) = input
+        {
+            let again = e.ui.fields.value("mood") == Some(mood.as_str());
+            e.ui.fields.reset("mood", if again { "" } else { mood });
+        }
         if tag != "save" {
-            super::mention::pick_any(&mut e.ui.fields, &["mood", "entry"], tag);
+            super::mention::pick_any(&mut e.ui.fields, &["entry"], tag);
+            self.keep_draft(e);
             return Outcome::default();
         }
         let mood = e.ui.fields.value("mood").unwrap_or("").trim().to_owned();
         let entry = e.ui.fields.value("entry").unwrap_or("").trim().to_owned();
-        if mood.is_empty() || entry.is_empty() {
+        if entry.is_empty() {
             return Outcome::default();
         }
-        let act = Act::new(
-            "note.create",
-            json!({
-                "id": mint_uuid_v7(e.door.now_ms()),
-                "title": "",
-                "body": entry,
-                "journal_on": self.day,
-                "mood": mood,
-                "mentions": e.ui.fields.pins_of(&["mood", "entry"]),
-            }),
-        );
+        let mut note = json!({
+            "id": mint_uuid_v7(e.door.now_ms()),
+            "title": "",
+            "body": entry,
+            "journal_on": self.entry_day,
+            "mentions": e.ui.fields.pins_of(&["entry"]),
+        });
+        if !mood.is_empty() {
+            note["mood"] = json!(mood);
+        }
+        let act = Act::new("note.create", note);
         match e.door.act(&act) {
             Ok(done) => {
-                let mut out = Outcome::done(&words::entry_saved(EN), done.undo);
+                super::draft::clear(e.door, JOURNAL_DRAFT);
+                let mut out = Outcome::done(&done.sentence, done.undo);
                 out.nav = super::screen::Nav::Pop;
                 out
             }
@@ -1909,7 +1850,7 @@ fn note_tags(b: &mut Build<'_>, id: &str) -> Option<Box<wire::RoomTags>> {
 /// The journal day and mood, else the notebook the note is in.
 fn editor_when(b: &mut Build<'_>, note: &reads::NoteDetail) -> Option<String> {
     if let Some(day) = note.journal_on.as_deref() {
-        let day = short_day(b.door, day);
+        let day = super::said::day(EN, b.door, day);
         return Some(match note.mood.as_deref().map(str::trim) {
             Some(mood) if !mood.is_empty() => format!("{day} · {mood}"),
             _ => day,
@@ -1924,16 +1865,6 @@ fn editor_when(b: &mut Build<'_>, note: &reads::NoteDetail) -> Option<String> {
     })
 }
 
-/// What the note's menu counts beside Attachments, Linked to, Tags, Properties and History.
-#[derive(Default)]
-struct MenuCounts {
-    attachments: u64,
-    linked: u64,
-    tags: u64,
-    properties: u64,
-    versions: u64,
-}
-
 struct NoteEditor {
     id: Option<String>,
     notebook_id: Option<String>,
@@ -1941,7 +1872,10 @@ struct NoteEditor {
     title: String,
     body: String,
     rev: u64,
+    accepted_seq: u64,
     expected_rev: Option<i64>,
+    /// `expected_rev` before the vault's newer words were taken in.
+    typed_over_rev: Option<i64>,
     loaded: bool,
     autosave_phase: wire::RoomAutosavePhase,
     autosave_label: String,
@@ -1954,19 +1888,21 @@ struct NoteEditor {
     born_new: bool,
     /// Where the caret stood after the last edit, as a byte offset into `body`.
     caret: usize,
+    confirm_discard: bool,
 }
 
 impl NoteEditor {
-    fn new_note(notebook_id: Option<String>, journal_on: Option<String>) -> Self {
-        let default_title = journal_on.clone().unwrap_or_default();
+    fn new_note(notebook_id: Option<String>) -> Self {
         Self {
             id: None,
             notebook_id,
-            journal_on,
-            title: default_title,
+            journal_on: None,
+            title: String::new(),
             body: String::new(),
             rev: 0,
+            accepted_seq: 0,
             expected_rev: None,
+            typed_over_rev: None,
             loaded: true,
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
@@ -1974,6 +1910,7 @@ impl NoteEditor {
             trigger: None,
             pins: Vec::new(),
             born_new: true,
+            confirm_discard: false,
             caret: 0,
         }
     }
@@ -1986,7 +1923,9 @@ impl NoteEditor {
             title: String::new(),
             body: String::new(),
             rev: 0,
+            accepted_seq: 0,
             expected_rev: None,
+            typed_over_rev: None,
             loaded: false,
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
@@ -1994,6 +1933,7 @@ impl NoteEditor {
             trigger: None,
             pins: Vec::new(),
             born_new: false,
+            confirm_discard: false,
             caret: 0,
         }
     }
@@ -2008,15 +1948,16 @@ impl RoomScreen for NoteEditor {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if self.confirm_discard {
+            return text_editor::ask_before_dropping(b, &self.key());
+        }
         let mut starred = false;
-        let mut counts = MenuCounts::default();
         let mut subtitle: Option<String> = None;
         let mut chips = Vec::new();
         let mut tags: Option<Box<wire::RoomTags>> = None;
         let mut byline = String::new();
         let mut assets_blocks = Vec::new();
-        let mut footer_blocks = Vec::new();
-        let mut base_rev = String::new();
+        let mut details = Vec::new();
         let initial_load = !self.loaded;
         let typing = centraid_vault::commands::inline_tag::unfinished(&self.body, self.caret);
 
@@ -2038,7 +1979,6 @@ impl RoomScreen for NoteEditor {
                     .ready(vec![blocks::empty(
                         glyph("Journal", "notes"),
                         &words::not_found(EN),
-                        "",
                         None,
                     )])
                     .build();
@@ -2075,7 +2015,6 @@ impl RoomScreen for NoteEditor {
             if let Ok(head) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", &id))
                 && let Some(row) = head.rows.first()
             {
-                base_rev = row.seq.to_string();
                 if initial_load {
                     self.expected_rev = Some(row.seq);
                 } else if !self.conflict
@@ -2085,10 +2024,9 @@ impl RoomScreen for NoteEditor {
                     self.title = note.title.clone();
                     self.body = note.body.clone();
                     self.caret = 0;
-                    self.expected_rev = Some(row.seq);
+                    self.typed_over_rev = self.expected_rev.replace(row.seq);
                     self.rev += 1;
                 }
-                counts.versions = u64::try_from(row.count).unwrap_or_default();
             }
 
             if let Ok(assets) = b.run(&reads::ASSETS, &Args::new().text("id", &id)) {
@@ -2117,52 +2055,10 @@ impl RoomScreen for NoteEditor {
                 }
             }
 
-            counts.attachments = b
-                .run(&entity_reads::ATTACHMENTS, &Args::new().text("id", &id))
-                .map_or(0, |att| att.rows.len() as u64)
-                + assets_blocks.len() as u64;
-            counts.linked = b
-                .run(&entity_reads::LINKED, &Args::new().text("id", &id))
-                .map_or(0, |links| links.rows.len() as u64)
-                + outgoing_links(b, &id).len() as u64;
-            counts.tags = b
-                .run(&reads::NOTE_TAGS, &Args::new().text("id", &id))
-                .map_or(0, |tags| {
-                    tags.rows
-                        .iter()
-                        .filter(|tag| {
-                            Some(fold_label(&tag.title)) != typing.as_deref().map(fold_label)
-                        })
-                        .count() as u64
-                });
-            let props = parse_properties(note.properties.as_deref());
-            counts.properties = props.len() as u64;
-            if !props.is_empty() {
-                let facts: Vec<_> = props
-                    .iter()
-                    .map(|(k, v)| blocks::fact(k, &property_display(v), wire::RoomFactKind::Text))
-                    .collect();
-                footer_blocks.push(
-                    blocks::section(
-                        &mut b.sel,
-                        "section/properties",
-                        &words::section_properties(EN),
-                    )
-                    .trailing(blocks::action(
-                        &mut b.sel,
-                        "properties/edit",
-                        &words::menu_properties(EN),
-                        "List",
-                        Handler::Open(format!("notes/note/{id}/properties")),
-                    ))
-                    .block(blocks::facts(facts))
-                    .into_block(),
-                );
-            }
-
+            details.extend(property_facts(&mut b.sel, &id, note.properties.as_deref()));
             if let Some(label) = arrived_label {
                 let line = fill(&shared::origin_line(EN), &[("label", &label)]);
-                footer_blocks.push(blocks::origin(&mut b.sel, &line, None));
+                details.push(blocks::origin(&mut b.sel, &line, None));
             }
         }
 
@@ -2179,23 +2075,13 @@ impl RoomScreen for NoteEditor {
                 .retain(|candidate| !candidate.selector_id.ends_with(own));
         }
 
-        let rich = rich_lines(b, self.id.as_deref(), &self.body);
-        let missing = first_missing_link(b, self.id.as_deref())
-            .and_then(|title| link_span(&self.body, &title).map(|span| (title, span)));
-        let (missing_label, missing_action, (missing_start, missing_end)) = match missing {
-            Some((title, span)) => (
-                fill(&words::missing_title(EN), &[("title", &title)]),
-                Some(blocks::action(
-                    &mut b.sel,
-                    "editor/missing",
-                    &words::missing_create(EN),
-                    "",
-                    Handler::Open(format!("notes/missing/{title}")),
-                )),
-                span,
-            ),
-            None => (String::new(), None, (0, 0)),
-        };
+        let links = links(b, self.id.as_deref());
+        let rich = rich_lines(&mut b.sel, &links, &self.body);
+        let (missing_label, missing_action, (missing_start, missing_end)) =
+            match loose_link(&mut b.sel, &links, &self.body) {
+                Some(loose) => (loose.label, Some(loose.action), loose.span),
+                None => (String::new(), None, (0, 0)),
+            };
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
         let toolbar = blocks::editor_toolbar(&mut b.sel);
         let editor_block = blocks::note_editor(wire::RoomNoteEditor {
@@ -2204,29 +2090,24 @@ impl RoomScreen for NoteEditor {
             title: self.title.clone(),
             body: self.body.clone(),
             rev: self.rev,
-            base_revision_id: base_rev,
+            accepted_seq: self.accepted_seq,
             read_only: false,
             focused: self.born_new || self.body.is_empty(),
-            autosave: Some(wire::RoomAutosave {
-                phase: self.autosave_phase as i32,
-                label: match self.autosave_phase {
-                    wire::RoomAutosavePhase::Clean | wire::RoomAutosavePhase::Saved => {
-                        shared::autosave_saved(EN)
-                    }
-                    _ => self.autosave_label.clone(),
-                },
-                refused: self.autosave_phase == wire::RoomAutosavePhase::Refused,
-                reload_label: if self.conflict {
-                    shared::stale_reload_label(EN)
-                } else {
-                    String::new()
-                },
-                reload_selector_id: if self.conflict {
-                    b.sel.on("editor/reload", Handler::Tag("reload".to_owned()))
-                } else {
-                    String::new()
-                },
-            }),
+            autosave: (self.id.is_some()
+                || self.autosave_phase == wire::RoomAutosavePhase::Refused)
+                .then(|| wire::RoomAutosave {
+                    reload_label: if self.conflict {
+                        shared::stale_reload_label(EN)
+                    } else {
+                        String::new()
+                    },
+                    reload_selector_id: if self.conflict {
+                        b.sel.on("editor/reload", Handler::Tag("reload".to_owned()))
+                    } else {
+                        String::new()
+                    },
+                    ..text_editor::saved(self.autosave_phase, &self.autosave_label)
+                }),
             suggest,
             assets: assets_blocks,
             rich,
@@ -2239,153 +2120,35 @@ impl RoomScreen for NoteEditor {
             missing_action,
             missing_start,
             missing_end,
+            caret: None,
+            details,
         });
 
-        let mut blocks_out = vec![editor_block];
-        blocks_out.extend(footer_blocks);
-
-        let page_title = note_display_title(&self.title, &self.body);
-
-        let mut frame = room(wire::RoomKind::Editor, &self.key()).back_from(b, &words::title(EN));
+        let mut frame = text_editor::bar(
+            b,
+            &self.key(),
+            "",
+            &words::title(EN),
+            self.holds_unsaved_text(),
+        );
 
         if let Some(line) = subtitle.or_else(|| self.journal_on.clone()) {
             frame = frame.subtitle(&line);
         }
 
         if let Some(id) = &self.id {
-            let star_act = if starred {
-                Act::new(
-                    "flag.clear/starred",
-                    json!({ "flag": "starred", "ids": [id] }),
-                )
-            } else {
-                Act::new(
-                    "flag.set/starred",
-                    json!({ "flag": "starred", "ids": [id] }),
-                )
-            };
-            let mut trash = blocks::menu_item(
-                &mut b.sel,
-                "header/menu/trash",
-                &shared::trash_move(EN),
-                Handler::Tag("trash".to_owned()),
-            );
-            trash.destructive = true;
-            let star_label = if starred {
-                words::menu_unstar(EN)
-            } else {
-                words::menu_star(EN)
-            };
-            trash.icon = "Trash".to_owned();
-            let icon = |mut item: wire::RoomMenuItem, icon: &str| {
-                item.icon = icon.to_owned();
-                item
-            };
-            let counted = |mut item: wire::RoomMenuItem, icon: &str, count: u64| {
-                item.icon = icon.to_owned();
-                item.chevron = true;
-                if count > 0 {
-                    item.value = count.to_string();
-                }
-                item
-            };
-            let mut menu = blocks::menu(
-                "header/menu",
-                vec![
-                    blocks::menu_section(
-                        "",
-                        vec![
-                            icon(
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    "header/menu/star",
-                                    &star_label,
-                                    Handler::Act(star_act),
-                                ),
-                                "Star",
-                            ),
-                            counted(
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    "header/menu/attachments",
-                                    &words::menu_attachments(EN),
-                                    Handler::Open(format!("notes/note/{id}/attachments")),
-                                ),
-                                "Paperclip",
-                                counts.attachments,
-                            ),
-                            counted(
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    "header/menu/linked",
-                                    &words::menu_linked(EN),
-                                    Handler::Open(format!("notes/note/{id}/linked")),
-                                ),
-                                "Link",
-                                counts.linked,
-                            ),
-                            counted(
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    "header/menu/tags",
-                                    &words::menu_tags(EN),
-                                    Handler::Tag("tag-field:open".to_owned()),
-                                ),
-                                "Tag",
-                                counts.tags,
-                            ),
-                            counted(
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    "header/menu/properties",
-                                    &words::menu_properties(EN),
-                                    Handler::Open(format!("notes/note/{id}/properties")),
-                                ),
-                                "List",
-                                counts.properties,
-                            ),
-                            counted(
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    "header/menu/versions",
-                                    &words::menu_versions(EN),
-                                    Handler::Open(format!("notes/note/{id}/versions")),
-                                ),
-                                "History",
-                                counts.versions,
-                            ),
-                        ],
-                    ),
-                    blocks::menu_section(
-                        "",
-                        vec![
-                            icon(
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    "header/menu/share",
-                                    &words::menu_share(EN),
-                                    Handler::Tag("share".to_owned()),
-                                ),
-                                "Share",
-                            ),
-                            trash,
-                        ],
-                    ),
-                ],
-                &mut b.sel,
-            );
-            menu.title.clone_from(&page_title);
-            menu.sheet = true;
+            let menu = note_menu(&mut b.sel, "header/menu", id, starred)
+                .share_by(Handler::Tag("share".to_owned()))
+                .tag_by(Handler::Tag("tag-field:open".to_owned()))
+                .trash(Handler::Tag("trash".to_owned()))
+                .build();
             frame = frame.menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu);
         }
 
-        frame.ready(blocks_out).build()
+        frame.ready(vec![editor_block]).build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::export::handle(e, tag, input) {
-            return outcome;
-        }
         if let Some(id) = self.id.clone()
             && let Some(outcome) = super::organize::tag_on(e, &[id], tag)
         {
@@ -2394,15 +2157,18 @@ impl RoomScreen for NoteEditor {
         if tag == "editor" {
             match input {
                 Input::Canvas(wire::room_canvas_event::Kind::NoteEdit(edit)) => {
+                    self.accepted_seq = edit.seq;
                     if edit.title == self.title && edit.body == self.body {
                         return Outcome::default();
+                    }
+                    if edit.rev < self.rev {
+                        self.expected_rev = self.typed_over_rev;
                     }
                     self.title = edit.title.clone();
                     let caret = byte_at_utf16(&edit.body, edit.caret as usize);
                     self.body = rich_text::continue_list(&self.body, &edit.body, caret)
                         .unwrap_or_else(|| edit.body.clone());
                     self.caret = caret;
-                    self.rev = edit.seq;
                     self.trigger = None;
                     return self.autosave(e);
                 }
@@ -2420,10 +2186,20 @@ impl RoomScreen for NoteEditor {
         if tag == "reload" {
             self.conflict = false;
             self.loaded = false;
-            self.rev += 1;
             self.autosave_phase = wire::RoomAutosavePhase::Clean;
-            self.autosave_label.clear();
             return Outcome::default();
+        }
+        if tag == text_editor::LEAVE {
+            let mut saved = self.autosave(e);
+            if self.autosave_phase == wire::RoomAutosavePhase::Refused {
+                self.confirm_discard = true;
+                return Outcome::default();
+            }
+            saved.nav = super::screen::Nav::Pop;
+            return saved;
+        }
+        if let Some(out) = text_editor::answered(tag, &mut self.confirm_discard) {
+            return out;
         }
         if let Some(line) = tag.strip_prefix("check:") {
             let flipped = line
@@ -2434,7 +2210,6 @@ impl RoomScreen for NoteEditor {
                 return Outcome::refuse(&shared::read_failed(EN));
             };
             self.body = body;
-            self.rev += 1;
             return self.autosave(e);
         }
         if let Some(label) = tag.strip_prefix("suggest-tag:") {
@@ -2449,7 +2224,6 @@ impl RoomScreen for NoteEditor {
                 start..start + needle.len(),
                 &format!("#{} ", centraid_vault::commands::inline_tag::written(label)),
             );
-            self.rev += 1;
             return self.autosave(e);
         }
         if let Some(picked) = tag.strip_prefix("suggest:") {
@@ -2468,7 +2242,6 @@ impl RoomScreen for NoteEditor {
             } else {
                 return Outcome::refuse(&shared::read_failed(EN));
             }
-            self.rev += 1;
             return self.autosave(e);
         }
         if tag == "trash"
@@ -2511,6 +2284,12 @@ impl NoteEditor {
             .is_some_and(|head| Some(head) != self.expected_rev)
     }
 
+    /// Whether leaving now would drop text the vault refused.
+    fn holds_unsaved_text(&self) -> bool {
+        self.autosave_phase == wire::RoomAutosavePhase::Refused
+            && (self.id.is_some() || !self.title.trim().is_empty() || !self.body.trim().is_empty())
+    }
+
     fn autosave(&mut self, e: &mut Event<'_>) -> Outcome {
         if self.conflict {
             return Outcome::default();
@@ -2541,7 +2320,6 @@ impl NoteEditor {
                         self.expected_rev = Some(rev);
                     }
                     self.autosave_phase = wire::RoomAutosavePhase::Saved;
-                    self.autosave_label = shared::autosave_saved(EN);
                     Outcome::default()
                 }
                 Err(refused) => {
@@ -2577,8 +2355,7 @@ impl NoteEditor {
                     self.id = Some(id);
                     self.expected_rev = Some(0);
                     self.autosave_phase = wire::RoomAutosavePhase::Saved;
-                    self.autosave_label = shared::autosave_saved(EN);
-                    Outcome::done(&words::note_created(EN), done.undo)
+                    Outcome::done(&done.sentence, done.undo)
                 }
                 Err(refused) => {
                     self.autosave_phase = wire::RoomAutosavePhase::Refused;
@@ -2676,7 +2453,7 @@ impl RoomScreen for NoteAttachmentsSheet {
                 items.push(item);
             }
         }
-        let add_menu = super::attachments::add_menu(&mut b.sel);
+        let add_menu = super::attachments::add_menu(b);
         let block = blocks::attachments(items, Some(add_menu));
         room(wire::RoomKind::Sheet, &self.key())
             .title(&title)
@@ -2710,41 +2487,7 @@ impl RoomScreen for NoteLinkedSheet {
         let title = stored_title(b, &self.id);
         let mut content = Vec::new();
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
-            let mut outgoing: Vec<wire::RoomRow> = outgoing_links(b, &self.id)
-                .into_iter()
-                .map(|(to_id, kind, label)| {
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("linked/{to_id}"),
-                        &label,
-                        Handler::Open(super::home::route_for_entity(&kind, &to_id)),
-                    )
-                    .meta(&super::link_picker::kind_word(&kind))
-                    .mark(blocks::glyph_mark(
-                        super::search_view::kind_icon(&kind),
-                        super::search_view::app_of(&kind),
-                    ))
-                    .remove_key(
-                        &mut b.sel,
-                        &format!("linked/{to_id}/remove"),
-                        &fill(&shared::mention_remove_named(EN), &[("title", &label)]),
-                        Handler::Tag(format!("outgoing:remove:{to_id}")),
-                    )
-                    .build()
-                })
-                .collect();
-            let mut linked = connected.linked;
-            if let Some(wire::room_block::Kind::Linked(block)) =
-                linked.as_mut().and_then(|block| block.kind.as_mut())
-            {
-                block.items.append(&mut outgoing);
-            }
-            if !outgoing.is_empty() {
-                content.push(blocks::linked(outgoing));
-            }
-            content.extend(linked);
-            content.extend(connected.mentioned);
-            content.extend(connected.unlinked);
+            content.extend(connected.linked);
             content.extend(connected.around);
         }
         room(wire::RoomKind::Sheet, &self.key())
@@ -2754,21 +2497,12 @@ impl RoomScreen for NoteLinkedSheet {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if let Some(target) = tag.strip_prefix("outgoing:remove:") {
-            let act = Act::new(
-                "link.remove_mention",
-                json!({ "source": self.id, "target": target }),
-            );
-            return match e.door.act(&act) {
-                Ok(done) => Outcome::done(&done.sentence, done.undo),
-                Err(_) => Outcome::refuse(&shared::link_unavailable(EN)),
-            };
-        }
-        super::link_picker::handle_unlink(e, tag, &self.id).unwrap_or_default()
+        super::link_picker::handle(e, tag, &self.id).unwrap_or_default()
     }
 }
 
-/// A `[[link]]` to a title no note carries: offer to write that note.
+/// A `[[link]]` to a title no live note carries: restore the note of that title when it is in
+/// Trash, else offer to write it.
 struct MissingNoteSheet {
     title: String,
 }
@@ -2779,18 +2513,48 @@ impl RoomScreen for MissingNoteSheet {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let heading = fill(&words::missing_title(EN), &[("title", &self.title)]);
-        let create = blocks::row(
-            &mut b.sel,
-            "create",
-            &words::missing_create(EN),
-            Handler::Tag("create".to_owned()),
-        )
-        .mark(blocks::glyph_mark("Plus", "notes"))
-        .into_block();
+        let trashed = b
+            .run(
+                &reads::TRASHED_BY_TITLE,
+                &Args::new().text("title", self.title.trim()),
+            )
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next());
+        let mut rows = Vec::new();
+        let heading = match &trashed {
+            Some(note) => {
+                rows.push(
+                    blocks::row(
+                        &mut b.sel,
+                        "restore",
+                        &shared::trash_restore(EN),
+                        Handler::Act(
+                            Act::new("entity.restore", json!({ "ids": [note.id] })).then_back(),
+                        ),
+                    )
+                    .mark(blocks::glyph_mark("Refresh", "notes"))
+                    .into_block(),
+                );
+                fill(&words::link_in_trash(EN), &[("title", &note.title)])
+            }
+            None => fill(&words::missing_title(EN), &[("title", &self.title)]),
+        };
+        rows.push(
+            blocks::row(
+                &mut b.sel,
+                "create",
+                &words::missing_create(EN),
+                Handler::Tag("create".to_owned()),
+            )
+            .mark(blocks::glyph_mark("Plus", "notes"))
+            .into_block(),
+        );
+        let choices = blocks::section(&mut b.sel, "section/choices", "")
+            .blocks(rows)
+            .into_block();
         room(wire::RoomKind::Sheet, &self.key())
             .title(&heading)
-            .ready(vec![create])
+            .ready(vec![choices])
             .build()
     }
 
@@ -2806,7 +2570,7 @@ impl RoomScreen for MissingNoteSheet {
         match e.door.act(&act) {
             // The waiting [[link]] resolves to the new note, so the note's link now opens it.
             Ok(done) => {
-                let mut out = Outcome::done(&words::note_created(EN), done.undo);
+                let mut out = Outcome::done(&done.sentence, done.undo);
                 out.nav = super::screen::Nav::Pop;
                 out
             }
@@ -2815,7 +2579,9 @@ impl RoomScreen for MissingNoteSheet {
     }
 }
 
-struct TagsList;
+struct TagsList {
+    loaded: usize,
+}
 
 impl RoomScreen for TagsList {
     fn key(&self) -> String {
@@ -2823,8 +2589,11 @@ impl RoomScreen for TagsList {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let tags = match b.run(&reads::TAGS, &Args::new()) {
-            Ok(answer) => answer.rows,
+        let read = b
+            .pages(&reads::TAGS, &Args::new(), self.loaded, LastPage::Keep)
+            .and_then(|tags| Ok((tags, b.live_of_kind("tag")?)));
+        let (tags, tag_count) = match read {
+            Ok(read) => read,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, TAGS)
                     .title(&words::tags_title(EN))
@@ -2833,60 +2602,46 @@ impl RoomScreen for TagsList {
                     .build();
             }
         };
-        let count_str = words::tags_count(EN, tags.len() as u64);
+        let count_str = words::tags_count(EN, tag_count);
         let mut content = Vec::new();
-        if tags.is_empty() {
-            let select = blocks::action(
-                &mut b.sel,
-                "empty/select",
-                &words::empty_tags_action(EN),
-                "CheckCircle",
-                Handler::Tag("select-notes".to_owned()),
-            );
+        if tags.rows.is_empty() {
+            let next = if own_count(b).unwrap_or_default() > 0 {
+                blocks::action(
+                    &mut b.sel,
+                    "empty/select",
+                    &words::empty_tags_action(EN),
+                    "CheckCircle",
+                    Handler::Tag("select-notes".to_owned()),
+                )
+            } else {
+                blocks::action(
+                    &mut b.sel,
+                    "empty/add",
+                    &words::add_note(EN),
+                    "Plus",
+                    Handler::Open(NEW_NOTE.to_owned()),
+                )
+            };
             content.push(blocks::empty(
                 glyph("Tag", "notes"),
-                &words::empty_tags_title(EN),
                 &words::empty_tags_body(EN),
-                Some(select),
+                Some(next),
             ));
         } else {
             let rows: Vec<_> = tags
+                .rows
                 .iter()
                 .map(|tag| {
                     let id = &tag.id;
-                    let menu = with_glyphs(
-                        blocks::menu(
-                            &format!("tag/{id}/menu"),
-                            vec![blocks::menu_section(
-                                "",
-                                vec![
-                                    blocks::menu_item(
-                                        &mut b.sel,
-                                        &format!("tag/{id}/menu/rename"),
-                                        &words::menu_rename(EN),
-                                        Handler::Open(format!("notes/tag/{id}/rename")),
-                                    ),
-                                    blocks::menu_item(
-                                        &mut b.sel,
-                                        &format!("tag/{id}/menu/merge"),
-                                        &words::menu_merge(EN),
-                                        Handler::Open(format!("notes/tag/{id}/merge")),
-                                    ),
-                                    delete_tag(&mut b.sel, &format!("tag/{id}/menu/delete"), id),
-                                ],
-                            )],
-                            &mut b.sel,
-                        ),
-                        &["Pencil", "GitBranch", "Trash"],
-                    );
+                    let menu = super::tags::menu(&mut b.sel, &format!("tag/{id}/menu"), id);
                     blocks::row(
                         &mut b.sel,
                         &format!("tag/{id}"),
                         &format!("#{}", tag.title),
-                        Handler::Open(format!("notes/tag/{id}")),
+                        Handler::Open(super::tags::route(id)),
                     )
                     .trailing(
-                        &words::notes_count(EN, u64::try_from(tag.uses).unwrap_or(0)),
+                        &tag_words::items_count(EN, u64::try_from(tag.uses).unwrap_or(0)),
                         wire::RoomTone::Neutral,
                     )
                     .mark(blocks::glyph_mark("Tag", "graphite"))
@@ -2894,11 +2649,12 @@ impl RoomScreen for TagsList {
                     .into_block()
                 })
                 .collect();
-            content.push(
-                blocks::section(&mut b.sel, "section/tags", &words::section_tags(EN))
-                    .blocks(rows)
-                    .into_block(),
-            );
+            let mut sec =
+                blocks::section(&mut b.sel, "section/tags", &words::section_tags(EN)).blocks(rows);
+            if tags.next.is_some() {
+                sec = sec.next_page(&mut b.sel, "section/tags/more");
+            }
+            content.push(sec.into_block());
         }
         room(wire::RoomKind::PushedPage, TAGS)
             .title(&words::tags_title(EN))
@@ -2909,312 +2665,15 @@ impl RoomScreen for TagsList {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag.starts_with("next:") {
+            self.loaded = self.loaded.saturating_add(50);
+            return Outcome::default();
+        }
         if tag == "select-notes" {
             return Outcome::replace(SELECT_NOTES);
         }
-        if let Some(id) = tag.strip_prefix("tag-delete:") {
-            return delete_tag_now(e, id, false);
-        }
-        Outcome::default()
-    }
-}
-
-fn delete_tag(sel: &mut Sel, key: &str, id: &str) -> wire::RoomMenuItem {
-    let mut item = blocks::menu_item(
-        sel,
-        key,
-        &words::menu_delete_tag(EN),
-        Handler::Tag(format!("tag-delete:{id}")),
-    );
-    item.destructive = true;
-    item
-}
-
-/// Deleting a tag acts at once: it comes off everything that wears it, and off the notes' words,
-/// and Undo puts it all back in one step. The notes stay.
-fn delete_tag_now(e: &mut Event<'_>, id: &str, leave: bool) -> Outcome {
-    let reader = match e.door.reader() {
-        Ok(reader) => reader,
-        Err(refused) => return Outcome::refuse(&refused.0),
-    };
-    let Some(title) = reader
-        .run(&reads::TAG_BY_ID, &Args::new().text("id", id))
-        .ok()
-        .and_then(|answer| answer.rows.into_iter().next())
-        .map(|tag| tag.title)
-    else {
-        return Outcome::refuse(&words::tag_not_found(EN));
-    };
-    let Ok(worn) = reader.run(&reads::TAG_WEARERS, &Args::new().text("tag", id)) else {
-        return Outcome::refuse(&shared::read_failed(EN));
-    };
-    let ids: Vec<String> = worn.rows.into_iter().map(|row| row.id).collect();
-    if ids.len() > 200 {
-        return Outcome::refuse(&words::tag_too_widely_worn(EN));
-    }
-    let act = if ids.is_empty() {
-        Act::new("entity.purge", json!({ "id": id }))
-    } else {
-        Act::new("tag.remove", json!({ "ids": ids, "label": title }))
-    };
-    match e.door.act(&act) {
-        Ok(done) => {
-            let mut out = Outcome::done(&words::tag_deleted(EN), done.undo);
-            if leave {
-                out.nav = super::screen::Nav::Replace(TAGS.to_owned());
-            }
-            out
-        }
-        Err(refused) => Outcome::refuse(&refused.0),
-    }
-}
-
-struct TagDetail {
-    id: String,
-    loaded: usize,
-}
-
-impl RoomScreen for TagDetail {
-    fn key(&self) -> String {
-        format!("notes/tag/{}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let notebooks = notebook_titles(b);
-        let tag = match b.run(&reads::TAG_BY_ID, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer.rows.into_iter().next(),
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&words::tags_title(EN))
-                    .back_from(b, &words::tags_title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let Some(tag) = tag else {
-            return room(wire::RoomKind::PushedPage, &self.key())
-                .title(&words::tags_title(EN))
-                .back_from(b, &words::tags_title(EN))
-                .ready(vec![blocks::empty(
-                    glyph("Tag", "notes"),
-                    &words::tag_not_found(EN),
-                    "",
-                    None,
-                )])
-                .build();
-        };
-        let notes = match b.pages(
-            &reads::BY_TAG,
-            &Args::new().text("tag", &self.id),
-            self.loaded,
-            LastPage::Trim,
-        ) {
-            Ok(answer) => answer,
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&tag.title)
-                    .back_from(b, &words::tags_title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let count_str = words::notes_count(EN, notes.rows.len() as u64);
-        let mut content = Vec::new();
-        if notes.rows.is_empty() {
-            content.push(blocks::empty(
-                glyph("Tag", "notes"),
-                &words::empty_tag_notes_title(EN),
-                &words::empty_tag_notes_body(EN),
-                None,
-            ));
-        } else {
-            let rows: Vec<_> = notes
-                .rows
-                .iter()
-                .map(|row| {
-                    build_note_row(b.door, &mut b.sel, "note", row, &notebooks, false, false)
-                })
-                .collect();
-            let mut sec = blocks::section(&mut b.sel, "section/notes", "").blocks(rows);
-            if notes.next.is_some() {
-                sec = sec.next_page(&mut b.sel, "section/notes/more");
-            }
-            content.push(sec.into_block());
-        }
-        let menu = with_glyphs(
-            blocks::menu(
-                "header/menu",
-                vec![blocks::menu_section(
-                    "",
-                    vec![
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/rename",
-                            &words::menu_rename(EN),
-                            Handler::Open(format!("notes/tag/{}/rename", self.id)),
-                        ),
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "header/menu/merge",
-                            &words::menu_merge(EN),
-                            Handler::Open(format!("notes/tag/{}/merge", self.id)),
-                        ),
-                        delete_tag(&mut b.sel, "header/menu/delete", &self.id),
-                    ],
-                )],
-                &mut b.sel,
-            ),
-            &["Pencil", "GitBranch", "Trash"],
-        );
-        room(wire::RoomKind::PushedPage, &self.key())
-            .title(&tag.title)
-            .subtitle(&count_str)
-            .back_from(b, &words::tags_title(EN))
-            .menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
-            .ready(content)
-            .build()
-    }
-
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag.starts_with("next:") {
-            self.loaded = self.loaded.saturating_add(50);
-        }
-        Outcome::default()
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Renamed {
-    Tag,
-    Notebook,
-}
-
-struct RenameForm {
-    id: String,
-    what: Renamed,
-    initialized: bool,
-    original: String,
-    error: Option<String>,
-}
-
-impl RenameForm {
-    fn new(id: String, what: Renamed) -> Self {
-        Self {
-            id,
-            what,
-            initialized: false,
-            original: String::new(),
-            error: None,
-        }
-    }
-}
-
-impl RoomScreen for RenameForm {
-    fn key(&self) -> String {
-        match self.what {
-            Renamed::Tag => format!("notes/tag/{}/rename", self.id),
-            Renamed::Notebook => format!("notes/notebook/{}/rename", self.id),
-        }
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if !self.initialized {
-            self.initialized = true;
-            let current = match self.what {
-                Renamed::Tag => b
-                    .run(&reads::TAG_BY_ID, &Args::new().text("id", &self.id))
-                    .ok()
-                    .and_then(|answer| answer.rows.into_iter().next())
-                    .map(|tag| tag.title),
-                Renamed::Notebook => b
-                    .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
-                    .ok()
-                    .and_then(|answer| answer.rows.into_iter().next())
-                    .map(|meta| meta.title),
-            };
-            if let Some(title) = current {
-                b.ui.fields.get_or("name", &title);
-                self.original = title;
-            }
-        }
-        let (label, title) = match self.what {
-            Renamed::Tag => (words::field_tag_name(EN), words::rename_tag_title(EN)),
-            Renamed::Notebook => (
-                words::field_notebook_name(EN),
-                words::rename_notebook_title(EN),
-            ),
-        };
-        let mut field = form::text(
-            &mut b.sel,
-            &mut b.ui.fields,
-            "name",
-            &label,
-            wire::RoomTextKind::Line,
-            "",
-            MAX_NAME_CHARS,
-        )
-        .required();
-        if let Some(err) = &self.error {
-            field = field.error(err);
-        }
-        let save_label = shared::kit_save(EN);
-        let cancel_label = shared::kit_cancel(EN);
-        let name_val = b.ui.fields.value("name").unwrap_or("");
-        let save = form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &save_label,
-                cancel_label: &cancel_label,
-                save_enabled: !name_val.trim().is_empty(),
-                dirty: name_val != self.original,
-                drafted: false,
-                save: Handler::Tag("save".to_owned()),
-                cancel: Handler::Back,
-            },
-        );
-        let block = form::form(vec![field.build()], Vec::new(), Save::Explicit(save));
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "save" {
-            let name = e.ui.fields.value("name").unwrap_or("").trim().to_owned();
-            if name.is_empty() {
-                self.error = Some(words::field_title_required(EN));
-                return Outcome::default();
-            }
-            if matches!(self.what, Renamed::Tag)
-                && let Some(other) = e.door.reader().ok().and_then(|reader| {
-                    reader
-                        .run(&reads::TAGS, &Args::new())
-                        .ok()
-                        .and_then(|answer| {
-                            answer.rows.into_iter().find(|tag| {
-                                tag.id != self.id
-                                    && centraid_vault::model::fold_label(&tag.title)
-                                        == centraid_vault::model::fold_label(&name)
-                            })
-                        })
-                })
-            {
-                return Outcome::push(&format!("notes/tag/{}/merge/{}", self.id, other.id));
-            }
-            let act = Act::new("entity.retitle", json!({ "id": self.id, "title": name }));
-            return match e.door.act(&act) {
-                Ok(done) => {
-                    let sentence = match self.what {
-                        Renamed::Tag => words::tag_renamed(EN),
-                        Renamed::Notebook => words::notebook_renamed(EN),
-                    };
-                    let mut out = Outcome::done(&sentence, done.undo);
-                    out.nav = super::screen::Nav::Pop;
-                    out
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
+        if let Some(outcome) = super::tags::remove(e, tag) {
+            return outcome;
         }
         Outcome::default()
     }
@@ -3222,6 +2681,7 @@ impl RoomScreen for RenameForm {
 
 struct MergeTagPick {
     id: String,
+    loaded: usize,
 }
 
 impl RoomScreen for MergeTagPick {
@@ -3236,203 +2696,50 @@ impl RoomScreen for MergeTagPick {
             .and_then(|a| a.rows.into_iter().next())
             .map(|t| t.title)
             .unwrap_or_default();
-        let tags = b
-            .run(&reads::TAGS, &Args::new())
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        let others: Vec<_> = tags.into_iter().filter(|t| t.id != self.id).collect();
+        let tags = b.pages(&reads::TAGS, &Args::new(), self.loaded, LastPage::Keep);
+        let tags = match tags {
+            Ok(tags) => tags,
+            Err(err) => {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&words::merge_tag_title(EN))
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let others: Vec<_> = tags.rows.into_iter().filter(|t| t.id != self.id).collect();
         let mut content = Vec::new();
         if others.is_empty() {
             content.push(blocks::empty(
                 glyph("Tag", "notes"),
-                &words::merge_empty_title(EN),
                 &words::merge_empty_body(EN),
                 None,
             ));
         } else {
-            let heading = fill(&words::merge_pick_heading(EN), &[("title", &from_title)]);
             let rows: Vec<_> = others
                 .iter()
                 .map(|target| {
                     blocks::row(
                         &mut b.sel,
                         &format!("target/{}", target.id),
-                        &target.title,
-                        Handler::Open(format!("notes/tag/{}/merge/{}", self.id, target.id)),
+                        &format!("#{}", target.title),
+                        Handler::Open(super::naming::merge_route("tag", &self.id, &target.id)),
                     )
-                    .mark(blocks::glyph_mark("Tag", "notes"))
+                    .trailing(
+                        &tag_words::items_count(EN, u64::try_from(target.uses).unwrap_or(0)),
+                        wire::RoomTone::Neutral,
+                    )
+                    .mark(blocks::glyph_mark("Tag", "graphite"))
                     .into_block()
                 })
                 .collect();
-            content.push(
-                blocks::section(&mut b.sel, "section/targets", &heading)
-                    .blocks(rows)
-                    .into_block(),
-            );
+            let mut sec = blocks::section(&mut b.sel, "section/targets", "").blocks(rows);
+            if tags.next.is_some() {
+                sec = sec.next_page(&mut b.sel, "section/targets/more");
+            }
+            content.push(sec.into_block());
         }
         room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::merge_tag_title(EN))
-            .ready(content)
-            .build()
-    }
-}
-
-struct MergeTagConfirm {
-    from: String,
-    into: String,
-}
-
-impl RoomScreen for MergeTagConfirm {
-    fn key(&self) -> String {
-        format!("notes/tag/{}/merge/{}", self.from, self.into)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let from_title = b
-            .run(&reads::TAG_BY_ID, &Args::new().text("id", &self.from))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|t| t.title)
-            .unwrap_or_default();
-        let uses = b
-            .run(&reads::TAG_WEARERS, &Args::new().text("tag", &self.from))
-            .map_or(0, |a| a.rows.len() as u64);
-        let into_title = b
-            .run(&reads::TAG_BY_ID, &Args::new().text("id", &self.into))
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|t| t.title)
-            .unwrap_or_default();
-        let body = fill(
-            &words::merge_confirm_body(EN),
-            &[
-                ("from", &from_title),
-                ("into", &into_title),
-                ("notes", &words::notes_count(EN, uses)),
-            ],
-        );
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &words::merge_confirm_title(EN),
-                body: &body,
-                warning: "",
-                confirm_label: &words::merge_confirm_action(EN),
-                confirm: Handler::Tag("confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::merge_confirm_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "confirm" {
-            let act = Act::new(
-                "concept.merge",
-                json!({ "from": self.from, "into": self.into }),
-            );
-            return match e.door.act(&act) {
-                Ok(_) => {
-                    let mut out = Outcome::done(&words::tag_merged(EN), false);
-                    out.nav = super::screen::Nav::Replace(TAGS.to_owned());
-                    out
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
-    }
-}
-
-struct NotesTrash {
-    loaded: usize,
-}
-
-impl Default for NotesTrash {
-    fn default() -> Self {
-        Self { loaded: 50 }
-    }
-}
-
-impl RoomScreen for NotesTrash {
-    fn key(&self) -> String {
-        TRASH.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match b.pages(&reads::TRASH, &Args::new(), self.loaded, LastPage::Trim) {
-            Ok(answer) => answer,
-            Err(err) => {
-                return room(wire::RoomKind::PushedPage, TRASH)
-                    .title(&shared::trash_title(EN))
-                    .back_from(b, &words::title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let count = answer.rows.len() as u64;
-        let heading = if count == 0 {
-            shared::trash_title(EN)
-        } else {
-            shared::trash_count(EN, count)
-        };
-        let mut content = Vec::new();
-        if answer.rows.is_empty() {
-            content.push(blocks::empty(
-                glyph("Trash", "notes"),
-                &shared::trash_empty_headline(EN),
-                &shared::trash_empty_state_body(EN),
-                None,
-            ));
-        } else {
-            let rows: Vec<_> = answer
-                .rows
-                .iter()
-                .map(|row| {
-                    let title = if row.title.is_empty() {
-                        shared::trash_untitled(EN)
-                    } else {
-                        row.title.clone()
-                    };
-                    let meta = super::said::trash_line(EN, b.door, &row.deleted_at, &row.purge_at);
-                    blocks::trash_row(
-                        &mut b.sel,
-                        &format!("trash/{}", row.id),
-                        &title,
-                        &meta,
-                        Handler::Act(Act::new("entity.restore", json!({ "ids": [&row.id] }))),
-                        Handler::Open(format!("notes/trash/purge/{}", row.id)),
-                    )
-                })
-                .collect();
-            let empty_btn = blocks::destructive(
-                &mut b.sel,
-                "trash/empty",
-                &shared::trash_empty_action(EN),
-                "Trash",
-                Handler::Open("notes/trash/empty".to_owned()),
-            );
-            let mut trash = blocks::trash(
-                &heading,
-                blocks::glyph("FileText", "notes"),
-                rows,
-                Some(empty_btn),
-            );
-            if answer.next.is_some() {
-                trash.next_page_selector_id = b
-                    .sel
-                    .on("trash/more", Handler::NextPage("trash".to_owned()));
-            }
-            content.push(blocks::trash_block(trash));
-        }
-        room(wire::RoomKind::PushedPage, TRASH)
-            .title(&shared::trash_title(EN))
-            .back_from(b, &words::title(EN))
+            .title(&super::naming::merge_pick_title("tag", &from_title))
             .ready(content)
             .build()
     }
@@ -3440,106 +2747,6 @@ impl RoomScreen for NotesTrash {
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
-        }
-        Outcome::default()
-    }
-}
-
-struct PurgeConfirm {
-    id: String,
-}
-
-impl RoomScreen for PurgeConfirm {
-    fn key(&self) -> String {
-        format!("notes/trash/purge/{}", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let title = fill(
-            &shared::trash_purge_title(EN),
-            &[("noun", &shared::trash_noun_note(EN))],
-        );
-        let body = format!(
-            "{} {}",
-            shared::trash_purge_lead(EN),
-            shared::trash_cannot_undo(EN)
-        );
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &title,
-                body: &body,
-                warning: "",
-                confirm_label: &shared::trash_purge(EN),
-                confirm: Handler::Tag("confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "confirm" {
-            let act = Act::new("entity.purge", json!({ "id": self.id }));
-            return match e.door.act(&act) {
-                Ok(done) => {
-                    let mut out = Outcome::done(&done.sentence, false);
-                    out.nav = super::screen::Nav::Pop;
-                    out
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        Outcome::default()
-    }
-}
-
-struct EmptyTrashConfirm;
-
-impl RoomScreen for EmptyTrashConfirm {
-    fn key(&self) -> String {
-        "notes/trash/empty".to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &shared::trash_empty_title(EN),
-                body: &shared::trash_empty_body(EN),
-                warning: "",
-                confirm_label: &shared::trash_empty_action(EN),
-                confirm: Handler::Tag("confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&shared::trash_empty_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag == "confirm" {
-            let act = Act::new(
-                "entity.empty_trash",
-                json!({ "kinds": ["note", "notebook"] }),
-            );
-            return match e.door.act(&act) {
-                Ok(done) => {
-                    let mut out = Outcome::done(&done.sentence, false);
-                    out.nav = super::screen::Nav::Pop;
-                    out
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
         }
         Outcome::default()
     }
@@ -3553,6 +2760,27 @@ fn parse_properties(raw: Option<&str>) -> serde_json::Map<String, serde_json::Va
         Ok(serde_json::Value::Object(map)) => map,
         _ => serde_json::Map::new(),
     }
+}
+
+/// The note's properties that say something, one line each; a tap opens the sheet that edits them.
+fn property_facts(sel: &mut Sel, id: &str, raw: Option<&str>) -> Option<wire::RoomBlock> {
+    let facts: Vec<_> = parse_properties(raw)
+        .iter()
+        .enumerate()
+        .filter_map(|(at, (name, value))| {
+            let value = property_display(value);
+            if value.trim().is_empty() {
+                return None;
+            }
+            let mut fact = blocks::fact(name, &value, wire::RoomFactKind::Text);
+            fact.open_selector_id = sel.on(
+                format!("properties/{at}"),
+                Handler::Open(format!("notes/note/{id}/properties")),
+            );
+            Some(fact)
+        })
+        .collect();
+    (!facts.is_empty()).then(|| blocks::inline_facts(facts))
 }
 
 fn property_display(value: &serde_json::Value) -> String {
@@ -3625,7 +2853,7 @@ impl NotePropertiesSheet {
                 }
                 Outcome {
                     status: Some(super::screen::Status {
-                        sentence: words::property_saved(EN),
+                        sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
                         seq: 0,
@@ -3667,7 +2895,6 @@ impl RoomScreen for NotePropertiesSheet {
                     .ready(vec![blocks::empty(
                         glyph("List", "notes"),
                         &words::not_found(EN),
-                        "",
                         None,
                     )])
                     .build();
@@ -3682,7 +2909,6 @@ impl RoomScreen for NotePropertiesSheet {
         if self.props.is_empty() {
             content.push(blocks::empty(
                 glyph("List", "notes"),
-                &words::properties_empty_title(EN),
                 &words::properties_empty_body(EN),
                 None,
             ));
@@ -3737,6 +2963,10 @@ impl RoomScreen for NotePropertiesSheet {
         let save_label = shared::kit_save(EN);
         let cancel_label = shared::kit_cancel(EN);
         let current_key = b.ui.fields.value("key").unwrap_or("").trim().to_owned();
+        let current_value = b.ui.fields.value("value").unwrap_or("").trim().to_owned();
+        let stored = self.props.get(&current_key).map(property_display);
+        let typed = !(current_key.is_empty() && current_value.is_empty())
+            && stored.is_none_or(|stored| stored.trim() != current_value);
         let save_spec = form::explicit(
             &mut b.sel,
             Explicit {
@@ -3745,7 +2975,7 @@ impl RoomScreen for NotePropertiesSheet {
                 cancel_label: &cancel_label,
                 cancel: Handler::Back,
                 save_enabled: true,
-                dirty: !current_key.is_empty(),
+                dirty: typed,
                 drafted: false,
             },
         );

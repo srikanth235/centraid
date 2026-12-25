@@ -13,9 +13,17 @@ use super::selector::Handler;
 use crate::strings::{Locale, fill, shared};
 
 pub fn candidates(b: &mut Build<'_>, query: &str) -> Result<Vec<reads::SuggestCandidate>, String> {
+    candidates_of(b, query, 8)
+}
+
+pub(super) fn candidates_of(
+    b: &mut Build<'_>,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<reads::SuggestCandidate>, String> {
     match b
         .door
-        .search_page(&centraid_search::SearchRequest::mentions(query, 8))
+        .search_page(&centraid_search::SearchRequest::mentions(query, limit))
     {
         Ok(centraid_search::Answer::Data { page, .. }) => Ok(page
             .rows
@@ -72,11 +80,9 @@ pub fn tag_sheet(
 ) -> wire::RoomNoteMentionSuggest {
     let wanted = fold_label(&query);
     let typing = typing.map(fold_label);
-    let (tags, unavailable) = match b.run(&centraid_domain::apps::notes::TAGS, &Args::new()) {
-        Ok(answer) => (
-            answer
-                .rows
-                .into_iter()
+    let (tags, unavailable) = match b.all(&centraid_domain::apps::notes::TAGS, &Args::new()) {
+        Ok(tags) => (
+            tags.into_iter()
                 .filter(|tag| tag.uses > 1 || Some(fold_label(&tag.title)) != typing)
                 .collect(),
             String::new(),

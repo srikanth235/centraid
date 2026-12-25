@@ -10,7 +10,7 @@ import UIKit
 @MainActor
 final class LinkReporter {
     private let monitor = NWPathMonitor()
-    private let queue = DispatchQueue(label: "dev.centraid.link")
+    private let queue = DispatchQueue(label: "org.centraid.link")
     private weak var store: ScreenStore?
     private var path: NWPath?
     private var observers: [NotificationObservation] = []

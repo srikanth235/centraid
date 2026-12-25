@@ -9,7 +9,7 @@
 //! Locale data is a small table (separators and symbol placement for the
 //! languages the product speaks), not a CLDR dependency.
 
-pub use centraid_ontology::money::minor_units;
+pub use centraid_ontology::money::{CURRENCIES, currency_name, minor_units};
 
 /// An amount as the vault states it: minor units, an ISO 4217 code and the
 /// code's exponent.

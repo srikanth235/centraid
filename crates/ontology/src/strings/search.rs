@@ -6,6 +6,17 @@ pub const HEALTH_METRICS: [(&str, &str); 5] = [
     ("resting_hr_bpm", "Resting heart rate"),
 ];
 
+/// What a workout without a name of its own is called: its kind by the local hour it began.
+pub fn workout_name(kind: &str, hour: u32) -> String {
+    let part = match hour {
+        5..=11 => "Morning",
+        12..=16 => "Afternoon",
+        17..=21 => "Evening",
+        _ => "Night",
+    };
+    format!("{part} {}", kind.to_lowercase())
+}
+
 pub fn kind_label(kind: &str) -> &'static str {
     match kind {
         "note" => "Note",

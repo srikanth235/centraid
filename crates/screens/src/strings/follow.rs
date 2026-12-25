@@ -1,21 +1,23 @@
 //! What a More sheet says about connecting a phone store (app-plane §16): one row to connect it, one
 //! naming a connected store that opens its page (what the vault holds from it, when it was last read,
-//! and where it is disconnected), and the state when the phone said no. A store's own noun is `store_*`, the phone
-//! app's own name.
+//! and where it is disconnected), and the state when the phone said no. A store has one name, `store_*`, everywhere:
+//! the phone app's own name with the phone's in front, so it is not taken for Centraid's own app.
 
 catalog! {
+    plain connection_details = ("Connection details", "Connection details");
     plain follow_row = ("Connect {store}", "Connect {store}");
     plain follow_meta = (
-        "Changes on your phone come in. Nothing here is written back.",
-        "Changes on your phone come in. Nothing here is written back."
+        "Changes on your phone come in. Nothing is sent back.",
+        "Changes on your phone come in. Nothing is sent back."
     );
-    plain follow_meta_health_connect = (
-        "From Health Connect. Changes on your phone come in. Nothing here is written back.",
-        "From Health Connect. Changes on your phone come in. Nothing here is written back."
-    );
+    plain connect_meta = ("Brings in {items}. Nothing is sent back.", "Brings in {items}. Nothing is sent back.");
+    plain bring_in = ("Bring in {source}.", "Bring in {source}.");
+    plain bring_in_folder = ("Bring in a folder.", "Bring in a folder.");
+    plain bring_in_body = ("Once connected, new and changed {items} come in. Nothing is sent back.", "Once connected, new and changed {items} come in. Nothing is sent back.");
+    plain connect = ("Connect", "Connect");
     plain connected = ("Connected", "Connected");
+    plain partly_connected = ("Partly connected", "Partly connected");
     plain not_connected = ("Not connected", "Not connected");
-    plain status_label = ("Status", "Status");
     plain last_read = ("Last read", "Last read");
     plain held_photos = ("Photos", "Photos");
     plain held_videos = ("Videos", "Videos");
@@ -40,7 +42,7 @@ catalog! {
     plain open_settings_row = ("Open Settings", "Open Settings");
     plain unavailable_row = ("{store} isn’t on this phone", "{store} isn’t on this phone");
     plain restricted_row = ("Your phone doesn’t allow {store}", "Your phone doesn’t allow {store}");
-    plain follow_files_row = ("Connect a folder", "Connect a folder");
+    plain follow_files_row = ("Choose a folder", "Choose a folder");
     plain following_files_row = ("Connected folders", "Connected folders");
     plain asking_status = ("Waiting for your phone.", "Waiting for your phone.");
 
@@ -53,16 +55,19 @@ catalog! {
         "Only part of {source} was readable, so this shows what was read."
     );
 
-    plain phone_unchecked = ("Couldn’t check what your phone says.", "Couldn’t check what your phone says.");
+    plain phone_unchecked = ("Couldn’t check your phone’s contacts for changes.", "Couldn’t check your phone’s contacts for changes.");
 
-    plain store_contacts = ("Contacts", "Contacts");
+    plain store_contacts = ("iPhone Contacts", "iPhone Contacts");
+    plain store_contacts_android = ("Phone Contacts", "Phone Contacts");
     plain stop_folder_fallback = ("this folder", "this folder");
     plain folder_fallback = ("Folder", "Folder");
-    plain store_calendar = ("Calendar", "Calendar");
-    plain store_reminders = ("Reminders", "Reminders");
+    plain store_calendar = ("iPhone Calendar", "iPhone Calendar");
+    plain store_calendar_android = ("Phone Calendar", "Phone Calendar");
+    plain store_reminders = ("iPhone Reminders", "iPhone Reminders");
     plain store_health = ("Apple Health", "Apple Health");
     plain store_health_connect = ("Health Connect", "Health Connect");
-    plain store_camera_roll = ("Photos", "Photos");
+    plain store_camera_roll = ("iPhone Photos", "iPhone Photos");
+    plain store_camera_roll_android = ("Phone Photos", "Phone Photos");
     plain store_files = ("Folders", "Folders");
 
     plain source_contacts = ("your phone’s contacts", "your phone’s contacts");
@@ -71,4 +76,10 @@ catalog! {
     plain source_health = ("your phone’s health data", "your phone’s health data");
     plain source_camera_roll = ("your phone’s photos", "your phone’s photos");
     plain source_files = ("the folder", "the folder");
+    plain items_contacts = ("contacts", "contacts");
+    plain items_calendar = ("events", "events");
+    plain items_reminders = ("reminders", "reminders");
+    plain items_health = ("readings", "readings");
+    plain items_camera_roll = ("photos", "photos");
+    plain items_files = ("files", "files");
 }

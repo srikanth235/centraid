@@ -24,13 +24,13 @@ struct RoomHealthMetricsBlock: View {
                         if smallCardColumns == 2, index + 1 < small.count {
                             RoomHealthMetricCard(metric: small[index + 1], onTap: onTap)
                         } else if smallCardColumns == 2 {
-                            Spacer(minLength: 0)
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
                         }
                     }
                 }
             }
         }
-        .padding(.horizontal, CentraidGeometry.pageMargin - 4)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 4)
     }
 }
@@ -135,7 +135,7 @@ private struct RoomHealthMetricCard: View {
                             figure
                             if !metric.typical.isEmpty || !metric.when.isEmpty { line }
                         }
-                        if !stacked { Spacer(minLength: 8) }
+                        if !stacked { Spacer(minLength: 0) }
                         if metric.wide, !metric.sparkBp.isEmpty { spark }
                     }
                 }

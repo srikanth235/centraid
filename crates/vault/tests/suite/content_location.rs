@@ -58,40 +58,68 @@ fn a_note_attachment_id_resolves_its_bytes_and_media_type() {
     assert!(by_hash.path.is_some());
 }
 
-#[test]
-fn a_picture_of_a_photo_whose_original_is_absent_is_its_preview_until_the_original_lands() {
-    let world = World {
-        scratch: common::Scratch::founded_with_blobs("picture-stand-in")
-            .expect("a vault with a content store"),
+fn with_pictures_kept(name: &str) -> World {
+    World {
+        scratch: common::Scratch::founded_with_blobs(name).expect("a vault with a content store"),
         registry: centraid_vault::commands::Registry::with_system_commands().expect("a registry"),
-    };
+    }
+}
+
+fn photo_with_pictures(world: &World, original: &[u8], media_type: &str) -> (String, String) {
     let vault = world.vault();
     let store = vault.blobs().expect("a content store");
-    let original = b"the original photograph, many bytes";
-    let original_hash = store.put(original).expect("stored");
+    let hash = store.put(original).expect("stored");
     world.ok(
         "blob.stage",
-        json!({ "hash": original_hash, "size": original.len() }),
+        json!({ "hash": hash, "size": original.len() }),
     );
-    let photo_id = world.ok(
+    let id = world.ok(
         "photo.add",
-        json!({ "blob": original_hash, "media_type": "image/jpeg" }),
+        json!({ "blob": hash, "media_type": media_type }),
     )["id"]
         .as_str()
         .expect("photo id")
         .to_owned();
     for (variant, bytes) in [("thumb", &b"thumb"[..]), ("preview", &b"a preview"[..])] {
-        let hash = store.put(bytes).expect("stored");
+        let out = store.put(bytes).expect("stored");
         vault
             .stage_derivative(&centraid_vault::blob::StagedDerivative {
-                hash,
+                hash: out,
                 byte_size: bytes.len() as i64,
                 media_type: "image/jpeg".to_owned(),
                 variant: variant.to_owned(),
-                variant_of: original_hash.clone(),
+                variant_of: hash.clone(),
             })
             .expect("the derivative is staged");
     }
+    (id, hash)
+}
+
+#[test]
+fn a_video_is_drawn_from_the_still_kept_of_it_and_handed_on_whole() {
+    let world = with_pictures_kept("video-still");
+    let vault = world.vault();
+    let (id, _) = photo_with_pictures(&world, b"a film", "video/mp4");
+    for (size, variant) in [(PictureSize::Tile, "thumb"), (PictureSize::Full, "preview")] {
+        let still = vault.picture_location(&id, size).expect("locates");
+        assert_eq!(still.stand_in.as_deref(), Some(variant));
+        assert_eq!(still.media_type, "image/jpeg");
+        assert!(still.path.is_some() && still.embeddable);
+    }
+    let film = vault.content_location(&id).expect("locates");
+    assert_eq!(
+        (film.media_type.as_str(), film.stand_in),
+        ("video/mp4", None)
+    );
+}
+
+#[test]
+fn a_picture_of_a_photo_whose_original_is_absent_is_its_preview_until_the_original_lands() {
+    let world = with_pictures_kept("picture-stand-in");
+    let vault = world.vault();
+    let store = vault.blobs().expect("a content store");
+    let original = b"the original photograph, many bytes";
+    let (photo_id, original_hash) = photo_with_pictures(&world, original, "image/jpeg");
     assert!(store.remove(&original_hash).expect("removes"));
 
     let own = vault.content_location(&photo_id).expect("locates");
@@ -129,8 +157,10 @@ fn a_picture_of_a_photo_whose_original_is_absent_is_its_preview_until_the_origin
         vault
             .picture_location(&photo_id, PictureSize::Tile)
             .expect("locates")
-            .stand_in,
-        None
+            .stand_in
+            .as_deref(),
+        Some("thumb"),
+        "a tile draws the small picture kept for it"
     );
     assert_eq!(landed.stand_in, None);
     assert_eq!(landed.byte_size, original.len() as i64);

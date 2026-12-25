@@ -164,6 +164,7 @@ fn a_failed_background_relock_wipes_the_prompt_and_forces_the_wall() {
     let tap = wire::RoomEvent {
         kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
             selector_id: unlock_selector,
+            ..Default::default()
         })),
     };
     let _ = rooms

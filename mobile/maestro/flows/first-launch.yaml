@@ -4,7 +4,7 @@
 # springboard behind it would have nothing to read, so Welcome stands in its place, and what is
 # asserted here is the one thing a unit test cannot: that the two RENDER differently, and that no
 # system prompt lands on top of it. Ids are the room's own (`crates/screens/tests/rooms/day_one_welcome.txt`).
-appId: dev.centraid.Centraid
+appId: org.centraid.Centraid
 name: first-launch
 ---
 # Every grant denied: Maestro grants all by default, and a made vault would then import the phone's

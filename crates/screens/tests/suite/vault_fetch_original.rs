@@ -169,8 +169,7 @@ fn actual_words_runtime_keeps_the_form_and_foreground_when_mapping_write_or_read
                 }
                 wire::effect::Kind::SyncedProbe(_) => {
                     wire::effect_result::Outcome::SyncedStatus(wire::SyncedSecretsStatus {
-                        synchronizing: phone.shell.synchronizing,
-                        restores_after_setup: phone.shell.restores_after_setup,
+                        accepts: phone.shell.synced_accepts,
                     })
                 }
                 _ => unreachable!(),

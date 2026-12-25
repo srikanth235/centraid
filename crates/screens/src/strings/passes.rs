@@ -9,11 +9,6 @@
 //! they can act on.
 
 catalog! {
-    plain transfer_title = ("Downloads", "Downloads");
-    plain transfer_subtitle = (
-        "Set per phone, not per vault; photo previews download on any network.",
-        "Set per phone, not per vault; photo previews download on any network."
-    );
     // THE DEFAULT. Its failure mode is a late photograph, not a bill.
     plain rule_wifi_only = (
         "Full-size photos and videos back up and download on Wi-Fi only.",
@@ -42,16 +37,13 @@ catalog! {
         "Centraid backs up in the background. It only catches up on changes when you open it.",
         "Centraid backs up in the background. It only catches up on changes when you open it."
     );
-    plain background_short_only = (
-        "Centraid catches up on changes in the background. It only prepares new backups when you open it.",
-        "Centraid catches up on changes in the background. It only prepares new backups when you open it."
-    );
+    plain background_short_only = ("Centraid catches up in the background. New backups start only when you open it.", "Centraid catches up in the background. New backups start only when you open it.");
     plain background_none_ios = (
         "Background App Refresh is off, so Centraid only catches up when you open it.",
         "Background App Refresh is off, so Centraid only catches up when you open it."
     );
     plain background_none_android = (
-        "Centraid cannot catch up in the background on this phone.",
-        "Centraid cannot catch up in the background on this phone."
+        "This phone doesn’t let Centraid catch up in the background.",
+        "This phone doesn’t let Centraid catch up in the background."
     );
 }

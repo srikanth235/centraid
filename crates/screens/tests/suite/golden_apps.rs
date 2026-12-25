@@ -285,6 +285,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
             event: Some(wire::RoomEvent {
                 kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                     selector_id: picker_selector,
+                    ..Default::default()
                 })),
             }),
         }),
@@ -321,6 +322,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
             event: Some(wire::RoomEvent {
                 kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
                     selector_id: message_selector,
+                    ..Default::default()
                 })),
             }),
         }),
@@ -342,10 +344,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
     // 5. Money: a new transaction offers account setup before the vault has an account.
     open_root(&handle, "money");
     let empty_transaction = open_detail(&handle, "money/new", "money");
-    assert!(
-        assert_ready(&empty_transaction, "empty transaction")
-            .contains("An account is required to save a transaction")
-    );
+    assert!(assert_ready(&empty_transaction, "empty transaction").contains("Add an account"));
 
     // Money: account + transaction.
     let acct_id = cmd(
@@ -424,7 +423,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         }),
     );
     let unlocked = assert_ready(&open_root(&handle, "locker"), "locker unlocked");
-    assert!(unlocked.contains("Cards") && unlocked.contains("All"));
+    assert!(unlocked.contains("Cards") && unlocked.contains("VaultHost"));
     let item_txt = assert_ready(
         &open_detail(&handle, &format!("locker/item/{item_id}"), "locker"),
         "locker item detail",
@@ -454,7 +453,7 @@ fn selector_ending(room: &wire::Room, suffix: &str) -> String {
 }
 
 #[test]
-fn an_undo_line_names_the_item_only_when_the_act_left_its_page() {
+fn an_undo_line_names_the_item_from_a_list_and_from_its_page() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "wording");
     let note_id = cmd(
@@ -479,7 +478,10 @@ fn an_undo_line_names_the_item_only_when_the_act_left_its_page() {
             wire::room_request::Kind::Send(wire::RoomSend {
                 instance,
                 event: Some(wire::RoomEvent {
-                    kind: Some(wire::room_event::Kind::Tap(wire::RoomTap { selector_id })),
+                    kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                        selector_id,
+                        ..Default::default()
+                    })),
                 }),
             }),
         )
@@ -496,7 +498,7 @@ fn an_undo_line_names_the_item_only_when_the_act_left_its_page() {
         .filter_map(|shown| shown.room.as_ref()?.status_line.as_ref())
         .next_back()
         .expect("a status line");
-    assert_eq!(line.sentence, "Moved to trash");
+    assert_eq!(line.sentence, "“Second” moved to trash");
 
     let detail = open_detail(&handle, &format!("notes/note/{note_id}"), "notes");
     let from_detail = selector_ending(detail.room.as_ref().expect("room"), "header/menu/trash");
@@ -507,7 +509,7 @@ fn an_undo_line_names_the_item_only_when_the_act_left_its_page() {
         .filter_map(|shown| shown.room.as_ref()?.status_line.as_ref())
         .next_back()
         .expect("a status line");
-    assert_eq!(line.sentence, "Questions for the bank moved to trash");
+    assert_eq!(line.sentence, "“Questions for the bank” moved to trash");
 }
 
 fn form_of(shown: &wire::RoomShown) -> wire::RoomForm {

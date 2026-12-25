@@ -14,6 +14,29 @@ enum NoteCaret {
               a[a.count - 1 - suffix] == b[b.count - 1 - suffix] { suffix += 1 }
         return b.count - suffix
     }
+
+    static func line(_ index: Int, in text: NSString) -> NSRange? {
+        var start = 0
+        for _ in 0 ..< index {
+            let end = text.range(of: "\n", options: .literal, range: NSRange(location: start, length: text.length - start))
+            guard end.length > 0 else { return nil }
+            start = NSMaxRange(end)
+        }
+        let end = text.range(of: "\n", options: .literal, range: NSRange(location: start, length: text.length - start))
+        return NSRange(location: start, length: (end.length > 0 ? end.location : text.length) - start)
+    }
+}
+
+/// A title is one paragraph: Return goes on to the text, and a pasted line break is a space.
+enum NoteTitle {
+    static func asksForTheText(_ typed: String, after title: String) -> Bool {
+        typed.filter(\.isNewline).count == 1 && typed.filter { !$0.isNewline } == title
+    }
+
+    static func oneParagraph(_ typed: String) -> String {
+        guard typed.contains(where: \.isNewline) else { return typed }
+        return typed.split(whereSeparator: \.isNewline).joined(separator: " ")
+    }
 }
 
 enum NoteMissingLink {
@@ -24,45 +47,48 @@ enum NoteMissingLink {
 }
 
 struct NoteEditorSync: Equatable, Sendable {
-    private(set) var lastSentSeq: UInt64 = 0
+    private var lastSentSeq: UInt64
+    private var rev: UInt64
+    private var title: String
+    private var body: String
 
-    mutating func nextSeq(after revision: UInt64 = 0) -> UInt64 {
-        lastSentSeq = max(lastSentSeq, revision) &+ 1
-        return lastSentSeq
+    init(_ editor: Centraid_Core_V1_RoomNoteEditor) {
+        lastSentSeq = editor.acceptedSeq
+        rev = editor.rev
+        title = editor.title
+        body = editor.body
     }
 
-    mutating func edit(
-        title: String,
-        body: String,
-        selection: NSRange,
-        editor: Centraid_Core_V1_RoomNoteEditor
-    ) -> Centraid_Core_V1_RoomNoteEdited {
+    mutating func edit(title: String, body: String, selection: NSRange) -> Centraid_Core_V1_RoomNoteEdited? {
+        guard title != self.title || body != self.body else { return nil }
+        self.title = title
+        self.body = body
+        lastSentSeq &+= 1
         var edited = Centraid_Core_V1_RoomNoteEdited()
         edited.title = title
         edited.body = body
-        edited.seq = nextSeq(after: editor.rev)
-        edited.baseRevisionID = editor.baseRevisionID
+        edited.seq = lastSentSeq
+        edited.rev = rev
         edited.caret = UInt32(clamping: selection.location)
         return edited
     }
 
-    func shouldAdopt(
-        remoteTitle: String,
-        remoteBody: String,
-        remoteRev: UInt64,
-        localTitle: String,
-        localBody: String
-    ) -> Bool {
-        (remoteTitle != localTitle || remoteBody != localBody) && remoteRev >= lastSentSeq
+    /// Whether the page now shows the core's words: never an answer to an earlier edit, and never a change
+    /// from outside while the member is writing.
+    mutating func takes(_ editor: Centraid_Core_V1_RoomNoteEditor, writing: Bool) -> Bool {
+        guard editor.acceptedSeq >= lastSentSeq, editor.rev == rev || !writing else { return false }
+        guard editor.rev != rev || editor.title != title || editor.body != body else { return false }
+        self = NoteEditorSync(editor)
+        return true
     }
 }
 
-/// Where a mention (`[[Title]]`, `@name`) or a `#tag` stands in a note: one chip style for all.
+/// Where a mention (`[[Title]]`, `@name`) stands in a note. A `#tag` typed in the words stays words: its
+/// one chip is in the note's row of tags.
 enum NoteMentionSpans {
     private static let patterns: [NSRegularExpression] = [
         #"\[\[[^\]]+\]\]"#,
         #"(?<=^|\s)@[\p{L}\p{N}_.-]+"#,
-        #"(?<=^|[\s(,])#[\p{L}_][\p{L}\p{N}_/-]*"#,
     ].compactMap { try? NSRegularExpression(pattern: $0, options: [.anchorsMatchLines]) }
 
     static func ranges(in text: String) -> [NSRange] {
@@ -80,6 +106,12 @@ struct NoteMarkupPlan: Equatable {
         let checked: Bool
     }
 
+    struct ListItem: Equatable {
+        let line: NSRange
+        let indent: NSRange
+        let marker: NSRange
+    }
+
     var hidden: [NSRange] = []
     var chips: [NSRange] = []
     var bold: [NSRange] = []
@@ -87,6 +119,7 @@ struct NoteMarkupPlan: Equatable {
     var code: [NSRange] = []
     var headings: [NSRange] = []
     var checks: [Check] = []
+    var lists: [ListItem] = []
 }
 
 enum NoteMarkup {
@@ -95,12 +128,13 @@ enum NoteMarkup {
         try! NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
     }
 
-    private static let wiki = regex(#"\[\[[^\]\n]+\]\]"#)
-    private static let bold = regex(#"\*\*[^*\n]+\*\*"#)
-    private static let italic = regex(#"(?<![*\w])\*[^*\n]+\*(?![*\w])"#)
+    fileprivate static let wiki = regex(#"\[\[[^\]\n]+\]\]"#)
+    fileprivate static let bold = regex(#"\*\*[^*\n]+\*\*"#)
+    fileprivate static let italic = regex(#"(?<![*\w])\*[^*\n]+\*(?![*\w])"#)
     private static let code = regex(#"`[^`\n]+`"#)
     fileprivate static let heading = regex(#"^(#{1,3} )[^\n]*"#)
     fileprivate static let check = regex(#"^- \[( |x|X)\] "#)
+    fileprivate static let list = regex(#"^( *)([-*]|\d+\.) (?!\[[ xX]\] )"#)
 
     static func plan(for text: String, caret: NSRange) -> NoteMarkupPlan {
         let whole = NSRange(location: 0, length: (text as NSString).length)
@@ -139,6 +173,9 @@ enum NoteMarkup {
             if revealed { continue }
             hidden.append(match.range)
             plan.checks.append(.init(line: line, prefix: match.range, checked: mark != " "))
+        }
+        plan.lists = list.matches(in: text, range: whole).map {
+            .init(line: source.lineRange(for: $0.range), indent: $0.range(at: 1), marker: $0.range(at: 2))
         }
         plan.hidden = hidden
         return plan
@@ -219,9 +256,9 @@ enum NoteMarkdownFormat {
         case heading
         case checklist
         case bullet
+        case number
         case bold
         case italic
-        case code
         case wikilink
         case mention
         case tag
@@ -240,17 +277,16 @@ enum NoteMarkdownFormat {
 
     static func apply(_ action: Action, to body: String, selection: NSRange) -> Edit {
         let source = body as NSString
-        let location = min(max(selection.location, 0), source.length)
-        let length = min(max(selection.length, 0), source.length - location)
-        let selectedRange = NSRange(location: location, length: length)
+        let selectedRange = clamped(selection, in: source)
+        let location = selectedRange.location
         switch action {
-        case .heading: return prefixLines("# ", in: body, selection: selectedRange, existing: NoteMarkup.heading)
-        case .checklist: return prefixLines("- [ ] ", in: body, selection: selectedRange, existing: NoteMarkup.check)
-        case .bullet: return prefixLines("- ", in: body, selection: selectedRange)
-        case .bold: return wrap("**", around: source, selection: selectedRange, placeholder: "text")
-        case .italic: return wrap("*", around: source, selection: selectedRange, placeholder: "text")
-        case .code: return wrap("`", around: source, selection: selectedRange, placeholder: "code")
-        case .wikilink: return wrap("[[", around: source, selection: selectedRange, placeholder: "link", suffix: "]]")
+        case .heading, .checklist, .bullet, .number: return markLines(action, in: source, selection: selectedRange)
+        case .bold, .italic, .wikilink:
+            let (open, placeholder, close) = marks(action)
+            if let token = token(action, in: body, around: selectedRange) {
+                return unwrap(token, mark: (open as NSString).length, in: source, selection: selectedRange)
+            }
+            return wrap(open, around: source, selection: selectedRange, placeholder: placeholder, suffix: close)
         case .mention, .tag:
             let mark = action == .tag ? "#" : "@"
             let before = source.substring(to: location).last
@@ -261,64 +297,159 @@ enum NoteMarkdownFormat {
         }
     }
 
+    /// The styles the caret or the whole selection stands in.
+    static func styles(in body: String, selection: NSRange) -> Set<Action> {
+        let source = body as NSString
+        let selection = clamped(selection, in: source)
+        var on: Set<Action> = []
+        let lines = Set(lines(in: source, selection: selection).map { lineMark(source, $0).action })
+        if lines.count == 1, let line = lines.first ?? nil { on.insert(line) }
+        for action in [Action.bold, .italic, .wikilink] where token(action, in: body, around: selection) != nil {
+            on.insert(action)
+        }
+        return on
+    }
+
+    private static func clamped(_ selection: NSRange, in source: NSString) -> NSRange {
+        let location = min(max(selection.location, 0), source.length)
+        return NSRange(location: location, length: min(max(selection.length, 0), source.length - location))
+    }
+
+    private static func marks(_ action: Action) -> (open: String, placeholder: String, close: String) {
+        switch action {
+        case .bold: ("**", "text", "**")
+        case .italic: ("*", "text", "*")
+        default: ("[[", "link", "]]")
+        }
+    }
+
+    private static func token(_ action: Action, in body: String, around selection: NSRange) -> NSRange? {
+        let expression = switch action {
+        case .bold: NoteMarkup.bold
+        case .italic: NoteMarkup.italic
+        default: NoteMarkup.wiki
+        }
+        return expression.matches(in: body, range: NSRange(location: 0, length: (body as NSString).length))
+            .map(\.range)
+            .first { $0.location <= selection.location && NSMaxRange(selection) <= NSMaxRange($0) }
+    }
+
+    private static func unwrap(_ token: NSRange, mark: Int, in source: NSString, selection: NSRange) -> Edit {
+        let inner = source.substring(with: NSRange(location: token.location + mark, length: token.length - 2 * mark))
+        let end = token.location + (inner as NSString).length
+        func moved(_ at: Int) -> Int { at <= token.location ? at : min(max(at - mark, token.location), end) }
+        let start = moved(selection.location)
+        return Edit(
+            text: source.replacingCharacters(in: token, with: inner),
+            selection: NSRange(location: start, length: moved(NSMaxRange(selection)) - start)
+        )
+    }
+
     private static func wrap(
         _ marker: String,
         around source: NSString,
         selection: NSRange,
         placeholder: String,
-        suffix: String? = nil
+        suffix: String
     ) -> Edit {
-        let close = suffix ?? marker
         let selected = selection.length > 0 ? source.substring(with: selection) : placeholder
         let needsTrailingSpace = selection.length == 0
             && selection.location < source.length
             && source.substring(from: selection.location).first.map { !$0.isWhitespace } == true
-        let replacement = marker + selected + close + (needsTrailingSpace ? " " : "")
+        let replacement = marker + selected + suffix + (needsTrailingSpace ? " " : "")
         let text = source.replacingCharacters(in: selection, with: replacement)
         let innerStart = selection.location + (marker as NSString).length
         let innerLength = (selected as NSString).length
         return Edit(text: text, selection: NSRange(location: innerStart, length: innerLength))
     }
 
-    private static func prefixLines(
-        _ prefix: String,
-        in body: String,
-        selection: NSRange,
-        existing: NSRegularExpression? = nil
-    ) -> Edit {
-        let source = body as NSString
-        let firstLine = source.lineRange(for: NSRange(location: selection.location, length: 0))
-        var start = firstLine.location
-        var result = source.substring(to: start)
-        var range = selection
+    // swiftlint:disable:next force_try
+    private static let lineStart = try! NSRegularExpression(pattern: #"^( *)(#{1,3} |- \[[ xX]\] |[-*] |\d+\. )?"#)
+
+    private static func lineMark(_ source: NSString, _ line: NSRange) -> (action: Action?, range: NSRange) {
+        let words = source.substring(with: line)
+        guard let found = lineStart.firstMatch(in: words, range: NSRange(location: 0, length: line.length)) else {
+            return (nil, NSRange(location: line.location, length: 0))
+        }
+        let mark = found.range(at: 2)
+        guard mark.length > 0 else { return (nil, NSRange(location: line.location + found.range(at: 1).length, length: 0)) }
+        let text = (words as NSString).substring(with: mark)
+        let action: Action = text.hasPrefix("#") ? .heading
+            : text.contains("[") ? .checklist
+            : text.first?.isNumber == true ? .number : .bullet
+        return (action, NSRange(location: line.location + mark.location, length: mark.length))
+    }
+
+    private static func lines(in source: NSString, selection: NSRange) -> [NSRange] {
+        var lines: [NSRange] = []
+        var start = source.lineRange(for: NSRange(location: selection.location, length: 0)).location
         repeat {
             let line = source.lineRange(for: NSRange(location: start, length: 0))
-            let text = source.substring(with: line)
-            if !text.hasPrefix(prefix), existing?.firstMatch(in: body, options: .anchored, range: line) == nil {
-                result += prefix
-                if start <= selection.location {
-                    range.location += prefix.utf16.count
-                } else {
-                    range.length += prefix.utf16.count
-                }
-            }
-            result += text
+            lines.append(line)
             start = NSMaxRange(line)
         } while start < NSMaxRange(selection)
-        result += source.substring(from: start)
-        return Edit(text: result, selection: range)
+        return lines
+    }
+
+    /// Puts one mark on every line of the selection in place of the one each had, or takes it off
+    /// when every line has it.
+    private static func markLines(_ action: Action, in source: NSString, selection: NSRange) -> Edit {
+        let lines = lines(in: source, selection: selection)
+        let marks = lines.map { lineMark(source, $0) }
+        let off = action != .checklist && marks.allSatisfy { $0.action == action }
+        var number = 0
+        if action == .number, let first = lines.first, first.location > 0 {
+            let above = source.lineRange(for: NSRange(location: first.location - 1, length: 0))
+            let mark = lineMark(source, above)
+            if mark.action == .number { number = Int(source.substring(with: mark.range).dropLast(2)) ?? 0 }
+        }
+        var text = source as String
+        var start = selection.location
+        var end = NSMaxRange(selection)
+        var grown = 0
+        for mark in marks {
+            number += 1
+            if !off, mark.action == action, action != .number { continue }
+            let next = off ? "" : prefix(action, number)
+            let length = (next as NSString).length
+            text = (text as NSString).replacingCharacters(
+                in: NSRange(location: mark.range.location + grown, length: mark.range.length), with: next
+            )
+            func moved(_ at: Int, _ original: Int) -> Int {
+                if original >= NSMaxRange(mark.range) { return at + length - mark.range.length }
+                return original > mark.range.location ? mark.range.location + grown + length : at
+            }
+            start = moved(start, selection.location)
+            end = moved(end, NSMaxRange(selection))
+            grown += length - mark.range.length
+        }
+        return Edit(text: text, selection: NSRange(location: start, length: end - start))
+    }
+
+    private static func prefix(_ action: Action, _ number: Int) -> String {
+        switch action {
+        case .heading: "# "
+        case .checklist: "- [ ] "
+        case .number: "\(number). "
+        default: "- "
+        }
     }
 }
 
 extension NSAttributedString.Key {
     static let centraidChipFill = NSAttributedString.Key("centraid.chipFill")
     static let centraidChipGlyph = NSAttributedString.Key("centraid.chipGlyph")
+    static let centraidChipTail = NSAttributedString.Key("centraid.chipTail")
 }
 
+/// A chip in a note's words. Its ground barely shows on a light page, so the full stop after it
+/// stands close: the room beside the words would read as a gap.
 enum NoteChipGlyph {
     static let size: CGFloat = 16
     static let room: CGFloat = 20
-    static let pad: CGFloat = 8
+    static let pad: CGFloat = 4
+    static let tightPad: CGFloat = 1
+    static let closers = Set(".,;:!?)")
 }
 
 /// Draws the rounded pill behind each run carrying `centraidChipFill`, as the boards draw a mention.
@@ -332,13 +463,16 @@ final class NoteChipLayoutManager: NSLayoutManager {
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             guard let container = textContainer(forGlyphAt: glyphs.location, effectiveRange: nil) else { return }
             let glyph = storage.attribute(.centraidChipGlyph, at: range.location, effectiveRange: nil) as? UIImage
+            let tail = storage.attribute(.centraidChipTail, at: range.location, effectiveRange: nil) as? CGFloat ?? NoteChipGlyph.pad
             var first = true
             enumerateEnclosingRects(
                 forGlyphRange: glyphs,
                 withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
                 in: container
             ) { rect, _ in
-                var pill = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -NoteChipGlyph.pad, dy: -1)
+                var pill = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0, dy: -1)
+                pill.origin.x -= NoteChipGlyph.pad
+                pill.size.width += NoteChipGlyph.pad + tail
                 let lead = first && glyph != nil
                 if lead {
                     pill.origin.x -= NoteChipGlyph.room
@@ -369,6 +503,12 @@ enum NoteChecklistMetrics {
     static let separator: CGFloat = 6
 }
 
+/// How far a list's mark stands before its words, the same while reading and while writing.
+enum NoteListMetrics {
+    static let gap: CGFloat = 8
+    static let step: CGFloat = 20
+}
+
 struct NoteChipStyle: Equatable {
     let kind: Centraid_Core_V1_RoomRichSpanKind
     let hueKey: String
@@ -389,12 +529,15 @@ struct NoteChipStyle: Equatable {
 
 @MainActor
 struct NoteBodyTextEditor: UIViewRepresentable {
-    @Binding var text: String
-    @Binding var selection: NSRange
+    let text: String
+    let selection: NSRange
+    let onEdit: (String, NSRange) -> Void
+    let onSelect: (NSRange) -> Void
     @Binding var isFocused: Bool
     let accessibilityID: String
     @Binding var caret: CGRect?
     var chipStyles: [String: NoteChipStyle] = [:]
+    var places: ProsePlaces?
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -411,7 +554,6 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         container.widthTracksTextView = true
         layoutManager.addTextContainer(container)
         let view = UITextView(frame: .zero, textContainer: container)
-        view.delegate = context.coordinator
         view.backgroundColor = .clear
         view.isScrollEnabled = false
         view.textContainerInset = .zero
@@ -422,11 +564,14 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         applyStyle(to: view)
         view.text = text
         view.selectedRange = selection
+        view.delegate = context.coordinator
         return view
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.updating = true
+        defer { context.coordinator.updating = false }
         applyStyle(to: view)
         if view.text != text { view.text = text }
         let length = (text as NSString).length
@@ -435,9 +580,8 @@ struct NoteBodyTextEditor: UIViewRepresentable {
             length: min(selection.length, max(length - min(selection.location, length), 0))
         )
         if view.selectedRange != safeSelection { view.selectedRange = safeSelection }
-        if isFocused && !view.isFirstResponder { view.becomeFirstResponder() }
-        if !isFocused && view.isFirstResponder { view.resignFirstResponder() }
         applyMention(to: view, coordinator: context.coordinator)
+        context.coordinator.settleFocus(view)
         context.coordinator.publishCaret(view)
     }
 
@@ -493,7 +637,11 @@ struct NoteBodyTextEditor: UIViewRepresentable {
                 guard index >= 0, index < whole.length else { return }
                 storage.addAttribute(.kern, value: width, range: NSRange(location: index, length: 1))
             }
-            kernAt(NSMaxRange(range) - 1, NoteChipGlyph.pad)
+            let tail = NSMaxRange(range) < whole.length
+                && spoken.substring(with: NSRange(location: NSMaxRange(range), length: 1)).first.map(NoteChipGlyph.closers.contains) == true
+                ? NoteChipGlyph.tightPad : NoteChipGlyph.pad
+            storage.addAttribute(.centraidChipTail, value: tail, range: range)
+            kernAt(NSMaxRange(range) - 1, tail)
             let style = chipStyles[title]
             let glyphKey = style.flatMap { $0.kind == .mention ? "User" : CentraidCatalog.byID[$0.hueKey]?.iconKey }
             if prefixHidden, style?.kind != .missing, style?.kind != .trashed, let glyphKey,
@@ -524,6 +672,25 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         for line in plan.headings.map(clip) {
             if let font = face(600).map({ UIFont(descriptor: $0.fontDescriptor, size: size * 1.25) }) {
                 storage.addAttribute(.font, value: font, range: line)
+            }
+        }
+        if let font = view.font {
+            let width: (String) -> CGFloat = { ($0 as NSString).size(withAttributes: [.font: font]).width }
+            let space = width(" ")
+            for item in plan.lists {
+                let marker = source.substring(with: item.marker)
+                let drawn = width(marker == "-" || marker == "*" ? "•" : marker)
+                let lead = CGFloat(item.indent.length / 2) * NoteListMetrics.step
+                let style = NSMutableParagraphStyle()
+                style.setParagraphStyle(ordinary)
+                style.firstLineHeadIndent = max(0, lead - CGFloat(item.indent.length) * space)
+                style.headIndent = lead + drawn + NoteListMetrics.gap
+                storage.addAttribute(.paragraphStyle, value: style, range: clip(item.line))
+                storage.addAttribute(.foregroundColor, value: metaInk, range: clip(item.marker))
+                storage.addAttribute(
+                    .kern, value: drawn + NoteListMetrics.gap - width(marker) - space,
+                    range: clip(NSRange(location: NSMaxRange(item.marker), length: 1))
+                )
             }
         }
         for check in plan.checks {
@@ -601,6 +768,9 @@ struct NoteBodyTextEditor: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: NoteBodyTextEditor
+        /// The page is writing to the view: its own changes are not the member's.
+        var updating = false
+        private var focusAsked = false
         private var scrollObservation: NSKeyValueObservation?
 
         private var boxes: [UIHostingController<NoteEditCheck>] = []
@@ -632,20 +802,64 @@ struct NoteBodyTextEditor: UIViewRepresentable {
                     action: { [weak self, weak view] in
                         guard let self, let view, let next = NoteMarkup.toggled(view.text ?? "", prefixAt: at) else { return }
                         view.text = next
-                        self.parent.text = next
-                        self.parent.selection = view.selectedRange
+                        self.parent.onEdit(next, view.selectedRange)
                     }
                 )
             }
         }
 
+        /// Taking or leaving the keyboard changes SwiftUI state, and inside an update that starts the
+        /// update again without end, so it waits for the next turn of the run loop.
+        func settleFocus(_ view: UITextView) {
+            guard !focusAsked, view.isFirstResponder != parent.isFocused else { return }
+            focusAsked = true
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self else { return }
+                focusAsked = false
+                guard let view, view.isFirstResponder != parent.isFocused else { return }
+                guard parent.isFocused else {
+                    view.resignFirstResponder()
+                    return
+                }
+                if let tap = parent.places?.tap {
+                    parent.places?.tap = nil
+                    place(tap, in: view)
+                }
+                view.becomeFirstResponder()
+            }
+        }
+
+        private func place(_ tap: ProseTap, in view: UITextView) {
+            view.layoutIfNeeded()
+            let text = view.text as NSString
+            guard let line = NoteCaret.line(tap.line, in: text) else { return }
+            let lead = text.range(of: tap.words, options: [], range: line)
+            let start = lead.length > 0 ? lead.location : line.location
+            guard let from = view.position(from: view.beginningOfDocument, offset: start),
+                  let to = view.position(from: view.beginningOfDocument, offset: NSMaxRange(line)),
+                  let words = view.textRange(from: from, to: to) else { return }
+            let first = view.caretRect(for: from)
+            let point = CGPoint(x: first.minX + tap.point.x, y: first.minY + tap.point.y)
+            guard let position = view.closestPosition(to: point, within: words) else { return }
+            view.selectedRange = NSRange(location: view.offset(from: view.beginningOfDocument, to: position), length: 0)
+            guard let page = Self.page(of: view) else { return }
+            let moved = view.convert(view.caretRect(for: from), to: nil).minY - tap.top
+            let least = -page.adjustedContentInset.top
+            let most = max(least, page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height)
+            page.contentOffset.y = min(max(page.contentOffset.y + moved, least), most)
+        }
+
+        private static func page(of textView: UITextView) -> UIScrollView? {
+            var ancestor = textView.superview
+            while let candidate = ancestor, !(candidate is UIScrollView) { ancestor = candidate.superview }
+            return ancestor as? UIScrollView
+        }
+
         static func revealCaret(in textView: UITextView) {
             DispatchQueue.main.async { [weak textView] in
                 guard let textView, textView.isFirstResponder,
-                      let end = textView.selectedTextRange?.end else { return }
-                var ancestor = textView.superview
-                while let candidate = ancestor, !(candidate is UIScrollView) { ancestor = candidate.superview }
-                guard let scrollView = ancestor as? UIScrollView else { return }
+                      let end = textView.selectedTextRange?.end,
+                      let scrollView = page(of: textView) else { return }
                 let caret = textView.caretRect(for: end)
                 let rect = textView.convert(caret, to: scrollView).insetBy(dx: 0, dy: -12)
                 scrollView.scrollRectToVisible(rect, animated: false)
@@ -653,14 +867,15 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            parent.text = textView.text ?? ""
-            parent.selection = textView.selectedRange
+            guard !updating else { return }
+            parent.onEdit(textView.text ?? "", textView.selectedRange)
             Self.revealCaret(in: textView)
             publishCaret(textView)
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
-            parent.selection = textView.selectedRange
+            guard !updating else { return }
+            parent.onSelect(textView.selectedRange)
             Self.revealCaret(in: textView)
             publishCaret(textView)
         }
@@ -681,10 +896,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         }
 
         private func observeScroll(of textView: UITextView) {
-            guard scrollObservation == nil else { return }
-            var ancestor = textView.superview
-            while let candidate = ancestor, !(candidate is UIScrollView) { ancestor = candidate.superview }
-            guard let scrollView = ancestor as? UIScrollView else { return }
+            guard scrollObservation == nil, let scrollView = Self.page(of: textView) else { return }
             scrollObservation = scrollView.observe(\.contentOffset, options: []) { [weak self, weak textView] _, _ in
                 guard let self, let textView else { return }
                 self.publishCaret(textView)
@@ -716,13 +928,13 @@ struct NoteEditorCanvasView: View {
     @State private var localTitle: String
     @State private var localBody: String
     @State private var bodySelection: NSRange
-    @State private var lastEmittedTitle: String
-    @State private var lastEmittedBody: String
-    @State private var sync = NoteEditorSync()
+    @State private var sync: NoteEditorSync
     @State private var lastTrigger: NoteTriggerDetector.Match?
     @State private var caretRect: CGRect?
     @FocusState private var focusedField: Field?
     @State private var bodyEditing = false
+    @State private var keyboardUp = false
+    @State private var places = ProsePlaces()
     @Environment(\.colorScheme) private var colorScheme
 
     init(
@@ -737,9 +949,9 @@ struct NoteEditorCanvasView: View {
         self.callbacks = callbacks
         _localTitle = State(initialValue: editor.title)
         _localBody = State(initialValue: editor.body)
-        _bodySelection = State(initialValue: NSRange(location: editor.body.utf16.count, length: 0))
-        _lastEmittedTitle = State(initialValue: editor.title)
-        _lastEmittedBody = State(initialValue: editor.body)
+        let end = editor.body.utf16.count
+        _bodySelection = State(initialValue: NSRange(location: editor.hasCaret ? min(Int(editor.caret), end) : end, length: 0))
+        _sync = State(initialValue: NoteEditorSync(editor))
     }
 
     private var mentionListOpen: Bool {
@@ -806,8 +1018,14 @@ struct NoteEditorCanvasView: View {
             }
             .padding(.vertical, 12)
             .readableColumn()
+            .keepsPlace()
         }
+        .modifier(OptionalIdentifier(identifier: editor.selectorID))
+        .pageFades()
         .scrollDismissesKeyboard(.interactively)
+        .onTapGesture(coordinateSpace: .global) { point in
+            if !editor.readOnly, point.y > places.frame.maxY { write(at: (localBody as NSString).length) }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !editor.readOnly {
                 VStack(spacing: 0) {
@@ -817,10 +1035,10 @@ struct NoteEditorCanvasView: View {
                     formattingBar
                 }
                 .readableColumn()
+                .background { GeometryReader { Color.clear.preference(key: PageToolbarHeight.self, value: $0.size.height) } }
             }
         }
         .overlay(alignment: .topLeading) { suggestionOverlay }
-        .modifier(OptionalIdentifier(identifier: editor.selectorID))
         .onAppear {
             if editor.focused && !editor.readOnly {
                 if localTitle.isEmpty && !editor.bodyOnly {
@@ -830,25 +1048,13 @@ struct NoteEditorCanvasView: View {
                 }
             }
         }
-        .onChange(of: localTitle) { _, _ in
-            emitEditIfNeeded()
-        }
-        .onChange(of: localBody) { _, _ in
-            let edited = emitEditIfNeeded()
-            emitTriggerIfNeeded(afterEdit: edited)
-        }
         .onChange(of: bodySelection) { _, _ in
             emitTriggerIfNeeded(afterEdit: false)
         }
-        .onChange(of: editor.rev) { _, _ in
-            adoptRemoteIfNeeded()
-        }
-        .onChange(of: editor.title) { _, _ in
-            adoptRemoteIfNeeded()
-        }
-        .onChange(of: editor.body) { _, _ in
-            adoptRemoteIfNeeded()
-        }
+        .onChange(of: editor) { _, _ in takeFromCore() }
+        .onChange(of: writing) { _, _ in takeFromCore() }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     }
 
     private var readOnlyContent: some View {
@@ -882,7 +1088,7 @@ struct NoteEditorCanvasView: View {
         if !editor.byline.isEmpty {
             HStack(spacing: 4) {
                 if editor.starred {
-                    CentraidIconView(iconKey: "Star", tint: AppAccent("notes").text, size: 14)
+                    CentraidIconView(iconKey: "Star", tint: AppAccent("notes").text, size: 14, grows: true)
                 }
                 Text(editor.byline).kitType(.meta).foregroundStyle(Surface.meta)
                 Spacer(minLength: 0)
@@ -897,51 +1103,91 @@ struct NoteEditorCanvasView: View {
     private func tagChipsView(titleGap: CGFloat) -> some View {
         bylineView
             .padding(.top, editor.byline.isEmpty ? 0 : 4 - titleGap)
-        if editor.hasTags, let callbacks {
-            RoomTagsBlock(tags: editor.tags, callbacks: callbacks, inset: false)
-                .accessibilityIdentifier("note-editor-tags")
+        if let callbacks {
+            if editor.hasTags {
+                RoomTagsBlock(tags: editor.tags, callbacks: callbacks, inset: false)
+                    .accessibilityIdentifier("note-editor-tags")
+            }
+            ForEach(Array(editor.details.enumerated()), id: \.offset) { _, block in
+                RoomBlockView(block: block, callbacks: callbacks)
+                    .padding(.horizontal, -CentraidGeometry.pageMargin)
+            }
         }
     }
 
     private var editableContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !editor.bodyOnly {
-                TextField("", text: $localTitle, axis: .vertical)
+                TextField(
+                    "", text: titleText,
+                    prompt: Text(KitWords.NOTE_EDITOR_TITLE).foregroundStyle(Surface.meta), axis: .vertical
+                )
                     .focused($focusedField, equals: .title)
                     .kitType(.hero)
                     .foregroundStyle(Surface.ink)
                     .submitLabel(.next)
-                    .onSubmit { bodyEditing = true }
+                    .onSubmit { write(at: 0) }
+                    .onChange(of: localTitle) { title, typed in
+                        guard typed.contains(where: \.isNewline) else { return }
+                        localTitle = NoteTitle.asksForTheText(typed, after: title) ? title : NoteTitle.oneParagraph(typed)
+                    }
                     .accessibilityLabel(KitWords.NOTE_EDITOR_TITLE)
                     .accessibilityIdentifier("\(editor.selectorID)-title")
             }
 
             tagChipsView(titleGap: 10)
             if !bodyEditing && !localBody.isEmpty && !editor.rich.isEmpty && localBody == editor.body {
-                KitRichText(lines: editor.rich, onTap: onTap)
+                KitRichText(lines: editor.rich, places: places, onTap: onTap)
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
                     .modifier(KitEditProse(
                         lines: editor.rich,
-                        label: editor.bodyOnly ? KitWords.DOC_EDITOR_BODY : KitWords.NOTE_EDITOR_BODY
-                    ) {
-                        bodySelection = NSRange(location: (localBody as NSString).length, length: 0)
-                        bodyEditing = true
+                        label: editor.bodyOnly ? KitWords.DOC_EDITOR_BODY : KitWords.NOTE_EDITOR_BODY,
+                        places: places
+                    ) { tap in
+                        places.tap = tap
+                        write(at: (localBody as NSString).length)
                     })
                     .accessibilityIdentifier("\(editor.selectorID)-rendered")
             } else {
                 NoteBodyTextEditor(
-                    text: $localBody,
-                    selection: $bodySelection,
+                    text: localBody,
+                    selection: bodySelection,
+                    onEdit: { writeBody($0, selection: $1) },
+                    onSelect: { bodySelection = $0 },
                     isFocused: $bodyEditing,
                     accessibilityID: "\(editor.selectorID)-body",
                     caret: $caretRect,
-                    chipStyles: NoteChipStyle.map(editor.rich)
+                    chipStyles: NoteChipStyle.map(editor.rich),
+                    places: places
                 )
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
+                    .overlay(alignment: .topLeading) {
+                        if localBody.isEmpty {
+                            Text(KitWords.NOTE_EDITOR_BODY_HINT)
+                                .kitType(.row)
+                                .foregroundStyle(Surface.meta)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
                     .accessibilityLabel(editor.bodyOnly ? KitWords.DOC_EDITOR_BODY : KitWords.NOTE_EDITOR_BODY)
             }
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { places.frame = $0 }
         .padding(.horizontal, CentraidGeometry.pageMargin)
+    }
+
+    private var titleText: Binding<String> {
+        Binding(get: { localTitle }, set: { typed in
+            let next = NoteTitle.asksForTheText(typed, after: localTitle)
+            localTitle = typed
+            if next { write(at: 0) } else { sendEdit() }
+        })
+    }
+
+    private func write(at place: Int) {
+        bodySelection = NSRange(location: place, length: 0)
+        bodyEditing = true
     }
 
     @ViewBuilder
@@ -960,7 +1206,11 @@ struct NoteEditorCanvasView: View {
                         label: autosave.reloadLabel,
                         dense: true,
                         identifier: autosave.reloadSelectorID,
-                        action: { onTap(autosave.reloadSelectorID) }
+                        action: {
+                            focusedField = nil
+                            bodyEditing = false
+                            onTap(autosave.reloadSelectorID)
+                        }
                     )
                 }
             }
@@ -995,23 +1245,21 @@ struct NoteEditorCanvasView: View {
     }
 
     private var formattingBar: some View {
-        KitKeyboardToolbar(actions: Array(editor.toolbar), hideIdentifier: "note-format-hide") { action in
+        KitKeyboardToolbar(actions: Array(editor.toolbar), hideIdentifier: "note-format-hide", hides: keyboardUp) { action in
             let kind = action.selectorID.split(separator: "/").last.map(String.init) ?? ""
             if kind == "style" {
                 Menu {
-                    styleItem(.heading, KitWords.NOTE_FORMAT_HEADING)
-                    styleItem(.bullet, KitWords.NOTE_FORMAT_BULLET_LIST)
-                    styleItem(.bold, KitWords.NOTE_FORMAT_BOLD)
-                    styleItem(.italic, KitWords.NOTE_FORMAT_ITALIC)
-                    styleItem(.code, KitWords.NOTE_FORMAT_CODE)
-                    styleItem(.wikilink, KitWords.NOTE_FORMAT_LINK)
+                    let on = NoteMarkdownFormat.styles(in: localBody, selection: bodySelection)
+                    styleItem(.heading, "Heading", KitWords.NOTE_FORMAT_HEADING, on)
+                    styleItem(.bold, "Bold", KitWords.NOTE_FORMAT_BOLD, on)
+                    styleItem(.italic, "Italic", KitWords.NOTE_FORMAT_ITALIC, on)
+                    styleItem(.bullet, "ListDots", KitWords.NOTE_FORMAT_BULLET_LIST, on)
+                    styleItem(.number, "ListNumbers", KitWords.NOTE_FORMAT_NUMBER_LIST, on)
+                    styleItem(.wikilink, "Link", KitWords.NOTE_FORMAT_LINK, on)
                 } label: {
-                    Text("Aa")
-                        .kitType(.key)
-                        .foregroundStyle(Surface.ink)
-                        .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                        .contentShape(Rectangle())
+                    NoteStyleKeyGlyph()
                 }
+                .menuOrder(.fixed)
                 .accessibilityLabel(action.label)
                 .accessibilityIdentifier("note-format-style")
             } else if let format = NoteMarkdownFormat.Action(rawValue: kind) {
@@ -1022,48 +1270,54 @@ struct NoteEditorCanvasView: View {
         }
     }
 
-    private func styleItem(_ action: NoteMarkdownFormat.Action, _ label: String) -> some View {
-        Button(label) { applyFormat(action) }
-            .accessibilityIdentifier("note-format-\(action.rawValue)")
+    private func styleItem(
+        _ action: NoteMarkdownFormat.Action, _ icon: String, _ label: String, _ on: Set<NoteMarkdownFormat.Action>
+    ) -> some View {
+        Toggle(isOn: Binding(get: { on.contains(action) }, set: { _ in applyFormat(action) })) {
+            if let image = RoomMenuContent.menuIcon(icon) {
+                Label { Text(label) } icon: {
+                    Image(uiImage: image.withTintColor(UIColor(Surface.ink), renderingMode: .alwaysOriginal))
+                }
+            } else {
+                Text(label)
+            }
+        }
+        .accessibilityIdentifier("note-format-\(action.rawValue)")
     }
 
     private func applyFormat(_ action: NoteMarkdownFormat.Action) {
         guard !editor.readOnly else { return }
         let edit = NoteMarkdownFormat.apply(action, to: localBody, selection: bodySelection)
-        localBody = edit.text
-        bodySelection = edit.selection
+        writeBody(edit.text, selection: edit.selection)
         bodyEditing = true
     }
 
-    private func adoptRemoteIfNeeded() {
-        guard sync.shouldAdopt(
-            remoteTitle: editor.title,
-            remoteBody: editor.body,
-            remoteRev: editor.rev,
-            localTitle: localTitle,
-            localBody: localBody
-        ) else { return }
-        let caret = NoteCaret.after(replacing: localBody, with: editor.body)
-        lastEmittedTitle = editor.title
-        lastEmittedBody = editor.body
+    private var writing: Bool { bodyEditing || focusedField == .title }
+
+    private func takeFromCore() {
+        guard sync.takes(editor, writing: writing) else { return }
+        bodySelection = NSRange(location: NoteCaret.after(replacing: localBody, with: editor.body), length: 0)
         localTitle = editor.title
-        bodySelection = NSRange(location: caret, length: 0)
         localBody = editor.body
     }
 
-    @discardableResult
-    private func emitEditIfNeeded() -> Bool {
-        guard !editor.readOnly else { return false }
-        guard localTitle != lastEmittedTitle || localBody != lastEmittedBody else { return false }
-        lastEmittedTitle = localTitle
-        lastEmittedBody = localBody
-        guard !editor.selectorID.isEmpty else { return false }
-        let edited = sync.edit(title: localTitle, body: localBody, selection: bodySelection, editor: editor)
+    private func writeBody(_ text: String, selection: NSRange) {
+        bodySelection = selection
+        guard text != localBody else { return }
+        localBody = text
+        sendEdit()
+        emitTriggerIfNeeded(afterEdit: true)
+    }
+
+    private func sendEdit() {
+        guard !editor.readOnly, !editor.selectorID.isEmpty,
+              let edited = sync.edit(
+                  title: NoteTitle.oneParagraph(localTitle), body: localBody, selection: bodySelection
+              ) else { return }
         var event = Centraid_Core_V1_RoomCanvasEvent()
         event.selectorID = editor.selectorID
         event.kind = .noteEdit(edited)
         onCanvas(event)
-        return true
     }
 
     private func emitTriggerIfNeeded(afterEdit: Bool) {
@@ -1079,5 +1333,17 @@ struct NoteEditorCanvasView: View {
         event.selectorID = editor.selectorID
         event.kind = .noteTrigger(triggered)
         onCanvas(event)
+    }
+}
+
+struct NoteStyleKeyGlyph: View {
+    var body: some View {
+        Text("Aa")
+            .kitType(.key, scales: false)
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(Surface.ink)
+            .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+            .contentShape(Rectangle())
     }
 }

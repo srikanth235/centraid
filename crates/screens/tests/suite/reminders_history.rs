@@ -1,14 +1,19 @@
-//! The Earlier versions page of a reminder against board VersionsTask: each line says when it was
-//! due, its priority, how long before it sounded and how it repeated.
+//! The Earlier versions page of a reminder against board VersionsTask: each line names what changed.
 
+use centraid_api_proto::core_v1 as wire;
+use centraid_domain::apps::reminders::OPEN_BY_DUE;
+use centraid_domain::read::Args;
 use serde_json::json;
 
-use crate::promise_support::{command, phone, push, rendered};
+use crate::promise_support::{
+    A_SITTING, clock, command, last, phone, phone_at, push, read, rendered, send, tap,
+};
 
 #[test]
 fn each_version_of_a_reminder_says_its_priority_its_lead_and_its_repeat() {
     let dir = tempfile::tempdir().expect("dir");
-    let handle = phone(dir.path(), "history");
+    let clock = clock();
+    let handle = phone_at(dir.path(), "history", clock.clone());
     let task = command(
         &handle,
         "task.add",
@@ -18,12 +23,14 @@ fn each_version_of_a_reminder_says_its_priority_its_lead_and_its_repeat() {
         .as_str()
         .expect("an id")
         .to_owned();
+    clock.advance_ms(A_SITTING);
     command(
         &handle,
         "task.edit",
         json!({ "id": task, "priority": 0, "reminders": [] }),
         "plain",
     );
+    clock.advance_ms(A_SITTING);
     command(
         &handle,
         "task.edit",
@@ -31,20 +38,13 @@ fn each_version_of_a_reminder_says_its_priority_its_lead_and_its_repeat() {
         "monthly",
     );
     let page = rendered(&push(&handle, &format!("reminders/task/{task}/versions")));
-    assert!(
-        page.contains("meta=\"Tue 3 Nov, 09:00 · No priority · Monthly\" trailing=\"Current\""),
-        "{page}"
-    );
-    assert!(
-        page.contains("#version/2 \"Today · 10:00\" meta=\"Tue 3 Nov, 09:00 · No priority\""),
-        "{page}"
-    );
-    assert!(
-        page.contains(
-            "#version/1 \"Today · 10:00\" meta=\"Tue 3 Nov, 09:00 · Medium · 1 day before\""
-        ),
-        "{page}"
-    );
+    for line in [
+        "#version/current \"Added a repeat\"",
+        "#version/2 \"Removed the priority and alert\"",
+        "#version/1 \"Added the reminder\"",
+    ] {
+        assert!(page.contains(line), "{line}: {page}");
+    }
 }
 
 #[test]
@@ -59,4 +59,196 @@ fn a_reminder_page_draws_no_add_link_row_and_no_empty_linked_heading() {
     assert!(!page.contains("linked/add"), "{page}");
     assert!(!page.contains("Add a photo, note or person"), "{page}");
     assert!(!page.contains("Linked in your vault"), "{page}");
+}
+
+#[test]
+fn a_kept_view_beside_the_pages_own_clear_opens_again_and_clears() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "kept-view");
+    command(
+        &handle,
+        "task.add",
+        json!({ "title": "Pay rent", "due": "2026-11-26T09:00" }),
+        "add",
+    );
+    let filtering = |shown: &wire::RoomShown| {
+        shown
+            .room
+            .as_ref()
+            .and_then(|room| room.header.as_ref())
+            .and_then(|header| header.filter.as_ref())
+            .expect("a funnel")
+            .filtering
+    };
+    for key in ["reminders", "reminders/smart/today"] {
+        let shown = push(&handle, key);
+        let starred = last(send(&handle, &shown, tap("reminders-filter-show-starred")));
+        assert!(filtering(&starred), "{key}: {}", rendered(&starred));
+        let again = push(&handle, key);
+        assert!(filtering(&again), "{key}: {}", rendered(&again));
+        let cleared = last(send(&handle, &again, tap("filter/clear")));
+        assert!(!filtering(&cleared), "{key}: {}", rendered(&cleared));
+    }
+}
+
+#[test]
+fn complete_all_is_one_step_that_undo_takes_back() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "catch-up-undo");
+    for (title, rule) in [("Water plants", None), ("Pay rent", Some("FREQ=MONTHLY"))] {
+        command(
+            &handle,
+            "task.add",
+            json!({ "title": title, "due": "2026-11-01T09:00", "rule": rule }),
+            title,
+        );
+    }
+    let open_tasks = || {
+        read(&handle, &OPEN_BY_DUE, &Args::new())
+            .into_iter()
+            .map(|task| (task.title, task.due))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let before = open_tasks();
+    let done = last(send(
+        &handle,
+        &push(&handle, "reminders/catch-up"),
+        tap("catch-up/complete-all"),
+    ));
+    assert_ne!(open_tasks(), before);
+    let page = rendered(&done);
+    assert!(page.contains("#status/undo"), "{page}");
+    send(&handle, &done, tap("status/undo"));
+    assert_eq!(open_tasks(), before);
+}
+
+#[test]
+fn a_subtask_can_be_snoozed_from_its_parents_page() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "subtask-snooze");
+    let id = |input, key: &str| {
+        command(&handle, "task.add", input, key)["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned()
+    };
+    let parent = id(json!({ "title": "Move" }), "parent");
+    let child = id(
+        json!({ "title": "Pack", "parent_id": parent, "due": "2026-11-26T09:00" }),
+        "child",
+    );
+    for key in [
+        format!("reminders/task/{parent}"),
+        format!("reminders/task/{parent}/edit"),
+    ] {
+        let mut page = push(&handle, &key);
+        if key.ends_with("/edit") {
+            page = last(send(
+                &handle,
+                &page,
+                wire::room_event::Kind::Change(wire::RoomChange {
+                    selector_id: "field/more".to_owned(),
+                    seq: 1,
+                    value: Some(wire::room_change::Value::Flag(true)),
+                }),
+            ));
+        }
+        let drawn = rendered(&page);
+        let snooze = format!("sub/{child}/menu/snooze");
+        assert!(drawn.contains(&snooze), "{key}: {drawn}");
+        let after = last(send(&handle, &page, tap(&snooze)));
+        assert!(
+            after.room.as_ref().expect("a room").status_line.is_some(),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn complete_all_completes_none_when_one_cannot_be() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "catch-up-all-or-nothing");
+    let ids: Vec<String> = [("Water plants", "01"), ("Pay rent", "02")]
+        .into_iter()
+        .map(|(title, day)| {
+            command(
+                &handle,
+                "task.add",
+                json!({ "title": title, "due": format!("2026-11-{day}T09:00") }),
+                title,
+            )["id"]
+                .as_str()
+                .expect("an id")
+                .to_owned()
+        })
+        .collect();
+    let page = push(&handle, "reminders/catch-up");
+    command(
+        &handle,
+        "entity.trash",
+        json!({ "ids": [ids[1]] }),
+        "behind-its-back",
+    );
+    send(&handle, &page, tap("catch-up/complete-all"));
+    let still_open: Vec<String> = read(&handle, &OPEN_BY_DUE, &Args::new())
+        .into_iter()
+        .map(|task| task.id)
+        .collect();
+    assert_eq!(still_open, [ids[0].clone()]);
+}
+
+#[test]
+fn a_priority_reminder_is_read_with_its_second_line() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "priority-spoken");
+    command(
+        &handle,
+        "task.add",
+        json!({ "title": "Pay rent", "due": "2026-11-27T09:00", "priority": 1 }),
+        "add",
+    );
+    let page = rendered(&push(&handle, "reminders/inbox"));
+    assert!(page.contains("Pay rent, high priority, "), "{page}");
+}
+
+#[test]
+fn unticking_a_repeating_reminder_leaves_one_and_says_when_a_changed_next_one_stays() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "untick-repeating");
+    let id = command(
+        &handle,
+        "task.add",
+        json!({ "title": "Water the plants", "due": "2026-11-05", "rule": "FREQ=WEEKLY" }),
+        "water",
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let open_tasks = || {
+        read(&handle, &OPEN_BY_DUE, &Args::new())
+            .into_iter()
+            .map(|task| (task.id, task.due.unwrap_or_default()))
+            .collect::<Vec<_>>()
+    };
+    let page = push(&handle, &format!("reminders/task/{id}"));
+    let ticked = last(send(&handle, &page, tap("task/done")));
+    assert_eq!(open_tasks().len(), 1);
+    let unticked = last(send(&handle, &ticked, tap("task/done")));
+    assert_eq!(open_tasks(), [(id.clone(), "2026-11-05".to_owned())]);
+    assert!(!rendered(&unticked).contains("The next one stays"));
+
+    let ticked = last(send(&handle, &unticked, tap("task/done")));
+    let next = open_tasks().remove(0).0;
+    command(
+        &handle,
+        "task.edit",
+        json!({ "id": next, "title": "Water the ferns" }),
+        "changed",
+    );
+    let unticked = rendered(&last(send(&handle, &ticked, tap("task/done"))));
+    assert!(
+        unticked.contains("The next one stays, because you changed it."),
+        "{unticked}"
+    );
+    assert_eq!(open_tasks().len(), 2);
 }

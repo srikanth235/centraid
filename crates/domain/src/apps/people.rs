@@ -25,7 +25,7 @@ pub struct PersonSummary {
 }
 
 impl PersonSummary {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+    pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
             title: row.get("title")?,
@@ -198,6 +198,7 @@ pub struct PeopleList {
     pub title: String,
     pub color: Option<String>,
     pub icon: Option<String>,
+    pub held: i64,
 }
 
 impl PeopleList {
@@ -207,6 +208,7 @@ impl PeopleList {
             title: row.get("title")?,
             color: row.get("color")?,
             icon: row.get("icon")?,
+            held: row.get("held")?,
         })
     }
 }
@@ -218,6 +220,17 @@ impl Count {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self(row.get("count")?))
     }
+}
+
+macro_rules! held_by {
+    ($list:literal) => {
+        concat!(
+            "(SELECT count(*) FROM edge x JOIN entity m ON m.id = x.to_id \
+              WHERE x.from_id = ",
+            $list,
+            " AND x.rel = 'contains' AND m.deleted_at IS NULL) AS held "
+        )
+    };
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -537,23 +550,29 @@ pub const RECENT_TOUCHES: Read<RecentTouch> = read(
     RecentTouch::of,
 );
 
-pub const LIST: Read<PersonSummary> = read(
+/// One touch, once for each live person it was with.
+pub const TOUCH_BY_ID: Read<RecentTouch> = read(
     ReadDecl {
-        name: "people.list",
+        name: "people.touch_by_id",
         shape: Shape::PagedList,
-        sql: "SELECT e.id AS id, e.title AS title, p.role AS role, p.org AS org, \
-                     e.starred_at AS starred_at, p.cadence_days AS cadence_days, p.form AS form \
-              FROM entity e JOIN person p ON p.id = e.id \
-              WHERE e.kind = 'person' AND e.deleted_at IS NULL \
-                AND (e.title, e.id) > (:after_title, :after_id) \
-              ORDER BY e.title ASC, e.id ASC LIMIT :n",
-        params: &[],
-        reads: &["person"],
+        sql: "SELECT t.id AS id, t.starts AS starts, t.notes AS notes, k.title AS kind_title, \
+                     x.to_id AS person_id, pe.title AS person_name \
+              FROM activity t \
+              CROSS JOIN edge x ON x.from_id = t.id AND x.rel = 'with' \
+              CROSS JOIN entity te ON te.id = t.id \
+              CROSS JOIN entity pe ON pe.id = x.to_id \
+              LEFT JOIN entity k ON k.id = t.type_id \
+              WHERE t.id = :id AND t.kind = 'touch' AND te.deleted_at IS NULL \
+                AND pe.kind = 'person' AND pe.deleted_at IS NULL \
+                AND x.to_id > :after_person \
+              ORDER BY x.to_id LIMIT :n",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["activity", "edge"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("title", "after_title"), asc_id("id", "after_id")],
+        cursor: &[asc_id("person_id", "after_person")],
     },
-    PersonSummary::of,
+    RecentTouch::of,
 );
 
 pub const BY_ID: Read<PersonDetail> = read(
@@ -653,6 +672,42 @@ pub const DATE_REMINDERS: Read<PersonDateReminder> = read(
     PersonDateReminder::of,
 );
 
+/// A kind of catch-up or a relation, with how many people a relation names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KindRow {
+    pub id: String,
+    pub title: String,
+    pub people: i64,
+}
+
+pub const LABELS: Read<KindRow> = read(
+    ReadDecl {
+        name: "people.labels",
+        shape: Shape::PagedList,
+        sql: "SELECT c.id, c.key, e.title, \
+                     (SELECT count(*) FROM edge x JOIN entity t ON t.id = x.to_id \
+                       WHERE x.label_id = c.id AND x.rel = 'related' AND t.deleted_at IS NULL \
+                         AND NOT EXISTS (SELECT 1 FROM edge y WHERE y.to_id = x.to_id \
+                                           AND y.rel = 'related' AND y.from_id < x.from_id \
+                                           AND y.label_id = c.id)) AS people \
+              FROM grouping c JOIN entity e ON e.id = c.id \
+              WHERE c.kind = :kind AND e.deleted_at IS NULL AND c.key > :after_key \
+              ORDER BY c.key ASC LIMIT :n",
+        params: &[param("kind", ParamTy::Text)],
+        reads: &["grouping", "edge"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("key", "after_key")],
+    },
+    |row| {
+        Ok(KindRow {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            people: row.get("people")?,
+        })
+    },
+);
+
 pub const RELATIONS: Read<Relation> = read(
     ReadDecl {
         name: "people.relations",
@@ -693,14 +748,17 @@ pub const LISTS: Read<PeopleList> = read(
     ReadDecl {
         name: "people.lists",
         shape: Shape::PagedList,
-        sql: "SELECT e.id AS id, e.title AS title, c.color AS color, c.icon AS icon \
-              FROM entity e INDEXED BY entity_by_title \
+        sql: concat!(
+            "SELECT e.id AS id, e.title AS title, c.color AS color, c.icon AS icon, ",
+            held_by!("e.id"),
+            "FROM entity e INDEXED BY entity_by_title \
               CROSS JOIN grouping c INDEXED BY grouping_by_kind ON c.kind = 'list' AND c.id = e.id \
               WHERE e.kind = 'list' AND e.deleted_at IS NULL \
                 AND (e.title, e.id) > (:after_title, :after_id) \
-              ORDER BY e.title ASC, e.id ASC LIMIT :n",
+              ORDER BY e.title ASC, e.id ASC LIMIT :n"
+        ),
         params: &[],
-        reads: &["grouping"],
+        reads: &["grouping", "edge"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("title", "after_title"), asc_id("id", "after_id")],
@@ -711,14 +769,18 @@ pub const LISTS: Read<PeopleList> = read(
 pub const LIST_BY_ID: Read<PeopleList> = read(
     ReadDecl {
         name: "people.list_by_id",
-        shape: Shape::ByKey,
-        sql: "SELECT entity.id AS id, entity.title AS title, grouping.color AS color, \
-                     grouping.icon AS icon \
-              FROM entity CROSS JOIN grouping INDEXED BY sqlite_autoindex_grouping_1 \
+        shape: Shape::BoundedChild,
+        sql: concat!(
+            "SELECT entity.id AS id, entity.title AS title, grouping.color AS color, \
+                    grouping.icon AS icon, ",
+            held_by!("entity.id"),
+            "FROM entity CROSS JOIN grouping INDEXED BY sqlite_autoindex_grouping_1 \
                 ON grouping.id = entity.id \
-              WHERE entity.id = :id AND entity.kind = 'list' AND entity.deleted_at IS NULL",
+              WHERE entity.id = :id AND entity.kind = 'list' AND entity.deleted_at IS NULL \
+              LIMIT 2"
+        ),
         params: BY_ID_PARAM,
-        reads: &["grouping"],
+        reads: &["grouping", "edge"],
         across: &["entity"],
         bound: 1,
         cursor: &[],
@@ -747,40 +809,151 @@ pub const LIST_MEMBERS: Read<PersonSummary> = read(
     PersonSummary::of,
 );
 
-/// Exclude existing members before paging, including members beyond the list's first page.
-pub const LIST_CANDIDATES: Read<Titled> = read(
+/// Someone a picker offers, with one number or address that tells two of one name apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pick {
+    pub id: String,
+    pub title: String,
+    pub reach: Option<String>,
+}
+
+impl Pick {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            reach: row.get("reach")?,
+        })
+    }
+}
+
+macro_rules! pick {
+    ($index:literal, $rest:literal) => {
+        concat!(
+            "SELECT e.id, e.title, e.created_at, COALESCE( \
+                (SELECT c.value FROM contact_point c WHERE c.person_id = e.id AND c.kind = 'phone' LIMIT 1), \
+                (SELECT c.value FROM contact_point c WHERE c.person_id = e.id AND c.kind = 'email' LIMIT 1), \
+                (SELECT c.value FROM contact_point c WHERE c.person_id = e.id LIMIT 1)) AS reach \
+              FROM entity e ",
+            $index,
+            " WHERE e.kind = 'person' AND e.deleted_at IS NULL ",
+            $rest
+        )
+    };
+}
+
+/// Everyone a picker offers, by name.
+pub const PICKS: Read<Pick> = read(
     ReadDecl {
-        name: "people.list_candidates",
+        name: "people.picks",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title FROM entity e INDEXED BY entity_by_title \
-              CROSS JOIN person p ON p.id = e.id \
-              WHERE e.kind = 'person' AND e.deleted_at IS NULL \
-                AND (e.title, e.id) > (:after_title, :after_id) \
-                AND NOT EXISTS (SELECT 1 FROM edge x WHERE x.from_id = :list \
-                                  AND x.rel = 'contains' AND x.to_id = e.id) \
-              ORDER BY e.title, e.id LIMIT :n",
-        params: LIST_PARAM,
-        reads: &["edge", "person"],
-        across: &["entity"],
+        sql: pick!(
+            "INDEXED BY entity_by_title_nocase",
+            "AND ((e.title COLLATE NOCASE),e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n"
+        ),
+        params: &[],
+        reads: &["entity", "contact_point"],
+        across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("title", "after_title"), asc_id("id", "after_id")],
+        cursor: &[
+            asc("title", "a"),
+            asc_int("created_at", "b"),
+            asc_id("id", "c"),
+        ],
     },
-    Titled::of,
+    Pick::of,
 );
 
-pub const LIST_MEMBER_COUNT: Read<Count> = read(
+/// A few chosen people as [`PICKS`] shows them.
+pub const PICKS_OF: Read<Pick> = read(
     ReadDecl {
-        name: "people.list_member_count",
-        shape: Shape::Aggregate,
-        sql: "SELECT count(*) AS count FROM edge x JOIN entity e ON e.id = x.to_id \
-              WHERE x.from_id = :list AND x.rel = 'contains' AND e.deleted_at IS NULL",
-        params: LIST_PARAM,
-        reads: &["edge"],
-        across: &["entity"],
-        bound: 1,
+        name: "people.picks_of",
+        shape: Shape::BoundedChild,
+        sql: pick!(
+            "",
+            "AND e.id IN (:h1, :h2, :h3, :h4, :h5, :h6, :h7, :h8, :h9, :h10) LIMIT 11"
+        ),
+        params: super::cards::IDS,
+        reads: &["entity", "contact_point"],
+        across: &[],
+        bound: super::cards::BATCH,
         cursor: &[],
     },
-    Count::of,
+    Pick::of,
+);
+
+/// Two people of one name, who may be one person twice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Double {
+    /// Who was here first.
+    pub held: String,
+    pub twin: String,
+    pub title: String,
+}
+
+/// Pairs of one name. The member's own card is left out: it is never merged away.
+pub const DOUBLES: Read<Double> = read(
+    ReadDecl {
+        name: "people.doubles",
+        shape: Shape::BoundedChild,
+        sql: "SELECT a.id AS held, b.id AS twin, a.title AS title \
+              FROM entity a INDEXED BY entity_by_title_nocase \
+              CROSS JOIN entity b INDEXED BY entity_by_title_nocase \
+                ON b.kind = 'person' AND b.title = a.title COLLATE NOCASE \
+               AND (b.created_at, b.id) > (a.created_at, a.id) AND b.deleted_at IS NULL \
+              WHERE a.kind = 'person' AND a.deleted_at IS NULL AND a.title <> '' \
+                AND NOT EXISTS (SELECT 1 FROM vault v WHERE v.id = 1 AND v.self_id IN (a.id, b.id)) \
+              LIMIT 51",
+        params: &[],
+        reads: &["entity", "vault"],
+        across: &[],
+        bound: 50,
+        cursor: &[],
+    },
+    |row| {
+        Ok(Double {
+            held: id(row, "held")?,
+            twin: id(row, "twin")?,
+            title: row.get("title")?,
+        })
+    },
+);
+
+/// The people last starred, whom a picker puts first.
+pub const LAST_STARRED: Read<Id> = read(
+    ReadDecl {
+        name: "people.last_starred",
+        shape: Shape::BoundedChild,
+        sql: "SELECT id FROM entity INDEXED BY entity_starred \
+              WHERE kind = 'person' AND starred_at IS NOT NULL AND deleted_at IS NULL \
+              ORDER BY starred_at DESC, id DESC LIMIT 6",
+        params: &[],
+        reads: &["entity"],
+        across: &[],
+        bound: 5,
+        cursor: &[],
+    },
+    Id::of,
+);
+
+/// Others who can be reached where `:person` can: likely the same person twice.
+pub const SAME_REACH: Read<Id> = read(
+    ReadDecl {
+        name: "people.same_reach",
+        shape: Shape::BoundedChild,
+        sql: "SELECT o.person_id AS id \
+              FROM contact_point m CROSS JOIN contact_point o INDEXED BY contact_point_by_value \
+                ON o.kind = m.kind AND o.normalized = m.normalized AND o.person_id <> m.person_id \
+              CROSS JOIN entity e ON e.id = o.person_id AND e.deleted_at IS NULL \
+              WHERE m.person_id = :person AND m.kind IN ('phone', 'email') LIMIT 11",
+        params: PERSON,
+        reads: &["contact_point", "entity"],
+        across: &[],
+        bound: 10,
+        cursor: &[],
+    },
+    Id::of,
 );
 
 pub const LINKED: Read<Id> = read(
@@ -881,7 +1054,7 @@ pub const PHOTOS: Read<Titled> =
 pub const DOCS: Read<Titled> = by_edge!(
     "people.with_docs",
     "about",
-    " AND e.kind = 'document' AND e.parent_id IS NULL"
+    " AND e.kind = 'document' AND (e.parent_id IS NULL OR e.parent_kind = 'folder')"
 );
 
 pub const NOTES: Read<Titled> = read(
@@ -941,7 +1114,7 @@ pub const READS: &[ReadDecl] = &[
     RECONNECT_COUNT.decl,
     UPCOMING_DATES.decl,
     RECENT_TOUCHES.decl,
-    LIST.decl,
+    TOUCH_BY_ID.decl,
     BY_ID.decl,
     CONTACT_POINTS.decl,
     CONTACT_VALUE.decl,
@@ -952,8 +1125,12 @@ pub const READS: &[ReadDecl] = &[
     LISTS.decl,
     LIST_BY_ID.decl,
     LIST_MEMBERS.decl,
-    LIST_CANDIDATES.decl,
-    LIST_MEMBER_COUNT.decl,
+    PICKS.decl,
+    PICKS_OF.decl,
+    LAST_STARRED.decl,
+    SAME_REACH.decl,
+    DOUBLES.decl,
+    LABELS.decl,
     LINKED.decl,
     REVISIONS_COUNT.decl,
     SELF_ID.decl,

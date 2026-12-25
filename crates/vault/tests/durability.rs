@@ -107,7 +107,7 @@ fn execute(
         out.status,
         CommandStatus::Executed,
         "{cmd}: {:?}",
-        out.reason
+        out.detail
     );
     out.output
 }

@@ -23,7 +23,7 @@ pub struct DocRow {
 }
 
 impl DocRow {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+    pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
             title: row.get("title")?,
@@ -132,7 +132,6 @@ pub struct FollowedFolder {
     pub external_ref: String,
     pub label: String,
     pub fills: Option<String>,
-    pub retired_at: Option<String>,
 }
 
 impl FollowedFolder {
@@ -142,7 +141,6 @@ impl FollowedFolder {
             external_ref: row.get("ref")?,
             label: row.get("label")?,
             fills: opt_id(row, "fills")?,
-            retired_at: opt_instant(row, "retired_at")?,
         })
     }
 }
@@ -191,7 +189,7 @@ pub const STARRED: Read<DocRow> = read(
     ReadDecl {
         name: "docs.starred",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, e.parent_id, e.starred_at AS at, \
+        sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, e.starred_at AS sort_key, \
                      1 AS starred, d.blob, d.media_type, d.file_created_at, b.size,\
    (SELECT substr(text, 1, 400) FROM derivative WHERE blob = d.blob AND variant = 'text') AS lead_text \
               FROM entity e JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
@@ -203,7 +201,7 @@ pub const STARRED: Read<DocRow> = read(
         reads: &["entity", "document", "blob", "derivative"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+        cursor: &[desc_int("sort_key", "a"), desc_id("id", "b")],
     },
     DocRow::of,
 );
@@ -449,34 +447,54 @@ pub const STARRED_COUNT: Read<i64> = read(
 pub const FOLDERS: Read<FolderRow> = read(
     ReadDecl {
         name: "docs.folders",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.id, e.title, e.parent_id, c.color, c.icon \
               FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
-              WHERE c.kind = 'folder' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-              ORDER BY c.id ASC LIMIT 101",
+              WHERE c.kind = 'folder' AND e.parent_id IS NULL AND e.deleted_at IS NULL AND c.id > :after_id \
+              ORDER BY c.id ASC LIMIT :n",
         params: &[],
         reads: &["grouping", "entity"],
         across: &[],
-        bound: 100,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "after_id")],
     },
     FolderRow::of,
+);
+
+pub const FOLDERS_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "docs.folders_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) \
+              FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
+              WHERE c.kind = 'folder' AND e.parent_id IS NULL AND e.deleted_at IS NULL",
+        params: &[],
+        reads: &["grouping", "entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
 );
 
 pub const SUBFOLDERS: Read<FolderRow> = read(
     ReadDecl {
         name: "docs.subfolders",
-        shape: Shape::BoundedChild,
-        sql: "SELECT e.id, e.title, e.parent_id, c.color, c.icon \
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, e.title, e.parent_id, c.color, c.icon, e.updated_at \
               FROM entity e LEFT JOIN grouping c INDEXED BY grouping_by_kind \
                 ON c.kind = 'folder' AND c.id = e.id \
               WHERE e.parent_id = :folder AND e.kind = 'folder' AND e.deleted_at IS NULL \
-              ORDER BY e.updated_at DESC, e.id DESC LIMIT 101",
+                AND (e.updated_at, e.id) < (:before_at, :before_id) \
+              ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
         params: &[param("folder", ParamTy::Id)],
         reads: &["entity", "grouping"],
         across: &[],
-        bound: 100,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[
+            desc_int("updated_at", "before_at"),
+            desc_id("id", "before_id"),
+        ],
     },
     FolderRow::of,
 );
@@ -524,15 +542,15 @@ pub const EXPIRING: Read<ExpiringDocRow> = read(
 pub const FOLLOWED_FOLDERS: Read<FollowedFolder> = read(
     ReadDecl {
         name: "docs.followed_folders",
-        shape: Shape::BoundedChild,
-        sql: "SELECT id, ref, label, fills, retired_at \
-              FROM origin WHERE system = 'files' \
-              ORDER BY ref ASC LIMIT 51",
+        shape: Shape::PagedList,
+        sql: "SELECT id, ref, label, fills \
+              FROM origin WHERE system = 'files' AND retired_at IS NULL AND ref > :after_ref \
+              ORDER BY ref ASC LIMIT :n",
         params: &[],
         reads: &["origin"],
         across: &[],
-        bound: 50,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("ref", "after_ref")],
     },
     FollowedFolder::of,
 );
@@ -552,6 +570,7 @@ pub const READS: &[ReadDecl] = &[
     IN_FOLDER.decl,
     STARRED.decl,
     FOLDERS.decl,
+    FOLDERS_COUNT.decl,
     SUBFOLDERS.decl,
     BY_ID.decl,
     EXPIRING.decl,

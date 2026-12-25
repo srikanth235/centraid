@@ -90,7 +90,36 @@ fn calendar_ics_picker_cancel_invalid_and_valid_file() {
             outcome: Some(picked(&handle, valid)),
         }),
     );
-    assert!(rendered(&last(imported)).contains("Imported 1 event"));
+    let preview = rendered(&last(imported));
+    assert!(preview.contains("Import 1 event"), "{preview}");
+    assert!(preview.contains("Already here"), "{preview}");
+    let nothing = read(
+        &handle,
+        &calendar_reads::RANGE_SHORT,
+        &Args::new()
+            .text("low", "2026-12-10T00:00:00Z")
+            .text("high", "2026-12-11T00:00:00Z"),
+    );
+    assert!(nothing.is_empty(), "nothing is saved before Import");
+    let saved = send_all(&handle, importer.instance, tap("ics/import"));
+    assert!(rendered(&last(saved)).contains("Imported 1 event"));
+
+    let again = last(send_all(&handle, calendar.instance, tap("more/import-ics")));
+    let asked = send_all(&handle, again.instance, tap("ics/choose-file"));
+    let effect = pick_effect(&asked);
+    let held = send_all(
+        &handle,
+        again.instance,
+        wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+            effect_id: effect,
+            outcome: Some(picked(&handle, valid)),
+        }),
+    );
+    let page = rendered(&last(held));
+    assert!(
+        page.contains("already here") && !page.contains("#ics/import"),
+        "{page}"
+    );
     let events = read(
         &handle,
         &calendar_reads::RANGE_SHORT,

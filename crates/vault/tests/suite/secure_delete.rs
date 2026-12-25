@@ -33,7 +33,7 @@ fn run(scratch: &common::Scratch, name: &str, input: serde_json::Value) -> serde
         outcome.status,
         CommandStatus::Executed,
         "{name}: {:?}",
-        outcome.reason
+        outcome.detail
     );
     outcome.output
 }

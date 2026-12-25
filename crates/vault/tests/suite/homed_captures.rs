@@ -100,7 +100,7 @@ fn a_capture_is_homed_in_its_item_and_goes_to_the_trash_and_comes_back_with_it()
     assert_eq!(trashed_kinds(&w, "txn", "entity"), 1);
     let refusal = w.refused("entity.restore", json!({ "id": &photo }));
     assert!(
-        refusal.contains("is in “Lunch”, which is in the trash; restore “Lunch” first"),
+        refusal.contains("Restore “Lunch” from Trash first."),
         "a capture is refused because its holder must be restored first: {refusal}"
     );
     w.ok("entity.restore", json!({ "id": &payment }));
@@ -140,8 +140,8 @@ fn a_capture_is_never_filed_in_a_locker_item_a_reading_or_a_folder_and_an_item_a
             json!({ "blob": bytes(&w, "x"), "media_type": "image/jpeg", "home": home }),
         )
     };
-    assert!(photo(&locker).contains("does not go inside"));
-    assert!(photo(&folder).contains("does not go inside"));
+    assert!(photo(&locker).contains("can’t go inside"));
+    assert!(photo(&folder).contains("That photo can’t go inside a folder."));
     let sentence = w.refused(
         "document.add",
         json!({ "title": "D", "blob": bytes(&w, "y"), "media_type": "application/pdf",
@@ -153,7 +153,10 @@ fn a_capture_is_never_filed_in_a_locker_item_a_reading_or_a_folder_and_an_item_a
         json!({ "title": "D", "blob": bytes(&w, "y"), "media_type": "application/pdf",
                 "home": &locker }),
     );
-    assert!(in_locker.contains("does not go inside"), "{in_locker}");
+    assert!(
+        in_locker.contains("That document can’t go inside a locker item."),
+        "{in_locker}"
+    );
 }
 
 #[test]

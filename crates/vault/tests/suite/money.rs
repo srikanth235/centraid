@@ -142,7 +142,7 @@ fn an_account_has_a_type_from_the_lookup_and_an_origin_only_when_a_statement_nee
             "account.add",
             json!({ "title": "Mortgage", "type": "mortgage" })
         )
-        .contains("not a kind of account")
+        .contains("Choose a type of account.")
     );
     // No bank number and no statement yet: no origin. A number makes the account's one origin.
     let plain = account(&w, "Everyday");
@@ -198,6 +198,10 @@ fn an_account_has_a_type_from_the_lookup_and_an_origin_only_when_a_statement_nee
         w.one::<String>("SELECT ref FROM origin WHERE fills = ?1", &[&plain]),
         plain
     );
+    assert_eq!(
+        w.refused("account.edit", json!({ "id": plain, "currency": "ZZZ" })),
+        "Choose a real currency, like USD."
+    );
     // A type is a label: any row of the lookup, and a rename keeps the origin's label in step.
     w.ok(
         "account.edit",
@@ -213,7 +217,7 @@ fn an_account_has_a_type_from_the_lookup_and_an_origin_only_when_a_statement_nee
     );
     assert!(
         w.refused("account.edit", json!({ "id": plain, "type": "nonsense" }))
-            .contains("not a kind of account")
+            .contains("Choose a type of account.")
     );
 }
 
@@ -456,7 +460,7 @@ fn a_layout_is_remembered_on_the_statement_origin_and_forgotten_with_null() {
                 "header_fingerprint": "x", "delimiter": ",", "date_order": "ymd",
                 "sign_mode": "debit_credit", "date_col": 0, "desc_col": 1, "debit_col": 2 } })
         )
-        .contains("which columns hold the amount")
+        .contains("Choose which column holds the amount.")
     );
     let first = w.ok(
         "account.remember_layout",
@@ -651,7 +655,7 @@ fn a_hand_line_is_entered_edited_and_trashed_on_any_account_and_there_is_no_void
             "txn.add",
             json!({ "account_id": "nobody", "posted_on": "2026-03-05", "amount_minor": 1 })
         )
-        .contains("no such account")
+        .contains("That account is no longer here.")
     );
 }
 
@@ -909,7 +913,7 @@ fn a_pending_line_the_bank_posts_later_and_a_foreign_purchase_are_the_banks_word
 }
 
 #[test]
-fn a_rule_names_a_line_when_it_is_added_and_the_banks_words_stay_in_the_statement() {
+fn a_rule_names_and_files_a_line_when_it_is_added_and_a_correction_survives_a_re_import() {
     let w = world("statement_named");
     let id = account(&w, "Everyday");
     w.ok(
@@ -930,12 +934,20 @@ fn a_rule_names_a_line_when_it_is_added_and_the_banks_words_stay_in_the_statemen
         ),
         COFFEE.3
     );
-    // A name the member chose is not taken back by a re-import.
+    assert_eq!(
+        parts(&w, &coffee),
+        [("category:food.dining".to_owned(), COFFEE.2)]
+    );
     w.ok(
         "entity.retitle",
         json!({ "id": coffee, "title": "Morning coffee" }),
     );
+    w.ok(
+        "txn.categorize",
+        json!({ "ids": [coffee], "category_id": "category:fees" }),
+    );
     import(&w, &id, &[COFFEE]);
+    assert_eq!(parts(&w, &coffee), [("category:fees".to_owned(), COFFEE.2)]);
     assert_eq!(
         w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&coffee]),
         "Morning coffee"
@@ -1260,7 +1272,7 @@ fn a_line_has_one_part_several_or_none_and_the_parts_add_up_to_the_amount() {
             json!({ "id": line, "parts": [
                 { "category_id": "category:nope", "amount_minor": -1_000 } ] })
         )
-        .contains("no such category")
+        .contains("That category is no longer here.")
     );
     // A split line's amount is edited only with the new parts.
     assert!(
@@ -1936,6 +1948,58 @@ fn guarded_metadata_undo_restores_budget_and_checkpoint_only_when_the_written_st
 }
 
 #[test]
+fn of_two_equally_specific_rules_the_earlier_one_decides() {
+    let w = world("rules_tie");
+    let id = account(&w, "Everyday");
+    import(&w, &id, &[COFFEE]);
+    let rule = |words: &str, category: &str, name: &str| {
+        w.ok(
+            "rule.add",
+            json!({ "match": "contains", "text": words, "category_id": category,
+                    "display_name": name }),
+        )["id"]
+            .as_str()
+            .expect("a rule")
+            .to_owned()
+    };
+    let earlier = rule("coffee", "category:food.dining", "Roasters");
+    rule("blue", "category:shopping.general", "Blue Shop");
+    let filed = || {
+        let line = stated(&w, COFFEE.0);
+        (
+            parts(&w, &line)[0].0.clone(),
+            w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&line]),
+        )
+    };
+    w.ok("rule.apply", json!({}));
+    assert_eq!(
+        filed(),
+        ("category:food.dining".to_owned(), "Roasters".to_owned())
+    );
+    import(
+        &w,
+        &id,
+        &[("csv:eeeee", "2026-03-06", -900, "BLUE COFFEE KIOSK")],
+    );
+    assert_eq!(
+        w.one::<String>(
+            "SELECT title FROM entity WHERE id = ?1",
+            &[&stated(&w, "csv:eeeee")]
+        ),
+        "Roasters"
+    );
+    w.ok("rule.edit", json!({ "id": earlier, "position": 9 }));
+    w.ok("rule.apply", json!({ "overwrite": true }));
+    assert_eq!(
+        filed(),
+        (
+            "category:shopping.general".to_owned(),
+            "Blue Shop".to_owned()
+        )
+    );
+}
+
+#[test]
 fn a_rule_files_history_by_the_banks_words_the_most_specific_decides_and_a_split_line_is_left_alone()
  {
     let w = world("rules");
@@ -2062,7 +2126,7 @@ fn a_rule_files_history_by_the_banks_words_the_most_specific_decides_and_a_split
     );
     assert!(
         w.refused("rule.apply", json!({ "id": "no-such-rule" }))
-            .contains("no such rule")
+            .contains("That rule is no longer here.")
     );
     assert_eq!(w.ok("rule.delete", json!({ "id": first }))["deleted"], true);
     assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM rule", &[]), 1);
@@ -2997,4 +3061,62 @@ fn bounded_rules_keep_their_currency_and_batch_changes_share_an_operation() {
     assert!(w.one::<bool>(
         "SELECT EXISTS(SELECT 1 FROM revision WHERE entity_id IN (?1,?2) AND operation_id IS NOT NULL
           GROUP BY operation_id HAVING count(DISTINCT entity_id)=2)", &[&a,&b]));
+}
+
+#[test]
+fn deleting_a_category_leaves_its_transactions_whole_and_takes_its_budgets_and_rules() {
+    let w = world("category_delete");
+    let usd = account(&w, "Everyday");
+    let books = category(&w, "Books", Some("category:fun"));
+    let games = category(&w, "Games", Some("category:fun"));
+    let whole = hand(&w, &usd, "2026-03-01", -450, "Corner Books");
+    let split = hand(&w, &usd, "2026-03-02", -1_000, "Fair");
+    let gone = hand(&w, &usd, "2026-03-03", -700, "Old Books");
+    let other = hand(&w, &usd, "2026-03-04", -300, "Arcade");
+    w.ok(
+        "txn.categorize",
+        json!({ "ids": [&whole, &gone], "category_id": books }),
+    );
+    w.ok(
+        "txn.categorize",
+        json!({ "ids": [&other], "category_id": games }),
+    );
+    w.ok(
+        "txn.edit",
+        json!({ "id": split, "splits": [
+            { "category_id": books, "amount_minor": -400 },
+            { "category_id": games, "amount_minor": -600 },
+        ]}),
+    );
+    w.ok("entity.trash", json!({ "id": gone }));
+    w.ok(
+        "budget.set",
+        json!({ "category_id": books, "month": "2026-03", "currency": "USD", "amount_minor": 5_000 }),
+    );
+    w.ok(
+        "rule.add",
+        json!({ "match": "contains", "text": "books", "category_id": books }),
+    );
+
+    let done = w.ok("category.delete", json!({ "id": books }));
+
+    assert_eq!(done["unfiled"], 3, "{done}");
+    for (id, amount) in [(&whole, -450_i64), (&split, -1_000), (&gone, -700)] {
+        assert!(parts(&w, id).is_empty());
+        assert_eq!(
+            w.one::<i64>("SELECT amount_minor FROM txn WHERE id = ?1", &[id]),
+            amount
+        );
+    }
+    assert_eq!(parts(&w, &other), [(games.clone(), -300)]);
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM budget", &[]), 0);
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM rule", &[]), 0);
+    assert_eq!(
+        w.one::<i64>("SELECT count(*) FROM entity WHERE id = ?1", &[&books]),
+        0
+    );
+    w.ok("entity.restore", json!({ "id": gone }));
+
+    let refused = w.refused("category.delete", json!({ "id": "category:fun" }));
+    assert_eq!(refused, "Delete the categories in this group first.");
 }

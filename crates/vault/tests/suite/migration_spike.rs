@@ -60,7 +60,7 @@ impl SpikeVault {
             out.status,
             CommandStatus::Executed,
             "{cmd}: {:?}",
-            out.reason
+            out.detail
         );
         out.output
     }
@@ -534,7 +534,7 @@ fn populated_sqlcipher_multi_rung_drill_handles_disk_full_rollback_index_parity_
             out.status,
             CommandStatus::Executed,
             "{cmd}: {:?}",
-            out.reason
+            out.detail
         );
         out.output
     };

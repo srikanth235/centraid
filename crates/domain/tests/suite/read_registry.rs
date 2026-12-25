@@ -7,7 +7,9 @@ use crate::common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_domain::READS;
-use centraid_domain::apps::{self, calendar, entity, money, notes, people};
+use centraid_domain::apps::{
+    self, calendar, connected, entity, health, money, notes, people, shared,
+};
 use centraid_domain::read::door::run_on;
 use centraid_domain::read::plan::{Allowlist, Finding};
 use centraid_domain::read::{
@@ -103,7 +105,7 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
     let world = World::new("app-read-plans");
     let reader = world.reader();
 
-    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 10] = [
+    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 14] = [
         (
             "people.reconnect_count",
             &people::RECONNECT_COUNT.decl,
@@ -116,12 +118,40 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
             &["SCAN ", "USE TEMP B-TREE"],
         ),
         (
+            "shared.trash",
+            &shared::TRASH.decl,
+            &["entity_trashed", "entity_by_trashed_by (trashed_by=?)"],
+            &["USE TEMP B-TREE"],
+        ),
+        (
+            "shared.trashed",
+            &shared::TRASHED.decl,
+            &["entity_by_trashed_by (trashed_by=?)"],
+            &["SCAN entity", "SCAN h", "USE TEMP B-TREE"],
+        ),
+        (
             "money.statement_known",
             &money::STATEMENT_KNOWN.decl,
             &[
                 "origin_one_per_home",
                 "source_key (origin_id=? AND external_id=?)",
             ],
+            &["SCAN ", "USE TEMP B-TREE"],
+        ),
+        (
+            "money.statement_homes",
+            &money::STATEMENT_HOMES.decl,
+            &[
+                "entity_by_title",
+                "origin_one_per_home",
+                "source_key (origin_id=? AND external_id=?)",
+            ],
+            &["SCAN ", "USE TEMP B-TREE"],
+        ),
+        (
+            "health.workouts_filtered",
+            &health::WORKOUTS_FILTERED.decl,
+            &["activity_by_start (kind=? AND (starts,id)<(?,?))"],
             &["SCAN ", "USE TEMP B-TREE"],
         ),
         (
@@ -149,8 +179,8 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
             &["SCAN n", "USE TEMP B-TREE"],
         ),
         (
-            "entity.mentioned_in",
-            &entity::MENTIONED_IN.decl,
+            "connected.named_in",
+            &connected::NAMED_IN.decl,
             &["match_by_target"],
             &["SCAN m", "USE TEMP B-TREE"],
         ),
@@ -329,7 +359,8 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
                 .text("account_id", &account)
                 .text("category_id", &category)
                 .int("pending_only", 1)
-                .int("uncategorized_only", 0),
+                .int("uncategorized_only", 0)
+                .int("transfers_only", 0),
         )
         .expect("pending category page");
     assert_eq!(categorized.rows.len(), 1);
@@ -346,7 +377,8 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
                 .text("account_id", &account)
                 .text("category_id", "")
                 .int("pending_only", 1)
-                .int("uncategorized_only", 1),
+                .int("uncategorized_only", 1)
+                .int("transfers_only", 0),
         )
         .expect("pending uncategorized page");
     assert_eq!(uncat.rows.len(), 1);
@@ -1121,7 +1153,7 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
     let ids = world.seed_year3();
     let reader = world.reader();
 
-    let people_seen = walk_ids(&reader, &people::LIST, Args::new(), shape.people, |row| {
+    let people_seen = walk_ids(&reader, &people::PICKS, Args::new(), shape.people, |row| {
         row.id.clone()
     });
     assert!(people_seen.contains(&ids.first_person));
@@ -1262,7 +1294,7 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
         walk_ids(
             &reader,
             &locker::ITEMS,
-            Args::new(),
+            Args::new().text("item_type", "").int("codes_only", 0),
             shape.locker_items,
             |row| row.id.clone()
         )
@@ -1273,7 +1305,11 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
     let inbox_count = reader
         .run(
             &reminders::SMART_COUNTS,
-            &Args::new().day("today", "2026-01-01"),
+            &reminders::day_args(
+                &centraid_vault::time::FireZone::named("UTC").expect("zone"),
+                "2026-01-01",
+            )
+            .expect("day"),
         )
         .expect("exact inbox count");
     assert_eq!(inbox_count.rows[0].inbox, shape.tasks as i64);
@@ -1338,6 +1374,13 @@ fn money_match_hands_and_candidates_are_paged_without_dropping_dense_matches() {
     assert_eq!(hands.rows[0].hand_id, hand);
     assert_eq!(hands.rows[0].hand_title, "Whole Foods");
     assert_eq!(hands.rows[0].currency, "USD");
+    let counted = reader
+        .run(
+            &apps::money::MATCH_PROPOSAL_COUNT,
+            &Args::new().text("account", &account).int("days", 5),
+        )
+        .expect("the proposals counted");
+    assert_eq!(counted.rows[0].0, 1);
 
     let mut candidates = Vec::new();
     let mut after = None;
@@ -1692,7 +1735,7 @@ fn first_ascending_text_page_includes_low_lexical_titles() {
     }
     let answer = world
         .reader()
-        .run(&people::LIST, &Args::new())
+        .run(&people::PICKS, &Args::new())
         .expect("the first text page");
     let found: BTreeSet<_> = answer.rows.into_iter().map(|row| row.id).collect();
     assert!(
@@ -1968,18 +2011,16 @@ fn currency_catalogue_pages_every_live_account_currency_once() {
         serde_json::json!({"title":"Paged currency category"}),
     );
     let mut accounts = vec![(euro, "EUR".to_owned()), (dollar, "USD".to_owned())];
-    for ordinal in 0..101 {
-        let letters = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-        let currency = format!(
-            "X{}{}",
-            char::from(letters[ordinal / 26]),
-            char::from(letters[ordinal % 26])
-        );
+    for (currency, name) in centraid_domain::money::CURRENCIES
+        .iter()
+        .filter(|(code, _)| !matches!(*code, "EUR" | "USD"))
+        .take(101)
+    {
         let account = world.made(
             "account.add",
-            serde_json::json!({"title": format!("Currency {ordinal}"), "type":"checking", "currency":currency}),
+            serde_json::json!({"title": name, "type":"checking", "currency":currency}),
         );
-        accounts.push((account, currency));
+        accounts.push((account, (*currency).to_owned()));
     }
     for (account, _) in &accounts {
         world.ok(
@@ -1996,11 +2037,13 @@ fn currency_catalogue_pages_every_live_account_currency_once() {
     loop {
         let args = after
             .take()
-            .map_or_else(Args::new, |cursor| Args::new().after(cursor));
+            .map_or_else(Args::new, |cursor| Args::new().after(cursor))
+            .text("from_day", "2026-01-01");
         let page = reader
             .run(&apps::money::CURRENCIES, &args)
             .expect("currency page");
         assert!(page.rows.len() <= apps::money::CURRENCIES.decl.bound);
+        assert!(page.rows.iter().all(|row| row.line_count == 1));
         currencies.extend(page.rows.into_iter().map(|row| row.currency));
         after = page.next;
         if after.is_none() {
@@ -2170,31 +2213,28 @@ fn photo_location_reads_have_stable_index_order_and_refuse_overflow() {
             .collect::<Vec<_>>(),
         [oldest.as_str(), middle.as_str(), newest.as_str()]
     );
-    let at_place = reader
-        .run(
-            &apps::photos::AT_PLACE_PHOTOS,
-            &Args::new().text("place", place),
-        )
-        .expect("place newest first");
-    assert_eq!(
-        at_place
+    let at_place = |place: &str| {
+        reader
+            .run(
+                &apps::photos::PLACE_ORDER,
+                &Args::new().text("place", place),
+            )
+            .expect("the photos of a place")
             .rows
-            .iter()
-            .map(|row| row.id.as_str())
-            .collect::<Vec<_>>(),
-        [newest.as_str(), middle.as_str(), oldest.as_str()]
-    );
-    assert!(matches!(
-        reader.run(
-            &apps::photos::AT_PLACE_PHOTOS,
-            &Args::new().text("place", crowded_place)
-        ),
-        Err(ReadError::Bound { bound: 50, .. })
-    ));
+            .remove(0)
+            .ids
+    };
+    assert_eq!(at_place(place), [oldest, middle, newest]);
+    let crowded = at_place(crowded_place);
+    assert_eq!(crowded.len(), 51, "a place holds as many photos as it has");
+    let tiles = reader
+        .run(&apps::photos::TILES, &apps::photos::tiles_of(&crowded))
+        .expect("a page of tiles")
+        .rows;
+    assert_eq!(tiles.len(), apps::photos::TILES_AT_ONCE);
 
     for read in [
         &apps::photos::BURST.decl,
-        &apps::photos::AT_PLACE_PHOTOS.decl,
         &apps::photos::AT_PLACE_EVENTS.decl,
         &apps::photos::AT_PLACE_WORKOUTS.decl,
         &apps::photos::AT_PLACE_TOUCHES.decl,

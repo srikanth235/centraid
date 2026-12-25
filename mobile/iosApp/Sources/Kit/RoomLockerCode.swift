@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// LOCKER'S ONE-TIME CODE (`PartLockerCode.dc.html`): a ring with the seconds remaining, the code in
-/// mono, and a green Copy pill. The room plane has no clock, so this counts down from when the
+/// mono, and a green Copy key. The room plane has no clock, so this counts down from when the
 /// block arrived and asks Rust for the next code at zero.
 struct RoomLockerCodeBlock: View {
     let code: Centraid_Core_V1_RoomLockerCode
@@ -9,7 +9,6 @@ struct RoomLockerCodeBlock: View {
 
     @State private var arrived = Date()
     @ScaledMetric(relativeTo: .title2) private var codeSize: CGFloat = 26
-    @ScaledMetric(relativeTo: .subheadline) private var copySize: CGFloat = 14
     @ScaledMetric(relativeTo: .caption2) private var secondsSize: CGFloat = 11
     @ScaledMetric(relativeTo: .caption2) private var ringSize: CGFloat = 36
 
@@ -27,7 +26,7 @@ struct RoomLockerCodeBlock: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(Surface.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .onChange(of: remaining == 0) { _, expired in
             if expired { onTap(code.refreshSelectorID) }
@@ -51,16 +50,14 @@ struct RoomLockerCodeBlock: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(code.a11YLabel)
         Button { onTap(code.copySelectorID) } label: {
-            Text(code.copyLabel)
-                .font(.system(size: copySize, weight: .semibold))
-                .foregroundStyle(StateColor.green.text)
-                .padding(.horizontal, 14)
-                .frame(minHeight: max(36, copySize * 1.6))
-                .background(StateColor.green.tint, in: Capsule())
+            CentraidIconView(iconKey: "Copy", tint: StateColor.green.text, size: 18)
+                .frame(width: 36, height: 36)
+                .background(StateColor.green.tint, in: Circle())
                 .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(KitWords.copy(label: code.label))
         .accessibilityIdentifier(code.copySelectorID)
     }
 
@@ -78,7 +75,7 @@ struct RoomLockerCodeBlock: View {
                 .stroke(StateColor.green.text, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             Text("\(remaining)")
-                .font(.system(size: secondsSize, weight: .bold))
+                .font(.centraid(secondsSize, weight: .bold))
                 .monospacedDigit()
                 .foregroundStyle(StateColor.green.text)
         }

@@ -288,13 +288,14 @@ pub struct Accent {
 #[serde(deny_unknown_fields)]
 pub struct LightSurfaces {
     pub page: String,
-    pub plain_page: String,
     pub card: String,
     /// A sheet's ground: the page colour, with white cards on it.
     pub sheet: String,
     pub sheet_card: String,
     /// A control's track (the segmented control, a search field).
     pub fill: String,
+    /// The chosen part of a segmented control, always lighter than its track.
+    pub chosen: String,
     pub line: String,
     pub border: String,
     pub stroke: String,
@@ -307,12 +308,11 @@ pub struct LightSurfaces {
 #[serde(deny_unknown_fields)]
 pub struct DarkSurfaces {
     pub page: String,
-    /// The plain list page. Dark has one page colour, so this is the page's.
-    pub plain_page: String,
     pub card: String,
     pub sheet: String,
     pub sheet_card: String,
     pub fill: String,
+    pub chosen: String,
     pub line: String,
     pub border: String,
     pub stroke: String,
@@ -349,8 +349,6 @@ pub struct Texts {
 pub struct ScaleStep {
     pub size: u32,
     pub weight: u32,
-    #[serde(default)]
-    pub caps: bool,
 }
 
 /// Radii of the redesign.
@@ -663,21 +661,21 @@ impl Tokens {
         let dark = &self.surface.dark;
         for (name, value) in [
             ("surface.light.page", &light.page),
-            ("surface.light.plain_page", &light.plain_page),
             ("surface.light.card", &light.card),
             ("surface.light.sheet", &light.sheet),
             ("surface.light.sheet_card", &light.sheet_card),
             ("surface.light.fill", &light.fill),
+            ("surface.light.chosen", &light.chosen),
             ("surface.light.line", &light.line),
             ("surface.light.border", &light.border),
             ("surface.light.stroke", &light.stroke),
             ("surface.light.tile", &light.tile),
             ("surface.dark.page", &dark.page),
-            ("surface.dark.plain_page", &dark.plain_page),
             ("surface.dark.card", &dark.card),
             ("surface.dark.sheet", &dark.sheet),
             ("surface.dark.sheet_card", &dark.sheet_card),
             ("surface.dark.fill", &dark.fill),
+            ("surface.dark.chosen", &dark.chosen),
             ("surface.dark.line", &dark.line),
             ("surface.dark.border", &dark.border),
             ("surface.dark.stroke", &dark.stroke),
@@ -971,7 +969,6 @@ mod tests {
         assert_eq!(tokens.state["amber"].light, "#874300");
         assert_eq!(tokens.state["green"].light, "#2B7B51");
         assert_eq!(tokens.surface.light.page, "#F4F2EE");
-        assert_eq!(tokens.surface.light.plain_page, "#FBFAF8");
         assert_eq!(tokens.surface.dark.card, "#1F1E1C");
         assert_eq!(tokens.radius.card, 16);
         assert_eq!(tokens.scale["title"].size, 34);
@@ -979,7 +976,27 @@ mod tests {
         assert_eq!(tokens.scale["row"].size, 16);
         assert_eq!(tokens.scale["meta"].size, 13);
         assert_eq!(tokens.scale["badge"].size, 11);
-        assert!(!tokens.scale["badge"].caps);
+    }
+
+    #[test]
+    fn the_chosen_part_of_a_segmented_control_is_lighter_than_its_track() {
+        let tokens = committed();
+        for (chosen, fill, ink) in [
+            (
+                &tokens.surface.light.chosen,
+                &tokens.surface.light.fill,
+                &tokens.text.light.ink,
+            ),
+            (
+                &tokens.surface.dark.chosen,
+                &tokens.surface.dark.fill,
+                &tokens.text.dark.ink,
+            ),
+        ] {
+            let on_black = |hex: &str| contrast_ratio(hex, "#000000").expect("a colour");
+            assert!(on_black(chosen) > on_black(fill), "{chosen} on {fill}");
+            assert!(contrast_ratio(ink, chosen).expect("colours") >= 4.5);
+        }
     }
 
     #[test]
@@ -1027,12 +1044,6 @@ mod tests {
             assert!(state.tint.is_some(), "state.{id} has no tint");
             assert!(state.dark_tint.is_some(), "state.{id} has no dark_tint");
         }
-    }
-
-    #[test]
-    fn dark_has_one_page_colour() {
-        let tokens = committed();
-        assert_eq!(tokens.surface.dark.plain_page, tokens.surface.dark.page);
     }
 
     fn committed_text(file: &str) -> String {

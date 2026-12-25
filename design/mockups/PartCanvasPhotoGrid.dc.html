@@ -18,7 +18,7 @@ button{font:inherit;color:inherit}
 <div style="width: 390px; box-sizing: border-box; position: relative; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink); padding: 56px 0 28px;">
   <div style="padding: 0 16px 4px; font-size: 20px; font-weight: 600;">Canvas: photo grid</div>
   <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">The grid of library photos as equal squares: 4 across at All, 5 at Months, 7 at Years, the newest at the foot.</div>
-  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">EQUAL SQUARES</div>
+  <div style="padding: 10px 16px 6px; font-size: 13px; font-weight: 600; color: var(--text-meta);">Equal squares</div>
   <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px;">
     <!-- variant:grid -->
 <a data-keep href="PhotoViewer.dc.html" aria-label="Photo" style="position: relative; aspect-ratio: 1; display: block; background: linear-gradient(170deg, #B9D3A0, #5F8F4A 55%, #3E6B36);"></a>
@@ -59,7 +59,7 @@ button{font:inherit;color:inherit}
 <div data-keep role="img" aria-label="Photo" style="position: relative; aspect-ratio: 1; display: block; background: linear-gradient(160deg, #9EC3D9, #5A8CB0 60%, #2F5577);"></div>
     <!-- /variant -->
   </div>
-  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">DRAGGABLE SCROLL INDICATOR</div>
+  <div style="padding: 10px 16px 6px; font-size: 13px; font-weight: 600; color: var(--text-meta);">Draggable scroll indicator</div>
   <div style="position: relative; height: 160px;">
     <!-- variant:scrubber -->
     <div role="slider" tabindex="0" aria-label="Scrub by date" aria-valuemin="0" aria-valuemax="100" aria-valuenow="40" aria-valuetext="Aug 2012" style="position: absolute; right: 0; top: 0; bottom: 0; width: 44px; z-index: 2;">
@@ -67,13 +67,13 @@ button{font:inherit;color:inherit}
     </div>
     <!-- /variant -->
   </div>
-  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ZOOM CONTROL (shown only while scrolling)</div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ZOOM CONTROL (above the bar, only while scrolling)</div>
   <div>
     <!-- variant:zoom -->
-    <div style="position: absolute; left: 50%; bottom: 92px; transform: translateX(-50%); height: 36px; padding: 3px; box-sizing: border-box; border-radius: 18px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; gap: 2px; font-size: 13px;" role="radiogroup" aria-label="Zoom">
+    <div style="position: absolute; left: 50%; bottom: 92px; transform: translateX(-50%); height: 36px; padding: 3px; box-sizing: border-box; border-radius: 18px; border: 1px solid var(--surface-border); background: var(--surface-card); box-shadow: 0 6px 20px var(--shadow-card); display: flex; gap: 2px; font-size: 13px;" role="radiogroup" aria-label="Zoom">
       <button data-slot="t0" role="radio" aria-checked="false" style="border: none; background: none; border-radius: 15px; padding: 0 14px; color: var(--text-meta);">Years</button>
       <button data-slot="t1" role="radio" aria-checked="false" style="border: none; background: none; border-radius: 15px; padding: 0 14px; color: var(--text-meta);">Months</button>
-      <button data-slot="t2" role="radio" aria-checked="true" style="border: none; background: var(--surface-card); border-radius: 15px; padding: 0 18px; color: var(--text-ink); font-weight: 600;">All</button>
+      <button data-slot="t2" role="radio" aria-checked="true" style="border: none; background: var(--surface-chosen); border-radius: 15px; padding: 0 18px; color: var(--text-ink); font-weight: 600;">All</button>
     </div>
     <!-- /variant -->
   </div>

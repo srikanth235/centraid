@@ -2,8 +2,8 @@ use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
 use crate::read::{
-    DEFAULT_PAGE, Param, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc, desc_id, desc_int,
-    param, read,
+    DEFAULT_PAGE, Param, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_int, desc, desc_id,
+    desc_int, param, read,
 };
 
 use super::{Held, Titled, Trashed, id, instant, opt_id, opt_instant, trash};
@@ -45,15 +45,39 @@ impl AccountImportRef {
     }
 }
 
+/// What an account's statements say about a file: the layout it keeps and how many of the file's
+/// sampled lines it already holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatementHome {
+    pub account_id: String,
+    pub title: String,
+    pub layout: Option<String>,
+    pub held: i64,
+}
+
+impl StatementHome {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            account_id: id(row, "account_id")?,
+            title: row.get("title")?,
+            layout: row.get("layout")?,
+            held: row.get("held")?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CurrencyCode {
     pub currency: String,
+    /// Transactions since `:from_day` in accounts kept in this currency.
+    pub line_count: i64,
 }
 
 impl CurrencyCode {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             currency: row.get("currency")?,
+            line_count: row.get("line_count")?,
         })
     }
 }
@@ -326,7 +350,7 @@ pub struct TxnSummary {
 }
 
 impl TxnSummary {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+    pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
             title: row.get("title")?,
@@ -441,6 +465,8 @@ pub struct TransferPair {
     pub b_id: String,
     pub a_title: String,
     pub b_title: String,
+    pub a_account: String,
+    pub b_account: String,
     pub a_minor: i64,
     pub b_minor: i64,
     pub a_currency: String,
@@ -456,6 +482,8 @@ impl TransferPair {
             b_id: id(row, "b_id")?,
             a_title: row.get("a_title")?,
             b_title: row.get("b_title")?,
+            a_account: row.get("a_account")?,
+            b_account: row.get("b_account")?,
             a_minor: row.get("a_minor")?,
             b_minor: row.get("b_minor")?,
             a_currency: row.get("a_currency")?,
@@ -678,6 +706,61 @@ impl EntityRef {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewLine {
+    pub id: String,
+    pub title: String,
+    pub currency: String,
+    pub posted_on: String,
+    pub amount_minor: i64,
+}
+
+impl ReviewLine {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            currency: row.get("currency")?,
+            posted_on: row.get("posted_on")?,
+            amount_minor: row.get("amount_minor")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PayeeLine {
+    pub id: String,
+    pub at: i64,
+}
+
+impl PayeeLine {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            at: row.get("at")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CategoryUse {
+    pub transactions: i64,
+    pub split: i64,
+    pub budgets: i64,
+    pub rules: i64,
+}
+
+impl CategoryUse {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            transactions: row.get("transactions")?,
+            split: row.get("split")?,
+            budgets: row.get("budgets")?,
+            rules: row.get("rules")?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Count(pub i64);
 
@@ -714,6 +797,7 @@ const FILTERED_ACTIVITY_PARAMS: &[Param] = &[
     param("category_id", ParamTy::OptId),
     param("pending_only", ParamTy::Int),
     param("uncategorized_only", ParamTy::Int),
+    param("transfers_only", ParamTy::Int),
 ];
 const BUDGET_CONFLICT_PARAMS: &[Param] = &[
     param("source", ParamTy::Id),
@@ -790,6 +874,20 @@ pub const MATCH_PROPOSALS: Read<MatchProposalRow> = read(
     MatchProposalRow::of,
 );
 
+pub const MATCH_PROPOSAL_COUNT: Read<Count> = read(
+    ReadDecl {
+        name: "money.match_proposal_count",
+        shape: Shape::Aggregate,
+        sql: centraid_vault::commands::txn::PROPOSAL_HAND_COUNT,
+        params: MATCH_PROPOSAL_PARAMS,
+        reads: &["txn", "txn_match_dismissal"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    Count::of,
+);
+
 /// Candidate statement lines for one selected hand line, loaded as pages on demand.
 pub const MATCH_CANDIDATES: Read<MatchCandidate> = read(
     ReadDecl {
@@ -806,6 +904,116 @@ pub const MATCH_CANDIDATES: Read<MatchCandidate> = read(
         ],
     },
     MatchCandidate::of,
+);
+
+/// The payee's transactions without a category, by the title's own index: what "all of them" files.
+pub const PAYEE_UNFILED: Read<PayeeLine> = read(
+    ReadDecl {
+        name: "money.payee_unfiled",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id AS id, e.created_at AS at \
+              FROM entity e INDEXED BY entity_by_title_nocase \
+              CROSS JOIN txn t ON t.id = e.id \
+              WHERE e.kind = 'txn' AND e.title = :payee COLLATE NOCASE AND e.deleted_at IS NULL \
+                AND NOT EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transfer o WHERE o.outflow_id = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transfer i WHERE i.inflow_id = t.id) \
+                AND (e.created_at, e.id) > (:after_at, :after_id) \
+              ORDER BY e.created_at ASC, e.id ASC LIMIT :n",
+        params: &[param("payee", ParamTy::Text)],
+        reads: &["txn", "txn_split", "transfer"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_int("at", "after_at"), asc_id("id", "after_id")],
+    },
+    PayeeLine::of,
+);
+
+/// What deleting a category would change: its live transactions, those of them that are split,
+/// its budgets and its rules.
+pub const CATEGORY_USE: Read<CategoryUse> = read(
+    ReadDecl {
+        name: "money.category_use",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS transactions, \
+                     coalesce(sum(EXISTS (SELECT 1 FROM txn_split o \
+                       WHERE o.txn_id = s.txn_id AND o.category_id <> :category)), 0) AS split, \
+                     (SELECT count(*) FROM budget b WHERE b.category_id = :category) AS budgets, \
+                     (SELECT count(*) FROM rule r WHERE r.category_id = :category) AS rules \
+              FROM txn_split s INDEXED BY txn_split_by_category \
+              CROSS JOIN entity e ON e.id = s.txn_id \
+              WHERE s.category_id = :category AND e.deleted_at IS NULL \
+                AND NOT EXISTS (SELECT 1 FROM txn_split p WHERE p.txn_id = s.txn_id \
+                      AND p.category_id = :category AND p.position < s.position)",
+        params: CATEGORY_PARAM,
+        reads: &["txn_split", "budget", "rule"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    CategoryUse::of,
+);
+
+/// The category of the payee's latest categorised transaction.
+pub const PAYEE_CATEGORY: Read<Option<String>> = read(
+    ReadDecl {
+        name: "money.payee_category",
+        shape: Shape::Aggregate,
+        sql: "SELECT s.category_id AS category_id, max(t.posted_on) AS latest \
+              FROM entity e INDEXED BY entity_by_title_nocase \
+              CROSS JOIN txn t ON t.id = e.id \
+              CROSS JOIN txn_split s ON s.txn_id = t.id \
+              WHERE e.kind = 'txn' AND e.title = :payee COLLATE NOCASE AND e.deleted_at IS NULL",
+        params: &[param("payee", ParamTy::Text)],
+        reads: &["txn", "txn_split"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| opt_id(row, "category_id"),
+);
+
+pub const REVIEW_UNCATEGORISED_COUNT: Read<Count> = read(
+    ReadDecl {
+        name: "money.review_uncategorised_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count FROM txn t INDEXED BY txn_by_account_day \
+              CROSS JOIN entity e ON e.id = t.id \
+              WHERE t.account_id = :account AND e.deleted_at IS NULL \
+                AND NOT EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transfer o WHERE o.outflow_id = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transfer i WHERE i.inflow_id = t.id)",
+        params: ACCOUNT_PARAM,
+        reads: &["txn", "txn_split", "transfer"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    Count::of,
+);
+
+pub const REVIEW_UNCATEGORISED: Read<ReviewLine> = read(
+    ReadDecl {
+        name: "money.review_uncategorised",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id AS id, e.title AS title, a.currency AS currency, t.posted_on AS posted_on, \
+                    t.amount_minor AS amount_minor \
+             FROM txn t INDEXED BY txn_by_day \
+             CROSS JOIN entity e ON e.id = t.id \
+             CROSS JOIN account a ON a.id = t.account_id \
+             WHERE e.deleted_at IS NULL \
+               AND NOT EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id = t.id) \
+               AND NOT EXISTS (SELECT 1 FROM transfer o WHERE o.outflow_id = t.id) \
+               AND NOT EXISTS (SELECT 1 FROM transfer i WHERE i.inflow_id = t.id) \
+               AND (t.posted_on, t.id) < (:after_day, :after_id) \
+             ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
+        params: &[],
+        reads: &["txn", "txn_split", "transfer"],
+        across: &["entity", "account"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
+    },
+    ReviewLine::of,
 );
 
 pub const ACCOUNT_LINES: Read<Held> = read(
@@ -1107,6 +1315,9 @@ macro_rules! activity_filter {
                     WHERE s.txn_id = t.id AND s.category_id = :category_id \
                 )) \
                 AND (:pending_only = 0 OR t.status = 'pending') \
+                AND (:transfers_only = 0 OR EXISTS ( \
+                    SELECT 1 FROM transfer o WHERE o.outflow_id = t.id \
+                ) OR EXISTS (SELECT 1 FROM transfer i WHERE i.inflow_id = t.id)) \
                 AND (:uncategorized_only = 0 OR NOT EXISTS ( \
                     SELECT 1 FROM txn_split s WHERE s.txn_id = t.id \
                 )) \
@@ -1274,6 +1485,46 @@ pub const STATEMENT_KNOWN: Read<String> = read(
     |row| row.get("external_id"),
 );
 
+/// Every account in use beside [`STATEMENT_SAMPLE`] lines of a statement file, so a file finds the
+/// account it belongs to.
+pub const STATEMENT_HOMES: Read<StatementHome> = read(
+    ReadDecl {
+        name: "money.statement_homes",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id AS account_id, e.title AS title, o.config AS layout, \
+                     (SELECT COUNT(*) FROM source s INDEXED BY source_key \
+                      WHERE s.origin_id = o.id \
+                        AND s.external_id IN (:id0, :id1, :id2, :id3, :id4, :id5, :id6, :id7)) AS held \
+              FROM entity e INDEXED BY entity_by_title \
+              CROSS JOIN origin o INDEXED BY origin_one_per_home \
+                ON o.fills = e.id AND o.system = 'statement' \
+              WHERE e.kind = 'account' AND e.deleted_at IS NULL AND e.archived_at IS NULL \
+                AND (e.title, e.id) > (:after_title, :after_id) \
+              ORDER BY e.title ASC, e.id ASC LIMIT :n",
+        params: &[
+            param("id0", ParamTy::Text),
+            param("id1", ParamTy::Text),
+            param("id2", ParamTy::Text),
+            param("id3", ParamTy::Text),
+            param("id4", ParamTy::Text),
+            param("id5", ParamTy::Text),
+            param("id6", ParamTy::Text),
+            param("id7", ParamTy::Text),
+        ],
+        reads: &["source"],
+        across: &["entity", "origin"],
+        bound: DEFAULT_PAGE,
+        cursor: &[
+            asc("title", "after_title"),
+            asc_id("account_id", "after_id"),
+        ],
+    },
+    StatementHome::of,
+);
+
+/// How many lines of a file [`STATEMENT_HOMES`] looks for.
+pub const STATEMENT_SAMPLE: usize = 8;
+
 pub const TXN_SPLITS: Read<TxnSplit> = read(
     ReadDecl {
         name: "money.txn_splits",
@@ -1316,6 +1567,7 @@ pub const TXN_TRANSFER: Read<TransferPair> = read(
         shape: Shape::BoundedChild,
         sql: "SELECT ta.id AS a_id, tb.id AS b_id, \
                      ea.title AS a_title, eb.title AS b_title, \
+                     na.title AS a_account, nb.title AS b_account, \
                      ta.amount_minor AS a_minor, tb.amount_minor AS b_minor, \
                      aa.currency AS a_currency, ab.currency AS b_currency, \
                      ta.posted_on AS a_day, tb.posted_on AS b_day \
@@ -1328,6 +1580,7 @@ pub const TXN_TRANSFER: Read<TransferPair> = read(
               CROSS JOIN txn tb ON tb.id = tr.inflow_id \
               CROSS JOIN entity ea ON ea.id = ta.id CROSS JOIN account aa ON aa.id = ta.account_id \
               CROSS JOIN entity eb ON eb.id = tb.id CROSS JOIN account ab ON ab.id = tb.account_id \
+              CROSS JOIN entity na ON na.id = aa.id CROSS JOIN entity nb ON nb.id = ab.id \
               WHERE ea.deleted_at IS NULL AND eb.deleted_at IS NULL \
               LIMIT 3",
         params: TXN_PARAM,
@@ -1337,6 +1590,58 @@ pub const TXN_TRANSFER: Read<TransferPair> = read(
         cursor: &[],
     },
     TransferPair::of,
+);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferSide {
+    pub id: String,
+    pub title: String,
+    pub account_title: String,
+    pub posted_on: String,
+    pub amount_minor: i64,
+    pub currency: String,
+}
+
+impl TransferSide {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            account_title: row.get("account_title")?,
+            posted_on: row.get("posted_on")?,
+            amount_minor: row.get("amount_minor")?,
+            currency: row.get("currency")?,
+        })
+    }
+}
+
+/// The same money the other way in the member's other accounts, not yet part of a transfer.
+pub const TRANSFER_SIDES: Read<TransferSide> = read(
+    ReadDecl {
+        name: "money.transfer_sides",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id AS id, e.title AS title, ae.title AS account_title, \
+                     t.posted_on AS posted_on, t.amount_minor AS amount_minor, a.currency AS currency \
+              FROM txn own \
+              CROSS JOIN account oa ON oa.id = own.account_id \
+              CROSS JOIN txn t INDEXED BY txn_by_day \
+                ON t.amount_minor = -own.amount_minor AND t.account_id <> own.account_id \
+              CROSS JOIN account a ON a.id = t.account_id AND a.currency = oa.currency \
+              CROSS JOIN entity ae ON ae.id = a.id \
+              CROSS JOIN entity e ON e.id = t.id \
+              WHERE own.id = :txn AND own.amount_minor <> 0 \
+                AND (t.posted_on, t.id) > (:after_day, :after_id) \
+                AND e.deleted_at IS NULL AND ae.deleted_at IS NULL \
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id = t.id) \
+              ORDER BY t.posted_on ASC, t.id ASC LIMIT :n",
+        params: TXN_PARAM,
+        reads: &["txn", "account", "transfer"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("posted_on", "after_day"), asc_id("id", "after_id")],
+    },
+    TransferSide::of,
 );
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1495,13 +1800,15 @@ pub const CURRENCIES: Read<CurrencyCode> = read(
     ReadDecl {
         name: "money.currencies",
         shape: Shape::PagedList,
-        sql: "SELECT a.currency AS currency \
+        sql: "SELECT a.currency AS currency, COUNT(t.id) AS line_count \
               FROM account a INDEXED BY account_by_currency \
               CROSS JOIN entity e ON e.id = a.id \
+              LEFT JOIN txn t INDEXED BY txn_by_account_day \
+                ON t.account_id = a.id AND t.posted_on >= :from_day \
               WHERE a.currency > :after_currency AND e.deleted_at IS NULL \
               GROUP BY a.currency ORDER BY a.currency ASC LIMIT :n",
-        params: &[],
-        reads: &["account"],
+        params: &[param("from_day", ParamTy::Text)],
+        reads: &["account", "txn"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("currency", "after_currency")],
@@ -1674,31 +1981,6 @@ pub const CHECKPOINTS: Read<CheckpointRow> = read(
     CheckpointRow::of,
 );
 
-pub const TRANSFERS: Read<TransferPair> = read(
-    ReadDecl {
-        name: "money.transfers",
-        shape: Shape::PagedList,
-        sql: "SELECT ta.id AS a_id, tb.id AS b_id, \
-                     ea.title AS a_title, eb.title AS b_title, \
-                     ta.amount_minor AS a_minor, tb.amount_minor AS b_minor, \
-                     aa.currency AS a_currency, ab.currency AS b_currency, \
-                     ta.posted_on AS a_day, tb.posted_on AS b_day \
-              FROM transfer tr \
-              CROSS JOIN txn ta ON ta.id = tr.outflow_id \
-              CROSS JOIN txn tb ON tb.id = tr.inflow_id \
-              CROSS JOIN entity ea ON ea.id = ta.id CROSS JOIN account aa ON aa.id = ta.account_id \
-              CROSS JOIN entity eb ON eb.id = tb.id CROSS JOIN account ab ON ab.id = tb.account_id \
-              WHERE ea.deleted_at IS NULL AND eb.deleted_at IS NULL AND tr.outflow_id < :after_id \
-              ORDER BY tr.outflow_id DESC LIMIT :n",
-        params: &[],
-        reads: &["transfer", "txn", "account"],
-        across: &["entity"],
-        bound: DEFAULT_PAGE,
-        cursor: &[desc_id("a_id", "after_id")],
-    },
-    TransferPair::of,
-);
-
 pub const MATCH_DISMISSALS: Read<MatchDismissalRow> = read(
     ReadDecl {
         name: "money.match_dismissals",
@@ -1792,6 +2074,11 @@ pub const TRASH: Read<Trashed> = trash!("money.trash", "'account', 'txn'");
 
 pub const READS: &[ReadDecl] = &[
     ACCOUNT_LINES.decl,
+    PAYEE_CATEGORY.decl,
+    PAYEE_UNFILED.decl,
+    CATEGORY_USE.decl,
+    REVIEW_UNCATEGORISED_COUNT.decl,
+    REVIEW_UNCATEGORISED.decl,
     VAULT_CURRENCY.decl,
     CURRENCY_OF.decl,
     BUDGET_STATE.decl,
@@ -1799,6 +2086,7 @@ pub const READS: &[ReadDecl] = &[
     ACCOUNTS.decl,
     ACCOUNT_IMPORT_REFS.decl,
     STATEMENT_KNOWN.decl,
+    STATEMENT_HOMES.decl,
     ACCOUNTS_ARCHIVED.decl,
     ACCOUNT_BY_ID.decl,
     ACCOUNT_BALANCE.decl,
@@ -1812,6 +2100,7 @@ pub const READS: &[ReadDecl] = &[
     TXN_SPLITS.decl,
     TXN_SOURCES.decl,
     TXN_TRANSFER.decl,
+    TRANSFER_SIDES.decl,
     SPENDING_BY_CATEGORY.decl,
     CATEGORY_AMOUNTS.decl,
     MONTHLY_CATEGORY.decl,
@@ -1826,8 +2115,8 @@ pub const READS: &[ReadDecl] = &[
     RULES_BY_SCOPE.decl,
     RULE_BY_ID.decl,
     CHECKPOINTS.decl,
-    TRANSFERS.decl,
     MATCH_PROPOSALS.decl,
+    MATCH_PROPOSAL_COUNT.decl,
     RECURRING_OBSERVATIONS.decl,
     MATCH_DISMISSALS.decl,
     LINKED.decl,

@@ -41,8 +41,8 @@ fn emitted_text(path: &str) -> String {
 
 const THEME_SWIFT: &str = "mobile/iosApp/Design/Theme.swift";
 const CATALOG_SWIFT: &str = "mobile/iosApp/Design/Catalog.swift";
-const TOKENS_KT: &str = "mobile/androidApp/src/main/kotlin/dev/centraid/android/design/Tokens.kt";
-const CATALOG_KT: &str = "mobile/androidApp/src/main/kotlin/dev/centraid/android/design/Catalog.kt";
+const TOKENS_KT: &str = "mobile/androidApp/src/main/kotlin/org/centraid/android/design/Tokens.kt";
+const CATALOG_KT: &str = "mobile/androidApp/src/main/kotlin/org/centraid/android/design/Catalog.kt";
 
 /// Icons the band, the lockup and the shell's chrome name outside the catalogue.
 const SHELL_ICONS: [&str; 6] = ["Home", "Sparkle", "Backup", "Search", "NewChat", "Settings"];
@@ -153,7 +153,8 @@ fn every_type_style_is_concrete_and_ready_to_render() {
 fn the_geometry_both_shells_read_is_present_and_sane() {
     let geometry = tokens().native.geometry;
     let get = |key: &str| *geometry.get(key).unwrap_or_else(|| panic!("no {key}"));
-    assert_eq!(get("pageMargin"), 18.0);
+    assert_eq!(get("pageMargin"), 20.0);
+    assert_eq!(get("pageAndroidMargin"), 18.0);
     assert_eq!(get("hairline"), 1.0);
     assert_eq!(get("targetMinCoarse"), 44.0);
     assert!(get("targetMinFine") < get("targetMinCoarse"));

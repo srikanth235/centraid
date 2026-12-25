@@ -179,9 +179,13 @@ impl HandleState {
                 self.widget_refresh(service);
             }
             Some(K::Scheduled(scheduled)) => {
+                let before = service.scheduler.facts();
                 service
                     .scheduler
                     .scheduled(scheduled, &self.device_vault_id());
+                if service.scheduler.facts() != before {
+                    self.events().invalidate("alerts");
+                }
                 // The shell's zone accompanies launch/schedule state. Today and Health are
                 // derived from that zone too, so a zone change must refresh the same snapshots.
                 self.widget_refresh(service);
@@ -210,19 +214,21 @@ impl HandleState {
         })
     }
 
-    /// A commit wrote `table`: when the alert index may have moved, the set is read again and,
+    /// A commit wrote `tables`: when the alert index may have moved, the set is read again and,
     /// when it differs, pushed to the shell.
-    pub(crate) fn notify_changed(&self, table: &str) {
+    pub(crate) fn notify_changed(&self, tables: &[String]) {
         let Some(service) = self.notify.get() else {
             return;
         };
-        if matches!(
-            table,
-            "event" | "task" | "entity" | "vault" | "measurement" | "workout" | "reading"
-        ) {
+        if tables.iter().any(|table| {
+            matches!(
+                table.as_str(),
+                "event" | "task" | "entity" | "vault" | "measurement" | "workout" | "reading"
+            )
+        }) {
             self.widget_refresh(service);
         }
-        if !watches(table) {
+        if !tables.iter().any(|table| watches(table)) {
             return;
         }
         self.events().refresh_notifications();

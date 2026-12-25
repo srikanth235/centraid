@@ -1,5 +1,5 @@
 # The seeded Calendar opens on Day. Month and Year put the picker beside the grid.
-appId: dev.centraid.Centraid
+appId: org.centraid.Centraid
 name: agenda-day
 ---
 - evalScript: ${output.run = 'maestro-' + Date.now()}

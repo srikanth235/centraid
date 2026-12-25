@@ -39,7 +39,7 @@ impl World {
             outcome.status,
             CommandStatus::Executed,
             "{name}: {:?}",
-            outcome.reason
+            outcome.detail
         );
         outcome.output
     }
@@ -288,7 +288,7 @@ fn a_folder_that_is_not_there_is_refused_in_words() {
     let w = World::new();
     let outcome = w.run("document.export_zip", json!({ "folder_id": "nope" }));
     assert_eq!(outcome.status, CommandStatus::Failed);
-    assert!(outcome.reason.is_some_and(|reason| !reason.is_empty()));
+    assert!(crate::common::said(&outcome).is_some_and(|reason| !reason.is_empty()));
 }
 
 #[test]
@@ -302,13 +302,12 @@ fn a_claim_cannot_name_bytes_missing_from_the_attached_store() {
     );
     assert_eq!(outcome.status, CommandStatus::Failed);
     assert!(
-        outcome
-            .reason
+        crate::common::said(&outcome)
             .as_deref()
             .unwrap_or_default()
             .contains("not in this device's content store"),
         "{:?}",
-        outcome.reason
+        outcome.detail
     );
     assert_eq!(
         w.scratch
@@ -329,7 +328,7 @@ fn a_claim_cannot_name_bytes_missing_from_the_attached_store() {
     assert_eq!(photo.status, CommandStatus::Failed);
     assert!(
         photo
-            .reason
+            .detail
             .as_deref()
             .unwrap_or_default()
             .contains("not in this device's content store")

@@ -105,11 +105,12 @@ pub mod workout;
 
 use std::collections::BTreeMap;
 
+use jsonschema::error::ValidationErrorKind;
 use rusqlite::Connection;
 
 use crate::action_key;
 use crate::clock::Ids;
-use crate::error::{Result, VaultError};
+use crate::error::{COULD_NOT_SAVE, Result, TOO_LONG, VaultError, member_sentence};
 use crate::file::Vault;
 use crate::log::CommitTx;
 use crate::model::Kind;
@@ -770,6 +771,8 @@ pub struct CommandOutcome {
     pub settled_entities: Vec<crate::SettledEntity>,
     /// The owner-facing sentence, on a refusal.
     pub reason: Option<String>,
+    /// What refused, as the gate or its author wrote it: for logs and tests, never a screen.
+    pub detail: Option<String>,
     /// The raw predicate that refused.
     pub predicate: Option<String>,
     /// Whether this is the answer to a run an earlier delivery of the same
@@ -820,10 +823,12 @@ impl Vault {
         let definition = &entry.definition;
 
         // Gate 1. Validation, with the scrub on every message.
+        let mut too_long = false;
         let invalid: Vec<String> = entry
             .validator
             .iter_errors(&command.input)
             .map(|error| {
+                too_long |= matches!(error.kind, ValidationErrorKind::MaxLength { .. });
                 sealed::scrub_sealed(
                     &format!("{}: {error}", error.instance_path),
                     definition.sealed_input,
@@ -849,19 +854,24 @@ impl Vault {
             // Every handler nested in one outer commit receives the same instant. Ordinary
             // one-command commits pin their instant here as well.
             let at = tx.instant(|| self.clock().now_text());
-            let refused = |sentence: String, predicate: &str| -> Result<Ran> {
+            let refused = |member: &str, detail: String, predicate: &str| -> Result<Ran> {
                 Ok(Ran {
-                    refusal: Some((sentence, predicate.to_owned())),
+                    refusal: Some(Refusal {
+                        reason: member.to_owned(),
+                        detail,
+                        predicate: predicate.to_owned(),
+                    }),
                     output: serde_json::Value::Null,
                     replayed: false,
                 })
             };
 
             if let Some(sentence) = caller_minted_id_refusal(&command.name, &command.input) {
-                return refused(sentence, "caller_minted_id");
+                return refused(COULD_NOT_SAVE, sentence, "caller_minted_id");
             }
             if !invalid.is_empty() {
-                return refused(invalid.join("; "), "schema");
+                let member = if too_long { TOO_LONG } else { COULD_NOT_SAVE };
+                return refused(member, invalid.join("; "), "schema");
             }
 
             let now_ms = crate::clock::parse_iso_ms(&at).unwrap_or_else(|| self.clock().now_ms());
@@ -882,7 +892,8 @@ impl Vault {
             // and the raw predicate.
             for condition in definition.preconditions {
                 if let Some(sentence) = (condition.check)(&ctx)? {
-                    return refused(sentence, condition.predicate);
+                    let member = member_sentence(&sentence).unwrap_or(COULD_NOT_SAVE);
+                    return refused(member, sentence.clone(), condition.predicate);
                 }
             }
 
@@ -930,9 +941,14 @@ impl Vault {
             output,
             replayed,
         } = result.value;
-        let (status, reason, predicate) = match refusal {
-            Some((sentence, predicate)) => (CommandStatus::Failed, Some(sentence), Some(predicate)),
-            None => (CommandStatus::Executed, None, None),
+        let (status, reason, detail, predicate) = match refusal {
+            Some(refusal) => (
+                CommandStatus::Failed,
+                Some(refusal.reason),
+                Some(refusal.detail),
+                Some(refusal.predicate),
+            ),
+            None => (CommandStatus::Executed, None, None, None),
         };
         Ok(CommandOutcome {
             status,
@@ -944,16 +960,22 @@ impl Vault {
                 Vec::new()
             },
             reason,
+            detail,
             predicate,
             replayed,
         })
     }
 }
 
+struct Refusal {
+    reason: String,
+    detail: String,
+    predicate: String,
+}
+
 /// What the gate's transaction produced.
 struct Ran {
     replayed: bool,
-    /// The sentence and the raw predicate, when the gate refused.
-    refusal: Option<(String, String)>,
+    refusal: Option<Refusal>,
     output: serde_json::Value,
 }

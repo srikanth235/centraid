@@ -1,5 +1,5 @@
 {
-  "about": "What the Check my backup page draws for a state, and what a tap sends (#1188, B13). A frozen golden: both shells' tests read it (mobile/iosApp/Tests/BackupCheckControlsTests.swift, mobile/androidApp/src/test/kotlin/dev/centraid/android/kit/BackupCheckControlsTest.kt). `shown` is the selector ids top to bottom; `taps` is the event each tappable selector sends; `ink` is how each row's second line is coloured. Words and the bar's fraction are the state's, so they are not here.",
+  "about": "What the Check my backup page draws for a state, and what a tap sends (#1188, B13). A frozen golden: both shells' tests read it (mobile/iosApp/Tests/BackupCheckControlsTests.swift, mobile/androidApp/src/test/kotlin/org/centraid/android/kit/BackupCheckControlsTest.kt). `shown` is the selector ids top to bottom; `taps` is the event each tappable selector sends; `ink` is how each row's second line is coloured. Words and the bar's fraction are the state's, so they are not here.",
   "cases": [
     {
       "name": "idle, nothing checked yet: the intro and Start",
@@ -66,14 +66,16 @@
         "action": "start",
         "action_label": "Check again",
         "back_up_now_label": "Back up now",
+        "left_out": "21 of 156 photos are backed up so far.",
         "rows": [{ "gateway_id": "nas", "tone": "bad" }]
       },
       "shown": [
         "backup-check-intro",
         "backup-check-heading",
         "backup-check-row-nas",
-        "backup-check-start",
-        "backup-check-back-up-now"
+        "backup-check-left-out",
+        "backup-check-back-up-now",
+        "backup-check-start"
       ],
       "taps": {
         "backup-check-start": "start",
@@ -82,16 +84,17 @@
       "ink": { "nas": "bad" }
     },
     {
-      "name": "the check did not finish: no rows, and Retry starts it again",
+      "name": "the check did not finish: no rows, the page says so, and Try again starts it",
       "state": {
         "heading": "",
         "running": false,
         "action": "start",
-        "action_label": "Retry",
+        "action_label": "Try again",
         "back_up_now_label": "",
+        "standing": "The check didn’t finish.",
         "rows": []
       },
-      "shown": ["backup-check-intro", "backup-check-start"],
+      "shown": ["backup-check-intro", "backup-check-standing", "backup-check-start"],
       "taps": { "backup-check-start": "start" },
       "ink": {}
     },

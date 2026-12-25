@@ -47,6 +47,7 @@ use std::collections::BTreeMap;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value as Json;
 
+use crate::commands::edge;
 use crate::commands::entity::{self, STALE_GUARD, home_refusal, lookup_live, with_rev};
 use crate::commands::follow::{Child, Gone, Match, OriginRow, SystemMap};
 use crate::commands::note::BODY_BUDGET_BYTES;
@@ -141,7 +142,7 @@ pub(crate) fn no_store(ctx: &CommandCtx<'_, '_>) -> Option<String> {
 fn title_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
     ctx.optional_str("title")
         .is_some_and(|title| title.trim().is_empty())
-        .then(|| "a document needs a name".to_owned())
+        .then(|| "Enter a name for the document.".to_owned())
 }
 
 /// A live document: a trashed one is frozen, restore it first.
@@ -161,13 +162,8 @@ fn live_document(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 
 fn words_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
     let words = ctx.optional_str("body_text")?;
-    (words.len() > BODY_BUDGET_BYTES).then(|| {
-        format!(
-            "those words are {} bytes, over the {BODY_BUDGET_BYTES}-byte budget for a document \
-             written here; add the file instead",
-            words.len()
-        )
-    })
+    (words.len() > BODY_BUDGET_BYTES)
+        .then(|| "That text is too long to write here. Add it as a file instead.".to_owned())
 }
 
 fn expires_on_refusal(ctx: &CommandCtx<'_, '_>) -> Option<String> {
@@ -212,7 +208,7 @@ fn instant_ms(stated: &str) -> Result<i64> {
 
 fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if ctx.required_str("title")?.trim().is_empty() {
-        return Ok(Some("a document needs a name".to_owned()));
+        return Ok(Some("Enter a name for the document.".to_owned()));
     }
     if let Some(expires_on) = expires_on_refusal(ctx) {
         return Ok(Some(expires_on));
@@ -227,12 +223,15 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = pre_claimable(ctx, "blob", "size")? {
         return Ok(Some(sentence));
     }
+    if let Some(sentence) = edge::attach_refusal(ctx, Kind::Document)? {
+        return Ok(Some(sentence));
+    }
     folder_refusal(ctx)
 }
 
 fn pre_create_text(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if ctx.required_str("title")?.trim().is_empty() {
-        return Ok(Some("a document needs a name".to_owned()));
+        return Ok(Some("Enter a name for the document.".to_owned()));
     }
     if let Some(sentence) = no_store(ctx).or_else(|| words_refusal(ctx)) {
         return Ok(Some(sentence));
@@ -300,7 +299,7 @@ fn pre_restore_version(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         rusqlite::params![id_bytes, ctx.input["seq"].as_i64()],
         |row| row.get(0),
     )?;
-    Ok((held == 0).then(|| "That version is not in this document's history.".to_owned()))
+    Ok((held == 0).then(|| "That version is no longer here.".to_owned()))
 }
 
 /// Found a document over bytes already claimed: the entity in its folder and the kind row.
@@ -452,6 +451,7 @@ struct AddDocumentInput {
     media_type: String,
     folder_id: Option<String>,
     home: Option<String>,
+    attach_to: Option<String>,
     text: Option<String>,
     original_name: Option<String>,
     file_created_at: Option<String>,
@@ -481,6 +481,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         input.expires_on.as_deref(),
     )?;
     arrival::record(ctx, &id, Kind::Document)?;
+    edge::attach(ctx, input.attach_to.as_deref(), &id)?;
     Ok(serde_json::json!({ "id": id }))
 }
 
@@ -908,10 +909,10 @@ fn tags_items(value: &Json) -> BTreeMap<String, Json> {
 fn set_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str, on: bool) -> Result<bool> {
     if on {
         let tag_id = tag::ensure_tag(ctx, label)?;
-        tag::set_tagged(ctx, id, &tag_id, true)
+        tag::set_tagged(ctx, id, &tag_id, tag::Tagging::ByHand)
     } else {
         match tag::find_concept(ctx.connection(), Kind::Tag, label)? {
-            Some(tag_id) => tag::set_tagged(ctx, id, &tag_id, false),
+            Some(tag_id) => tag::set_tagged(ctx, id, &tag_id, tag::Tagging::Off),
             None => Ok(false),
         }
     }
@@ -1066,7 +1067,7 @@ pub const FILES: SystemMap = SystemMap {
     founds: None,
     shape: file_shape,
     settle: settle_file,
-    named: settle_file,
+    added: None,
 };
 
 #[must_use]
@@ -1113,6 +1114,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "folder_id": { "type": ["string", "null"] },
                 "home": { "type": ["string", "null"],
                   "description": "The item a capture is filed inside (a payment, an event, a workout, a note, a task, a person): it stays out of the top level and goes with the item." },
+                "attach_to": { "type": ["string", "null"],
+                  "description": "The item it is attached to while it stays in Docs." },
                 "text": { "type": "string", "maxLength": 200000 },
                 "original_name": { "type": ["string", "null"], "maxLength": 1000 },
                 "file_created_at": { "type": ["string", "null"] },

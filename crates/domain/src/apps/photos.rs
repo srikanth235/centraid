@@ -2,12 +2,12 @@ use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, plain};
 use crate::read::{
-    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc_id, desc_int, param, read,
+    Args, DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_int, desc_id, desc_int,
+    param, read,
 };
 
 use super::{
-    Held, Titled, Trashed, blob_hash, id, instant, instant_or_text, opt_blob_hash, opt_id,
-    opt_instant, trash,
+    Titled, Trashed, blob_hash, id, instant, instant_or_text, opt_blob_hash, opt_id, opt_instant,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +38,7 @@ pub struct PhotoTile {
     pub blob: String,
     pub form: String,
     pub taken_at: Option<String>,
+    pub offset_min: Option<i64>,
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub duration_s: Option<f64>,
@@ -53,6 +54,7 @@ impl PhotoTile {
             blob: blob_hash(row, "blob")?,
             form: row.get("form")?,
             taken_at: opt_instant(row, "taken_at")?,
+            offset_min: row.get("offset_min")?,
             width: row.get("width")?,
             height: row.get("height")?,
             duration_s: row.get("duration_s")?,
@@ -305,7 +307,7 @@ pub const LIBRARY_GRID: Read<PhotoTile> = read(
         name: "photos.library_grid",
         shape: Shape::PagedList,
         sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
               FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
               WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
                 AND (p.effective_at, p.id) < (:a, :b) \
@@ -325,6 +327,7 @@ pub struct LibraryRank {
     pub writes: i64,
     pub newer: i64,
     pub older: i64,
+    /// The oldest photo, which the Library's order begins with.
     pub first: String,
 }
 
@@ -368,9 +371,9 @@ pub const LIBRARY_STRIP: Read<StripPhoto> = read(
                            AND (h.effective_at,h.id) < (a.effective_at,a.id)) END AS older, \
                      CASE WHEN v.self_id=:owner AND v.writes=:writes THEN :first ELSE \
                        (SELECT p.id FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=p.id \
-                        WHERE (p.effective_at,p.id) >= (a.effective_at,a.id) AND e.parent_id IS NULL \
+                        WHERE (p.effective_at,p.id) <= (a.effective_at,a.id) AND e.parent_id IS NULL \
                           AND e.deleted_at IS NULL AND e.archived_at IS NULL \
-                        ORDER BY p.effective_at DESC,p.id DESC LIMIT 1) END AS first_id \
+                        ORDER BY p.effective_at ASC,p.id ASC LIMIT 1) END AS first_id \
               FROM anchor a CROSS JOIN vault v ON v.id=1 \
               UNION ALL SELECT id, effective_at, NULL,NULL,NULL,NULL,NULL FROM ( \
                 SELECT p.id, p.effective_at FROM photo p INDEXED BY photo_by_effective \
@@ -431,7 +434,7 @@ pub const LIBRARY_JUMP: Read<Option<String>> = read(
             "SELECT CASE WHEN self_id=:owner AND writes=:writes THEN :candidate ELSE \
                        (SELECT p.id FROM photo p INDEXED BY photo_by_effective \
                         WHERE p.effective_at >= -9223372036854775808 AND p.id NOT IN hidden \
-                        ORDER BY p.effective_at DESC,p.id DESC LIMIT 1 OFFSET :target) END AS id \
+                        ORDER BY p.effective_at ASC,p.id ASC LIMIT 1 OFFSET :target) END AS id \
               FROM vault v CROSS JOIN entity e ON e.id=:current \
               WHERE v.id=1 AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL LIMIT 2"
         ),
@@ -450,23 +453,33 @@ pub const LIBRARY_JUMP: Read<Option<String>> = read(
     |row| opt_id(row, "id"),
 );
 
-/// How many Library photos were taken from `from` up to `to` (milliseconds): one month's share of
-/// the scrubber's rail, an index range and never a scan of the library.
-pub const TAKEN_COUNT: Read<Count> = read(
+/// How many the Library holds, and how many of them are videos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tally {
+    pub count: i64,
+    pub videos: i64,
+}
+
+pub const LIBRARY_COUNT: Read<Tally> = read(
     ReadDecl {
-        name: "photos.taken_count",
+        name: "photos.library_count",
         shape: Shape::Aggregate,
-        sql: "SELECT count(*) AS count \
+        sql: "SELECT count(*) AS count, coalesce(sum(p.form = 'video'), 0) AS videos \
               FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
               WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
-                AND p.effective_at >= :from AND p.effective_at < :to",
-        params: &[param("from", ParamTy::Int), param("to", ParamTy::Int)],
+                AND p.effective_at >= -9223372036854775808",
+        params: &[],
         reads: &["photo", "entity"],
         across: &[],
         bound: 1,
         cursor: &[],
     },
-    Count::of,
+    |row| {
+        Ok(Tally {
+            count: row.get("count")?,
+            videos: row.get("videos")?,
+        })
+    },
 );
 
 pub const BY_TAKEN: Read<PhotoTile> = read(
@@ -474,7 +487,7 @@ pub const BY_TAKEN: Read<PhotoTile> = read(
         name: "photos.by_taken",
         shape: Shape::PagedList,
         sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
               FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
               WHERE e.parent_id IS NULL AND e.deleted_at IS NULL \
                 AND (p.effective_at, p.id) < (:a, :b) \
@@ -493,7 +506,7 @@ pub const TAKEN_BETWEEN: Read<PhotoTile> = read(
         name: "photos.taken_between",
         shape: Shape::PagedList,
         sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
               FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
               WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
                 AND p.taken_at IS NOT NULL \
@@ -509,65 +522,253 @@ pub const TAKEN_BETWEEN: Read<PhotoTile> = read(
     PhotoTile::of,
 );
 
-pub const BY_FORM: Read<PhotoTile> = read(
+/// Which vault, and how many times it has been written: what a list read once is still true of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stamp {
+    pub owner: String,
+    pub writes: i64,
+}
+
+pub const STAMP: Read<Stamp> = read(
     ReadDecl {
-        name: "photos.by_form",
-        shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
-              FROM entity e JOIN photo p ON p.id = e.id \
-              WHERE e.kind = 'photo' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-                AND p.form = :form AND e.archived_at IS NULL AND (e.created_at, e.id) < (:a, :b) \
-              ORDER BY e.created_at DESC, e.id DESC LIMIT :n",
-        params: &[param("form", ParamTy::Text)],
-        reads: &["entity", "photo"],
+        name: "photos.stamp",
+        shape: Shape::ByKey,
+        sql: "SELECT self_id, writes FROM vault WHERE id = 1",
+        params: &[],
+        reads: &["vault"],
         across: &[],
-        bound: DEFAULT_PAGE,
-        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(Stamp {
+            owner: id(row, "self_id")?,
+            writes: row.get("writes")?,
+        })
+    },
+);
+
+/// Every photo of one list, in the Library's order: the oldest moment first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ordered {
+    pub ids: Vec<String>,
+    pub videos: usize,
+}
+
+impl Ordered {
+    /// Both columns gather the same rows in the same walk: 16 bytes of id each, and the moments.
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        let bad = |column: &str| {
+            rusqlite::Error::InvalidColumnType(0, column.to_owned(), rusqlite::types::Type::Text)
+        };
+        let ids = match row.get_ref("ids")? {
+            rusqlite::types::ValueRef::Text(bytes) | rusqlite::types::ValueRef::Blob(bytes) => {
+                bytes
+            }
+            _ => &[],
+        };
+        let moments: Option<String> = row.get("moments")?;
+        let mut photos = moments
+            .iter()
+            .flat_map(|moments| moments.split(','))
+            .zip(ids.chunks(16))
+            .map(|(at, id)| at.parse::<i64>().map(|at| (at, id)))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| bad("moments"))?;
+        if photos.len() * 16 != ids.len()
+            || usize::try_from(row.get::<_, i64>("count")?) != Ok(photos.len())
+        {
+            return Err(bad("ids"));
+        }
+        photos.sort_unstable();
+        let ids = photos
+            .into_iter()
+            .map(|(_, id)| centraid_vault::id::format_id_bytes(id).map_err(|_| bad("ids")))
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Self {
+            ids,
+            videos: usize::try_from(row.get::<_, i64>("videos")?).unwrap_or(0),
+        })
+    }
+}
+
+/// Membership and the moment taken live in different tables, so no index holds a list's order: one
+/// statement names the photos and when each was taken, and [`Ordered`] sorts them.
+macro_rules! ordered {
+    ($name:literal, $from:literal, $params:expr, $reads:expr) => {
+        read(
+            ReadDecl {
+                name: $name,
+                shape: Shape::Aggregate,
+                sql: concat!(
+                    "SELECT count(*) AS count, group_concat(p.id, '') AS ids, \
+                            group_concat(p.effective_at) AS moments, \
+                            coalesce(sum(p.form = 'video'), 0) AS videos ",
+                    $from,
+                    " AND e.parent_id IS NULL AND e.deleted_at IS NULL"
+                ),
+                params: $params,
+                reads: $reads,
+                across: &[],
+                bound: 1,
+                cursor: &[],
+            },
+            Ordered::of,
+        )
+    };
+}
+
+pub const STARRED_ORDER: Read<Ordered> = ordered!(
+    "photos.starred_order",
+    "FROM entity e INDEXED BY entity_starred JOIN photo p ON p.id = e.id \
+     WHERE e.kind = 'photo' AND e.starred_at IS NOT NULL AND e.archived_at IS NULL",
+    &[],
+    &["entity", "photo"]
+);
+
+pub const ARCHIVED_ORDER: Read<Ordered> = ordered!(
+    "photos.archived_order",
+    "FROM entity e INDEXED BY entity_archived JOIN photo p ON p.id = e.id \
+     WHERE e.kind = 'photo' AND e.archived_at IS NOT NULL",
+    &[],
+    &["entity", "photo"]
+);
+
+pub const VIDEO_ORDER: Read<Ordered> = ordered!(
+    "photos.video_order",
+    "FROM photo p INDEXED BY photo_by_form CROSS JOIN entity e ON e.id = p.id \
+     WHERE p.form = 'video' AND e.archived_at IS NULL",
+    &[],
+    &["entity", "photo"]
+);
+
+pub const UNPLACED_ORDER: Read<Ordered> = ordered!(
+    "photos.unplaced_order",
+    "FROM entity e INDEXED BY entity_live_kind JOIN photo p ON p.id = e.id \
+     WHERE e.kind = 'photo' AND e.archived_at IS NULL AND p.place_id IS NULL",
+    &[],
+    &["entity", "photo"]
+);
+
+pub const ALBUM_ORDER: Read<Ordered> = ordered!(
+    "photos.album_order",
+    "FROM edge x CROSS JOIN entity e ON e.id = x.to_id CROSS JOIN photo p ON p.id = e.id \
+     WHERE x.from_id = :album AND x.rel = 'contains'",
+    &[param("album", ParamTy::Id)],
+    &["edge", "entity", "photo"]
+);
+
+pub const PLACE_ORDER: Read<Ordered> = ordered!(
+    "photos.place_order",
+    "FROM photo p INDEXED BY photo_by_place CROSS JOIN entity e ON e.id = p.id \
+     WHERE p.place_id = :place",
+    &[param("place", ParamTy::Id)],
+    &["entity", "photo"]
+);
+
+pub const TAG_ORDER: Read<Ordered> = ordered!(
+    "photos.tag_order",
+    "FROM edge x INDEXED BY edge_reverse CROSS JOIN entity e ON e.id = x.from_id \
+     CROSS JOIN photo p ON p.id = e.id \
+     WHERE x.to_id = :tag AND x.rel = 'tagged'",
+    &[param("tag", ParamTy::Id)],
+    &["edge", "entity", "photo"]
+);
+
+/// The tiles of up to [`TILES_AT_ONCE`] photos named by id, in no order of their own. An id left
+/// empty names nothing.
+pub const TILES: Read<PhotoTile> = read(
+    ReadDecl {
+        name: "photos.tiles",
+        shape: Shape::BoundedChild,
+        sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
+              FROM photo p CROSS JOIN entity e ON e.id = p.id \
+              WHERE p.id IN (:i0, :i1, :i2, :i3, :i4, :i5, :i6, :i7, :i8, :i9, \
+                             :i10, :i11, :i12, :i13, :i14, :i15, :i16, :i17, :i18, :i19, \
+                             :i20, :i21, :i22, :i23, :i24, :i25, :i26, :i27, :i28, :i29, \
+                             :i30, :i31, :i32, :i33, :i34, :i35, :i36, :i37, :i38, :i39, \
+                             :i40, :i41, :i42, :i43, :i44, :i45, :i46, :i47, :i48, :i49) \
+                AND e.parent_id IS NULL AND e.deleted_at IS NULL LIMIT 51",
+        params: &[
+            param("i0", ParamTy::OptId),
+            param("i1", ParamTy::OptId),
+            param("i2", ParamTy::OptId),
+            param("i3", ParamTy::OptId),
+            param("i4", ParamTy::OptId),
+            param("i5", ParamTy::OptId),
+            param("i6", ParamTy::OptId),
+            param("i7", ParamTy::OptId),
+            param("i8", ParamTy::OptId),
+            param("i9", ParamTy::OptId),
+            param("i10", ParamTy::OptId),
+            param("i11", ParamTy::OptId),
+            param("i12", ParamTy::OptId),
+            param("i13", ParamTy::OptId),
+            param("i14", ParamTy::OptId),
+            param("i15", ParamTy::OptId),
+            param("i16", ParamTy::OptId),
+            param("i17", ParamTy::OptId),
+            param("i18", ParamTy::OptId),
+            param("i19", ParamTy::OptId),
+            param("i20", ParamTy::OptId),
+            param("i21", ParamTy::OptId),
+            param("i22", ParamTy::OptId),
+            param("i23", ParamTy::OptId),
+            param("i24", ParamTy::OptId),
+            param("i25", ParamTy::OptId),
+            param("i26", ParamTy::OptId),
+            param("i27", ParamTy::OptId),
+            param("i28", ParamTy::OptId),
+            param("i29", ParamTy::OptId),
+            param("i30", ParamTy::OptId),
+            param("i31", ParamTy::OptId),
+            param("i32", ParamTy::OptId),
+            param("i33", ParamTy::OptId),
+            param("i34", ParamTy::OptId),
+            param("i35", ParamTy::OptId),
+            param("i36", ParamTy::OptId),
+            param("i37", ParamTy::OptId),
+            param("i38", ParamTy::OptId),
+            param("i39", ParamTy::OptId),
+            param("i40", ParamTy::OptId),
+            param("i41", ParamTy::OptId),
+            param("i42", ParamTy::OptId),
+            param("i43", ParamTy::OptId),
+            param("i44", ParamTy::OptId),
+            param("i45", ParamTy::OptId),
+            param("i46", ParamTy::OptId),
+            param("i47", ParamTy::OptId),
+            param("i48", ParamTy::OptId),
+            param("i49", ParamTy::OptId),
+        ],
+        reads: &["photo", "entity"],
+        across: &[],
+        bound: TILES_AT_ONCE,
+        cursor: &[],
     },
     PhotoTile::of,
 );
 
-pub const STARRED: Read<PhotoTile> = read(
-    ReadDecl {
-        name: "photos.starred",
-        shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, e.starred_at AS at, 1 AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
-              FROM entity e JOIN photo p ON p.id = e.id \
-              WHERE e.kind = 'photo' AND e.starred_at IS NOT NULL AND e.archived_at IS NULL \
-                AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-                AND (e.starred_at, e.id) < (:a, :b) \
-              ORDER BY e.starred_at DESC, e.id DESC LIMIT :n",
-        params: &[],
-        reads: &["entity", "photo"],
-        across: &[],
-        bound: DEFAULT_PAGE,
-        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
-    },
-    PhotoTile::of,
-);
+pub const TILES_AT_ONCE: usize = 50;
 
-/// The Archived shelf (O-7): library photos the member archived, the latest archived first.
-pub const ARCHIVED: Read<PhotoTile> = read(
-    ReadDecl {
-        name: "photos.archived",
-        shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, e.archived_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
-              FROM entity e INDEXED BY entity_archived JOIN photo p ON p.id = e.id \
-              WHERE e.kind = 'photo' AND e.archived_at IS NOT NULL \
-                AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-                AND (e.archived_at, e.id) < (:a, :b) \
-              ORDER BY e.archived_at DESC, e.id DESC LIMIT :n",
-        params: &[],
-        reads: &["entity", "photo"],
-        across: &[],
-        bound: DEFAULT_PAGE,
-        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
-    },
-    PhotoTile::of,
-);
+const TILE_SLOTS: [&str; TILES_AT_ONCE] = [
+    "i0", "i1", "i2", "i3", "i4", "i5", "i6", "i7", "i8", "i9", "i10", "i11", "i12", "i13", "i14",
+    "i15", "i16", "i17", "i18", "i19", "i20", "i21", "i22", "i23", "i24", "i25", "i26", "i27",
+    "i28", "i29", "i30", "i31", "i32", "i33", "i34", "i35", "i36", "i37", "i38", "i39", "i40",
+    "i41", "i42", "i43", "i44", "i45", "i46", "i47", "i48", "i49",
+];
+
+/// The arguments of [`TILES`] for up to [`TILES_AT_ONCE`] photos.
+#[must_use]
+pub fn tiles_of(ids: &[String]) -> Args {
+    TILE_SLOTS
+        .iter()
+        .enumerate()
+        .fold(Args::new(), |args, (at, slot)| {
+            args.text(slot, ids.get(at).map_or("", String::as_str))
+        })
+}
 
 pub const BY_ID: Read<PhotoDetail> = read(
     ReadDecl {
@@ -599,7 +800,7 @@ pub const BURST: Read<PhotoTile> = read(
         name: "photos.burst",
         shape: Shape::BoundedChild,
         sql: "SELECT p.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
               FROM photo p INDEXED BY photo_by_burst JOIN entity e ON e.id = p.id \
               WHERE p.burst = :burst AND e.parent_id IS NULL AND e.deleted_at IS NULL \
               ORDER BY p.effective_at ASC, p.id ASC \
@@ -616,39 +817,50 @@ pub const BURST: Read<PhotoTile> = read(
 pub const ALBUMS: Read<AlbumRow> = read(
     ReadDecl {
         name: "photos.albums",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.id, e.title, c.cover_photo_id AS cover, c.color, c.icon \
               FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
-              WHERE c.kind = 'album' AND e.deleted_at IS NULL \
-              ORDER BY c.id ASC LIMIT 101",
+              WHERE c.kind = 'album' AND e.deleted_at IS NULL AND c.id > :after_id \
+              ORDER BY c.id ASC LIMIT :n",
         params: &[],
         reads: &["grouping", "entity"],
         across: &[],
-        bound: 100,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "after_id")],
     },
     AlbumRow::of,
 );
 
-/// The pinned shelves' counts for Collections: `starred`, `archived` and `video` library photos
-/// and `place`s.
-pub const SHELF_COUNTS: Read<Held> = read(
+/// One pinned shelf of Collections: how many it holds, and its newest photo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShelfCount {
+    pub kind: String,
+    pub count: i64,
+    pub cover: Option<String>,
+}
+
+/// The pinned shelves for Collections: `starred`, `archived` and `video` library photos, each with
+/// its newest as the cover, and how many `place`s there are.
+pub const SHELF_COUNTS: Read<ShelfCount> = read(
     ReadDecl {
         name: "photos.shelf_counts",
         shape: Shape::Aggregate,
-        sql: "SELECT 'starred' AS kind, count(*) AS count FROM entity INDEXED BY entity_starred \
-              JOIN photo p ON p.id = entity.id \
+        sql: "SELECT 'starred' AS kind, count(*) AS count, max(p.effective_at) AS newest, p.id AS cover \
+              FROM entity INDEXED BY entity_starred JOIN photo p ON p.id = entity.id \
               WHERE entity.kind = 'photo' AND entity.starred_at IS NOT NULL AND entity.archived_at IS NULL \
                 AND entity.parent_id IS NULL AND entity.deleted_at IS NULL \
-              UNION ALL SELECT 'archived', count(*) FROM entity INDEXED BY entity_archived \
+              UNION ALL SELECT 'archived', count(*), max(p.effective_at), p.id \
+                FROM entity INDEXED BY entity_archived \
                 JOIN photo p ON p.id = entity.id \
                 WHERE entity.kind = 'photo' AND entity.archived_at IS NOT NULL \
                   AND entity.parent_id IS NULL AND entity.deleted_at IS NULL \
-              UNION ALL SELECT 'video', count(*) FROM photo p INDEXED BY photo_by_form \
+              UNION ALL SELECT 'video', count(*), max(p.effective_at), p.id \
+                FROM photo p INDEXED BY photo_by_form \
                 JOIN entity e ON e.id = p.id \
                 WHERE p.form = 'video' AND e.archived_at IS NULL \
                   AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-              UNION ALL SELECT 'place', count(*) FROM entity INDEXED BY entity_by_title_nocase \
+              UNION ALL SELECT 'place', count(*), NULL, NULL \
+                FROM entity INDEXED BY entity_by_title_nocase \
                 WHERE kind = 'place' AND deleted_at IS NULL",
         params: &[],
         reads: &["entity", "photo"],
@@ -656,7 +868,13 @@ pub const SHELF_COUNTS: Read<Held> = read(
         bound: 4,
         cursor: &[],
     },
-    Held::of,
+    |row| {
+        Ok(ShelfCount {
+            kind: row.get("kind")?,
+            count: row.get("count")?,
+            cover: opt_id(row, "cover")?,
+        })
+    },
 );
 
 /// Each album's live library photos: how many, and the cover a shell can draw (a photo id: the
@@ -664,21 +882,21 @@ pub const SHELF_COUNTS: Read<Held> = read(
 pub const ALBUM_COUNTS: Read<AlbumTally> = read(
     ReadDecl {
         name: "photos.album_counts",
-        shape: Shape::Aggregate,
-        sql: "SELECT c.id AS album, count(*) AS count, \
-                     coalesce(max(CASE WHEN e.id = c.cover_photo_id THEN e.id END), max(e.id)) AS cover \
+        shape: Shape::PagedList,
+        sql: "SELECT c.id AS album, count(*) AS count, p.id AS cover, \
+                     max(CASE WHEN p.id = c.cover_photo_id THEN 9223372036854775807 ELSE p.effective_at END) AS newest \
               FROM grouping c INDEXED BY grouping_by_kind \
               CROSS JOIN edge x ON x.from_id = c.id AND x.rel = 'contains' \
               CROSS JOIN entity e ON e.id = x.to_id \
               CROSS JOIN photo p ON p.id = e.id \
               WHERE c.kind = 'album' AND e.kind = 'photo' \
-                AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-              GROUP BY c.id",
+                AND e.parent_id IS NULL AND e.deleted_at IS NULL AND c.id > :after_id \
+              GROUP BY c.id ORDER BY c.id ASC LIMIT :n",
         params: &[],
         reads: &["grouping", "edge", "entity", "photo"],
         across: &[],
-        bound: 100,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("album", "after_id")],
     },
     AlbumTally::of,
 );
@@ -687,87 +905,20 @@ pub const ALBUM_COUNTS: Read<AlbumTally> = read(
 pub const PHOTO_ALBUMS: Read<Titled> = read(
     ReadDecl {
         name: "photos.photo_albums",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.id AS id, e.title AS title \
               FROM edge x INDEXED BY edge_reverse \
               CROSS JOIN grouping c ON c.id = x.from_id CROSS JOIN entity e ON e.id = c.id \
               WHERE x.rel = 'contains' AND x.to_id = :id \
-                AND c.kind = 'album' AND e.deleted_at IS NULL \
-              ORDER BY x.from_id LIMIT 21",
+                AND c.kind = 'album' AND e.deleted_at IS NULL AND x.from_id > :after_id \
+              ORDER BY x.from_id LIMIT :n",
         params: &[param("id", ParamTy::Id)],
         reads: &["edge", "grouping", "entity"],
         across: &[],
-        bound: 20,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "after_id")],
     },
     Titled::of,
-);
-
-/// A live note written about one item: its title and its opening words.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AboutNote {
-    pub title: String,
-    pub body: String,
-}
-
-impl AboutNote {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self {
-            title: row.get("title")?,
-            body: row.get("body")?,
-        })
-    }
-}
-
-/// The live notes that are about one photo or hold it (an `about` or `attached` edge from the note),
-/// never a note that only mentions it: what a search says when a note's words are why the photo
-/// matched.
-pub const NOTES_ABOUT: Read<AboutNote> = read(
-    ReadDecl {
-        name: "photos.notes_about",
-        shape: Shape::BoundedChild,
-        sql: "SELECT title, body FROM ( \
-                SELECT e.title AS title, substr(n.body, 1, 600) AS body \
-                FROM edge x INDEXED BY edge_reverse \
-                CROSS JOIN entity e ON e.id = x.from_id CROSS JOIN note n ON n.id = e.id \
-                WHERE x.rel = 'about' AND x.to_id = :id \
-                  AND e.kind = 'note' AND e.deleted_at IS NULL \
-                ORDER BY x.from_id LIMIT 21 \
-              ) UNION ALL \
-              SELECT title, body FROM ( \
-                SELECT e.title AS title, substr(n.body, 1, 600) AS body \
-                FROM edge x INDEXED BY edge_reverse \
-                CROSS JOIN entity e ON e.id = x.from_id CROSS JOIN note n ON n.id = e.id \
-                WHERE x.rel = 'attached' AND x.to_id = :id \
-                  AND e.kind = 'note' AND e.deleted_at IS NULL \
-                ORDER BY x.from_id LIMIT 21 \
-              ) LIMIT 21",
-        params: &[param("id", ParamTy::Id)],
-        reads: &["edge", "entity", "note"],
-        across: &[],
-        bound: 20,
-        cursor: &[],
-    },
-    AboutNote::of,
-);
-
-pub const ALBUM_MEMBERS: Read<PhotoTile> = read(
-    ReadDecl {
-        name: "photos.album_members",
-        shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
-              FROM edge x JOIN entity e ON e.id = x.to_id JOIN photo p ON p.id = e.id \
-              WHERE x.from_id = :album AND x.rel = 'contains' AND e.kind = 'photo' \
-                AND e.parent_id IS NULL AND e.deleted_at IS NULL AND x.to_id < :after \
-              ORDER BY x.to_id DESC LIMIT :n",
-        params: &[param("album", ParamTy::Id)],
-        reads: &["edge", "entity", "photo"],
-        across: &[],
-        bound: DEFAULT_PAGE,
-        cursor: &[desc_id("id", "after")],
-    },
-    PhotoTile::of,
 );
 
 pub const PLACES: Read<PlaceRow> = read(
@@ -802,25 +953,6 @@ pub const PLACE_BY_ID: Read<PlaceRow> = read(
         cursor: &[],
     },
     PlaceRow::of,
-);
-
-pub const AT_PLACE_PHOTOS: Read<PhotoTile> = read(
-    ReadDecl {
-        name: "photos.at_place_photos",
-        shape: Shape::BoundedChild,
-        sql: "SELECT p.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
-              FROM photo p INDEXED BY photo_by_place JOIN entity e ON e.id = p.id \
-              WHERE p.place_id = :place AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-              ORDER BY p.effective_at DESC, p.id DESC \
-              LIMIT 51",
-        params: &[param("place", ParamTy::Id)],
-        reads: &["photo", "entity"],
-        across: &[],
-        bound: 50,
-        cursor: &[],
-    },
-    PhotoTile::of,
 );
 
 pub const AT_PLACE_EVENTS: Read<PlaceItem> = read(
@@ -883,7 +1015,7 @@ pub const PLACE_COUNTS: Read<PlaceTally> = read(
     ReadDecl {
         name: "photos.place_counts",
         shape: Shape::Aggregate,
-        sql: "SELECT pe.id AS place, count(*) AS count, max(p.id) AS cover \
+        sql: "SELECT pe.id AS place, count(*) AS count, max(p.effective_at) AS newest, p.id AS cover \
               FROM entity pe INDEXED BY entity_by_created \
               CROSS JOIN photo p INDEXED BY photo_by_place ON p.place_id = pe.id \
               CROSS JOIN entity e ON e.id = p.id \
@@ -903,7 +1035,7 @@ pub const PLACE_TALLY: Read<PlaceTally> = read(
     ReadDecl {
         name: "photos.place_tally",
         shape: Shape::Aggregate,
-        sql: "SELECT pe.id AS place, count(*) AS count, max(p.id) AS cover \
+        sql: "SELECT pe.id AS place, count(*) AS count, max(p.effective_at) AS newest, p.id AS cover \
               FROM entity pe \
               CROSS JOIN photo p INDEXED BY photo_by_place ON p.place_id = pe.id \
               CROSS JOIN entity e ON e.id = p.id \
@@ -935,26 +1067,6 @@ pub const UNPLACED_COUNT: Read<Count> = read(
         cursor: &[],
     },
     Count::of,
-);
-
-pub const UNPLACED: Read<PhotoTile> = read(
-    ReadDecl {
-        name: "photos.unplaced",
-        shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
-              FROM entity e JOIN photo p ON p.id = e.id \
-              WHERE e.kind = 'photo' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
-                AND e.archived_at IS NULL AND p.place_id IS NULL \
-                AND (e.created_at, e.id) < (:a, :b) \
-              ORDER BY e.created_at DESC, e.id DESC LIMIT :n",
-        params: &[],
-        reads: &["entity", "photo"],
-        across: &[],
-        bound: DEFAULT_PAGE,
-        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
-    },
-    PhotoTile::of,
 );
 
 /// The photos in trash with their files: what a delete forever asks the backup about.
@@ -1016,56 +1128,61 @@ pub const ROLL_GONE: Read<RollGone> = read(
     RollGone::of,
 );
 
-pub const TRASH_KIND: Read<String> = read(
+pub const TRASH: Read<Trashed> = read(
     ReadDecl {
-        name: "photos.trash_kind",
-        shape: Shape::ByKey,
-        sql: "SELECT kind FROM entity WHERE id=:id AND deleted_at IS NOT NULL AND trashed_by IS NULL \
-              AND kind IN ('photo','album','place')",
-        params: &[param("id", ParamTy::Id)],
+        name: "photos.trash",
+        shape: Shape::PagedList,
+        sql: concat!(
+            "SELECT t.id, t.kind, t.title, t.deleted_at, t.purge_at, t.n, ",
+            super::went_sql!(),
+            " FROM entity t INDEXED BY entity_trashed \
+              WHERE t.deleted_at IS NOT NULL AND t.trashed_by IS NULL \
+                AND t.kind IN ('photo', 'album', 'place') AND (t.deleted_at, t.n) > (:a, :b) \
+              ORDER BY t.deleted_at, t.n LIMIT :n"
+        ),
+        params: &[],
         reads: &["entity"],
         across: &[],
-        bound: 1,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_int("deleted_at", "a"), asc_int("n", "b")],
     },
-    |row| row.get("kind"),
+    Trashed::of,
 );
-
-pub const TRASH: Read<Trashed> = trash!("photos.trash", "'photo', 'album', 'place'");
 
 pub const READS: &[ReadDecl] = &[
     ROLL_GONE.decl,
+    STAMP.decl,
+    STARRED_ORDER.decl,
+    ARCHIVED_ORDER.decl,
+    VIDEO_ORDER.decl,
+    UNPLACED_ORDER.decl,
+    ALBUM_ORDER.decl,
+    PLACE_ORDER.decl,
+    TAG_ORDER.decl,
+    TILES.decl,
     LIBRARY.decl,
     LIBRARY_GRID.decl,
     LIBRARY_STRIP.decl,
     LIBRARY_JUMP.decl,
-    TAKEN_COUNT.decl,
+    LIBRARY_COUNT.decl,
     BY_TAKEN.decl,
     TAKEN_BETWEEN.decl,
-    BY_FORM.decl,
-    STARRED.decl,
-    ARCHIVED.decl,
     BY_ID.decl,
     BURST.decl,
     ALBUMS.decl,
     SHELF_COUNTS.decl,
     ALBUM_COUNTS.decl,
     PHOTO_ALBUMS.decl,
-    NOTES_ABOUT.decl,
-    ALBUM_MEMBERS.decl,
     PLACES.decl,
     PLACE_BY_ID.decl,
-    AT_PLACE_PHOTOS.decl,
     AT_PLACE_EVENTS.decl,
     AT_PLACE_WORKOUTS.decl,
     AT_PLACE_TOUCHES.decl,
     PLACE_COUNTS.decl,
     PLACE_TALLY.decl,
     UNPLACED_COUNT.decl,
-    UNPLACED.decl,
     TRASHED_BY_ID.decl,
     TRASH_PHOTOS.decl,
-    TRASH_KIND.decl,
     TRASH.decl,
 ];
 

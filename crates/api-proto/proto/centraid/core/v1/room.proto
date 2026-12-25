@@ -65,6 +65,9 @@ message Room {
   string foot_note = 63;
   // The caption leads in bold and the note follows it, both above the foot button (the album picker's count).
   bool foot_intro = 65;
+  // The page says how long ago something was, so it grows old while it stands: a shell that has it
+  // in front, with Centraid open, sends `RoomMinute` when it comes to the front and each minute after.
+  bool tells_time = 66;
   reserved 64;
   reserved "plain_page";
 }
@@ -211,38 +214,33 @@ message RoomStatusLine {
   reserved 7;
 }
 
+// What a search is doing ("Searching…", "Including results for …") is the header's subtitle.
 message RoomSearch {
+  reserved 5, 10;
+  reserved "corrected", "feedback";
   bool open = 1;
   string selector_id = 2;
   string term = 3;
   string placeholder = 4;
-  string corrected = 5;
   string close_selector_id = 6;
   repeated RoomRow containers = 7;
   RoomRow ask = 8;
   // Highest shell text-change seq Rust has accepted for this search input.
   uint64 accepted_seq = 9;
-  string feedback = 10;
   string scope_label = 11;
   repeated RoomRow recent = 12;
   // Keep the text as typed: no automatic capital on its first letter.
   bool verbatim = 13;
 }
 
+// While the member selects, the header holds the count ("Select items", then "3 selected"), "…" and Done.
 message RoomSelection {
-  reserved 4;
-  reserved "select_all_selector_id";
+  reserved 2, 4, 7, 8;
+  reserved "label", "select_all_selector_id", "more", "icon_bar";
   bool on = 1;
-  string label = 2;
   uint32 count = 3;
   string done_selector_id = 5;
   repeated RoomMenuItem actions = 6;
-  // The "…" beside Done: Select all.
-  RoomMenu more = 7;
-  // An icon toolbar at the foot (Photos): the first action in a circle at the leading edge, `label`
-  // centred, the last action in a circle at the trailing edge. `more` ("…") and Done stay in the
-  // header.
-  bool icon_bar = 8;
 }
 
 message RoomPlace {
@@ -254,8 +252,8 @@ message RoomPlace {
 }
 
 message RoomBlock {
-  reserved 14, 19;
-  reserved "glance";
+  reserved 14, 19, 21, 22, 87;
+  reserved "glance", "linked", "mentioned_in", "steps";
   oneof kind {
     RoomHero hero = 1;
     RoomSection section = 2;
@@ -275,8 +273,6 @@ message RoomBlock {
     RoomConfirm confirm = 16;
     RoomMenu menu = 17;
     RoomAttachments attachments = 20;
-    RoomLinked linked = 21;
-    RoomMentionedIn mentioned_in = 22;
     RoomSays says = 23;
     RoomEarlierVersions earlier_versions = 24;
     RoomOrigin origin = 25;
@@ -297,7 +293,6 @@ message RoomBlock {
     RoomActions actions = 84;
     RoomSetup setup = 85;
     RoomBanner banner = 86;
-    RoomSteps steps = 87;
   }
 }
 
@@ -307,25 +302,18 @@ message RoomBanner {
   string title = 1;
   string body = 2;
   // WARNING draws the band in amber, with `icon` before the title (an export's unencrypted notice).
+  // NEUTRAL draws a plain card: `title` is one sentence and `action` a key at its end (access off).
   RoomTone tone = 3;
   string icon = 4;
-}
-
-// THE STEPS OF A FIRST USE ("Step 1 of 2"): one short pill for each step, the first `reached` of them
-// filled, and the words after them.
-message RoomSteps {
-  uint32 total = 1;
-  uint32 reached = 2;
-  string label = 3;
+  RoomAction action = 5;
 }
 
 // A NOTIFICATION AS THE PHONE WOULD SHOW IT (the notification settings' samples): the app's tile,
 // the source line ("Centraid · now"), the title in bold and the body.
 message RoomNotice {
   string selector_id = 1;
-  // The app whose tile it wears (its hue), and the tile's icon.
-  string app_id = 2;
-  string icon = 3;
+  reserved 2, 3;
+  reserved "app_id", "icon";
   string source = 4;
   string title = 5;
   string body = 6;
@@ -674,10 +662,11 @@ message RoomLockerCode {
   string code = 2;
   uint32 seconds_left = 3;
   uint32 period_seconds = 4;
-  string copy_label = 5;
+  reserved 5;
+  reserved "copy_label";
   string copy_selector_id = 6;
   string refresh_selector_id = 7;
-  // Spoken as is: "Verification code 4 8 2 9 1 3, 17 seconds left".
+  // Spoken as is: "One-time code 4 8 2 9 1 3, 17 seconds left".
   string a11y_label = 8;
 }
 
@@ -693,6 +682,8 @@ message RoomActions {
   bool toolbar = 4;
   // White keys of equal width in one row, each with its glyph in the app's tint, stacked at the largest text (the editor's Rotate, Flip, Reset).
   bool keys = 5;
+  // Things to pick from: round chips as wide as their words, wrapping onto further lines, the chosen one (`primary`) filled.
+  bool wrap = 6;
 }
 
 message RoomAction {
@@ -716,7 +707,8 @@ message RoomChip {
   RoomTone tone = 2;
   string remove_selector_id = 3;
   // A glyph the chat thread draws before the label when the chip is a message's status line
-  // ("Stop" for Stopped, "AlertCircle" for Did not finish); empty for a plain chip.
+  // ("Stop" for Stopped, "AlertCircle" for Did not finish), and "Plus" on a tag that a tap would
+  // add; empty for a plain chip.
   string icon = 4;
   // A tap on the chip itself ("Add a tag"). Empty: the chip is not a key.
   string selector_id = 5;
@@ -764,15 +756,17 @@ message RoomFilterMenu {
   // The filters, drawn as an option sheet titled `filters.title` and opened from the menu's item marked
   // `opens_filters`, or by the funnel itself when `menu` has no sections. Absent when the page has none.
   RoomMenu filters = 5;
+  // The filter sheet's key ("Show 12"). It and the X close the sheet on the phone and send nothing.
+  string show_label = 6;
 }
 
 message RoomGlyph {
   string icon = 1;
   string hue_key = 2;
-  // A tinted round mark: the hue's wash behind a glyph in the hue (Money's categories).
+  // The hue's wash behind a glyph in the hue (Money's categories).
   bool tinted = 60;
-  // A solid hue tile with the glyph in white (a trashed row's mark).
-  bool filled = 61;
+  reserved 61;
+  reserved "filled";
   // The brand mark with some rooms lit, drawn in place of `icon` (Welcome's rows, the setup card).
   CourtyardMark mark = 62;
 }
@@ -795,14 +789,15 @@ message CourtyardMark {
   uint32 half = 6;
 }
 
-// Home's day-one card: the courtyard mark and the next step ("Next: Connect your apps · 1 of 4"). Drawn
-// only while day one lasts; a tap sends `selector_id`, which opens the "Your courtyard" sheet.
+// Home's day-one card: the next step ("Next: Connect your apps") and how far the member is ("1 of 4 set
+// up"). Drawn only while day one lasts, without the courtyard mark, which stands beside the vault's name
+// right above it; a tap sends `selector_id`, which opens the "Finish setting up" sheet.
 message RoomSetup {
   string title = 1;
   string body = 2;
-  CourtyardMark mark = 3;
-  reserved 4, 5, 6;
+  reserved 3, 4, 5, 6;
   string selector_id = 7;
+  string progress = 8;
 }
 
 message RoomThumb {
@@ -949,6 +944,13 @@ message RoomRow {
   bool title_strong = 88;
   // The runs of `meta` drawn strong, in UTF-16 units: the matched words of a search result's reason ("Photo · In Lisbon").
   repeated RoomHighlight meta_highlights = 89;
+  // A plan bar under the row: how far along, in basis points of the plan (past 10000 draws full).
+  optional uint32 bar_bp = 90;
+  // Words after `trailing`, drawn as meta on its line ("of ₹23,200").
+  string trailing_rest = 91;
+  // A trailing Link key that joins the row's item to the page's own; the label is what a screen reader says.
+  string link_selector_id = 96;
+  string link_label = 97;
 }
 
 message RoomSection {
@@ -957,9 +959,12 @@ message RoomSection {
   string count_label = 3;
   RoomAction trailing = 4;
   repeated RoomBlock blocks = 5;
+  // Set while more rows follow. The shell taps it once when the end nears; each page has its own.
   string next_page_selector_id = 6;
+  // The line said when the next page could not be read: the shell waits for a tap on it, and never asks again by itself.
+  string next_page_failed = 67;
   RoomSectionStyle style = 19;
-  // An app's results on Search: the heading in the app's colour, in words, not small caps.
+  // An app's results on Search: the heading in the app's colour, in words.
   string hue_key = 50;
   // The heading is an index letter: the page draws a trailing rail of the letters and a tap or drag on it scrolls to that section (People's A to Z).
   bool rail = 60;
@@ -967,14 +972,19 @@ message RoomSection {
   RoomTone tone = 61;
   // Held at the foot of the page, above the keyboard and the system bar.
   bool pinned = 62;
-  // A second heading key after `trailing`: "2 completed  Show · Clear".
-  RoomAction trailing_after = 63;
+  reserved 63;
+  reserved "trailing_after";
+  // Three dots at the heading's end: what can be done with the section itself (Rename, Remove section).
+  RoomMenu menu = 69;
   // A glyph before the heading.
   string icon = 64;
   // The app whose colour draws the glyph before the heading; empty draws it in the heading's ink.
   string icon_hue_key = 65;
   // A hairline across the top of a pinned section: the foot of an earlier-version page.
   bool ruled = 66;
+  // Its blocks stand in one card under the heading, the member's own words as well as rows, and
+  // rows under an app's coloured heading, which are a bare list without this.
+  bool grouped = 68;
 }
 
 // How a section's heading reads. UNSPECIFIED: the group heading, a sentence in ink. TITLE: a page heading in
@@ -1030,6 +1040,10 @@ message RoomFact {
   string reveal_selector_id = 7;
   // A quiet line under the value (what an export's "What leaves" includes).
   string note = 8;
+  // The value's colour (a Due that has passed).
+  RoomTone tone = 9;
+  // Differs from the live record: the row is tinted and `note` says what it is now.
+  bool changed = 10;
 }
 
 message RoomFacts {
@@ -1037,7 +1051,7 @@ message RoomFacts {
   // A card of attributes: each fact on one line, its label leading and its value trailing as meta.
   // A fact with an open action and no value is a link line. Otherwise the label sits over the value.
   bool inline = 60;
-  // Each line's copy, reveal and hide controls are text keys with these labels, not glyphs (Locker).
+  // Each line's copy, reveal and hide controls are text keys with these labels, not glyphs (Chat's Locker answer).
   string copy_label = 61;
   string reveal_label = 62;
   string hide_label = 63;
@@ -1063,6 +1077,8 @@ enum RoomChoiceStyle {
   ROOM_CHOICE_STYLE_LINK = 62;
   // Rows with a radio circle leading each option, the chosen one filled (the custom repeat's end).
   ROOM_CHOICE_STYLE_RADIO = 63;
+  // Weekdays: equal round keys across the whole width, each drawn as its label's first letter.
+  ROOM_CHOICE_STYLE_DAYS = 64;
 }
 
 message RoomChoice {
@@ -1077,6 +1093,8 @@ message RoomChoice {
   bool carded = 7;
   // The chosen segment reads in the app's tint rather than ink (the editor's crop ratio).
   bool tinted = 8;
+  // A segmented track whose `label` is only what a screen reader says.
+  bool label_hidden = 9;
 }
 
 enum RoomTextKind {
@@ -1109,6 +1127,8 @@ message RoomText {
   bool row = 9;
   // A paragraph that starts as one line and grows (a photo's caption), not the three-line box.
   bool compact = 10;
+  // The paragraph's box keeps this many lines and its text scrolls inside, so nothing under it moves.
+  uint32 lines = 11;
 }
 
 message RoomMoney {
@@ -1134,11 +1154,10 @@ message RoomMoment {
   string zone = 3;
   string display = 4;
   bool clearable = 5;
-  // Drawn as chips under the label (a reminder's Due): the day and the time, each a key that
-  // opens its picker. `day_label` and `time_label` are the words on them.
-  bool chips = 6;
-  string day_label = 7;
-  string time_label = 8;
+  // The words on the day's and the time's own keys, at the end of the row. `display` is the whole
+  // moment as it is spoken, or what the row says while it holds none.
+  string day_label = 6;
+  string time_label = 7;
 }
 
 message RoomToggle {
@@ -1158,12 +1177,21 @@ message RoomFilePick {
   string clear_selector_id = 2;
 }
 
+// A secret being entered. What the member types is never sent back: the shell hides and shows its own text.
 message RoomSecret {
-  bool masked = 1;
+  reserved 1, 3;
+  // Empty, or text Rust put in the field itself (a drawn password), until the member types over it.
   string value = 2;
-  string reveal_selector_id = 3;
-  // Highest write-only text-change seq Rust has accepted; never contains secret text.
+  // Highest text-change seq Rust has accepted.
   uint64 accepted_seq = 4;
+  // Rises with each `value`: the shell takes a value once.
+  uint64 rev = 5;
+  // `value` is shown as it arrives.
+  bool shown = 6;
+  // The field holds several lines and shows them while they are typed.
+  bool lines = 7;
+  // Takes the saved secret away; empty when none is saved.
+  string clear_selector_id = 8;
 }
 
 message RoomField {
@@ -1173,8 +1201,8 @@ message RoomField {
   string error = 4;
   bool required = 5;
   bool focused = 6;
-  // A line under the field while it holds text: what Save will do with it ("Review before adding ·
-  // due Friday"), the version it writes. `hint` is the placeholder of an empty field.
+  // A line under the field while it holds text: what was read from it ("Tomorrow 9 AM, from
+  // “tomorrow 9am”"), the version it writes. `hint` is the placeholder of an empty field.
   string note = 60;
   // A trailing (i) key beside the field that opens what is being typed in full; `info_label` is spoken.
   string info_selector_id = 61;
@@ -1199,7 +1227,9 @@ message RoomField {
   RoomGlyph icon = 66;
   // The field opens a new card.
   bool starts_group = 67;
-  // A small action drawn inside the field at its trailing edge (Money's target "Use average").
+  // A small action drawn inside the field at its trailing edge (Money's target "Use average"). A text
+  // field that has a `note` too draws both as one line under its card, the note in body colour and
+  // the action in bold ("“Travel” already exists.", "Use it").
   RoomAction accessory = 68;
   // The record's own title (a task, an event): drawn larger and bold. Every other field is plain.
   bool title = 69;
@@ -1218,6 +1248,9 @@ message RoomRepeat {
   string label = 2;
   repeated RoomFieldGroup rows = 3;
   RoomAction add = 4;
+  // One line under the rows: what they still need as a whole ("Left to split: ₹120").
+  string note = 5;
+  RoomTone note_tone = 6;
 }
 
 enum RoomAutosavePhase {
@@ -1260,6 +1293,8 @@ message RoomForm {
   }
   // The first `lead` fields stand before the repeats, the rest after them; 0 puts every field first.
   uint32 lead = 5;
+  // Every value stands under its small label, pickers and dates too, and an amount is the large figure.
+  bool stacked = 6;
 }
 
 message RoomFigure {
@@ -1287,7 +1322,7 @@ message RoomFigure {
   repeated RoomShare segments = 23;
   // The value is drawn in the monospace face (an amount on a bank's own terms).
   bool mono = 24;
-  // No card around the figure: it sits on the page, its label in small caps (Health's metric).
+  // No card around the figure: it sits on the page, its label over it (Health's metric).
   bool bare = 25;
   // One more line under the caption, in its own tone ("1,100 above your typical day" in green).
   string note = 26;
@@ -1324,7 +1359,8 @@ message RoomProse {
   repeated RoomRichLine rich = 3;
   // A mark leading the text in a card of its own (Health's Highlights); `rich` carries a bold span.
   RoomMark mark = 5;
-  // A tap on the words opens them for editing in place (a text document's page). Empty: read only.
+  // A tap on the words opens them for editing in place (a text document's page), sent as
+  // `RoomProseTapped`, or as a plain tap when the place is not known. Empty: read only.
   string edit_selector_id = 6;
   // A footer count, centred under its list.
   bool centred = 7;
@@ -1336,6 +1372,8 @@ message RoomProse {
   bool strong = 10;
   // The line centred in a white card where a preview would be (a document not on this phone yet).
   bool carded = 11;
+  // With `quiet`: the small note under a section's heading. With `rich`: its lines in that size and ink.
+  bool small = 12;
 }
 
 enum RoomRichLineKind {
@@ -1431,8 +1469,8 @@ message RoomEmpty {
   string title = 2;
   string body = 3;
   RoomAction action = 4;
-  // The way to add by hand, drawn under the action.
-  string hint = 5;
+  // The other way to start, a plain key under `action` ("New transaction" under Import statement).
+  RoomAction also = 5;
 }
 
 message RoomWall {
@@ -1512,11 +1550,14 @@ message RoomWidget {
   RoomGlyph glyph = 9;
   // The finished sentence a screen reader speaks for the whole widget.
   string a11y_label = 10;
-  // Where a tap goes: the app, or the import or settings door when it has nothing to show.
+  // Where a tap goes: always the app.
   string selector_id = 11;
   // The app holds something of the member's even though the widget has nothing to show now, so
   // `invite` is a quiet line and not an invitation to import.
   bool holds = 12;
+  // The card's own small key, "Open Settings", when the phone refuses the app what it reads: the
+  // one tap on the card that does not open the app.
+  RoomAction settings = 13;
   oneof face {
     RoomWidgetDay day = 20;
     RoomWidgetChecklist checklist = 21;
@@ -1526,15 +1567,16 @@ message RoomWidget {
   }
 }
 
-// Today: up to two of the events still to come, the day as the grey line, and what else there is.
-// An empty calendar keeps its grey line and carries `RoomWidget.invite`.
+// Today: up to two of the events still to come, the day as the grey line, and what else there is. With
+// none left it holds the next event, its day in `span` ("Tomorrow 9:00 AM"). Reminders draws the same on
+// a day that owes nothing. An empty calendar keeps its grey line and carries `RoomWidget.invite`.
 message RoomWidgetDay {
   reserved 1, 2;
   reserved "weekday", "day_of_month";
   repeated RoomWidgetEvent events = 3;
   // The grey line: the day, "Wed 2 Dec", and when more events follow, "Wed 2 Dec · 2 more".
   string foot = 4;
-  // Said in place of the events when none are left: "No events today", "No more events today".
+  // Said in place of the events when none is coming: "Nothing coming up".
   string nothing = 5;
 }
 
@@ -1592,15 +1634,19 @@ message RoomTrashRow {
   RoomMark mark = 3;
   string restore_selector_id = 4;
   string purge_selector_id = 5;
+  // Opens the item read-only.
   string selector_id = 6;
+  // What a holder is and took with it ("Notebook, 6 notes"), above the date.
+  string detail = 7;
 }
 
 message RoomTrash {
   string heading = 1;
-  string retention = 2;
+  reserved 2;
   repeated RoomTrashRow rows = 3;
   RoomAction empty_trash = 4;
   string next_page_selector_id = 5;
+  string next_page_failed = 6;
 }
 
 enum RoomConfirmClass {
@@ -1623,25 +1669,12 @@ message RoomConfirm {
 }
 
 message RoomAttachments {
+  reserved 4, 5;
+  reserved "next_page_selector_id", "empty";
   string heading = 1;
   repeated RoomRow items = 2;
+  // The card's last row, "Add attachment", opens this.
   RoomMenu add = 3;
-  string next_page_selector_id = 4;
-  // The one quiet line when nothing is attached.
-  string empty = 5;
-}
-
-message RoomLinked {
-  reserved 3;
-  string heading = 1;
-  repeated RoomRow items = 2;
-  string next_page_selector_id = 4;
-}
-
-message RoomMentionedIn {
-  string heading = 1;
-  repeated RoomRow items = 2;
-  string next_page_selector_id = 3;
 }
 
 enum RoomSaysSource {
@@ -1683,6 +1716,9 @@ message RoomCategoryGrid {
   reserved 2, 20;
   reserved "bar", "card";
   repeated RoomCategoryTile tiles = 1;
+  // An app's mark over one word, four to a row, with no counts (Home's Add). At the largest text the
+  // tiles are the rows of one list.
+  bool choices = 3;
 }
 
 message RoomCategoryTile {
@@ -1757,34 +1793,26 @@ message RoomCalendarDay {
 }
 
 message RoomCalendarGrid {
+  reserved 7, 11, 12, 15, 16, 18, 20;
   RoomCalendarView view = 1;
   string anchor_day = 2;
   repeated RoomCalendarDay days = 3;
   uint32 now_minute = 4;
+  // One period back and on: a sideways swipe, and the screen reader's Previous and Next actions.
   string prev_selector_id = 5;
   string next_selector_id = 6;
-  string today_selector_id = 7;
   string create_selector_id = 8;
   // Finished weekday initials in column order: the Month grid's header row.
   repeated string weekday_header = 9;
   // The anchor's week, from the region's first weekday: Day's week strip. Week's own `days` carry their initials.
   repeated RoomCalendarDay strip = 10;
-  // Month, Year and List: the view pill ("Month") and its menu, beside previous and next.
-  string view_label = 11;
-  RoomMenu view_menu = 12;
   string prev_label = 13;
   string next_label = 14;
-  // List: where the window starts ("From today"), and the sentence when it holds nothing.
-  string range_label = 15;
-  string empty_line = 16;
   string all_day_label = 17;
-  string today_label = 18;
-  // Day on today: the reminders already due, oldest first ("3 days ago"), under their heading ("Overdue 3").
+  // Day on today: how many reminders are already due, as one line that opens Today's page.
   string overdue_label = 19;
-  repeated RoomCalendarItem overdue = 20;
   // The ISO weekday (1 Monday … 7 Sunday) every week in this grid starts on: Year's blank leading cells.
   uint32 first_weekday = 21;
-  // The Overdue heading opens Today's page.
   string overdue_selector_id = 22;
 }
 
@@ -1817,6 +1845,8 @@ message RoomPhotoTile {
   // A restore has brought this photo's preview back but not its original yet: a small down arrow
   // in a light circle at the tile's lower trailing corner.
   bool original_coming = 10;
+  // Dark words in a small white pill at the tile's lower trailing corner ("28 days" in Trash).
+  string badge = 11;
 }
 
 // One run of tiles in display order, the newest last. `heading` is the month ("November 2026") or
@@ -1861,7 +1891,8 @@ message RoomPhotoViewer {
   RoomPhotoInfo info = 17;
   // While a restore still owes this photo's original: one quiet line under the photo ("This photo
   // is still coming back. Showing its preview.") with `original_load` at its trailing edge in
-  // ink. Both empty once the original is back.
+  // ink. Both empty once the original is back. An original no backup has says so in the same line
+  // with no `original_load`: there is nothing to load.
   string original_note = 18;
   RoomAction original_load = 19;
   uint32 slideshow_interval_ms = 20;
@@ -1945,6 +1976,8 @@ message RoomDocCard {
   // The document itself, small (a PDF's first page, an image), named by the document's id for the
   // shell to resolve; absent draws `glyph`.
   RoomThumb thumb = 9;
+  // While the room is selecting: a round box at the card's top right, filled with a tick when `selected`.
+  bool picking = 10;
 }
 
 message RoomPhotoShelf {
@@ -2010,10 +2043,13 @@ message RoomPhotoGrid {
   reserved "header";
   // Select mode is on: a drag across tiles picks a run (sent as `RoomPhotoRunPicked`).
   bool selecting = 7;
-  // This is the Library: its runs go oldest first with the newest at the foot, the grid opens scrolled to
-  // the foot, pages older photos in as it scrolls up, and scrolls under the header. False on an album,
-  // a place and a search shelf, which read from the top.
+  // This is the Library, or the picker over it: the grid opens scrolled to the foot, where the newest
+  // photo is, pages older photos in as it scrolls up, and scrolls under the header. False on every other
+  // list, which runs the same way, oldest first, and opens at its top.
   bool library = 8;
+  // A few tiles inside a scrolling page, as tall as their rows, with what follows right under them.
+  bool in_page = 9;
+  string next_page_failed = 10;
 }
 
 // The scroll indicator at the trailing edge: `total` is every photo in the library, loaded or not,
@@ -2052,8 +2088,11 @@ message RoomNoteEditor {
   string selector_id = 1;
   string title = 2;
   string body = 3;
+  // How often a change from outside this page has replaced the words. The shell holds such a change back
+  // while the member is writing.
   uint64 rev = 4;
-  string base_revision_id = 5;
+  reserved 5;
+  reserved "base_revision_id";
   bool read_only = 6;
   bool focused = 7;
   RoomAutosave autosave = 8;
@@ -2083,6 +2122,14 @@ message RoomNoteEditor {
   // The notebook and when the note was last edited ("Travel · Edited Wed 4 November"), after the
   // star when `starred`.
   string byline = 21;
+  // The newest edit the core has taken. The words above answer that edit and no later one.
+  uint64 accepted_seq = 22;
+  // Where the caret starts, in UTF-16 units of `body`: the place the member tapped in the drawn words.
+  // Absent: after the last word.
+  optional uint32 caret = 23;
+  // What else is known of the note (its properties, where it came from), under its tags and above its
+  // words, scrolling with them.
+  repeated RoomBlock details = 24;
 }
 
 enum RoomChartMark {
@@ -2149,13 +2196,20 @@ message RoomEvent {
     ShellEffectResult effect_result = 5;
     // The member swiped the sheet or stage away: the room closes as its back would.
     RoomDismissed dismissed = 60;
+    RoomMinute minute = 61;
   }
 }
 
 message RoomDismissed {}
 
+// Say the times on this page as of now (`Room.tells_time`). Nothing is shown when no word changed.
+message RoomMinute {}
+
 message RoomTap {
   string selector_id = 1;
+  // A tap that sends what a field holds. The shell empties the field at once and counts that as `seq`.
+  string field_selector_id = 2;
+  uint64 seq = 3;
 }
 
 message RoomChange {
@@ -2209,10 +2263,13 @@ message RoomNoteEdited {
   string title = 1;
   string body = 2;
   uint64 seq = 3;
-  string base_revision_id = 4;
+  reserved 4;
+  reserved "base_revision_id";
   // Where the caret stands in `body` after the edit, in UTF-16 code units: a Return in a list
   // continues or ends the list where it was typed.
   uint32 caret = 5;
+  // The editor's `rev` the words were typed over. An older one is refused as a change made elsewhere.
+  uint64 rev = 6;
 }
 
 message RoomNoteTriggered {
@@ -2237,7 +2294,15 @@ message RoomCanvasEvent {
     RoomPhotoCropped photo_crop = 60;
     RoomPhotoScrubbed photo_scrub = 61;
     RoomPhotoRunPicked photo_run = 62;
+    RoomProseTapped prose_tap = 63;
   }
+}
+
+// The member tapped drawn words that open for editing (`RoomProse.edit_selector_id`): the line of `rich`,
+// or 0 for plain words, and the place in the words drawn on it, in UTF-16 units.
+message RoomProseTapped {
+  uint32 line = 1;
+  uint32 within = 2;
 }
 
 // The member moved or resized the crop, or moved the straighten slider (sent when the gesture ends).
@@ -2267,7 +2332,8 @@ message RoomShown {
   Room room = 5;
   // Monotonic Locker session epoch. Shells reject secure payloads older than their local floor.
   uint64 secure_epoch = 6;
-  // Monotonic per-instance revision. Shells ignore responses older than the last applied one.
+  // Monotonic across every room. Shells ignore a snapshot older than the last applied one of its instance,
+  // and a reload older than the room above it never closes that room.
   uint64 revision = 7;
 }
 
@@ -2295,6 +2361,10 @@ message RoomOpen {
   string biometry = 9;
   // The region's first day of the week as an ISO weekday (1 Monday … 7 Sunday). 0 keeps the last one told.
   uint32 first_weekday = 10;
+  // The currency the phone's region uses, as an ISO 4217 code. Empty keeps the last one told.
+  string currency = 11;
+  // The phone has no camera to scan with: no screen offers one.
+  bool no_camera = 12;
 }
 
 message RoomSend {
@@ -2340,6 +2410,8 @@ message RoomLifecycle {
     PHASE_UNSPECIFIED = 0;
     PHASE_FOREGROUND = 1;
     PHASE_BACKGROUND = 2;
+    // The time `RoomResponse.locks_in_ms` gave has passed with Centraid still open.
+    PHASE_IDLE = 3;
   }
   Phase phase = 1;
 }
@@ -2351,6 +2423,8 @@ message RoomResponse {
   repeated ShellEffect effects = 2;
   // Current Locker epoch, including when no room changed.
   uint64 secure_epoch = 3;
+  // How long an open Locker has before it locks itself; zero while it is locked.
+  uint64 locks_in_ms = 4;
 }
 
 // The device store (app-plane §10), through the core's key registry: a key that is not listed, or a
@@ -2463,6 +2537,16 @@ message ShellStoreRead {
   repeated string folder_refs = 9;
   // Files: per-origin continuation and bounded prior source-ID page for this vault only.
   repeated ShellFolderCursor folder_cursors = 10;
+  // Camera roll: the vault asking.
+  string vault_id = 11;
+  // Calendar: the followed events the window should hold. One the read does not list and the
+  // store no longer holds by id goes back as that snapshot's `gone`.
+  repeated ShellCalendarKnown calendar_known = 12;
+}
+
+message ShellCalendarKnown {
+  string ref = 1;
+  repeated string external_ids = 2;
 }
 
 message ShellFolderCursor {
@@ -2494,6 +2578,8 @@ message ShellPhoneWatch {
 // or `camera`); empty is the app's own page. Answered with `ShellDone`.
 message ShellOpenSettings {
   string system = 1;
+  // Open the phone's own page for choosing which photos Centraid sees instead (`camera_roll`).
+  bool choose = 2;
 }
 
 // Open the Rust-supplied registered route in the existing screen host.
@@ -2519,6 +2605,12 @@ message ShellShareItem {
   // One of: finished text, or a file the core materialised at `path` (bytes never cross as payloads).
   string text = 3;
   string path = 4;
+  // A photo or video leaves without where it was taken: the shell takes that out of its copy. When
+  // it cannot, nothing is sent and the answer is `ShellFailed` with the reason `location`.
+  bool strip_location = 5;
+  // The original is in the phone's own library under this reference and the shell copies it out;
+  // `path` is empty then.
+  string os_ref = 6;
 }
 
 // Hand items to the OS share sheet. Answered with `ShellDone`.
@@ -2538,6 +2630,9 @@ message ShellSaveFile {
 message ShellPickFile {
   repeated string types = 1;
   bool multiple = 2;
+  // Answer with the path of a private temporary copy that the core deletes once it has read it.
+  // The bytes never enter the vault's store and no `stage_handle` is made.
+  bool temporary = 3;
 }
 
 // The system photo picker. Answered with `ShellPicked`.
@@ -2546,6 +2641,8 @@ message ShellPickPhoto {
   bool video = 2;
   // Produce an ephemeral, orientation-correct JPEG and local OCR for the Chat composer.
   bool for_chat = 3;
+  // Take one photo with the camera instead. It never enters the phone's own library.
+  bool camera = 4;
 }
 
 // The document scanner. Answered with `ShellPicked` (one page per item).
@@ -2676,6 +2773,8 @@ enum FollowVerb {
   // What a room says about the store: answered in `FollowResponse.status`.
   FOLLOW_VERB_STATUS = 5;
   FOLLOW_VERB_OBSERVE_ACCESS = 6;
+  // Back from Settings: core pushes an ask with `ask_permission` false, enrolled or not.
+  FOLLOW_VERB_SETTLE = 7;
 }
 
 // What the OS said to a read.
@@ -2745,6 +2844,10 @@ message FollowStatus {
   bool background_refused = 8;
   // An ask is waiting for the shell's answer.
   bool asking = 9;
+  // The member lets Centraid see only some of the store (`FOLLOW_GRANT_LIMITED`).
+  bool limited = 10;
+  // The reading has not ended: its next page is asked for. `incomplete` then means "not yet".
+  bool more = 11;
 }
 
 // THE SHARE-IN DRAIN (app-plane §10, D2): file what the share extension and the receiver left in

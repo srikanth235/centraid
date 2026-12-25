@@ -67,6 +67,11 @@ final class CourtyardMotionTests: XCTestCase {
         }
     }
 
+    func testTheHandOffSlidesThenUncoversInItsOwnTime() {
+        XCTAssertGreaterThan(CourtyardTiming.uncover, 0)
+        XCTAssertEqual(CourtyardTiming.slide + CourtyardTiming.uncover, CourtyardTiming.handoff, accuracy: 0.0001)
+    }
+
     func testReduceMotionIsThePlainChange() {
         XCTAssertNil(CourtyardMotion.animation(.easeOut(duration: 0.3), reduced: true))
         XCTAssertNotNil(CourtyardMotion.animation(.easeOut(duration: 0.3), reduced: false))
@@ -162,5 +167,29 @@ final class LaunchHandoffTests: XCTestCase {
 
     func testAWarmStartHasNothingToHideBehind() {
         XCTAssertFalse(LaunchHandoff(playing: false).hidesTarget)
+    }
+}
+
+final class VaultLoadingTests: XCTestCase {
+    func testAQuickOpenNeverShowsAMessage() {
+        XCTAssertEqual(VaultLoading.stage(after: 0), .mark)
+        XCTAssertEqual(VaultLoading.stage(after: 0.99), .mark)
+    }
+
+    func testTheLoaderAndItsWordsComeAfterOneSecondAndTheExtraLineAfterTen() {
+        XCTAssertEqual(VaultLoading.stage(after: 1), .loader)
+        XCTAssertEqual(VaultLoading.stage(after: 9.99), .loader)
+        XCTAssertEqual(VaultLoading.stage(after: 10), .still)
+    }
+
+    func testOnlyADrawnScreenOrAProblemEndsTheWait() {
+        XCTAssertFalse(VaultLoading.ended(drawn: false, problem: false))
+        XCTAssertTrue(VaultLoading.ended(drawn: true, problem: false))
+        XCTAssertTrue(VaultLoading.ended(drawn: false, problem: true))
+    }
+
+    func testTheTitleSaysWhetherThereWasAVault() {
+        XCTAssertEqual(VaultLoading.title(hadVault: false), KitWords.VAULT_SETTING_UP_TITLE)
+        XCTAssertEqual(VaultLoading.title(hadVault: true), KitWords.VAULT_OPENING_TITLE)
     }
 }

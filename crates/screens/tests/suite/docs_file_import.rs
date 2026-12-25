@@ -93,3 +93,26 @@ fn docs_add_sheet_stores_a_picked_pdf_and_keeps_it_after_reopen() {
     assert_eq!(docs[0].title, "ticket.pdf");
     assert_eq!(docs[0].size, 13_120);
 }
+
+#[test]
+fn a_scan_the_camera_was_refused_for_says_so() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "docs-scan-refused");
+    let docs = open(&handle, "docs");
+    let add = last(send_all(&handle, docs.instance, tap("header/add")));
+    let asked = send_all(&handle, add.instance, tap("add/scan"));
+    let said = status_lines(&send_all(
+        &handle,
+        add.instance,
+        wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+            effect_id: asked.effects[0].effect_id,
+            outcome: Some(wire::shell_effect_result::Outcome::Failed(
+                wire::ShellFailed {
+                    reason: "denied".to_owned(),
+                    ..Default::default()
+                },
+            )),
+        }),
+    ));
+    assert_eq!(said, "Camera access is off. Turn it on in Settings.");
+}

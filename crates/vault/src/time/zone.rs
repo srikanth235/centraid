@@ -91,6 +91,18 @@ pub struct FireZone {
     zone: TimeZone,
 }
 
+/// The civil day `instant` falls on in the zone `name` says, else in UTC.
+#[must_use]
+pub fn day_in(name: Option<&str>, instant: &str) -> Option<String> {
+    let millis = super::recurrence::parse_instant_ms(instant)?;
+    let zone = FireZone::resolve(name, Some("UTC")).ok()?;
+    let wall = zone.wall_clock(millis);
+    Some(format!(
+        "{:04}-{:02}-{:02}",
+        wall.year, wall.month, wall.day
+    ))
+}
+
 impl FireZone {
     /// Look up an IANA name in the **bundled** zone database.
     pub fn named(name: &str) -> Result<Self, ZoneUnset> {

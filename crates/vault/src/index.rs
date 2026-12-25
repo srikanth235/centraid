@@ -434,10 +434,44 @@ pub fn drain_batch(connection: &Connection, limit: usize, now: i64) -> Result<us
 /// to [`INLINE_COMMIT`] entities; the rest is owed for the idle pass), so a screen that reads
 /// after its write reads its own change. **It never fails the commit**: the commit is durable,
 /// and a pass that could not finish leaves its rows owed.
-pub(crate) fn after_commit(connection: &Connection, now: i64) {
+///
+/// Returns what a search is told of the commit: one [`search_change`] per kind it queued.
+pub(crate) fn after_commit(connection: &Connection, now: i64) -> Vec<String> {
+    let changes = queued_changes(connection).unwrap_or_else(|_| vec![SEARCH_ANY.to_owned()]);
     if let Err(error) = catch_up(connection, now) {
         tracing::warn!(%error, "the index file is behind; the idle pass writes it");
     }
+    changes
+}
+
+/// The change every open search covers, whatever it looks through.
+pub const SEARCH_ANY: &str = "search:*";
+
+/// The change an open search of `kind` covers, reported with a commit's tables.
+#[must_use]
+pub fn search_change(kind: &str) -> String {
+    format!("search:{kind}")
+}
+
+/// Whether `change` reaches a search of `kinds` (none means every kind).
+#[must_use]
+pub fn search_covers(kinds: &[String], change: &str) -> bool {
+    change.strip_prefix("search:").is_some_and(|kind| {
+        kind == "*" || kinds.is_empty() || kinds.iter().any(|covered| covered == kind)
+    })
+}
+
+fn queued_changes(connection: &Connection) -> Result<Vec<String>> {
+    let kinds = connection
+        .prepare_cached(
+            "SELECT DISTINCT e.kind FROM temp.centraid_index_recent r LEFT JOIN entity e USING (n)",
+        )?
+        .query_map([], |row| row.get::<_, Option<String>>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(kinds
+        .into_iter()
+        .map(|kind| kind.map_or_else(|| SEARCH_ANY.to_owned(), |kind| search_change(&kind)))
+        .collect())
 }
 
 fn catch_up(connection: &Connection, now: i64) -> Result<()> {

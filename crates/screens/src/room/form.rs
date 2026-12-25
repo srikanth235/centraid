@@ -6,30 +6,19 @@ use centraid_api_proto::core_v1 as wire;
 use wire::room_field::Input as I;
 
 use super::blocks::block;
+use super::door::Door;
 use super::field::Fields;
 use super::selector::{Handler, Sel};
-use crate::strings::{Locale, shared};
+use crate::kit::civil;
+use crate::strings::{Locale, fill, shared};
 
 const EN: Locale = Locale::En;
 
 pub struct Field(wire::RoomField);
 
-pub struct TextEntry<'a> {
-    pub name: &'a str,
-    pub selector: &'a str,
-    pub label: &'a str,
-    pub kind: wire::RoomTextKind,
-    pub initial: &'a str,
-    pub max_chars: usize,
-}
-
 fn field(sel: &mut Sel, name: &str, label: &str, input: I) -> Field {
-    field_with_selector(sel, name, &format!("field/{name}"), label, input)
-}
-
-fn field_with_selector(sel: &mut Sel, name: &str, selector: &str, label: &str, input: I) -> Field {
     Field(wire::RoomField {
-        selector_id: sel.on(selector, Handler::Field(name.to_owned())),
+        selector_id: sel.on(format!("field/{name}"), Handler::Field(name.to_owned())),
         label: label.to_owned(),
         input: Some(input),
         ..wire::RoomField::default()
@@ -46,42 +35,35 @@ pub fn text(
     initial: &str,
     max_chars: usize,
 ) -> Field {
-    text_with_selector(
+    fields.limit(name, max_chars);
+    let error = fields.error(name).to_owned();
+    let state = fields.get_or(name, initial);
+    let full = state.value().chars().count() >= max_chars;
+    let text = field(
         sel,
-        fields,
-        TextEntry {
-            name,
-            selector: &format!("field/{name}"),
-            label,
-            kind,
-            initial,
-            max_chars,
-        },
-    )
-}
-
-/// A text field with a caller-chosen shell identity and the usual named zeroizing state.
-pub fn text_with_selector(sel: &mut Sel, fields: &mut Fields, entry: TextEntry<'_>) -> Field {
-    fields.limit(entry.name, entry.max_chars);
-    let state = fields.get_or(entry.name, entry.initial);
-    field_with_selector(
-        sel,
-        entry.name,
-        entry.selector,
-        entry.label,
+        name,
+        label,
         I::Text(wire::RoomText {
-            kind: entry.kind as i32,
+            kind: kind as i32,
             value: state.value().to_owned(),
             rev: state.rev(),
             accepted_seq: state.seq(),
-            max_chars: u32::try_from(entry.max_chars).unwrap_or(u32::MAX),
+            max_chars: u32::try_from(max_chars).unwrap_or(u32::MAX),
             chips: Vec::new(),
             suggest: None,
             submit_selector_id: String::new(),
             row: false,
             compact: false,
+            lines: 0,
         }),
-    )
+    );
+    let text = text.error(&error);
+    if full {
+        let letters = crate::kit::quantity::grouped(i64::try_from(max_chars).unwrap_or(i64::MAX));
+        text.note(&fill(&shared::field_full(EN), &[("n", &letters)]))
+    } else {
+        text
+    }
 }
 
 fn amount_entry(minor: i64, exponent: u32) -> String {
@@ -118,16 +100,32 @@ pub fn money(
     )
 }
 
-pub fn moment(sel: &mut Sel, name: &str, label: &str, mut moment: wire::RoomMoment) -> Field {
-    if moment.kind == wire::RoomMomentKind::DayTime as i32
-        && moment.display == moment.value
-        && let Some((day, time)) = moment.value.split_once('T')
-        && let Some(time) = time.get(..5)
-    {
-        moment.display = format!(
-            "{} · {time}",
-            crate::kit::civil::short_day(crate::strings::Locale::En, day)
-        );
+/// What a date row holds: a day, a day and a time on the phone's own clock, or a time alone.
+#[derive(Debug, Clone, Copy)]
+pub enum When<'a> {
+    Day(&'a str),
+    DayTime(&'a str),
+    Time(&'a str),
+}
+
+pub fn moment(sel: &mut Sel, door: &dyn Door, name: &str, label: &str, when: When<'_>) -> Field {
+    let (kind, value) = match when {
+        When::Day(value) => (wire::RoomMomentKind::Day, value.get(..10).unwrap_or(value)),
+        When::DayTime(value) => (wire::RoomMomentKind::DayTime, value),
+        When::Time(value) => (wire::RoomMomentKind::Time, value),
+    };
+    let mut moment = wire::RoomMoment {
+        kind: kind as i32,
+        value: value.to_owned(),
+        ..wire::RoomMoment::default()
+    };
+    if let Some(day) = value.get(..10) {
+        moment.day_label = civil::short(EN, day, &door.today());
+        moment.time_label = door.clock_at(value);
+        moment.display = super::said::wall(EN, door, value);
+    } else if matches!(when, When::Time(_)) {
+        moment.time_label = door.time_at(value);
+        moment.display.clone_from(&moment.time_label);
     }
     field(sel, name, label, I::Moment(moment))
 }
@@ -181,6 +179,7 @@ pub fn choice(
             mark: None,
             carded: false,
             tinted: false,
+            label_hidden: false,
         }),
     )
 }
@@ -210,57 +209,67 @@ pub fn file_pick(sel: &mut Sel, name: &str, label: &str, display: &str) -> Field
     )
 }
 
-/// A secret value, masked until `reveal` is taken. An unsealed value never reaches a draft.
-pub fn secret(sel: &mut Sel, name: &str, label: &str, masked: bool, value: &str) -> Field {
-    let reveal = sel.on(
-        format!("field/{name}/reveal"),
-        Handler::Tag(format!("reveal:{name}")),
-    );
+/// What a secret field holds for the shell: nothing, or text Rust put there itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Given {
+    Nothing,
+    Hidden,
+    Shown,
+}
+
+/// A secret being entered. The text typed lives in the room's zeroizing form state and is never
+/// sent back; `given` sends the shell a value the room put in the field itself.
+pub fn secret_entry(
+    sel: &mut Sel,
+    fields: &mut Fields,
+    name: &str,
+    label: &str,
+    given: Given,
+) -> Field {
+    fields.limit(name, 0);
+    let error = fields.error(name).to_owned();
+    let state = fields.get_or(name, "");
     field(
         sel,
         name,
         label,
         I::Secret(wire::RoomSecret {
-            masked,
-            value: if masked {
+            value: if given == Given::Nothing {
                 String::new()
             } else {
-                value.to_owned()
+                state.value().to_owned()
             },
-            reveal_selector_id: reveal,
-            accepted_seq: 0,
+            accepted_seq: state.seq(),
+            rev: state.rev(),
+            shown: given == Given::Shown,
+            lines: false,
+            clear_selector_id: String::new(),
         }),
     )
-}
-
-/// A write-only secret entry. The value lives in the room's zeroizing form state, while the
-/// protocol block stays masked and empty so shells never receive or echo the typed secret.
-pub fn secret_entry(
-    sel: &mut Sel,
-    fields: &mut Fields,
-    name: &str,
-    selector: &str,
-    label: &str,
-) -> Field {
-    // RoomSecret has no length/revision fields for the shell to adopt a corrected value from.
-    // Keep committed keystrokes intact and let the owning form validate its save limit.
-    fields.limit(name, 0);
-    let accepted_seq = fields.get_or(name, "").seq();
-    field_with_selector(
-        sel,
-        name,
-        selector,
-        label,
-        I::Secret(wire::RoomSecret {
-            masked: true,
-            value: String::new(),
-            reveal_selector_id: String::new(),
-            accepted_seq,
-        }),
-    )
+    .error(&error)
 }
 
 impl Field {
+    /// What a date row says while it holds nothing.
+    #[must_use]
+    pub fn when_empty(mut self, words: &str) -> Self {
+        if let Some(I::Moment(moment)) = &mut self.0.input
+            && moment.value.is_empty()
+        {
+            words.clone_into(&mut moment.display);
+        }
+        self
+    }
+
+    /// Let the member take a date away again.
+    #[must_use]
+    pub fn removable(mut self) -> Self {
+        if let Some(I::Moment(moment)) = &mut self.0.input {
+            moment.clearable = true;
+        }
+        self
+    }
+
     #[must_use]
     pub fn suffix(mut self, unit: &str) -> Self {
         self.0.suffix = unit.to_owned();
@@ -314,7 +323,7 @@ impl Field {
     #[must_use]
     pub fn required(mut self) -> Self {
         self.0.required = true;
-        if self.0.hint.is_empty() && !matches!(self.0.input, Some(I::Choice(_))) {
+        if !matches!(self.0.input, Some(I::Choice(_))) {
             self.0.hint = shared::field_required(EN);
         }
         self
@@ -344,6 +353,15 @@ impl Field {
         self
     }
 
+    /// A segmented choice's label is only what a screen reader says.
+    #[must_use]
+    pub fn label_hidden(mut self) -> Self {
+        if let Some(I::Choice(choice)) = &mut self.0.input {
+            choice.label_hidden = true;
+        }
+        self
+    }
+
     /// Takes focus when the room appears.
     #[must_use]
     pub fn focused(mut self) -> Self {
@@ -370,7 +388,23 @@ impl Field {
         self
     }
 
+    #[must_use]
+    pub fn several_lines(mut self) -> Self {
+        if let Some(I::Secret(secret)) = &mut self.0.input {
+            secret.lines = true;
+        }
+        self
+    }
+
     /// A paragraph that starts as one line and grows.
+    #[must_use]
+    pub fn lines(mut self, lines: u32) -> Self {
+        if let Some(I::Text(text)) = &mut self.0.input {
+            text.lines = lines;
+        }
+        self
+    }
+
     #[must_use]
     pub fn compact(mut self) -> Self {
         if let Some(I::Text(text)) = &mut self.0.input {
@@ -387,7 +421,7 @@ impl Field {
         self
     }
 
-    /// Clear control of an item or file pick.
+    /// Clear control of an item or file pick, or of a secret that holds a saved value.
     #[must_use]
     pub fn clearable(mut self, sel: &mut Sel, name: &str) -> Self {
         let id = sel.on(
@@ -397,6 +431,7 @@ impl Field {
         match &mut self.0.input {
             Some(I::Item(pick)) => pick.clear_selector_id = id,
             Some(I::File(pick)) => pick.clear_selector_id = id,
+            Some(I::Secret(secret)) => secret.clear_selector_id = id,
             _ => {}
         }
         self
@@ -455,6 +490,7 @@ pub fn repeat(
             "Plus",
             add,
         )),
+        ..wire::RoomRepeat::default()
     }
 }
 
@@ -497,11 +533,13 @@ pub struct Explicit<'a> {
 
 /// Cancel and Save. Save stays off until a field has changed (`dirty`), in every structured form.
 pub fn explicit(sel: &mut Sel, spec: Explicit<'_>) -> wire::RoomExplicitSave {
-    let save_enabled = spec.save_enabled && spec.dirty;
+    let dirty = spec.dirty || spec.drafted;
+    let save_enabled = spec.save_enabled && dirty;
     done(
         sel,
         Explicit {
             save_enabled,
+            dirty,
             ..spec
         },
     )
@@ -570,7 +608,32 @@ pub fn form(
             Save::Explicit(save) => Some(wire::room_form::Save::Explicit(save)),
         },
         lead: 0,
+        stacked: false,
     }))
+}
+
+/// The form with every value under its label and its amount drawn large.
+#[must_use]
+pub fn stacked(mut block: wire::RoomBlock) -> wire::RoomBlock {
+    if let Some(wire::room_block::Kind::Form(form)) = &mut block.kind {
+        form.stacked = true;
+    }
+    block
+}
+
+/// A form for something new opens ready to type in its first text field; one that edits does not.
+#[must_use]
+pub fn ready_to_type(mut form: wire::RoomBlock, new: bool) -> wire::RoomBlock {
+    if new
+        && let Some(wire::room_block::Kind::Form(held)) = form.kind.as_mut()
+        && let Some(first) = held
+            .fields
+            .iter_mut()
+            .find(|field| matches!(field.input, Some(I::Text(_) | I::Money(_))))
+    {
+        first.focused = true;
+    }
+    form
 }
 
 /// `form` with its first `lead` fields before the repeats.

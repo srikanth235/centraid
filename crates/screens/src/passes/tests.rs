@@ -61,10 +61,12 @@ struct Sim {
     order: Vec<String>,
     streamed: Vec<(String, Vec<wire::NeedBytes>)>,
     scheduled: usize,
+    nudged: usize,
     long_runs: Vec<bool>,
     done: Vec<(String, bool)>,
     timers: Vec<(String, Duration)>,
     changed: usize,
+    checks: Vec<wire::CheckBackupRequest>,
     /// What the core answers to a drain.
     answer: Box<dyn FnMut(&wire::DrainRequest) -> Drained>,
     /// How many items a stream lands.
@@ -89,10 +91,12 @@ impl Sim {
             order: Vec::new(),
             streamed: Vec::new(),
             scheduled: 0,
+            nudged: 0,
             long_runs: Vec::new(),
             done: Vec::new(),
             timers: Vec::new(),
             changed: 0,
+            checks: Vec::new(),
             answer: Box::new(|_| empty()),
             land: Box::new(|needs| u32::try_from(needs.len()).unwrap()),
             progressed_bytes: 0,
@@ -138,8 +142,12 @@ impl Sim {
                     self.streamed.push((vault, needs));
                     self.conductor.streamed(landed, self.progressed_bytes)
                 }
-                Action::Schedule | Action::Nudge => {
+                Action::Schedule => {
                     self.scheduled += 1;
+                    Vec::new()
+                }
+                Action::Nudge => {
+                    self.nudged += 1;
                     Vec::new()
                 }
                 Action::LongRun(start) => {
@@ -152,6 +160,10 @@ impl Sim {
                 }
                 Action::Timer { name, after } => {
                     self.timers.push((name, after));
+                    Vec::new()
+                }
+                Action::Check { request } => {
+                    self.checks.push(request);
                     Vec::new()
                 }
                 Action::Changed => {
@@ -361,12 +373,11 @@ fn the_rule_and_the_link_cross_with_every_pass_and_an_unknown_reading_is_the_exp
 }
 
 #[test]
-fn commits_imports_and_immediate_requests_flush_records() {
+fn commits_and_immediate_requests_flush_records() {
     let mut sim = Sim::new(vec![held("a", true)]);
     for (reason, deadline) in [
         (Reason::SessionOpened, 0),
         (Reason::BecameActive, 0),
-        (Reason::AfterImport, 0),
         (Reason::Scheduled, 30_000),
         (Reason::BackUpNow, 0),
         (Reason::EnteredBackground, 25_000),
@@ -377,10 +388,7 @@ fn commits_imports_and_immediate_requests_flush_records() {
         sim.run(actions);
     }
     let snapshots: Vec<_> = sim.requests().iter().map(|r| r.wants_snapshot).collect();
-    assert_eq!(
-        snapshots,
-        [false, false, true, false, true, true, true, true]
-    );
+    assert_eq!(snapshots, [false, false, false, true, true, true, true]);
     let forcing: Vec<_> = Reason::ALL
         .into_iter()
         .filter(|r| r.wants_snapshot())
@@ -389,7 +397,6 @@ fn commits_imports_and_immediate_requests_flush_records() {
         forcing,
         [
             Reason::AfterCommit,
-            Reason::AfterImport,
             Reason::BackUpNow,
             Reason::EnteredBackground,
             Reason::Restored,
@@ -487,6 +494,30 @@ fn a_commit_a_moment_ago_does_not_swallow_the_move_to_wifi() {
 }
 
 #[test]
+fn a_network_named_while_the_first_pass_runs_is_used_when_that_pass_ends() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    sim.hold = true;
+    let opened = sim.conductor.trigger(Reason::SessionOpened, 0);
+    sim.run(opened);
+    let wifi = sim
+        .conductor
+        .link_changed(&link(true, Some(false), Some(false)));
+    sim.run(wifi);
+    assert_eq!(sim.seen.len(), 1);
+    assert!(sim.seen[0].1.metered);
+    sim.release(&empty());
+    let asked: Vec<_> = sim
+        .requests()
+        .iter()
+        .map(|request| (request.metered, request.reach_now))
+        .collect();
+    assert_eq!(asked, [(true, false), (false, true)]);
+    sim.release(&empty());
+    assert_eq!(sim.seen.len(), 2);
+    assert!(!sim.conductor.facts().busy.contains("a"));
+}
+
+#[test]
 fn bytes_the_core_asked_for_are_streamed_in_and_the_pass_runs_again_without_a_second_snapshot() {
     let mut sim = Sim::new(vec![held("a", true)]);
     let mut round = 0;
@@ -547,7 +578,7 @@ fn local_candidates_are_ingested_even_when_no_gateway_can_be_reached() {
             ..Default::default()
         })
     });
-    let actions = sim.conductor.trigger(Reason::AfterImport, 0);
+    let actions = sim.conductor.trigger(Reason::AfterCommit, 0);
     sim.run(actions);
     assert_eq!(sim.streamed, [("a".to_owned(), vec![expected])]);
     assert_eq!(sim.seen.len(), 2);
@@ -569,7 +600,7 @@ fn provider_failures_that_advance_the_core_wait_queue_reach_older_candidates() {
         }
     });
     sim.land = Box::new(|_| 0);
-    let actions = sim.conductor.trigger(Reason::AfterImport, 0);
+    let actions = sim.conductor.trigger(Reason::AfterCommit, 0);
     sim.run(actions);
     assert_eq!(sim.streamed.len(), 3);
     assert_eq!(sim.seen.len(), 4);
@@ -781,6 +812,181 @@ fn leaving_the_app_arms_the_windows_again() {
     sim.run(actions);
 }
 
+fn stopped(stop: wire::DrainStop) -> wire::DrainResponse {
+    wire::DrainResponse {
+        stopped: stop as i32,
+        ..Default::default()
+    }
+}
+
+fn records_behind() -> wire::ClassStatus {
+    wire::ClassStatus {
+        class: wire::BackupClass::Records as i32,
+        owed: 1,
+        ..Default::default()
+    }
+}
+
+fn photos_wait(reason: wire::WaitReason) -> wire::ClassStatus {
+    wire::ClassStatus {
+        class: wire::BackupClass::Originals as i32,
+        owed: 3,
+        waiting: vec![wire::Waiting {
+            reason: reason as i32,
+            count: 3,
+        }],
+        ..Default::default()
+    }
+}
+
+/// How many one-off windows leaving the app asked for, when the pass came to `answer`.
+fn asked_on_leaving(answer: &Drained, on: &wire::LinkChanged) -> usize {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    let told = sim.conductor.link_changed(on);
+    sim.run(told);
+    let answer = answer.clone();
+    sim.answer = Box::new(move |_| answer.clone());
+    let leaving = sim.conductor.entered_background();
+    sim.run(leaving);
+    assert_eq!(sim.done.len(), 1);
+    let late = sim.conductor.timer(LEAVING_TIMER);
+    sim.run(late);
+    sim.nudged
+}
+
+#[test]
+fn leaving_with_something_left_that_may_go_asks_for_one_more_window() {
+    use wire::DrainStop as Stop;
+    use wire::WaitReason as Wait;
+    let wifi = link(true, Some(false), Some(false));
+    let with = |stop, classes: Vec<wire::ClassStatus>| {
+        Drained::Response(wire::DrainResponse {
+            classes,
+            ..stopped(stop)
+        })
+    };
+    let silent = |classes: Vec<wire::ClassStatus>| {
+        Drained::Response(wire::DrainResponse {
+            classes,
+            retry_after_ms: 30_000,
+            ..stopped(Stop::Unreachable)
+        })
+    };
+    for (what, answer, windows) in [
+        ("nothing is left", empty(), 0),
+        (
+            "the time ran out",
+            Drained::Response(stopped(Stop::Deadline)),
+            1,
+        ),
+        ("a photo was not read in", with_needs(vec![need(1)], 0), 1),
+        (
+            "an edit came after the records went",
+            with(Stop::Empty, vec![records_behind()]),
+            1,
+        ),
+        (
+            "photos the other pass has not reached",
+            with(Stop::Empty, vec![photos_wait(Wait::Window)]),
+            1,
+        ),
+        (
+            "photos held for the member's tap",
+            with(Stop::Empty, vec![photos_wait(Wait::Ask)]),
+            0,
+        ),
+        (
+            "photos only in iCloud",
+            with(Stop::Empty, vec![photos_wait(Wait::Icloud)]),
+            0,
+        ),
+        (
+            "the gateway did not answer and has edits to get",
+            silent(vec![records_behind()]),
+            1,
+        ),
+        ("the gateway did not answer and has all", silent(vec![]), 0),
+        (
+            "no gateway is paired, and a photo was read in",
+            with(Stop::Unreachable, vec![records_behind()]),
+            0,
+        ),
+        ("no gateway is paired", Drained::Unpaired, 0),
+        ("the core could not be asked", Drained::Unavailable, 1),
+        (
+            "the gateway has no room",
+            with(Stop::Refused, vec![records_behind()]),
+            0,
+        ),
+        (
+            "another gateway answered",
+            with(Stop::Untrusted, vec![records_behind()]),
+            0,
+        ),
+        ("the vault moved", Drained::Moved { at_ms: 1 }, 0),
+    ] {
+        assert_eq!(asked_on_leaving(&answer, &wifi), windows, "{what}");
+    }
+}
+
+#[test]
+fn what_the_rule_keeps_off_this_network_asks_for_no_window_and_no_network_is_not_one() {
+    let edits = Drained::Response(wire::DrainResponse {
+        classes: vec![records_behind()],
+        retry_after_ms: 30_000,
+        ..stopped(wire::DrainStop::Unreachable)
+    });
+    let cellular = link(true, Some(true), Some(false));
+    assert_eq!(asked_on_leaving(&edits, &cellular), 0);
+    assert_eq!(asked_on_leaving(&edits, &link(false, None, None)), 1);
+}
+
+#[test]
+fn a_pass_that_leaving_could_not_start_asks_for_what_the_running_one_has_still_to_send() {
+    for (classes, windows) in [
+        (vec![photos_wait(wire::WaitReason::Bytes)], 1),
+        (Vec::new(), 0),
+    ] {
+        let mut sim = Sim::new(vec![held("a", true)]);
+        sim.hold = true;
+        let first = sim.conductor.trigger(Reason::BecameActive, 0);
+        sim.run(first);
+        let leaving = sim.conductor.entered_background();
+        sim.run(leaving);
+        sim.release_records(&Drained::Response(wire::DrainResponse {
+            classes,
+            ..stopped(wire::DrainStop::Empty)
+        }));
+        assert_eq!(sim.nudged, windows);
+        sim.release(&Drained::Response(stopped(wire::DrainStop::Deadline)));
+        assert_eq!(sim.nudged, windows, "the other pass asks for nothing");
+    }
+}
+
+#[test]
+fn a_leaving_pass_cut_short_asks_while_it_can_and_never_twice_for_one_leaving() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    sim.hold = true;
+    for leaving in 1..=2 {
+        let left = sim.conductor.entered_background();
+        sim.run(left);
+        assert_eq!(
+            sim.timers.last(),
+            Some(&(
+                LEAVING_TIMER.to_owned(),
+                Duration::from_millis(BACKGROUND_GRACE_MS)
+            ))
+        );
+        for _ in 0..2 {
+            let out_of_time = sim.conductor.timer(LEAVING_TIMER);
+            sim.run(out_of_time);
+        }
+        assert_eq!(sim.nudged, leaving);
+        sim.release(&Drained::Response(stopped(wire::DrainStop::Deadline)));
+        assert_eq!(sim.nudged, leaving);
+    }
+}
+
 #[test]
 fn a_pass_answers_what_the_core_answered_and_nothing_it_worked_out_itself() {
     let mut sim = Sim::new(vec![held("a", true)]);
@@ -917,7 +1123,7 @@ fn registration_is_worded_for_what_the_os_took() {
             long: false
         }
         .sentence(en, "ios")
-        .starts_with("Centraid catches up on changes in the background.")
+        .starts_with("Centraid catches up in the background.")
     );
     let none = Registration {
         short: false,
@@ -930,16 +1136,18 @@ fn registration_is_worded_for_what_the_os_took() {
     );
     assert_eq!(
         none.sentence(en, "android"),
-        "Centraid cannot catch up in the background on this phone."
+        "This phone doesn’t let Centraid catch up in the background."
     );
 }
 
 #[test]
-fn changing_the_rule_asks_for_the_windows_again() {
-    let conductor = Conductor::default();
-    let actions = conductor.rule_changed();
+fn changing_the_rule_starts_a_pass_and_asks_for_the_windows_again() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    let actions = sim.conductor.rule_changed();
     assert!(actions.contains(&Action::Schedule));
     assert!(actions.contains(&Action::Changed));
+    sim.run(actions);
+    assert_eq!(sim.seen.len(), 1);
 }
 
 #[test]
@@ -1037,13 +1245,10 @@ fn every_reason_a_pass_is_named_for_has_a_trigger() {
         ),
         (Reason::AfterCommit, Box::new(|c| c.commit_landed())),
         (
-            Reason::AfterImport,
-            Box::new(|c| c.trigger(Reason::AfterImport, 0)),
-        ),
-        (
             Reason::Connectivity,
             Box::new(|c| c.link_changed(&link(true, Some(false), Some(false)))),
         ),
+        (Reason::Retry, Box::new(|c| c.timer(REACH_TIMER))),
         (
             Reason::Scheduled,
             Box::new(|c| c.window_granted("centraid-sync-pass", 1_000)),
@@ -1061,6 +1266,7 @@ fn every_reason_a_pass_is_named_for_has_a_trigger() {
             Box::new(|c| c.trigger(Reason::Restored, 0)),
         ),
         (Reason::Paired, Box::new(|c| c.trigger(Reason::Paired, 0))),
+        (Reason::RuleChanged, Box::new(|c| c.rule_changed())),
     ];
     assert_eq!(entries.len(), Reason::ALL.len());
     for (reason, start) in entries {
@@ -1141,4 +1347,127 @@ fn photos_that_stopped_coming_back_are_tried_again_when_the_timer_runs_out() {
         (3, 2),
         "nothing waiting: no more timers"
     );
+}
+
+#[test]
+fn a_backup_device_that_did_not_answer_is_tried_again_on_its_turn_or_when_the_network_changes() {
+    let mut sim = Sim::new(vec![held("a", true)]);
+    sim.answer = Box::new(|_| {
+        Drained::Response(wire::DrainResponse {
+            stopped: wire::DrainStop::Unreachable as i32,
+            retry_after_ms: 30_000,
+            ..Default::default()
+        })
+    });
+    let home_wifi = link(true, Some(false), Some(false));
+    let changed = sim.conductor.link_changed(&home_wifi);
+    sim.run(changed);
+    assert!(
+        sim.timers
+            .contains(&(REACH_TIMER.to_owned(), Duration::from_secs(30)))
+    );
+    sim.set_clock(5_000);
+    let charger = sim
+        .conductor
+        .link_changed(&link(true, Some(false), Some(true)));
+    sim.run(charger);
+    sim.set_clock(35_000);
+    let turn = sim.conductor.timer(REACH_TIMER);
+    sim.run(turn);
+    let cellular = sim
+        .conductor
+        .link_changed(&link(true, Some(true), Some(true)));
+    sim.set_clock(40_000);
+    sim.run(cellular);
+    let tapped = sim.conductor.trigger(Reason::BackUpNow, 0);
+    sim.run(tapped);
+    let at_once: Vec<bool> = sim.seen.iter().map(|(_, asked)| asked.reach_now).collect();
+    assert_eq!(at_once, [true, false, false, true, true]);
+}
+
+#[test]
+fn a_check_stops_the_pass_and_the_photos_and_they_go_on_when_it_is_over() {
+    let mut sim = Sim::new(vec![held("v", true)]);
+    sim.hold = true;
+    let mut asked = 0;
+    sim.answer = Box::new(move |_| {
+        asked += 1;
+        if asked == 1 {
+            with_needs(vec![need(1)], 0)
+        } else {
+            empty()
+        }
+    });
+    let pass = sim.conductor.trigger(Reason::BecameActive, 0);
+    sim.run(pass);
+    let check = sim.conductor.start_check();
+    sim.run(check);
+    assert_eq!(sim.checks.len(), 1);
+    assert!(sim.conductor.check_going());
+    assert!(
+        sim.conductor.start_check().is_empty(),
+        "one check at a time"
+    );
+
+    sim.release(&Drained::Unavailable);
+    assert_eq!(sim.seen.len(), 1, "the pass that stopped waits");
+    assert!(sim.conductor.facts().running, "and its run is still there");
+    let reconnected = sim.conductor.trigger(Reason::Connectivity, 0);
+    sim.run(reconnected);
+    assert_eq!(sim.seen.len(), 1, "nothing new starts");
+
+    sim.hold = false;
+    let over = sim.conductor.check_ended();
+    sim.run(over);
+    assert!(
+        sim.seen.len() > 1 && sim.streamed.len() == 1,
+        "{:?}",
+        sim.seen
+    );
+    let facts = sim.conductor.facts();
+    assert!(!facts.running && !sim.conductor.check_going());
+}
+
+#[test]
+fn a_photo_in_hand_when_a_check_starts_is_the_last_until_it_is_over() {
+    let mut sim = Sim::new(vec![held("v", true)]);
+    let pass = sim.conductor.trigger(Reason::BackUpNow, 0);
+    assert!(pass.contains(&Action::LongRun(true)));
+    let stream = sim
+        .conductor
+        .drained("v", &with_needs(vec![need(1), need(2)], 0));
+    assert!(matches!(stream.last(), Some(Action::Stream { .. })));
+    let check = sim.conductor.start_check();
+    sim.run(check);
+    let landed = sim.conductor.streamed(1, 7);
+    sim.run(landed);
+    assert!(sim.seen.is_empty() && sim.streamed.is_empty());
+    assert!(
+        sim.conductor.back_up_now_going(),
+        "the member's own pass is kept"
+    );
+
+    let over = sim.conductor.check_ended();
+    sim.run(over);
+    assert_eq!(sim.seen.len(), 1);
+    assert!(sim.seen[0].1.asked, "it goes on as the member's own");
+    assert_eq!(sim.long_runs, [false]);
+}
+
+#[test]
+fn edits_and_leaving_the_app_during_a_check_still_send_records() {
+    let mut sim = Sim::new(vec![held("v", true)]);
+    let check = sim.conductor.start_check();
+    sim.run(check);
+    let commit = sim.conductor.trigger(Reason::AfterCommit, 0);
+    sim.run(commit);
+    let left = sim.conductor.entered_background();
+    sim.run(left);
+    assert!(sim.seen.len() == 2 && sim.seen.iter().all(|(_, r)| r.records_only));
+    assert_eq!(sim.done, [(BACKGROUND_WINDOW.to_owned(), true)]);
+
+    let over = sim.conductor.check_ended();
+    sim.run(over);
+    assert_eq!(sim.seen.len(), 3, "one full pass follows for the rest");
+    assert!(!sim.seen[2].1.records_only);
 }

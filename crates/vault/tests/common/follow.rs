@@ -234,7 +234,7 @@ impl Maps for TestMaps {
             founds: None,
             shape: as_stated,
             settle: nothing_to_settle,
-            named: nothing_to_settle,
+            added: None,
         },
         SystemMap {
             system: "files",
@@ -251,7 +251,7 @@ impl Maps for TestMaps {
             founds: None,
             shape: as_stated,
             settle: nothing_to_settle,
-            named: nothing_to_settle,
+            added: None,
         },
         SystemMap {
             system: "camera_roll",
@@ -268,7 +268,7 @@ impl Maps for TestMaps {
             founds: None,
             shape: as_stated,
             settle: nothing_to_settle,
-            named: nothing_to_settle,
+            added: None,
         },
         SystemMap {
             system: "statement",
@@ -285,7 +285,7 @@ impl Maps for TestMaps {
             founds: None,
             shape: as_stated,
             settle: nothing_to_settle,
-            named: nothing_to_settle,
+            added: None,
         },
         SystemMap {
             system: "telepathy",
@@ -302,7 +302,7 @@ impl Maps for TestMaps {
             founds: None,
             shape: as_stated,
             settle: nothing_to_settle,
-            named: nothing_to_settle,
+            added: None,
         },
         SystemMap {
             system: "files",
@@ -319,7 +319,7 @@ impl Maps for TestMaps {
             founds: None,
             shape: as_stated,
             settle: nothing_to_settle,
-            named: nothing_to_settle,
+            added: None,
         },
     ];
 }
@@ -386,7 +386,7 @@ impl Follow {
             outcome.status,
             CommandStatus::Executed,
             "{name}: {:?}",
-            outcome.reason
+            outcome.detail
         );
         outcome.output
     }
@@ -398,7 +398,7 @@ impl Follow {
             CommandStatus::Failed,
             "{name} was not refused"
         );
-        outcome.reason.expect("a sentence")
+        crate::common::said(&outcome).expect("a sentence")
     }
 
     /// One pass of `command`: the origin, the records `(external id, fields)`, and whether the

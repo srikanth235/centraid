@@ -6,12 +6,11 @@ use centraid_domain::apps::photos as reads;
 use centraid_domain::read::Args;
 use serde_json::json;
 
-use super::super::door::Door;
 use super::super::form::{self, Explicit, Save};
 use super::super::frame::room;
 use super::super::screen::{Build, Event, Input, Outcome, RoomScreen};
 use super::super::selector::{Act, Handler};
-use super::{EN, capture_local, committed_pop, short_day, stamp_date};
+use super::{EN, capture_local, committed_pop};
 use crate::kit::civil;
 use crate::strings::{photos as words, shared};
 
@@ -48,13 +47,6 @@ fn instant_at_offset(wall: &str, offset_min: i64) -> Option<String> {
     Some(centraid_vault::clock::format_iso_ms(ms))
 }
 
-fn shown(door: &dyn Door, wall: &str) -> String {
-    if wall.len() < 16 {
-        return wall.to_owned();
-    }
-    format!("{} {}", stamp_date(short_day(wall)), door.clock_at(wall))
-}
-
 impl RoomScreen for AdjustWhen {
     fn key(&self) -> String {
         format!("photos/photo/{}/when", self.id)
@@ -79,22 +71,17 @@ impl RoomScreen for AdjustWhen {
         if !self.initialized {
             self.initialized = true;
             let local = capture_local(b.door, &photo);
-            b.ui.fields.get_or(FIELD, &local.stamp);
-            self.original = local.stamp.clone();
+            b.ui.fields.get_or(FIELD, &local);
+            self.original = local;
         }
         let value = b.ui.fields.value(FIELD).unwrap_or_default().to_owned();
         let mut field = form::moment(
             &mut b.sel,
+            b.door,
             FIELD,
             &words::when_field(EN),
-            wire::RoomMoment {
-                kind: wire::RoomMomentKind::DayTime as i32,
-                display: shown(b.door, &value),
-                value: value.clone(),
-                ..wire::RoomMoment::default()
-            },
-        )
-        .required();
+            form::When::DayTime(&value),
+        );
         if let Some(error) = &self.error {
             field = field.error(error);
         }
@@ -148,7 +135,7 @@ impl AdjustWhen {
             .and_then(|reader| {
                 reader
                     .run(&reads::BY_ID, &Args::new().text("id", &self.id))
-                    .map_err(|error| super::super::door::Refused(error.to_string()))
+                    .map_err(super::super::door::Refused::unread)
             })
             .map(|answer| answer.rows.into_iter().next())
         {
@@ -168,7 +155,7 @@ impl AdjustWhen {
             "photo.edit",
             json!({ "id": self.id, "taken_at": instant }),
         )) {
-            Ok(done) => committed_pop(done, &words::when_saved(EN)),
+            Ok(done) => committed_pop(done),
             Err(refused) => Outcome::refuse(&refused.0),
         }
     }

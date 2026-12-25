@@ -6,36 +6,15 @@ use centraid_domain::apps::photos as reads;
 use centraid_domain::read::Args;
 
 use super::super::blocks;
-use super::super::door::Door;
 use super::super::form;
 use super::super::organize;
 use super::super::screen::Build;
 use super::super::selector::Handler;
-use super::{
-    CaptureLocal, EN, camera, exact_location, format_bytes, format_name, short_day, stamp_date,
-};
-use crate::kit::civil;
+use super::{EN, camera, exact_location, format_bytes, format_name};
 use crate::strings::{fill, photos as words};
 
 pub(super) const CAPTION: &str = "caption";
 const MAX_CAPTION_CHARS: usize = 500;
-
-fn when_line(door: &dyn Door, local: &CaptureLocal) -> String {
-    let day = short_day(&local.stamp);
-    let date = match (civil::day_of_month_of(day), day.get(..4)) {
-        (Some(_), Some(year)) => format!("{} {year}", civil::short_date(EN, day)),
-        _ => stamp_date(day),
-    };
-    [
-        civil::weekday_full(EN, day),
-        date,
-        door.clock_at(&local.stamp),
-    ]
-    .into_iter()
-    .filter(|part| !part.is_empty())
-    .collect::<Vec<_>>()
-    .join(" · ")
-}
 
 fn badge_label(media_type: &str) -> String {
     match format_name(media_type).as_str() {
@@ -143,16 +122,12 @@ fn link(b: &mut Build<'_>, id: &str, label: &str, handler: Handler) -> wire::Roo
 
 fn album_fact(b: &mut Build<'_>, id: &str) -> Option<wire::RoomPhotoFact> {
     let albums = b
-        .run(&reads::PHOTO_ALBUMS, &Args::new().text("id", id))
+        .all(&reads::PHOTO_ALBUMS, &Args::new().text("id", id))
         .ok()?;
-    if albums.rows.is_empty() {
+    if albums.is_empty() {
         return None;
     }
-    let titles: Vec<&str> = albums
-        .rows
-        .iter()
-        .map(|album| album.title.as_str())
-        .collect();
+    let titles: Vec<&str> = albums.iter().map(|album| album.title.as_str()).collect();
     Some(wire::RoomPhotoFact {
         icon: "Layers".to_owned(),
         label: words::fact_albums(EN),
@@ -167,7 +142,7 @@ pub(super) fn build(
     b: &mut Build<'_>,
     id: &str,
     photo: &reads::PhotoDetail,
-    local: &CaptureLocal,
+    local: &str,
     open: bool,
 ) -> wire::RoomPhotoInfo {
     let camera = camera::read(photo.exif.as_deref());
@@ -205,7 +180,7 @@ pub(super) fn build(
         facts,
         tags,
         caption: Some(caption),
-        when_line: when_line(b.door, local),
+        when_line: super::super::said::wall(EN, b.door, local),
         adjust: Some(blocks::action(
             &mut b.sel,
             "fact/when",

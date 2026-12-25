@@ -5,4 +5,4 @@ mod blobs;
 mod dates;
 mod seed;
 
-pub use seed::{DEMO_VAULT_INDEX, DEMO_WORDS, Options, demo_seed, seed_with};
+pub use seed::{DEMO_VAULT_INDEX, DEMO_WORDS, Options, demo_home, demo_seed, seed_with};
