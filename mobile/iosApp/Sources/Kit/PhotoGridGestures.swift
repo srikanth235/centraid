@@ -22,13 +22,27 @@ enum PhotoIndicatorMath {
         return min(max(Int((fraction * CGFloat(total)).rounded(.down)), 0), total - 1)
     }
 
-    /// The thumb's top and height as fractions of the track, for a view that starts at library photo
-    /// `topIndex` and shows `visible` photos.
-    static func thumb(topIndex: Int, visible: Int, total: Int, unloaded: Int) -> (top: CGFloat, height: CGFloat) {
-        guard total > 0 else { return (0, 1) }
-        let height = min(max(CGFloat(visible) / CGFloat(total), 0.02), 1)
+    static func target(y: CGFloat, track: CGFloat, height: CGFloat, total: Int) -> Int {
+        let fraction = (y - height / 2) / max(track - height, 1)
+        return libraryIndex(fraction: min(max(fraction, 0), 1), total: total)
+    }
+
+    struct Thumb {
+        let top: CGFloat
+        let height: CGFloat
+
+        var position: CGFloat {
+            if top == 0 { return 0 }
+            if top + height >= 1 { return 1 }
+            return top + height / 2
+        }
+    }
+
+    static func thumb(topIndex: Int, visible: Int, total: Int, unloaded: Int) -> Thumb {
+        guard total > 0 else { return Thumb(top: 0, height: 1) }
+        let height = min(max(CGFloat(visible) / CGFloat(total), 0), 1)
         let top = min(CGFloat(unloaded + topIndex) / CGFloat(total), 1 - height)
-        return (max(top, 0), height)
+        return Thumb(top: max(top, 0), height: height)
     }
 }
 
@@ -126,26 +140,29 @@ struct PhotoRunDrag {
 struct PhotoScrollIndicator: View {
     @ObservedObject var model: PhotoIndicatorModel
     let total: Int
-    let loaded: Int
     let a11yLabel: String
     let onDragging: (Bool) -> Void
     let onPosition: (Int) -> Void
 
-    @State private var held = false
+    @GestureState private var dragY: CGFloat?
 
     private let minThumb: CGFloat = 28
 
     var body: some View {
         GeometryReader { geo in
-            let unloaded = max(total - loaded, 0)
+            let held = dragY != nil
             let thumb = PhotoIndicatorMath.thumb(
                 topIndex: model.topIndex,
                 visible: model.visible,
                 total: total,
-                unloaded: unloaded
+                unloaded: 0
             )
-            let height = max(thumb.height * geo.size.height, minThumb)
-            let top = min(thumb.top * geo.size.height, geo.size.height - height)
+            let height = min(geo.size.height, max(thumb.height * geo.size.height, minThumb))
+            let travel = max(0, geo.size.height - height)
+            let top = min(max(dragY.map { $0 - height / 2 } ?? thumb.position * travel, 0), travel)
+            let target: (CGFloat) -> Int = { y in
+                PhotoIndicatorMath.target(y: y, track: geo.size.height, height: height, total: total)
+            }
             ZStack(alignment: .trailing) {
                 Color.clear
                     .frame(width: CentraidGeometry.targetMinCoarse, height: geo.size.height)
@@ -161,25 +178,22 @@ struct PhotoScrollIndicator: View {
                     .contentShape(Rectangle())
                     .gesture(
                         DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                if !held {
-                                    held = true
-                                    onDragging(true)
-                                }
-                                let fraction = (value.location.y - height / 2) / max(geo.size.height - height, 1)
-                                let clamped = min(max(fraction, 0), 1)
-                                onPosition(PhotoIndicatorMath.libraryIndex(fraction: clamped, total: total))
-                            }
-                            .onEnded { _ in
-                                held = false
-                                onDragging(false)
-                            }
+                            .updating($dragY) { value, location, _ in location = value.location.y }
+                            .onEnded { value in onPosition(target(value.location.y)) }
                     )
+                    .onChange(of: held) { _, active in onDragging(active) }
+                    .task(id: dragY) {
+                        guard let dragY else { return }
+                        do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
+                        guard !Task.isCancelled else { return }
+                        onPosition(target(dragY))
+                    }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(a11yLabel)
                     .accessibilityAdjustableAction { direction in
-                        let step = max(total / 20, 1) * (direction == .increment ? 1 : -1)
-                        onPosition(min(max(unloaded + model.topIndex + step, 0), max(total - 1, 0)))
+                        let current = PhotoIndicatorMath.libraryIndex(fraction: thumb.position, total: total)
+                        let step = max(total / 20, model.visible, 1) * (direction == .increment ? 1 : -1)
+                        onPosition(min(max(current + step, 0), max(total - 1, 0)))
                     }
                     .accessibilityIdentifier("photo-scrubber")
             }

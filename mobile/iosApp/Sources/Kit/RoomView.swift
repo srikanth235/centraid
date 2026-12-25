@@ -452,7 +452,7 @@ struct RoomView: View {
         .navigationBarBackButtonHidden(true)
         .toolbarBackground(photoLibrary ? .hidden : .automatic, for: .navigationBar)
         .toolbarBackground(Surface.page, for: .navigationBar)
-        .toolbarColorScheme(photosUnderBar ? .dark : nil, for: .navigationBar)
+        .toolbarColorScheme(photosUnderBar ? .dark : (photoLibrary ? scheme : nil), for: .navigationBar)
         .toolbar {
             if !lockedUp && !ownsChrome {
                 roomToolbar(largeLeadingTitle: largeLeadingTitle)

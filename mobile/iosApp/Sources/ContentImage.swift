@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 
 #if canImport(UIKit)
@@ -23,6 +24,7 @@ struct ContentImage: View {
         let path: String?
         let asset: String?
         let edge: CGFloat
+        let generation: Int
     }
 
     @State private var loaded: (source: Source, image: UIImage)?
@@ -33,7 +35,8 @@ struct ContentImage: View {
         #if canImport(UIKit)
         let source = scenePhase == .active ? Source(
             path: path, asset: assetIdentifier,
-            edge: assetIdentifier == nil ? 0 : (targetEdge * displayScale).rounded(.up)
+            edge: assetIdentifier == nil ? 0 : (targetEdge * displayScale).rounded(.up),
+            generation: ImageCache.shared.generation
         ) : nil
         Group {
             if let loaded, loaded.source == source {
@@ -55,10 +58,11 @@ struct ContentImage: View {
             if let asset = source.asset, !asset.isEmpty {
                 image = await ImageCache.shared.image(forAsset: asset, targetEdge: source.edge)
             }
-            if image == nil, !Task.isCancelled, let path = source.path {
+            guard !Task.isCancelled, source.generation == ImageCache.shared.generation else { return }
+            if image == nil, let path = source.path {
                 image = await ImageCache.shared.image(at: path)
             }
-            guard !Task.isCancelled, let image else { return }
+            guard !Task.isCancelled, source.generation == ImageCache.shared.generation, let image else { return }
             loaded = (source, image)
         }
         .onChange(of: scenePhase) { _, phase in
@@ -76,14 +80,19 @@ struct ContentImage: View {
 ///
 /// Shared store paths reuse one decode, and PhotoKit thumbnails share one decode per size.
 @MainActor
-final class ImageCache {
+@Observable
+final class ImageCache: NSObject, PHPhotoLibraryChangeObserver {
     static let shared = ImageCache()
 
     private let cache = NSCache<NSString, UIImage>()
     private let files = DispatchQueue(label: "org.centraid.image-files", qos: .userInitiated)
-    private var generation = 0
+    private let assets = PhotoAssetLookup<PHAsset>.library()
+    @ObservationIgnored private var observedAccess: PHAuthorizationStatus?
+    @ObservationIgnored private var hasContents = false
+    private(set) var generation = 0
 
-    private init() {
+    private override init() {
+        super.init()
         // `NSCache` drops decoded pictures under memory pressure; count and cost
         // limits keep a scroll's working set bounded before that point.
         cache.countLimit = 100
@@ -91,6 +100,8 @@ final class ImageCache {
     }
 
     func image(at path: String) async -> UIImage? {
+        guard !Task.isCancelled else { return nil }
+        hasContents = true
         let key = path as NSString
         if let cached = cache.object(forKey: key) { return cached }
         let started = generation
@@ -115,24 +126,45 @@ final class ImageCache {
     }
 
     func clear() {
+        guard hasContents else { return }
+        if observedAccess != nil {
+            PHPhotoLibrary.shared().unregisterChangeObserver(self)
+            observedAccess = nil
+        }
+        hasContents = false
         generation &+= 1
+        assets.clear()
         cache.removeAllObjects()
     }
 
-    func image(forAsset identifier: String, targetEdge: CGFloat) async -> UIImage? {
-        let edge = min(max(1, Int(targetEdge.rounded(.up))), 2_048)
-        guard Self.canReadPhotoLibrary,
-              let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject else {
-            return nil
+    nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
+        Task { @MainActor in
+            if self.observedAccess != nil { self.clear() }
         }
-        let version = "\(asset.modificationDate?.timeIntervalSince1970 ?? 0):\(asset.pixelWidth)x\(asset.pixelHeight)"
+    }
+
+    func image(forAsset identifier: String, targetEdge: CGFloat) async -> UIImage? {
+        guard !Task.isCancelled, !identifier.isEmpty else { return nil }
+        let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if let observedAccess, observedAccess != access { clear() }
+        guard access == .authorized || access == .limited else { return nil }
+        if observedAccess == nil {
+            PHPhotoLibrary.shared().register(self)
+            observedAccess = access
+        }
+        hasContents = true
+        let started = generation
+        guard let asset = await assets.asset(identifier, access: access),
+              !Task.isCancelled, started == generation,
+              PHPhotoLibrary.authorizationStatus(for: .readWrite) == access else { return nil }
+        let edge = min(max(1, Int(targetEdge.rounded(.up))), 2_048)
+        let version = Self.version(of: asset)
         let key = "photo-library:\(identifier):\(version):\(edge)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
         let options = PHImageRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.resizeMode = .fast
         options.isNetworkAccessAllowed = false
-        let started = generation
         let manager = PHImageManager.default()
         let request = PhotoImageRequest()
         let image: UIImage? = await withTaskCancellationHandler {
@@ -154,17 +186,18 @@ final class ImageCache {
         } onCancel: {
             request.cancel()
         }
-        guard !Task.isCancelled, started == generation, Self.canReadPhotoLibrary,
-              let current = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject,
-              "\(current.modificationDate?.timeIntervalSince1970 ?? 0):\(current.pixelWidth)x\(current.pixelHeight)" == version,
-              let image else { return nil }
+        guard let image, !Task.isCancelled, started == generation,
+              PHPhotoLibrary.authorizationStatus(for: .readWrite) == access,
+              let current = await assets.asset(identifier, access: access, refresh: true),
+              !Task.isCancelled, started == generation,
+              PHPhotoLibrary.authorizationStatus(for: .readWrite) == access,
+              Self.version(of: current) == version else { return nil }
         cache.setObject(image, forKey: key, cost: Self.cost(of: image))
         return image
     }
 
-    private static var canReadPhotoLibrary: Bool {
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        return status == .authorized || status == .limited
+    private static func version(of asset: PHAsset) -> String {
+        "\(asset.modificationDate?.timeIntervalSince1970 ?? 0):\(asset.pixelWidth)x\(asset.pixelHeight)"
     }
 
     private static func cost(of image: UIImage) -> Int {
