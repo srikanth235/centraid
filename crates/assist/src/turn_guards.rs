@@ -100,13 +100,6 @@ pub(crate) fn strip_thinking(text: &str) -> String {
     out
 }
 
-pub(crate) fn is_bare_weekday(raw: &str) -> bool {
-    matches!(
-        raw.trim().to_ascii_lowercase().as_str(),
-        "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday"
-    )
-}
-
 pub(crate) fn is_between_date_question(text: &str) -> bool {
     let words = normalize_spaced_words(text);
     words.contains(" days between ") || words.contains(" how many days between ")
@@ -1670,6 +1663,37 @@ pub fn asks_to_restore(user_text: &str) -> bool {
             && (spaced.contains(" back ") || spaced.contains(" out of ")))
 }
 
+pub(crate) fn has_number_with_unit(user_text: &str, units: &[&str]) -> bool {
+    let lower = user_text.to_ascii_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+        .map(|t| t.trim_matches('.'))
+        .filter(|t| !t.is_empty())
+        .collect();
+    for (i, tok) in tokens.iter().enumerate() {
+        if let Some(num_end) = tok.find(|c: char| c.is_ascii_alphabetic())
+            && num_end > 0
+        {
+            let (num_part, unit_part) = tok.split_at(num_end);
+            if num_part.bytes().any(|b| b.is_ascii_digit())
+                && num_part.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                && units.contains(&unit_part)
+            {
+                return true;
+            }
+        } else if units.contains(tok)
+            && i > 0
+            && tokens[i - 1].bytes().any(|b| b.is_ascii_digit())
+            && tokens[i - 1]
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b == b'.')
+        {
+            return true;
+        }
+    }
+    false
+}
+
 pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
     let spaced = normalize_spaced_words(user_text);
     let every = |op: &str| steps.iter().all(|s| s.op == op);
@@ -1679,12 +1703,10 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
         || (every("measurement.log")
             && !user_text.contains('?')
             && user_text.chars().any(|c| c.is_ascii_digit())
-            && [
-                " kg", " lb", " lbs", " bpm", " mmhg", " cm", " scales", " scale", " weighed",
-                " weight", " pulse", " resting",
-            ]
-            .iter()
-            .any(|cue| user_text.to_ascii_lowercase().contains(cue)))
+            && (has_number_with_unit(user_text, &["kg", "kgs", "lb", "lbs", "bpm", "mmhg", "cm"])
+                || ["scales", "scale", "weighed", "weight", "pulse", "resting"]
+                    .iter()
+                    .any(|cue| spaced.contains(&format!(" {cue} ")))))
         || (every("transaction.add")
             && !user_text.contains('?')
             && user_text.chars().any(|c| c.is_ascii_digit())
@@ -1698,7 +1720,119 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
             ]
             .iter()
             .any(|cue| spaced.contains(cue)))
+        || (every("workout.log")
+            && !user_text.contains('?')
+            && user_text.chars().any(|c| c.is_ascii_digit())
+            && [
+                " ran ",
+                " run ",
+                " walked ",
+                " walk ",
+                " cycled ",
+                " cycle ",
+                " biked ",
+                " bike ",
+                " swam ",
+                " swim ",
+                " jogged ",
+                " jog ",
+                " hiked ",
+                " hike ",
+                " worked out ",
+                " workout ",
+            ]
+            .iter()
+            .any(|cue| spaced.contains(cue))
+            && has_number_with_unit(
+                user_text,
+                &[
+                    "km",
+                    "kms",
+                    "k",
+                    "kilometer",
+                    "kilometers",
+                    "kilometre",
+                    "kilometres",
+                    "mi",
+                    "mile",
+                    "miles",
+                    "m",
+                    "min",
+                    "mins",
+                    "minutes",
+                    "hr",
+                    "hrs",
+                    "hour",
+                    "hours",
+                ],
+            ))
         || spaced.starts_with(" ping me ")
+}
+
+pub(crate) fn has_recurrence_cue(user_text: &str) -> bool {
+    let spaced = normalize_spaced_words(user_text);
+    [
+        " every ",
+        " daily ",
+        " weekly ",
+        " monthly ",
+        " yearly ",
+        " annual ",
+        " annually ",
+        " repeat ",
+        " repeats ",
+        " repeating ",
+        " recurring ",
+        " each ",
+        " biweekly ",
+        " fortnightly ",
+        " weekdays ",
+        " weekends ",
+    ]
+    .iter()
+    .any(|cue| spaced.contains(cue))
+}
+
+pub(crate) fn touch_should_be_event(user_text: &str, starts_future: bool) -> bool {
+    if starts_future {
+        return true;
+    }
+    let spaced = normalize_spaced_words(user_text);
+    let past_touch = [
+        " logged ",
+        " log a catch ",
+        " catch up ",
+        " catchup ",
+        " met ",
+        " called ",
+        " spoke ",
+        " talked ",
+        " caught up ",
+        " had coffee ",
+        " had lunch ",
+        " had dinner ",
+        " saw ",
+        " messaged ",
+        " texted ",
+        " emailed ",
+    ]
+    .iter()
+    .any(|cue| spaced.contains(cue));
+    if past_touch {
+        return false;
+    }
+    [
+        " add ",
+        " schedule ",
+        " book ",
+        " put ",
+        " plan ",
+        " set up ",
+        " arrange ",
+        " pencil in ",
+    ]
+    .iter()
+    .any(|cue| spaced.contains(cue))
 }
 
 pub(crate) fn user_asks_for_destructive(user_text: &str) -> bool {
@@ -1858,10 +1992,22 @@ pub(crate) fn is_live_internet_question(user_text: &str) -> bool {
     const LIVE_CUES: &[&str] = &[
         " forecast ",
         " temperature outside ",
+        " degrees outside ",
         " going to rain ",
+        " will it rain ",
         " is it raining ",
+        " going to snow ",
+        " will it snow ",
+        " is it snowing ",
+        " snowing ",
+        " snow tomorrow ",
+        " snow today ",
+        " snow in ",
+        " storm ",
+        " hail ",
         " stock price ",
         " share price ",
+        " current price ",
         " bitcoin price ",
         " btc price ",
         " eth price ",
@@ -1869,8 +2015,10 @@ pub(crate) fn is_live_internet_question(user_text: &str) -> bool {
         " latest news ",
         " today s news ",
         " todays news ",
+        " news today ",
         " headlines today ",
         " score of the game ",
+        " live score ",
         " who is winning ",
     ];
     if LIVE_CUES.iter().any(|c| spaced.contains(c)) {
@@ -1972,6 +2120,14 @@ mod tests {
             &[step("event.propose")],
             "pencil in lunch with mum on new year's day at 1pm"
         ));
+        assert!(write_is_grounded(
+            &[step("workout.log")],
+            "i went for a 5 km run this morning"
+        ));
+        assert!(!write_is_grounded(
+            &[step("workout.log")],
+            "how many km did i run this morning?"
+        ));
         assert!(!write_is_grounded(
             &[step("task.add")],
             "when do i need to renew my passport by"
@@ -1980,5 +2136,36 @@ mod tests {
             &[step("event.propose")],
             "could i fit in a call at 5pm on friday"
         ));
+    }
+
+    #[test]
+    fn live_internet_catches_snow_without_false_positives() {
+        assert!(is_live_internet_question(
+            "is it going to snow in stockholm"
+        ));
+        assert!(is_live_internet_question("will it rain tomorrow"));
+        assert!(!is_live_internet_question(
+            "show my photo of snow on the roof"
+        ));
+        assert!(!is_live_internet_question("how to pack for cold weather"));
+    }
+
+    #[test]
+    fn recurrence_and_future_touch_helpers() {
+        assert!(has_recurrence_cue("remind me every friday to pay rent"));
+        assert!(!has_recurrence_cue("remind me at 7am on the 31st"));
+        assert!(touch_should_be_event(
+            "add a meeting with rohan on tuesday at 11am",
+            true
+        ));
+        assert!(touch_should_be_event(
+            "add a call with sara on friday at 3pm",
+            false
+        ));
+        assert!(!touch_should_be_event(
+            "had coffee with leo yesterday",
+            false
+        ));
+        assert!(!touch_should_be_event("logged a call with mum", false));
     }
 }

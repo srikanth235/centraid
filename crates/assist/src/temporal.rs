@@ -218,6 +218,12 @@ impl TemporalSpec {
                 unit: PeriodUnit::Week,
             });
         }
+        if tokens.as_slice() == ["weekend", "after", "next"] {
+            return Ok(Self::Period {
+                shift: RelShift::AfterNext,
+                unit: PeriodUnit::Weekend,
+            });
+        }
         if tokens.as_slice() == ["month", "after", "next"] {
             return Ok(Self::Period {
                 shift: RelShift::AfterNext,
@@ -344,6 +350,33 @@ impl TemporalSpec {
         if (2..=3).contains(&base_tokens.len())
             && let Some(month) = parse_month_name(base_tokens[0])
             && let Ok(day) = base_tokens[1].parse::<i8>()
+            && (1..=31).contains(&day)
+        {
+            let year = if base_tokens.len() == 3 {
+                Some(
+                    parse_year(base_tokens[2])
+                        .ok_or_else(|| TemporalError::InvalidTemporal(raw.to_owned()))?,
+                )
+            } else {
+                None
+            };
+            if Date::new(year.unwrap_or(2024), month, day).is_ok() {
+                return Ok(Self::MonthDay {
+                    month,
+                    day,
+                    year,
+                    suffix: opt_suffix,
+                });
+            }
+        }
+
+        if (2..=3).contains(&base_tokens.len())
+            && let Some(month) = parse_month_name(base_tokens[1])
+            && let Ok(day) = ["st", "nd", "rd", "th"]
+                .iter()
+                .find_map(|suf| base_tokens[0].strip_suffix(suf))
+                .unwrap_or(base_tokens[0])
+                .parse::<i8>()
             && (1..=31).contains(&day)
         {
             let year = if base_tokens.len() == 3 {
@@ -741,7 +774,7 @@ pub fn gbnf_temporal_rules_with_nums(nums: &[String]) -> String {
         } else {
             r#"temporal-point-body ::= "today" | "yesterday" | "tomorrow" | "day before yesterday" | "day after tomorrow" | temporal-weekday | temporal-day-suffix | temporal-exact | temporal-holiday | temporal-pod | temporal-hhmm"#
         },
-        r#"temporal-period ::= ("this" | "last" | "next") " " ("week" | "weekend" | "month" | "year") | ("week" | "month") " after next""#,
+        r#"temporal-period ::= ("this" | "last" | "next") " " ("week" | "weekend" | "month" | "year") | ("week" | "weekend" | "month") " after next""#,
     ];
     if has_grounded {
         lines.push(
@@ -1336,9 +1369,26 @@ mod tests {
                 "day 8 12:00",
                 EvaluatedTemporal::Instant("2027-01-08T12:00".into()),
             ),
+            (
+                "15 january 09:00",
+                EvaluatedTemporal::Instant("2026-01-15T09:00".into()),
+            ),
+            (
+                "15th january 2027 09:00",
+                EvaluatedTemporal::Instant("2027-01-15T09:00".into()),
+            ),
+            (
+                "weekend after next",
+                EvaluatedTemporal::DateRange {
+                    start: "2027-01-09".into(),
+                    end: "2027-01-10".into(),
+                },
+            ),
         ] {
             let parsed = TemporalSpec::parse(expr).unwrap_or_else(|e| panic!("{expr}: {e}"));
-            assert!(parsed.is_subday(), "{expr}");
+            if expr != "weekend after next" {
+                assert!(parsed.is_subday(), "{expr}");
+            }
             assert_eq!(parsed.eval(now, tz, None).unwrap(), expected, "{expr}");
         }
         let rolled = TemporalSpec::parse("new year 19:00")
@@ -1355,5 +1405,6 @@ mod tests {
             rules.contains(r#"temporal-month-name (" " temporal-year)?"#),
             "{rules}"
         );
+        assert!(rules.contains(r#"("week" | "weekend" | "month") " after next""#));
     }
 }

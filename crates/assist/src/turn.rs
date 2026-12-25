@@ -37,12 +37,13 @@ use crate::turn_eval::{
 pub use crate::turn_guards::strip_wiki_links;
 use crate::turn_guards::{
     asks_to_restore, capability_summary, classify_locker_secret_request, explicit_kind_in_text,
-    fuzzy_word_eq, has_slot_type_mismatch, is_bare_hhmm, is_bare_weekday, is_between_date_question,
-    is_capability_question, is_compose_request, is_destructive_op, is_external_send_request,
-    is_live_internet_question, month_name_for_num, normalized_words, open_guide_is_grounded,
-    parse_human_amount_to_minor, said_phrase, strip_markdown_noise, strip_thinking,
-    ungrounded_temporal, unused_month, user_asks_all_time, user_asks_for_destructive,
-    user_asks_to_remove, user_mentions_explicit_date, user_mentions_income, write_is_grounded,
+    fuzzy_word_eq, has_number_with_unit, has_recurrence_cue, has_slot_type_mismatch, is_bare_hhmm,
+    is_between_date_question, is_capability_question, is_compose_request, is_destructive_op,
+    is_external_send_request, is_live_internet_question, month_name_for_num, normalized_words,
+    open_guide_is_grounded, parse_human_amount_to_minor, said_phrase, strip_markdown_noise,
+    strip_thinking, touch_should_be_event, ungrounded_temporal, unused_month, user_asks_all_time,
+    user_asks_for_destructive, user_asks_to_remove, user_mentions_explicit_date,
+    user_mentions_income, write_is_grounded,
 };
 use crate::turn_input::{Ordinal, ordinal_reference, pointed_ordinal, time_in_digits};
 use crate::turn_plan::ReadSniffer;
@@ -569,11 +570,18 @@ impl TurnEngine {
 
         let static_prefix = render_static_prefix();
         let (dynamic_prompt, prompt_head) = render_dynamic_prompt_with_head(&ctx);
+        let gbnf_focus_kind = active_focus.as_ref().map(|(k, _)| k.as_str()).or_else(|| {
+            state
+                .pending_proposal
+                .as_ref()
+                .filter(|p| p.ready)
+                .and_then(|p| p.op.split('.').next())
+        });
         let grammar = compile_gbnf(
             &self.schema,
             &lexed,
             &extra_actions,
-            active_focus.as_ref().map(|(k, _)| k.as_str()),
+            gbnf_focus_kind,
             &ground_matches,
         );
         let lora_mode = if model.has_adapter() {
@@ -615,13 +623,9 @@ impl TurnEngine {
             Ok((stmt, prob)) => (stmt, prob),
             Err(err) => {
                 trace.guard_status = Some("parse_error".to_owned());
-                let outcome = TurnOutcome::Answered {
-                    text: "I couldn't understand that request cleanly. Could you rephrase it?"
-                        .to_owned(),
-                    cards: Vec::new(),
-                    chips: Vec::new(),
-                    guide: None,
-                    pending: None,
+                let outcome = TurnOutcome::Refused {
+                    reason: "parse_error".to_owned(),
+                    detail: "I didn’t understand that. Try asking another way.".to_owned(),
                 };
                 let mut err_trace = trace;
                 err_trace.failure_reason = Some("parse_error".to_owned());
@@ -787,8 +791,10 @@ impl TurnEngine {
                         model,
                         door,
                         state,
+                        tz,
                         user_text,
                         ocr_lines,
+                        &ground_matches,
                         vision,
                         cancel,
                         &mut guard_status,
@@ -819,8 +825,10 @@ impl TurnEngine {
                         model,
                         door,
                         state,
+                        tz,
                         user_text,
                         ocr_lines,
+                        &ground_matches,
                         vision,
                         cancel,
                         &mut guard_status,
@@ -861,21 +869,32 @@ impl TurnEngine {
                 model,
                 door,
                 state,
+                tz,
                 user_text,
                 ocr_lines,
+                &ground_matches,
                 vision,
                 cancel,
                 &mut guard_status,
                 on_event,
             )?,
             Statement::Clarify => {
-                guard_status = Some("model_clarify".to_owned());
-                TurnOutcome::Answered {
-                    text: "Could you clarify what you'd like me to look up or change? Name the app (such as Money, Calendar, Reminders, Notes, Documents, People, Photos, or Health) and any specific item or date.".to_owned(),
-                    cards: Vec::new(),
-                    chips: Vec::new(),
-                    guide: None,
-                    pending: None,
+                if let Some(patched) = state
+                    .pending_proposal
+                    .as_ref()
+                    .and_then(|p| try_patch_pending_proposal(p, None, user_text, &now))
+                {
+                    guard_status = Some("passed".to_owned());
+                    self.preview_write(patched, door, state, tz, on_event)
+                } else {
+                    guard_status = Some("model_clarify".to_owned());
+                    TurnOutcome::Answered {
+                        text: "Could you clarify what you'd like me to look up or change? Name the app (such as Money, Calendar, Reminders, Notes, Documents, People, Photos, or Health) and any specific item or date.".to_owned(),
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
+                    }
                 }
             }
             Statement::Select(SelectStmt::FreeAt(t)) => Self::run_free_at(
@@ -962,7 +981,7 @@ impl TurnEngine {
                             door,
                             state,
                         ) {
-                        if plans_equivalent(&q1, &q2) {
+                        if plans_equivalent(&q1, &q2, &ground_matches) {
                             Some("margin_agreed")
                         } else {
                             None
@@ -987,8 +1006,13 @@ impl TurnEngine {
                             on_event,
                         )?
                     } else if !alt_failed
-                        && alt_raw.is_none()
                         && prob.is_some_and(|p| p >= LOW_MARGIN_WRITE_PROB)
+                        && (alt_raw.is_none()
+                            || (other.is_none()
+                                && matches!(
+                                    alt_raw,
+                                    Some(Statement::Select(SelectStmt::Table(_)))
+                                )))
                     {
                         guard_status = Some("passed".to_owned());
                         self.run_table_select(
@@ -1065,7 +1089,6 @@ impl TurnEngine {
                     | "target_not_found"
                     | "choice_clarify"
                     | "query_failed"
-                    | "match_conservation_chips"
                     | "unexpected_restore"
                     | "unexpected_remove"
                     | "unexpected_destructive"
@@ -1627,7 +1650,7 @@ impl TurnEngine {
         guard_status: &mut Option<String>,
         executed_query: &mut Option<String>,
     ) -> TurnOutcome {
-        match eval_temporal_zoned(t, now) {
+        match eval_forward_temporal(t, now) {
             Ok(eval) => {
                 let window_label = plain_date_label(t, &eval, now.date());
                 let filter_val = match &eval {
@@ -1719,7 +1742,7 @@ impl TurnEngine {
         guard_status: &mut Option<String>,
         executed_query: &mut Option<String>,
     ) -> TurnOutcome {
-        match eval_temporal_zoned(t, now) {
+        match eval_forward_temporal(t, now) {
             Ok(eval) => {
                 let window_label = plain_date_label(t, &eval, now.date());
                 let filter_val = match &eval {
@@ -2031,7 +2054,15 @@ impl TurnEngine {
         {
             return Ok(outcome);
         }
-        if let Some(outcome) = self.run_list_read(sel, door, state, tz, executed_query, on_event) {
+        if let Some(outcome) = self.run_container_read(
+            sel,
+            ground_matches,
+            door,
+            state,
+            tz,
+            executed_query,
+            on_event,
+        ) {
             return Ok(outcome);
         }
         if sel.table == "vault" {
@@ -2072,13 +2103,8 @@ impl TurnEngine {
             }
         }
         Ok(match compiled {
-            CompiledSelect::Single(query, header) => {
-                if let Some(conserved) =
-                    check_dropped_match(&query, &header, table, user_text, ground_matches, state)
-                {
-                    *guard_status = Some("match_conservation_chips".to_owned());
-                    return Ok(conserved);
-                }
+            CompiledSelect::Single(mut query, mut header) => {
+                conserve_transaction_qualifier(&mut query, &mut header, user_text, ground_matches);
                 *executed_query = Some(sel.to_string());
                 let mut outcome = self.run_query(&query, door, state, tz, Some(&header), on_event);
                 if sel.table == "events"
@@ -2126,6 +2152,39 @@ impl TurnEngine {
                         } else {
                             with_header(&header, &joined)
                         };
+                    }
+                }
+                if sel.table == "tasks"
+                    && query.aggregate.is_none()
+                    && let TurnOutcome::Answered {
+                        ref mut text,
+                        ref cards,
+                        ..
+                    } = outcome
+                    && cards.len() == 1
+                    && cards[0].entity == "task"
+                    && cards[0].subtitle.trim().is_empty()
+                {
+                    let spaced = crate::turn_guards::normalize_spaced_words(user_text);
+                    let asks_done = (spaced.starts_with(" have i ")
+                        || spaced.starts_with(" did i ")
+                        || spaced.starts_with(" is "))
+                        && (spaced.contains(" done ")
+                            || spaced.contains(" ticked ")
+                            || spaced.contains(" checked ")
+                            || spaced.contains(" finished ")
+                            || spaced.contains(" packed "));
+                    let lower_text = text.to_ascii_lowercase();
+                    if asks_done
+                        && !lower_text.contains("done")
+                        && !lower_text.contains("open")
+                        && !lower_text.contains("completed")
+                    {
+                        if let Some(stripped) = text.strip_suffix('.') {
+                            *text = format!("{stripped} (still open).");
+                        } else {
+                            text.push_str(" (still open)");
+                        }
                     }
                 }
                 outcome
@@ -2589,6 +2648,10 @@ impl TurnEngine {
                         let mut sum_plan = query.clone();
                         sum_plan.aggregate = Some("sum".to_owned());
                         sum_plan.agg_field = Some("amount".to_owned());
+                        sum_plan
+                            .filters
+                            .entry("posted".to_owned())
+                            .or_insert_with(all_time_window);
                         if let Ok(sum_res) = door.execute_scoped_query(&sum_plan, state, tz)
                             && let Some(total_str) = sum_res
                                 .summary
@@ -2741,6 +2804,20 @@ impl TurnEngine {
             });
         }
 
+        let steps: Vec<DoStep> = steps
+            .into_iter()
+            .map(|step| rewrite_future_touch_to_event(step, user_text, ground_matches, now))
+            .collect();
+
+        if let Some(patched) = state
+            .pending_proposal
+            .as_ref()
+            .and_then(|p| try_patch_pending_proposal(p, Some(&steps), user_text, now))
+        {
+            *guard_status = Some("passed".to_owned());
+            return Ok(self.preview_write(patched, door, state, tz, on_event));
+        }
+
         let mut calls = Vec::new();
         let mut ambiguous_groups = Vec::new();
         let mut missing_slots = Vec::new();
@@ -2750,6 +2827,8 @@ impl TurnEngine {
                 step,
                 step_idx,
                 user_text,
+                ocr_lines,
+                prev_stmt,
                 ground_matches,
                 now,
                 door,
@@ -2827,6 +2906,8 @@ impl TurnEngine {
                             step,
                             idx,
                             user_text,
+                            ocr_lines,
+                            prev_stmt,
                             ground_matches,
                             now,
                             door,
@@ -2950,8 +3031,10 @@ impl TurnEngine {
         model: &dyn Model,
         door: &dyn VaultDoor,
         state: &mut SessionState,
+        tz: &str,
         user_text: &str,
         _ocr_lines: &[String],
+        ground_matches: &[crate::ground::VaultMatch],
         vision: Option<VisionInput>,
         cancel: CancelFlag,
         guard_status: &mut Option<String>,
@@ -2997,11 +3080,43 @@ impl TurnEngine {
         }
 
         let mut context_facts = Vec::new();
+        let mut grounded_cards = Vec::new();
         if let Some(focus) = state.focus_entity.as_ref().filter(|f| !f.deleted)
             && let Some(body) = door.full_record_text(&focus.kind, &focus.entity_id)
         {
             let clean = strip_wiki_links(&body);
             context_facts.push(format!("[{}: {}]\n{}", focus.kind, focus.title, clean));
+        }
+        if context_facts.is_empty() && vision.is_none() && !is_compose_request(user_text) {
+            for m in ground_matches
+                .iter()
+                .filter(|m| {
+                    matches!(m.kind.as_str(), "note" | "document")
+                        && !m.entity_id.is_empty()
+                        && m.overlap_words.iter().any(|w| w.chars().count() >= 4)
+                })
+                .take(2)
+            {
+                if let Some(body) = door.full_record_text(&m.kind, &m.entity_id) {
+                    let clean = strip_wiki_links(&body);
+                    context_facts.push(format!("[{}: {}]\n{}", m.kind, m.title, clean));
+                    let card_plan = ReadPlan {
+                        kind: m.kind.clone(),
+                        filters: BTreeMap::from([(
+                            "id".to_owned(),
+                            SlotValue::Text(m.entity_id.clone()),
+                        )]),
+                        page: Some(1),
+                        ..Default::default()
+                    };
+                    if let Ok(res) = door.execute_scoped_query(&card_plan, state, tz)
+                        && let Some(card) = res.cards.into_iter().next()
+                        && !grounded_cards.iter().any(|c: &Card| c.id == card.id)
+                    {
+                        grounded_cards.push(card);
+                    }
+                }
+            }
         }
 
         let static_prefix = if is_compose_request(user_text) {
@@ -3062,13 +3177,16 @@ impl TurnEngine {
         if out.tokens_generated >= req.max_tokens {
             reply = trim_incomplete_sentence(&reply);
         }
+        if !grounded_cards.is_empty() {
+            on_event(TurnEvent::Cards(grounded_cards.clone()));
+        }
         Ok(TurnOutcome::Answered {
             text: if reply.is_empty() {
                 "I'm here offline on your device and ready to help with your vault.".to_owned()
             } else {
                 reply
             },
-            cards: Vec::new(),
+            cards: grounded_cards,
             chips: Vec::new(),
             guide: None,
             pending: None,
@@ -3433,8 +3551,10 @@ impl FilterContext<'_> {
         if matches!(
             table.kind_id.as_str(),
             "photo" | "transaction" | "daily_figure" | "workout"
-        ) && is_bare_weekday(raw)
-        {
+        ) && matches!(
+            TemporalSpec::parse(raw),
+            Ok(TemporalSpec::Weekday { shift: None, .. })
+        ) {
             return format!("last {}", raw.trim().to_ascii_lowercase());
         }
         raw.to_owned()
@@ -3507,9 +3627,38 @@ impl FilterContext<'_> {
             .ok_or_else(|| "That matched item is no longer available.".to_owned())
     }
 
+    fn homonym_persons(
+        &self,
+        m: &crate::ground::VaultMatch,
+        user_text: &str,
+    ) -> Option<(Vec<Handle>, String)> {
+        if m.kind != "person" || m.entity_id.is_empty() || m.overlap_words.is_empty() {
+            return None;
+        }
+        let user_folded = fold_like_index(user_text);
+        let title_folded = fold_like_index(&m.title);
+        if !title_folded.is_empty() && user_folded.contains(&title_folded) {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        let handles: Vec<Handle> = self
+            .matches
+            .iter()
+            .filter(|o| {
+                o.kind == "person"
+                    && !o.entity_id.is_empty()
+                    && m.overlap_words.iter().all(|w| o.overlap_words.contains(w))
+                    && seen.insert(o.entity_id.as_str())
+            })
+            .map(|o| Handle::Entity(o.entity_id.clone()))
+            .collect();
+        (handles.len() > 1).then(|| (handles, m.overlap_words[0].clone()))
+    }
+
     fn apply_about_match(
         &self,
         m: &crate::ground::VaultMatch,
+        user_text: &str,
         filters: &mut BTreeMap<String, SlotValue>,
         header_parts: &mut Vec<String>,
     ) -> Result<(), String> {
@@ -3523,6 +3672,20 @@ impl FilterContext<'_> {
             ("task" | "note", "person") => Some("about_person"),
             _ => None,
         };
+        if let Some(key @ ("with_person" | "about_person")) = link_key
+            && let Some((_, word)) = self.homonym_persons(m, user_text)
+        {
+            self.insert(filters, key, SlotValue::Text(word.clone()))?;
+            header_parts.push(capitalised(&word));
+            return Ok(());
+        }
+        if self.table.kind_id == "person"
+            && let Some((handles, word)) = self.homonym_persons(m, user_text)
+        {
+            self.insert(filters, "id", SlotValue::HandleList(handles))?;
+            header_parts.push(capitalised(&word));
+            return Ok(());
+        }
         if let Some(key) = link_key {
             let val = if m.entity_id.is_empty() {
                 m.title.clone()
@@ -3669,7 +3832,7 @@ impl FilterContext<'_> {
             }
             BoolExpr::AboutMatch(n) => {
                 let m = self.match_by_num(*n)?;
-                self.apply_about_match(m, filters, header_parts)?;
+                self.apply_about_match(m, user_text, filters, header_parts)?;
             }
             BoolExpr::IsNull { column, negated } => {
                 let base_key = match (table.kind_id.as_str(), column.as_str()) {
@@ -3686,8 +3849,14 @@ impl FilterContext<'_> {
                 let label = match (column.as_str(), *negated) {
                     ("due", false) => "No due date".to_owned(),
                     ("due", true) => "With due date".to_owned(),
-                    (col, false) => format!("No {col}"),
-                    (col, true) => format!("With {col}"),
+                    ("last_contacted", false) => "Never contacted".to_owned(),
+                    ("last_contacted", true) => "Contacted".to_owned(),
+                    ("in_album", false) => "Not in an album".to_owned(),
+                    ("in_album", true) => "In an album".to_owned(),
+                    ("category", false) => "No category".to_owned(),
+                    ("category", true) => "Categorized".to_owned(),
+                    (col, false) => format!("No {}", col.replace('_', " ")),
+                    (col, true) => format!("With {}", col.replace('_', " ")),
                 };
                 header_parts.push(label);
             }
@@ -3728,37 +3897,11 @@ impl FilterContext<'_> {
                 }
                 RefTarget::Match(n) => {
                     let m = self.match_by_num(*n)?;
-                    if table.kind_id == "person" && m.kind == "person" && !m.entity_id.is_empty() {
-                        let user_folded = fold_like_index(user_text);
-                        let title_folded = fold_like_index(&m.title);
-                        let full_said =
-                            !title_folded.is_empty() && user_folded.contains(&title_folded);
-                        let homonyms: Vec<Handle> = if !full_said && !m.overlap_words.is_empty() {
-                            self.matches
-                                .iter()
-                                .filter(|o| {
-                                    o.kind == "person"
-                                        && !o.entity_id.is_empty()
-                                        && o.overlap_words
-                                            .iter()
-                                            .any(|w| m.overlap_words.contains(w))
-                                })
-                                .map(|o| Handle::Entity(o.entity_id.clone()))
-                                .collect()
-                        } else {
-                            Vec::new()
-                        };
-                        if homonyms.len() > 1 {
-                            self.insert(filters, "id", SlotValue::HandleList(homonyms))?;
-                            header_parts.push(
-                                m.overlap_words
-                                    .first()
-                                    .map_or_else(|| m.title.clone(), |w| capitalised(w)),
-                            );
-                        } else {
-                            self.insert(filters, "id", SlotValue::Text(m.entity_id.clone()))?;
-                            header_parts.push(m.title.clone());
-                        }
+                    if table.kind_id == "person"
+                        && let Some((homonyms, word)) = self.homonym_persons(m, user_text)
+                    {
+                        self.insert(filters, "id", SlotValue::HandleList(homonyms))?;
+                        header_parts.push(capitalised(&word));
                     } else if m.kind == table.kind_id && !m.entity_id.is_empty() {
                         self.insert(filters, "id", SlotValue::Text(m.entity_id.clone()))?;
                         header_parts.push(m.title.clone());
@@ -3825,12 +3968,18 @@ impl FilterContext<'_> {
                     let (key, resolved, label) = match value {
                         PredValue::Ref(RefTarget::Match(n)) => {
                             let m = self.match_by_num(*n)?;
-                            let (key, val) = self.link_filter(
-                                column,
-                                target_kind,
-                                (&m.kind, &m.entity_id, &m.title),
-                            )?;
-                            (key, val, m.title.clone())
+                            if target_kind == "person"
+                                && let Some((_, word)) = self.homonym_persons(m, user_text)
+                            {
+                                (column.as_str(), word.clone(), capitalised(&word))
+                            } else {
+                                let (key, val) = self.link_filter(
+                                    column,
+                                    target_kind,
+                                    (&m.kind, &m.entity_id, &m.title),
+                                )?;
+                                (key, val, m.title.clone())
+                            }
                         }
                         PredValue::Ref(RefTarget::It) => {
                             let focus = self.live_focus()?;
@@ -4429,6 +4578,8 @@ fn lower_do_step(
     step: &DoStep,
     step_idx: usize,
     user_text: &str,
+    ocr_lines: &[String],
+    prev_stmt: Option<&str>,
     ground_matches: &[crate::ground::VaultMatch],
     now: &Zoned,
     door: &dyn VaultDoor,
@@ -4461,6 +4612,31 @@ fn lower_do_step(
                 ("items", DoValue::StrList(list)) => items = list.clone(),
                 ("items", DoValue::Str(s)) => items.push(s.clone()),
                 _ => {}
+            }
+        }
+        if step.op == "note.append" && !items.is_empty() {
+            let mut source_words: BTreeSet<String> =
+                normalized_words(user_text).into_iter().collect();
+            for line in ocr_lines {
+                source_words.extend(normalized_words(line));
+            }
+            if let Some(prev) = prev_stmt {
+                source_words.extend(normalized_words(prev));
+            }
+            items.retain(|item| {
+                let words = normalized_words(item);
+                let long: Vec<&String> = words.iter().filter(|w| w.chars().count() >= 3).collect();
+                if long.is_empty() {
+                    words.iter().any(|w| source_words.contains(w))
+                } else {
+                    long.iter().any(|w| source_words.contains(*w))
+                }
+            });
+            if items.is_empty() {
+                return Err(
+                    "I couldn't verify which items to add from your message. Could you name them?"
+                        .to_owned(),
+                );
             }
         }
         let patch_key = match step.op.as_str() {
@@ -4497,7 +4673,8 @@ fn lower_do_step(
         }
         if k == "rule"
             && let DoValue::Str(raw) = v
-            && !raw.trim().to_ascii_uppercase().starts_with("FREQ=")
+            && (!raw.trim().to_ascii_uppercase().starts_with("FREQ=")
+                || !has_recurrence_cue(user_text))
         {
             continue;
         }
@@ -4626,6 +4803,30 @@ fn lower_do_step(
             "amount_minor".to_owned(),
             SlotValue::Text(minor.to_string()),
         );
+    }
+
+    if step.op == "workout.log"
+        && let Some(SlotValue::Text(raw_dist)) = slots.get_mut("distance_m")
+        && let Ok(val) = raw_dist.trim().parse::<f64>()
+        && val > 0.0
+        && val < 1000.0
+    {
+        if has_number_with_unit(
+            user_text,
+            &[
+                "km",
+                "kms",
+                "k",
+                "kilometer",
+                "kilometers",
+                "kilometre",
+                "kilometres",
+            ],
+        ) {
+            *raw_dist = format!("{}", (val * 1000.0).round() as i64);
+        } else if has_number_with_unit(user_text, &["mi", "mile", "miles"]) {
+            *raw_dist = format!("{}", (val * 1609.34).round() as i64);
+        }
     }
 
     if let Some(name) = unknown_category
@@ -4787,6 +4988,42 @@ fn resolve_ref_slot(
                 .and_then(|idx| ground_matches.get(idx))
             {
                 if !m.entity_id.is_empty() && reference_accepts(op, field, &m.kind) {
+                    let user_folded = fold_like_index(user_text);
+                    let title_folded = fold_like_index(&m.title);
+                    let full_said = !title_folded.is_empty() && user_folded.contains(&title_folded);
+                    if !full_said && !m.overlap_words.is_empty() {
+                        let mut seen = BTreeSet::new();
+                        let twins: Vec<EntityHandle> = ground_matches
+                            .iter()
+                            .filter(|o| {
+                                o.kind == m.kind
+                                    && !o.entity_id.is_empty()
+                                    && reference_accepts(op, field, &o.kind)
+                                    && m.overlap_words.iter().all(|w| o.overlap_words.contains(w))
+                                    && seen.insert(o.entity_id.as_str())
+                            })
+                            .enumerate()
+                            .map(|(i, o)| EntityHandle {
+                                handle: format!("@h{}", i + 1),
+                                kind: o.kind.clone(),
+                                entity_id: o.entity_id.clone(),
+                                title: o.title.clone(),
+                                exact: false,
+                                last_committed: false,
+                                deleted: false,
+                            })
+                            .collect();
+                        if twins.len() > 1 {
+                            let amb_id = format!("@a{}", ambiguous.len() + 1);
+                            ambiguous.push(AmbiguousGroup {
+                                handle: amb_id.clone(),
+                                surface: m.overlap_words[0].clone(),
+                                candidates: twins,
+                            });
+                            missing.push(format!("{step_idx}:{field}"));
+                            return SlotValue::Handle(Handle::Ambiguous(amb_id));
+                        }
+                    }
                     return SlotValue::Handle(Handle::Entity(m.entity_id.clone()));
                 }
                 return resolve_ref_slot(
@@ -5046,354 +5283,361 @@ fn format_cross_table_chip(kind_id: &str, header: &str) -> String {
     }
 }
 
-fn is_table_or_date_word(word: &str) -> bool {
-    matches!(
-        word,
-        "photo"
-            | "photos"
-            | "pic"
-            | "pics"
-            | "picture"
-            | "pictures"
-            | "image"
-            | "images"
-            | "snap"
-            | "snaps"
-            | "album"
-            | "albums"
-            | "note"
-            | "notes"
-            | "notebook"
-            | "notebooks"
-            | "task"
-            | "tasks"
-            | "reminder"
-            | "reminders"
-            | "todo"
-            | "todos"
-            | "list"
-            | "lists"
-            | "event"
-            | "events"
-            | "meeting"
-            | "meetings"
-            | "calendar"
-            | "appointment"
-            | "appointments"
-            | "document"
-            | "documents"
-            | "doc"
-            | "docs"
-            | "file"
-            | "files"
-            | "folder"
-            | "folders"
-            | "transaction"
-            | "transactions"
-            | "txn"
-            | "txns"
-            | "spending"
-            | "spend"
-            | "spent"
-            | "expense"
-            | "expenses"
-            | "purchase"
-            | "purchases"
-            | "income"
-            | "money"
-            | "budget"
-            | "budgets"
-            | "account"
-            | "accounts"
-            | "category"
-            | "categories"
-            | "contact"
-            | "contacts"
-            | "person"
-            | "people"
-            | "workout"
-            | "workouts"
-            | "health"
-            | "today"
-            | "tomorrow"
-            | "yesterday"
-            | "tonight"
-            | "morning"
-            | "afternoon"
-            | "evening"
-            | "night"
-            | "week"
-            | "weekend"
-            | "month"
-            | "year"
-            | "last"
-            | "this"
-            | "next"
-            | "overdue"
-            | "open"
-            | "done"
-            | "completed"
-            | "finished"
-            | "all"
-            | "every"
-            | "total"
-            | "sum"
-            | "count"
-            | "average"
-            | "avg"
-            | "star"
-            | "starred"
-            | "pin"
-            | "pinned"
-            | "flag"
-            | "flagged"
-            | "important"
-            | "urgent"
-            | "busy"
-            | "available"
-            | "place"
-            | "places"
-            | "monday"
-            | "tuesday"
-            | "wednesday"
-            | "thursday"
-            | "friday"
-            | "saturday"
-            | "sunday"
-            | "january"
-            | "february"
-            | "march"
-            | "april"
-            | "may"
-            | "june"
-            | "july"
-            | "august"
-            | "september"
-            | "october"
-            | "november"
-            | "december"
-            | "jan"
-            | "feb"
-            | "mar"
-            | "apr"
-            | "jun"
-            | "jul"
-            | "aug"
-            | "sep"
-            | "sept"
-            | "oct"
-            | "nov"
-            | "dec"
-    ) || word.chars().all(|c| c.is_ascii_digit())
-}
-
-fn title_word_matches_kept(word: &str, kept: &BTreeSet<String>) -> bool {
-    if kept.contains(word) {
-        return true;
+fn eval_forward_temporal(raw: &str, now: &Zoned) -> Result<EvaluatedTemporal, String> {
+    let spec = TemporalSpec::parse(raw).map_err(|e| e.to_string())?;
+    let eval = eval_temporal_spec_zoned(&spec, now)?;
+    if matches!(
+        spec,
+        TemporalSpec::Holiday { year: None, .. } | TemporalSpec::MonthDay { year: None, .. }
+    ) && let Some(parsed) = temporal_start_str(&eval)
+        .get(..10)
+        .and_then(|d| d.parse::<jiff::civil::Date>().ok())
+        && parsed < now.date()
+        && let Ok(rolled) = eval_temporal_spec_zoned(&spec.with_year(now.date().year() + 1), now)
+    {
+        return Ok(rolled);
     }
-    let inflect = |short: &str, long: &str| {
-        if short.chars().count() < 3 {
-            return false;
-        }
-        if let Some(rest) = long.strip_prefix(short) {
-            return matches!(rest, "s" | "es" | "ed" | "ing");
-        }
-        if let Some(stem) = short.strip_suffix('y')
-            && stem.chars().count() >= 3
-            && let Some(rest) = long.strip_prefix(stem)
-        {
-            return rest == "ies";
-        }
-        false
-    };
-    kept.iter().any(|k| inflect(word, k) || inflect(k, word))
+    Ok(eval)
 }
 
-fn check_dropped_match(
-    query: &ReadPlan,
-    header: &str,
-    table: &TableDef,
+fn parse_pending_shift(user_text: &str) -> Option<IntervalSpec> {
+    let lower = user_text
+        .replace(['\u{2018}', '\u{2019}'], "'")
+        .to_ascii_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has_verb = tokens.iter().any(|t| {
+        matches!(
+            *t,
+            "push" | "move" | "bump" | "shift" | "delay" | "postpone"
+        )
+    });
+    if !has_verb {
+        return None;
+    }
+    let has_pronoun = tokens.iter().any(|t| matches!(*t, "it" | "that" | "this"));
+    if !has_pronoun {
+        return None;
+    }
+    let negative = tokens
+        .iter()
+        .any(|t| matches!(*t, "earlier" | "sooner" | "forward" | "up"));
+    let sign = if negative { -1i64 } else { 1i64 };
+    for i in 0..tokens.len() {
+        let (amount, unit_idx) = match (tokens[i], tokens.get(i + 1).copied()) {
+            ("half", Some("an" | "a")) => (30i64, i + 2),
+            ("an" | "a", _) => (1i64, i + 1),
+            ("one", _) => (1i64, i + 1),
+            ("two", _) => (2i64, i + 1),
+            ("three", _) => (3i64, i + 1),
+            (n, _) => match n.parse::<i64>() {
+                Ok(v) if (1..=365).contains(&v) => (v, i + 1),
+                _ => continue,
+            },
+        };
+        let Some(unit_tok) = tokens.get(unit_idx).copied() else {
+            continue;
+        };
+        if amount == 30 && matches!(unit_tok, "hour" | "hours" | "hr" | "hrs") {
+            return Some(IntervalSpec {
+                signed_amount: sign * 30,
+                unit: crate::temporal::IntervalUnit::Minute,
+            });
+        }
+        let unit = match unit_tok {
+            "minute" | "minutes" | "min" | "mins" => crate::temporal::IntervalUnit::Minute,
+            "hour" | "hours" | "hr" | "hrs" => crate::temporal::IntervalUnit::Hour,
+            "day" | "days" => crate::temporal::IntervalUnit::Day,
+            "week" | "weeks" => crate::temporal::IntervalUnit::Week,
+            _ => continue,
+        };
+        return Some(IntervalSpec {
+            signed_amount: sign * amount,
+            unit,
+        });
+    }
+    None
+}
+
+fn parse_pending_rename(user_text: &str) -> Option<String> {
+    let trimmed = user_text.trim().trim_end_matches(['.', '!', '?']);
+    let lower = trimmed.to_ascii_lowercase();
+    for prefix in [
+        "actually call it ",
+        "call it ",
+        "rename it to ",
+        "rename that to ",
+        "change the title to ",
+        "change title to ",
+    ] {
+        if lower.starts_with(prefix) {
+            let rest = trimmed[prefix.len()..].trim().trim_matches(['"', '\'']);
+            if !rest.is_empty() {
+                return Some(rest.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn try_patch_pending_proposal(
+    pending: &Proposal,
+    steps: Option<&[DoStep]>,
+    user_text: &str,
+    now: &Zoned,
+) -> Option<Vec<ActCall>> {
+    if !pending.ready || pending.calls.len() != 1 {
+        return None;
+    }
+    let mut call = pending.calls[0].clone();
+    let kind = call.op.split('.').next()?;
+    let shift_slot = |c: &mut ActCall, interval: IntervalSpec| -> bool {
+        let mut changed = false;
+        for field in ["starts", "ends", "due"] {
+            if let Some(SlotValue::Text(iso)) = c.slots.get_mut(field)
+                && let Ok(shifted) = apply_interval_shift(iso, interval)
+            {
+                *iso = shifted;
+                changed = true;
+            }
+        }
+        changed
+    };
+    if let Some(steps) = steps {
+        let [step] = steps else {
+            return None;
+        };
+        if step.op != format!("{kind}.edit") {
+            return None;
+        }
+        let targets_it = step
+            .args
+            .iter()
+            .any(|(k, v)| k == "id" && matches!(v, DoValue::Ref(RefTarget::It)));
+        if !targets_it {
+            return None;
+        }
+        let mut changed = false;
+        for (k, v) in &step.args {
+            match (k.as_str(), v) {
+                ("id", _) => {}
+                ("shift", DoValue::Interval(raw)) => {
+                    let interval = IntervalSpec::parse(raw).ok()?;
+                    changed |= shift_slot(&mut call, interval);
+                }
+                ("starts" | "ends" | "due", DoValue::At(raw)) => {
+                    let eval = eval_forward_temporal(raw, now).ok()?;
+                    call.slots.insert(
+                        k.clone(),
+                        SlotValue::Text(temporal_start_str(&eval).to_owned()),
+                    );
+                    changed = true;
+                }
+                ("title" | "notes", DoValue::Str(s)) => {
+                    call.slots.insert(k.clone(), SlotValue::Text(s.clone()));
+                    changed = true;
+                }
+                ("amount", DoValue::Number(raw) | DoValue::Str(raw)) => {
+                    let mut minor = parse_human_amount_to_minor(raw)?;
+                    if let Some(SlotValue::Text(prev)) = call.slots.get("amount_minor")
+                        && prev.trim_start().starts_with('-')
+                        && minor > 0
+                    {
+                        minor = -minor;
+                    }
+                    call.slots.insert(
+                        "amount_minor".to_owned(),
+                        SlotValue::Text(minor.to_string()),
+                    );
+                    changed = true;
+                }
+                _ => return None,
+            }
+        }
+        return changed.then_some(vec![call]);
+    }
+    if let Some(interval) = parse_pending_shift(user_text)
+        && shift_slot(&mut call, interval)
+    {
+        return Some(vec![call]);
+    }
+    if let Some(title) = parse_pending_rename(user_text)
+        && call.slots.contains_key("title")
+    {
+        call.slots
+            .insert("title".to_owned(), SlotValue::Text(title));
+        return Some(vec![call]);
+    }
+    None
+}
+
+fn rewrite_future_touch_to_event(
+    step: DoStep,
     user_text: &str,
     ground_matches: &[crate::ground::VaultMatch],
-    state: &mut SessionState,
-) -> Option<TurnOutcome> {
-    if ground_matches.is_empty()
-        || query.limit.is_some()
+    now: &Zoned,
+) -> DoStep {
+    if step.op != "touch.log" {
+        return step;
+    }
+    let starts_future = step.args.iter().any(|(k, v)| {
+        if k != "starts" {
+            return false;
+        }
+        let DoValue::At(raw) = v else {
+            return false;
+        };
+        let Ok(eval) = eval_temporal_zoned(raw, now) else {
+            return false;
+        };
+        let iso = temporal_start_str(&eval);
+        if let Ok(dt) = iso.parse::<jiff::civil::DateTime>() {
+            dt > now.datetime()
+        } else if let Ok(d) = iso.get(..10).unwrap_or("").parse::<jiff::civil::Date>() {
+            d > now.date()
+        } else {
+            false
+        }
+    });
+    if !touch_should_be_event(user_text, starts_future) {
+        return step;
+    }
+    let person_name = step.args.iter().find_map(|(k, v)| {
+        if k != "people" {
+            return None;
+        }
+        match v {
+            DoValue::Ref(RefTarget::Match(n)) => usize::from(*n)
+                .checked_sub(1)
+                .and_then(|i| ground_matches.get(i))
+                .map(|m| m.title.clone()),
+            DoValue::Ref(RefTarget::Name(s)) | DoValue::Str(s) => Some(s.clone()),
+            _ => None,
+        }
+    });
+    let spaced = crate::turn_guards::normalize_spaced_words(user_text);
+    let noun = if spaced.contains(" call ") {
+        "Call"
+    } else if spaced.contains(" coffee ") {
+        "Coffee"
+    } else if spaced.contains(" lunch ") {
+        "Lunch"
+    } else if spaced.contains(" dinner ") {
+        "Dinner"
+    } else if spaced.contains(" breakfast ") {
+        "Breakfast"
+    } else if spaced.contains(" brunch ") {
+        "Brunch"
+    } else if spaced.contains(" catch up ") || spaced.contains(" catchup ") {
+        "Catch-up"
+    } else {
+        "Meeting"
+    };
+    let title = match person_name {
+        Some(name) if !name.trim().is_empty() => format!("{noun} with {}", name.trim()),
+        _ => noun.to_owned(),
+    };
+    let mut args = vec![("title".to_owned(), DoValue::Str(title))];
+    for (k, v) in step.args {
+        if matches!(k.as_str(), "starts" | "ends" | "notes") {
+            args.push((k, v));
+        }
+    }
+    DoStep {
+        op: "event.propose".to_owned(),
+        args,
+    }
+}
+
+fn conserve_transaction_qualifier(
+    query: &mut ReadPlan,
+    header: &mut String,
+    user_text: &str,
+    ground_matches: &[crate::ground::VaultMatch],
+) {
+    if query.kind != "transaction"
         || query.group_by.is_some()
+        || (query.limit.is_none() && query.aggregate.is_none())
         || !query.exclude_queries.is_empty()
         || !query.exclude_ids.is_empty()
-        || [
-            "query",
-            "id",
-            "category",
-            "in_album",
-            "at_place",
-            "in_notebook",
-            "in_folder",
-            "in_list",
-            "parent_task",
-            "about_person",
-            "with_person",
-            "account",
-            "merchant",
-            "metric",
-            "starred",
-            "pinned",
-            "flagged",
-            "priority",
-            "tag",
-            "location",
-        ]
-        .iter()
-        .any(|k| query.filters.contains_key(*k))
+        || ["query", "category", "merchant", "id", "account", "tag"]
+            .iter()
+            .any(|k| query.filters.contains_key(*k))
     {
-        return None;
+        return;
     }
-
-    let kept_words: BTreeSet<String> = normalized_words(user_text)
-        .into_iter()
-        .filter(|w| {
-            w.chars().count() >= 2
-                && !is_table_or_date_word(w)
-                && !matches!(
-                    w.as_str(),
-                    "my" | "me"
-                        | "the"
-                        | "and"
-                        | "for"
-                        | "from"
-                        | "with"
-                        | "about"
-                        | "all"
-                        | "show"
-                        | "list"
-                        | "find"
-                        | "get"
-                        | "open"
-                        | "give"
-                        | "tell"
-                        | "what"
-                        | "whats"
-                        | "which"
-                        | "where"
-                        | "when"
-                        | "who"
-                        | "how"
-                        | "any"
-                        | "are"
-                        | "is"
-                        | "do"
-                        | "did"
-                        | "have"
-                        | "has"
-                        | "can"
-                        | "could"
-                        | "please"
-                        | "in"
-                        | "on"
-                        | "at"
-                        | "to"
-                        | "of"
-                )
-        })
-        .collect();
-    if kept_words.is_empty() {
-        return None;
-    }
-
-    let m = ground_matches.iter().find(|m| {
-        let relevant = m.kind == table.kind_id
-            || matches!(
-                (table.kind_id.as_str(), m.kind.as_str()),
-                ("photo", "album" | "place" | "person")
-                    | ("event", "place" | "person")
-                    | ("note", "notebook" | "person")
-                    | ("document", "folder")
-                    | ("task", "task_list" | "person")
-                    | ("transaction" | "budget", "category")
-            );
-        relevant
-            && m.overlap_words
-                .iter()
-                .any(|w| kept_words.contains(&w.to_ascii_lowercase()))
-            && normalized_words(&m.title)
-                .iter()
-                .any(|tw| title_word_matches_kept(tw, &kept_words))
-    })?;
-
-    let mut narrowed = query.clone();
-    let link_key = match (table.kind_id.as_str(), m.kind.as_str()) {
-        ("photo", "album") => Some("in_album"),
-        ("photo" | "event", "place") => Some("at_place"),
-        ("note", "notebook") => Some("in_notebook"),
-        ("document", "folder") => Some("in_folder"),
-        ("task", "task_list") => Some("in_list"),
-        ("task" | "note", "person") => Some("about_person"),
-        ("event" | "photo", "person") => Some("with_person"),
-        _ => None,
-    };
-    let (narrow_label, all_label) = {
-        let plural = kind_label(&table.kind_id, 2);
-        let plural_cap = capitalised(plural);
-        let all_lbl = if header.is_empty() {
-            format!("All {plural}")
-        } else {
-            format!("All {plural} ({header})")
-        };
-        if let Some(key) = link_key {
-            let val = if m.entity_id.is_empty() {
-                m.title.clone()
-            } else {
-                m.entity_id.clone()
-            };
-            narrowed
-                .filters
-                .insert(key.to_owned(), SlotValue::Text(val));
-            (format!("{plural_cap} in {}", m.title), all_lbl)
-        } else if m.kind == table.kind_id && !m.entity_id.is_empty() {
-            narrowed
-                .filters
-                .insert("id".to_owned(), SlotValue::Text(m.entity_id.clone()));
-            (format!("{plural_cap} matching {}", m.title), all_lbl)
-        } else if table.kind_id == "budget" && m.kind == "category" {
-            narrowed
-                .filters
-                .insert("category".to_owned(), SlotValue::Text(m.title.clone()));
-            (format!("{plural_cap} in {}", m.title), all_lbl)
-        } else {
-            narrowed
-                .filters
-                .insert("query".to_owned(), SlotValue::Text(m.title.clone()));
-            (format!("{plural_cap} matching {}", m.title), all_lbl)
-        }
-    };
-    if narrowed == *query || narrow_label == all_label {
-        return None;
-    }
-    let p_narrow = serde_json::to_string(&narrowed).ok()?;
-    let p_all = serde_json::to_string(query).ok()?;
-    let chips = vec![
-        Chip {
-            id: "match_conserved".to_owned(),
-            label: narrow_label,
-            kind: ChipKind::ResolveSlot,
-            payload: format!("run_query={p_narrow}"),
-        },
-        Chip {
-            id: "match_all".to_owned(),
-            label: all_label,
-            kind: ChipKind::ResolveSlot,
-            payload: format!("run_query={p_all}"),
-        },
+    const GENERIC_MONEY: &[&str] = &[
+        "purchase",
+        "purchases",
+        "spend",
+        "spending",
+        "spent",
+        "expense",
+        "expenses",
+        "cost",
+        "costs",
+        "costing",
+        "bill",
+        "bills",
+        "payment",
+        "payments",
+        "paid",
+        "pay",
+        "buy",
+        "bought",
+        "money",
+        "amount",
+        "total",
+        "transaction",
+        "transactions",
+        "income",
+        "salary",
     ];
-    offer_query_chips(state, &chips);
-    Some(TurnOutcome::Answered {
-        text: "Did you mean just that match or everything?".to_owned(),
-        cards: Vec::new(),
-        chips,
-        guide: None,
-        pending: None,
-    })
+    let user_words: BTreeSet<String> = normalized_words(user_text).into_iter().collect();
+    if let Some(m) = ground_matches.iter().find(|m| {
+        matches!(m.kind.as_str(), "category" | "transaction")
+            && m.overlap_words.iter().any(|w| {
+                let lw = w.to_ascii_lowercase();
+                !GENERIC_MONEY.contains(&lw.as_str()) && user_words.contains(&lw)
+            })
+    }) {
+        query
+            .filters
+            .insert("query".to_owned(), SlotValue::Text(m.title.clone()));
+        if header.is_empty() {
+            *header = m.title.clone();
+        } else {
+            *header = format!("{} · {header}", m.title);
+        }
+        return;
+    }
+    let spaced = crate::turn_guards::normalize_spaced_words(user_text);
+    let fallback_term =
+        if spaced.contains(" getting around ") || spaced.contains(" public transport ") {
+            Some("commute".to_owned())
+        } else if spaced.contains(" eating out ") || spaced.contains(" dining out ") {
+            Some("dining".to_owned())
+        } else if spaced.contains(" shopping ") {
+            Some("shopping".to_owned())
+        } else {
+            normalized_words(user_text).into_iter().find(|w| {
+                !GENERIC_MONEY.contains(&w.as_str())
+                    && centraid_domain::chat_related::related_to(w).is_some()
+            })
+        };
+    if let Some(term) = fallback_term {
+        let label = capitalised(&term);
+        query
+            .filters
+            .insert("query".to_owned(), SlotValue::Text(term));
+        if header.is_empty() {
+            *header = label;
+        } else {
+            *header = format!("{label} · {header}");
+        }
+    }
 }
 
 fn parse_event_span(subtitle: &str) -> Option<(jiff::civil::DateTime, jiff::civil::DateTime)> {
@@ -5555,14 +5799,14 @@ fn canonical_plan(query: &ReadPlan) -> ReadPlan {
         out.limit = None;
     }
     if out.limit.is_none() && out.aggregate.is_none() {
-        let is_default_sort = match (out.kind.as_str(), out.sort.as_deref()) {
-            ("event", Some("oldest")) => true,
-            (
-                "transaction" | "note" | "photo" | "document" | "workout" | "daily_figure",
-                Some("newest"),
-            ) => true,
-            _ => false,
-        };
+        let is_default_sort = matches!(
+            (out.kind.as_str(), out.sort.as_deref()),
+            ("event", Some("oldest"))
+                | (
+                    "transaction" | "note" | "photo" | "document" | "workout" | "daily_figure",
+                    Some("newest"),
+                )
+        );
         if is_default_sort {
             out.sort = None;
         }
@@ -5570,8 +5814,84 @@ fn canonical_plan(query: &ReadPlan) -> ReadPlan {
     out
 }
 
-fn plans_equivalent(q1: &ReadPlan, q2: &ReadPlan) -> bool {
-    canonical_plan(q1) == canonical_plan(q2)
+fn plans_equivalent(
+    q1: &ReadPlan,
+    q2: &ReadPlan,
+    ground_matches: &[crate::ground::VaultMatch],
+) -> bool {
+    let title_for = |id: &str| {
+        ground_matches
+            .iter()
+            .find(|m| !m.entity_id.is_empty() && m.entity_id == id)
+            .map(|m| m.title.trim().to_ascii_lowercase())
+    };
+    let normalize = |q: &ReadPlan| {
+        let mut out = canonical_plan(q);
+        for (k, v) in &mut out.filters {
+            if matches!(
+                k.as_str(),
+                "id" | "query"
+                    | "in_album"
+                    | "at_place"
+                    | "with_person"
+                    | "about_person"
+                    | "in_folder"
+                    | "in_notebook"
+                    | "in_list"
+            ) && let SlotValue::Text(s) = v
+            {
+                if let Some(t) = title_for(s) {
+                    *s = t;
+                } else {
+                    *s = s.trim().to_ascii_lowercase();
+                }
+            }
+        }
+        out
+    };
+    let mut c1 = normalize(q1);
+    let mut c2 = normalize(q2);
+    if c1 == c2 {
+        return true;
+    }
+    if c1.kind == c2.kind {
+        let mut e1 = c1.clone();
+        let mut e2 = c2.clone();
+        if let Some(SlotValue::Text(v)) = e1.filters.remove("id") {
+            e1.filters.entry("query".to_owned()).or_insert_with(|| {
+                SlotValue::Text(title_for(&v).unwrap_or_else(|| v.trim().to_ascii_lowercase()))
+            });
+        }
+        if let Some(SlotValue::Text(v)) = e2.filters.remove("id") {
+            e2.filters.entry("query".to_owned()).or_insert_with(|| {
+                SlotValue::Text(title_for(&v).unwrap_or_else(|| v.trim().to_ascii_lowercase()))
+            });
+        }
+        if e1 == e2 {
+            return true;
+        }
+    }
+    if c1.kind == "transaction"
+        && c2.kind == "transaction"
+        && c1.group_by.is_none()
+        && c2.group_by.is_none()
+        && c1.limit.is_none()
+        && c2.limit.is_none()
+        && c1.filters.get("flow") == Some(&SlotValue::Enum("outflow".to_owned()))
+        && matches!(
+            (c1.aggregate.as_deref(), c2.aggregate.as_deref()),
+            (None, Some("sum")) | (Some("sum"), None)
+        )
+    {
+        c1.aggregate = None;
+        c1.agg_field = None;
+        c1.sort = None;
+        c2.aggregate = None;
+        c2.agg_field = None;
+        c2.sort = None;
+        return c1 == c2;
+    }
+    false
 }
 
 fn asks_about_birthday(user_text: &str) -> bool {

@@ -1089,11 +1089,15 @@ fn bound_value(
         .prepare_cached(&page.sql)
         .map_err(|e| e.to_string())?
         .query_row(params_from_iter(values(&page.binds)), |r| {
-            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(2)?))
+            Ok((
+                r.get::<_, Vec<u8>>(0)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
         })
         .optional()
         .map_err(|e| e.to_string())?;
-    let Some((id, title)) = row else {
+    let Some((id, title, facts)) = row else {
         return Ok(None);
     };
     let id_str = if compile::key_is_id(kind) {
@@ -1177,16 +1181,18 @@ fn bound_value(
             })
         }
         ("daily_figure", "value") => {
-            let Some(reading) = one(
+            if let Some(reading) = one(
                 conn,
                 &health::READING_BY_ID,
                 &Args::new().text("id", &id_str),
-            )?
-            else {
-                return Ok(None);
-            };
-            let dec = Decimal::from_f64(reading.value).ok_or("Reading value out of range.")?;
-            Some(quantity_from_unit(dec, metric_unit_name(&reading.metric)))
+            )? {
+                let dec = Decimal::from_f64(reading.value).ok_or("Reading value out of range.")?;
+                Some(quantity_from_unit(dec, metric_unit_name(&reading.metric)))
+            } else {
+                let raw_val = facts.rsplit_once(" · ").map_or("", |(_, v)| v.trim());
+                let v = raw_val.parse::<f64>().ok().and_then(Decimal::from_f64);
+                v.map(|dec| quantity_from_unit(dec, metric_unit_name(&title)))
+            }
         }
         _ => None,
     };
@@ -3179,6 +3185,42 @@ const GROUND_FILLER_WORDS: &[&str] = &[
     "repeating",
     "cancelled",
     "canceled",
+    "date",
+    "dates",
+    "set",
+    "time",
+    "times",
+    "day",
+    "days",
+    "week",
+    "month",
+    "year",
+    "list",
+    "lists",
+    "file",
+    "files",
+    "birthday",
+    "birthdays",
+    "task",
+    "tasks",
+    "reminder",
+    "reminders",
+    "event",
+    "events",
+    "meeting",
+    "meetings",
+    "note",
+    "notes",
+    "photo",
+    "photos",
+    "document",
+    "documents",
+    "doc",
+    "docs",
+    "email",
+    "emails",
+    "phone",
+    "number",
 ];
 
 fn fold_quotes(text: &str) -> String {

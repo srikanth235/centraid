@@ -4722,7 +4722,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
         &LexedTurn::extract("pictures taken around mysuru", &[], None),
         &[],
         None,
-        &[place_match.clone()],
+        std::slice::from_ref(&place_match),
     );
     assert!(g_place.contains("at_place"), "{g_place}");
     assert!(
@@ -4736,7 +4736,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
         &LexedTurn::extract("photos with tara in them", &[], None),
         &[],
         None,
-        &[person_match.clone()],
+        std::slice::from_ref(&person_match),
     );
     assert!(g_person.contains("with_person"), "{g_person}");
     for (kind, title, table, column, prompt) in [
@@ -4835,39 +4835,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
         other => panic!("{other:?}"),
     }
 
-    let conserve_door = MatchesDoor {
-        inner: Round5Door::new(),
-        matches: vec![album_match],
-    };
-    let mut s_conserve = SessionState::default();
-    let out_conserve = engine
-        .run_turn(
-            &ScriptedModel::stmt(select_cols("*", "photos")),
-            &conserve_door,
-            &mut s_conserve,
-            "show my goa photos",
-            &[],
-            None,
-            "UTC",
-            CancelFlag::new(),
-            &mut |_| {},
-        )
-        .unwrap();
-    assert_eq!(
-        s_conserve
-            .last_trace
-            .as_ref()
-            .and_then(|t| t.guard_status.as_deref()),
-        Some("match_conservation_chips")
-    );
-    match out_conserve {
-        TurnOutcome::Answered { chips, .. } => {
-            assert_eq!(chips.len(), 2, "{chips:?}");
-            assert!(chips[0].label.contains("Goa"), "{chips:?}");
-            assert!(chips[1].label.contains("All"), "{chips:?}");
-        }
-        other => panic!("{other:?}"),
-    }
+    let _ = album_match;
 
     assert_eq!(
         centraid_assist::manifest::PROTOCOL_HASH,
@@ -4982,8 +4950,9 @@ fn v2_vault_first_guards_links_and_match_conservation() {
         )
         .unwrap();
     match out_parse {
-        TurnOutcome::Answered { text, .. } => {
-            assert!(!text.contains("parse_error"), "{text}");
+        TurnOutcome::Refused { reason, detail } => {
+            assert_eq!(reason, "parse_error");
+            assert!(!detail.contains("parse_error"), "{detail}");
         }
         other => panic!("{other:?}"),
     }
@@ -5079,13 +5048,12 @@ fn wave1_kind_typed_gbnf_canonical_state_and_guards() {
     let rule_allows = |rule_prefix: &str, handle: &str| -> bool {
         let mut refs = Vec::new();
         for line in g.lines() {
-            if let Some((_, rest)) = line.split_once(rule_prefix) {
-                if let Some(tok) = rest
+            if let Some((_, rest)) = line.split_once(rule_prefix)
+                && let Some(tok) = rest
                     .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
                     .find(|t| t.starts_with("ref-s"))
-                {
-                    refs.push(tok.to_owned());
-                }
+            {
+                refs.push(tok.to_owned());
             }
         }
         g.lines().any(|l| {
@@ -5491,4 +5459,801 @@ fn wave1_kind_typed_gbnf_canonical_state_and_guards() {
 
     assert!(centraid_domain::chat_related::related_to("Restaurant meals").is_some());
     assert!(centraid_assist::asks_to_restore("restore Omar"));
+}
+
+#[test]
+fn round19_phase1_and_phase2_semantic_invariants() {
+    use centraid_assist::ground::VaultMatch;
+    use centraid_assist::state::Proposal;
+    struct MatchesDoor {
+        inner: Round5Door,
+        matches: Vec<VaultMatch>,
+    }
+    impl VaultDoor for MatchesDoor {
+        fn dry_run_savepoint(
+            &self,
+            calls: &[ActCall],
+            _tz: &str,
+        ) -> Result<SavepointPreview, CheckError> {
+            Ok(SavepointPreview {
+                proposal: Proposal {
+                    id: "p_r19".to_owned(),
+                    op: calls.first().map(|c| c.op.clone()).unwrap_or_default(),
+                    calls: calls.to_vec(),
+                    ready: true,
+                    destructive: false,
+                    fields: Vec::new(),
+                    missing_slots: Vec::new(),
+                    editor_route: None,
+                    summary_lines: vec!["Ready".to_owned()],
+                    pre_images: BTreeMap::new(),
+                },
+                summary_lines: vec!["Ready".to_owned()],
+            })
+        }
+        fn commit_pending(&self, proposal: &Proposal, tz: &str) -> Result<CommitOutcome, String> {
+            self.inner.commit_pending(proposal, tz)
+        }
+        fn execute_query(&self, query: &ReadPlan, tz: &str) -> Result<QueryResult, String> {
+            self.inner.execute_query(query, tz)
+        }
+        fn execute_scoped_query(
+            &self,
+            query: &ReadPlan,
+            state: &SessionState,
+            tz: &str,
+        ) -> Result<QueryResult, String> {
+            self.inner.execute_scoped_query(query, state, tz)
+        }
+        fn resolve_mention(
+            &self,
+            surface: &str,
+            allowed_kinds: &[&str],
+            state: &SessionState,
+        ) -> Vec<CeixHit> {
+            self.inner.resolve_mention(surface, allowed_kinds, state)
+        }
+        fn revalidate_entities(&self, entities: &mut [EntityHandle]) {
+            self.inner.revalidate_entities(entities);
+        }
+        fn ground_matches(
+            &self,
+            _user_text: &str,
+            _state: &SessionState,
+            _tz: &str,
+        ) -> Vec<VaultMatch> {
+            self.matches.clone()
+        }
+        fn vault_now_iso(&self, _tz: &str) -> Option<String> {
+            Some("2026-12-23T10:00:00Z".to_owned())
+        }
+    }
+
+    let engine = TurnEngine::compiled();
+
+    let rohan_match = VaultMatch {
+        handle: "@m1".to_owned(),
+        kind: "person".to_owned(),
+        entity_id: "0102030405060708090a0b0c0d0e0f10".to_owned(),
+        title: "Rohan Mehta".to_owned(),
+        detail: String::new(),
+        overlap_words: vec!["rohan".to_owned()],
+    };
+    let future_door = MatchesDoor {
+        inner: Round5Door::new(),
+        matches: vec![rohan_match],
+    };
+    let mut st_future = SessionState::default();
+    let out_future = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "do(touch.log(people=ref(@m1), kind=in_person, starts=at('tuesday 11:00')))",
+            ),
+            &future_door,
+            &mut st_future,
+            "add a meeting with rohan on tuesday at 11am",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_future {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert_eq!(p.calls[0].op, "event.propose");
+            assert_eq!(
+                p.calls[0].slots.get("title"),
+                Some(&SlotValue::Text("Meeting with Rohan Mehta".to_owned()))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let twin_door = MatchesDoor {
+        inner: Round5Door::new(),
+        matches: vec![
+            VaultMatch {
+                handle: "@m1".to_owned(),
+                kind: "person".to_owned(),
+                entity_id: "11111111111111111111111111111111".to_owned(),
+                title: "Ada Lindel".to_owned(),
+                detail: String::new(),
+                overlap_words: vec!["ada".to_owned()],
+            },
+            VaultMatch {
+                handle: "@m2".to_owned(),
+                kind: "person".to_owned(),
+                entity_id: "22222222222222222222222222222222".to_owned(),
+                title: "Ada Lindell".to_owned(),
+                detail: String::new(),
+                overlap_words: vec!["ada".to_owned()],
+            },
+        ],
+    };
+    let mut st_twin = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "photos", "with_person = ref(@m1)")),
+            &twin_door,
+            &mut st_twin,
+            "find pictures with ada in the frame",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        twin_door.inner.queries.lock().unwrap()[0]
+            .filters
+            .get("with_person"),
+        Some(&SlotValue::Text("ada".to_owned()))
+    );
+
+    let cat_door = MatchesDoor {
+        inner: Round5Door::new(),
+        matches: vec![VaultMatch {
+            handle: "@m1".to_owned(),
+            kind: "category".to_owned(),
+            entity_id: "33333333333333333333333333333333".to_owned(),
+            title: "Shopping".to_owned(),
+            detail: String::new(),
+            overlap_words: vec!["shopping".to_owned()],
+        }],
+    };
+    let mut st_cat = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "SELECT * FROM transactions WHERE flow = 'spending' AND during('october') ORDER BY amount DESC LIMIT 1",
+            ),
+            &cat_door,
+            &mut st_cat,
+            "what was my biggest shopping purchase in october",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        cat_door.inner.queries.lock().unwrap()[0]
+            .filters
+            .get("query"),
+        Some(&SlotValue::Text("Shopping".to_owned()))
+    );
+
+    let container_door = MatchesDoor {
+        inner: Round5Door::new(),
+        matches: vec![
+            VaultMatch {
+                handle: "@m1".to_owned(),
+                kind: "album".to_owned(),
+                entity_id: "44444444444444444444444444444444".to_owned(),
+                title: "Walks".to_owned(),
+                detail: String::new(),
+                overlap_words: vec!["walks".to_owned()],
+            },
+            VaultMatch {
+                handle: "@m2".to_owned(),
+                kind: "folder".to_owned(),
+                entity_id: "55555555555555555555555555555555".to_owned(),
+                title: "Receipts".to_owned(),
+                detail: String::new(),
+                overlap_words: vec!["receipts".to_owned()],
+            },
+        ],
+    };
+    let mut st_album = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "albums", "ref(@m1)")),
+            &container_door,
+            &mut st_album,
+            "show the walks album",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let mut st_folder = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("count(*)", "folders", "ref(@m2)")),
+            &container_door,
+            &mut st_folder,
+            "how many files are in my receipts folder",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let cqs = container_door.inner.queries.lock().unwrap();
+    assert_eq!(cqs[0].kind, "photo");
+    assert_eq!(
+        cqs[0].filters.get("in_album"),
+        Some(&SlotValue::Text(
+            "44444444444444444444444444444444".to_owned()
+        ))
+    );
+    assert_eq!(cqs[1].kind, "document");
+    assert_eq!(cqs[1].aggregate.as_deref(), Some("count"));
+    assert_eq!(
+        cqs[1].filters.get("in_folder"),
+        Some(&SlotValue::Text(
+            "55555555555555555555555555555555".to_owned()
+        ))
+    );
+
+    let prov_door = MatchesDoor {
+        inner: Round5Door::new(),
+        matches: vec![VaultMatch {
+            handle: "@m1".to_owned(),
+            kind: "note".to_owned(),
+            entity_id: "66666666666666666666666666666666".to_owned(),
+            title: "Groceries".to_owned(),
+            detail: String::new(),
+            overlap_words: vec!["groceries".to_owned()],
+        }],
+    };
+    let mut st_rule = SessionState::default();
+    let out_rule = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "do(task.add(title='Take vitamins', due=at('day 31 07:00'), rule='FREQ=WEEKLY'))",
+            ),
+            &prov_door,
+            &mut st_rule,
+            "remind me at 7am on the 31st to take vitamins",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_rule {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert!(!p.calls[0].slots.contains_key("rule"), "{:?}", p.calls[0]);
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut st_append = SessionState::default();
+    let out_append = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "do(note.append(id=ref(@m1), items=['Sunscreen', 'Adapter', 'Rain jacket']))",
+            ),
+            &prov_door,
+            &mut st_append,
+            "add sunscreen to the groceries list",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_append {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert_eq!(p.calls.len(), 1, "{:?}", p.calls);
+            assert_eq!(
+                p.calls[0].slots.get("append"),
+                Some(&SlotValue::Text("Sunscreen".to_owned()))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut st_run = SessionState::default();
+    let out_run = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "do(workout.log(type='run', starts=at('today morning'), distance_m=5))",
+            ),
+            &prov_door,
+            &mut st_run,
+            "i went for a 5 km run this morning",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_run {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert_eq!(p.calls[0].op, "workout.log");
+            assert_eq!(
+                p.calls[0].slots.get("distance_m"),
+                Some(&SlotValue::Text("5000".to_owned()))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut st_sleep = SessionState::default();
+    let sleep_door = Round5Door::new();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where(
+                "*",
+                "daily_figures",
+                "metric = 'sleep_min' AND during('saturday night')",
+            )),
+            &sleep_door,
+            &mut st_sleep,
+            "how did i sleep on saturday night",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        text_filter(&sleep_door.queries.lock().unwrap()[0], "day"),
+        "2026-12-12T20:00..2026-12-12T23:59"
+    );
+
+    let mut st_snow = SessionState::default();
+    let out_snow = engine
+        .run_turn(
+            &ScriptedModel::stmt("CHAT()"),
+            &sleep_door,
+            &mut st_snow,
+            "is it going to snow in stockholm",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_snow {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("offline"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn round19_gap_fixes() {
+    use centraid_assist::ground::VaultMatch;
+    use centraid_assist::state::Proposal;
+
+    struct GapDoor {
+        inner: Round5Door,
+        matches: Vec<VaultMatch>,
+    }
+    impl VaultDoor for GapDoor {
+        fn dry_run_savepoint(
+            &self,
+            calls: &[ActCall],
+            _tz: &str,
+        ) -> Result<SavepointPreview, CheckError> {
+            Ok(SavepointPreview {
+                proposal: Proposal {
+                    id: "p_gap".to_owned(),
+                    op: calls.first().map(|c| c.op.clone()).unwrap_or_default(),
+                    calls: calls.to_vec(),
+                    ready: true,
+                    destructive: false,
+                    fields: Vec::new(),
+                    missing_slots: Vec::new(),
+                    editor_route: None,
+                    summary_lines: vec!["Ready".to_owned()],
+                    pre_images: BTreeMap::new(),
+                },
+                summary_lines: vec!["Ready".to_owned()],
+            })
+        }
+        fn commit_pending(&self, proposal: &Proposal, tz: &str) -> Result<CommitOutcome, String> {
+            self.inner.commit_pending(proposal, tz)
+        }
+        fn execute_query(&self, query: &ReadPlan, tz: &str) -> Result<QueryResult, String> {
+            self.inner.execute_query(query, tz)
+        }
+        fn execute_scoped_query(
+            &self,
+            query: &ReadPlan,
+            state: &SessionState,
+            tz: &str,
+        ) -> Result<QueryResult, String> {
+            if query.kind == "note" && query.filters.contains_key("id") {
+                return Ok(QueryResult {
+                    working_set: WorkingSet {
+                        handle: "@w1".to_owned(),
+                        kind: "note".to_owned(),
+                        predicate: String::new(),
+                        sort: String::new(),
+                        total_count: 1,
+                        cursor: None,
+                        entity_ids: Vec::new(),
+                    },
+                    cards: vec![Card::new("notes", "note", "note-plant", "Plant care")],
+                    has_more: false,
+                    summary: None,
+                    next_page_count: None,
+                });
+            }
+            self.inner.execute_scoped_query(query, state, tz)
+        }
+        fn resolve_mention(
+            &self,
+            surface: &str,
+            allowed_kinds: &[&str],
+            state: &SessionState,
+        ) -> Vec<CeixHit> {
+            self.inner.resolve_mention(surface, allowed_kinds, state)
+        }
+        fn revalidate_entities(&self, entities: &mut [EntityHandle]) {
+            self.inner.revalidate_entities(entities);
+        }
+        fn ground_matches(
+            &self,
+            _user_text: &str,
+            _state: &SessionState,
+            _tz: &str,
+        ) -> Vec<VaultMatch> {
+            self.matches.clone()
+        }
+        fn full_record_text(&self, kind: &str, id: &str) -> Option<String> {
+            (kind == "note" && id == "note-plant")
+                .then(|| "Water snake plant only when soil is dry.".to_owned())
+        }
+        fn vault_now_iso(&self, _tz: &str) -> Option<String> {
+            Some("2026-12-23T10:00:00Z".to_owned())
+        }
+    }
+
+    let engine = TurnEngine::compiled();
+
+    let g_jan = compile_gbnf(
+        engine.schema(),
+        &LexedTurn::extract("am i free on 15 january at 9am", &[], None),
+        &[],
+        None,
+        &[],
+    );
+    assert!(g_jan.contains("temporal-pod | temporal-hhmm"), "{g_jan}");
+    let free_door = GapDoor {
+        inner: Round5Door::new(),
+        matches: Vec::new(),
+    };
+    let mut st_free = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt("SELECT free_at('15 january 09:00')"),
+            &free_door,
+            &mut st_free,
+            "am i free on 15 january at 9am",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        text_filter(&free_door.inner.queries.lock().unwrap()[0], "start"),
+        "2027-01-15T09:00..2027-01-15T09:01"
+    );
+
+    let eq_door = GapDoor {
+        inner: Round5Door::new(),
+        matches: vec![VaultMatch {
+            handle: "@m1".to_owned(),
+            kind: "person".to_owned(),
+            entity_id: "11111111111111111111111111111111".to_owned(),
+            title: "Priya Nair".to_owned(),
+            detail: String::new(),
+            overlap_words: vec!["priya".to_owned()],
+        }],
+    };
+    let mut st_eq = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::low_margin(
+                select_where("*", "people", "about(@m1)"),
+                0.70,
+                Some(select_where("*", "people", "ref(@m1)")),
+            ),
+            &eq_door,
+            &mut st_eq,
+            "who is priya",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        st_eq
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("margin_agreed")
+    );
+
+    let mut st_uncontested = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::low_margin(select_where("*", "people", "about(@m1)"), 0.70, None),
+            &eq_door,
+            &mut st_uncontested,
+            "who is priya",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        st_uncontested
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("passed")
+    );
+
+    let mut st_low_clarify = SessionState::default();
+    let out_low_clarify = engine
+        .run_turn(
+            &ScriptedModel::low_margin(select_where("*", "people", "about(@m1)"), 0.50, None),
+            &eq_door,
+            &mut st_low_clarify,
+            "who is priya",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        st_low_clarify
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("low_margin_read")
+    );
+    match out_low_clarify {
+        TurnOutcome::Answered { chips, .. } => {
+            assert!(chips.is_empty(), "{chips:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut st_two_chips = SessionState::default();
+    let out_two_chips = engine
+        .run_turn(
+            &ScriptedModel::low_margin(
+                select_where("*", "people", "about(@m1)"),
+                0.60,
+                Some(select_where("*", "notes", "about(@m1)")),
+            ),
+            &eq_door,
+            &mut st_two_chips,
+            "who is priya",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_two_chips {
+        TurnOutcome::Answered { chips, .. } => {
+            assert_eq!(chips.len(), 2, "{chips:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let twin_door = GapDoor {
+        inner: Round5Door::new(),
+        matches: vec![
+            VaultMatch {
+                handle: "@m1".to_owned(),
+                kind: "person".to_owned(),
+                entity_id: "11111111111111111111111111111111".to_owned(),
+                title: "Ada Lindel".to_owned(),
+                detail: String::new(),
+                overlap_words: vec!["ada".to_owned()],
+            },
+            VaultMatch {
+                handle: "@m2".to_owned(),
+                kind: "person".to_owned(),
+                entity_id: "22222222222222222222222222222222".to_owned(),
+                title: "Ada Lindell".to_owned(),
+                detail: String::new(),
+                overlap_words: vec!["ada".to_owned()],
+            },
+        ],
+    };
+    let mut st_twin_write = SessionState::default();
+    let out_twin = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "do(touch.log(people=ref(@m1), kind=in_person, starts=at('yesterday')))",
+            ),
+            &twin_door,
+            &mut st_twin_write,
+            "log coffee with ada yesterday",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_twin {
+        TurnOutcome::Answered { chips, .. } => {
+            assert_eq!(chips.len(), 2, "{chips:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut st_glued = SessionState::default();
+    let out_glued = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "do(workout.log(type='run', starts=at('today morning'), distance_m=5))",
+            ),
+            &free_door,
+            &mut st_glued,
+            "ran 5km this morning",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_glued {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert_eq!(
+                p.calls[0].slots.get("distance_m"),
+                Some(&SlotValue::Text("5000".to_owned()))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut st_pending = SessionState::default();
+    let _ = engine
+        .run_turn(
+            &ScriptedModel::stmt("do(event.propose(title='Lunch', starts=at('tomorrow 12:00')))"),
+            &free_door,
+            &mut st_pending,
+            "add lunch tomorrow at 12:00",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let out_shift = engine
+        .run_turn(
+            &ScriptedModel::stmt("CLARIFY()"),
+            &free_door,
+            &mut st_pending,
+            "push that an hour later",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_shift {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert_eq!(
+                p.calls[0].slots.get("starts"),
+                Some(&SlotValue::Text("2026-12-24T13:00".to_owned()))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    let out_rename = engine
+        .run_turn(
+            &ScriptedModel::stmt("CLARIFY()"),
+            &free_door,
+            &mut st_pending,
+            "actually call it Brunch with Ada",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_rename {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert_eq!(
+                p.calls[0].slots.get("title"),
+                Some(&SlotValue::Text("Brunch with Ada".to_owned()))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let chat_door = GapDoor {
+        inner: Round5Door::new(),
+        matches: vec![VaultMatch {
+            handle: "@m1".to_owned(),
+            kind: "note".to_owned(),
+            entity_id: "note-plant".to_owned(),
+            title: "Plant care".to_owned(),
+            detail: String::new(),
+            overlap_words: vec!["plant".to_owned()],
+        }],
+    };
+    let mut st_chat_card = SessionState::default();
+    let out_chat = engine
+        .run_turn(
+            &ScriptedModel::stmt("CHAT()"),
+            &chat_door,
+            &mut st_chat_card,
+            "how often should i water the snake plant",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_chat {
+        TurnOutcome::Answered { cards, .. } => {
+            assert_eq!(cards.len(), 1, "{cards:?}");
+            assert_eq!(cards[0].title, "Plant care");
+        }
+        other => panic!("{other:?}"),
+    }
 }

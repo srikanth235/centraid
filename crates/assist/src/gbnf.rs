@@ -403,6 +403,7 @@ fn push_during_lit_rules(lexed: &LexedTurn, rules: &mut Vec<String>) {
             body.push(format!("(\" \" {rule})?"));
         }
     }
+    body.push(r#"(" " (temporal-pod | temporal-hhmm))?"#.to_owned());
     body.push("\"'\"".to_owned());
     rules.push(format!("during-lit ::= {}", body.join(" ")));
 }

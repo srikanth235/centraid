@@ -50,6 +50,8 @@ const RELATED: &[Related] = &[
             "rideshare",
             "commute",
             "commuting",
+            "transport",
+            "transit",
         ],
         covers: Covers::Category("category:transport.transit"),
     },
@@ -65,7 +67,7 @@ const RELATED: &[Related] = &[
     },
     Related {
         id: "clothes",
-        words: &["clothes", "clothing"],
+        words: &["clothes", "clothing", "shopping"],
         covers: Covers::Category("category:shopping.general"),
     },
     Related {
