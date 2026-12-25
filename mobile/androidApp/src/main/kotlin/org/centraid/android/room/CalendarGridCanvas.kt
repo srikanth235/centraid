@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.draw.drawBehind
 import org.centraid.android.theme.centraidColor
 import androidx.compose.ui.platform.LocalDensity
@@ -453,17 +454,25 @@ private fun CalendarSingleDayTimeGrid(
             .padding(horizontal = 12.dp),
     ) {
         HoldGridText {
-            Column(Modifier.width(46.dp)) {
-                hours.forEach { hour ->
-                    Box(
-                        Modifier
-                            .height(HOUR_ROW_HEIGHT)
-                            .fillMaxWidth()
-                            .padding(end = 6.dp),
-                        contentAlignment = Alignment.TopEnd,
-                    ) {
-                        CalendarHourMarkText(hourMarks[hour])
+            Box(Modifier.width(64.dp)) {
+                Column(Modifier.fillMaxWidth()) {
+                    hours.forEach { hour ->
+                        Box(
+                            Modifier
+                                .height(HOUR_ROW_HEIGHT)
+                                .fillMaxWidth()
+                                .padding(end = 6.dp),
+                            contentAlignment = Alignment.TopEnd,
+                        ) {
+                            if (nowMinute == null || nowMinute - hour * 60 !in -12..24) {
+                                CalendarHourMarkText(hourMarks[hour])
+                            }
+                        }
                     }
+                }
+                if (nowMinute != null && nowMinute in (startHour * 60)..(endHour * 60)) {
+                    val nowY = minuteToDp(nowMinute, startHour, HOUR_ROW_HEIGHT)
+                    CalendarNowLine(Modifier.fillMaxWidth().offset(y = (nowY - 8.dp).coerceAtLeast(0.dp)), nowMinute)
                 }
             }
         }
@@ -487,6 +496,11 @@ private fun CalendarSingleDayTimeGrid(
                 }
             }
 
+            if (nowMinute != null && nowMinute in (startHour * 60)..(endHour * 60)) {
+                val nowY = minuteToDp(nowMinute, startHour, HOUR_ROW_HEIGHT)
+                Box(Modifier.fillMaxWidth().offset(y = nowY).height(1.5.dp).background(appAccent("calendar").fill))
+            }
+
             layouts.forEach { placed ->
                 val topDp = minuteToDp(placed.item.start_minute, startHour, HOUR_ROW_HEIGHT)
                 val durationMin = max(placed.item.end_minute - placed.item.start_minute, 30)
@@ -502,16 +516,6 @@ private fun CalendarSingleDayTimeGrid(
                         .offset(x = leftDp, y = topDp)
                         .width((laneWidth - 3.dp).coerceAtLeast(24.dp))
                         .height(heightDp),
-                )
-            }
-
-            if (nowMinute != null && nowMinute in (startHour * 60)..(endHour * 60)) {
-                val nowY = minuteToDp(nowMinute, startHour, HOUR_ROW_HEIGHT)
-                CalendarNowLine(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .offset(y = (nowY - 8.dp).coerceAtLeast(0.dp)),
-                    minute = nowMinute,
                 )
             }
         }
@@ -634,6 +638,15 @@ private fun CalendarWeekView(
                                 }
                             }
 
+                            if (day.today && grid.now_minute in (startHour * 60)..(endHour * 60)) {
+                                val nowY = minuteToDp(grid.now_minute, startHour, COMPACT_HOUR_ROW_HEIGHT)
+                                CalendarNowLine(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .offset(y = (nowY - 4.dp).coerceAtLeast(0.dp)),
+                                )
+                            }
+
                             layouts.forEach { placed ->
                                 val topDp = minuteToDp(placed.item.start_minute, startHour, COMPACT_HOUR_ROW_HEIGHT)
                                 val durationMin = max(placed.item.end_minute - placed.item.start_minute, 30)
@@ -650,15 +663,6 @@ private fun CalendarWeekView(
                                         .offset(x = leftDp, y = topDp)
                                         .width((laneW - 2.dp).coerceAtLeast(14.dp))
                                         .height(heightDp),
-                                )
-                            }
-
-                            if (day.today && grid.now_minute in (startHour * 60)..(endHour * 60)) {
-                                val nowY = minuteToDp(grid.now_minute, startHour, COMPACT_HOUR_ROW_HEIGHT)
-                                CalendarNowLine(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .offset(y = (nowY - 4.dp).coerceAtLeast(0.dp)),
                                 )
                             }
                         }
@@ -897,7 +901,7 @@ private fun CalendarTimedBlock(
             .clip(shape)
             .then(
                 if (dashed) {
-                    Modifier.background(Surface.page.copy(alpha = 0.9f)).drawBehind {
+                    Modifier.background(Surface.page).drawBehind {
                         val width = 1.dp.toPx()
                         drawRoundRect(
                             edge,
@@ -908,7 +912,7 @@ private fun CalendarTimedBlock(
                         )
                     }
                 } else {
-                    Modifier.background(itemColor.copy(alpha = if (item.done) 0.08f else 0.14f))
+                    Modifier.background(itemColor.copy(alpha = if (item.done) 0.08f else 0.14f).compositeOver(Surface.page))
                 },
             )
             .clickable(enabled = item.selector_id.isNotEmpty()) { onTap(item.selector_id) }

@@ -1577,10 +1577,7 @@ fn capture_answer(
         return Some(Outcome::default());
     }
     let added = |e: &mut Event<'_>| match capture_add(e, landing) {
-        Ok(Some((id, undo))) => (
-            Some(id),
-            Outcome::done(&words::status_task_created(EN), undo),
-        ),
+        Ok(Some((id, title, undo))) => (Some(id), Outcome::done(&added_message(&title), undo)),
         Ok(None) => (None, Outcome::default()),
         Err(refused) => (None, Outcome::refuse(&refused)),
     };
@@ -1619,7 +1616,14 @@ fn capture_answer(
 }
 
 /// Adds what the row holds where `landing` says; `None` when it is empty.
-fn capture_add(e: &mut Event<'_>, landing: Landing<'_>) -> Result<Option<(String, bool)>, String> {
+fn added_message(title: &str) -> String {
+    fill(&words::status_task_created(EN), &[("title", title)])
+}
+
+fn capture_add(
+    e: &mut Event<'_>,
+    landing: Landing<'_>,
+) -> Result<Option<(String, String, bool)>, String> {
     let raw = e.ui.fields.value(QUICK).unwrap_or("").to_owned();
     let (typed, tags) = staged::split_tags(&raw);
     let typed = typed.replace("[[", "").replace("]]", "");
@@ -1647,6 +1651,7 @@ fn capture_add(e: &mut Event<'_>, landing: Landing<'_>) -> Result<Option<(String
     if input.get("due").is_some() {
         e.door.want_alerts();
     }
+    let title = input["title"].as_str().unwrap_or(&typed).to_owned();
     let done = e.door.act(&Act::new("task.add", input)).map_err(|r| r.0)?;
     let id = done
         .output
@@ -1672,7 +1677,7 @@ fn capture_add(e: &mut Event<'_>, landing: Landing<'_>) -> Result<Option<(String
         field.set("");
     }
     e.ui.fields.clear_pins(QUICK);
-    Ok(Some((id, undo)))
+    Ok(Some((id, title, undo)))
 }
 
 impl RoomScreen for TaskListDetail {
@@ -3799,12 +3804,18 @@ impl TaskForm {
         if !e.ui.fields.value("due").unwrap_or("").is_empty() {
             e.door.want_alerts();
         }
+        let message = added_message(
+            payload
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        );
         match e.door.act(&Act::new("task.add", Value::Object(payload))) {
             Ok(done) => {
                 super::draft::clear(e.door, TASK_DRAFT);
                 Outcome {
                     nav: super::screen::Nav::Pop,
-                    ..Outcome::done(&words::status_task_created(EN), done.undo)
+                    ..Outcome::done(&message, done.undo)
                 }
             }
             Err(refused) => Outcome::refuse(&refused.0),

@@ -735,7 +735,7 @@ fn well_formed(text: &str, currency: &str) -> bool {
     entered_minor(&Input::Text(zeros), currency) == Some(0)
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 enum AmountEdit {
     #[default]
     Valid,
@@ -744,6 +744,12 @@ enum AmountEdit {
 }
 
 impl AmountEdit {
+    fn restored(fields: &Value) -> Self {
+        fields.get("amount_edit").map_or(Self::Valid, |edit| {
+            serde_json::from_value(edit.clone()).unwrap_or_else(|_| Self::Invalid(String::new()))
+        })
+    }
+
     fn valid(&self) -> bool {
         matches!(self, Self::Valid)
     }
@@ -764,7 +770,10 @@ impl AmountEdit {
     fn magnitude(&mut self, input: &Input, currency: &str) -> Option<i64> {
         let minor = self.read(input, currency)?.checked_abs();
         if minor.is_none() {
-            *self = Self::TooLarge(String::new());
+            *self = Self::TooLarge(match input {
+                Input::Text(text) => text.clone(),
+                _ => String::new(),
+            });
         }
         minor
     }
@@ -2584,7 +2593,7 @@ impl RoomScreen for CashflowRoom {
             };
             let chart = blocks::chart(wire::RoomChart {
                 selector_id: chart_sel,
-                summary: words::cashflow_chart_summary(EN),
+                summary: words::cashflow_chart_summary(EN, months().count() as u64),
                 series,
                 x_ticks: months()
                     .map(|(index, _, _, tick)| wire::RoomChartTick {
@@ -2636,7 +2645,7 @@ impl RoomScreen for CashflowRoom {
                 ))
                 .style(wire::RoomSectionStyle::Card)
                 .blocks(vec![
-                    small_note(&words::cashflow_chart_summary(EN)),
+                    small_note(&words::cashflow_chart_summary(EN, months().count() as u64)),
                     chart,
                     month,
                 ])
@@ -3636,12 +3645,14 @@ impl TxnForm {
                 json!({
                     "category_id": s.category_id,
                     "amount_minor": s.amount_minor,
+                    "amount_edit": s.edit,
                     "memo": s.memo,
                 })
             })
             .collect();
         let mut map = Map::new();
         map.insert("amount_minor".to_owned(), json!(self.amount_minor));
+        map.insert("amount_edit".to_owned(), json!(self.edit));
         map.insert("is_income".to_owned(), json!(self.is_income));
         map.insert("account_id".to_owned(), json!(self.account_id));
         map.insert("status".to_owned(), json!(self.status));
@@ -3704,6 +3715,7 @@ impl TxnForm {
         let Some(fields) = parsed.get("fields").and_then(Value::as_object) else {
             return false;
         };
+        self.edit = AmountEdit::restored(&parsed["fields"]);
         if let Some(minor) = fields.get("amount_minor").and_then(Value::as_i64) {
             self.amount_minor = minor;
         }
@@ -3738,7 +3750,7 @@ impl TxnForm {
                         .unwrap_or(0);
                     let magnitude = raw_amount_minor.checked_abs();
                     SplitDraft {
-                        edit: AmountEdit::default(),
+                        edit: AmountEdit::restored(item),
                         category_id: item
                             .get("category_id")
                             .and_then(Value::as_str)
@@ -4269,9 +4281,9 @@ impl RoomScreen for TxnForm {
                         only.raw_amount_minor = None;
                         self.splits_edited = true;
                     }
-                    self.dirty = true;
-                    self.persist_draft(e.door);
                 }
+                self.dirty = true;
+                self.persist_draft(e.door);
                 Outcome::default()
             }
             "direction" => {
@@ -4386,10 +4398,11 @@ impl RoomScreen for TxnForm {
                     return Outcome::push(&pick_route(&split.category_id, false));
                 } else if let Some(id) = key("split_amt_")
                     && let Some(split) = self.splits.get_mut(&id)
-                    && let Some(magnitude) = split.edit.magnitude(input, &self.currency)
                 {
-                    split.amount_minor = magnitude;
-                    split.raw_amount_minor = None;
+                    if let Some(magnitude) = split.edit.magnitude(input, &self.currency) {
+                        split.amount_minor = magnitude;
+                        split.raw_amount_minor = None;
+                    }
                     self.split_typed = true;
                     self.error = None;
                 } else {
@@ -6856,6 +6869,7 @@ impl CheckpointForm {
                 "route": route,
                 "account_id": self.id,
                 "balance_minor": self.balance_minor,
+                "amount_edit": self.edit,
                 "day": day,
             },
             "saved_at": door.now_ms(),
@@ -6891,6 +6905,7 @@ impl RoomScreen for CheckpointForm {
                 if let Some(day) = fields.get("day").and_then(Value::as_str) {
                     self.fields.set_str("day", day);
                 }
+                self.edit = AmountEdit::restored(&value["fields"]);
                 if let Some(balance) = fields.get("balance_minor").and_then(Value::as_i64) {
                     self.balance_minor = balance;
                 }
@@ -6965,9 +6980,9 @@ impl RoomScreen for CheckpointForm {
             "balance" => {
                 if let Some(minor) = self.edit.read(input, &self.currency) {
                     self.balance_minor = minor;
-                    self.dirty = true;
-                    self.persist_draft(e.door);
                 }
+                self.dirty = true;
+                self.persist_draft(e.door);
                 Outcome::default()
             }
             "day" => {

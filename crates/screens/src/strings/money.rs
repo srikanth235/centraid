@@ -166,7 +166,7 @@ catalog! {
     plain cashflow_title = ("Cash flow", "Cash flow");
     plain cashflow_net_caption = ("Net · {amount}", "Net · {amount}");
     plain cashflow_empty = ("No cash flow in this period.", "No cash flow in this period.");
-    plain cashflow_chart_summary = ("Inflow and outflow · last 6 months", "Inflow and outflow · last 6 months");
+    counted cashflow_chart_summary = ("Inflow and outflow · 1 month", "Inflow and outflow · {n} months");
 
     plain csv_title = ("Import statement", "Import statement");
     plain csv_choose_account_title = ("Choose an account", "Choose an account");

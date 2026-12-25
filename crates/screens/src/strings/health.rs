@@ -34,6 +34,8 @@ catalog! {
     plain highlight_exercise_less = ("Over the last 30 days you exercised {pct} less than the 30 days before.", "Over the last 30 days you exercised {pct} less than the 30 days before.");
     plain highlight_hr_more = ("Over the last 30 days your resting heart rate was {pct} higher than the 30 days before.", "Over the last 30 days your resting heart rate was {pct} higher than the 30 days before.");
     plain highlight_hr_less = ("Over the last 30 days your resting heart rate was {pct} lower than the 30 days before.", "Over the last 30 days your resting heart rate was {pct} lower than the 30 days before.");
+    counted recorded_days = ("1 day", "{n} days");
+    plain trends_recorded = ("Recorded on {current} · {previous} in the previous period", "Recorded on {current} · {previous} in the previous period");
     plain trends_compare = ("Last 30 days, against the 30 days before", "Last 30 days, against the 30 days before");
     plain trends_empty = ("Nothing to compare yet.", "Nothing to compare yet.");
     plain trends_delta = ("{delta} against the 30 days before", "{delta} against the 30 days before");

@@ -354,7 +354,7 @@ private fun SettingsKey(widget: RoomWidget, onTap: (String) -> Unit) {
             .testTag(settings.selector_id),
         contentAlignment = Alignment.BottomStart,
     ) {
-        WText(settings.label, appAccent("").text, strong = true)
+        WText(settings.label, appAccent("").text, strong = true, maxLines = Int.MAX_VALUE)
     }
 }
 

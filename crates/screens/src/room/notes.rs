@@ -1037,29 +1037,14 @@ impl RoomScreen for NotesList {
             } else {
                 content.push(blocks::no_match("notes", &term));
             }
-        } else if !filtered && own == Some(0) {
-            content.push(first_open_card(b));
-            let starters: Vec<_> = rows
-                .iter()
-                .map(|row| {
-                    let sel_on = b.ui.is_picked(&row.id);
-                    build_note_row(
-                        b.door, &mut b.sel, "note", row, &notebooks, selecting, sel_on,
-                    )
-                })
-                .collect();
-            content.push(
-                blocks::section(&mut b.sel, "section/starters", &words::section_starters(EN))
-                    .style(wire::RoomSectionStyle::Eyebrow)
-                    .blocks(starters)
-                    .into_block(),
-            );
         } else {
-            let (starred_rows, regular_rows): (Vec<_>, Vec<_>) = if !filtered && term.is_empty() {
-                rows.iter().partition(|r| r.starred)
-            } else {
-                (Vec::new(), rows.iter().collect())
-            };
+            if !filtered && own == Some(0) {
+                content.push(first_open_card(b));
+            }
+            let (examples, notes): (Vec<_>, Vec<_>) =
+                rows.iter().partition(|r| !filtered && r.teaching_starter);
+            let (starred_rows, regular_rows): (Vec<_>, Vec<_>) =
+                notes.into_iter().partition(|r| !filtered && r.starred);
 
             if !starred_rows.is_empty() {
                 let blocks_starred: Vec<_> = starred_rows
@@ -1102,6 +1087,23 @@ impl RoomScreen for NotesList {
                     sec = sec.next_page(&mut b.sel, "section/notes/more");
                 }
                 content.push(sec.into_block());
+            }
+            if !examples.is_empty() {
+                let starters: Vec<_> = examples
+                    .iter()
+                    .map(|row| {
+                        let sel_on = b.ui.is_picked(&row.id);
+                        build_note_row(
+                            b.door, &mut b.sel, "note", row, &notebooks, selecting, sel_on,
+                        )
+                    })
+                    .collect();
+                content.push(
+                    blocks::section(&mut b.sel, "section/starters", &words::section_starters(EN))
+                        .style(wire::RoomSectionStyle::Eyebrow)
+                        .blocks(starters)
+                        .into_block(),
+                );
             }
         }
 

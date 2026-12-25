@@ -55,9 +55,10 @@ fn notes_and_home_agree_on_starters_after_saves_and_same_title_creates() {
             .map_or(0, |row| row.count);
         assert_eq!(notes, expected);
         let list = rendered(&open(&handle, "notes"));
-        assert_eq!(
-            list.contains("section #section/starters"),
-            expected == 0,
+        assert!(list.contains("section #section/starters"), "{list}");
+        let examples = list.split_once("section #section/starters").unwrap().1;
+        assert!(
+            examples.contains(centraid_core::starters::NOTES[1].0),
             "{list}"
         );
         assert_eq!(

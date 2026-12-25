@@ -1011,7 +1011,24 @@ fn handle_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
     }
 }
 
-fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
+fn selection_actions(b: &mut Build<'_>, ids: &[String]) -> Vec<wire::RoomMenuItem> {
+    let tiles = gallery::tiles(b, ids).unwrap_or_default();
+    let (starred, plain): (Vec<_>, Vec<_>) = tiles.iter().partition(|tile| tile.starred);
+    let remove = !starred.is_empty() && plain.is_empty();
+    let targets: Vec<_> = if remove { starred } else { plain }
+        .into_iter()
+        .map(|tile| &tile.id)
+        .collect();
+    let (key, label, command) = if remove {
+        (
+            "selection/unstar",
+            words::menu_unstar(EN),
+            "flag.clear/starred",
+        )
+    } else {
+        ("selection/star", words::menu_star(EN), "flag.set/starred")
+    };
+    let sel = &mut b.sel;
     let mut trash = blocks::menu_item(
         sel,
         "selection/trash",
@@ -1028,11 +1045,11 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
         ),
         blocks::menu_item(
             sel,
-            "selection/star",
-            &words::menu_star(EN),
+            key,
+            &label,
             super::selecting::act(
-                ids,
-                Act::new("flag.set/starred", json!({ "flag": "starred", "ids": ids })),
+                if targets.is_empty() { &[] } else { ids },
+                Act::new(command, json!({ "flag": "starred", "ids": targets })),
             ),
         ),
         blocks::menu_item(
@@ -1040,18 +1057,6 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
             "selection/organize",
             &shared::organize(EN),
             super::selecting::page(ids, super::organize::route),
-        ),
-        blocks::menu_item(
-            sel,
-            "selection/unstar",
-            &words::menu_unstar(EN),
-            super::selecting::act(
-                ids,
-                Act::new(
-                    "flag.clear/starred",
-                    json!({ "flag": "starred", "ids": ids }),
-                ),
-            ),
         ),
         trash,
     ]
@@ -1356,7 +1361,7 @@ impl RoomScreen for LibraryPage {
         } else {
             String::new()
         };
-        let mut sel_actions = selection_actions(&mut b.sel, &picked);
+        let mut sel_actions = selection_actions(b, &picked);
         sel_actions.insert(
             0,
             blocks::menu_item(
@@ -2547,7 +2552,7 @@ impl RoomScreen for AlbumDetail {
             .build();
 
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let actions = selection_actions(&mut b.sel, &picked);
+        let actions = selection_actions(b, &picked);
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let mut page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&album.title)

@@ -50,6 +50,15 @@ fn a_malformed_amount_stays_in_the_new_transaction_form_and_is_not_posted() {
     );
     assert!(text(&edit(3, "1,250")).contains("minor=125000"));
     let typed = edit(4, "12.3.4");
+    assert!(text(&typed).contains("Check the commas"));
+    drop(handle);
+    let handle = super::room_support::restarted(dir.path(), "money-invalid-restart");
+    let typed = open(&handle, "money/new", false);
+    assert!(
+        text(&typed).contains("Check the commas"),
+        "{}",
+        text(&typed)
+    );
 
     let _save = tap(&handle, typed.instance, "form/save");
     let rows = reader(&handle)

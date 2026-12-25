@@ -203,7 +203,9 @@ catalog! {
     plain field_reminder = ("Alert", "Alert");
     plain field_more = ("More details", "More details");
     plain field_reminder_second = ("Second alert", "Second alert");
-    plain all_day_alert_hint = ("The alert sounds at {time} that day.", "The alert sounds at {time} that day.");
+    plain all_day_alert_past = ("This alert time has passed.", "This alert time has passed.");
+    counted alert_days = ("1 day before", "{n} days before");
+    plain alert_before_day = ("{when}, {time}", "{when}, {time}");
     plain alert_on_the_day = ("On the day, {time}", "On the day, {time}");
     plain alert_2_hours = ("2 hours before", "2 hours before");
     plain alert_2_days = ("2 days before", "2 days before");

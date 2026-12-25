@@ -94,7 +94,7 @@ pub const NOTES: Read<Filed<NoteRow>> = cards!(
     }),
     &["edge"],
     "SELECT e.id, n.sort_title AS title, e.parent_id, e.updated_at AS at, \
-            e.starred_at IS NOT NULL AS starred, n.journal_on, n.mood, substr(n.body, 1, 600) AS head, \
+            e.starred_at IS NOT NULL AS starred, n.journal_on, n.mood, n.teaching_starter, substr(n.body, 1, 600) AS head, \
             (SELECT t.title FROM edge x JOIN entity t ON t.id = x.to_id \
               WHERE x.from_id = e.id AND x.rel = 'about' AND t.deleted_at IS NULL \
               ORDER BY x.to_id LIMIT 1) AS about_title, \

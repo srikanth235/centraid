@@ -470,6 +470,7 @@
             {"name": "AndroidCalendar", "title": "2 · Calendar day on Android"},
             {"name": "AndroidDocs", "title": "3 · Docs on Android"},
             {"name": "AndroidMoney", "title": "4 · Money on Android"},
+            {"name": "AndroidReturn", "title": "Android · Picking up where you left off"},
             {"name": "AndroidNotes", "title": "5 · Notes on Android"},
             {"name": "AndroidPhotos", "title": "6 · Photos on Android"},
             {"name": "AndroidChat", "title": "7 · Chat on Android"},

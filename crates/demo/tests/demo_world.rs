@@ -20,6 +20,27 @@ fn world_text() -> String {
     std::fs::read_to_string(path).expect("the demo world is in the repo")
 }
 
+#[test]
+fn the_birthday_answer_and_the_linked_reminder_agree() {
+    let world: Value = serde_json::from_str(&world_text()).unwrap();
+    let steps = world["steps"].as_array().unwrap();
+    let card = steps.iter().find(|step| step["key"] == "card").unwrap();
+    let followup = steps
+        .iter()
+        .find(|step| step["input"]["thread_id"] == "@chat1")
+        .unwrap();
+    let answer = &followup["input"]["turn"]["answer"];
+    assert_eq!(answer["cards"][0]["entity_id"], "@card");
+    assert_eq!(card["input"]["due"], "today+1T10:00");
+    assert_eq!(
+        answer["text"],
+        format!(
+            "{} tomorrow at 10 AM.",
+            card["input"]["title"].as_str().unwrap()
+        )
+    );
+}
+
 fn seeded(dir: &Path, today: &str) -> PathBuf {
     let path = dir.join("vault.db");
     let world: Value = serde_json::from_str(&world_text()).expect("the demo world is JSON");

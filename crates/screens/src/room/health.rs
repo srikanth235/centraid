@@ -1245,7 +1245,7 @@ fn span_mean(
     metric: &str,
     from: &str,
     to: &str,
-) -> Result<Option<f64>, super::door::Refused> {
+) -> Result<Option<(f64, i64)>, super::door::Refused> {
     let span = b
         .run(
             &reads::METRIC_SPAN,
@@ -1260,7 +1260,7 @@ fn span_mean(
         .next();
     Ok(span
         .filter(|span| span.days > 0)
-        .map(|span| span.total / span.days as f64))
+        .map(|span| (span.total / span.days as f64, span.days)))
 }
 
 fn signed(units: Units, metric: &str, unit: &str, diff: f64) -> String {
@@ -1389,7 +1389,7 @@ impl RoomScreen for TrendsRoom {
             };
             let last = last_finished(metric, &today);
             let first = shift_day(&last, -(days - 1));
-            let Ok(Some(now)) = span_mean(b, &owner, metric, &first, &last) else {
+            let Ok(Some((now, recorded))) = span_mean(b, &owner, metric, &first, &last) else {
                 continue;
             };
             let label_words = metric_label(metric);
@@ -1423,7 +1423,23 @@ impl RoomScreen for TrendsRoom {
             .ok()
             .flatten();
             let (figure, label) = figure_parts(units, metric, &unit, now);
-            let delta = match (metric, before) {
+            let coverage = fill(
+                &words::trends_recorded(EN),
+                &[
+                    (
+                        "current",
+                        &words::recorded_days(EN, recorded.unsigned_abs()),
+                    ),
+                    (
+                        "previous",
+                        &words::recorded_days(
+                            EN,
+                            before.map_or(0, |(_, count)| count.unsigned_abs()),
+                        ),
+                    ),
+                ],
+            );
+            let delta = match (metric, before.map(|(average, _)| average)) {
                 ("steps" | "active_energy_kcal", Some(before)) if before > 0.0 => {
                     let pct = (now - before) / before * 100.0;
                     format!(
@@ -1441,7 +1457,10 @@ impl RoomScreen for TrendsRoom {
                 .filter_map(|index| {
                     let to = shift_day(&last, -(index * bucket));
                     let from = shift_day(&last, -(index * bucket + bucket - 1));
-                    span_mean(b, &owner, metric, &from, &to).ok().flatten()
+                    span_mean(b, &owner, metric, &from, &to)
+                        .ok()
+                        .flatten()
+                        .map(|(mean, _)| mean)
                 })
                 .collect();
             let max = buckets.iter().copied().fold(0.0_f64, f64::max);
@@ -1455,7 +1474,7 @@ impl RoomScreen for TrendsRoom {
                     format!("trend/{metric}"),
                     Handler::Open(format!("health/metric/{metric}")),
                 ),
-                a11y_label: format!("{label_words}, {figure} {label}, {delta}"),
+                a11y_label: format!("{label_words}, {figure} {label}, {delta}, {coverage}"),
                 label: label_words,
                 icon: metric_icon(metric).to_owned(),
                 when: String::new(),
@@ -1478,7 +1497,7 @@ impl RoomScreen for TrendsRoom {
                     })
                     .collect(),
                 wide: true,
-                note: String::new(),
+                note: coverage,
                 take: None,
                 plain_label: false,
             });
@@ -3771,6 +3790,12 @@ impl RoomScreen for VitalsRoom {
             ));
         }
         if shown.len() > 1 {
+            let one_day = shown
+                .first()
+                .zip(shown.last())
+                .is_some_and(|(first, last)| {
+                    b.door.local_day(&first.at) == b.door.local_day(&last.at)
+                });
             let points: Vec<wire::RoomChartPoint> = shown
                 .iter()
                 .rev()
@@ -3784,7 +3809,12 @@ impl RoomScreen for VitalsRoom {
                         .map_or(idx as f64, |(instant, first)| {
                             (instant - first) as f64 / 86_400_000.0
                         });
-                    let day = super::said::day(EN, b.door, &r.at);
+                    let day = if one_day {
+                        let local = b.door.wall_time(&r.at).unwrap_or_else(|| r.at.clone());
+                        b.door.clock_at(&local)
+                    } else {
+                        super::said::day(EN, b.door, &r.at)
+                    };
                     wire::RoomChartPoint {
                         id: format!("reading:{}", r.id),
                         x,
@@ -3838,7 +3868,7 @@ impl RoomScreen for VitalsRoom {
                 .iter()
                 .map(|r| {
                     let formatted = fmt_metric_value(units, &r.metric, &r.unit, r.value, r.value2);
-                    let day = super::said::day(EN, b.door, &r.at);
+                    let day = super::said::moment(EN, b.door, &r.at);
                     let meta = match r.context.as_deref() {
                         Some(ctx) => format!("{day} · {ctx}"),
                         None => day,

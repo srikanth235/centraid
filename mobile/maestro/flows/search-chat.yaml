@@ -1,6 +1,6 @@
 # Find a saved chat from the list of chats and open it: it replaces the Chat tab's root and keeps the band.
 #
-# THE DEMO VAULT (`mobile/scripts/demo-vault.sh`). The seed holds "Who am I meeting?".
+# THE DEMO VAULT (`mobile/scripts/demo-vault.sh`). The seed holds "When am I seeing Ana this week?".
 appId: org.centraid.Centraid
 name: search-chat
 ---
@@ -12,14 +12,18 @@ name: search-chat
     id: "tab/chat"
 - tapOn:
     id: "key/threads"
-- tapOn: "Search chats"
-- inputText: "meeting"
-- assertVisible:
-    id: "thread/43268b44-6247-7599-853a-b80cfff7a81f"
 - tapOn:
-    id: "thread/43268b44-6247-7599-853a-b80cfff7a81f"
+    id: "search"
+- inputText: "seeing"
+- assertVisible: "When am I seeing Ana this week.*"
+- assertVisible:
+    id: "search/hit/.*"
+- tapOn:
+    id: "search/hit/.*"
 - assertVisible:
     id: "chat-title"
+- assertVisible: "Buy a birthday card for Ada tomorrow at 10 AM."
+- assertVisible: "Buy a birthday card for Ada"
 - assertVisible:
     id: "chat-field"
 - assertVisible:

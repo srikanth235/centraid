@@ -28,7 +28,7 @@ name: chat
 - assertVisible:
     id: "threads/settings"
 - tapOn:
-    id: "thread/43268b44-6247-7599-853a-b80cfff7a81f"
+    text: "When am I seeing Ana this week.*"
 - assertVisible:
     id: "chat-title"
 - assertVisible:

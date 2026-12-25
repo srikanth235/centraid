@@ -40,8 +40,10 @@ catalog! {
     plain model_remove_confirm = ("Remove", "Remove");
     plain model_busy = ("Chat is busy. Try again in a moment.", "Chat is busy. Try again in a moment.");
     plain delete_all_chats = ("Delete all chats", "Delete all chats");
-    plain empty_title = ("Chat isn’t ready yet", "Chat isn’t ready yet");
-    plain empty_body = ("Saved chats stay on this phone. Sending a question will be available when Chat is ready.", "Saved chats stay on this phone. Sending a question will be available when Chat is ready.");
+    plain empty_title = ("Chat isn’t available on this phone", "Chat isn’t available on this phone");
+    plain empty_body = ("There’s no supported model for this phone. You can still read saved chats.", "There’s no supported model for this phone. You can still read saved chats.");
+    plain memory_body = ("This phone doesn’t have enough memory to run Chat. You can still read saved chats.", "This phone doesn’t have enough memory to run Chat. You can still read saved chats.");
+    plain open_chats = ("Open Chats", "Open Chats");
     plain threads_empty_title = ("Your chats appear here.", "Your chats appear here.");
     plain threads_no_match = ("Nothing matches “{term}”.", "Nothing matches “{term}”.");
     plain just_now = ("Just now", "Just now");
@@ -70,7 +72,7 @@ catalog! {
     plain composer_getting_ready = ("Getting Chat ready", "Getting Chat ready");
     plain composer_after_download = ("Ready after the download", "Ready after the download");
     plain composer_after_update = ("Ready after the update", "Ready after the update");
-    plain composer_unavailable = ("Chat isn’t ready", "Chat isn’t ready");
+    plain composer_unavailable = ("Sending unavailable", "Sending unavailable");
 
     plain clear_action = ("Move all chats to Trash", "Move all chats to Trash");
     plain cleared = ("Chats cleared", "Chats cleared");

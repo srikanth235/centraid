@@ -99,7 +99,7 @@ catalog! {
     plain action_unstar = ("Unstar", "Unstar");
     plain action_snooze = ("Snooze", "Snooze");
     plain task_shared = ("Ready to share", "Ready to share");
-    plain status_task_created = ("Reminder added", "Reminder added");
+    plain status_task_created = ("Added “{title}”", "Added “{title}”");
     plain status_completed = ("Completed", "Completed");
     plain status_reopened = ("Reopened", "Reopened");
     plain status_next_kept = ("Reopened. The next one stays, because you changed it.", "Reopened. The next one stays, because you changed it.");

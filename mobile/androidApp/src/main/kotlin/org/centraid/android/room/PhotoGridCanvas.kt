@@ -250,7 +250,7 @@ internal fun PhotoGridCanvas(
         }.distinct()
     }
     val coming = remember(grid.sections, viewer) { comingRefs(grid) }
-    var resolvedPaths by remember(resolver.scopeKey) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    val resolvedPaths = remember(resolver.scopeKey) { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     val answered = remember(resolver.scopeKey, resolver.thumbnails) { HashSet<String>() }
     var resolvedComing by remember(resolver.scopeKey) { mutableStateOf<Set<String>>(emptySet()) }
     var resolvedInViewer by remember(resolver.scopeKey) { mutableStateOf(viewer != null) }
@@ -263,7 +263,7 @@ internal fun PhotoGridCanvas(
         resolvedPaths.filterKeys { it !in wanted || it in landed }.values.distinct().forEach { path ->
             clearContentImageCachePath(resolver.scopeKey, path)
         }
-        resolvedPaths = resolvedPaths.filterKeys { it in wanted && it !in landed }
+        resolvedPaths.keys.filter { it !in wanted || it in landed }.forEach { resolvedPaths.remove(it) }
         resolvedComing = coming
     }
 
@@ -275,13 +275,13 @@ internal fun PhotoGridCanvas(
                 if (asked.isNotEmpty()) {
                     val resolved = resolver.resolve(asked).filterKeys { it in asked }
                     answered.addAll(resolved.keys)
-                    resolvedPaths = resolvedPaths + resolved
+                    resolvedPaths.putAll(resolved)
                 }
             }
         }
         PhotoViewerCanvas(
             viewer = viewer,
-            resolvedPaths = resolvedPaths,
+            resolvedPaths = resolvedPaths.toMap(),
             onTap = onTap,
             onChange = onChange,
             onCanvas = onCanvas,
@@ -339,7 +339,7 @@ internal fun PhotoGridCanvas(
             if (grid.library) perSection.asReversed().flatMap { it.asReversed() } else perSection.flatten()
         }
         val photoGrid: @Composable () -> Unit = {
-            val state = rememberRoomListState()
+            val state = rememberRoomListState(dense = grid.library)
             val scope = rememberCoroutineScope()
             val awayState = LocalPhotoScrollAway.current
             val dateState = LocalPhotoScrollDate.current
@@ -412,10 +412,8 @@ internal fun PhotoGridCanvas(
                         answered.addAll(asked)
                         if (grid.library && resolver.thumbnails != null) {
                             asked.forEach { resolver.thumbnails.reconcile(it, resolved[it]) }
-                            resolvedPaths = resolvedPaths + asked.associateWith { resolved[it].orEmpty() }
-                        } else {
-                            resolvedPaths = resolvedPaths - asked.toSet() + resolved.filterKeys { it in asked }
                         }
+                        resolvedPaths.putAll(asked.associateWith { resolved[it].orEmpty() })
                     }
                 }
             }
@@ -545,7 +543,9 @@ internal fun PhotoGridCanvas(
                         item.row.tiles.forEach { tile ->
                             PhotoTileCell(
                                 tile = tile,
-                                resolvedPath = resolvedPaths[tile.thumb?.ref.orEmpty()],
+                                resolvedPath = remember(resolvedPaths, tile.thumb?.ref) {
+                                    derivedStateOf { resolvedPaths[tile.thumb?.ref.orEmpty()] }
+                                }.value,
                                 thumbnails = resolver.thumbnails.takeIf { grid.library && !tile.original_coming },
                                 onTap = onTap,
                                 selecting = grid.selecting,
@@ -696,18 +696,16 @@ private fun PhotoTileCell(
     modifier: Modifier = Modifier,
     selecting: Boolean = false,
 ) {
-    val accent = appAccent("photos")
     val ref = tile.thumb?.ref.orEmpty()
     val imagePath = remember(ref, resolvedPath) {
         ref.takeIf { it.isNotEmpty() && java.io.File(it).isAbsolute } ?: resolvedPath
     }
-    val scrim = centraidColor("stage").copy(alpha = 0.72f)
     val spoken = tile.a11y_label.ifEmpty { tile.thumb?.alt.orEmpty() }
     val mark = pickMark(selecting, tile.selected, tile.existing)
 
     Box(
         modifier
-            .background(Surface.fill)
+            .then(if (imagePath.isNullOrEmpty()) Modifier.background(Surface.fill) else Modifier)
             .clickable(enabled = tile.selector_id.isNotEmpty() && !tile.existing) { onTap(tile.selector_id) }
             .testTag(tile.selector_id.ifEmpty { "photo-tile" })
             .semantics(mergeDescendants = true) {
@@ -814,7 +812,7 @@ private fun PhotoTileCell(
             }
         }
         if (mark == PickMark.Chosen) {
-            Box(Modifier.matchParentSize().border(4.dp, accent.fill).testTag("${tile.selector_id}-frame"))
+            Box(Modifier.matchParentSize().border(4.dp, appAccent("photos").fill).testTag("${tile.selector_id}-frame"))
         }
         if (mark == PickMark.Open) {
             Box(
@@ -832,12 +830,12 @@ private fun PhotoTileCell(
                     .padding(6.dp)
                     .size(22.dp)
                     .clip(CircleShape)
-                    .background(accent.fill)
+                    .background(appAccent("photos").fill)
                     .border(1.5.dp, Color.White, CircleShape)
                     .testTag("${tile.selector_id}-selected"),
                 contentAlignment = Alignment.Center,
             ) {
-                CentraidIcon("Check", tint = accent.onFill, size = 13.dp)
+                CentraidIcon("Check", tint = appAccent("photos").onFill, size = 13.dp)
             }
         }
     }

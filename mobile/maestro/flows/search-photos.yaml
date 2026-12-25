@@ -1,11 +1,11 @@
 # Photos' search: a slip in a word of a photograph's caption finds the photograph, the line over the
-# field says what was searched ("Including results for “emerald”"), and a term nothing matches draws
+# field says what was searched ("Including results for “flowers”"), and a term nothing matches draws
 # the empty block.
 #
 # THE DEMO VAULT, and no other: the onboarding starters hold no photograph. Seed it first with
 # `mobile/scripts/demo-vault.sh ios` (or `android`); the "Demo vault" is the one this flow reads. Its
-# roll holds a photograph captioned "Emerald Bay overlook", and "emrald" is its first word with a
-# letter dropped. Re-runnable: the flow leaves a closed search and nothing else.
+# roll holds a photograph captioned "Market flowers", and "flowres" is its last word with a
+# pair of letters transposed. Re-runnable: the flow leaves a closed search and nothing else.
 #
 # A photograph's cell is `tile/<asset id>` (`crates/screens/tests/rooms/photos_library.txt`); the room's
 # search field is `search` and its close key `search/close`.
@@ -20,26 +20,26 @@ name: search-photos
     id: "tile/photos"
 - tapOn:
     id: "band[-/]search"
-- inputText: "emrald"
+- inputText: "flowres"
 # The slip finds the photograph, and the line names the word searched.
 - extendedWaitUntil:
     visible:
-      id: "search-corrected"
+      text: "Including results for .*"
     timeout: 8000
-- assertVisible: "Including results for “emerald”"
+- assertVisible: "Including results for “flowers”"
 - assertVisible:
     id: "tile/.*"
 - assertNotVisible:
     id: "block-empty"
 # An exact word says nothing: no line over a photograph it did not correct.
-- eraseText: 6
-- inputText: "emerald"
+- eraseText: 7
+- inputText: "flowers"
 - extendedWaitUntil:
     visible:
       id: "tile/.*"
     timeout: 8000
 - assertNotVisible:
-    id: "search-corrected"
+    text: "Including results for .*"
 # Nothing matches: the empty block, with the term in its sentence.
 - eraseText: 7
 - inputText: "zzqxv"
@@ -49,4 +49,6 @@ name: search-photos
     timeout: 8000
 - assertVisible: "Nothing matches.*"
 - assertNotVisible:
-    id: "search-corrected"
+    text: "Including results for .*"
+- tapOn:
+    id: "search/close"

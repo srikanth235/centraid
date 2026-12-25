@@ -665,6 +665,9 @@ impl AssistChatState {
             return (None, Vec::new());
         }
         let phase = self.phase(door);
+        if phase == Some(wire::RoomChatPhase::Unsupported) {
+            return (None, Vec::new());
+        }
         let inert = phase.is_some();
         let greeting = if phase.is_some_and(|phase| phase != wire::RoomChatPhase::Loading) {
             wire::RoomChatGreeting {
@@ -914,8 +917,22 @@ impl AssistChatState {
             }
             P::Unsupported => {
                 setup.title = words::empty_title(EN);
-                setup.body = words::empty_body(EN);
+                setup.body = if self
+                    .plan
+                    .as_ref()
+                    .is_some_and(|plan| plan.refusal() == wire::AssistPlanRefusal::NoMemory)
+                {
+                    words::memory_body(EN)
+                } else {
+                    words::empty_body(EN)
+                };
                 setup.icon = "Smartphone".to_owned();
+                setup.actions = vec![action(
+                    sel,
+                    "assist/chats",
+                    &words::open_chats(EN),
+                    Handler::Open(super::chat::THREADS.to_owned()),
+                )];
             }
             P::LoadFailed => {
                 setup.title = words::load_failed(EN);
