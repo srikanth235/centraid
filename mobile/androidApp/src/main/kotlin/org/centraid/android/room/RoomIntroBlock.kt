@@ -41,6 +41,7 @@ import org.centraid.android.kit.InkButton
 import org.centraid.android.kit.KitType
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.kitTextStyle
+import org.centraid.android.kit.navigationFootPadding
 
 private class IntroSpacing(
     val mark: Dp,
@@ -71,6 +72,7 @@ internal fun RoomIntroBlock(intro: RoomIntro, onTap: (String) -> Unit, modifier:
     Column(
         modifier
             .fillMaxWidth()
+            .navigationFootPadding()
             .padding(start = 24.dp, end = 24.dp, top = spacing.top, bottom = spacing.bottom)
             .testTag("block-intro"),
         horizontalAlignment = Alignment.Start,
