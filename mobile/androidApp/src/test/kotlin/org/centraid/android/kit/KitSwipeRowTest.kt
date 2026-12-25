@@ -85,6 +85,22 @@ class KitSwipeRowTest {
         assertTrue(row("trash").top > row("star").bottom)
     }
 
+    @Test
+    fun theActionsReachTheRowHoweverFarItIsDragged() {
+        draw()
+        val bounds = { tag: String -> rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot }
+        rule.onNodeWithTag("swipe").performTouchInput { down(Offset(right - 2f, centerY)) }
+        for (step in 1..9) {
+            rule.onNodeWithTag("swipe").performTouchInput { moveBy(Offset(-width * 0.1f, 0f)) }
+            rule.waitForIdle()
+            val row = bounds("swipe")
+            val gap = bounds("row-action-details").left - (bounds("foreground").left + row.width)
+            assertTrue("gap $gap at step $step", gap <= 1f)
+            assertEquals(row.right, bounds("row-action-trash").right, 0.5f)
+        }
+        rule.onNodeWithTag("swipe").performTouchInput { cancel() }
+    }
+
     private fun swipeBy(fraction: Float, millis: Long) {
         rule.onNodeWithTag("swipe").performTouchInput {
             val y = centerY

@@ -2,6 +2,7 @@ package org.centraid.android.kit
 
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,9 +42,12 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.constrain
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -166,7 +169,11 @@ public fun KitSwipeRow(
                 }
                 Box(
                     Modifier
-                        .width(ACTION_WIDTH)
+                        .layout { measurable, constraints ->
+                            val share = ceil(maxOf(reveal, -offset.value) / swipeActions.size).toInt()
+                            val key = measurable.measure(constraints.constrain(Constraints.fixedWidth(share)))
+                            layout(key.width, key.height) { key.place(0, 0) }
+                        }
                         .fillMaxHeight()
                         .clipToBounds()
                         .background(fill)
