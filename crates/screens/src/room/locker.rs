@@ -576,6 +576,30 @@ fn items_section(
     section.into_block()
 }
 
+/// A starred row can be outside the first alphabetical page. Keep the picked row visible
+/// when selection replaces the Starred section, until the ordinary page includes it.
+fn keep_picked_stars(b: &mut Build<'_>, page: &mut Answer<reads::LockerItemSummary>) {
+    if b.ui.picked_count() == 0 {
+        return;
+    }
+    let mut missing: BTreeSet<String> = b.ui.picked().map(str::to_owned).collect();
+    for item in &page.rows {
+        missing.remove(&item.id);
+        if missing.is_empty() {
+            return;
+        }
+    }
+    if let Ok(stars) = b.reload(&reads::STARRED, &Args::new(), 50) {
+        page.rows.splice(
+            0..0,
+            stars
+                .rows
+                .into_iter()
+                .filter(|item| missing.contains(&item.id)),
+        );
+    }
+}
+
 /// The first page above its items: the tiles, the logins that share a password, and Starred.
 fn home_top(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
     let mut out = Vec::new();
@@ -895,7 +919,7 @@ impl RoomScreen for LockerItemsRoom {
             b.reload(&reads::ITEMS, &only("", false), self.page_size())
                 .map_err(|refused| refused.0)
         };
-        let page = match page {
+        let mut page = match page {
             Ok(ans) => ans,
             Err(sentence) => {
                 return room(wire::RoomKind::AppPlace, LOCKER)
@@ -911,6 +935,7 @@ impl RoomScreen for LockerItemsRoom {
         if searching {
             b.ui.list(super::search_view::selectable_ids(b.ui));
         } else {
+            keep_picked_stars(b, &mut page);
             b.ui.list(page.rows.iter().map(|item| item.id.clone()));
         }
         let selecting = b.ui.selecting();
@@ -953,7 +978,14 @@ impl RoomScreen for LockerItemsRoom {
         };
 
         let selected_count = words::selected_count(EN, picked.len() as u64);
-        let selection = selection_actions(&mut b.sel, &picked, false);
+        let unstar = !searching
+            && !picked.is_empty()
+            && page
+                .rows
+                .iter()
+                .filter(|item| b.ui.is_picked(&item.id))
+                .all(|item| item.starred_at.is_some());
+        let selection = selection_actions(&mut b.sel, &picked, unstar);
 
         room(wire::RoomKind::AppPlace, LOCKER)
             .title(&words::title(EN))
