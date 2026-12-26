@@ -15,6 +15,7 @@ final class DocumentPreview: ObservableObject {
 
     struct Showing: Identifiable {
         let id = UUID()
+        let instance: UInt64
         let url: URL
         let name: String
         let mediaType: String
@@ -30,6 +31,7 @@ final class DocumentPreview: ObservableObject {
 
     func show(
         _ file: Centraid_Core_V1_ShellPreviewFile,
+        in instance: UInt64,
         _ done: @escaping (Centraid_Core_V1_EffectResult.OneOf_Outcome) -> Void
     ) {
         try? FileManager.default.removeItem(at: Self.root)
@@ -38,14 +40,15 @@ final class DocumentPreview: ObservableObject {
             return
         }
         folder = named.deletingLastPathComponent()
-        showing = Showing(url: named, name: file.name, mediaType: file.mediaType)
+        showing = Showing(instance: instance, url: named, name: file.name, mediaType: file.mediaType)
         done(.done(Centraid_Core_V1_EffectDone()))
     }
 
-    var binding: Binding<Showing?> {
+    func binding(for instance: UInt64) -> Binding<Showing?> {
         Binding(
-            get: { self.showing },
+            get: { self.showing?.instance == instance ? self.showing : nil },
             set: { next in
+                guard self.showing?.instance == instance else { return }
                 self.showing = next
                 if next == nil, let folder = self.folder {
                     try? FileManager.default.removeItem(at: folder)

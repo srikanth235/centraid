@@ -133,6 +133,7 @@ struct RoomView: View {
 
     let shown: Centraid_Core_V1_RoomShown
     @ObservedObject var store: RoomStore
+    @ObservedObject private var documentPreview = DocumentPreview.shared
     var isOverlay = false
 
     @Environment(\.colorScheme) private var scheme
@@ -383,6 +384,10 @@ struct RoomView: View {
         .environment(\.overMedia, photosUnderBar ? scheme : nil)
         .environment(\.platesOverPhotos, showsPhotos)
         .environment(\.roomPageTitle, titleInContent && !heroFirst ? room.header.title : "")
+        .fullScreenCover(item: documentPreview.binding(for: shown.instance)) { showing in
+            DocumentViewer(showing: showing) { documentPreview.binding(for: shown.instance).wrappedValue = nil }
+                .kitRootTint()
+        }
         .sheet(
             isPresented: Binding(
                 get: { !isOverlay && store.overlays[shown.instance] != nil },

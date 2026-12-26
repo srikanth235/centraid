@@ -3020,7 +3020,7 @@ final class RoomStore: ObservableObject {
         case .storeRead?:
             answer(effect, instance: instance, failed: EffectReason.unavailable)
         case .previewFile(let file)?:
-            DocumentPreview.shared.show(file) { [weak self] outcome in
+            DocumentPreview.shared.show(file, in: instance) { [weak self] outcome in
                 self?.answer(effect, instance: instance, outcome: outcome)
             }
         case .saveFile(let file)?:

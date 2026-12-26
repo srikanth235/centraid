@@ -3,6 +3,23 @@ import XCTest
 @testable import CentraidApp
 
 final class DocumentPreviewTests: XCTestCase {
+    @MainActor
+    func testOnlyTheRoomRequestingThePreviewCanPresentOrDismissIt() {
+        let preview = DocumentPreview()
+        let editor = preview.binding(for: 1)
+        let sheet = preview.binding(for: 2)
+        let file = DocumentPreview.Showing(
+            instance: 2, url: URL(fileURLWithPath: "/example.txt"), name: "example.txt", mediaType: "text/plain"
+        )
+        preview.showing = file
+        XCTAssertNil(editor.wrappedValue)
+        XCTAssertEqual(sheet.wrappedValue?.id, file.id)
+        editor.wrappedValue = nil
+        XCTAssertEqual(sheet.wrappedValue?.id, file.id)
+        sheet.wrappedValue = nil
+        XCTAssertNil(preview.showing)
+    }
+
     func testQuickLookIsHandedTheDocumentsOwnNameWithAnExtensionItReadsBy() {
         XCTAssertEqual(DocumentPreview.previewName("W-2 Form.pdf", mediaType: "application/pdf"), "W-2 Form.pdf")
         XCTAssertEqual(DocumentPreview.previewName("Lease", mediaType: "application/pdf"), "Lease.pdf")
