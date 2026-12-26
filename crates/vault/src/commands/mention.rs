@@ -1066,15 +1066,22 @@ mod year_three {
             a, b,
             "a note's edit is bounded by its words, not by the vault"
         );
-        // An edit that leaves the words alone adds nothing the vault's size could change.
-        let retitle = |year: &Year| {
+        // The bulk seed leaves the large vault's tasks beyond INLINE_COMMIT. Compare
+        // replacements after both tasks have indexed words to remove.
+        let retitle = |year: &Year, title: &str| {
             statements(
                 year,
                 "task.edit",
-                json!({ "id": year.tasks[10], "title": "Retitled" }),
+                json!({ "id": year.tasks[10], "title": title }),
             )
         };
-        assert_eq!(retitle(&small), retitle(&big));
+        let indexed = retitle(&small, "Prepare");
+        let pending = retitle(&big, "Prepare");
+        assert!(
+            pending <= indexed,
+            "initial index {pending} vs replacement {indexed}"
+        );
+        assert_eq!(retitle(&small, "Retitled"), retitle(&big, "Retitled"));
         // A pick pins one of two items sharing a title, in a vault of any size.
         let twin = {
             let id = big.people[7].clone();
