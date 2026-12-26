@@ -2078,9 +2078,20 @@ impl HandleState {
         invoke_key: &str,
         quiet: bool,
     ) -> Result<centraid_vault::commands::CommandOutcome> {
+        self.command_then(name, input, invoke_key, quiet, |_, outcome| Ok(outcome))
+    }
+
+    pub(crate) fn command_then<T>(
+        &self,
+        name: &str,
+        input: &serde_json::Value,
+        invoke_key: &str,
+        quiet: bool,
+        finish: impl FnOnce(&Vault, centraid_vault::commands::CommandOutcome) -> Result<T>,
+    ) -> Result<T> {
         self.check_open()?;
         if let Some(front) = self.foreground_if_shelved() {
-            return front.command_as(name, input, invoke_key, quiet);
+            return front.command_then(name, input, invoke_key, quiet, finish);
         }
         self.refuse_if_read_only()?;
         let call = crate::api::Invocation {
@@ -2098,7 +2109,7 @@ impl HandleState {
             let outcome =
                 crate::api::command(vault, &self.registry, &owner, &call, &changes, None)?;
             self.fold_wal_if_oversized(vault);
-            Ok(outcome)
+            finish(vault, outcome)
         })
     }
 
@@ -6913,6 +6924,70 @@ mod tests {
             "the command ran; reason was `{:?}`",
             outcome.reason
         );
+    }
+
+    #[test]
+    fn camera_roll_status_cannot_count_an_original_as_both_pending_and_imported() {
+        let scratch = Scratch::founded();
+        let handle = &scratch.handle;
+        let state = handle.plane().state().expect("ledger");
+        let candidate = centraid_vault::backup::state::DiscoveryCandidate {
+            origin_id: [8; 16],
+            external_id: "photo-1".to_owned(),
+            version_token: "v1".to_owned(),
+            media_type: "image/jpeg".to_owned(),
+            size_hint: Some(5),
+            paired_roles: "[]".to_owned(),
+            metadata_json: "{}".to_owned(),
+            ..Default::default()
+        };
+        state
+            .put_discovery_candidates(std::slice::from_ref(&candidate))
+            .expect("queued");
+        let counts = || {
+            let status = handle.backup_standing().expect("status");
+            (status.photos_total, status.discovery_pending)
+        };
+        assert_eq!(counts(), (1, 1));
+        let input = serde_json::json!({
+            "origin":{"ref":"camera-roll","label":"Camera roll","device_id":"this-phone"},
+            "records":[{
+                "external_id":candidate.external_id,"device_id":"this-phone","size":5,
+                "fields":{"blob":"aa".repeat(32),"media_type":"image/jpeg","taken_at":"2025-07-01T10:00:00.000Z"}
+            }],
+            "complete":false
+        });
+        handle
+            .command_then(
+                "follow.camera_roll",
+                &input,
+                "camera-count",
+                false,
+                |vault, outcome| {
+                    assert_eq!(outcome.status, centraid_vault::CommandStatus::Executed);
+                    let midway = state.blob_status().expect("ledger during publication");
+                    assert_eq!(midway.tiers.iter().map(|t| t.photos).sum::<u64>(), 1);
+                    assert_eq!(midway.discovery_pending, 1);
+                    assert!(matches!(
+                        handle.vault.try_lock(),
+                        Err(std::sync::TryLockError::WouldBlock)
+                    ));
+                    let (writes, _) = vault.read(centraid_vault::clock::writes_and_written_at)?;
+                    assert!(
+                        state
+                            .commit_discovery_candidate(
+                                &candidate.origin_id,
+                                &candidate.external_id,
+                                &candidate.version_token,
+                                u64::try_from(writes).expect("nonnegative writes"),
+                            )
+                            .expect("candidate is committed")
+                    );
+                    Ok(())
+                },
+            )
+            .expect("camera import");
+        assert_eq!(counts(), (1, 0));
     }
 
     /// THE KEY IS REQUIRED: it is the caller's correlation key, and a command

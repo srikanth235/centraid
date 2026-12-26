@@ -319,7 +319,7 @@ impl HandleState {
             .iter()
             .any(|original| original.source_key.is_empty())
         {
-            let writes = self.writes()?;
+            let writes = self.with_vault(Self::writes)?;
             for original in originals
                 .iter()
                 .filter(|original| original.source_key.is_empty())
@@ -332,13 +332,8 @@ impl HandleState {
         Ok(())
     }
 
-    fn writes(&self) -> Result<u64> {
-        self.with_vault(|vault| {
-            Ok(
-                u64::try_from(vault.read(centraid_vault::clock::writes_and_written_at)?.0)
-                    .unwrap_or(0),
-            )
-        })
+    fn writes(vault: &centraid_vault::Vault) -> Result<u64> {
+        Ok(u64::try_from(vault.read(centraid_vault::clock::writes_and_written_at)?.0).unwrap_or(0))
     }
 
     fn place_original(&self, ledger: &DeviceState, original: &Original) -> Result<()> {
@@ -482,26 +477,34 @@ impl HandleState {
                 }
                 format!("camera-ingest-group:{}", named.finalize().to_hex())
             };
-            let outcome = self.command("follow.camera_roll", &input, &key)?;
-            if outcome.status != centraid_vault::CommandStatus::Executed {
-                return Err(CoreError::Unavailable {
-                    reason: "the photo could not be added to the vault".to_owned(),
-                });
-            }
-            let writes = self.writes()?;
-            ledger.grouped(plane_error, || -> Result<()> {
-                for ready in &batch {
-                    ledger
-                        .commit_discovery_candidate(
-                            &ready.candidate.origin_id,
-                            &ready.candidate.external_id,
-                            &ready.candidate.version_token,
-                            writes,
-                        )
-                        .map_err(plane_error)?;
-                }
-                Ok(())
-            })?;
+            // Status readers take the vault lock. Keep it until the new photos leave the pending count.
+            self.command_then(
+                "follow.camera_roll",
+                &input,
+                &key,
+                false,
+                |vault, outcome| {
+                    if outcome.status != centraid_vault::CommandStatus::Executed {
+                        return Err(CoreError::Unavailable {
+                            reason: "the photo could not be added to the vault".to_owned(),
+                        });
+                    }
+                    let writes = Self::writes(vault)?;
+                    ledger.grouped(plane_error, || -> Result<()> {
+                        for ready in &batch {
+                            ledger
+                                .commit_discovery_candidate(
+                                    &ready.candidate.origin_id,
+                                    &ready.candidate.external_id,
+                                    &ready.candidate.version_token,
+                                    writes,
+                                )
+                                .map_err(plane_error)?;
+                        }
+                        Ok(())
+                    })
+                },
+            )?;
             self.backup_moved();
         }
         Ok(())
