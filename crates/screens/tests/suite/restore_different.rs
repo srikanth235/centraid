@@ -584,6 +584,7 @@ fn a_damaged_backup_record_stops_another_vaults_restore_until_backup_is_set_up_a
     let record = home_of(&core).join("vault.state.db");
     let shell = phone.shell.clone();
     drop((core, phone));
+    centraid_vault::pagesource::fold_wal(&record).expect("the backup record is checkpointed");
     let mut bytes = std::fs::read(&record).expect("the record");
     bytes[..4096].fill(0xa5);
     std::fs::write(&record, &bytes).expect("it is damaged");
