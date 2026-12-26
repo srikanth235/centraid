@@ -259,11 +259,21 @@ fn unversioned_inverse(
         .iter()
         .filter_map(|item| item.get("id")?.as_str())
         .collect();
+    let manual_tags: BTreeSet<&str> = output
+        .get("manual_tag_ids")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
     let rest: Vec<&serde_json::Value> = output
         .get("changed_ids")?
         .as_array()?
         .iter()
-        .filter(|id| id.as_str().is_some_and(|id| !restored.contains(id)))
+        .filter(|id| {
+            id.as_str()
+                .is_some_and(|id| !restored.contains(id) || manual_tags.contains(id))
+        })
         .collect();
     if rest.is_empty() {
         return None;

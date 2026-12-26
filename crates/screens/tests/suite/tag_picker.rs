@@ -401,6 +401,51 @@ fn a_chip_remove_and_a_tag_delete_act_at_once_and_one_undo_puts_each_back() {
 }
 
 #[test]
+fn undo_restores_a_tag_added_by_hand_even_when_the_note_also_says_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "tag-undo-source");
+    let make = |title: &str| {
+        command(
+            &handle,
+            "note.create",
+            json!({"title": title, "body": "Pack #travel", "format": "plain"}),
+            title,
+        )["id"]
+            .as_str()
+            .expect("a note")
+            .to_owned()
+    };
+    let automatic = make("Automatic");
+    let both = make("Both");
+    let added = command(
+        &handle,
+        "tag.add",
+        json!({"id": both, "label": "travel"}),
+        "manual",
+    );
+    let tag = added["tag"].as_str().expect("tag");
+    let page = open(&handle, &format!("notes/tag/{tag}"));
+    let removed = last(send(&handle, &page, tap("header/menu/remove")));
+    let text = rendered(&removed);
+    let undo = text
+        .split_whitespace()
+        .find(|word| word.contains("status/undo"))
+        .expect("Undo")
+        .trim_start_matches('#');
+    let _ = last(send(&handle, &removed, tap(undo)));
+    for id in [&automatic, &both] {
+        assert_eq!(body_of(&handle, id), "Pack #travel");
+        command(&handle, "note.edit", json!({"id": id, "body": "Pack"}), id);
+        let tags = super::promise_support::read(
+            &handle,
+            &centraid_domain::apps::notes::NOTE_TAGS,
+            &centraid_domain::read::Args::new().text("id", id),
+        );
+        assert_eq!(tags.iter().any(|tag| tag.title == "travel"), id == &both);
+    }
+}
+
+#[test]
 fn renaming_a_tag_onto_an_existing_one_offers_the_merge() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "tag-merge");
