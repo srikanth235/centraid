@@ -2190,7 +2190,6 @@ pub(crate) fn user_asks_monthly_cost(text: &str) -> bool {
 pub(crate) fn user_asks_free_text_detail(text: &str) -> bool {
     let w = normalize_spaced_words(text);
     let cues = [
-        " who else ",
         " allergic ",
         " allergy ",
         " spare key ",
@@ -2198,7 +2197,7 @@ pub(crate) fn user_asks_free_text_detail(text: &str) -> bool {
         " menu ",
         " do they serve ",
         " do they have ",
-        " does ",
+        " do they do ",
         " first day ",
         " itinerary ",
         " plan for ",
@@ -2207,17 +2206,22 @@ pub(crate) fn user_asks_free_text_detail(text: &str) -> bool {
         " how much is it going up ",
         " what book ",
         " reading ",
-        " folder ",
-        " which folder ",
-        " how far ",
-        " distance ",
-        " how long has it been ",
-        " how long ago ",
         " argue about ",
         " what did it say ",
         " what does it say ",
     ];
     cues.iter().any(|c| w.contains(c))
+}
+
+pub(crate) fn user_asks_difference(text: &str) -> bool {
+    if text.chars().any(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    let w = normalize_spaced_words(text);
+    w.split_whitespace().count() <= 7
+        && (w.contains(" difference ")
+            || w.contains(" how much more or less ")
+            || w.contains(" gap between "))
 }
 
 pub(crate) fn user_asks_first_day_trip(text: &str) -> bool {

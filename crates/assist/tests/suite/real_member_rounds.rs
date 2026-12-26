@@ -6653,4 +6653,474 @@ fn wave1_round21_fixes() {
         TurnOutcome::Answered { chips, .. } => assert!(chips.is_empty(), "{chips:?}"),
         other => panic!("{other:?}"),
     }
+
+    let mut st_diff = SessionState {
+        recent_turns: vec![
+            RecentTurn {
+                user: "groceries so far this month?".to_owned(),
+                assistant: "Groceries · This month\n\nTotal: ₹6,470.00\nFound 2 transactions."
+                    .to_owned(),
+            },
+            RecentTurn {
+                user: "and the month before?".to_owned(),
+                assistant: "Groceries · Last month\n\n₹12,860.00".to_owned(),
+            },
+        ],
+        ..Default::default()
+    };
+    let out_diff = engine
+        .run_turn(
+            &ScriptedModel::stmt("CLARIFY()"),
+            &door,
+            &mut st_diff,
+            "what's the difference?",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_diff {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(text.contains("6,390.00"), "{text}");
+            assert!(text.contains("6,470.00"), "{text}");
+            assert!(text.contains("12,860.00"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        st_diff
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("money_diff_followup")
+    );
+
+    let eq_door = Round5Door::new();
+    let mut st_eq = SessionState::default();
+    let out_eq = engine
+        .run_turn(
+            &ScriptedModel::low_margin(
+                select_where(
+                    "sum(amount)",
+                    "transactions",
+                    "flow = 'spending' AND about('restaurants') AND during('this month')",
+                ),
+                0.60,
+                Some(select_where(
+                    "*",
+                    "budgets",
+                    "about('restaurants') AND during('this month')",
+                )),
+            ),
+            &eq_door,
+            &mut st_eq,
+            "how much can i still spend on restaurants this month",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(matches!(out_eq, TurnOutcome::Answered { .. }));
+    assert_eq!(
+        st_eq
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("margin_agreed")
+    );
+    let eq_q = eq_door.queries.lock().unwrap().last().unwrap().clone();
+    assert_eq!(eq_q.kind, "budget");
+    assert_eq!(
+        eq_q.filters.get("category"),
+        Some(&SlotValue::Text("Eating out".to_owned()))
+    );
+
+    let direct_budget_door = Round5Door::new();
+    engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where(
+                "*",
+                "budgets",
+                "about('restaurants') AND during('this month')",
+            )),
+            &direct_budget_door,
+            &mut SessionState::default(),
+            "budget for restaurants this month",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let db_q = direct_budget_door
+        .queries
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(db_q.kind, "budget");
+    assert_eq!(
+        db_q.filters.get("category"),
+        Some(&SlotValue::Text("Eating out".to_owned()))
+    );
+
+    struct CustomQaDoor {
+        inner: Round5Door,
+        matches: Vec<VaultMatch>,
+        cards: Vec<Card>,
+        record_text: Option<String>,
+        accts: Vec<(String, String, bool)>,
+    }
+    impl VaultDoor for CustomQaDoor {
+        fn dry_run_savepoint(
+            &self,
+            calls: &[ActCall],
+            _tz: &str,
+        ) -> Result<SavepointPreview, CheckError> {
+            Ok(SavepointPreview {
+                proposal: Proposal {
+                    id: "p_qa".to_owned(),
+                    op: calls.first().map(|c| c.op.clone()).unwrap_or_default(),
+                    calls: calls.to_vec(),
+                    ready: true,
+                    destructive: false,
+                    missing_slots: Vec::new(),
+                    summary_lines: Vec::new(),
+                    pre_images: BTreeMap::new(),
+                    fields: Vec::new(),
+                    editor_route: None,
+                },
+                summary_lines: Vec::new(),
+            })
+        }
+        fn commit_pending(&self, _p: &Proposal, _tz: &str) -> Result<CommitOutcome, String> {
+            unreachable!()
+        }
+        fn execute_query(&self, q: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
+            self.inner.queries.lock().unwrap().push(q.clone());
+            Ok(QueryResult {
+                working_set: WorkingSet {
+                    handle: "@r1".to_owned(),
+                    kind: q.kind.clone(),
+                    predicate: String::new(),
+                    sort: String::new(),
+                    total_count: self.cards.len() as u64,
+                    cursor: None,
+                    entity_ids: Vec::new(),
+                },
+                cards: self.cards.clone(),
+                has_more: false,
+                summary: None,
+                next_page_count: None,
+            })
+        }
+        fn ground_matches(&self, _t: &str, _s: &SessionState, _tz: &str) -> Vec<VaultMatch> {
+            self.matches.clone()
+        }
+        fn resolve_mention(
+            &self,
+            surface: &str,
+            kinds: &[&str],
+            state: &SessionState,
+        ) -> Vec<CeixHit> {
+            self.inner.resolve_mention(surface, kinds, state)
+        }
+        fn account_currencies(&self) -> Vec<(String, String, bool)> {
+            self.accts.clone()
+        }
+        fn full_record_text(&self, _kind: &str, _id: &str) -> Option<String> {
+            self.record_text.clone()
+        }
+        fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
+        fn vault_now_iso(&self, _tz: &str) -> Option<String> {
+            Some("2026-12-26T10:00:00Z".to_owned())
+        }
+    }
+
+    let math_doc_door = CustomQaDoor {
+        inner: Round5Door::new(),
+        matches: vec![VaultMatch {
+            handle: "@m1".to_owned(),
+            kind: "document".to_owned(),
+            entity_id: "doc_lease".to_owned(),
+            title: "Rent renewal".to_owned(),
+            detail: String::new(),
+            overlap_words: vec!["rent".to_owned()],
+        }],
+        cards: vec![Card {
+            app: "documents".to_owned(),
+            entity: "document".to_owned(),
+            id: "doc_lease".to_owned(),
+            qualifier: String::new(),
+            title: "Rent renewal".to_owned(),
+            subtitle: "Annual rent revision is 5%.".to_owned(),
+            meta: String::new(),
+            said: "in Home · 1 page".to_owned(),
+        }],
+        record_text: Some("Annual rent revision is 5%.".to_owned()),
+        accts: Vec::new(),
+    };
+    let mut st_math = SessionState::default();
+    let out_math = engine
+        .run_turn(
+            &ScriptedModel::stmt("EVAL 100 / (100 - 100)"),
+            &math_doc_door,
+            &mut st_math,
+            "what percentage is ana putting the rent up by",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_math {
+        TurnOutcome::Answered { text, cards, .. } => {
+            assert_eq!(cards.len(), 1);
+            assert!(
+                text.contains("in Home") || text.contains("I don't have internet access."),
+                "{text}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        st_math
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("passed")
+    );
+
+    let event_stage2_door = CustomQaDoor {
+        inner: Round5Door::new(),
+        matches: Vec::new(),
+        cards: vec![Card {
+            app: "calendar".to_owned(),
+            entity: "event".to_owned(),
+            id: "ev_1".to_owned(),
+            qualifier: String::new(),
+            title: "Dinner".to_owned(),
+            subtitle: "19:00".to_owned(),
+            meta: String::new(),
+            said: "today".to_owned(),
+        }],
+        record_text: Some("Dinner with Dana at Toit.".to_owned()),
+        accts: Vec::new(),
+    };
+    let out_ev = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "events", "during('today')")),
+            &event_stage2_door,
+            &mut SessionState::default(),
+            "what does my note say about dinner",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_ev {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(!text.contains("internet access"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let person_plain_door = CustomQaDoor {
+        inner: Round5Door::new(),
+        matches: vec![VaultMatch {
+            handle: "@m1".to_owned(),
+            kind: "person".to_owned(),
+            entity_id: "p_leo".to_owned(),
+            title: "Leo Fischer".to_owned(),
+            detail: String::new(),
+            overlap_words: vec!["leo".to_owned()],
+        }],
+        cards: vec![Card {
+            app: "people".to_owned(),
+            entity: "person".to_owned(),
+            id: "p_leo".to_owned(),
+            qualifier: String::new(),
+            title: "Leo Fischer".to_owned(),
+            subtitle: "Friend".to_owned(),
+            meta: String::new(),
+            said: String::new(),
+        }],
+        record_text: Some("Name: Leo Fischer\nPhone: +91 90000 00000".to_owned()),
+        accts: Vec::new(),
+    };
+    let out_person_plain = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "people", "about(@m1)")),
+            &person_plain_door,
+            &mut SessionState::default(),
+            "what is leo allergic to?",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_person_plain {
+        TurnOutcome::Answered { text, .. } => {
+            assert!(!text.contains("internet access"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let person_notes_door = CustomQaDoor {
+        record_text: Some("Name: Leo Fischer\nNotes: Allergic to peanuts.".to_owned()),
+        ..person_plain_door
+    };
+    let out_person_notes = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "people", "about(@m1)")),
+            &person_notes_door,
+            &mut SessionState::default(),
+            "what is leo allergic to?",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_person_notes {
+        TurnOutcome::Answered { text, .. } => {
+            assert_eq!(text, "I don't have internet access.");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let doc_folder_door = CustomQaDoor {
+        inner: Round5Door::new(),
+        matches: Vec::new(),
+        cards: vec![Card {
+            app: "documents".to_owned(),
+            entity: "document".to_owned(),
+            id: "d_ins".to_owned(),
+            qualifier: String::new(),
+            title: "Health Policy".to_owned(),
+            subtitle: "Policy #123".to_owned(),
+            meta: String::new(),
+            said: "in Insurance · 2 pages".to_owned(),
+        }],
+        record_text: None,
+        accts: Vec::new(),
+    };
+    let out_doc = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "documents", "about('insurance')")),
+            &doc_folder_door,
+            &mut SessionState::default(),
+            "which folder is my insurance policy in",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_doc {
+        TurnOutcome::Answered { text, .. } => {
+            assert_eq!(
+                text,
+                "Insurance\n\nFound 1 document: Health Policy (in Insurance) — Policy #123"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let cash_override_door = CustomQaDoor {
+        inner: Round5Door::new(),
+        matches: vec![VaultMatch {
+            handle: "@m1".to_owned(),
+            kind: "account".to_owned(),
+            entity_id: "a_card".to_owned(),
+            title: "Amex Gold".to_owned(),
+            detail: String::new(),
+            overlap_words: Vec::new(),
+        }],
+        cards: Vec::new(),
+        record_text: None,
+        accts: vec![
+            ("a_card".to_owned(), "INR".to_owned(), false),
+            ("a_cash".to_owned(), "INR".to_owned(), true),
+        ],
+    };
+    let out_cash_ovr = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "do(transaction.add(title='Auto', amount=250, account_id=ref(@m1)))",
+            ),
+            &cash_override_door,
+            &mut SessionState::default(),
+            "paid 250 cash for an auto today",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_cash_ovr {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert_eq!(
+                p.calls[0].slots.get("account_id"),
+                Some(&SlotValue::Handle(Handle::Entity("a_cash".to_owned())))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let cash_txn_door = CustomQaDoor {
+        matches: vec![VaultMatch {
+            handle: "@m1".to_owned(),
+            kind: "transaction".to_owned(),
+            entity_id: "tx_atm".to_owned(),
+            title: "Cash from ATM".to_owned(),
+            detail: String::new(),
+            overlap_words: vec!["cash".to_owned()],
+        }],
+        ..cash_override_door
+    };
+    let out_cash_txn = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "do(transaction.add(title='Auto', amount=250, account_id=ref(@m1)))",
+            ),
+            &cash_txn_door,
+            &mut SessionState::default(),
+            "paid 250 cash for an auto today",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_cash_txn {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert!(p.ready, "{p:?}");
+            assert!(p.missing_slots.is_empty(), "{p:?}");
+            assert_eq!(
+                p.calls[0].slots.get("account_id"),
+                Some(&SlotValue::Handle(Handle::Entity("a_cash".to_owned())))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
 }
