@@ -1564,6 +1564,7 @@ final class RoomStoreTests: XCTestCase {
         }
     }
 
+    #if DEBUG
     func testOnlyADemoVaultLaunchThatAsksForItAnswersTheOwnerCheckItself() {
         XCTAssertTrue(DevOwner.isOn(["CENTRAID_DEV_OWNER": "1", "CENTRAID_DEV_SEED": "00"]))
         XCTAssertFalse(DevOwner.isOn(["CENTRAID_DEV_OWNER": "1"]))
@@ -1572,6 +1573,11 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertFalse(DevOwner.isOn(["CENTRAID_DEV_SEED": "00"]))
         XCTAssertFalse(DevOwner.present)
     }
+    #else
+    func testReleaseNeverAnswersTheOwnerCheckItself() {
+        XCTAssertFalse(DevOwner.present)
+    }
+    #endif
 
     func testStaleRoomResponseSuppressesSensitiveEffectsButKeepsLifecycleControls() {
         let ownerCheck = Centraid_Core_V1_ShellEffect.with {
