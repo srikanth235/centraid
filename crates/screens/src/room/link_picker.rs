@@ -140,7 +140,16 @@ fn linked(b: &mut Build<'_>, id: &str) -> Result<wire::RoomBlock, String> {
     let args = Args::new().text("id", id);
     let loaded = b.ui.linked_loaded;
     let by_hand = b.reload(&reads::LINKED, &args, loaded).map_err(told)?;
-    let photos = b.run(&reads::LINKED_PHOTOS, &args).map_err(told)?;
+    // A group can span several photo pages. Its remove action must include all the
+    // photos it names, up to the number that can be undone in one command.
+    let photos = b
+        .pages(
+            &reads::LINKED_PHOTOS,
+            &args,
+            centraid_domain::action::MAX_TARGETS,
+            super::screen::LastPage::Trim,
+        )
+        .map_err(told)?;
     let named = b.reload(&reads::NAMED_IN, &args, loaded).map_err(told)?;
     let mut held: BTreeSet<String> = by_hand
         .rows
@@ -196,6 +205,7 @@ fn linked(b: &mut Build<'_>, id: &str) -> Result<wire::RoomBlock, String> {
                 &[("n", &counted(several.len(), more_photos))],
             );
             let ids: Vec<&str> = several.iter().map(|(id, _)| id.as_str()).collect();
+            let removing = fill(&shared::around_photos(EN), &[("n", &ids.len().to_string())]);
             rows.push(
                 blocks::row(
                     &mut b.sel,
@@ -208,7 +218,7 @@ fn linked(b: &mut Build<'_>, id: &str) -> Result<wire::RoomBlock, String> {
                 .remove_key(
                     &mut b.sel,
                     "linked/photos/remove",
-                    &fill(&shared::link_remove_named(EN), &[("title", &title)]),
+                    &fill(&shared::link_remove_named(EN), &[("title", &removing)]),
                     Handler::Tag(format!("link:remove:{}", ids.join(","))),
                 )
                 .into_block(),
