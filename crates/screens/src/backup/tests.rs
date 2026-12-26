@@ -1545,6 +1545,36 @@ fn photos_still_coming_in_are_one_count_on_home_and_backup() {
     assert_eq!(photos(&status), None, "all of them are in");
 }
 
+#[test]
+fn photos_explain_a_stalled_import_without_blaming_unrelated_backup_waits() {
+    let mut status = wire::BackupStatusResponse {
+        photos_total: 3,
+        discovery_pending: 1,
+        waiting: waiting(&[(wire::WaitReason::LibraryUnreadable, 1)]),
+        ..Default::default()
+    };
+    let subtitle = |status: &wire::BackupStatusResponse| line::photos_coming(EN, &reading(status));
+    assert_eq!(subtitle(&status).as_deref(), Some("2 of 3 photos"));
+    status.discovery_unreadable = 1;
+    assert_eq!(subtitle(&status).as_deref(), Some("Couldn’t read 1 photo"));
+    status.discovery_pending = 2;
+    assert_eq!(subtitle(&status).as_deref(), Some("1 of 3 photos"));
+    status.discovery_unreadable = 2;
+    assert_eq!(subtitle(&status).as_deref(), Some("Couldn’t read 2 photos"));
+    status.discovery_pending = 1_001;
+    status.discovery_unreadable = 1_001;
+    status.photos_total = 1_002;
+    assert_eq!(
+        subtitle(&status).as_deref(),
+        Some("Couldn’t read 1,001 photos")
+    );
+    status.destinations = steady().destinations;
+    status.photos_held = 1;
+    assert_eq!(subtitle(&status).as_deref(), Some("1 of 1,002 photos"));
+    status.discovery_pending = 0;
+    assert_eq!(subtitle(&status), None);
+}
+
 // ---- the recovery key ----------------------------------------------------
 
 #[test]

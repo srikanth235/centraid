@@ -416,6 +416,7 @@ impl BackupHealth {
                 .unwrap_or(0)
                 .saturating_sub(gateway.map_or(0, |gateway| gateway.acked_writes)),
             discovery_pending: counts.discovery_pending,
+            discovery_unreadable: counts.discovery_unreadable,
             photos_total: photos.saturating_add(counts.discovery_pending),
             photos_held: if paired { photos_held } else { 0 },
             gateway_tries: 0,
@@ -432,6 +433,27 @@ impl BackupHealth {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_imports_are_distinct_from_unreadable_stored_photos() {
+        let mut counts = BlobStatus::default();
+        counts.tiers[1].total = 2;
+        counts.tiers[1].waiting_unreadable = 2;
+        counts.discovery_pending = 3;
+        counts.discovery_unreadable = 1;
+        let status = BackupHealth {
+            paired: None,
+            counts,
+            writes: None,
+            snapshot_ms: None,
+        }
+        .status(Conditions::of(&wire::DrainRequest::default()), None);
+        assert_eq!(status.discovery_pending, 3);
+        assert_eq!(status.discovery_unreadable, 1);
+        assert!(status.waiting.iter().any(|item| {
+            item.reason == wire::WaitReason::LibraryUnreadable as i32 && item.count == 3
+        }));
+    }
 
     #[test]
     fn backup_health_uses_the_same_pause_and_receipts_for_the_card_and_rows() {

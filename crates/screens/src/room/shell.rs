@@ -138,7 +138,7 @@ pub(super) fn tells_ago(said: &str, (_, reading, now): &Line) -> bool {
         .is_some_and(|at| said.contains(&line::ago(EN, at, *now)))
 }
 
-/// "21 of 156 photos" while photos still come in, the same count Home and Backup say.
+/// Import progress or a read failure. Only a library with pending imports tracks ledger changes.
 pub(super) fn photos_coming(b: &mut Build<'_>) -> Option<String> {
     let status = status_of(b.door).ok()?;
     let sentence = line::photos_coming(EN, &reading::Reading::from_wire(&status))?;

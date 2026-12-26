@@ -808,6 +808,9 @@ message BackupStatusResponse {
   // THE RECORD OF THE BACKUP ON THIS PHONE IS DAMAGED, the vault is not: nothing else is said but
   // `first_item_ms`, and pairing starts a new record.
   bool record_damaged = 31;
+  // Pending camera-roll imports whose latest read failed. Unlike waiting, this
+  // excludes previously imported originals and their previews.
+  uint64 discovery_unreadable = 32;
 }
 
 message ForgottenGateway {

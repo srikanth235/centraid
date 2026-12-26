@@ -150,12 +150,20 @@ pub fn photos(locale: Locale, reading: &Reading) -> Option<String> {
 }
 
 /// The same count for the Photos page while photos still come in from the camera roll. With nothing
-/// paired it is the ones already in, for nothing is backed up.
+/// paired, show the import count until the only items left have failed to read.
+/// A failure to read a previously imported original is a separate backup issue.
 #[must_use]
 pub fn photos_coming(locale: Locale, reading: &Reading) -> Option<String> {
     if reading.discovery_pending == 0 {
         None
     } else if reading.destinations.is_empty() {
+        if reading.discovery_pending == reading.discovery_unreadable {
+            let count = reading.discovery_unreadable;
+            return Some(fill(
+                &words::backup_unreadable_photos(locale, count),
+                &[("count", &grouped(count))],
+            ));
+        }
         let total = reading.photos_total;
         photo_count(
             locale,

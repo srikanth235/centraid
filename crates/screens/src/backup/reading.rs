@@ -177,6 +177,7 @@ pub struct Reading {
     pub content_confirmed: u64,
     pub pending_writes: u64,
     pub discovery_pending: u64,
+    pub discovery_unreadable: u64,
     /// Every photo once, those still to come in from the camera roll among them, and of those the
     /// ones the backup device holds.
     pub photos_total: u64,
@@ -323,6 +324,7 @@ impl Reading {
             content_confirmed: status.content_confirmed,
             pending_writes: status.pending_writes,
             discovery_pending: status.discovery_pending,
+            discovery_unreadable: status.discovery_unreadable,
             photos_total: status.photos_total,
             photos_held: status.photos_held,
             forgotten: status
