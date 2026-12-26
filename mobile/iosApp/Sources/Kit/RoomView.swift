@@ -112,6 +112,7 @@ struct EdgeSwipeHome: View {
                     if Self.accepts(drag.translation, rightToLeft: direction == .rightToLeft) { home() }
                 }
             )
+            .accessibilityLabel(KitWords.BAND_HOME)
             .accessibilityHidden(true)
     }
 }
