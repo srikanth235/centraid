@@ -85,7 +85,11 @@ struct RoomTagChip: View {
             if opens {
                 Button { onTap(chip.selectorID) } label: {
                     word
-                        .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+                        .frame(
+                            minWidth: CentraidGeometry.targetMinCoarse,
+                            minHeight: CentraidGeometry.targetMinCoarse,
+                            alignment: comesOff ? .trailing : .center
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -96,7 +100,8 @@ struct RoomTagChip: View {
             if comesOff {
                 Button { onTap(chip.removeSelectorID) } label: {
                     CentraidIconView(iconKey: "X", tint: Surface.meta, size: 10)
-                        .frame(width: 28)
+                        .frame(width: 24)
+                        .padding(.trailing, 4)
                         .frame(minHeight: CentraidGeometry.targetMinCoarse)
                         .contentShape(Rectangle())
                 }
@@ -104,6 +109,7 @@ struct RoomTagChip: View {
                 .fixedSize()
                 .accessibilityLabel(KitWords.removeChip(label: chip.label))
                 .accessibilityIdentifier(chip.removeSelectorID)
+                .padding(.trailing, -4)
             }
         }
         .background {

@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -196,33 +195,37 @@ internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit, onCard: Boolean = 
                 } else {
                     Modifier.background(Surface.card).border(KitGeometry.HAIRLINE, Surface.border, shape)
                 },
-            )
-            .then(
-                if (chip.selector_id.isEmpty()) {
-                    Modifier
-                } else {
-                    Modifier.clickable(role = Role.Button) { onTap(chip.selector_id) }.testTag(chip.selector_id)
-                },
-            )
-            .padding(start = 8.dp, end = if (removable) 0.dp else 8.dp),
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (chip.icon.isNotEmpty()) {
-            CentraidIcon(chip.icon, tint = Surface.meta, size = 12.dp, modifier = Modifier.padding(end = 4.dp))
-        }
-        Text(
-            chip.label,
-            style = kitTextStyle(KitType.Meta),
-            color = if (chip.icon.isEmpty()) Surface.ink else Surface.meta,
-            modifier = Modifier
+        Row(
+            Modifier
                 .weight(1f, fill = false)
-                .widthIn(min = if (removable && chip.selector_id.isNotEmpty()) CentraidGeometry.TARGET_MIN_COARSE.dp - 8.dp else 0.dp)
-                .padding(vertical = 8.dp),
-        )
+                .then(
+                    if (chip.selector_id.isEmpty()) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
+                            .clickable(role = Role.Button) { onTap(chip.selector_id) }
+                            .testTag(chip.selector_id)
+                    },
+                )
+                .padding(start = 8.dp, end = if (removable) 0.dp else 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (chip.icon.isNotEmpty()) CentraidIcon(chip.icon, tint = Surface.meta, size = 12.dp)
+            Text(
+                chip.label,
+                style = kitTextStyle(KitType.Meta),
+                color = if (chip.icon.isEmpty()) Surface.ink else Surface.meta,
+            )
+        }
         if (removable) {
             Box(
                 Modifier
-                    .size(CentraidGeometry.TARGET_MIN_COARSE.dp)
+                    .size(width = 24.dp, height = CentraidGeometry.TARGET_MIN_COARSE.dp)
                     .clickable(role = Role.Button) { onTap(chip.remove_selector_id) }
                     .semantics { contentDescription = KitWords.removeChip(chip.label) }
                     .testTag(chip.remove_selector_id),
