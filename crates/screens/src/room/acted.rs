@@ -165,6 +165,17 @@ pub(super) fn sentence(
     if output.get("kept_next") == Some(&Value::Bool(true)) {
         return reminders::status_next_kept(EN);
     }
+    if decl.command == "photo.add"
+        && output.get("deduped") == Some(&Value::Bool(true))
+        && input.get("attach_to").is_none()
+        && input.get("home").is_none()
+    {
+        return if output.get("trashed") == Some(&Value::Bool(true)) {
+            crate::strings::photos::already_trashed(EN)
+        } else {
+            crate::strings::photos::already_saved(EN)
+        };
+    }
     let subject = if decl.verb == "restore" {
         Subject::read(door, decl, input)
     } else {

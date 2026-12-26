@@ -164,6 +164,36 @@ fn attach(
 }
 
 #[test]
+fn importing_a_saved_photo_reports_its_location_even_when_it_is_in_trash() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "duplicate-photo");
+    let photo = photo_with(&handle, None);
+    let repeat = || {
+        let library = super::promise_support::open(&handle, "photos");
+        let result = attach(
+            &handle,
+            &library,
+            "add/picture",
+            "Amber.png",
+            "image/png",
+            TINY_PNG,
+        );
+        result
+            .shown
+            .iter()
+            .filter_map(|shown| Some(shown.room.as_ref()?.status_line.as_ref()?.sentence.as_str()))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert_eq!(repeat(), "This photo is already in Photos.");
+    command(&handle, "entity.trash", json!({"id":photo}), "trash");
+    assert_eq!(
+        repeat(),
+        "This photo is in Trash. Restore it from Trash to keep it."
+    );
+}
+
+#[test]
 fn a_photo_and_a_document_take_picked_files_and_say_why_one_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "info-card-attach");

@@ -30,6 +30,8 @@ catalog! {
     plain search_title = ("Search", "Search");
     plain picker_title = ("Add to “{title}”", "Add to “{title}”");
     plain picker_already = ("Already in this album", "Already in this album");
+    plain already_saved = ("This photo is already in Photos.", "This photo is already in Photos.");
+    plain already_trashed = ("This photo is in Trash. Restore it from Trash to keep it.", "This photo is in Trash. Restore it from Trash to keep it.");
     plain picker_note = ("Photos stay in your library too.", "Photos stay in your library too.");
     counted picker_chosen = ("1 chosen", "{n} chosen");
     counted picker_add = ("Add 1", "Add {n}");
