@@ -346,7 +346,7 @@ pub(super) fn note_look(
         meta = format!("{meta} · {book}");
     }
     let mut row = blocks::row(sel, key, &title, tap)
-        .snippet(&snippet_of(&note.head, &title))
+        .snippet(&snippet_of(&note.head, &title, note.markdown))
         .meta(&meta);
     if let Some(about) = &note.about_title {
         row = row
@@ -541,7 +541,7 @@ fn link_span(body: &str, title: &str) -> Option<(u32, u32)> {
 
 /// The first line of the body that is not the title, as plain words: list, checklist, quote
 /// and heading marks dropped, a `[[link]]` as its words.
-fn snippet_of(head: &str, title: &str) -> String {
+fn snippet_of(head: &str, title: &str, markdown: bool) -> String {
     head.lines()
         .map(|line| {
             let mut line = line.trim();
@@ -551,7 +551,12 @@ fn snippet_of(head: &str, title: &str) -> String {
                     break;
                 }
             }
-            untagged(&super::search_view::unlinked(heading_text(line)))
+            let line = heading_text(line);
+            if markdown && line.contains(['*', '`']) {
+                untagged(&crate::kit::rich_text::parse_one(line).words())
+            } else {
+                untagged(&super::search_view::unlinked(line))
+            }
         })
         .filter(|line| !line.is_empty())
         .find(|line| line != title.trim())

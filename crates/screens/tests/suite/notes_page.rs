@@ -25,6 +25,34 @@ fn held(handle: &Handle, id: &str) -> reads::NoteDetail {
 }
 
 #[test]
+fn markdown_snippets_read_as_words_and_plain_notes_keep_literal_asterisks() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "note-snippets");
+    let body =
+        "**Museum 0401** and *parks* with `code` and [[Ada]] #travel\n\nWalking route and stops.";
+    let id = note(&handle, "Field notes Museum 0401", body);
+    note(&handle, "Itinerary", "**Itinerary**\nSecond stop");
+    note(&handle, "Unfinished", "Keep **unpaired and 3 * 4");
+    command(
+        &handle,
+        "note.create",
+        json!({"title":"Plain", "body":"**Asterisks** here", "format":"plain"}),
+        "plain",
+    );
+    let shown = rendered(&open(&handle, "notes"));
+    for snippet in [
+        "Museum 0401 and parks with code and Ada",
+        "Second stop",
+        "**Asterisks** here",
+        "Keep **unpaired and 3 * 4",
+    ] {
+        assert!(shown.contains(snippet), "{snippet}: {shown}");
+    }
+    assert!(!shown.contains("**Museum"), "{shown}");
+    assert_eq!(held(&handle, &id).body, body);
+}
+
+#[test]
 fn with_no_note_there_is_only_the_way_to_write_one() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "notes-none");
