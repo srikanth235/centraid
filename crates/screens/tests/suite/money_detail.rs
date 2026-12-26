@@ -91,7 +91,7 @@ fn a_new_transaction_opens_on_the_amount_and_an_edit_does_not() {
 }
 
 #[test]
-fn activity_shows_only_filter_and_add_with_selection_on_each_transaction() {
+fn activity_offers_selection_and_filters_beside_add_and_keeps_row_selection() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let handle = phone(dir.path(), "money-select");
     let txn = seeded_transaction(&handle);
@@ -105,12 +105,19 @@ fn activity_shows_only_filter_and_add_with_selection_on_each_transaction() {
     assert!(header.filter.is_some(), "{rendered}");
     assert_eq!(header.keys.len(), 1, "{rendered}");
     assert_eq!(header.keys[0].selector_id, "key/add");
-    for old in [
-        "#filter/select",
-        "#filter/open",
-        "#menu/select",
-        "#key/menu",
-    ] {
+    let menu = header
+        .filter
+        .as_ref()
+        .and_then(|f| f.menu.as_ref())
+        .expect("selection and filter menu");
+    let items: Vec<_> = menu
+        .sections
+        .iter()
+        .flat_map(|section| &section.items)
+        .map(|item| item.selector_id.as_str())
+        .collect();
+    assert_eq!(items, ["filter/select", "filter/open"]);
+    for old in ["#menu/select", "#key/menu"] {
         assert!(!rendered.contains(old), "{rendered}");
     }
     assert!(rendered.contains("show=\"Show 1\""), "{rendered}");
@@ -118,6 +125,8 @@ fn activity_shows_only_filter_and_add_with_selection_on_each_transaction() {
         rendered.contains(&format!("#row/{txn}/menu/select")),
         "{rendered}"
     );
+    let selecting = text(&first(tap(&handle, activity.instance, "filter/select")));
+    assert!(selecting.contains("#selection/categorize"), "{selecting}");
     for one_name in ["Uncategorized", "Need a category"] {
         assert!(!rendered.contains(one_name), "{rendered}");
     }

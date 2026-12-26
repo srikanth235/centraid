@@ -396,14 +396,16 @@ impl Ui {
         false
     }
 
+    pub(super) fn listed_here(&self, id: &str) -> bool {
+        self.listed[..self.listed_here]
+            .iter()
+            .any(|listed| listed == id)
+    }
+
     /// Make `id` picked or not picked, the way a drag across tiles sets a run. True when the target
     /// set is full and the pick was refused.
     pub fn set_picked(&mut self, id: &str, on: bool) -> bool {
-        if !self.selecting
-            || !self.listed[..self.listed_here]
-                .iter()
-                .any(|listed| listed == id)
-        {
+        if !self.selecting || !self.listed_here(id) {
             return false;
         }
         if !on {

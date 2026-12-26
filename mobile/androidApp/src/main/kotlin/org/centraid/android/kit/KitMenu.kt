@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.LocalContentColor
@@ -73,6 +75,19 @@ internal fun KitMenu(
         border = BorderStroke(KitGeometry.HAIRLINE, Surface.border),
         content = content,
     )
+}
+
+/** The whole row opens the choice, but the popup belongs at its trailing arrow.
+ * Keep the row height so the menu still clears the control above and below. */
+@Composable
+internal fun BoxScope.KitChoiceMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Box(Modifier.matchParentSize().wrapContentWidth(Alignment.End)) {
+        KitMenu(expanded, onDismissRequest, Modifier.menuTestIds(), content = content)
+    }
 }
 
 @Composable

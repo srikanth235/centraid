@@ -14,6 +14,12 @@
 <style>
 body{margin:0}
 button{font:inherit;color:inherit}
+.settings-action{border-radius:inherit}
+.settings-action::-webkit-details-marker{display:none}
+.lock-choices{position:absolute;inset-inline-end:0;bottom:calc(100% + 6px);width:min(100%,230px);padding:6px 0;background:var(--surface-card);border:1px solid var(--surface-border);border-radius:16px;box-shadow:0 4px 14px color-mix(in srgb,var(--text-ink) 12%,transparent)}
+.lock-choices>div{display:flex;align-items:center;gap:12px;padding:0 16px;min-height:44px}
+.lock-choices>div>span{width:20px;text-align:center}
+.settings-action:active{background:color-mix(in srgb,var(--text-ink) 10%,transparent)}
 </style>
 </helmet>
 <div style="width: 390px; height: 1290px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
@@ -60,7 +66,7 @@ button{font:inherit;color:inherit}
 
   <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); margin: 12px 32px 6px;">Apps</div>
   <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px;">
-    <a href="ConnectedApps.dc.html" style="text-decoration: none; color: inherit; display: flex; align-items: center; gap: 12px; padding: 9px 14px;">
+    <a class="settings-action" href="ConnectedApps.dc.html" style="text-decoration: none; color: inherit; display: flex; align-items: center; gap: 12px; padding: 9px 14px;">
       <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--chip-slate); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"></path><path d="M11 18h2"></path></svg></span>
       <span style="flex-grow: 1; font-size: 16px;">Connected apps</span>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
@@ -68,14 +74,18 @@ button{font:inherit;color:inherit}
   </div>
 
   <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); margin: 12px 32px 6px;">Locker</div>
-  <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px;">
-    <div role="button" aria-haspopup="menu" aria-label="Lock Locker, Immediately" style="display: flex; align-items: center; gap: 12px; padding: 9px 14px; min-height: 48px; font-size: 16px;">
+  <details style="position: relative; margin: 0 16px; background: var(--surface-card); border-radius: 16px;">
+    <summary class="settings-action" aria-label="Lock Locker, Immediately" style="display: flex; align-items: center; gap: 12px; padding: 9px 14px; min-height: 48px; font-size: 16px;">
       <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--app-locker-fill); display: flex; align-items: center; justify-content: center;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"></rect><path d="M8 11V8a4 4 0 018 0v3"></path></svg></span>
       <span style="flex-grow: 1;">Lock Locker</span>
       <span style="color: var(--text-meta);">Immediately</span>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2.4" aria-hidden="true"><path d="m7 15 5 5 5-5M7 9l5-5 5 5"></path></svg>
+    </summary>
+    <div class="lock-choices" role="menu" aria-label="Lock Locker">
+      <div role="menuitemradio" aria-checked="true"><span aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"></path></svg></span>Immediately</div>
+      <div role="menuitemradio" aria-checked="false"><span aria-hidden="true"></span>After 1 minute</div>
     </div>
-  </div>
+  </details>
   <p style="margin: 6px 32px 0; font-size: 13px; color: var(--text-meta); line-height: 1.4;">Locks when you leave the app, or after 5 minutes without use.</p>
 
   <div style="font-size: 13px; font-weight: 600; color: var(--text-meta); margin: 12px 32px 6px;">Notifications</div>

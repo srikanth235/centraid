@@ -2116,6 +2116,20 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
             entry.ui.select_mode(on);
             Then::Rebuild
         }
+        Handler::SelectPhoto => {
+            let Input::Canvas(wire::room_canvas_event::Kind::PhotoRun(run)) = input else {
+                return Then::Nothing;
+            };
+            let [id] = run.photo_ids.as_slice() else {
+                return Then::Nothing;
+            };
+            if !run.picked || entry.ui.selecting() || !entry.ui.listed_here(id) {
+                return Then::Nothing;
+            }
+            entry.ui.select_mode(true);
+            entry.ui.set_picked(id, true);
+            Then::Rebuild
+        }
         Handler::SelectWith(id) => {
             entry.ui.select_mode(true);
             entry.status = entry.ui.pick(&id).then(|| Status {

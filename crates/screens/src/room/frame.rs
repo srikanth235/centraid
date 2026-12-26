@@ -390,8 +390,6 @@ impl Frame {
         self
     }
 
-    /// The funnel with "Select" as its first item: an app root's primary key is its `+`, so a list
-    /// that is not Photos finds its selection mode here, not on another key.
     #[must_use]
     pub fn filter_select(
         mut self,

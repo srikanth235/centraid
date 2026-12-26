@@ -2051,6 +2051,8 @@ message RoomPhotoGrid {
   bool in_page = 9;
   string next_page_failed = 10;
   optional uint32 newer_count = 11;
+  // When set, a long press sends a PhotoRun with just the pressed photo and picked=true.
+  string select_selector_id = 12;
 }
 
 // The scroll indicator at the trailing edge: `total` is every photo in the library, loaded or not,

@@ -359,3 +359,45 @@ fn a_part_without_a_category_is_never_dropped_on_save() {
         .rows;
     assert!(saved.is_empty(), "nothing was saved");
 }
+
+#[test]
+fn the_first_account_returns_to_the_account_field_and_leaves_the_category_alone() {
+    for categorized in [false, true] {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let handle = phone(dir.path(), "money-first-account");
+        let form = open(&handle, "money/new", false);
+        if categorized {
+            let categories = first(tap(&handle, form.instance, "field/category"));
+            let _picked = tap(&handle, categories.instance, "pick/category:food.dining");
+        }
+        let account = first(tap(&handle, form.instance, "field/add_account"));
+        let _named = change_text(&handle, account.instance, "field/title", "Sunrise");
+        let returned = first(tap(&handle, account.instance, "form/save"));
+        assert!(text(&returned).contains("Sunrise"), "{}", text(&returned));
+        let _amount = change_text(&handle, returned.instance, "field/amount", "45");
+        let _payee = change_text(&handle, returned.instance, "field/title", "Sunflower");
+        let _save = tap(&handle, returned.instance, "form/save");
+        let rows = reader(&handle)
+            .run(
+                &reads::TXN_ACTIVITY_FILTERED,
+                &Args::new()
+                    .day("from_day", "0001-01-01")
+                    .day("to_day", "9999-12-31")
+                    .text("account_id", "")
+                    .text("category_id", "")
+                    .int("pending_only", 0)
+                    .int("uncategorized_only", 0)
+                    .int("transfers_only", 0),
+            )
+            .expect("saved transactions")
+            .rows;
+        assert_eq!(rows.len(), 1, "new account, categorized={categorized}");
+        assert_eq!(rows[0].title, "Sunflower");
+        assert_eq!(rows[0].account_title, "Sunrise");
+        assert_eq!(rows[0].amount_minor, -4500);
+        assert_eq!(
+            rows[0].category_id.as_deref(),
+            categorized.then_some("category:food.dining")
+        );
+    }
+}

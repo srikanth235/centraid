@@ -325,7 +325,6 @@ private fun RoomStandardLayout(
     val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null ||
         pinned.any { !it.ruled }
     val solidFoot = room.action_bar != null || pinned.any { it.ruled }
-    val floats = room.foot == null && !solidFoot && !rememberHighTextContrast()
     val walled = room.ready?.blocks?.firstOrNull()?.wall != null
     val listState = key(walled) { rememberRoomListState(dense = room.key == "notes") }
     val photoAway = remember(room.key) { mutableStateOf(false) }
@@ -662,19 +661,6 @@ private fun RoomStandardLayout(
                         .testTag("room-header-fade"),
                 )
             }
-            if (!photoLibrary && hasBar && floats && footerHeightPx > 0) {
-                val ground = roomGround()
-                val footer = with(density) { footerHeightPx.toDp() }
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height((footer - BandPolicy.BAND_TOP_GAP.dp).coerceAtLeast(0.dp))
-                        .then(LocalBandHazeState.current?.let { Modifier.hazeSource(it, zIndex = 1f) } ?: Modifier)
-                        .background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground), endY = with(density) { BAND_FADE.toPx() }))
-                        .testTag("room-foot-fade"),
-                )
-            }
             if (photoLibrary) {
                 val scrim by animateFloatAsState(
                     if (PhotoLibraryChrome.underHeader) 1f else 0f,
@@ -1003,7 +989,6 @@ private val RoomBlock.looseRow: RoomRow?
 
 private val FOOT_REST = 40.dp
 private val CAPTURE_CLEARANCE = 32.dp
-private val BAND_FADE = 16.dp
 
 private val PAGE_REST = 24.dp
 
@@ -1335,10 +1320,12 @@ internal fun RoomFilterSlot(
             }
         }
     }
+    val select = filter.menu?.sections?.firstOrNull()?.items?.firstOrNull()
+        ?.takeIf { it.selector_id == "filter/select" }
     Box(modifier) {
         HeaderKey(
             iconKey = "SortFilter",
-            label = KitWords.FILTER,
+            label = if (select == null) KitWords.FILTER else "${select.label}, ${KitWords.FILTER}",
             testTag = filter.menu?.selector_id?.ifEmpty { "room-filter" } ?: "room-filter",
             active = filter.filtering,
             state = if (filter.filtering) filter.chip?.label.orEmpty() else "",

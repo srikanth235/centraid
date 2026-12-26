@@ -10,6 +10,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
 import org.centraid.android.kit.KitMenu
+import org.centraid.android.kit.KitChoiceMenu
 import org.centraid.android.kit.MetaLine
 import org.centraid.android.kit.KitMenuItem
 import org.centraid.android.kit.KitMenuCheck
@@ -930,11 +931,17 @@ internal fun RoomRowBlock(
         }
     }
     val tap = if (!row.informational && row.selector_id.isNotEmpty()) ({ onTap(row.selector_id) }) else null
+    val rowTap = tap.takeIf { swipeActions.isEmpty() }
     val content: @Composable () -> Unit = {
         Row(
             Modifier
                 .fillMaxWidth()
                 .background(if (row.picking && row.selected) Surface.fill else Color.Transparent)
+                .then(
+                    if (rowTap == null) Modifier else Modifier
+                        .clickable(role = Role.Button, onClick = rowTap)
+                        .testTag(row.selector_id),
+                )
                 .padding(start = if (row.indent) 28.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -986,7 +993,7 @@ internal fun RoomRowBlock(
                 pending = row.pending,
                 a11y = row.a11y_label,
                 testTag = row.selector_id.ifEmpty { "block-row" },
-                onTap = if (swipeActions.isEmpty()) tap else null,
+                parentHandlesTap = rowTap != null,
                 hairline = hairline && row.box_hue.isEmpty(),
                 picked = if (row.picking) row.selected else null,
                 modifier = Modifier.weight(1f),
@@ -1705,12 +1712,7 @@ internal fun RoomChoiceBlock(
                             CentraidIcon("ChevronsUpDown", tint = Surface.meta, size = 14.dp)
                         }
                     }
-                    KitMenu(
-                        expanded = expanded,
-                        onDismissRequest = { expanded = false },
-                        modifier = Modifier.menuTestIds(),
-                        containerColor = Surface.card,
-                    ) {
+                    KitChoiceMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                         choice.options.forEach { option ->
                             KitMenuItem(
                                 text = { Text(option.label, color = Surface.ink) },

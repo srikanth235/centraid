@@ -195,13 +195,15 @@ internal fun ChatHeader(header: RoomHeader, onTap: (String) -> Unit) {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false).semantics { heading() },
                     )
-                    if (menu != null) CentraidIcon(iconKey = "ChevronDown", tint = Surface.meta, size = 14.dp)
-                }
-                header.title_menu?.let { menu ->
-                    RoomDropdownMenu(menu = menu, expanded = menuOpen, onDismiss = { menuOpen = false }, onTap = { id ->
-                        menuOpen = false
-                        onTap(id)
-                    })
+                    if (menu != null) {
+                        Box(Modifier.heightIn(min = KitGeometry.ROW_MIN), contentAlignment = Alignment.Center) {
+                            CentraidIcon(iconKey = "ChevronDown", tint = Surface.meta, size = 14.dp)
+                            RoomDropdownMenu(menu = menu, expanded = menuOpen, onDismiss = { menuOpen = false }, onTap = { id ->
+                                menuOpen = false
+                                onTap(id)
+                            })
+                        }
+                    }
                 }
             }
         }

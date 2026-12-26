@@ -708,14 +708,23 @@ fn build_photo_sections(
         .collect()
 }
 
+fn long_press(sel: &mut Sel, selecting: bool) -> String {
+    if selecting {
+        String::new()
+    } else {
+        sel.on("photo-grid-select", Handler::SelectPhoto)
+    }
+}
+
 /// A page of one list, drawn as the page's own grid.
 fn grid_of(
     b: &mut Build<'_>,
     tiles: &[reads::PhotoTile],
     scope: &Scope,
-    selecting: bool,
+    selectable: bool,
     next_page_selector_id: String,
 ) -> wire::RoomBlock {
+    let selecting = selectable && b.ui.selecting();
     let sections = build_photo_sections(
         b.door,
         &mut b.sel,
@@ -728,6 +737,12 @@ fn grid_of(
     blocks::photo_grid(wire::RoomPhotoGrid {
         sections,
         next_page_selector_id,
+        selecting,
+        select_selector_id: if selectable {
+            long_press(&mut b.sel, selecting)
+        } else {
+            String::new()
+        },
         ..Default::default()
     })
 }
@@ -743,14 +758,11 @@ fn listed(
     gallery: &Gallery,
     scope: &Scope,
     loaded: usize,
-    selecting: bool,
 ) -> Result<Listed, super::door::Refused> {
     let photos = gallery.list(b, scope)?;
     let shown = &photos.ids[..photos.ids.len().min(loaded)];
     let tiles = gallery::tiles(b, shown)?;
-    if selecting {
-        b.ui.list(tiles.iter().map(|tile| tile.id.clone()));
-    }
+    b.ui.list(tiles.iter().map(|tile| tile.id.clone()));
     let next = if shown.len() < photos.ids.len() {
         b.sel.next_page("grid/more", "grid")
     } else {
@@ -758,7 +770,7 @@ fn listed(
     };
     Ok(Listed {
         count: gallery::counted(photos.ids.len(), photos.videos),
-        grid: (!tiles.is_empty()).then(|| grid_of(b, &tiles, scope, selecting, next)),
+        grid: (!tiles.is_empty()).then(|| grid_of(b, &tiles, scope, true, next)),
     })
 }
 
@@ -843,8 +855,9 @@ fn search_content(
     b: &mut Build<'_>,
     gallery: &Gallery,
     only_starred: bool,
-    selecting: bool,
+    selectable: bool,
 ) -> Result<Vec<wire::RoomBlock>, super::door::Refused> {
+    let selecting = selectable && b.ui.selecting();
     let hits: Vec<_> = b.ui.search_hits().to_vec();
     let (photos, others): (Vec<_>, Vec<_>) = hits
         .into_iter()
@@ -857,10 +870,9 @@ fn search_content(
 
     let mut content = Vec::new();
     if !tiles.is_empty() {
-        let mut grid = grid_of(b, &tiles, &Scope::Found, selecting, String::new());
+        let mut grid = grid_of(b, &tiles, &Scope::Found, selectable, String::new());
         if let Some(wire::room_block::Kind::PhotoGrid(grid)) = grid.kind.as_mut() {
             grid.in_page = true;
-            grid.selecting = selecting;
         }
         content.push(grid);
     }
@@ -1296,7 +1308,7 @@ impl RoomScreen for LibraryPage {
         let mut content = Vec::new();
         let mut restore_line = None;
         if !term.is_empty() {
-            content = match search_content(b, &self.gallery, only_starred, selecting) {
+            content = match search_content(b, &self.gallery, only_starred, true) {
                 Ok(content) => content,
                 Err(refused) => {
                     return room(wire::RoomKind::AppPlace, PHOTOS)
@@ -1404,6 +1416,7 @@ impl RoomScreen for LibraryPage {
             };
             content.push(blocks::photo_grid(wire::RoomPhotoGrid {
                 zoom: shown_zoom as i32,
+                select_selector_id: long_press(&mut b.sel, selecting),
                 sections,
                 next_page_selector_id: next_page,
                 viewer: None,
@@ -1460,20 +1473,12 @@ impl RoomScreen for LibraryPage {
         } else {
             frame.title(&words::search_title(EN))
         };
-        if only_starred || (term.is_empty() && !rows.is_empty()) {
+        if term.is_empty() && !rows.is_empty() {
+            frame = frame.filter_select(&mut b.sel, filter_menu, Vec::new(), b.ui);
+        } else if only_starred {
             frame = frame.filter(&mut b.sel, filter_menu, Vec::new(), b.ui);
         }
         if term.is_empty() {
-            if !rows.is_empty() {
-                frame = frame.key(
-                    &mut b.sel,
-                    "header/select",
-                    wire::RoomKeyRole::Verb,
-                    "",
-                    &shared::menu_select(EN),
-                    Handler::SelectMode(true),
-                );
-            }
             let camera = b.door.has_camera();
             let add = add_menu(&mut b.sel, camera);
             frame = frame.add_menu(&mut b.sel, "header/add", &words::add_photo(EN), add);
@@ -2599,9 +2604,8 @@ impl RoomScreen for AlbumDetail {
                 )])
                 .build();
         };
-        let selecting = b.ui.selecting();
         let scope = Scope::Album(self.id.clone());
-        let members = match listed(b, &self.gallery, &scope, self.loaded, selecting) {
+        let members = match listed(b, &self.gallery, &scope, self.loaded) {
             Ok(members) => members,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
@@ -2629,7 +2633,7 @@ impl RoomScreen for AlbumDetail {
             )
         });
 
-        let menu = ItemMenu::new(&mut b.sel, "header/menu", &self.id)
+        let mut menu = ItemMenu::new(&mut b.sel, "header/menu", &self.id)
             .own(
                 "rename",
                 &words::menu_rename(EN),
@@ -2642,19 +2646,19 @@ impl RoomScreen for AlbumDetail {
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let actions = selection_actions(b, &picked);
         let sel_label = words::selected_count(EN, picked.len() as u64);
-        let mut page = room(wire::RoomKind::PushedPage, &self.key())
+        let page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&album.title)
             .subtitle(&members.count)
             .back(&mut b.sel, &words::collections_title(EN));
         if !empty {
-            page = page.key(
+            let select = blocks::menu_item(
                 &mut b.sel,
                 "header/select",
-                wire::RoomKeyRole::Verb,
-                "",
                 &shared::menu_select(EN),
                 Handler::SelectMode(true),
             );
+            menu.sections
+                .insert(0, blocks::menu_section("", vec![select]));
         }
         page.menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
             .key(
@@ -3203,7 +3207,7 @@ impl RoomScreen for ShelfPage {
         let page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&title)
             .back(&mut b.sel, &back);
-        let shelf = match listed(b, &self.gallery, &self.scope, self.loaded, false) {
+        let shelf = match listed(b, &self.gallery, &self.scope, self.loaded) {
             Ok(shelf) => shelf,
             Err(err) => {
                 return page
@@ -3220,7 +3224,21 @@ impl RoomScreen for ShelfPage {
                 )])
                 .build();
         };
-        page.subtitle(&shelf.count).ready(vec![grid]).build()
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
+        let actions = selection_actions(b, &picked);
+        let label = words::selected_count(EN, picked.len() as u64);
+        page.subtitle(&shelf.count)
+            .key(
+                &mut b.sel,
+                "header/select",
+                wire::RoomKeyRole::Verb,
+                "",
+                &shared::menu_select(EN),
+                Handler::SelectMode(true),
+            )
+            .selection(&mut b.sel, b.ui, &label, actions)
+            .ready(vec![grid])
+            .build()
     }
 
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {

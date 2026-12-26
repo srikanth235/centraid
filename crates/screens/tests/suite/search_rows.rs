@@ -48,7 +48,7 @@ pub fn searched_from(handle: &Handle, root: &wire::RoomShown, term: &str) -> Str
     rendered(&results_from(handle, root, term))
 }
 
-fn results_from(handle: &Handle, root: &wire::RoomShown, term: &str) -> wire::RoomShown {
+pub(super) fn results_from(handle: &Handle, root: &wire::RoomShown, term: &str) -> wire::RoomShown {
     let field = |shown: &wire::RoomShown| {
         shown
             .room

@@ -1,8 +1,10 @@
 package org.centraid.android.room
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -18,7 +20,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -507,6 +508,17 @@ internal fun PhotoGridCanvas(
             val viewportHeight = if (grid.library && maxHeight != Dp.Infinity) maxHeight else LocalConfiguration.current.screenHeightDp.dp
             val library = grid.library
             val selecting = grid.selecting
+            val selectId = grid.select_selector_id
+            val startSelection: ((String) -> Unit)? = if (!selecting && selectId.isNotBlank()) {
+                { ref ->
+                    send(
+                        RoomCanvasEvent(
+                            selector_id = selectId,
+                            photo_run = RoomPhotoRunPicked(photo_ids = listOf(ref), picked = true),
+                        ),
+                    )
+                }
+            } else null
             val pageFailure = grid.next_page_failed
             val nextSelector = grid.next_page_selector_id
             Box(Modifier.fillMaxWidth()) {
@@ -539,6 +551,7 @@ internal fun PhotoGridCanvas(
                             if (event.changes.none { it.pressed }) break
                             val touches = event.changes.filter { it.pressed }
                             if (touches.size >= 2) {
+                                touches.forEach { it.consume() }
                                 val span = (touches[0].position - touches[1].position).getDistance()
                                 if (start == 0f) start = span
                                 if (start > 0f) ratio = span / start
@@ -633,6 +646,7 @@ internal fun PhotoGridCanvas(
                                 thumbnails = resolver.thumbnails.takeIf { library && !tile.original_coming },
                                 vaultTiles = vaultTiles.takeUnless { tile.original_coming },
                                 onTap = onTap,
+                                onSelect = startSelection,
                                 selecting = selecting,
                                 modifier = Modifier.size(item.row.sideDp.dp),
                             )
@@ -771,6 +785,7 @@ internal fun pickMark(selecting: Boolean, selected: Boolean, existing: Boolean):
     else -> PickMark.Open
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PhotoTileCell(
     tile: RoomPhotoTile,
@@ -779,6 +794,7 @@ private fun PhotoTileCell(
     thumbnails: LibraryThumbnails?,
     vaultTiles: LibraryThumbnails?,
     onTap: (String) -> Unit,
+    onSelect: ((String) -> Unit)?,
     modifier: Modifier = Modifier,
     selecting: Boolean = false,
 ) {
@@ -789,11 +805,19 @@ private fun PhotoTileCell(
     }
     val spoken = tile.a11y_label.ifEmpty { tile.thumb?.alt.orEmpty() }
     val mark = pickMark(selecting, tile.selected, tile.existing)
+    val enabled = tile.selector_id.isNotEmpty() && !tile.existing
 
     Box(
         modifier
             .then(if (imagePath.isNullOrEmpty()) Modifier.background(Surface.fill) else Modifier)
-            .clickable(enabled = tile.selector_id.isNotEmpty() && !tile.existing) { onTap(tile.selector_id) }
+            .combinedClickable(
+                enabled = enabled,
+                onLongClickLabel = KitWords.SELECT,
+                onLongClick = if (enabled && onSelect != null && ref.isNotBlank()) {
+                    { onSelect(ref) }
+                } else null,
+                onClick = { onTap(tile.selector_id) },
+            )
             .testTag(tile.selector_id.ifEmpty { "photo-tile" })
             .semantics(mergeDescendants = true) {
                 role = Role.Button
@@ -1281,14 +1305,13 @@ private fun PhotoViewerCanvas(
 
         if (!viewer.slideshow && detailsOpen) {
             Box(Modifier.weight(1f)) {
-                CompositionLocalProvider(LocalCanvasFoot provides TOOLBAR_KEY + TOOLBAR_FADE) {
+                CompositionLocalProvider(LocalCanvasFoot provides TOOLBAR_KEY + TOOLBAR_GAP) {
                     Column(Modifier.fillMaxSize()) {
                         FillScroll { PhotoViewerInfoPanel(viewer, onTap, onChange, onCanvas) }
                     }
                 }
-                Column(Modifier.align(Alignment.BottomCenter)) {
-                    Box(Modifier.fillMaxWidth().height(TOOLBAR_FADE).background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground))))
-                    Box(Modifier.background(ground)) { PhotoViewerToolbar(viewer.toolbar, onTap) }
+                Box(Modifier.align(Alignment.BottomCenter).background(ground)) {
+                    PhotoViewerToolbar(viewer.toolbar, onTap)
                 }
             }
         } else if (!viewer.slideshow && !chromeHidden) {
@@ -1325,7 +1348,7 @@ private fun PhotoViewerToolbar(verbs: List<RoomPhotoVerb>, onTap: (String) -> Un
 }
 
 private val TOOLBAR_KEY = 52.dp
-private val TOOLBAR_FADE = 24.dp
+private val TOOLBAR_GAP = 24.dp
 
 @Composable
 private fun ToolbarKey(verb: RoomPhotoVerb, onTap: (String) -> Unit, modifier: Modifier = Modifier) {

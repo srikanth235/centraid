@@ -29,7 +29,6 @@ import centraid.core.v1.RoomTab
 import centraid.core.v1.StatusKind
 import org.centraid.design.CentraidGeometry
 import org.centraid.android.theme.CentraidTheme
-import org.centraid.android.kit.BandPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -61,10 +60,11 @@ class RoomMessageTest {
     private fun top(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot().top
 
     @Test
-    fun thePageFadesOnlyBehindAFloatingBar() {
+    fun neitherTheFloatingBarNorTheActionBarFadesThePage() {
         var room by mutableStateOf(page)
         rule.setContent { CentraidTheme(dark = false) { RoomView(room = room, onTap = {}, onChange = {}) } }
-        assertEquals(top("room-glass-footer") + BandPolicy.BAND_TOP_GAP.dp, top("room-foot-fade"))
+        rule.onNodeWithTag("room-glass-footer", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("room-foot-fade", useUnmergedTree = true).assertDoesNotExist()
 
         room = page.copy(band = null, action_bar = RoomActionBar(keys = listOf(RoomBarKey(selector_id = "share", icon = "Share", label = "Share"))))
         rule.waitForIdle()

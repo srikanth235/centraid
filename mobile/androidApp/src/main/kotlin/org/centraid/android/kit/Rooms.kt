@@ -60,7 +60,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.SubcomposeLayout
 import org.centraid.design.CentraidScale
@@ -288,21 +287,7 @@ public fun AppPlace(
                         LocalShellLine.current?.invoke()
                       }
                     }
-                    // A SCRIM under the floating pills when the content runs under them: a day's heading or the
-                    // next row's edge would otherwise show in the gaps between the pills as a stray digit or strip.
-                    val scrim = if (contentUnderBand) {
-                        val top = with(LocalDensity.current) { BandPolicy.BAND_TOP_GAP.dp.toPx() }
-                        Modifier.background(
-                            Brush.verticalGradient(
-                                colors = listOf(Surface.page.copy(alpha = 0f), Surface.page),
-                                startY = top,
-                                endY = top + with(LocalDensity.current) { 16.dp.toPx() },
-                            ),
-                        )
-                    } else {
-                        Modifier
-                    }
-                    Column(Modifier.fillMaxWidth().then(scrim).bandStrip()) {
+                    Column(Modifier.fillMaxWidth().bandStrip()) {
                       Column(Modifier.readableColumn()) {
                         if (search != null && search.field.open_) {
                             // OPEN SEARCH TAKES THE BAND'S PLACE, and stays there while the keyboard

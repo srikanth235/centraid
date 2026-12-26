@@ -118,6 +118,7 @@ pub enum Handler {
     SelectMode(bool),
     /// Select mode on, with this row already picked (a row menu's "Select").
     SelectWith(String),
+    SelectPhoto,
     /// Select every target the room lists.
     SelectAll,
     /// Open the search field.

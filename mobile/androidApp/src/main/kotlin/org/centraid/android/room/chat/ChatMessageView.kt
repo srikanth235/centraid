@@ -90,7 +90,7 @@ internal fun ChatMessageView(message: RoomChatMessage, env: ChatEnv, modifier: M
                 ChatPart.CHANGE -> message.change?.let { ChatChangeView(it, env.onTap) }
                 ChatPart.ENDED -> message.ended?.let { ChatEnded(it, env.onTap) }
                 ChatPart.REPLY_CHIPS -> ChatChips(message.reply_chips, env.onTap)
-                ChatPart.ACTIONS -> ChatActions(message, env, menu)
+                ChatPart.ACTIONS -> ChatActions(message, env)
             }
         }
     }

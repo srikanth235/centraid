@@ -1421,19 +1421,22 @@ impl RoomScreen for ActivityRoom {
         };
 
         let funnel = blocks::menu("money/filter", Vec::new(), &mut b.sel);
-        let mut frame = room(wire::RoomKind::AppPlace, MONEY)
-            .title(&words::title(EN))
-            .filter(&mut b.sel, funnel, filters, b.ui)
-            .filter_count(filtered.len(), answer.next.is_some())
-            .key(
-                &mut b.sel,
-                "key/add",
-                wire::RoomKeyRole::Add,
-                "Plus",
-                &words::new_txn_title(EN),
-                Handler::Open(NEW_TXN.to_owned()),
-            )
-            .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
+        let frame = room(wire::RoomKind::AppPlace, MONEY).title(&words::title(EN));
+        let mut frame = if filtered.is_empty() {
+            frame.filter(&mut b.sel, funnel, filters, b.ui)
+        } else {
+            frame.filter_select(&mut b.sel, funnel, filters, b.ui)
+        }
+        .filter_count(filtered.len(), answer.next.is_some())
+        .key(
+            &mut b.sel,
+            "key/add",
+            wire::RoomKeyRole::Add,
+            "Plus",
+            &words::new_txn_title(EN),
+            Handler::Open(NEW_TXN.to_owned()),
+        )
+        .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
 
         if let Some(label) = scope_label {
             frame = frame.scope(&mut b.sel, &label, Handler::Tag("scope:clear".to_owned()));
@@ -3503,6 +3506,12 @@ impl SplitDraft {
     }
 }
 
+enum TxnPick {
+    Account,
+    Category,
+    Split(usize),
+}
+
 struct TxnForm {
     editing_id: Option<String>,
     expected_rev: Option<i64>,
@@ -3523,7 +3532,7 @@ struct TxnForm {
     category_chosen: bool,
     held_category: String,
     part_memo: String,
-    picking: Option<usize>,
+    picking: Option<TxnPick>,
     more: bool,
     dirty: bool,
     drafted: bool,
@@ -4216,16 +4225,18 @@ impl RoomScreen for TxnForm {
 
     fn on_answer(&mut self, door: &dyn Door, answer: &str) {
         match self.picking.take() {
-            Some(part) => {
+            Some(TxnPick::Account) => answer.clone_into(&mut self.account_id),
+            Some(TxnPick::Split(part)) => {
                 if let Some(split) = self.splits.get_mut(&part) {
                     answer.clone_into(&mut split.category_id);
                     self.splits_edited = true;
                 }
             }
-            None => {
+            Some(TxnPick::Category) => {
                 answer.clone_into(&mut self.category_id);
                 self.category_chosen = true;
             }
+            None => return,
         }
         self.dirty = true;
         self.persist_draft(door);
@@ -4244,7 +4255,10 @@ impl RoomScreen for TxnForm {
             return Outcome::default();
         }
         match tag {
-            "add_account" => Outcome::push(NEW_ACCOUNT),
+            "add_account" => {
+                self.picking = Some(TxnPick::Account);
+                Outcome::push(NEW_ACCOUNT)
+            }
             "more" => {
                 if let Input::Flag(on) = input {
                     self.more = *on;
@@ -4252,7 +4266,7 @@ impl RoomScreen for TxnForm {
                 Outcome::default()
             }
             "category" => {
-                self.picking = None;
+                self.picking = Some(TxnPick::Category);
                 Outcome::push(&pick_route(&self.category_id, true))
             }
             "amount" => {
@@ -4381,7 +4395,7 @@ impl RoomScreen for TxnForm {
                 } else if let Some(id) = key("split_cat_")
                     && let Some(split) = self.splits.get(&id)
                 {
-                    self.picking = Some(id);
+                    self.picking = Some(TxnPick::Split(id));
                     return Outcome::push(&pick_route(&split.category_id, false));
                 } else if let Some(id) = key("split_amt_")
                     && let Some(split) = self.splits.get_mut(&id)

@@ -246,7 +246,7 @@ internal fun ChatEnded(ended: RoomChatEnded, onTap: (String) -> Unit) {
 /** Under the latest finished answer: Copy, Read aloud, Try again, More; icons only, 48 dp targets. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ChatActions(message: RoomChatMessage, env: ChatEnv, menu: ChatMenuState) {
+internal fun ChatActions(message: RoomChatMessage, env: ChatEnv) {
     val canRead = message.read_aloud_label.isNotEmpty() && env.reader.ready && !env.dictating &&
         message.text.length <= TextToSpeech.getMaxSpeechInputLength()
     val reading = env.reader.key == message.key
@@ -263,7 +263,12 @@ internal fun ChatActions(message: RoomChatMessage, env: ChatEnv, menu: ChatMenuS
         }
         rest.forEach { ChatGlyphKey(it.icon, it.label, it.selector_id, Surface.meta, enabled = it.enabled) { env.onTap(it.selector_id) } }
         if (message.menu.isNotEmpty()) {
-            ChatGlyphKey("MoreHoriz", KitWords.BAND_MORE, "chat-more-" + message.key, Surface.meta) { menu.open = true }
+            // Card-only replies may have actions without an answer paragraph to host a menu.
+            Box {
+                val more = remember(message.key) { ChatMenuState() }
+                ChatGlyphKey("MoreHoriz", KitWords.BAND_MORE, "chat-more-" + message.key, Surface.meta) { more.open = true }
+                ChatMessageMenu(message, env, more)
+            }
         }
     }
 }
