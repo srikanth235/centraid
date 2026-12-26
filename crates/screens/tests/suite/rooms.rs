@@ -1429,6 +1429,85 @@ fn a_reminder_with_an_alert_says_notifications_are_off() {
 }
 
 #[test]
+fn alert_settings_opens_the_remedy_for_the_displayed_warning() {
+    use wire::NotificationPermission::{Denied, Granted, NotAsked};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = super::room_support::phone(dir.path(), "alert-settings");
+    let task = super::room_support::command(
+        &handle,
+        "task.add",
+        json!({ "title": "Rent", "due": "2099-01-05T09:00", "reminders": [0] }),
+        "task",
+    );
+    let event = super::room_support::command(
+        &handle,
+        "event.propose",
+        json!({ "title": "Dinner", "timing": "floating", "reminders": [10],
+                "starts": "2099-01-05T18:00", "ends": "2099-01-05T19:00" }),
+        "event",
+    );
+    let task = task["id"].as_str().expect("task id");
+    let event = event["id"].as_str().expect("event id");
+    let door = Recorder::default();
+    *door.reader_path.lock().unwrap() = Some(
+        handle
+            .with_vault(|vault| Ok(vault.path().to_owned()))
+            .expect("the path"),
+    );
+    for key in [
+        format!("reminders/task/{task}"),
+        format!("reminders/task/{task}/edit"),
+        format!("calendar/event/{event}"),
+        format!("calendar/event/{event}/edit"),
+        "settings".to_owned(),
+        "settings/details".to_owned(),
+    ] {
+        for (permission, channel_off, exact_denied, target) in [
+            (Granted, false, true, Some("exact_alarms")),
+            (Granted, true, true, Some("notifications")),
+            (Denied, false, true, Some("notifications")),
+            (Denied, false, false, Some("notifications")),
+            (Granted, false, false, None),
+            (NotAsked, false, true, None),
+        ] {
+            *door.alerts.lock().unwrap() = centraid_screens::kit::permission::AlertFacts {
+                permission: Some(permission),
+                channel_off,
+                exact_denied,
+                ..Default::default()
+            };
+            let mut rooms = Rooms::new(centraid_screens::room::shell::registry());
+            let shown = rooms.open(&door, &key, "home", true).expect("opens");
+            assert_eq!(
+                snapshot::render(&shown.room).contains("Allow exact timing"),
+                target == Some("exact_alarms"),
+                "{key}"
+            );
+            assert!(rooms.take_effects().is_empty(), "{key}");
+            rooms
+                .event(&door, shown.instance, &tap("alerts/settings"))
+                .expect("tap");
+            let effects = rooms.take_effects();
+            let actual = match effects.as_slice() {
+                [] => None,
+                [
+                    wire::ShellEffect {
+                        kind: Some(wire::shell_effect::Kind::OpenSettings(open)),
+                        ..
+                    },
+                ] => Some(open.system.as_str()),
+                _ => panic!("{key}: expected a single settings effect, got {effects:?}"),
+            };
+            assert_eq!(
+                actual, target,
+                "{key} {permission:?} {channel_off} {exact_denied}"
+            );
+        }
+    }
+}
+
+#[test]
 fn an_items_page_says_notifications_are_off_only_when_an_alert_is_still_to_come() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = super::room_support::phone(dir.path(), "alerts-off");

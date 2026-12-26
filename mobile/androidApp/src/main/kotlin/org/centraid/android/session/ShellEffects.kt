@@ -329,12 +329,13 @@ internal class ShellEffects(
                     return ShellEffectResult(effect_id = effect.effect_id, done = ShellDone())
                 }
                 val system = effect.open_settings!!.system
-                val intent = if (system == "notifications") {
-                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                val intent = settingsIntent(system, context.packageName)
+                val opened = start(intent)
+                if (opened.done == null && intent.action != Settings.ACTION_APPLICATION_DETAILS_SETTINGS) {
+                    asShell(start(appDetailsIntent(context.packageName)))
                 } else {
-                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                    asShell(opened)
                 }
-                asShell(start(intent))
             }
             effect.open_url != null -> {
                 val address = effect.open_url!!.url
@@ -757,6 +758,8 @@ internal class ShellEffects(
         EffectResult(done = EffectDone())
     } catch (_: ActivityNotFoundException) {
         failed(EffectReason.UNAVAILABLE)
+    } catch (_: SecurityException) {
+        failed(EffectReason.UNAVAILABLE)
     }
 
     private fun clipboard(): ClipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -765,6 +768,17 @@ internal class ShellEffects(
 }
 
 private const val CALENDAR_AUTHORITY = "com.android.calendar"
+
+private fun appDetailsIntent(packageName: String) =
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+
+internal fun settingsIntent(system: String, packageName: String): Intent = when {
+    system == "exact_alarms" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", packageName, null))
+    system == "notifications" ->
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+    else -> appDetailsIntent(packageName)
+}
 
 /** The row of the phone Calendar event with this iCalendar UID, or null when it is gone or unreadable. */
 internal fun calendarRowOf(query: PhoneStoreQuery, uid: String): Long? = try {

@@ -1,0 +1,35 @@
+package org.centraid.android.session
+
+import android.provider.Settings
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SettingsIntentTest {
+    private val app = "org.centraid.example"
+
+    @Test
+    fun exactTimingOpensThisAppsAlarmPermission() {
+        val intent = settingsIntent("exact_alarms", app)
+        assertEquals(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, intent.action)
+        assertEquals("package:$app", intent.dataString)
+    }
+
+    @Test
+    fun notificationDenialStillOpensThisAppsNotificationSettings() {
+        val intent = settingsIntent("notifications", app)
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, intent.action)
+        assertEquals(app, intent.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+    }
+
+    @Test
+    fun otherStoresKeepAppDetails() {
+        val intent = settingsIntent("contacts", app)
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intent.action)
+        assertEquals("package:$app", intent.dataString)
+    }
+}

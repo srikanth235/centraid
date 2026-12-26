@@ -2830,13 +2830,8 @@ final class RoomStore: ObservableObject {
                 }
                 return
             }
-            guard let url = URL(string: UIApplication.openSettingsURLString) else {
-                answer(effect, instance: instance, failed: EffectReason.unsupported)
-                return
-            }
-            UIApplication.shared.open(url, options: [:]) { [weak self] opened in
-                self?.answer(effect, instance: instance, done: opened)
-            }
+            let opened = await ScreenStore.openSettings(for: open.system)
+            answer(effect, instance: instance, done: opened)
         case .setAppIcon(let icon)?:
             switch await AppIconPerformer.set(icon.name) {
             case .done: answer(effect, instance: instance, done: true)

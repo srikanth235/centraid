@@ -198,6 +198,7 @@ impl Words for Catalogue {
 }
 
 const ALERT_SETTINGS: &str = "alerts:settings";
+const EXACT_SETTINGS: &str = "alerts:exact-settings";
 
 /// The sentence and the Settings key the Alert field carries inside its own card.
 pub(super) fn alert_note(b: &mut super::screen::Build<'_>) -> Option<(String, wire::RoomAction)> {
@@ -207,12 +208,22 @@ pub(super) fn alert_note(b: &mut super::screen::Build<'_>) -> Option<(String, wi
         return None;
     }
     let line = facts.line(Locale::En)?;
+    // Bind the remedy to the warning shown. Permission and channel warnings take
+    // precedence over exact timing, even if the phone reports both problems.
+    let tag = if facts.permission == Some(wire::NotificationPermission::Granted)
+        && !facts.channel_off
+        && facts.exact_denied
+    {
+        EXACT_SETTINGS
+    } else {
+        ALERT_SETTINGS
+    };
     let open = super::blocks::action(
         &mut b.sel,
         "alerts/settings",
         &facts.settings_label(Locale::En),
         "",
-        super::selector::Handler::Tag(ALERT_SETTINGS.to_owned()),
+        super::selector::Handler::Tag(tag.to_owned()),
     );
     Some((line, open))
 }
@@ -223,15 +234,18 @@ pub(super) fn alert_off(b: &mut super::screen::Build<'_>) -> Option<wire::RoomBl
 }
 
 pub(super) fn alert_settings(tag: &str) -> Option<super::screen::Outcome> {
-    (tag == ALERT_SETTINGS).then(|| {
-        super::screen::Outcome::effect(
-            "alerts:settled",
-            wire::shell_effect::Kind::OpenSettings(wire::ShellOpenSettings {
-                system: "notifications".to_owned(),
-                ..Default::default()
-            }),
-        )
-    })
+    let system = match tag {
+        ALERT_SETTINGS => "notifications",
+        EXACT_SETTINGS => "exact_alarms",
+        _ => return None,
+    };
+    Some(super::screen::Outcome::effect(
+        "alerts:settled",
+        wire::shell_effect::Kind::OpenSettings(wire::ShellOpenSettings {
+            system: system.to_owned(),
+            ..Default::default()
+        }),
+    ))
 }
 
 #[cfg(test)]

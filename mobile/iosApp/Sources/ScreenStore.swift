@@ -559,10 +559,10 @@ final class ScreenStore: ObservableObject {
         case .cameraRoll(let roll)?:
             answer(request, Self.cameraRoll(roll))
         case .openNotificationSettings?:
-            // Open this app's notification settings.
             #if os(iOS)
-            if let url = URL(string: UIApplication.openSettingsURLString) {
-                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            guard await Self.openSettings(for: "notifications") else {
+                answer(request, .failed(Self.failure(EffectReason.unavailable)))
+                return
             }
             #endif
             answer(request, done)
@@ -667,6 +667,21 @@ final class ScreenStore: ObservableObject {
             answer(request, .failed(Self.failure(EffectReason.unsupported)))
         }
     }
+
+    #if os(iOS)
+    static func openSettings(
+        for system: String,
+        open: @MainActor (URL) async -> Bool = { await UIApplication.shared.open($0, options: [:]) }
+    ) async -> Bool {
+        if system == "notifications",
+           let url = URL(string: UIApplication.openNotificationSettingsURLString),
+           await open(url) {
+            return true
+        }
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return false }
+        return await open(url)
+    }
+    #endif
 
     /// Returns camera-library grant status without enumerating photos; Rust owns the walk.
     private static func cameraRoll(_ roll: Centraid_Core_V1_CameraRoll) -> Centraid_Core_V1_EffectResult.OneOf_Outcome {
