@@ -24,6 +24,7 @@ class NotifyCacheTest {
                 PendingNotification(
                     notification_id = "task|1",
                     fire_local = "2026-11-30T09:00",
+                    follows_device_zone = true,
                     zone = "America/Los_Angeles",
                     fire_at_ms = 1_796_058_000_000L,
                     title = "Pay rent",
@@ -67,6 +68,9 @@ class NotifyCacheTest {
         val encoded = NotifyCache.encode(record)
         assertEquals(NotifyCache.VERSION, JSONObject(encoded).getInt("v"))
         assertEquals(record, NotifyCache.decode(encoded))
+        val previous = JSONObject(encoded)
+        previous.getJSONArray("all").getJSONObject(0).remove("follows_device_zone")
+        assertEquals(false, NotifyCache.decode(previous.toString())?.all?.single()?.follows_device_zone)
     }
 
     @Test

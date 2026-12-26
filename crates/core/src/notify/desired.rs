@@ -216,6 +216,7 @@ fn pending_of(
     wire::PendingNotification {
         notification_id: id_of(inputs.owner_vault_id, &alert.reminder_id, &alert.fire_key),
         owner_vault_id: inputs.owner_vault_id.to_owned(),
+        follows_device_zone: alert.timing == Timing::Floating,
         fire_local: local_of(zone, fire),
         zone: zone.name().to_owned(),
         fire_at_ms: fire,

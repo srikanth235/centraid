@@ -10,6 +10,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
 
 /**
  * WHAT THE NOTIFICATION PERFORMER OWES RUST'S WHOLE SET (#1173): which alarms go, which are set, which
@@ -167,6 +169,36 @@ class NotifyPlanTest {
         assertEquals(1_794_124_800_000L, NotifyPlan.fireInstant(34, paris))
         assertEquals("below API 26 the sent instant stands", 1L, NotifyPlan.fireInstant(24, paris))
         assertEquals("an unparsable pair keeps the sent instant", 7L, NotifyPlan.fireInstant(34, paris.copy(zone = "nowhere", fire_at_ms = 7L)))
+    }
+
+    @Test
+    fun onlyFloatingNotificationsFollowTheDeviceWhenTravelling() {
+        val dubai = ZoneId.of("Asia/Dubai")
+        val original = Instant.parse("2026-12-26T16:49:00Z").toEpochMilli()
+        val moved = Instant.parse("2026-12-26T18:19:00Z").toEpochMilli()
+        val fixed = PendingNotification(fire_local = "2026-12-26T22:19", zone = "Asia/Kolkata", fire_at_ms = original)
+        val local = fixed.copy(follows_device_zone = true)
+        for (sdk in listOf(24, 34)) {
+            assertEquals(original, NotifyPlan.fireInstant(sdk, fixed, dubai))
+            assertEquals(moved, NotifyPlan.fireInstant(sdk, local, dubai))
+            assertEquals(moved, NotifyPlan.fireInstant(sdk, local.copy(fire_at_ms = moved), dubai))
+            assertEquals(original, NotifyPlan.fireInstant(sdk, local.copy(fire_at_ms = moved), ZoneId.of("Asia/Kolkata")))
+            assertEquals(original, NotifyPlan.fireInstant(sdk, local.copy(fire_local = "invalid"), dubai))
+        }
+    }
+
+    @Test
+    fun aGapRollsForwardAndAnAmbiguousHourKeepsAnExplicitFixedInstant() {
+        val eastern = ZoneId.of("America/New_York")
+        val task = PendingNotification(fire_local = "2026-03-08T02:30", zone = "UTC", follows_device_zone = true)
+        assertEquals(Instant.parse("2026-03-08T07:30:00Z").toEpochMilli(), NotifyPlan.fireInstant(34, task, eastern))
+        val fold = task.copy(fire_local = "2026-11-01T01:30")
+        assertEquals(Instant.parse("2026-11-01T05:30:00Z").toEpochMilli(), NotifyPlan.fireInstant(34, fold, eastern))
+        val fromBogota = fold.copy(zone = "America/Bogota", fire_at_ms = Instant.parse("2026-11-01T06:30:00Z").toEpochMilli())
+        assertEquals(Instant.parse("2026-11-01T05:30:00Z").toEpochMilli(), NotifyPlan.fireInstant(34, fromBogota, eastern))
+        val later = Instant.parse("2026-11-01T06:30:15.250Z").toEpochMilli()
+        val fixed = fold.copy(zone = eastern.id, follows_device_zone = false, fire_at_ms = later)
+        assertEquals(later, NotifyPlan.fireInstant(34, fixed, ZoneId.of("Europe/London")))
     }
 
     @Test

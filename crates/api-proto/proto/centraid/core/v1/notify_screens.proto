@@ -84,6 +84,8 @@ message PendingNotification {
   string entity_id = 13;
   string date_id = 14;
   string field_id = 15;
+  // Keep the wall time in the device's current zone when travelling.
+  bool follows_device_zone = 17;
 }
 
 // Effect 120: make the operating system hold exactly `all`.

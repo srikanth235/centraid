@@ -1,7 +1,7 @@
 package org.centraid.android.notify
 
-import android.annotation.SuppressLint
 import centraid.core.v1.PendingNotification
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -120,16 +120,18 @@ internal object NotifyPlan {
     /** A stable code per id: `String.hashCode` is specified, so it survives a restart of the process. */
     fun requestCode(notificationId: String): Int = notificationId.hashCode()
 
-    /**
-     * The instant a notification names, read again from its wall clock and zone, so a zone change or a
-     * reboot keeps the reminder at the time the member chose. Before API 26 there is no java.time and
-     * the instant Rust sent is used; so it is when the pair does not parse.
-     */
-    fun fireInstant(sdk: Int, item: PendingNotification): Long =
-        if (sdk < 26) item.fire_at_ms else runCatching { instantOf(item.fire_local, item.zone) }.getOrDefault(item.fire_at_ms)
-
-    // Reached only when [fireInstant] saw API 26 or later.
-    @SuppressLint("NewApi")
-    private fun instantOf(local: String, zone: String): Long =
-        LocalDateTime.parse(local).atZone(ZoneId.of(zone)).toInstant().toEpochMilli()
+    fun fireInstant(sdk: Int, item: PendingNotification, deviceZone: ZoneId = ZoneId.systemDefault()): Long {
+        if (sdk < 26 && !item.follows_device_zone) return item.fire_at_ms
+        return runCatching {
+            val zone = if (item.follows_device_zone) deviceZone else ZoneId.of(item.zone)
+            val local = LocalDateTime.parse(item.fire_local)
+            val original = Instant.ofEpochMilli(item.fire_at_ms).atZone(zone)
+            // The wire clock has minute precision. Preserve seconds and the offset of a repeated hour.
+            if (!item.follows_device_zone && original.toLocalDateTime().withSecond(0).withNano(0) == local) {
+                item.fire_at_ms
+            } else {
+                local.atZone(zone).toInstant().toEpochMilli()
+            }
+        }.getOrDefault(item.fire_at_ms)
+    }
 }

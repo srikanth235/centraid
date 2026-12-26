@@ -454,7 +454,7 @@ enum Notifications {
     }
 
     /// One notification as a request, or nil when it is already past (and not a receipt).
-    private static func request(_ item: Centraid_Core_V1_PendingNotification, now: Date) -> UNNotificationRequest? {
+    static func request(_ item: Centraid_Core_V1_PendingNotification, now: Date) -> UNNotificationRequest? {
         let content = UNMutableNotificationContent()
         content.title = item.title
         content.body = item.body
@@ -474,11 +474,9 @@ enum Notifications {
 
         var trigger: UNNotificationTrigger?
         if !item.immediate {
-            // `fireAtMs` IS THE TEST FOR "ALREADY PAST"; the calendar trigger is built from the
-            // wall clock and the zone Rust named, so a zone change cannot move it.
             let fires = Date(timeIntervalSince1970: Double(item.fireAtMs) / 1000)
             guard fires > now, var parts = components(item.fireLocal) else { return nil }
-            parts.timeZone = TimeZone(identifier: item.zone)
+            if !item.followsDeviceZone { parts.timeZone = TimeZone(identifier: item.zone) }
             trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
         }
         return UNNotificationRequest(identifier: item.notificationID, content: content, trigger: trigger)

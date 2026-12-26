@@ -259,6 +259,14 @@ impl World {
     fn set(&self, scheduler: &Scheduler, now: i64) -> wire::ScheduleNotifications {
         self.again(scheduler, now).expect("the set moved")
     }
+
+    fn set_in(&self, scheduler: &Scheduler, now: i64, zone: &str) -> wire::ScheduleNotifications {
+        scheduler.launched(&wire::NotifyLaunched {
+            zone: zone.into(),
+            ..Default::default()
+        });
+        self.set(scheduler, now)
+    }
 }
 
 #[test]
@@ -314,6 +322,90 @@ fn an_event_alert_is_held_with_its_buttons_and_its_link() {
 }
 
 #[test]
+fn a_device_zone_change_moves_only_the_floating_alert() {
+    use prost::Message as _;
+
+    let world = World::new();
+    let fixed = world.event(1, "2026-11-28T00:30:00.000Z");
+    world.remind(&fixed, 60);
+    let floating = id(2);
+    world.run(
+        "task.add",
+        json!({ "id": floating, "title": "Call", "due": "2026-11-28T00:30", "reminders": [60] }),
+    );
+    let scheduler = Scheduler::new();
+    let utc = world.set_in(&scheduler, NOW, "UTC");
+    let bytes = utc.encode_to_vec();
+    let utc = wire::ScheduleNotifications::decode(bytes.as_slice()).expect("schedule round trip");
+    let away = world.set_in(&scheduler, NOW, "Asia/Kolkata");
+    assert_eq!(utc.all.len(), 2);
+    assert_eq!(away.all.len(), 2);
+    for (entity, follows) in [(fixed, false), (floating, true)] {
+        let before = utc
+            .all
+            .iter()
+            .find(|item| item.entity_id == entity)
+            .expect("the original alert");
+        let after = away
+            .all
+            .iter()
+            .find(|item| item.notification_id == before.notification_id)
+            .expect("the same firing");
+        assert_eq!(after.entity_id, before.entity_id);
+        assert_eq!(before.fire_local, "2026-11-27T23:30");
+        assert_eq!(before.follows_device_zone, follows);
+        assert_eq!(after.follows_device_zone, follows);
+        if follows {
+            assert_eq!(after.fire_local, before.fire_local);
+            assert_eq!(after.fire_at_ms, before.fire_at_ms - 11 * HOUR / 2);
+        } else {
+            assert_eq!(after.fire_local, "2026-11-28T05:00");
+            assert_eq!(after.fire_at_ms, before.fire_at_ms);
+        }
+    }
+}
+
+#[test]
+fn a_floating_alert_moves_forward_by_the_gap_and_fires_once_at_the_earlier_fold() {
+    for (due, local, instant, earlier_by) in [
+        (
+            "2027-03-14T02:30",
+            "2027-03-14T03:30",
+            "2027-03-14T07:30:00.000Z",
+            0,
+        ),
+        (
+            "2027-11-07T01:30",
+            "2027-11-07T01:30",
+            "2027-11-07T05:30:00.000Z",
+            HOUR,
+        ),
+    ] {
+        let world = World::new();
+        let fire = centraid_vault::time::recurrence::parse_instant_ms(instant).unwrap();
+        let now = fire - DAY;
+        world.clock.set_ms(now);
+        world.run("task.add", json!({ "title": "Call", "due": due }));
+        let scheduler = Scheduler::new();
+        let origin = world.set_in(&scheduler, now, "America/Bogota");
+        assert_eq!(origin.all.len(), 1);
+        assert_eq!(origin.all[0].fire_local, due);
+        assert_eq!(origin.all[0].fire_at_ms, fire + earlier_by);
+        let destination = world.set_in(&scheduler, now, "America/New_York");
+        assert_eq!(destination.all.len(), 1);
+        let alert = &destination.all[0];
+        assert_eq!(alert.notification_id, origin.all[0].notification_id);
+        assert!(alert.follows_device_zone);
+        assert_eq!(alert.fire_local, local);
+        assert_eq!(alert.fire_at_ms, fire);
+        let after = world.set(&scheduler, fire + HOUR / 2);
+        assert!(after.all.is_empty());
+        assert_eq!(after.live_ids.len(), 1);
+        assert_eq!(after.live_ids[0], alert.notification_id);
+    }
+}
+
+#[test]
 fn done_is_on_a_task_alert_only_and_snooze_is_on_every_kind() {
     let cats = categories(&English);
     let verbs = |kind: &str| -> Vec<i32> {
@@ -365,6 +457,7 @@ fn a_snoozed_birthday_is_held_again_at_its_snooze() {
         "09:00 the next day"
     );
     assert!(first.all[0].notification_id.contains(&reminder));
+    assert!(first.all[0].follows_device_zone);
 
     let until = NOW + 2 * DAY + 3 * HOUR;
     common::command(
@@ -376,6 +469,7 @@ fn a_snoozed_birthday_is_held_again_at_its_snooze() {
     let second = world.set(&scheduler, NOW);
     assert_eq!(second.all.len(), 1, "one alert per target");
     assert_eq!(second.all[0].fire_at_ms, until);
+    assert!(!second.all[0].follows_device_zone);
     assert_ne!(second.all[0].notification_id, first.all[0].notification_id);
     assert!(
         second
@@ -844,6 +938,7 @@ fn a_full_cap_ends_with_reminders_paused_at_the_last_alert_held() {
         centraid_core::notify::desired::paused_id(&world.vault_id())
     );
     assert_eq!(paused.title, "Reminders paused");
+    assert!(!paused.follows_device_zone);
     assert_eq!(paused.body, "Open Centraid to keep reminders coming.");
     assert_eq!(
         paused.fire_at_ms, set.all[1].fire_at_ms,
@@ -885,6 +980,7 @@ fn past_floating_alerts_do_not_consume_the_future_pending_cap() {
 
     let set = world.set(&scheduler, NOW);
     let fires: Vec<i64> = set.all.iter().map(|notice| notice.fire_at_ms).collect();
+    assert!(set.all.iter().all(|notice| notice.follows_device_zone));
     assert_eq!(fires, [NOW + HOUR, NOW + 2 * HOUR, NOW + 3 * HOUR]);
 }
 
@@ -916,6 +1012,7 @@ fn the_backups_stale_notice_rides_its_own_channel_and_the_permission_is_asked_on
         .find(|each| each.notification_id.ends_with("|backup|stale|g1"))
         .unwrap();
     assert_eq!(stale.channel_id, "backup");
+    assert!(!stale.follows_device_zone);
     assert_eq!(stale.thread_id, "backup");
     assert!(set.ask_permission, "a set that holds something asks the OS");
     scheduler.scheduled(

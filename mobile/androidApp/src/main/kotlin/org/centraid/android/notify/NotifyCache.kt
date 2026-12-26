@@ -44,6 +44,7 @@ internal object NotifyCache {
     private fun encodePending(item: PendingNotification): JSONObject = JSONObject()
         .put("notification_id", item.notification_id)
         .put("fire_local", item.fire_local)
+        .put("follows_device_zone", item.follows_device_zone)
         .put("zone", item.zone)
         .put("fire_at_ms", item.fire_at_ms)
         .put("title", item.title)
@@ -62,6 +63,7 @@ internal object NotifyCache {
     private fun decodePending(obj: JSONObject): PendingNotification = PendingNotification(
         notification_id = obj.string("notification_id"),
         fire_local = obj.string("fire_local"),
+        follows_device_zone = obj.optBoolean("follows_device_zone", false),
         zone = obj.string("zone"),
         fire_at_ms = obj.optLong("fire_at_ms", 0L),
         title = obj.string("title"),
