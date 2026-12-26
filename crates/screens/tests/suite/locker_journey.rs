@@ -560,3 +560,25 @@ fn a_locker_search_that_finds_nothing_says_so() {
     );
     assert!(!missed.contains("Ask about"), "{missed}");
 }
+
+#[test]
+fn a_status_read_that_notices_expiry_before_the_next_edit_also_retires_the_form() {
+    use super::room_support::change_text;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let clock = Arc::new(FixedClock::at(NOW));
+    let handle = phone_at(dir.path(), "locker-expired-before-edit", clock.clone());
+    handle.locker_unlock().expect("unlock");
+    open(&handle, "locker", true);
+    let form = open(&handle, "locker/new", false);
+    clock.advance_ms(300_000);
+    assert!(!handle.locker_unlocked());
+    let late = change_text(&handle, form.instance, "field/title", "Expired draft");
+    assert_eq!(late.locks_in_ms, 0);
+    assert!(
+        late.shown
+            .iter()
+            .all(|page| !text(page).contains("Expired draft"))
+    );
+    assert_eq!(late.shown.len(), 1);
+    assert_eq!(late.shown[0].room.as_ref().expect("wall").key, "locker");
+}

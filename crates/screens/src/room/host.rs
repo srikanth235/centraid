@@ -1285,7 +1285,9 @@ impl RoomHost for RoomRuntime {
             }
         }
         let epoch = ctx.locker_epoch();
-        let expired = !ctx.locker_unlocked() && ctx.locker_epoch() != epoch;
+        let live = ctx.locker_unlocked();
+        let expired = !live && (rooms.locker_was_open || ctx.locker_epoch() != epoch);
+        rooms.locker_was_open = live;
         // Retire the old selectors before handling an input that arrived at the idle limit.
         let walls = if expired {
             rooms.lock_locker(&door)
@@ -1398,6 +1400,7 @@ impl RoomHost for RoomRuntime {
                 shown.push(wall);
             }
         }
+        rooms.retire_expired_locker(&door, &mut shown);
         if !rooms.reviews_an_import() {
             ctx.locker_import_forget();
         }
@@ -1409,7 +1412,9 @@ impl RoomHost for RoomRuntime {
         }) {
             ctx.locker_cancel_check();
         }
-        Ok(response(ctx, shown, effects))
+        let result = response(ctx, shown, effects);
+        rooms.locker_was_open = result.locks_in_ms > 0;
+        Ok(result)
     }
 
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]) {
@@ -1419,8 +1424,9 @@ impl RoomHost for RoomRuntime {
             if let Some(shown) = self.transition_vault(ctx, &mut rooms) {
                 (shown, rooms.take_effects())
             } else {
-                let shown = rooms.changed(&door, tables.iter().map(String::as_str));
-                (shown, Vec::new())
+                let mut shown = rooms.changed(&door, tables.iter().map(String::as_str));
+                rooms.retire_expired_locker(&door, &mut shown);
+                (shown, rooms.take_effects())
             }
         };
         for effect in effects {
@@ -1435,11 +1441,12 @@ impl RoomHost for RoomRuntime {
 
     fn environment_changed(&self, ctx: &dyn RoomCtx) {
         let door = CtxDoor { ctx, runtime: self };
-        let shown = self
-            .rooms
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .redraw(&door);
+        let shown = {
+            let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut shown = rooms.redraw(&door);
+            rooms.retire_expired_locker(&door, &mut shown);
+            shown
+        };
         for each in shown {
             let mut shown = each.wire();
             shown.secure_epoch = ctx.locker_epoch();
@@ -1451,7 +1458,8 @@ impl RoomHost for RoomRuntime {
         let door = CtxDoor { ctx, runtime: self };
         let (shown, effects) = {
             let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);
-            let shown = rooms.assist(&door, event);
+            let mut shown = rooms.assist(&door, event);
+            rooms.retire_expired_locker(&door, &mut shown);
             (shown, rooms.take_effects())
         };
         for effect in effects {

@@ -287,6 +287,8 @@ pub struct Rooms {
     /// When Centraid went to the background with Locker's lock delay running (the core clock's
     /// milliseconds); the lock is decided when the member returns.
     locker_left_ms: Option<i64>,
+    /// The last room response used a live session. A separate status read can expire it.
+    pub(super) locker_was_open: bool,
 }
 
 /// A question asked in place of the room until it is answered.
@@ -321,6 +323,7 @@ impl Rooms {
             kept: BTreeMap::new(),
             active_tab: None,
             locker_left_ms: None,
+            locker_was_open: false,
         }
     }
 
@@ -600,6 +603,7 @@ impl Rooms {
             }
         }
         self.stacks.clear();
+        self.locker_was_open = false;
 
         let mut shown = Vec::with_capacity(tabs.len());
         for tab in tabs {
@@ -1308,7 +1312,19 @@ impl Rooms {
         shown
     }
 
+    /// A pending redraw or edit can finish after its deadline. Return only the new wall on
+    /// affected tabs and leave other tabs' updates intact.
+    pub(super) fn retire_expired_locker(&mut self, door: &dyn Door, shown: &mut Vec<Shown>) {
+        if self.locker_was_open && !door.locker_unlocked() {
+            for wall in self.lock_locker(door) {
+                shown.retain(|page| page.tab != wall.tab);
+                shown.push(wall);
+            }
+        }
+    }
+
     fn wipe_locker_rooms(&mut self, door: &dyn Door) -> Vec<String> {
+        self.locker_was_open = false;
         let tabs: Vec<String> = self.stacks.keys().cloned().collect();
         for tab in &tabs {
             let Some(stack) = self.stacks.get_mut(tab) else {
