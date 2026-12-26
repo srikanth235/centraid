@@ -1036,16 +1036,8 @@ impl RoomScreen for SmartListPage {
             }
         };
 
-        let filtered: Vec<&reads::TaskSummary> = tasks.iter().collect();
-        b.ui.list(filtered.iter().map(|task| task.id.clone()));
+        let mut filtered: Vec<_> = tasks.iter().collect();
         let selecting = b.ui.selecting();
-        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let unstar = !picked.is_empty()
-            && filtered
-                .iter()
-                .filter(|task| picked.contains(&task.id))
-                .all(|task| task.starred_at.is_some());
-
         let mut content = Vec::new();
         let mut subtitle = String::new();
         let mut funnel = None;
@@ -1085,16 +1077,14 @@ impl RoomScreen for SmartListPage {
                         .collect()
                 })
                 .unwrap_or_default();
-            let mut open: Vec<&reads::TaskSummary> = filtered.clone();
-            view::sort(&mut open, today_view.sort);
-            let mut drawn: Vec<&reads::TaskSummary> = open.clone();
+            view::sort(&mut filtered, today_view.sort);
             if today_view.completed {
-                drawn.extend(done_today.iter());
+                filtered.extend(done_today.iter());
             }
-            drawn.retain(|task| !today_view.starred || task.starred_at.is_some());
-            let marks = marks_of(b, &drawn);
+            filtered.retain(|task| !today_view.starred || task.starred_at.is_some());
+            let marks = marks_of(b, &filtered);
             let mut groups: [Vec<wire::RoomBlock>; 5] = Default::default();
-            for task in drawn {
+            for task in &filtered {
                 let day = task_due_day(
                     task.due.as_deref(),
                     task.due_timing.as_deref(),
@@ -1135,7 +1125,7 @@ impl RoomScreen for SmartListPage {
             subtitle = format!(
                 "{} · {}",
                 crate::kit::civil::long(EN, &today, &today),
-                words::to_do(EN, filtered.len() as u64)
+                words::to_do(EN, tasks.len() as u64)
             );
             if !done_today.is_empty() {
                 subtitle = format!(
@@ -1207,6 +1197,14 @@ impl RoomScreen for SmartListPage {
             }
             content.push(section.into_block());
         }
+
+        b.ui.list(filtered.iter().map(|task| task.id.clone()));
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
+        let unstar = !picked.is_empty()
+            && filtered
+                .iter()
+                .filter(|task| picked.contains(&task.id))
+                .all(|task| task.starred_at.is_some());
 
         let selection = task_selection_actions(&mut b.sel, &picked, unstar);
         let selected_count = shared::selected_count(EN, picked.len() as u64);
@@ -1769,17 +1767,28 @@ impl RoomScreen for TaskListDetail {
         } else {
             Vec::new()
         };
-        b.ui.list(
-            open.iter()
-                .map(|task| task.id.clone())
-                .chain(drawn_done.iter().map(|task| task.id.clone())),
-        );
+        let visible_child = |sub: &&reads::TaskSummary| sub.status != "done" || shown.completed;
+        let listed: Vec<_> = open
+            .iter()
+            .copied()
+            .flat_map(|task| {
+                let subs = children
+                    .get(task.id.as_str())
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(visible_child);
+                std::iter::once(task).chain(subs)
+            })
+            .chain(drawn_done.iter().copied())
+            .collect();
+        b.ui.list(listed.iter().map(|task| task.id.clone()));
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let unstar = !picked.is_empty()
-            && tasks
+            && listed
                 .iter()
-                .filter(|task| picked.contains(&task.id))
+                .filter(|task| b.ui.is_picked(&task.id))
                 .all(|task| task.starred_at.is_some());
 
         let door = b.door;
@@ -1799,10 +1808,7 @@ impl RoomScreen for TaskListDetail {
                     ..RowExtra::new(door)
                 },
             )];
-            for sub in subs.into_iter().flatten() {
-                if sub.status == "done" && !shown.completed {
-                    continue;
-                }
+            for sub in subs.into_iter().flatten().copied().filter(visible_child) {
                 rows.push(task_row_full(
                     sel,
                     sub,
