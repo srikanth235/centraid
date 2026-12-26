@@ -5628,9 +5628,11 @@ fn round19_phase1_and_phase2_semantic_invariants() {
     let mut st_cat = SessionState::default();
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt(
-                "SELECT * FROM transactions WHERE flow = 'spending' AND during('october') ORDER BY amount DESC LIMIT 1",
-            ),
+            &ScriptedModel::stmt(select_where(
+                "*",
+                "transactions",
+                "flow = 'spending' AND during('october') ORDER BY amount DESC LIMIT 1",
+            )),
             &cat_door,
             &mut st_cat,
             "what was my biggest shopping purchase in october",
@@ -5961,7 +5963,10 @@ fn round19_gap_fixes() {
     let mut st_free = SessionState::default();
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt("SELECT free_at('15 january 09:00')"),
+            &ScriptedModel::stmt(format!(
+                "{} free_at('15 january 09:00')",
+                centraid_domain::chat_dialect::SELECT_KW
+            )),
             &free_door,
             &mut st_free,
             "am i free on 15 january at 9am",
