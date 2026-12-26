@@ -535,7 +535,9 @@ impl State {
             Some(_) => wire::AssistStand::UsePrevious,
             None => wire::AssistStand::NeedsModel,
         };
-        let update_needed = selected.is_none() && !on_disk.is_empty();
+        // A first download can leave individual current files behind after a pause or restart.
+        // Only files from outside this release's bundle indicate an older installation.
+        let update_needed = selected.is_none() && !on_disk.is_subset(&current.digests());
 
         let delete: Vec<String> = if transition.ready {
             transition
@@ -1080,6 +1082,32 @@ mod tests {
             "the held bundle is the one loaded"
         );
         assert!(plan.fetch.is_empty(), "a status check starts no download");
+    }
+
+    #[test]
+    fn restarting_an_incomplete_first_download_offers_only_the_remaining_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let other = tempfile::tempdir().expect("tempdir");
+        let base = write_asset(dir.path(), b"current-weights");
+        let projection = write_asset(other.path(), b"pending-projection");
+        let remaining = projection.bytes;
+        let state = State::with_manifest(Some(ModelManifest {
+            current: make_bundle(base, projection, None),
+            compatible: vec![],
+        }));
+        let plan = state
+            .plan(
+                dir.path().to_str().unwrap(),
+                &wifi(),
+                wire::AssistIntent::Status,
+                Data::Keep,
+            )
+            .expect("read partial download");
+        assert_eq!(plan.stand, wire::AssistStand::NeedsModel as i32);
+        assert!(!plan.update_needed);
+        assert_eq!(plan.offer, wire::AssistOffer::Bundle as i32);
+        assert_eq!(plan.offer_bytes, remaining);
+        assert!(plan.fetch.is_empty());
     }
 
     #[test]
