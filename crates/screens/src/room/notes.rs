@@ -884,7 +884,6 @@ impl RoomScreen for NotesList {
         if std::mem::take(&mut self.select_on_open) {
             b.ui.select_mode(true);
         }
-        let notebooks = notebook_titles(b);
         let own = own_count(b);
         let only_starred = b.ui.is_filtered(FILTER_STARRED);
         let about_kind = if b.ui.is_filtered(FILTER_ABOUT_PEOPLE) {
@@ -896,47 +895,49 @@ impl RoomScreen for NotesList {
         };
         let term = b.ui.search_term().trim().to_owned();
 
-        let answer = if let Some(kind) = about_kind {
-            b.pages(
-                &reads::ABOUT_KIND,
-                &Args::new().text("kind", kind),
-                self.loaded,
-                LastPage::Trim,
-            )
-        } else if only_starred {
-            if self.sort == SORT_TITLE {
+        let (rows, more) = if term.is_empty() {
+            let answer = if let Some(kind) = about_kind {
                 b.pages(
-                    &reads::STARRED_BY_TITLE,
+                    &reads::ABOUT_KIND,
+                    &Args::new().text("kind", kind),
+                    self.loaded,
+                    LastPage::Trim,
+                )
+            } else if only_starred {
+                if self.sort == SORT_TITLE {
+                    b.pages(
+                        &reads::STARRED_BY_TITLE,
+                        &Args::new(),
+                        self.loaded,
+                        LastPage::Trim,
+                    )
+                } else {
+                    b.pages(&reads::STARRED, &Args::new(), self.loaded, LastPage::Trim)
+                }
+            } else if self.sort == SORT_TITLE {
+                b.pages(
+                    &reads::LIST_BY_TITLE,
                     &Args::new(),
                     self.loaded,
                     LastPage::Trim,
                 )
             } else {
-                b.pages(&reads::STARRED, &Args::new(), self.loaded, LastPage::Trim)
+                b.pages(&reads::LIST, &Args::new(), self.loaded, LastPage::Trim)
+            };
+            match answer {
+                Ok(answer) => (answer.rows, answer.next.is_some()),
+                Err(err) => {
+                    return room(wire::RoomKind::AppPlace, NOTES)
+                        .title(&words::title(EN))
+                        .band(notes_band(b, NOTES))
+                        .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+                        .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                        .build();
+                }
             }
-        } else if self.sort == SORT_TITLE {
-            b.pages(
-                &reads::LIST_BY_TITLE,
-                &Args::new(),
-                self.loaded,
-                LastPage::Trim,
-            )
         } else {
-            b.pages(&reads::LIST, &Args::new(), self.loaded, LastPage::Trim)
+            (Vec::new(), false)
         };
-        let answer = match answer {
-            Ok(answer) => answer,
-            Err(err) => {
-                return room(wire::RoomKind::AppPlace, NOTES)
-                    .title(&words::title(EN))
-                    .band(notes_band(b, NOTES))
-                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-
-        let rows = answer.rows;
 
         if !term.is_empty()
             && let Err(sentence) = search_view::load(b.ui, b.door, &["note", "notebook"], &term)
@@ -1033,12 +1034,9 @@ impl RoomScreen for NotesList {
                 content.push(blocks::no_match("notes", &term));
             }
         } else if rows.is_empty() {
-            if term.is_empty() {
-                content.push(first_open_card(b));
-            } else {
-                content.push(blocks::no_match("notes", &term));
-            }
+            content.push(first_open_card(b));
         } else {
+            let notebooks = notebook_titles(b);
             if !filtered && own == Some(0) {
                 content.push(first_open_card(b));
             }
@@ -1084,7 +1082,7 @@ impl RoomScreen for NotesList {
                 let mut sec =
                     blocks::section(&mut b.sel, "section/notes", &heading).blocks(blocks_regular);
 
-                if answer.next.is_some() {
+                if more {
                     sec = sec.next_page(&mut b.sel, "section/notes/more");
                 }
                 content.push(sec.into_block());

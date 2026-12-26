@@ -849,6 +849,7 @@ fn search_content(
     let ids: Vec<String> = photos.into_iter().map(|hit| hit.id).collect();
     let mut tiles = gallery::tiles(b, &ids)?;
     tiles.retain(|tile| !only_starred || tile.starred);
+    b.ui.list(tiles.iter().map(|tile| tile.id.clone()));
     gallery.found(tiles.iter().map(|tile| tile.id.clone()).collect());
 
     let mut content = Vec::new();
@@ -1101,6 +1102,7 @@ struct LibraryPage {
 }
 
 /// The newest photos of the Library, or of its starred ones, and how many there are in all.
+#[derive(Default)]
 struct Newest {
     newer_count: Option<u32>,
     listed_elsewhere: Vec<String>,
@@ -1229,16 +1231,20 @@ impl RoomScreen for LibraryPage {
         let only_starred = b.ui.is_filtered(FILTER_STARRED);
         let term = b.ui.search_term().trim().to_owned();
 
-        let newest = match self.newest(b, only_starred) {
-            Ok(newest) => newest,
-            Err(err) => {
-                return room(wire::RoomKind::AppPlace, PHOTOS)
-                    .title(&words::title(EN))
-                    .band(photos_band(b, PHOTOS))
-                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
+        let newest = if term.is_empty() {
+            match self.newest(b, only_starred) {
+                Ok(newest) => newest,
+                Err(err) => {
+                    return room(wire::RoomKind::AppPlace, PHOTOS)
+                        .title(&words::title(EN))
+                        .band(photos_band(b, PHOTOS))
+                        .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+                        .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                        .build();
+                }
             }
+        } else {
+            Newest::default()
         };
 
         let rows = &newest.tiles;
@@ -1255,13 +1261,9 @@ impl RoomScreen for LibraryPage {
 
         if term.is_empty() {
             b.ui.list_window(rows.iter().map(|r| r.id.clone()), newest.listed_elsewhere);
-        } else {
-            let ids: Vec<_> = b.ui.search_hits().iter().map(|r| r.id.clone()).collect();
-            b.ui.list(ids);
         }
 
         let selecting = b.ui.selecting();
-        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let connected = first::following(b.door, "photos") && !first::refused(b.door, "photos");
 
         let mut f_all = blocks::menu_item(
@@ -1435,6 +1437,7 @@ impl RoomScreen for LibraryPage {
         } else {
             String::new()
         };
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let mut sel_actions = selection_actions(b, &picked);
         sel_actions.insert(
             0,

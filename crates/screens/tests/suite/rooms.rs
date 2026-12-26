@@ -550,6 +550,42 @@ fn people_search_reads_no_roster_until_the_query_is_cleared() {
 }
 
 #[test]
+fn a_search_does_not_load_the_pages_hidden_behind_its_results() {
+    use centraid_screens::room::{docs, notes, photos};
+    use centraid_search::runner::Status;
+
+    for (key, registry, metadata_reads) in [
+        ("photos", photos::registry(), 0),
+        ("notes", notes::registry(), 2), // Personal note count and export availability.
+        ("docs", docs::registry(), 2),   // Filter labels and library count.
+    ] {
+        let door = Recorder::default();
+        *door.search_reply.lock().unwrap() = Some(Status::Pending);
+        let mut page = registry.make(key).expect("an app page");
+        let mut ui = centraid_screens::room::ui::Ui::default();
+        ui.set_term("Harbour");
+        let pending = page.build(&mut Build::new(&mut ui, &door, 1));
+        assert!(
+            matches!(pending.state, Some(wire::room::State::Ready(_))),
+            "{key}"
+        );
+        // The recorder refuses each read, so the next attempted read opens a new reader.
+        assert_eq!(
+            door.read_calls.load(Ordering::Relaxed),
+            metadata_reads,
+            "{key}"
+        );
+
+        ui.set_term("");
+        let list = page.build(&mut Build::new(&mut ui, &door, 1));
+        assert!(
+            matches!(list.state, Some(wire::room::State::Failed(_))),
+            "{key}"
+        );
+    }
+}
+
+#[test]
 fn snapshots_have_increasing_revisions_for_one_room_instance() {
     let door = Recorder::default();
     let mut rooms = Rooms::new(registry());

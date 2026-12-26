@@ -822,35 +822,38 @@ impl RoomScreen for DocsList {
             .all(&centraid_domain::apps::notes::TAGS, &Args::new())
             .map(|tags| tags.into_iter().map(|tag| (tag.id, tag.title)).collect())
             .unwrap_or_default();
-        let mut filters = Filters::of(b.ui, b.door.now_ms());
-        filters.label = self
-            .labels
-            .iter()
-            .find(|(id, _)| b.ui.is_filtered(&format!("{LABEL_FILTER}{id}")))
-            .map(|(id, _)| id.clone())
-            .unwrap_or_default();
-        let answer = match b.pages(
-            self.sort.read(),
-            &filters.args(),
-            self.loaded,
-            LastPage::Trim,
-        ) {
-            Ok(answer) => answer,
-            Err(err) => {
-                return room(wire::RoomKind::AppPlace, DOCS)
-                    .title(&words::title(EN))
-                    .band(docs_band(b, DOCS))
-                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
+        let (rows, more) = if term.is_empty() {
+            let mut filters = Filters::of(b.ui, b.door.now_ms());
+            filters.label = self
+                .labels
+                .iter()
+                .find(|(id, _)| b.ui.is_filtered(&format!("{LABEL_FILTER}{id}")))
+                .map(|(id, _)| id.clone())
+                .unwrap_or_default();
+            match b.pages(
+                self.sort.read(),
+                &filters.args(),
+                self.loaded,
+                LastPage::Trim,
+            ) {
+                Ok(answer) => (answer.rows, answer.next.is_some()),
+                Err(err) => {
+                    return room(wire::RoomKind::AppPlace, DOCS)
+                        .title(&words::title(EN))
+                        .band(docs_band(b, DOCS))
+                        .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+                        .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                        .build();
+                }
             }
+        } else {
+            (Vec::new(), false)
         };
         let total = b
             .run(&reads::LIBRARY_COUNT, &Args::new())
             .ok()
             .and_then(|answer| answer.rows.first().copied())
             .unwrap_or(0);
-        let rows = answer.rows;
 
         if !term.is_empty()
             && let Err(sentence) = search_view::load(b.ui, b.door, &["document", "folder"], &term)
@@ -918,7 +921,7 @@ impl RoomScreen for DocsList {
                 vec![blocks::doc_cards(cards)]
             };
             let mut sec = blocks::section(&mut b.sel, "section/documents", "").blocks(documents);
-            if answer.next.is_some() {
+            if more {
                 sec = sec.next_page(&mut b.sel, "section/documents/more");
             }
             content.push(sec.into_block());
