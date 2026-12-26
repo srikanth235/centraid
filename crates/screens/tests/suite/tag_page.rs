@@ -292,3 +292,26 @@ fn a_chip_in_the_note_editor_names_the_note_that_back_reopens() {
     assert_eq!(returned.instance, editor.instance);
     assert_eq!(returned.room.unwrap().key, note);
 }
+
+#[test]
+fn a_chip_under_a_reminder_title_returns_to_that_reminder() {
+    let world = world();
+    let task = format!("reminders/task/{}", world.task);
+    open(&world.handle, &format!("notes/tag/{}", world.tag));
+    let page = push(&world.handle, &task);
+    let tag = last(send(
+        &world.handle,
+        &page,
+        tap(&format!("tag-field/{}", world.tag)),
+    ));
+    let back = tag
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .and_then(|header| header.back.as_ref())
+        .expect("back to the task");
+    assert_eq!(back.label, "Buy a plug adapter");
+    let returned = last(send(&world.handle, &tag, tap(&back.selector_id)));
+    assert_eq!(page.instance, returned.instance);
+    assert_eq!(returned.room.expect("task").key, task);
+}

@@ -622,20 +622,7 @@ fn counted(b: &mut Build<'_>, read: &Read<i64>, args: &Args) -> Option<usize> {
     usize::try_from(answer.rows.first().copied()?).ok()
 }
 
-/// The note title is edited on the canvas, so its navigation bar has no title.
-pub(super) fn editor_back_title(room: &wire::Room) -> Option<String> {
-    let wire::room::State::Ready(ready) = room.state.as_ref()? else {
-        return None;
-    };
-    ready.blocks.iter().find_map(|block| match &block.kind {
-        Some(wire::room_block::Kind::NoteEditor(editor)) => {
-            Some(note_display_title(&editor.title, &editor.body))
-        }
-        _ => None,
-    })
-}
-
-fn note_display_title(title: &str, body: &str) -> String {
+pub(super) fn note_display_title(title: &str, body: &str) -> String {
     let title = title.trim();
     if !title.is_empty() {
         return title.chars().take(MAX_NAME_CHARS).collect();

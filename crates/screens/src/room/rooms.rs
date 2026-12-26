@@ -427,7 +427,7 @@ impl Rooms {
             .and_then(|room| room.header.as_ref())
             .map(|header| header.title.trim().to_owned())
             .filter(|title| !title.is_empty())
-            .or_else(|| beneath.and_then(super::notes::editor_back_title))
+            .or_else(|| beneath.and_then(canvas_title))
             .or_else(|| {
                 beneath
                     .filter(|room| room.key == super::first::WELCOME)
@@ -1820,6 +1820,29 @@ fn question(key: &str, asking: &Asking) -> Result<(wire::Room, HandlerMap), Room
         .ready(vec![confirm])
         .build();
     Ok((room, sel.finish()?))
+}
+
+/// Some detail pages put the title on the page itself and leave the bar empty.
+/// Only use the page heading, never a secondary card or a Locker item.
+fn canvas_title(room: &wire::Room) -> Option<String> {
+    if room.key.starts_with("locker") {
+        return None;
+    }
+    let wire::room::State::Ready(ready) = room.state.as_ref()? else {
+        return None;
+    };
+    ready.blocks.iter().find_map(|block| match &block.kind {
+        Some(wire::room_block::Kind::NoteEditor(editor)) => Some(super::notes::note_display_title(
+            &editor.title,
+            &editor.body,
+        )),
+        Some(wire::room_block::Kind::Hero(hero))
+            if hero.leading && !hero.title.trim().is_empty() =>
+        {
+            Some(hero.title.trim().to_owned())
+        }
+        _ => None,
+    })
 }
 
 fn confirm_cancel(room: &wire::Room) -> Option<String> {
