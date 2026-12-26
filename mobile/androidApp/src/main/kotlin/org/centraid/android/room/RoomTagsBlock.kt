@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +51,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomChip
@@ -123,8 +123,8 @@ internal fun RoomTagsBlock(
 @Composable
 private fun TagChipRow(tags: RoomTags, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit, onCard: Boolean, listPressed: Boolean) {
     FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         tags.chips.forEach { chip -> TagChip(chip, onTap, onCard) }
@@ -184,7 +184,7 @@ private fun TagChipRow(tags: RoomTags, onTap: (String) -> Unit, onChange: (RoomC
 
 @Composable
 internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit, onCard: Boolean = false) {
-    val shape = RoundedCornerShape(percent = 50)
+    val shape = RoundedCornerShape((CentraidGeometry.TARGET_MIN_COARSE / 2).dp)
     val removable = chip.remove_selector_id.isNotEmpty()
     Row(
         Modifier
@@ -204,17 +204,20 @@ internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit, onCard: Boolean = 
                     Modifier.clickable(role = Role.Button) { onTap(chip.selector_id) }.testTag(chip.selector_id)
                 },
             )
-            .padding(start = 12.dp, end = if (removable) 4.dp else 12.dp),
+            .padding(start = 8.dp, end = if (removable) 0.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (chip.icon.isNotEmpty()) CentraidIcon(chip.icon, tint = Surface.meta, size = 12.dp)
+        if (chip.icon.isNotEmpty()) {
+            CentraidIcon(chip.icon, tint = Surface.meta, size = 12.dp, modifier = Modifier.padding(end = 4.dp))
+        }
         Text(
             chip.label,
             style = kitTextStyle(KitType.Meta),
             color = if (chip.icon.isEmpty()) Surface.ink else Surface.meta,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .widthIn(min = if (removable && chip.selector_id.isNotEmpty()) CentraidGeometry.TARGET_MIN_COARSE.dp - 8.dp else 0.dp)
+                .padding(vertical = 8.dp),
         )
         if (removable) {
             Box(
