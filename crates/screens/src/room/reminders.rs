@@ -1253,7 +1253,10 @@ impl RoomScreen for SmartListPage {
         let selected_count = shared::selected_count(EN, picked.len() as u64);
         let mut page = page.subtitle(&subtitle);
         if self.from_calendar {
-            return page.ready(content).build();
+            return page
+                .selection(&mut b.sel, b.ui, &selected_count, selection)
+                .ready(content)
+                .build();
         }
         if let Some(funnel) = funnel {
             page = funnel_key(page, b, funnel, self.capturing);

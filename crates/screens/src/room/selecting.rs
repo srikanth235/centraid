@@ -11,6 +11,7 @@ const EN: crate::strings::Locale = crate::strings::Locale::En;
 
 /// A bar with words under its glyphs holds this many beside Move to trash; the rest go in "…".
 const BAR_VERBS: usize = 3;
+const SELECT_ALL: &str = "selection/all";
 
 /// `act` over `ids`; with nothing picked, a key that is drawn grey and does nothing.
 pub(super) fn act(ids: &[String], act: Act) -> Handler {
@@ -66,7 +67,7 @@ pub(super) fn header(
     }
     let mut more = vec![super::blocks::menu_item(
         sel,
-        "selection/all",
+        SELECT_ALL,
         &shared::selection_select_all(EN),
         Handler::SelectAll,
     )];
@@ -116,12 +117,33 @@ pub(super) fn dress(room: &mut wire::Room, sel: &Sel, ui: &Ui) {
     if !room.selection.as_ref().is_some_and(|bar| bar.on) {
         return;
     }
+    let mut more = ui.search_pending || ui.search_indexing || ui.search_next().is_some();
     if let Some(wire::room::State::Ready(ready)) = room.state.as_mut() {
-        ready.blocks.retain_mut(|block| pickable(block, sel, ui));
+        ready
+            .blocks
+            .retain_mut(|block| pickable(block, sel, ui, &mut more));
+    }
+    let label = if let Some(limit) = ui.pick_all_limit() {
+        shared::selection_select_up_to(EN, limit as u64)
+    } else if more {
+        shared::selection_select_loaded(EN)
+    } else {
+        return;
+    };
+    if let Some(action) = room
+        .header
+        .iter_mut()
+        .flat_map(|header| &mut header.keys)
+        .filter_map(|key| key.menu.as_mut())
+        .flat_map(|menu| &mut menu.sections)
+        .flat_map(|section| &mut section.items)
+        .find(|item| item.selector_id == SELECT_ALL)
+    {
+        action.label = label;
     }
 }
 
-fn pickable(block: &mut wire::RoomBlock, sel: &Sel, ui: &Ui) -> bool {
+fn pickable(block: &mut wire::RoomBlock, sel: &Sel, ui: &Ui, more: &mut bool) -> bool {
     use wire::room_block::Kind;
     match block.kind.as_mut() {
         Some(Kind::Row(row)) => {
@@ -155,14 +177,18 @@ fn pickable(block: &mut wire::RoomBlock, sel: &Sel, ui: &Ui) -> bool {
             true
         }
         Some(Kind::PhotoGrid(grid)) => {
+            *more |= !grid.next_page_selector_id.is_empty() || grid.newer_count.unwrap_or(0) > 0;
             grid.selecting = true;
             true
         }
         Some(Kind::Empty(_)) => true,
         Some(Kind::Section(section)) => {
+            *more |= !section.next_page_selector_id.is_empty();
             section.trailing = None;
             section.menu = None;
-            section.blocks.retain_mut(|block| pickable(block, sel, ui));
+            section
+                .blocks
+                .retain_mut(|block| pickable(block, sel, ui, more));
             !section.blocks.is_empty() || !section.next_page_selector_id.is_empty()
         }
         _ => false,

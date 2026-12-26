@@ -195,14 +195,8 @@ impl Ui {
 
     pub fn set_term(&mut self, term: &str) {
         if self.term.trim() != term.trim() {
-            let previous = if self.search_private || term.trim().is_empty() {
-                Vec::new()
-            } else {
-                std::mem::take(&mut self.search_hits)
-            };
             self.clear_search_results();
             self.search_private = false;
-            self.search_hits = previous;
         }
         self.search_open = true;
         term.clone_into(&mut self.term);
@@ -238,9 +232,7 @@ impl Ui {
 
     pub fn begin_search(&mut self, query: &str) {
         if self.search_query != query {
-            let previous = std::mem::take(&mut self.search_hits);
             self.clear_search_results();
-            self.search_hits = previous;
             self.search_query = query.to_owned();
             self.search_applied = query.to_owned();
         }
@@ -453,18 +445,18 @@ impl Ui {
         self.picked.retain(|id| self.listed.contains(id));
     }
 
+    pub(super) fn pick_all_limit(&self) -> Option<usize> {
+        (self.listed.len() > MAX_TARGETS).then_some(MAX_TARGETS)
+    }
+
     pub fn pick_all(&mut self) -> bool {
-        if self.listed_here < self.listed.len() {
-            for id in &self.listed[..self.listed_here] {
-                if self.picked.len() == MAX_TARGETS {
-                    break;
-                }
-                self.picked.insert(id.clone());
+        for id in &self.listed[..self.listed_here] {
+            if self.picked.len() == MAX_TARGETS {
+                break;
             }
-            return self.listed.len() > MAX_TARGETS;
+            self.picked.insert(id.clone());
         }
-        self.picked = self.listed.iter().take(MAX_TARGETS).cloned().collect();
-        self.listed.len() > MAX_TARGETS
+        self.pick_all_limit().is_some()
     }
 
     #[must_use]
@@ -526,6 +518,20 @@ impl Ui {
 mod tests {
     use super::super::selector::{Handler, Sel};
     use super::*;
+
+    #[test]
+    fn selecting_up_to_the_limit_preserves_a_manual_pick_beyond_the_first_batch() {
+        let mut ui = Ui::default();
+        ui.select_mode(true);
+        ui.list((0..=MAX_TARGETS).map(|i| i.to_string()));
+        let last = MAX_TARGETS.to_string();
+        assert_eq!(ui.pick_all_limit(), Some(MAX_TARGETS));
+        assert!(!ui.set_picked(&last, true));
+        assert!(ui.pick_all());
+        assert_eq!(ui.picked_count(), MAX_TARGETS);
+        assert!(ui.is_picked(&last));
+        assert!(!ui.is_picked(&(MAX_TARGETS - 1).to_string()));
+    }
 
     #[test]
     fn selecting_all_across_windows_keeps_manual_picks_at_the_limit() {

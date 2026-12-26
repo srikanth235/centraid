@@ -440,6 +440,92 @@ fn selection(shown: &wire::RoomShown) -> &wire::RoomSelection {
 }
 
 #[test]
+fn a_reminder_selected_from_calendar_shows_actions_and_can_return_to_its_list() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "calendar-reminder-select");
+    let first = add(&handle, json!({"title": "Milk", "due": "2026-11-25"}));
+    add(&handle, json!({"title": "Tea", "due": "2026-11-26"}));
+    let page = open(&handle, "calendar/reminders");
+    let select = format!("task/{first}/menu/select");
+    assert!(rendered(&page).contains(&select));
+    let picked = last(send(&handle, &page, tap(&select)));
+    assert_eq!(selection(&picked).count, 1);
+    assert!(
+        selection(&picked)
+            .actions
+            .iter()
+            .any(|item| item.enabled && item.selector_id == "selection/trash")
+    );
+    let all = last(send(&handle, &picked, tap("selection/all")));
+    assert_eq!(selection(&all).count, 2);
+    let done = last(send(&handle, &all, tap("selection/done")));
+    let room = done.room.expect("the list");
+    assert_eq!(room.key, "calendar/reminders");
+    assert!(!room.selection.is_some_and(|selection| selection.on));
+}
+
+#[test]
+fn today_selects_only_loaded_ids_until_the_last_page_and_undo_restores_the_same_set() {
+    use super::paging::next_page;
+    use super::row_select::select_all_label;
+    use centraid_domain::apps::entity::STARRED;
+    use std::collections::BTreeSet;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "today-loaded-selection");
+    for n in 0..120 {
+        add(
+            &handle,
+            json!({"title": format!("Errand {n}"), "due": "2026-11-26"}),
+        );
+    }
+    let select = || {
+        let page = open(&handle, "reminders/smart/today");
+        last(send(&handle, &page, tap("filter/select")))
+    };
+    let first = select();
+    assert_eq!(select_all_label(&first), "Select loaded items");
+    let loaded: BTreeSet<_> = sections(&first)
+        .into_iter()
+        .flat_map(|section| &section.blocks)
+        .filter_map(row)
+        .map(|row| {
+            row.selector_id
+                .strip_prefix("task/")
+                .expect("a task")
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(loaded.len(), 50);
+    let picked = last(send(&handle, &first, tap("selection/all")));
+    assert_eq!(selection(&picked).count, 50);
+    let starred = last(send(&handle, &picked, tap("selection/star")));
+    let stars = || {
+        read(&handle, &STARRED, &Args::new().text("kind", "task"))
+            .into_iter()
+            .map(|item| item.id)
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(stars(), loaded);
+    assert_eq!(status(&starred).action_selector_id, "status/undo");
+    send(&handle, &starred, tap("status/undo"));
+    assert!(stars().is_empty());
+
+    let mut page = select();
+    for (total, label) in [(100, "Select loaded items"), (120, "Select all")] {
+        page = last(send(
+            &handle,
+            &page,
+            tap(&next_page(&page).expect("next page")),
+        ));
+        assert_eq!(select_all_label(&page), label);
+        page = last(send(&handle, &page, tap("selection/all")));
+        assert_eq!(selection(&page).count, total);
+    }
+    assert!(next_page(&page).is_none());
+}
+
+#[test]
 fn a_list_keeps_visible_subtasks_selected_and_excludes_hidden_completed_ones() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "list-select-children");

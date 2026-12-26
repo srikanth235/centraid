@@ -119,6 +119,8 @@ catalog! {
     plain kit_select = ("Select", "Select");
     plain selection_none = ("Select items", "Select items");
     plain selection_select_all = ("Select all", "Select all");
+    plain selection_select_loaded = ("Select loaded items", "Select loaded items");
+    counted selection_select_up_to = ("Select up to 1", "Select up to {n}");
     plain month_01 = ("January", "January");
     plain month_02 = ("February", "February");
     plain month_03 = ("March", "March");

@@ -3,6 +3,25 @@ use serde_json::json;
 
 use crate::promise_support::{command, last, open, phone, push, rendered, send, tap};
 
+pub(super) fn select_all_label(shown: &wire::RoomShown) -> &str {
+    shown
+        .room
+        .as_ref()
+        .expect("a room")
+        .header
+        .as_ref()
+        .expect("a header")
+        .keys
+        .iter()
+        .filter_map(|key| key.menu.as_ref())
+        .flat_map(|menu| &menu.sections)
+        .flat_map(|section| &section.items)
+        .find(|item| item.selector_id == "selection/all" && item.enabled)
+        .expect("an enabled Select all action")
+        .label
+        .as_str()
+}
+
 #[test]
 fn a_row_menus_select_picks_that_row_on_every_list_page() {
     let dir = tempfile::tempdir().expect("tempdir");

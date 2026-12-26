@@ -598,6 +598,43 @@ fn locker_search_reads_and_selects_only_matching_items() {
 }
 
 #[test]
+fn a_new_search_cannot_select_hits_from_the_previous_query_while_it_waits() {
+    use centraid_screens::room::{Ui, docs, notes, people};
+    use centraid_search::runner::Status;
+
+    for (app, entity, registry) in [
+        ("notes", "note", notes::registry()),
+        ("docs", "document", docs::registry()),
+        ("people", "person", people::registry()),
+    ] {
+        let door = Recorder::default();
+        *door.search_reply.lock().unwrap() = Some(Status::Pending);
+        let mut page = registry.make(app).expect("an app page");
+        let mut ui = Ui::default();
+        ui.set_term("Harbour");
+        ui.begin_search("Harbour");
+        ui.append_search_page(
+            vec![centraid_search::Target {
+                entity: entity.to_owned(),
+                id: "first".to_owned(),
+                title: "Harbour".to_owned(),
+                ..Default::default()
+            }],
+            None,
+        );
+        ui.set_term(" Harbour ");
+        assert_eq!(ui.search_hits().len(), 1);
+        ui.set_term("Lagoon");
+        ui.select_mode(true);
+        page.build(&mut Build::new(&mut ui, &door, 1));
+        assert!(ui.search_pending);
+        assert!(ui.search_hits().is_empty(), "{app}");
+        assert!(!ui.pick_all());
+        assert_eq!(ui.picked_count(), 0, "{app}");
+    }
+}
+
+#[test]
 fn a_search_does_not_load_the_pages_hidden_behind_its_results() {
     use centraid_screens::room::{docs, notes, photos};
     use centraid_search::runner::Status;

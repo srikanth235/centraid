@@ -231,6 +231,10 @@ fn library_drags_only_change_shown_tiles_and_keep_live_picks_across_windows() {
     assert_eq!(selection_count(&picked), selected);
     let older = event(&picked, "photo-grid-scrub", scrub(u32::MAX));
     let visible = tiles(&older);
+    assert_eq!(
+        super::row_select::select_all_label(&older),
+        "Select loaded items"
+    );
     assert!(visible.contains(outside));
     assert!(picks.iter().all(|id| !visible.contains(id)));
     assert_eq!(selection_count(&older), selected);
@@ -849,9 +853,14 @@ fn select_all_in_an_album_uses_loaded_tiles_and_retains_picks_when_paging() {
     assert_eq!(selection_count(&one), 1);
     let all = last(send(&handle, &one, tap("selection/all")));
     assert_eq!(selection_count(&all), 50);
+    assert_eq!(
+        super::row_select::select_all_label(&all),
+        "Select loaded items"
+    );
     let next = super::paging::next_page(&all).expect("one more photo");
     let loaded = last(send(&handle, &all, tap(&next)));
     assert_eq!(selection_count(&loaded), 50);
+    assert_eq!(super::row_select::select_all_label(&loaded), "Select all");
     let all = last(send(&handle, &loaded, tap("selection/all")));
     assert_eq!(selection_count(&all), 51);
     let fewer = last(send(&handle, &all, tap(&first)));
