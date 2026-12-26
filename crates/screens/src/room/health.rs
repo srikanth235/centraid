@@ -2372,6 +2372,16 @@ fn workout_search_unstar(b: &mut Build<'_>, ids: &[String]) -> Option<bool> {
 const FILTER_STARRED: &str = "filter/starred";
 const FILTER_KIND: &str = "filter/kind/";
 
+fn workout_select_menu(sel: &mut Sel) -> wire::RoomMenu {
+    let select = blocks::menu_item(
+        sel,
+        "menu/select",
+        &shared::menu_select(EN),
+        Handler::SelectMode(true),
+    );
+    blocks::menu("menu", vec![blocks::menu_section("", vec![select])], sel)
+}
+
 fn workout_filters(
     b: &mut Build<'_>,
     kinds: &[reads::WorkoutKindRow],
@@ -2593,7 +2603,7 @@ impl RoomScreen for WorkoutsRoom {
             frame
         } else {
             let funnel = blocks::menu("filter/menu", Vec::new(), &mut b.sel);
-            let more = super::money::select_menu(&mut b.sel);
+            let more = workout_select_menu(&mut b.sel);
             let filters = workout_filters(b, &kinds);
             frame
                 .filter(&mut b.sel, funnel, filters, b.ui)

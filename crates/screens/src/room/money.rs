@@ -1211,17 +1211,6 @@ fn first_open(b: &mut Build<'_>) -> wire::RoomBlock {
     )
 }
 
-/// The "…" of a page whose filters have their own key: Select.
-pub(super) fn select_menu(sel: &mut Sel) -> wire::RoomMenu {
-    let select = blocks::menu_item(
-        sel,
-        "menu/select",
-        &shared::menu_select(EN),
-        Handler::SelectMode(true),
-    );
-    blocks::menu("menu", vec![blocks::menu_section("", vec![select])], sel)
-}
-
 fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
     search_view::page(
         b,
@@ -1432,12 +1421,8 @@ impl RoomScreen for ActivityRoom {
         };
 
         let funnel = blocks::menu("money/filter", Vec::new(), &mut b.sel);
-        let mut head = room(wire::RoomKind::AppPlace, MONEY).title(&words::title(EN));
-        if !filtered.is_empty() {
-            let more = select_menu(&mut b.sel);
-            head = head.menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), more);
-        }
-        let mut frame = head
+        let mut frame = room(wire::RoomKind::AppPlace, MONEY)
+            .title(&words::title(EN))
             .filter(&mut b.sel, funnel, filters, b.ui)
             .filter_count(filtered.len(), answer.next.is_some())
             .key(
