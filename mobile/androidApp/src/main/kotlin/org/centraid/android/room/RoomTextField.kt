@@ -163,6 +163,9 @@ internal fun rememberRoomText(selectorId: String, value: String, acceptedSeq: Lo
 private val CAPTURE_CIRCLE = 32.dp
 private val CAPTURE_GAP = 18.dp
 
+// The viewport can resize after focus and the IME inset have already been delivered.
+internal val LocalCaptureHeight = androidx.compose.runtime.compositionLocalOf { 0 }
+
 @Composable
 internal fun captureWords(): Dp = CAPTURE_CIRCLE.grown() + CAPTURE_GAP
 
@@ -197,7 +200,8 @@ internal fun RoomTextField(
     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
     var fieldSize by remember(field.selector_id) { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     val bottomInsetPx = with(LocalDensity.current) { bringIntoViewBottomInset.toPx() }
-    LaunchedEffect(focused, field.note, fieldValue.text.isEmpty(), imeBottom, fieldSize, bottomInsetPx) {
+    val captureHeight = if (field.info_selector_id == "capture/info") LocalCaptureHeight.current else 0
+    LaunchedEffect(focused, field.note, fieldValue.text.isEmpty(), imeBottom, fieldSize, bottomInsetPx, captureHeight) {
         if (focused) {
             androidx.compose.runtime.withFrameNanos { }
             reveal.bringIntoView(

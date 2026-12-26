@@ -427,6 +427,7 @@ private fun RoomStandardLayout(
     val statusTop = WindowInsets.statusBars.getTop(density).toFloat()
     val wash = washTone.tint ?: washTone.wash(centraidDark())
     CompositionLocalProvider(
+        LocalCaptureHeight provides captureHeightPx,
         LocalPhotoScrollAway provides photoAway,
         LocalPhotoScrollDate provides photoDate,
         LocalHeaderGround provides when {
