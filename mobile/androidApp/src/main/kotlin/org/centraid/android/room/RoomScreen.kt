@@ -334,45 +334,32 @@ private fun RoomStandardLayout(
     val photoLibrary = room.ready?.blocks?.firstOrNull()?.photo_grid?.let { it.library && it.viewer == null } == true
     val libraryLine = if (photoLibrary) room.ready?.blocks?.firstNotNullOfOrNull { it.banner } else null
     val blocks = room.ready?.blocks.orEmpty()
-    val noteSections = remember(room.key, blocks) {
-        if (room.key == "notes") blocks.mapNotNull { it.section }.filter { section ->
-            section.selector_id in setOf("section/starred", "section/notes", "section/starters") &&
-                section.blocks.isNotEmpty() && section.blocks.all { it.row != null }
-        } else emptyList()
+    val docColumns = if (rememberLargestText()) 1 else DOC_COLUMNS
+    // A saved fraction of an entire section needs its original height. New rows have their own anchors.
+    val wholeSectionAnchor = room.restore?.takeIf { it.anchor_fraction_milli > 0 }?.anchor_selector_id
+    val items = remember(blocks, libraryLine, docColumns, wholeSectionAnchor) {
+        val content = if (libraryLine != null) blocks.filter { it.banner == null } else blocks
+        roomListItems(content, docColumns, wholeSectionAnchor)
     }
-    val noteRows = remember(noteSections) {
-        buildMap {
-            noteSections.forEach { section ->
-                section.blocks.forEach { child -> put(child.selectorIdOf(), section) }
-            }
-        }
-    }
-    val readyBlocks = remember(blocks, libraryLine, noteSections) {
-        when {
-            libraryLine != null -> blocks.filter { it.banner == null }
-            noteSections.isEmpty() -> blocks
-            else -> blocks.flatMap { block ->
-                val section = block.section
-                if (section == null || section !in noteSections) listOf(block)
-                else listOf(block.copy(section = section.copy(blocks = emptyList(), next_page_selector_id = ""))) + section.blocks
-            }
-        }
-    }
+    val readyBlocks = remember(items) { items.map { it.block } }
     val introPage = readyBlocks.singleOrNull()?.intro != null
-    val capturing = readyBlocks.any { top ->
-        top.section?.blocks?.any { it.form?.fields?.firstOrNull()?.info_selector_id == "capture/info" } == true ||
-            top.form?.fields?.firstOrNull()?.info_selector_id == "capture/info"
+    val capturing = remember(blocks) {
+        blocks.any { top ->
+            top.section?.blocks?.any { it.form?.fields?.firstOrNull()?.info_selector_id == "capture/info" } == true ||
+                top.form?.fields?.firstOrNull()?.info_selector_id == "capture/info"
+        }
     }
     val hasWidgets = remember(readyBlocks) { readyBlocks.any { it.widgets != null } }
     val search = room.search?.takeIf { it.open_ }
     val recents = search?.recent.orEmpty()
     val containers = search?.containers.orEmpty()
     val ask = search?.ask
-    val anchors = remember(recents, containers, readyBlocks, ask?.selector_id) {
+    val anchors = remember(recents, containers, items, ask?.selector_id) {
         buildList {
             recents.mapTo(this) { it.selector_id }
             containers.mapTo(this) { it.selector_id }
-            readyBlocks.mapTo(this) { it.selectorIdOf() }
+            val used = toHashSet()
+            items.mapTo(this) { item -> item.anchor.takeIf(used::add).orEmpty() }
             ask?.let { add(it.selector_id) }
         }
     }
@@ -398,11 +385,11 @@ private fun RoomStandardLayout(
     LaunchedEffect(room.restore, anchors) {
         val place = room.restore ?: return@LaunchedEffect
         if (place.anchor_selector_id.isEmpty()) return@LaunchedEffect
-        val index = anchors.indexOf(place.anchor_selector_id)
+        val index = roomAnchorIndex(place.anchor_selector_id, anchors, items, recents.size + containers.size)
         if (index >= 0) {
             listState.scrollToItem(index)
             if (place.anchor_fraction_milli > 0) {
-                val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == place.anchor_selector_id }
+                val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
                 if (item != null) {
                     val offset = item.size.toLong() * place.anchor_fraction_milli.coerceAtMost(999) / 1000
                     listState.scrollToItem(index, offset.toInt())
@@ -418,6 +405,9 @@ private fun RoomStandardLayout(
             val selector = anchors.getOrNull(index)?.takeIf(String::isNotEmpty) ?: return@snapshotFlow null
             val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index && it.key == selector }
                 ?: return@snapshotFlow null
+            // A fractional heading position must not be mistaken for a saved whole-section fraction.
+            val entry = items.getOrNull(index - recents.size - containers.size)
+            if (entry?.group != null && entry.block.section != null) return@snapshotFlow selector to 0
             val offset = listState.firstVisibleItemScrollOffset.coerceIn(0, item.size)
             val fraction = offset.toLong() * 1000 / item.size.coerceAtLeast(1)
             selector to fraction.coerceAtMost(999).toInt()
@@ -551,9 +541,10 @@ private fun RoomStandardLayout(
                         }
                         itemsIndexed(
                             readyBlocks,
-                            key = { idx, block -> anchors[recents.size + containers.size + idx].ifEmpty { "block-$idx" } },
-                            contentType = { _, block ->
+                            key = { idx, _ -> anchors[recents.size + containers.size + idx].ifEmpty { idx } },
+                            contentType = { idx, block ->
                                 when {
+                                    items[idx].cards.isNotEmpty() -> "doc-cards"
                                     block.row != null -> "row"
                                     block.section != null -> "section"
                                     block.prose != null -> "prose"
@@ -564,15 +555,9 @@ private fun RoomStandardLayout(
                             val prose = block.prose
                             val row = block.row
                             val after = readyBlocks.getOrNull(index + 1)?.facts
-                            val noteSection = row?.let { noteRows[it.selector_id] }
-                            if (row != null && noteSection != null) {
-                                val last = noteSection.blocks.last().row?.selector_id == row.selector_id
-                                Column(Modifier.padding(horizontal = KitGeometry.GUTTER).padding(bottom = if (last) 8.dp else GROUP_GAP)) {
-                                    GroupedRow(first = noteSection.blocks.first().row?.selector_id == row.selector_id, last = last) {
-                                        RoomRowBlock(row, onTap, hairline = false)
-                                    }
-                                    if (last) NextPageFoot(noteSection.next_page_selector_id, noteSection.next_page_failed, onTap)
-                                }
+                            val item = items[index]
+                            if (item.group != null) {
+                                RoomSectionItem(item, docColumns, onTap, onChange)
                             } else if (block.section?.pinned == true || (block.facts != null && readyBlocks.getOrNull(index - 1)?.hero?.carded == true)) {
                                 // Drawn at the foot, or inside the card of the head above it.
                             } else if (block.hero?.carded == true) {
@@ -612,9 +597,7 @@ private fun RoomStandardLayout(
                                     block,
                                     onTap = onTap,
                                     onChange = onChange,
-                                    modifier = if (noteSections.isNotEmpty() && block.section != null) {
-                                        Modifier
-                                    } else if (introPage || (photoLibrary && index == 0)) {
+                                    modifier = if (introPage || (photoLibrary && index == 0)) {
                                         Modifier.fillParentMaxHeight()
                                     } else {
                                         Modifier.padding(bottom = 8.dp)
@@ -1616,20 +1599,6 @@ private fun SelectionVerb(action: RoomMenuItem, onTap: (String) -> Unit, modifie
             modifier = Modifier.padding(top = BandPolicy.BAND_LABEL_GAP.dp),
         )
     }
-}
-
-private fun RoomBlock.selectorIdOf(): String = when {
-    section != null -> section!!.selector_id
-    row != null -> row!!.selector_id
-    choice != null -> choice!!.selector_id
-    figure != null -> figure!!.selector_id
-    media != null -> media!!.selector_id
-    menu != null -> menu!!.selector_id
-    earlier_versions != null -> earlier_versions!!.selector_id
-    origin != null -> origin!!.selector_id
-    note_editor != null -> note_editor!!.selector_id
-    chart != null -> chart!!.selector_id
-    else -> ""
 }
 
 /** People's A to Z: a letter per section down the trailing edge; a tap or a drag scrolls to it. */

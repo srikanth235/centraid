@@ -581,6 +581,15 @@ private fun RoomCardSectionBlock(
     }
 }
 
+private val noteListSections = setOf("section/starred", "section/notes", "section/starters")
+
+@Composable
+internal fun RoomSection.verticalInset(): Dp {
+    val noteList = LocalAppAccentId.current.removePrefix("app.") == "notes" &&
+        selector_id in noteListSections
+    return if (noteList || hue_key.isNotEmpty()) 0.dp else 6.dp
+}
+
 @Composable
 internal fun RoomSectionBlock(
     section: RoomSection,
@@ -589,19 +598,21 @@ internal fun RoomSectionBlock(
     modifier: Modifier = Modifier,
     onCanvas: (RoomCanvasEvent) -> Unit = {},
     bringIntoViewBottomInset: Dp = 0.dp,
+    headingOnly: Boolean = false,
 ) {
-    val noteList = LocalAppAccentId.current.removePrefix("app.") == "notes" &&
-        section.selector_id in setOf("section/starred", "section/notes", "section/starters")
     if (section.style == RoomSectionStyle.ROOM_SECTION_STYLE_CARD) {
         RoomCardSectionBlock(section, onTap, onChange, modifier, onCanvas, bringIntoViewBottomInset)
         return
     }
+    val inset = section.verticalInset()
     Column(
         modifier
             .fillMaxWidth()
             .padding(
-                horizontal = KitGeometry.GUTTER,
-                vertical = if (noteList || section.hue_key.isNotEmpty()) 0.dp else 6.dp,
+                start = KitGeometry.GUTTER,
+                end = KitGeometry.GUTTER,
+                top = inset,
+                bottom = if (headingOnly) 0.dp else inset,
             )
             .then(
                 if (section.style == RoomSectionStyle.ROOM_SECTION_STYLE_TITLE && section.heading.isNotEmpty())
@@ -700,6 +711,7 @@ internal fun RoomSectionBlock(
                 }
             }
         }
+        if (headingOnly) return@Column
         // THE INLINE ADD ROW is the list's last row, drawn in the list's own card.
         val addRow = section.blocks.lastOrNull()?.form?.takeIf { it.fields.firstOrNull()?.info_selector_id == "capture/info" }
         val listed = if (addRow != null) section.blocks.dropLast(1) else section.blocks

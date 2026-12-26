@@ -165,11 +165,12 @@ internal val LocalRoomPhotoContentResolver = staticCompositionLocalOf {
 /** The file a room's thumb names, resolved through the room's content door; null until it comes. */
 @Composable
 internal fun rememberResolvedPath(ref: String?): String? {
+    val wanted = ref?.takeIf(::shouldResolvePhotoReference) ?: return null
     val resolver = LocalRoomPhotoContentResolver.current
-    val wanted = ref?.takeIf(::shouldResolvePhotoReference)
+    if (resolver.scopeKey.isEmpty()) return null
     var path by remember(resolver.scopeKey, wanted) { mutableStateOf<String?>(null) }
     LaunchedEffect(resolver.scopeKey, wanted) {
-        if (resolver.scopeKey.isNotEmpty() && wanted != null) path = resolver.resolve(listOf(wanted))[wanted]
+        path = resolver.resolve(listOf(wanted))[wanted]
     }
     return path
 }
