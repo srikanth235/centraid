@@ -1970,6 +1970,8 @@ struct RoomChoiceBlock: View {
     private var margin: CGFloat { inCard ? 0 : CentraidGeometry.pageMargin }
 
     @State private var seq: UInt64 = 0
+    @State private var menuOpen = false
+    @State private var menuAbove = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -2000,14 +2002,8 @@ struct RoomChoiceBlock: View {
 
             case .menu:
                 let current = choice.options.first(where: \.selected)?.label ?? ""
-                Menu {
-                    ForEach(choice.options, id: \.id) { option in
-                        Toggle(
-                            isOn: Binding(get: { option.selected }, set: { _ in pick(option.id) })
-                        ) {
-                            Text(option.label)
-                        }
-                    }
+                Button {
+                    menuOpen = true
                 } label: {
                     HStack(spacing: choice.hasMark ? 12 : 8) {
                         if choice.hasMark {
@@ -2026,6 +2022,18 @@ struct RoomChoiceBlock: View {
                                 .foregroundStyle(Surface.meta)
                         }
                         CentraidIconView(iconKey: "ChevronsUpDown", tint: Surface.meta, size: 14)
+                            .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .onGeometryChange(for: Bool.self) { icon in
+                                guard let viewport = icon.bounds(of: .scrollView) else { return false }
+                                return viewport.midY < icon.size.height / 2
+                            } action: { menuAbove = $0 }
+                            .popover(isPresented: $menuOpen, arrowEdge: menuAbove ? .bottom : .top) {
+                                KitMenuList(menu: optionsMenu) { item in
+                                    if !choice.multiple { menuOpen = false }
+                                    pick(item.selectorID)
+                                }
+                                .presentationCompactAdaptation(.popover)
+                            }
                     }
                     .padding(.horizontal, inCard ? 0 : (choice.hasMark ? 14 : 16))
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
@@ -2033,6 +2041,8 @@ struct RoomChoiceBlock: View {
                     .padding(.horizontal, inCard ? 0 : 16)
                     .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel([choice.label, current].filter { !$0.isEmpty }.joined(separator: ", "))
                 .accessibilityIdentifier(choice.selectorID)
 
             case .link:
@@ -2169,6 +2179,22 @@ struct RoomChoiceBlock: View {
         dynamicTypeSize >= Theme.reflowSize
             ? [GridItem(.adaptive(minimum: 52), spacing: 4)]
             : Array(repeating: GridItem(.flexible(minimum: 40), spacing: 0), count: 8)
+    }
+
+    private var optionsMenu: Centraid_Core_V1_RoomMenu {
+        .with { menu in
+            menu.selectorID = choice.selectorID
+            menu.sections = [.with { section in
+                section.items = choice.options.map { option in
+                    .with { item in
+                        item.selectorID = option.id
+                        item.label = option.label
+                        item.checked = option.selected
+                        item.enabled = true
+                    }
+                }
+            }]
+        }
     }
 
     private func pick(_ optionID: String) {

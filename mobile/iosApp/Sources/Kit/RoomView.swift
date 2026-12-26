@@ -1424,12 +1424,13 @@ struct RoomFilterButton: View {
         .accessibilityValue(filter.filtering ? filter.chip.label : "")
     }
 
-    /// The headings Rust wrote for the menu and the sheet ("Filter, Sort"); the kit's word when there are none.
     var filterAccessibilityLabel: String {
         let headings = (filter.hasFilters ? [filter.filters.title] : [])
             + filter.menu.sections.map(\.heading)
         let named = headings.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        return named.isEmpty ? KitWords.FILTER : named.joined(separator: ", ")
+        let label = named.isEmpty ? KitWords.FILTER : named.joined(separator: ", ")
+        guard let first = filter.menu.sections.first?.items.first, first.selectorID == "filter/select" else { return label }
+        return "\(first.label), \(label)"
     }
 }
 

@@ -69,6 +69,22 @@ final class RoomHeaderControlsTests: XCTestCase {
         assertTarget(size(button), "Room filter button")
     }
 
+    func testFilterButtonAnnouncesSelectionBeforeTheMenuOrSheetHeading() {
+        var filter = Centraid_Core_V1_RoomFilterMenu()
+        let select = Centraid_Core_V1_RoomMenuItem.with {
+            $0.selectorID = "filter/select"
+            $0.label = "Select"
+        }
+        filter.menu.sections = [
+            .with { $0.items = [select] },
+            .with { $0.heading = "Show" },
+        ]
+        XCTAssertEqual(RoomFilterButton(filter: filter, onTap: { _ in }).filterAccessibilityLabel, "Select, Show")
+        filter.menu.sections.removeLast()
+        filter.filters.title = "Filter"
+        XCTAssertEqual(RoomFilterButton(filter: filter, onTap: { _ in }).filterAccessibilityLabel, "Select, Filter")
+    }
+
     func testRoomBandMorePrefersItsMenuToItsAnchor() {
         let band = Centraid_Core_V1_RoomBand.with { band in
             band.moreSelectorID = "band/more"

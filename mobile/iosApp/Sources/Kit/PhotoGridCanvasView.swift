@@ -428,7 +428,8 @@ struct PhotoGridCanvasView: View {
                                 imageLocation: imageLocation(for: item.tile.thumb.ref),
                                 places: nil,
                                 selecting: grid.selecting,
-                                onTap: callbacks.tap
+                                onTap: callbacks.tap,
+                                onSelect: selectAction(for: item.tile)
                             )
                         }
                     }
@@ -513,7 +514,8 @@ struct PhotoGridCanvasView: View {
                         imageLocation: imageLocation(for: item.tile.thumb.ref),
                         places: grid.selecting ? places : nil,
                         selecting: grid.selecting,
-                        onTap: callbacks.tap
+                        onTap: callbacks.tap,
+                        onSelect: selectAction(for: item.tile)
                     )
                 }
             }
@@ -533,16 +535,25 @@ struct PhotoGridCanvasView: View {
         .id(row.id)
     }
 
+    @ViewBuilder private var gridRows: some View {
+        if grid.library, !grid.nextPageFailed.isEmpty {
+            NextPageFailed(selectorID: grid.nextPageSelectorID, failed: grid.nextPageFailed, onTap: callbacks.tap)
+        }
+        ForEach(window.rows) { row in
+            photoRow(row)
+        }
+        if !grid.library {
+            NextPageFoot(selectorID: grid.nextPageSelectorID, failed: grid.nextPageFailed, onTap: callbacks.tap)
+        }
+    }
+
     private func scrollContent(height: CGFloat) -> some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            if grid.library, !grid.nextPageFailed.isEmpty {
-                NextPageFailed(selectorID: grid.nextPageSelectorID, failed: grid.nextPageFailed, onTap: callbacks.tap)
-            }
-            ForEach(window.rows) { row in
-                photoRow(row)
-            }
-            if !grid.library {
-                NextPageFoot(selectorID: grid.nextPageSelectorID, failed: grid.nextPageFailed, onTap: callbacks.tap)
+        Group {
+            if grid.library, window.zoom == .months || window.zoom == .years,
+               !window.windowed, grid.nextPageSelectorID.isEmpty, window.loaded.count <= 50 {
+                VStack(alignment: .leading, spacing: 0) { gridRows }
+            } else {
+                LazyVStack(alignment: .leading, spacing: 0) { gridRows }
             }
         }
         .padding(.top, window.leadingHeight)
@@ -789,12 +800,19 @@ struct PhotoGridCanvasView: View {
             }
     }
 
-    private func emitRun(_ ids: [String], picked: Bool) {
+    private func selectAction(for tile: Centraid_Core_V1_RoomPhotoTile) -> (() -> Void)? {
+        guard !grid.selecting, !grid.selectSelectorID.isEmpty,
+              !tile.existing, !tile.selectorID.isEmpty, !tile.thumb.ref.isEmpty
+        else { return nil }
+        return { emitRun([tile.thumb.ref], picked: true, selector: grid.selectSelectorID) }
+    }
+
+    private func emitRun(_ ids: [String], picked: Bool, selector: String = "photo-grid-run") {
         var picks = Centraid_Core_V1_RoomPhotoRunPicked()
         picks.photoIds = ids
         picks.picked = picked
         var event = Centraid_Core_V1_RoomCanvasEvent()
-        event.selectorID = "photo-grid-run"
+        event.selectorID = selector
         event.kind = .photoRun(picks)
         callbacks.canvas(event)
     }
@@ -815,6 +833,7 @@ private struct PhotoTileView: View {
     let places: PhotoTilePlaces?
     let selecting: Bool
     let onTap: (String) -> Void
+    let onSelect: (() -> Void)?
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
@@ -824,7 +843,14 @@ private struct PhotoTileView: View {
 
     private var mark: PickMark { PhotoGridMath.pickMark(selecting: selecting, selected: tile.selected, existing: tile.existing) }
 
+    private func activate() {
+        if !tile.selectorID.isEmpty, !tile.existing {
+            onTap(tile.selectorID)
+        }
+    }
+
     var body: some View {
+        let press = onSelect == nil ? nil : LongPressGesture().sequenced(before: DragGesture(minimumDistance: 0))
         ZStack {
             Surface.fill
             if let imageLocation {
@@ -904,17 +930,22 @@ private struct PhotoTileView: View {
         .contentShape(Rectangle())
         // Not a button: one also fires when a drag that began on it ends near it, which took the first
         // photo of a run out again.
-        .onTapGesture {
-            if !tile.selectorID.isEmpty, !tile.existing {
-                onTap(tile.selectorID)
+        .gesture(press.exclusively(before: TapGesture()).onEnded { gesture in
+            switch gesture {
+            case .first: onSelect?()
+            case .second: activate()
             }
-        }
+        })
         .background {
             if let places { PhotoPlaceView.Tile(ref: tile.thumb.ref, places: places) }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenLabel)
         .accessibilityAddTraits(tile.selected ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityAction(.default, activate)
+        .accessibilityActions {
+            if let onSelect { Button(KitWords.SELECT, action: onSelect) }
+        }
         .modifier(OptionalIdentifier(identifier: tile.selectorID))
     }
 
