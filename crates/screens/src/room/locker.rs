@@ -2,6 +2,7 @@ use super::mint_uuid_v7;
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, locker as reads};
 use centraid_domain::read::{Answer, Args};
+use centraid_vault::model::fold_label;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
@@ -2632,7 +2633,7 @@ impl LockerItemForm {
             .unwrap_or_default()
             .split(',')
             .map(str::trim)
-            .filter(|tag| !tag.is_empty() && seen.insert(tag.to_ascii_lowercase()))
+            .filter(|tag| !tag.is_empty() && seen.insert(fold_label(tag)))
             .map(str::to_owned)
             .collect()
     }
@@ -2747,20 +2748,16 @@ impl LockerItemForm {
             return Ok(());
         }
         let typed = Self::typed_tags(e);
-        let was: BTreeSet<_> = self
-            .tags
-            .iter()
-            .map(|tag| tag.to_ascii_lowercase())
-            .collect();
-        let now: BTreeSet<_> = typed.iter().map(|tag| tag.to_ascii_lowercase()).collect();
+        let was: BTreeSet<_> = self.tags.iter().map(|tag| fold_label(tag)).collect();
+        let now: BTreeSet<_> = typed.iter().map(|tag| fold_label(tag)).collect();
         let added = typed
             .iter()
-            .filter(|tag| !was.contains(&tag.to_ascii_lowercase()))
+            .filter(|tag| !was.contains(&fold_label(tag)))
             .map(|tag| ("tag.add", tag));
         let removed = self
             .tags
             .iter()
-            .filter(|had| !now.contains(&had.to_ascii_lowercase()))
+            .filter(|had| !now.contains(&fold_label(had)))
             .map(|tag| ("tag.remove", tag));
         for (verb, label) in added.chain(removed) {
             e.door

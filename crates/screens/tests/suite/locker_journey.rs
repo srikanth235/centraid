@@ -728,3 +728,45 @@ fn editing_the_title_or_a_single_tag_keeps_an_oversized_existing_locker_tag_set(
     let after = text(&open(&handle, &route, false));
     assert!(after.contains(&tags.join(" · ")));
 }
+
+#[test]
+fn equivalent_locker_tag_spellings_keep_the_same_assignments() {
+    use super::room_support::change_text;
+    use centraid_domain::{apps::locker::ITEM_TAGS, read::Args};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-equivalent");
+    handle.locker_unlock().expect("unlock to seed");
+    add_login(
+        &handle,
+        ITEM,
+        "Private item",
+        &field_id_of(ITEM, "password"),
+        SECRET,
+    );
+    open(&handle, "locker", true);
+    let edit = format!("locker/item/{ITEM}/edit");
+    let save = |labels: &str| {
+        let editor = open(&handle, &edit, false);
+        assert!(editor.room.as_ref().expect("editor").secure);
+        change_text(&handle, editor.instance, "field/tags", labels);
+        tap(&handle, editor.instance, "form/save");
+        reader(&handle)
+            .run(&ITEM_TAGS, &Args::new().text("id", ITEM))
+            .expect("item tags")
+            .rows
+    };
+    let original = save("A-B, Café");
+    assert_eq!(original.len(), 2);
+    assert_eq!(save("A_B, Café"), original);
+    assert_eq!(save("A-B, CAFE\u{301}"), original);
+    assert_eq!(save("a b, A_B, ＣＡＦＥ, Café"), original);
+    let changed = save("A_B, a-b, Archive");
+    assert_eq!(changed.len(), 2);
+    assert!(
+        changed
+            .iter()
+            .any(|tag| tag.title == "A-B" && original.contains(tag))
+    );
+    assert!(changed.iter().any(|tag| tag.title == "Archive"));
+}
