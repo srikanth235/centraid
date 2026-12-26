@@ -248,3 +248,26 @@ fn a_notes_first_version_says_nothing_about_a_version_before_it() {
     let first = page(&first.to_string());
     assert!(first.contains("11th") && !first.contains(marks), "{first}");
 }
+
+#[test]
+fn a_history_longer_than_fifty_keeps_the_current_state_and_fifty_earlier_versions() {
+    let phone = Phone::new("long-history");
+    let note = phone.made("note.create", json!({"title":"Harbour","body":"Before"}));
+    for i in 1..=56 {
+        phone.clock.advance_ms(A_SITTING);
+        phone.save("note.edit", json!({"id":note,"body":format!("Entry {i}")}));
+    }
+    let key = format!("notes/note/{note}");
+    let history = rendered(&push(&phone.handle, &format!("{key}/versions")));
+    assert_eq!(history.matches("row #version/").count(), 51);
+    assert!(history.contains("#version/current"));
+    let recent = read(
+        &phone.handle,
+        &EARLIER_VERSIONS,
+        &Args::new().text("id", &note),
+    );
+    assert_eq!(recent.len(), 50);
+    for row in recent {
+        assert!(history.contains(&format!("#version/{} ", row.seq)));
+    }
+}

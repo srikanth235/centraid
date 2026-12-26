@@ -589,3 +589,50 @@ fn today_selects_completed_rows_and_never_selects_filtered_out_tasks() {
     ));
     assert_eq!(selection(&picked).count, 1);
 }
+
+#[test]
+fn a_list_and_task_show_the_same_subtasks_across_pages() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "many-subtasks");
+    let home = list(&handle, "Shopping");
+    let parent = add(&handle, json!({"title":"Market","parent_id":home}));
+    for i in 0..201 {
+        add(
+            &handle,
+            json!({"title":format!("Item {i:03}"),"parent_id":parent}),
+        );
+    }
+    let list = open(&handle, &format!("reminders/list/{home}"));
+    let task = open(&handle, &format!("reminders/task/{parent}"));
+    for page in [&list, &task] {
+        let body = rendered(page);
+        for i in 0..201 {
+            assert!(
+                body.contains(&format!("Item {i:03}")),
+                "missing subtask {i}"
+            );
+        }
+    }
+}
+
+#[test]
+fn more_than_a_hundred_tags_in_one_batch_leave_every_reminder_in_today() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "many-task-tags");
+    let ids: Vec<_> = (0..10)
+        .map(|i| {
+            add(
+                &handle,
+                json!({"title":format!("Parcel {i}"),"due":"2026-11-26"}),
+            )
+        })
+        .collect();
+    for i in 0..11 {
+        let label = format!("Group{i}");
+        command(&handle, "tag.add", json!({"ids":ids,"label":label}), &label);
+    }
+    let today = rendered(&open(&handle, "reminders/smart/today"));
+    for id in ids {
+        assert!(today.contains(&format!("row #task/{id} ")));
+    }
+}

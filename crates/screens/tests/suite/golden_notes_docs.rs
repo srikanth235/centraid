@@ -536,6 +536,38 @@ fn note_rich_links_distinguish_live_missing_and_trashed_targets() {
 }
 
 #[test]
+fn imported_text_opens_with_its_words_and_an_unavailable_body_cannot_replace_the_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "document-text-open");
+    let id = doc_with_bytes(&handle, "Contents.txt", "words");
+    let page = open(&handle, &format!("docs/doc/{id}"));
+    assert!(rendered(&page).contains("Passport"));
+    let edited = last(send(&handle, &page, tap("header/menu/edit")));
+    assert!(rendered(&edited).contains("Charger"));
+
+    for (key, bytes) in [
+        ("legacy", b"Unreadable original".to_vec()),
+        ("long", b"Large file\n".repeat(7000)),
+    ] {
+        let blob = stage_bytes(&handle, "text/plain", &bytes);
+        let mut input = json!({"title":key,"blob":blob.content_hash,"size":blob.byte_size,"media_type":"text/plain"});
+        if key == "legacy" {
+            input["text"] = json!("");
+        }
+        let added = command(&handle, "document.add", input, key);
+        let id = added["id"].as_str().expect("document");
+        for suffix in ["", "/edit"] {
+            let view = rendered(&open(&handle, &format!("docs/doc/{id}{suffix}")));
+            assert!(view.contains("doc/open"), "{view}");
+            assert!(
+                !view.contains("header/menu/edit") && !view.contains("body/open"),
+                "{view}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_document_can_be_tagged_from_its_menu_and_its_tile_says_date_and_size() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "docs-tag");
@@ -1037,4 +1069,182 @@ fn note_editor(shown: &wire::RoomShown) -> &wire::RoomNoteEditor {
             _ => None,
         })
         .expect("editor")
+}
+
+#[test]
+fn a_note_and_its_attachments_page_both_show_files_beyond_the_first_fifty() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "note-asset-pages");
+    let id = command(
+        &handle,
+        "note.create",
+        json!({"title":"Charts","body":"At sea"}),
+        "new-note",
+    )["id"]
+        .as_str()
+        .expect("note")
+        .to_owned();
+    let bytes = stage_bytes(&handle, "text/plain", b"Compass directions");
+    for index in 0..51 {
+        let name = format!("Points {index:02}.txt");
+        command(
+            &handle,
+            "note.asset_add",
+            json!({
+                "id":id,
+                "name":name,
+                "blob":bytes.content_hash,
+                "media_type":"text/plain"
+            }),
+            &name,
+        );
+    }
+    for key in [
+        format!("notes/note/{id}"),
+        format!("notes/note/{id}/attachments"),
+    ] {
+        let shown = rendered(&open(&handle, &key));
+        let first = shown.find("Points 00").expect("the first file");
+        let last = shown.find("Points 50").expect("the last file");
+        assert!(first < last, "{key}");
+    }
+}
+
+#[test]
+fn inline_and_list_note_files_open_the_owned_bytes_and_handle_preview_results() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "note-file-open");
+    let note = command(
+        &handle,
+        "note.create",
+        json!({"title":"Charts","body":"Anchor"}),
+        "note",
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let add = |name: &str, media: &str, bytes: &[u8]| {
+        let staged = stage_bytes(&handle, media, bytes);
+        let added = command(
+            &handle,
+            "note.asset_add",
+            json!({"id":note,"name":name,"media_type":media,"blob":staged.content_hash}),
+            name,
+        );
+        (
+            added["asset_id"].as_str().unwrap().to_owned(),
+            staged.content_hash,
+        )
+    };
+    let (file, text) = add("File 050.txt", "text/plain", b"Compass directions");
+    let (_, pdf) = add("Map.pdf", "application/pdf", b"%PDF-1.4");
+    let (_, image) = add("Coast.png", "image/png", b"\x89PNG\r\n\x1a\n");
+    add("Chart.zip", "application/zip", b"PK\x03\x04");
+    let key = format!("notes/note/{note}");
+    let inline = open(&handle, &key);
+    let media = &note_editor(&inline).assets;
+    assert_eq!(media.len(), 4);
+    let thumb = |index: usize| media[index].thumb.as_ref().expect("thumbnail");
+    assert_eq!(thumb(0).content_hash, text);
+    assert_eq!(thumb(0).media_type, "text/plain");
+    assert!(thumb(0).r#ref.is_empty());
+    assert_eq!(thumb(1).content_hash, pdf);
+    assert_eq!(thumb(1).media_type, "application/pdf");
+    assert!(thumb(1).r#ref.is_empty());
+    assert_eq!(thumb(2).r#ref, image);
+    assert!(thumb(3).r#ref.is_empty() && thumb(3).content_hash.is_empty());
+    for (route, selector, cancelled) in [
+        (key.clone(), format!("asset/{file}"), true),
+        (format!("{key}/attachments"), format!("att/{file}"), false),
+    ] {
+        let page = open(&handle, &route);
+        let reply = send(&handle, &page, tap(&selector));
+        assert_eq!(reply.effects.len(), 1);
+        let effect = &reply.effects[0];
+        let Some(wire::shell_effect::Kind::PreviewFile(preview)) = &effect.kind else {
+            panic!("file preview")
+        };
+        assert_eq!(preview.name, "File 050.txt");
+        assert_eq!(preview.media_type, "text/plain");
+        assert_eq!(std::fs::read(&preview.path).unwrap(), b"Compass directions");
+        let answer = send(
+            &handle,
+            &page,
+            wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+                effect_id: effect.effect_id,
+                outcome: Some(wire::shell_effect_result::Outcome::Failed(
+                    wire::ShellFailed {
+                        cancelled,
+                        ..Default::default()
+                    },
+                )),
+            }),
+        );
+        assert!(answer.effects.is_empty());
+        assert_eq!(status_sentence(&answer).is_empty(), cancelled);
+    }
+}
+
+#[test]
+fn note_files_must_still_belong_to_the_open_live_note() {
+    use centraid_domain::apps::notes;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "note-file-owner");
+    let create = |name: &str| {
+        command(
+            &handle,
+            "note.create",
+            json!({"title":name,"body":"Anchor"}),
+            name,
+        )["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let note = create("East");
+    let other = create("West");
+    let staged = stage_bytes(&handle, "text/plain", b"Directions");
+    let file = command(
+        &handle,
+        "note.asset_add",
+        json!({"id":note,"name":"Wind.txt","media_type":"text/plain","blob":staged.content_hash}),
+        "file",
+    )["asset_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let assets = |owner: &str| {
+        read(
+            &handle,
+            &notes::ASSET,
+            &Args::new().text("id", owner).text("asset", &file),
+        )
+    };
+    assert_eq!(assets(&note).len(), 1);
+    assert!(assets(&other).is_empty());
+    let key = format!("notes/note/{note}");
+    let page = open(&handle, &key);
+    command(&handle, "entity.trash", json!({"ids":[note]}), "trash");
+    assert!(assets(&note).is_empty());
+    assert!(read(&handle, &notes::ASSETS, &Args::new().text("id", &note)).is_empty());
+    assert!(
+        send(&handle, &page, tap(&format!("asset/{file}")))
+            .effects
+            .is_empty()
+    );
+    command(&handle, "entity.restore", json!({"id":note}), "restore");
+    let sheet = open(&handle, &format!("{key}/attachments"));
+    assert_eq!(assets(&note).len(), 1);
+    command(
+        &handle,
+        "note.asset_remove",
+        json!({"id":note,"asset_id":file}),
+        "remove",
+    );
+    assert!(
+        send(&handle, &sheet, tap(&format!("att/{file}")))
+            .effects
+            .is_empty()
+    );
+    assert!(assets(&note).is_empty());
 }

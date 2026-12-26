@@ -2974,11 +2974,10 @@ impl RoomScreen for WorkoutDetailRoom {
         }
 
         let attachment_rows = b
-            .run(
+            .all(
                 &entity_reads::ATTACHMENTS,
                 &Args::new().text("id", &self.id),
             )
-            .map(|answer| answer.rows)
             .unwrap_or_default()
             .iter()
             .map(|a| {

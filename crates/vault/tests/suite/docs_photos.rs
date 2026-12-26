@@ -339,6 +339,46 @@ fn the_words_a_phone_read_out_of_a_file_are_what_it_is_found_by() {
 }
 
 #[test]
+fn a_new_text_import_is_searchable_through_the_last_word_and_keeps_explicit_extraction() {
+    let w = world("dp_import_search");
+    let store = w.vault().blobs().expect("store");
+    let body = format!("Jasmine {} Nightfall", "a page of notes ".repeat(9_000));
+    let add = |title: &str, bytes: &[u8], kind: &str, text: Option<&str>| {
+        let hash = store.put(bytes).expect("stored");
+        let mut input = json!({"title":title,"blob":hash,"size":bytes.len(),"media_type":kind});
+        if let Some(text) = text {
+            input["text"] = json!(text);
+        }
+        id_of(&w.ok("document.add", input))
+    };
+    let long = add("Itinerary", body.as_bytes(), "text/plain", None);
+    for word in ["Jasmine", "Nightfall"] {
+        assert_eq!(hits(&w, word, &long), 1);
+    }
+    let md = add(
+        "Packing",
+        "# 帆船\nMarigold".as_bytes(),
+        "text/markdown",
+        None,
+    );
+    assert_eq!(hits(&w, "Marigold", &md), 1);
+    let raw = b"Seawater";
+    let supplied = add("Report", raw, "text/plain", Some("Tidepool"));
+    let duplicate = add("Copy", raw, "text/plain", None);
+    for id in [supplied, duplicate] {
+        assert_eq!(hits(&w, "Tidepool", &id), 1);
+        assert_eq!(hits(&w, "Seawater", &id), 0);
+    }
+    let binary = add("Binary", b"Storm\0warning", "text/plain", None);
+    assert_eq!(hits(&w, "Storm", &binary), 0);
+    let invalid = add("Invalid", b"Harbour\xff", "text/plain", None);
+    assert_eq!(hits(&w, "Harbour", &invalid), 0);
+    let huge = format!("Solstice {}", "x".repeat(1024 * 1024));
+    let large = add("Almanac", huge.as_bytes(), "text/plain", None);
+    assert_eq!(hits(&w, "Solstice", &large), 0);
+}
+
+#[test]
 fn text_is_written_through_the_blob_door_and_found_by_its_words() {
     let w = world("dp_text");
     let id = id_of(&w.ok(

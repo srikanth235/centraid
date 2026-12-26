@@ -345,3 +345,45 @@ fn any_item_links_to_any_other_from_its_page_or_menu_and_locker_is_not_offered()
     let shown = text(&open(&handle, &format!("notes/note/{note}/linked"), false));
     assert!(shown.contains(&format!("#linked/{dinner}")), "{shown}");
 }
+
+#[test]
+fn a_document_and_a_person_show_every_person_beyond_the_first_fifty() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "many-people");
+    handle
+        .open_own_bytes(dir.path().join("vault.bytes"))
+        .expect("the byte store opens");
+    command(
+        &handle,
+        "document.create_text",
+        json!({
+            "id":DOC,"title":"Roster","body_text":"Club","media_type":"text/plain"
+        }),
+        "roster",
+    );
+    let manager = person(&handle, "Manager");
+    for i in 0..51 {
+        let name = format!("Member {i:02}");
+        let id = person(&handle, &name);
+        command(
+            &handle,
+            "person.add_relationship",
+            json!({
+                 "id":manager,"related_id":id,"kind":"report","name":name
+            }),
+            &format!("report-{i}"),
+        );
+        command(
+            &handle,
+            "edge.add",
+            json!({"from":DOC,"to":id,"rel":"about"}),
+            &format!("about-{i}"),
+        );
+    }
+    for route in [format!("docs/doc/{DOC}"), format!("person/{manager}")] {
+        let shown = text(&open(&handle, &route, true));
+        for i in 0..51 {
+            assert!(shown.contains(&format!("Member {i:02}")), "{route}, {i}");
+        }
+    }
+}

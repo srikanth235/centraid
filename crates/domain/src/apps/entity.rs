@@ -553,34 +553,44 @@ pub const SAME_NAME: Read<Named> = read(
     },
 );
 
+/// Homed files use the home index, followed by references in edge order. A cursor in
+/// the second group skips the first. A file that is also a reference appears once.
 pub const ATTACHMENTS: Read<AttachmentRow> = read(
     ReadDecl {
         name: "entity.attachments",
-        shape: Shape::BoundedChild,
-        sql: "SELECT id, kind, title, media_type, size FROM (
-                SELECT e.id AS id, e.kind AS kind, e.title AS title,
+        shape: Shape::PagedList,
+        sql: "SELECT linked, at, id, kind, title, media_type, size FROM (
+                SELECT 0 AS linked, e.updated_at AS at, e.id AS id, e.kind AS kind, e.title AS title,
                        COALESCE(d.media_type, '') AS media_type, COALESCE(bd.size, bp.size) AS size
                 FROM entity e INDEXED BY entity_by_home
                 LEFT JOIN document d ON d.id = e.id LEFT JOIN blob bd ON bd.hash = d.blob
                 LEFT JOIN photo p ON p.id = e.id LEFT JOIN blob bp ON bp.hash = p.blob
-                WHERE e.parent_id = :id AND e.parent_kind <> 'folder' AND e.kind IN ('document','photo')
-                  AND e.deleted_at IS NULL LIMIT 41
+                WHERE :after_linked <= 0 AND e.parent_id = :id AND e.parent_kind <> 'folder'
+                  AND e.kind IN ('document','photo') AND e.deleted_at IS NULL
+                  AND (e.kind, e.updated_at, e.id) > (:after_kind, :after_at, :after_id)
+                ORDER BY e.kind, e.updated_at, e.id LIMIT :n
               ) UNION ALL
-              SELECT id, kind, title, media_type, size FROM (
-                SELECT e.id AS id, e.kind AS kind, e.title AS title,
+              SELECT linked, at, id, kind, title, media_type, size FROM (
+                SELECT 1 AS linked, 0 AS at, x.to_id AS id, e.kind AS kind, e.title AS title,
                        COALESCE(d.media_type, '') AS media_type, COALESCE(bd.size, bp.size) AS size
-                FROM edge x JOIN entity e ON e.id = x.to_id
+                FROM edge x CROSS JOIN entity e ON e.id = x.to_id
                 LEFT JOIN document d ON d.id = e.id LEFT JOIN blob bd ON bd.hash = d.blob
                 LEFT JOIN photo p ON p.id = e.id LEFT JOIN blob bp ON bp.hash = p.blob
                 WHERE x.from_id = :id AND x.rel = 'attached' AND e.deleted_at IS NULL
+                  AND x.to_id > CASE WHEN :after_linked = 1 THEN :after_id ELSE x'' END
                   AND (e.parent_id IS NOT :id OR e.parent_kind = 'folder')
-                LIMIT 41
-              ) LIMIT 41",
+                ORDER BY x.to_id LIMIT :n
+              ) LIMIT :n",
         params: &[param("id", ParamTy::Id)],
         reads: &["edge"],
         across: &["entity", "document", "photo", "blob"],
         bound: 40,
-        cursor: &[],
+        cursor: &[
+            asc_int("linked", "after_linked"),
+            asc("kind", "after_kind"),
+            asc_int("at", "after_at"),
+            asc_id("id", "after_id"),
+        ],
     },
     AttachmentRow::of,
 );
@@ -589,15 +599,15 @@ pub const ATTACHMENTS: Read<AttachmentRow> = read(
 pub const PEOPLE_ON: Read<(String, String)> = read(
     ReadDecl {
         name: "entity.people_on",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT e.id AS id, e.title AS title FROM edge x JOIN entity e ON e.id = x.to_id \
               WHERE x.from_id = :id AND x.rel = :rel AND e.kind = 'person' AND e.deleted_at IS NULL \
-              ORDER BY x.to_id LIMIT 51",
+              AND x.to_id > :after_id ORDER BY x.to_id LIMIT :n",
         params: &[param("id", ParamTy::Id), param("rel", ParamTy::Text)],
         reads: &["edge"],
         across: &["entity"],
         bound: 50,
-        cursor: &[],
+        cursor: &[asc_id("id", "after_id")],
     },
     |row| Ok((id(row, "id")?, row.get("title")?)),
 );
@@ -1021,19 +1031,19 @@ pub const PHONE_DIFFERENCES: Read<PhoneDifferenceRow> = read(
 pub const EARLIER_VERSIONS: Read<EarlierVersionRow> = read(
     ReadDecl {
         name: "entity.earlier_versions",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT r.seq, r.at, r.touched_at, r.actor, r.origin_id, r.cause, r.state, r.body, \
                      r.autosave, rb.blob AS blob, b.size AS blob_size \
               FROM revision r \
               LEFT JOIN revision_blob rb ON rb.entity_id = r.entity_id AND rb.seq = r.seq \
                                         AND rb.slot = 'blob' \
               LEFT JOIN blob b ON b.hash = rb.blob \
-              WHERE r.entity_id = :id ORDER BY r.seq DESC LIMIT 51",
+              WHERE r.entity_id = :id AND r.seq < :before_seq ORDER BY r.seq DESC LIMIT :n",
         params: &[param("id", ParamTy::Id)],
         reads: &["revision", "revision_blob", "blob"],
         across: &[],
         bound: 50,
-        cursor: &[],
+        cursor: &[desc_int("seq", "before_seq")],
     },
     EarlierVersionRow::of,
 );

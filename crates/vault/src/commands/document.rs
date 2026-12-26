@@ -32,8 +32,8 @@
 //! A document whose media type is `text/*` can be written in place: `document.create_text` and
 //! `document.edit` put the words into the content store through the command's blob door, claim the
 //! blob, and keep the words as the blob's `text` derivative, which is what the search index reads.
-//! The words are bounded like a note's body; a larger file is added as bytes, and its extracted
-//! text is the phone's `derivative.write` (or the `text` a command carries with the file).
+//! Editing uses the note body budget. A text file may be larger and still searchable. The phone
+//! can supply extracted text for other formats with `derivative.write` or alongside the file.
 //!
 //! ## A followed folder
 //!
@@ -385,15 +385,16 @@ pub(crate) fn write_words(ctx: &CommandCtx<'_, '_>, words: &str) -> Result<Strin
     Ok(hash)
 }
 
-/// The words the phone read out of the bytes (a PDF's text, a scan's OCR), when it sent them with
-/// the file: they are the blob's `text` derivative, so the document is found by them from the
-/// first moment.
+/// Bound automatic extraction independently of the smaller in-place editing budget.
+const IMPORT_TEXT_BYTES: usize = 1024 * 1024;
+
+/// Keep supplied text (for example OCR) or read a local UTF-8 text file on first import and
+/// replacement. The text derivative feeds both document search and the inline viewer.
 fn sync_extracted_text(
     ctx: &CommandCtx<'_, '_>,
     blob: &str,
     media_type: &str,
     text: Option<&str>,
-    auto_extract_text: bool,
 ) -> Result<()> {
     match text {
         Some("") => {
@@ -413,11 +414,15 @@ fn sync_extracted_text(
                 Some(words),
             )?;
         }
-        None if auto_extract_text => {
+        None => {
             if crate::blob::base_media_type(media_type).starts_with("text/")
                 && let Some(store) = ctx.blobs()
+                && store
+                    .size(blob)
+                    .is_ok_and(|size| size <= IMPORT_TEXT_BYTES as u64)
                 && let Ok(bytes) = store.get(blob)
-                && bytes.len() <= BODY_BUDGET_BYTES
+                && bytes.len() <= IMPORT_TEXT_BYTES
+                && !bytes.contains(&0)
                 && let Ok(words) = std::str::from_utf8(&bytes)
             {
                 let blob_bytes = crate::blob::require_hash("blob", blob)?;
@@ -438,7 +443,6 @@ fn sync_extracted_text(
                 }
             }
         }
-        None => {}
     }
     Ok(())
 }
@@ -462,7 +466,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: AddDocumentInput = ctx.parse_input()?;
     claim(ctx, "blob", "size")?;
     let media_type = crate::blob::resolve_media_type(ctx.blobs(), &input.blob, &input.media_type);
-    sync_extracted_text(ctx, &input.blob, &media_type, input.text.as_deref(), false)?;
+    sync_extracted_text(ctx, &input.blob, &media_type, input.text.as_deref())?;
     let original_name = input.original_name.as_deref();
     let file_created_at = input
         .file_created_at
@@ -568,7 +572,7 @@ fn replace(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     };
     claim(ctx, "blob", "size")?;
     let media_type = crate::blob::resolve_media_type(ctx.blobs(), &input.blob, &declared);
-    sync_extracted_text(ctx, &input.blob, &media_type, input.text.as_deref(), true)?;
+    sync_extracted_text(ctx, &input.blob, &media_type, input.text.as_deref())?;
     let mut replaced = set_content(ctx, &input.id, &input.blob, &media_type)?;
     if let Some(expires_on) = input.expires_on.as_deref() {
         let id_bytes = crate::id::parse_id_bytes(&input.id)?;
@@ -1044,7 +1048,7 @@ fn settle_file(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
         && let Ok(arr) = <[u8; 32]>::try_from(hash_bytes.as_slice())
     {
         let blob = crate::blob::encode_hash(&arr);
-        sync_extracted_text(ctx, &blob, &media_type, None, true)?;
+        sync_extracted_text(ctx, &blob, &media_type, None)?;
     }
     Ok(())
 }

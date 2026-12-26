@@ -4,8 +4,8 @@ use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
 use crate::read::{
-    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_real, desc_id, desc_int, param,
-    read,
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_int, asc_real, desc_id,
+    desc_int, param, read,
 };
 
 use super::calendar::{AlertRow, SnoozeRow};
@@ -542,23 +542,27 @@ pub const LIST_DONE_COUNT: Read<i64> = read(
     |row| row.get("count"),
 );
 
-/// The subtasks of a list's tasks, one read for the whole list: drawn under their parents.
+/// The subtasks of the parents already loaded on a list, grouped by parent.
 pub const LIST_SUBTASKS: Read<TaskSummary> = read(
     ReadDecl {
         name: "reminders.list_subtasks",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
                 t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.anchor, t.series_id, t.section_id, t.position, e.starred_at, e.updated_at AS at \
-              FROM entity p INDEXED BY entity_by_home \
-                CROSS JOIN entity e INDEXED BY entity_by_home ON e.parent_id = p.id AND e.kind = 'task' \
-                CROSS JOIN task t ON t.id = e.id \
-              WHERE p.parent_id = :list_id AND p.kind = 'task' AND p.deleted_at IS NULL \
-                AND e.deleted_at IS NULL LIMIT 201",
-        params: &[param("list_id", ParamTy::Id)],
+              FROM entity e INDEXED BY entity_by_home CROSS JOIN task t ON t.id = e.id \
+              WHERE e.parent_id IN (:h1, :h2, :h3, :h4, :h5, :h6, :h7, :h8, :h9, :h10) \
+                AND e.kind = 'task' AND e.deleted_at IS NULL \
+                AND (e.parent_id, e.updated_at, e.id) > (:after_task, :after_at, :after_id) \
+              ORDER BY e.parent_id, e.updated_at, e.id LIMIT :n",
+        params: super::cards::IDS,
         reads: &["task"],
         across: &["entity"],
         bound: 200,
-        cursor: &[],
+        cursor: &[
+            asc_id("parent_id", "after_task"),
+            asc_int("at", "after_at"),
+            asc_id("id", "after_id"),
+        ],
     },
     TaskSummary::of,
 );
@@ -585,18 +589,23 @@ impl TaskMark {
 pub const TASK_MARKS: Read<TaskMark> = read(
     ReadDecl {
         name: "reminders.task_marks",
-        shape: Shape::BoundedChild,
-        sql: "SELECT x.from_id AS task, e.kind AS kind, e.title AS title FROM edge x \
+        shape: Shape::PagedList,
+        sql: "SELECT x.from_id AS task, x.rel, x.to_id, e.kind AS kind, e.title AS title FROM edge x \
                 JOIN entity e ON e.id = x.to_id \
               WHERE x.from_id IN (:h1, :h2, :h3, :h4, :h5, :h6, :h7, :h8, :h9, :h10) \
                 AND x.rel IN ('about', 'tagged') \
                 AND e.kind IN ('person', 'tag') AND e.deleted_at IS NULL \
-              ORDER BY x.from_id, x.rel, x.to_id LIMIT 101",
+              AND (x.from_id, x.rel, x.to_id) > (:after_task, :after_rel, :after_id) \
+              ORDER BY x.from_id, x.rel, x.to_id LIMIT :n",
         params: super::cards::IDS,
         reads: &["edge"],
         across: &["entity"],
         bound: 100,
-        cursor: &[],
+        cursor: &[
+            asc_id("task", "after_task"),
+            asc("rel", "after_rel"),
+            asc_id("to_id", "after_id"),
+        ],
     },
     TaskMark::of,
 );
@@ -604,17 +613,18 @@ pub const TASK_MARKS: Read<TaskMark> = read(
 pub const SUBTASKS: Read<TaskSummary> = read(
     ReadDecl {
         name: "reminders.subtasks",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
                 t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.anchor, t.series_id, t.section_id, t.position, e.starred_at, e.updated_at AS at \
               FROM entity e INDEXED BY entity_by_home JOIN task t ON t.id = e.id \
               WHERE e.parent_id = :task_id AND e.kind = 'task' AND e.deleted_at IS NULL \
-              ORDER BY e.updated_at DESC, e.id DESC LIMIT 101",
+              AND (e.updated_at, e.id) < (:before_at, :before_id) \
+              ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
         params: &[param("task_id", ParamTy::Id)],
         reads: &["task"],
         across: &["entity"],
         bound: 100,
-        cursor: &[],
+        cursor: &[desc_int("at", "before_at"), desc_id("id", "before_id")],
     },
     TaskSummary::of,
 );

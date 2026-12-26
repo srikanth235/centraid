@@ -80,11 +80,10 @@ pub fn section_if_set(b: &mut Build<'_>, id: &str, tie: Tie) -> Option<wire::Roo
 
 fn section_of(b: &mut Build<'_>, id: &str, tie: Tie, with_add: bool) -> Option<wire::RoomBlock> {
     let people = b
-        .run(
+        .all(
             &entity_reads::PEOPLE_ON,
             &Args::new().text("id", id).text("rel", tie.rel()),
         )
-        .map(|answer| answer.rows)
         .unwrap_or_default();
     let mut rows: Vec<wire::RoomBlock> = people
         .into_iter()
@@ -175,11 +174,10 @@ pub fn with_blocks(
     refused: &BTreeSet<String>,
 ) -> Vec<wire::RoomBlock> {
     let people = b
-        .run(
+        .all(
             &entity_reads::PEOPLE_ON,
             &Args::new().text("id", txn).text("rel", "with"),
         )
-        .map(|answer| answer.rows)
         .unwrap_or_default();
     let names: Vec<&str> = people.iter().map(|(_, name)| name.as_str()).collect();
     let said = if names.is_empty() {

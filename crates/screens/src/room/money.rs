@@ -2701,8 +2701,8 @@ impl RoomScreen for TxnDetailRoom {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         macro_rules! required_rows {
             ($read:expr, $args:expr) => {
-                match b.run($read, &$args) {
-                    Ok(answer) => answer.rows,
+                match b.all($read, &$args) {
+                    Ok(rows) => rows,
                     Err(_) => {
                         return room(wire::RoomKind::PushedPage, &self.key())
                             .title(&words::txn_detail_title(EN))

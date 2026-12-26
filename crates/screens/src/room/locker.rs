@@ -1501,12 +1501,11 @@ impl RoomScreen for LockerDetailRoom {
             );
         }
 
-        if let Ok(atts) = b.run(
+        if let Ok(atts) = b.all(
             &entity_reads::ATTACHMENTS,
             &Args::new().text("id", &self.id),
         ) {
             let rows: Vec<_> = atts
-                .rows
                 .iter()
                 .map(|a| {
                     super::attachments::item(
@@ -3206,9 +3205,10 @@ impl RoomScreen for EarlierVersionsRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let versions = match b.run(
+        let versions = match b.reload(
             &entity_reads::EARLIER_VERSIONS,
             &Args::new().text("id", &self.id),
+            super::versions::SHOWN + 1,
         ) {
             Ok(ans) => ans.rows,
             Err(refused) => {
@@ -3240,7 +3240,7 @@ impl RoomScreen for EarlierVersionsRoom {
                 .unwrap_or_default();
             let mut days: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
             let noun = words::history_noun(EN);
-            for at in 0..=versions.len() {
+            for at in 0..=versions.len().min(super::versions::SHOWN) {
                 let seq = at.checked_sub(1).map(|at| versions[at].seq);
                 let since = &super::versions::began_at(&versions, at, created.as_deref());
                 let line = match versions.get(at).map(|older| older.seq) {
@@ -3394,9 +3394,10 @@ impl RoomScreen for LockerVersionPreviewRoom {
             }
         };
         let versions = b
-            .run(
+            .reload(
                 &entity_reads::EARLIER_VERSIONS,
                 &Args::new().text("id", &self.id),
+                super::versions::SHOWN + 1,
             )
             .map(|answer| answer.rows)
             .unwrap_or_default();

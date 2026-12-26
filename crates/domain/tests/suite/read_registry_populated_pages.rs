@@ -217,6 +217,52 @@ fn seed_scoped_page_boundaries(
     }
 }
 
+// Bind each detail read to a live parent after the audit has trashed part of the corpus.
+fn seed_detail_rows(world: &World) {
+    let person = id_for(world, "person");
+    let document = id_for(world, "document");
+    let note = id_for(world, "note");
+    let task = id_for(world, "task");
+    world.ok(
+        "edge.add",
+        json!({"from":person,"rel":"attached","to":document}),
+    );
+    world.ok(
+        "edge.add",
+        json!({"from":document,"rel":"about","to":person}),
+    );
+    world.ok(
+        "person.add_relationship",
+        json!({"id":person,"name":"Audit colleague","kind":"report"}),
+    );
+    world.ok("tag.add", json!({"id":task,"label":"Audit checklist"}));
+    world.ok("task.add", json!({"parent_id":task,"title":"Audit child"}));
+    world.ok("note.edit", json!({"id":note,"body":"Audit revision"}));
+    // This read-only corpus has no file store. Reuse its registered document blob
+    // and cross a page boundary with tied positions to test the asset ID cursor.
+    let conn = Connection::open(world.vault.path()).expect("open asset fixture writer");
+    conn.pragma_update(None, "foreign_keys", "ON")
+        .expect("foreign keys");
+    let note_id = centraid_vault::id::parse_id_bytes(&note).expect("note id");
+    let tx = conn.unchecked_transaction().expect("asset fixture");
+    for index in 0..55 {
+        let id = format!("03000000-0000-7000-8000-{index:012x}");
+        let id = centraid_vault::id::parse_id_bytes(&id).expect("asset id");
+        tx.execute(
+            "INSERT INTO note_asset (id, note_id, blob, name, media_type, position)
+             VALUES (?1, ?2, ?3, ?4, 'application/pdf', 1)",
+            rusqlite::params![
+                id.as_slice(),
+                note_id.as_slice(),
+                [0xaa_u8; 32].as_slice(),
+                format!("Audit {index}.pdf")
+            ],
+        )
+        .expect("note attachment");
+    }
+    tx.commit().expect("commit note attachments");
+}
+
 fn parameter_value(
     world: &World,
     ids: &common::Year3Ids,
@@ -278,7 +324,15 @@ fn parameter_value(
                 "tag" => Some("tag"),
                 "source" | "destination" | "category" => Some("category"),
                 "id" if decl.name == "photos.photo_albums" => Some("photo"),
-                "id" if decl.name == "notes.note_tags" => Some("note"),
+                "id" if matches!(
+                    decl.name,
+                    "notes.note_tags" | "notes.assets" | "entity.earlier_versions"
+                ) =>
+                {
+                    Some("note")
+                }
+                "id" if decl.name == "entity.people_on" => Some("document"),
+                "id" if decl.name == "entity.attachments" => Some("person"),
                 "id" if decl.name == "locker.item_tags" => Some("locker_item"),
                 _ => None,
             };
@@ -358,6 +412,15 @@ fn parameter_value(
         {
             Bound::Text(id_for(world, "account"))
         }
+        ParamTy::OptId
+            if name == "h1"
+                && matches!(
+                    decl.name,
+                    "reminders.task_marks" | "reminders.list_subtasks"
+                ) =>
+        {
+            Bound::Text(id_for(world, "task"))
+        }
         ParamTy::OptId => Bound::Text(String::new()),
         ParamTy::Text => {
             let value = match name {
@@ -367,6 +430,7 @@ fn parameter_value(
                 "kind" if decl.name == "tags.wearers" => "note".to_owned(),
                 "kind" if decl.name.contains("containers_by_kind") => "folder".to_owned(),
                 "member" => "document".to_owned(),
+                "rel" if decl.name == "entity.people_on" => "about".to_owned(),
                 "kind" if decl.name == "people.labels" => "touch_kind".to_owned(),
                 "kind" if decl.name.starts_with("locker.") => "login".to_owned(),
                 "kind" => "person".to_owned(),
@@ -1029,6 +1093,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         )
         .expect("seed a camera roll source the phone no longer holds");
     drop(fixture_db);
+    seed_detail_rows(&world);
     assert!(!timed_event.is_empty());
     let reader = world.reader();
     let path = world.vault.path();
@@ -1111,6 +1176,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "notes.newest_own",
                 "notes.list_by_title",
                 "notes.in_notebook",
+                "notes.assets",
                 "notes.tags",
                 "notes.note_tags",
                 "notes.about_kind",

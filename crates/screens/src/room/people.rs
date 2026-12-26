@@ -2100,8 +2100,8 @@ impl RoomScreen for PersonDetail {
                     .into_block(),
             );
         }
-        if let Ok(relations) = b.run(&reads::RELATIONS, &person_arg) {
-            for rel in &relations.rows {
+        if let Ok(relations) = b.all(&reads::RELATIONS, &person_arg) {
+            for rel in &relations {
                 let value = if rel.relation.is_empty() {
                     rel.name.clone()
                 } else {
@@ -2267,11 +2267,10 @@ impl RoomScreen for PersonDetail {
         let notes_block = notes_section.blocks(note_rows).into_block();
 
         let attach_items: Vec<wire::RoomRow> = b
-            .run(
+            .all(
                 &entity_reads::ATTACHMENTS,
                 &Args::new().text("id", &self.id),
             )
-            .map(|a| a.rows)
             .unwrap_or_default()
             .iter()
             .map(|att| {

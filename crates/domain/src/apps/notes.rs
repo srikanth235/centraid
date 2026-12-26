@@ -2,8 +2,8 @@ use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
 use crate::read::{
-    DEFAULT_PAGE, MAX_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc, desc_id, desc_int,
-    param, read,
+    DEFAULT_PAGE, MAX_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_real, desc, desc_id,
+    desc_int, param, read,
 };
 
 use super::{Item, Trashed, blob_hash, id, instant, instant_or_text, opt_id, trash};
@@ -87,6 +87,7 @@ pub struct NoteAsset {
     pub blob: String,
     pub name: String,
     pub media_type: String,
+    pub size: i64,
     pub position: f64,
 }
 
@@ -98,6 +99,7 @@ impl NoteAsset {
             blob: blob_hash(row, "blob")?,
             name: row.get("name")?,
             media_type: row.get("media_type")?,
+            size: row.get("size")?,
             position: row.get("position")?,
         })
     }
@@ -466,15 +468,40 @@ pub const BY_ID: Read<NoteDetail> = read(
 pub const ASSETS: Read<NoteAsset> = read(
     ReadDecl {
         name: "notes.assets",
-        shape: Shape::BoundedChild,
-        sql: "SELECT id, note_id, blob, name, media_type, position \
-              FROM note_asset \
-              WHERE note_id = :id \
-              ORDER BY position ASC, id ASC LIMIT 51",
+        shape: Shape::PagedList,
+        sql: "SELECT a.id, a.note_id, a.blob, a.name, a.media_type, a.position, b.size \
+              FROM note_asset a INDEXED BY note_asset_by_note \
+              JOIN entity e ON e.id = a.note_id JOIN blob b ON b.hash = a.blob \
+              WHERE a.note_id = :id AND e.kind = 'note' AND e.deleted_at IS NULL \
+                AND (a.position, a.id) > (:after_position, :after_id) \
+              ORDER BY a.position ASC, a.id ASC LIMIT :n",
         params: &[param("id", ParamTy::Id)],
-        reads: &["note_asset"],
+        reads: &["note_asset", "entity", "blob"],
         across: &[],
-        bound: 50,
+        bound: DEFAULT_PAGE,
+        cursor: &[
+            asc_real("position", "after_position"),
+            asc_id("id", "after_id"),
+        ],
+    },
+    NoteAsset::of,
+);
+
+/// Revalidate the live note and attachment together when a rendered file is opened.
+pub const ASSET: Read<NoteAsset> = read(
+    ReadDecl {
+        name: "notes.asset",
+        shape: Shape::ByKey,
+        sql: "SELECT note_asset.id, note_asset.note_id, note_asset.blob, note_asset.name, \
+                     note_asset.media_type, note_asset.position, blob.size \
+              FROM note_asset JOIN entity ON entity.id = note_asset.note_id \
+              JOIN blob ON blob.hash = note_asset.blob \
+              WHERE note_asset.id = :asset AND note_asset.note_id = :id \
+                AND entity.kind = 'note' AND entity.deleted_at IS NULL",
+        params: &[param("id", ParamTy::Id), param("asset", ParamTy::Id)],
+        reads: &["note_asset", "entity", "blob"],
+        across: &[],
+        bound: 1,
         cursor: &[],
     },
     NoteAsset::of,
@@ -676,6 +703,7 @@ pub const READS: &[ReadDecl] = &[
     JOURNAL_BY_TITLE.decl,
     BY_ID.decl,
     ASSETS.decl,
+    ASSET.decl,
     MENTIONS.decl,
     NOTEBOOKS.decl,
     TAGS.decl,

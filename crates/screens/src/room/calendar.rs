@@ -3171,11 +3171,11 @@ impl RoomScreen for EventDetailRoom {
         } else {
             None
         };
-        let attachments = match b.run(
+        let attachments = match b.all(
             &entity_reads::ATTACHMENTS,
             &Args::new().text("id", &self.id),
         ) {
-            Ok(answer) => answer.rows,
+            Ok(answer) => answer,
             Err(error) => return event_detail_failed(b, &self.key(), &error.0),
         };
         let url_attachments =

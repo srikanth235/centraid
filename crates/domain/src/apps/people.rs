@@ -711,18 +711,18 @@ pub const LABELS: Read<KindRow> = read(
 pub const RELATIONS: Read<Relation> = read(
     ReadDecl {
         name: "people.relations",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT x.to_id AS id, t.title AS name, COALESCE(l.title, '') AS relation \
               FROM edge x \
               JOIN entity t ON t.id = x.to_id \
               LEFT JOIN entity l ON l.id = x.label_id \
               WHERE x.from_id = :person AND x.rel = 'related' AND t.deleted_at IS NULL \
-              ORDER BY x.to_id LIMIT 51",
+              AND x.to_id > :after_id ORDER BY x.to_id LIMIT :n",
         params: PERSON,
         reads: &["edge"],
         across: &["entity"],
         bound: 50,
-        cursor: &[],
+        cursor: &[asc_id("id", "after_id")],
     },
     Relation::of,
 );

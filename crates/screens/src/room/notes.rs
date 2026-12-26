@@ -2037,25 +2037,39 @@ impl RoomScreen for NoteEditor {
                 }
             }
 
-            if let Ok(assets) = b.run(&reads::ASSETS, &Args::new().text("id", &id)) {
-                for asset in assets.rows {
-                    let kind = if asset.media_type.starts_with("video/") {
-                        wire::RoomMediaKind::Video
-                    } else if asset.media_type.starts_with("image/") {
+            if let Ok(assets) = b.all(&reads::ASSETS, &Args::new().text("id", &id)) {
+                for asset in assets {
+                    let media_type = asset
+                        .media_type
+                        .split(';')
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_ascii_lowercase();
+                    let mut thumb = wire::RoomThumb {
+                        alt: asset.name.clone(),
+                        hue_key: "notes".to_owned(),
+                        ..Default::default()
+                    };
+                    let kind = if media_type.starts_with("image/") {
+                        thumb.r#ref = asset.blob;
                         wire::RoomMediaKind::Image
+                    } else if media_type.starts_with("video/") {
+                        wire::RoomMediaKind::Video
                     } else {
+                        if asset.size <= super::docs::PREVIEW_MAX_BYTES
+                            && (media_type.starts_with("text/") || media_type == "application/pdf")
+                        {
+                            thumb.content_hash = asset.blob;
+                            thumb.media_type = media_type;
+                        }
                         wire::RoomMediaKind::File
                     };
                     let mut media = blocks::media(
                         &mut b.sel,
                         &format!("asset/{}", asset.id),
                         kind,
-                        wire::RoomThumb {
-                            r#ref: asset.blob,
-                            alt: asset.name.clone(),
-                            hue_key: "notes".to_owned(),
-                            ..Default::default()
-                        },
+                        thumb,
                         Handler::Tag(format!("asset:{}", asset.id)),
                     );
                     media.caption = asset.name;
@@ -2157,6 +2171,11 @@ impl RoomScreen for NoteEditor {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(id) = self.id.as_deref()
+            && let Some(outcome) = asset_action(e, id, tag, input)
+        {
+            return outcome;
+        }
         if let Some(id) = self.id.clone()
             && let Some(outcome) = super::organize::tag_on(e, &[id], tag)
         {
@@ -2396,6 +2415,34 @@ fn stored_title(b: &mut Build<'_>, id: &str) -> String {
         .unwrap_or_else(|| words::title(EN))
 }
 
+fn asset_action(e: &Event<'_>, note: &str, tag: &str, input: &Input) -> Option<Outcome> {
+    if tag == super::attachments::PREVIEWED {
+        return Some(super::attachments::previewed(input));
+    }
+    let selected = tag.strip_prefix("asset:")?;
+    let args = Args::new().text("id", note).text("asset", selected);
+    let Some(asset) = e
+        .door
+        .reader()
+        .ok()
+        .and_then(|reader| reader.run(&reads::ASSET, &args).ok())
+        .and_then(|answer| answer.rows.into_iter().next())
+    else {
+        return Some(Outcome::refuse(&shared::preview_unavailable(EN)));
+    };
+    Some(super::attachments::preview_file(
+        e,
+        wire::ContentRef {
+            content_id: asset.blob,
+            owner_type: "note_asset".to_owned(),
+            owner_id: asset.id,
+            ..Default::default()
+        },
+        asset.name,
+        asset.media_type,
+    ))
+}
+
 /// The note menu's Attachments: what is attached, and the + menu.
 struct NoteAttachmentsSheet {
     id: String,
@@ -2408,12 +2455,11 @@ impl RoomScreen for NoteAttachmentsSheet {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let title = stored_title(b, &self.id);
-        let mut items: Vec<wire::RoomRow> = match b.run(
+        let mut items: Vec<wire::RoomRow> = match b.all(
             &entity_reads::ATTACHMENTS,
             &Args::new().text("id", &self.id),
         ) {
             Ok(att) => att
-                .rows
                 .iter()
                 .map(|item| {
                     super::attachments::item(
@@ -2431,8 +2477,8 @@ impl RoomScreen for NoteAttachmentsSheet {
                     .build();
             }
         };
-        if let Ok(assets) = b.run(&reads::ASSETS, &Args::new().text("id", &self.id)) {
-            for asset in assets.rows {
+        if let Ok(assets) = b.all(&reads::ASSETS, &Args::new().text("id", &self.id)) {
+            for asset in assets {
                 let image = asset.media_type.starts_with("image/");
                 let row = centraid_domain::apps::entity::AttachmentRow {
                     id: asset.id.clone(),
@@ -2470,6 +2516,9 @@ impl RoomScreen for NoteAttachmentsSheet {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = asset_action(e, &self.id, tag, input) {
+            return outcome;
+        }
         if let Some(outcome) = super::attachments::handle(e, tag, input) {
             return outcome;
         }

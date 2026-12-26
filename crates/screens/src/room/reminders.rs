@@ -312,8 +312,8 @@ fn marks_of(
     let ids: Vec<String> = tasks.iter().map(|task| task.id.clone()).collect();
     let mut held: BTreeMap<String, Vec<reads::TaskMark>> = BTreeMap::new();
     for batch in ids.chunks(cards::BATCH) {
-        if let Ok(answer) = b.run(&reads::TASK_MARKS, &cards::args(batch)) {
-            for mark in answer.rows {
+        if let Ok(marks) = b.all(&reads::TASK_MARKS, &cards::args(batch)) {
+            for mark in marks {
                 held.entry(mark.task.clone()).or_default().push(mark);
             }
         }
@@ -1782,7 +1782,11 @@ impl RoomScreen for TaskListDetail {
         let read = (|| {
             let page = b.reload(&reads::IN_LIST, &list_args, limit)?;
             let sections = b.all(&reads::SECTIONS, &list_args)?;
-            let subtasks = b.run(&reads::LIST_SUBTASKS, &list_args)?.rows;
+            let parents: Vec<_> = page.rows.iter().map(|task| task.id.clone()).collect();
+            let mut subtasks = Vec::new();
+            for batch in parents.chunks(cards::BATCH) {
+                subtasks.extend(b.all(&reads::LIST_SUBTASKS, &cards::args(batch))?);
+            }
             let done_count = b
                 .run(&reads::LIST_DONE_COUNT, &list_args)?
                 .rows
@@ -2808,8 +2812,7 @@ impl RoomScreen for TaskDetailRoom {
         let subtasks = if is_subtask {
             Vec::new()
         } else {
-            b.run(&reads::SUBTASKS, &Args::new().text("task_id", &self.id))
-                .map(|a| a.rows)
+            b.all(&reads::SUBTASKS, &Args::new().text("task_id", &self.id))
                 .unwrap_or_default()
         };
         let series_rows = task
@@ -2836,11 +2839,10 @@ impl RoomScreen for TaskDetailRoom {
             .ok()
             .and_then(|a| a.rows.into_iter().next());
         let attachments = b
-            .run(
+            .all(
                 &entity_reads::ATTACHMENTS,
                 &Args::new().text("id", &self.id),
             )
-            .map(|a| a.rows)
             .unwrap_or_default();
         let rev_head = b
             .run(
@@ -4300,9 +4302,8 @@ impl TaskForm {
         )?];
         if !self.is_subtask {
             let subtasks = b
-                .run(&reads::SUBTASKS, &Args::new().text("task_id", &id))
-                .map_err(|error| error.0)?
-                .rows;
+                .all(&reads::SUBTASKS, &Args::new().text("task_id", &id))
+                .map_err(|error| error.0)?;
             let today = b.door.today();
             let mut rows: Vec<wire::RoomBlock> = subtasks
                 .iter()
@@ -4331,9 +4332,8 @@ impl TaskForm {
             content.extend(pinned);
         }
         let attachments = b
-            .run(&entity_reads::ATTACHMENTS, &Args::new().text("id", &id))
-            .map_err(|error| error.0)?
-            .rows;
+            .all(&entity_reads::ATTACHMENTS, &Args::new().text("id", &id))
+            .map_err(|error| error.0)?;
         let rows: Vec<wire::RoomRow> = attachments
             .iter()
             .map(|att| {

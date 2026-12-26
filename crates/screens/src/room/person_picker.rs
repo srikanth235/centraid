@@ -86,12 +86,11 @@ impl PersonPicker {
             .unwrap_or_default();
         let held: Vec<String> = match &self.what {
             For::Tie(tie) => b
-                .run(
+                .all(
                     &entity::PEOPLE_ON,
                     &Args::new().text("id", &self.id).text("rel", tie.rel()),
                 )
                 .map_err(|refused| refused.0)?
-                .rows
                 .into_iter()
                 .map(|(person, _)| person)
                 .collect(),

@@ -15,6 +15,52 @@ use crate::strings::{Locale, shared};
 const EN: Locale = Locale::En;
 const PREFIX: &str = "attachment:pick:";
 
+pub(super) const PREVIEWED: &str = "previewed";
+
+/// Ask the shell to open only the original bytes held by this vault.
+pub(super) fn preview_file(
+    e: &Event<'_>,
+    reference: wire::ContentRef,
+    name: String,
+    media_type: String,
+) -> Outcome {
+    let located = e.door.call(&wire::Request {
+        kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
+            refs: vec![reference],
+        })),
+    });
+    let path = match located.map(|response| response.kind) {
+        Ok(Some(wire::response::Kind::ContentUrls(urls))) => urls
+            .urls
+            .into_iter()
+            .next()
+            .filter(|url| url.source == wire::ContentSource::Store as i32)
+            .and_then(|url| url.path)
+            .filter(|path| !path.is_empty()),
+        _ => None,
+    };
+    let Some(path) = path else {
+        return Outcome::refuse(&shared::preview_unavailable(EN));
+    };
+    Outcome::effect(
+        PREVIEWED,
+        wire::shell_effect::Kind::PreviewFile(wire::ShellPreviewFile {
+            path,
+            name,
+            media_type,
+        }),
+    )
+}
+
+pub(super) fn previewed(input: &Input) -> Outcome {
+    match super::export::effect_outcome(input) {
+        Some(wire::shell_effect_result::Outcome::Failed(failed)) if !failed.cancelled => {
+            Outcome::refuse(&shared::preview_unavailable(EN))
+        }
+        _ => Outcome::default(),
+    }
+}
+
 /// The tag an edited copy of `home` comes back under, however the shell made it.
 #[must_use]
 pub fn edited_tag(home: &str) -> String {

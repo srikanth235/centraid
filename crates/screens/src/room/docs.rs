@@ -315,8 +315,6 @@ fn stored(e: &Event<'_>, id: &str) -> Result<reads::DocDetail, String> {
         .ok_or_else(|| words::not_found(EN))
 }
 
-const PREVIEWED: &str = "previewed";
-
 fn not_on_this_phone(door: &dyn Door, id: &str, blob: &str) -> bool {
     let located = door.call(&wire::Request {
         kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
@@ -348,43 +346,23 @@ fn preview_doc(e: &mut Event<'_>, id: &str) -> Outcome {
     else {
         return Outcome::refuse(&words::not_found(EN));
     };
-    let located = e.door.call(&wire::Request {
-        kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
-            refs: vec![wire::ContentRef {
-                content_id: doc.blob.clone(),
-                owner_type: "document".to_owned(),
-                owner_id: id.to_owned(),
-                picture: false,
-                tile: false,
-            }],
-        })),
-    });
-    let path = match located.map(|response| response.kind) {
-        Ok(Some(wire::response::Kind::ContentUrls(urls))) => urls
-            .urls
-            .into_iter()
-            .next()
-            .filter(|url| url.source == wire::ContentSource::Store as i32)
-            .and_then(|url| url.path)
-            .filter(|path| !path.is_empty()),
-        _ => None,
-    };
-    let Some(path) = path else {
-        return Outcome::refuse(&shared::original_unavailable(EN));
-    };
-    Outcome::effect(
-        PREVIEWED,
-        wire::shell_effect::Kind::PreviewFile(wire::ShellPreviewFile {
-            path,
-            name: doc.title,
-            media_type: doc.media_type,
-        }),
+    super::attachments::preview_file(
+        e,
+        wire::ContentRef {
+            content_id: doc.blob,
+            owner_type: "document".to_owned(),
+            owner_id: id.to_owned(),
+            ..Default::default()
+        },
+        doc.title,
+        doc.media_type,
     )
 }
 
 fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomMenu {
     let id = &doc.id;
-    let edit = is_text(&doc.media_type).then(|| Handler::Open(format!("docs/doc/{id}/edit")));
+    let edit = editable_text(&doc.media_type, doc.size, doc.lead_text.as_deref())
+        .then(|| Handler::Open(format!("docs/doc/{id}/edit")));
     doc_menu(
         sel,
         &format!("{prefix}/{id}/menu"),
@@ -405,6 +383,15 @@ fn name_of(title: &str) -> &str {
 
 fn is_text(media_type: &str) -> bool {
     media_type.to_ascii_lowercase().starts_with("text/")
+}
+
+// A file imported before text extraction can have a preview but no saved words. Editing
+// that as an empty string would let the next autosave replace the original contents.
+fn editable_text(media_type: &str, size: i64, text: Option<&str>) -> bool {
+    use centraid_vault::commands::note::BODY_BUDGET_BYTES;
+    is_text(media_type)
+        && usize::try_from(size).is_ok_and(|bytes| bytes <= BODY_BUDGET_BYTES)
+        && (size == 0 || text.is_some_and(|s| !s.is_empty() && s.len() <= BODY_BUDGET_BYTES))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1993,7 +1980,9 @@ impl DocDetail {
             )
             .ok()
             .and_then(|answer| answer.rows.first().map(|row| row.seq));
-        let Some(doc) = doc.filter(|doc| is_text(&doc.media_type)) else {
+        let Some(doc) =
+            doc.filter(|doc| editable_text(&doc.media_type, doc.size, doc.body_text.as_deref()))
+        else {
             return Outcome::refuse(&words::not_found(EN));
         };
         let body = doc.body_text.unwrap_or_default();
@@ -2272,7 +2261,8 @@ impl RoomScreen for DocDetail {
         } else if !doc.media_type.to_ascii_lowercase().starts_with("text/") {
             content.push(open_row(&mut b.sel, kind));
         }
-        let text_doc = doc.media_type.to_ascii_lowercase().starts_with("text/");
+        let text_doc = is_text(&doc.media_type);
+        let editable = editable_text(&doc.media_type, doc.size, doc.body_text.as_deref());
         let markdown = is_markdown(&doc.media_type, &doc.title);
         let whole = doc.body_text.as_deref().unwrap_or_default();
         let capped = if text_doc { text_card(whole) } else { None }.unwrap_or_default();
@@ -2281,7 +2271,9 @@ impl RoomScreen for DocDetail {
         } else {
             capped.as_str()
         };
-        if !missing && (text_doc || !body.is_empty()) {
+        if !missing && text_doc && !editable && body.is_empty() {
+            content.push(open_row(&mut b.sel, kind));
+        } else if !missing && (text_doc || !body.is_empty()) {
             let mut prose = if markdown && !body.is_empty() {
                 let mut check = |sel: &mut Sel, line: usize| -> String {
                     sel.on(
@@ -2298,17 +2290,17 @@ impl RoomScreen for DocDetail {
                         selector_id: String::new(),
                         label: None,
                     },
-                    text_doc.then_some(&mut check as rich_text::CheckSelector<'_>),
+                    editable.then_some(&mut check as rich_text::CheckSelector<'_>),
                 );
                 blocks::rich_prose(body, rich)
             } else {
                 blocks::prose(body)
             };
-            if text_doc && let Some(wire::room_block::Kind::Prose(words)) = prose.kind.as_mut() {
+            if editable && let Some(wire::room_block::Kind::Prose(words)) = prose.kind.as_mut() {
                 words.edit_selector_id = blocks::canvas(&mut b.sel, "body/open", "edit");
             }
             content.push(prose);
-            if !capped.is_empty() {
+            if !capped.is_empty() || (text_doc && !editable) {
                 content.push(open_row(&mut b.sel, kind));
             }
         }
@@ -2356,12 +2348,11 @@ impl RoomScreen for DocDetail {
             );
         }
 
-        if let Ok(att) = b.run(
+        if let Ok(att) = b.all(
             &entity_reads::ATTACHMENTS,
             &Args::new().text("id", &self.id),
         ) {
             let items: Vec<_> = att
-                .rows
                 .iter()
                 .map(|item| {
                     super::attachments::item(
@@ -2408,7 +2399,7 @@ impl RoomScreen for DocDetail {
             content.push(blocks::origin(&mut b.sel, &line, None));
         }
 
-        let edit = (!missing && text_doc).then(|| Handler::Tag("edit".to_owned()));
+        let edit = (!missing && editable).then(|| Handler::Tag("edit".to_owned()));
         let mut menu = doc_menu(
             &mut b.sel,
             "header/menu",
@@ -2538,12 +2529,7 @@ impl RoomScreen for DocDetail {
         }
         match tag {
             "preview" => preview_doc(e, &self.id),
-            PREVIEWED => match super::export::effect_outcome(input) {
-                Some(wire::shell_effect_result::Outcome::Failed(failed)) if !failed.cancelled => {
-                    Outcome::refuse(&shared::original_unavailable(EN))
-                }
-                _ => Outcome::default(),
-            },
+            super::attachments::PREVIEWED => super::attachments::previewed(input),
             "trash" => {
                 let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
                 match e.door.act(&act) {

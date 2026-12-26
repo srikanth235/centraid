@@ -1766,12 +1766,11 @@ impl RoomScreen for PhotoViewer {
             if !kept_in.is_empty() {
                 details_blocks.push(blocks::inline_facts(kept_in));
             }
-            if let Ok(att) = b.run(
+            if let Ok(att) = b.all(
                 &entity_reads::ATTACHMENTS,
                 &Args::new().text("id", &self.id),
             ) {
                 let items: Vec<_> = att
-                    .rows
                     .iter()
                     .map(|item| {
                         super::attachments::item(
@@ -4691,7 +4690,7 @@ mod restoring_tests {
             photos.iter().map(|(id, blob)| (id.as_str(), blob.as_str())),
         )
         .expect("a restore is under way");
-        assert_eq!(owed.sentence, "Restoring photos. 410 of 1,282 back.");
+        assert_eq!(owed.sentence, "Restoring files. 410 of 1,282 back.");
         assert_eq!(
             owed.coming.iter().map(String::as_str).collect::<Vec<_>>(),
             ["a", "c"],
@@ -4728,6 +4727,7 @@ mod restoring_tests {
     fn previews_are_said_first_and_nothing_is_said_once_everything_is_back() {
         let previews = door(
             Some(wire::RestoreProgress {
+                needs_space: false,
                 previews_total: 1_240,
                 previews_back: 312,
                 originals_total: 1_282,

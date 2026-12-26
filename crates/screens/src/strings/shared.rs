@@ -331,6 +331,7 @@ catalog! {
     plain original_not_in_backup = ("Your backup device doesn’t have the original.", "Your backup device doesn’t have the original.");
     plain original_untrusted = ("The device that answered isn’t your backup device.", "The device that answered isn’t your backup device.");
     plain original_damaged = ("Couldn’t open the backup copy of the original.", "Couldn’t open the backup copy of the original.");
+    plain preview_unavailable = ("Couldn’t open this file. Try again.", "Couldn’t open this file. Try again.");
     plain original_unavailable = ("Couldn’t download the original. Try again.", "Couldn’t download the original. Try again.");
     counted export_saved_files = ("Export saved: {n} file", "Export saved: {n} files");
     counted export_missing = ("{n} original was left out", "{n} originals were left out");
