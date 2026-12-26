@@ -2281,12 +2281,25 @@ struct RoomFigureBlock: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(figure.value)
         } else if !figure.value.isEmpty {
-            Text(figure.value)
-                .kitType(figure.compact ? .row : .title)
-                .kitStrong(figure.compact)
-                .modifier(RoomFigureDigits(mono: figure.mono))
-                .foregroundStyle(valueColor)
+            if largestText, !figure.compact, !figure.mono,
+               figure.value.unicodeScalars.contains(where: { $0.properties.generalCategory == .currencySymbol }) {
+                ViewThatFits(in: .horizontal) {
+                    valueText(.title).fixedSize()
+                    valueText(.section).fixedSize()
+                    valueText(.key)
+                }
+            } else {
+                valueText(figure.compact ? .row : .title)
+            }
         }
+    }
+
+    private func valueText(_ type: KitType) -> some View {
+        Text(figure.value)
+            .kitType(type)
+            .kitStrong(figure.compact)
+            .modifier(RoomFigureDigits(mono: figure.mono))
+            .foregroundStyle(valueColor)
     }
 
     private func figureColumn(_ column: Centraid_Core_V1_RoomFigureColumn) -> some View {
