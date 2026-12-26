@@ -8,7 +8,7 @@ final class PhotoGridTests: XCTestCase {
     @MainActor func testUnreadableWholePageKeepsItsPreviewTarget() {
         let preview = ContentImage(fit: true, placeholderIcon: Centraid_Core_V1_RoomMediaKind.file.placeholderIcon)
         let host = UIHostingController(rootView: preview)
-        let size = host.sizeThatFits(in: CGSize(width: 360, height: .greatestFiniteMagnitude))
+        let size = host.sizeThatFits(in: CGSize(width: 360, height: CGFloat.greatestFiniteMagnitude))
         XCTAssertGreaterThanOrEqual(size.height, CentraidGeometry.targetMinCoarse)
     }
 
