@@ -28,7 +28,7 @@ mobile/scripts/android-core.sh arm64-v8a
 (cd mobile && ./gradlew -Pcentraid.android=true :androidApp:assembleDebug)
 ```
 
-The script copies `libcentraid_core_ffi.so` into the app’s `jniLibs` directory. Look for the APK under `build/outputs/apk/debug/` in the [Android app](androidApp). If compilation succeeds but the app cannot load the library, check the packaged ABI and rebuild the core before reinstalling.
+The script builds the dev profile and copies `libcentraid_core_ffi.so` into the app’s debug `jniLibs` directory. Look for the APK under `build/outputs/apk/debug/` in the [Android app](androidApp). If compilation succeeds but the app cannot load the library, check the packaged ABI and rebuild the core before reinstalling.
 
 For an **x86_64 emulator**, build the matching core and select that ABI for each debug Gradle command, including `:androidApp:installDebug` and `:androidApp:connectedDebugAndroidTest`.
 
@@ -37,6 +37,15 @@ rustup target add x86_64-linux-android
 mobile/scripts/android-core.sh x86_64
 (cd mobile && ./gradlew -Pcentraid.android=true -Pcentraid.android.debugAbi=x86_64 :androidApp:assembleDebug)
 ```
+
+A **release build** links the optimised `dist` profile from the release `jniLibs` directory and fails if that library is missing.
+
+```sh
+mobile/scripts/android-core.sh --release arm64-v8a
+(cd mobile && ./gradlew -Pcentraid.android=true :androidApp:assembleRelease)
+```
+
+The arm64 core is built for `armv8.2-a+dotprod`. On a phone without the dot-product instructions the app runs, but the Chat engine does not start.
 
 ## Android, end to end
 
@@ -64,7 +73,7 @@ mobile/scripts/ios-core.sh aarch64-apple-ios-sim
 open mobile/iosApp/Centraid.xcodeproj
 ```
 
-Select the **Centraid** scheme, choose a simulator and run. Set the deployment target before the Rust build so the C++ engine uses the correct minimum OS. [XcodeGen](iosApp/project.yml) links the debug archive under the repository’s `target` directory. If you override `CARGO_TARGET_DIR`, keep Xcode’s `CENTRAID_CORE_TARGET` aligned with it.
+Select the **Centraid** scheme, choose a simulator and run. Set the deployment target before the Rust build so the C++ engine uses the correct minimum OS. [XcodeGen](iosApp/project.yml) links the archive under the repository’s `target` directory: `debug` for the Debug configuration and `dist` for Release. Before a Release build or archive, run `mobile/scripts/ios-core.sh --release aarch64-apple-ios`. If you override `CARGO_TARGET_DIR`, keep Xcode’s `CENTRAID_CORE_TARGET` aligned with it.
 
 Regenerate the project after adding source files or protobuf definitions. XcodeGen and the Xcode build phase call [the Swift protobuf generator](scripts/generate-swift-protos.sh). Android generates Kotlin through [Wire](core/build.gradle.kts). Edit the [schema](../crates/api-proto/README.md) and regenerate the bindings.
 

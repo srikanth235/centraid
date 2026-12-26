@@ -49,12 +49,12 @@ fn candidates(app: &str) -> Vec<Suggestion> {
             "Which notes are starred?",
         ],
         "money" => [
-            "What did I spend this month?",
+            "How much did I spend this month?",
             "What was my biggest expense this month?",
             "What came in this month?",
         ],
         "health" => [
-            "How did I sleep this week?",
+            "How did I sleep over the last 7 nights?",
             "How many steps did I take today?",
             "What workouts did I do lately?",
         ],

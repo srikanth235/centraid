@@ -113,7 +113,9 @@ def wrap(model: transformers.PreTrainedModel, job: config.Job) -> tuple[peft.Pef
 
 
 def record_loss(
-    model: torch.nn.Module, rec: dict, device: str, processor: transformers.ProcessorMixin | None = None,
+    model: torch.nn.Module, rec: dict, device: str,
+    processor: transformers.ProcessorMixin | None = None,
+    label_smoothing: float = 0.0,
 ) -> tuple[torch.Tensor, int, int]:
     """Return the weighted causal loss, label count and correct-token count."""
     import torch
@@ -128,12 +130,13 @@ def record_loss(
     logits = model(**inputs, logits_to_keep=pos, use_cache=False).logits[0].float()
     tgt = y[pos]
     w = torch.tensor(weights[1:], dtype=torch.float32, device=device)[pos]
-    ce = torch.nn.functional.cross_entropy(logits, tgt, reduction="none")
+    ce = torch.nn.functional.cross_entropy(logits, tgt, reduction="none", label_smoothing=float(label_smoothing))
     return (ce * w).sum(), int(pos.numel()), int((logits.argmax(-1) == tgt).sum())
 
 
 def batch_text_loss(
     model: torch.nn.Module, recs: Sequence[dict], device: str,
+    label_smoothing: float = 0.0,
 ) -> tuple[torch.Tensor | None, int, int]:
     """Return the combined weighted causal loss, label count and correct-token count for a batch of text-only records."""
     import torch
@@ -164,7 +167,7 @@ def batch_text_loss(
     valid = y_tail != ignore
     tgt = y_tail[valid]
     pred_logits = logits_pred[valid]
-    ce = torch.nn.functional.cross_entropy(pred_logits, tgt, reduction="none")
+    ce = torch.nn.functional.cross_entropy(pred_logits, tgt, reduction="none", label_smoothing=float(label_smoothing))
     loss = (ce * w_tail[valid]).sum()
     return loss, int(valid.sum()), int((pred_logits.argmax(-1) == tgt).sum())
 
@@ -321,12 +324,12 @@ def run(
         text_recs = [r for r in step_recs if not (r.get("image_png") or r.get("image_path"))]
         img_recs = [r for r in step_recs if r.get("image_png") or r.get("image_path")]
         if text_recs:
-            loss, _, _ = batch_text_loss(peft_model, text_recs, device)
+            loss, _, _ = batch_text_loss(peft_model, text_recs, device, label_smoothing=s.label_smoothing)
             if loss is not None:
                 (loss / mass).backward()
                 total += float(loss.detach()) / mass
         for rec in img_recs:
-            loss, _, _ = record_loss(peft_model, rec, device, processor)
+            loss, _, _ = record_loss(peft_model, rec, device, processor, label_smoothing=s.label_smoothing)
             (loss / mass).backward()
             total += float(loss.detach()) / mass
         torch.nn.utils.clip_grad_norm_(params, s.grad_clip)

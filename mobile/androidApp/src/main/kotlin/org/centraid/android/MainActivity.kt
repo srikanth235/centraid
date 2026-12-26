@@ -80,7 +80,9 @@ public class MainActivity : FragmentActivity() {
         val open = AppSession.current.value ?: return
         open.scope.launch {
             open.screens.memoryWarning()
-            if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            // Leaving the screen already unloads through the room lifecycle; unloading on
+            // UI_HIDDEN too could land after the member is back and undo the preparation.
+            if (level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN &&
                 level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
             ) {
                 open.unloadAssistModel()

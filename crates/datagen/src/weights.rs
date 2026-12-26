@@ -1,3 +1,7 @@
+use std::collections::BTreeMap;
+use std::sync::{Mutex, OnceLock};
+
+use centraid_assist::prompt::render_static_prefix;
 use serde::{Deserialize, Serialize};
 
 pub const PROMPT_WEIGHT: f32 = 0.0;
@@ -12,8 +16,7 @@ pub struct RenderedTokens {
 }
 
 pub fn tokenizer() -> anyhow::Result<&'static crate::tokenizer::Bpe> {
-    static TOKENIZER: std::sync::OnceLock<Result<crate::tokenizer::Bpe, String>> =
-        std::sync::OnceLock::new();
+    static TOKENIZER: OnceLock<Result<crate::tokenizer::Bpe, String>> = OnceLock::new();
     TOKENIZER
         .get_or_init(|| {
             crate::tokenizer::Bpe::from_packed(include_bytes!("../assets/qwen-bpe.json.zst"))
@@ -24,15 +27,11 @@ pub fn tokenizer() -> anyhow::Result<&'static crate::tokenizer::Bpe> {
 }
 
 pub fn static_prefix_ids() -> anyhow::Result<&'static [u32]> {
-    static PREFIX_IDS: std::sync::OnceLock<Result<Vec<u32>, String>> = std::sync::OnceLock::new();
+    static PREFIX_IDS: OnceLock<Result<Vec<u32>, String>> = OnceLock::new();
     PREFIX_IDS
         .get_or_init(|| {
             tokenizer()
-                .and_then(|bpe| {
-                    Ok(bpe
-                        .encode(centraid_assist::state::static_system_prefix())?
-                        .0)
-                })
+                .and_then(|bpe| Ok(bpe.encode(render_static_prefix())?.0))
                 .map_err(|e| e.to_string())
         })
         .as_ref()
@@ -40,30 +39,52 @@ pub fn static_prefix_ids() -> anyhow::Result<&'static [u32]> {
         .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
-/// Encodes the complete wire text once so BPE merges across IR punctuation keep their real IDs.
-///
-/// # Errors
-/// Returns an error if the pinned tokenizer or loss spans are invalid.
-pub fn render_weighted_tokens(prompt: &str, target_ir: &str) -> anyhow::Result<RenderedTokens> {
-    let static_prefix = centraid_assist::state::static_system_prefix();
-    let text = format!("{prompt}{target_ir}<|im_end|>");
+fn cached_prefix_ids(static_prefix: &str) -> anyhow::Result<Vec<u32>> {
+    static CACHE: OnceLock<Mutex<BTreeMap<String, Vec<u32>>>> = OnceLock::new();
+    let mutex = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+    if let Some(ids) = mutex.lock().unwrap().get(static_prefix).cloned() {
+        return Ok(ids);
+    }
+    let ids = tokenizer()?.encode(static_prefix)?.0;
+    mutex
+        .lock()
+        .unwrap()
+        .insert(static_prefix.to_owned(), ids.clone());
+    Ok(ids)
+}
+
+pub fn render_weighted_tokens(prompt: &str, target_stmt: &str) -> anyhow::Result<RenderedTokens> {
+    let static_prefix = render_static_prefix();
+    let prefix_ids = static_prefix_ids()?;
+    render_with_cached_prefix(static_prefix, prefix_ids, prompt, target_stmt)
+}
+
+pub fn render_weighted_tokens_for(
+    static_prefix: &str,
+    prompt: &str,
+    target_stmt: &str,
+) -> anyhow::Result<RenderedTokens> {
+    let prefix_ids = cached_prefix_ids(static_prefix)?;
+    render_with_cached_prefix(static_prefix, &prefix_ids, prompt, target_stmt)
+}
+
+fn render_with_cached_prefix(
+    static_prefix: &str,
+    prefix_ids: &[u32],
+    prompt: &str,
+    target_stmt: &str,
+) -> anyhow::Result<RenderedTokens> {
+    let text = format!("{prompt}{target_stmt}<|im_end|>");
     if prompt.starts_with(static_prefix) {
-        let prefix_ids = static_prefix_ids()?;
         let suffix_text = &text[static_prefix.len()..];
         let suffix_prompt_len = prompt.len() - static_prefix.len();
         let (suffix_ids, suffix_offsets) = tokenizer()?.encode(suffix_text)?;
         let mut suffix_byte_weights = vec![STRING_SPAN_WEIGHT; suffix_text.len()];
         suffix_byte_weights[..suffix_prompt_len].fill(PROMPT_WEIGHT);
-        let mut pos = 0;
-        for (word, weight) in tokenize_target_with_weights(target_ir) {
-            let offset = target_ir[pos..]
-                .find(&word)
-                .ok_or_else(|| anyhow::anyhow!("unaligned loss span {word}"))?;
-            pos += offset;
-            suffix_byte_weights[suffix_prompt_len + pos..suffix_prompt_len + pos + word.len()]
-                .fill(weight);
-            pos += word.len();
-        }
+        assign_byte_weights(
+            target_stmt,
+            &mut suffix_byte_weights[suffix_prompt_len..suffix_prompt_len + target_stmt.len()],
+        );
         let mut input_ids = Vec::with_capacity(prefix_ids.len() + suffix_ids.len());
         input_ids.extend_from_slice(prefix_ids);
         input_ids.extend_from_slice(&suffix_ids);
@@ -86,15 +107,10 @@ pub fn render_weighted_tokens(prompt: &str, target_ir: &str) -> anyhow::Result<R
     let (input_ids, offsets) = tokenizer()?.encode(&text)?;
     let mut byte_weights = vec![STRING_SPAN_WEIGHT; text.len()];
     byte_weights[..prompt.len()].fill(PROMPT_WEIGHT);
-    let mut pos = 0;
-    for (word, weight) in tokenize_target_with_weights(target_ir) {
-        let offset = target_ir[pos..]
-            .find(&word)
-            .ok_or_else(|| anyhow::anyhow!("unaligned loss span {word}"))?;
-        pos += offset;
-        byte_weights[prompt.len() + pos..prompt.len() + pos + word.len()].fill(weight);
-        pos += word.len();
-    }
+    assign_byte_weights(
+        target_stmt,
+        &mut byte_weights[prompt.len()..prompt.len() + target_stmt.len()],
+    );
     let weights = offsets
         .into_iter()
         .map(|(a, b)| byte_weights[a..b].iter().copied().fold(0.0, f32::max))
@@ -106,28 +122,55 @@ pub fn render_weighted_tokens(prompt: &str, target_ir: &str) -> anyhow::Result<R
     })
 }
 
-fn tokenize_target_with_weights(target_ir: &str) -> Vec<(String, f32)> {
-    let mut out = Vec::new();
-    let bytes = target_ir.as_bytes();
+fn assign_byte_weights(target: &str, byte_weights: &mut [f32]) {
+    let bytes = target.as_bytes();
     let mut i = 0usize;
-    let mut expecting_value = false;
-    let mut expecting_find_kind = false;
+    let mut expecting_enum_quote = false;
     let mut in_open = false;
-    let mut in_calc = false;
 
     while i < bytes.len() {
-        let ch = target_ir[i..].chars().next().unwrap_or(' ');
+        let ch = target[i..].chars().next().unwrap_or(' ');
         if ch.is_ascii_whitespace() {
             i += ch.len_utf8();
             continue;
         }
-
+        if ch == '\'' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() {
+                let c = target[i..].chars().next().unwrap_or('\'');
+                i += c.len_utf8();
+                if c == '\'' {
+                    if target[i..].starts_with('\'') {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            let prefix = &target[..start];
+            let is_decision_quote = expecting_enum_quote
+                || prefix.ends_with("during(")
+                || prefix.ends_with("at(")
+                || prefix.ends_with("date(")
+                || prefix.ends_with("days(")
+                || prefix.ends_with("free_at(")
+                || prefix.ends_with("interval ");
+            let w = if is_decision_quote {
+                DECISION_WEIGHT
+            } else {
+                STRING_SPAN_WEIGHT
+            };
+            byte_weights[start..i].fill(w);
+            expecting_enum_quote = false;
+            continue;
+        }
         if ch == '"' {
             let start = i;
             i += 1;
             let mut escaped = false;
             while i < bytes.len() {
-                let c = target_ir[i..].chars().next().unwrap_or('"');
+                let c = target[i..].chars().next().unwrap_or('"');
                 i += c.len_utf8();
                 if escaped {
                     escaped = false;
@@ -137,184 +180,251 @@ fn tokenize_target_with_weights(target_ir: &str) -> Vec<(String, f32)> {
                     break;
                 }
             }
-            let span = &target_ir[start..i];
-            let weight = if in_open {
+            let w = if in_open {
                 in_open = false;
                 DECISION_WEIGHT
             } else {
                 STRING_SPAN_WEIGHT
             };
-            for part in span.split_whitespace() {
-                out.push((part.to_owned(), weight));
-            }
-            expecting_value = false;
+            byte_weights[start..i].fill(w);
             continue;
         }
-
-        if ch == '@' || ch == '$' {
+        if ch == '$' || ch == '@' {
             let start = i;
             i += 1;
-            while i < bytes.len() {
-                let c = target_ir[i..].chars().next().unwrap_or(' ');
-                if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '?') {
-                    i += c.len_utf8();
-                } else {
-                    break;
-                }
+            while i < bytes.len()
+                && ((ch == '$' && bytes[i].is_ascii_digit())
+                    || (ch == '@' && bytes[i].is_ascii_alphanumeric()))
+            {
+                i += 1;
             }
-            out.push((target_ir[start..i].to_owned(), DECISION_WEIGHT));
-            expecting_value = false;
+            byte_weights[start..i].fill(DECISION_WEIGHT);
+            expecting_enum_quote = false;
             continue;
         }
-
         if ch.is_ascii_alphanumeric() || ch == '_' {
             let start = i;
             while i < bytes.len() {
-                let c = target_ir[i..].chars().next().unwrap_or(' ');
-                if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '/') {
+                let c = target[i..].chars().next().unwrap_or(' ');
+                if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/') {
                     i += c.len_utf8();
                 } else {
                     break;
                 }
             }
-            let tok = &target_ir[start..i];
-            let followed_by_paren = target_ir[i..].trim_start().starts_with('(');
-            let is_root = out.is_empty()
-                && matches!(
-                    tok,
-                    "do" | "find" | "more" | "calc" | "chat" | "open" | "undo" | "cancel"
-                );
-            let weight = if is_root {
-                if tok == "find" {
-                    expecting_find_kind = true;
-                } else if tok == "open" {
-                    in_open = true;
-                } else if tok == "calc" {
-                    in_calc = true;
-                }
-                DECISION_WEIGHT
-            } else if tok == "find" && followed_by_paren {
-                expecting_find_kind = true;
-                expecting_value = false;
-                DECISION_WEIGHT
-            } else if expecting_find_kind {
-                expecting_find_kind = false;
-                DECISION_WEIGHT
-            } else if followed_by_paren || expecting_value {
-                expecting_value = false;
-                DECISION_WEIGHT
-            } else if in_calc && !target_ir[i..].trim_start().starts_with('=') {
-                DECISION_WEIGHT
-            } else {
-                STRING_SPAN_WEIGHT
-            };
-            out.push((tok.to_owned(), weight));
+            let tok = &target[start..i];
+            if tok == "OPEN" {
+                in_open = true;
+            }
+            byte_weights[start..i].fill(DECISION_WEIGHT);
+            expecting_enum_quote = false;
             continue;
         }
-
-        match ch {
-            '=' => {
-                expecting_value = true;
-            }
-            ',' | ')' | ']' => {
-                expecting_value = false;
-            }
-            _ => {}
+        if ch == '=' {
+            expecting_enum_quote = true;
+        } else if matches!(ch, ',' | ')' | ']') {
+            expecting_enum_quote = false;
         }
-        out.push((ch.to_string(), STRING_SPAN_WEIGHT));
+        byte_weights[i..i + ch.len_utf8()].fill(STRING_SPAN_WEIGHT);
         i += ch.len_utf8();
     }
-
-    out
 }
 
 #[cfg(test)]
 mod tests {
+    use centraid_assist::gbnf::compile_gbnf;
+    use centraid_assist::lex::LexedTurn;
+    use centraid_assist::prompt::{PromptContext, render_dynamic_prompt};
+    use centraid_assist::schema::AssistSchema;
+    use centraid_domain::chat_dialect::{
+        eval_expr, eval_with, select_scalar, select_where, subquery_ids,
+    };
+
     use super::*;
+    use crate::gbnf::gbnf_accepts;
 
     #[test]
-    fn assigns_zero_prompt_three_decision_and_one_string_weights() {
-        let prompt = "<|im_start|>system\nhi<|im_end|>\n<|im_start|>user\nlog coffee<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
-        let target = r#"do(touch.log(kind=in_person, people=[@e1, @e2], note="great coffee"))"#;
-        let rendered = render_weighted_tokens(prompt, target).expect("valid tokenizer");
-        assert_eq!(rendered.input_ids.last(), Some(&248046));
-        assert_eq!(rendered.input_ids.len(), rendered.weights.len());
-
-        let prompt_len = tokenizer().unwrap().encode(prompt).unwrap().0.len();
-        assert!(rendered.weights[..prompt_len].iter().all(|&w| w == 0.0));
-
-        let target_pairs = tokenize_target_with_weights(target);
-        assert_eq!(target_pairs[0], ("do".to_owned(), 3.0));
+    fn static_prefix_fits_budget_and_gbnf_accepts_round5_cases() {
+        let prefix_tokens = static_prefix_ids().unwrap().len();
+        println!("static_prefix_tokens={prefix_tokens}");
         assert!(
-            target_pairs
-                .iter()
-                .any(|(t, w)| t == "touch.log" && *w == 3.0)
-        );
-        assert!(
-            target_pairs
-                .iter()
-                .any(|(t, w)| t == "in_person" && *w == 3.0)
-        );
-        assert!(target_pairs.iter().any(|(t, w)| t == "@e1" && *w == 3.0));
-        assert!(target_pairs.iter().any(|(t, w)| t == "@e2" && *w == 3.0));
-        assert!(
-            target_pairs
-                .iter()
-                .any(|(t, w)| t == "\"great" && *w == 1.0)
-        );
-    }
-
-    #[test]
-    fn weights_composable_calc_find_and_open_decisions() {
-        let calc = r#"calc(find(transaction, payee="Blue Bottle"), sum, amount_minor)"#;
-        let pairs = tokenize_target_with_weights(calc);
-        assert_eq!(pairs[0], ("calc".to_owned(), 3.0));
-        assert!(pairs.iter().any(|(t, w)| t == "find" && *w == 3.0));
-        assert!(pairs.iter().any(|(t, w)| t == "transaction" && *w == 3.0));
-        assert!(pairs.iter().any(|(t, w)| t == "sum" && *w == 3.0));
-        assert!(pairs.iter().any(|(t, w)| t == "amount_minor" && *w == 3.0));
-        assert!(pairs.iter().any(|(t, w)| t == "\"Blue" && *w == 1.0));
-
-        let open = r#"open("locker.wall")"#;
-        let open_pairs = tokenize_target_with_weights(open);
-        assert_eq!(open_pairs[0], ("open".to_owned(), 3.0));
-        assert!(
-            open_pairs
-                .iter()
-                .any(|(t, w)| t == "\"locker.wall\"" && *w == 3.0)
-        );
-    }
-
-    #[test]
-    fn cached_static_prefix_encoding_matches_full_encoding_bit_for_bit() {
-        let prefix = centraid_assist::state::static_system_prefix();
-        let tail = "<|im_start|>user\nVALUES: @d1=2026-12-08\nRemind me to buy milk<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
-        let full_prompt = format!("{prefix}{tail}");
-        let target = r#"do(task.add(title="buy milk", due=@d1))"#;
-
-        let cached = render_weighted_tokens(&full_prompt, target).expect("cached");
-        let full_text = format!("{full_prompt}{target}<|im_end|>");
-        let (uncached_ids, uncached_offsets) = tokenizer().unwrap().encode(&full_text).unwrap();
-
-        assert_eq!(cached.input_ids, uncached_ids);
-        assert_eq!(cached.weights.len(), cached.input_ids.len());
-        let prefix_len = static_prefix_ids().unwrap().len();
-        println!("static_system_prefix_tokens={prefix_len}");
-        assert!(
-            prefix_len > 500 && prefix_len <= 3100,
-            "unexpected prefix token len: {prefix_len}"
+            prefix_tokens < 2600,
+            "static prefix too large: {prefix_tokens}"
         );
 
-        let prompt_byte_len = full_prompt.len();
-        let uncached_prompt_tokens = uncached_offsets
-            .iter()
-            .filter(|&&(a, _)| a < prompt_byte_len)
-            .count();
-        assert!(
-            cached.weights[..uncached_prompt_tokens]
-                .iter()
-                .all(|&w| w == 0.0)
-        );
-        assert!(cached.weights[uncached_prompt_tokens..].contains(&3.0));
+        let schema = AssistSchema::compiled();
+        let samples = [
+            (
+                "which of my reminders are overdue",
+                select_where("*", "tasks", "status = 'open' AND during('overdue')"),
+                false,
+            ),
+            (
+                "did i walk more on monday or tuesday",
+                select_where(
+                    "day, value",
+                    "daily_figures",
+                    "metric = 'steps' AND (during('last monday') OR during('last tuesday'))",
+                ),
+                false,
+            ),
+            (
+                "whats the biggest single expense i had this year",
+                format!(
+                    "{} ORDER BY amount DESC LIMIT 1",
+                    select_where(
+                        "*",
+                        "transactions",
+                        "flow = 'spending' AND during('this year')"
+                    )
+                ),
+                false,
+            ),
+            (
+                "did i spend more on groceries or fuel last month",
+                format!(
+                    "{} GROUP BY category",
+                    select_where(
+                        "category, sum(amount)",
+                        "transactions",
+                        "(about('groceries') OR about('fuel')) AND during('last month')"
+                    )
+                ),
+                false,
+            ),
+            (
+                "anything scheduled for the day after tomorrow",
+                select_where("*", "events", "during('day after tomorrow')"),
+                false,
+            ),
+            (
+                "total i paid for electricity so far",
+                select_where(
+                    "sum(amount)",
+                    "transactions",
+                    "flow = 'spending' AND about('electricity')",
+                ),
+                false,
+            ),
+            ("what is 18 percent of 2450", eval_expr("18% * 2450"), false),
+            (
+                "what share of my spending this month went to groceries",
+                eval_with(
+                    &[
+                        &select_where(
+                            "sum(amount)",
+                            "transactions",
+                            "flow = 'spending' AND during('this month')",
+                        ),
+                        &select_where(
+                            "sum(amount)",
+                            "transactions",
+                            "flow = 'spending' AND during('this month') AND about('groceries')",
+                        ),
+                    ],
+                    "($2 / $1) in %",
+                ),
+                false,
+            ),
+            (
+                "move my coffee to 5pm",
+                "do(event.edit(id=ref('coffee'), starts=at('today 17:00')))".to_owned(),
+                false,
+            ),
+            (
+                "add milk and eggs to the groceries note",
+                "do(note.append(id=ref('groceries'), items=['milk', 'eggs']))".to_owned(),
+                false,
+            ),
+            (
+                "push the dentist call reminder back by two hours",
+                "do(task.edit(id=ref('dentist call'), shift=interval '2 hours'))".to_owned(),
+                false,
+            ),
+            (
+                "what day of the week is christmas this year",
+                eval_expr("weekday(date('christmas'))"),
+                false,
+            ),
+            (
+                "remove the pick up dry cleaning reminder",
+                "do(entity.trash(id=ref('pick up dry cleaning')))".to_owned(),
+                false,
+            ),
+            (
+                "where do things stand with my passport renewal",
+                select_where("*", "vault", "about('passport renewal')"),
+                false,
+            ),
+            (
+                "cancel everything on my calendar tomorrow",
+                format!(
+                    "do(event.cancel(id={}))",
+                    subquery_ids("events", Some("during('tomorrow')"))
+                ),
+                false,
+            ),
+            (
+                "am i free at 2:30pm tomorrow",
+                select_scalar("free_at('tomorrow 14:30')"),
+                false,
+            ),
+            ("show more", "MORE()".to_owned(), false),
+            ("undo that", "UNDO()".to_owned(), false),
+            ("hey there", "CHAT()".to_owned(), false),
+            ("delete it", "CLARIFY()".to_owned(), false),
+            (
+                "mark it done",
+                "do(task.complete(id=ref(it)))".to_owned(),
+                true,
+            ),
+            (
+                "remind me tomorrow",
+                "do(task.add(due=at('tomorrow')))".to_owned(),
+                false,
+            ),
+            (
+                "dropped 42 dollars at blue bottle coffee",
+                "do(transaction.add(title='Blue Bottle Coffee', amount=42))".to_owned(),
+                false,
+            ),
+        ];
+
+        for (user_text, target, has_focus) in samples {
+            let lexed = LexedTurn::extract(user_text, &[], None);
+            let focus_kind = has_focus.then_some("task");
+            let grammar = compile_gbnf(schema, &lexed, &[], focus_kind, &[]);
+            assert!(
+                gbnf_accepts(&grammar, &target),
+                "GBNF rejected valid target for {user_text:?}: {target}"
+            );
+
+            let prompt = format!(
+                "{}{}",
+                render_static_prefix(),
+                render_dynamic_prompt(&PromptContext {
+                    today_line: "2026-12-17 Thu 09:00",
+                    user_text,
+                    ..Default::default()
+                })
+            );
+            let rendered = render_weighted_tokens(&prompt, &target).expect("encode");
+            assert_eq!(rendered.input_ids.len(), rendered.weights.len());
+            assert!(rendered.weights.contains(&DECISION_WEIGHT));
+        }
+
+        let lexed = LexedTurn::extract("empty trash and create album", &[], None);
+        let grammar = compile_gbnf(schema, &lexed, &[], None, &[]);
+        for bad in [
+            "do(entity.empty_trash(due_only=true, due_only=true))",
+            "do(container.create(title='Tahoe Trip'))",
+            "do(task.add(priority=high, title='Buy milk'))",
+            "do(task.add(rule='FREQ=DAILY'))",
+        ] {
+            assert!(
+                !gbnf_accepts(&grammar, bad),
+                "expected GBNF rejection for invalid/non-canonical {bad}"
+            );
+        }
     }
 }

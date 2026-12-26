@@ -1,0 +1,796 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::exec::reference_accepts;
+use crate::ground::VaultMatch;
+use crate::lex::LexedTurn;
+use crate::manifest::{ActionCard, FieldType};
+use crate::schema::{AssistSchema, ColType, canonicalize_action_fields, supports_bulk_subquery};
+use crate::temporal::gbnf_temporal_rules_with_nums;
+use crate::turn_guards::month_name_for_num;
+
+#[derive(Default)]
+struct HandlePools {
+    refs: BTreeMap<(bool, Vec<u8>), String>,
+    abouts: BTreeMap<Vec<u8>, String>,
+    rules: Vec<String>,
+}
+
+impl HandlePools {
+    fn intern_ref(&mut self, handles: Vec<u8>, allow_it: bool) -> String {
+        if handles.is_empty() && !allow_it {
+            return "ref-str".to_owned();
+        }
+        let key = (allow_it, handles);
+        if let Some(name) = self.refs.get(&key) {
+            return name.clone();
+        }
+        let name = format!("ref-s{}", self.refs.len() + 1);
+        let mut alts = vec!["sql-str".to_owned()];
+        for idx in &key.1 {
+            alts.push(gbnf_str(&format!("@m{idx}")));
+        }
+        if key.0 {
+            alts.push("\"it\"".to_owned());
+        }
+        self.rules
+            .push(format!("{name} ::= \"ref(\" ({}) \")\"", alts.join(" | ")));
+        self.refs.insert(key, name.clone());
+        name
+    }
+
+    fn intern_about(&mut self, handles: Vec<u8>) -> String {
+        if handles.is_empty() {
+            return "sql-str".to_owned();
+        }
+        if let Some(name) = self.abouts.get(&handles) {
+            return name.clone();
+        }
+        let name = format!("about-s{}", self.abouts.len() + 1);
+        let mut alts = vec!["sql-str".to_owned()];
+        for idx in &handles {
+            alts.push(gbnf_str(&format!("@m{idx}")));
+        }
+        self.rules.push(format!("{name} ::= {}", alts.join(" | ")));
+        self.abouts.insert(handles, name.clone());
+        name
+    }
+}
+
+fn kind_matches(candidate: &str, expected: &str) -> bool {
+    candidate == expected
+        || matches!(
+            (expected, candidate),
+            ("transaction", "txn")
+                | ("txn", "transaction")
+                | ("list", "task_list")
+                | ("task_list", "list")
+        )
+}
+
+fn about_accepts(table_kind: &str, match_kind: &str) -> bool {
+    match table_kind {
+        "vault" => true,
+        "transaction" | "budget" => matches!(
+            match_kind,
+            "transaction" | "txn" | "category" | "account" | "person" | "place"
+        ),
+        "photo" => matches!(match_kind, "photo" | "album" | "place" | "person"),
+        "event" => matches!(match_kind, "event" | "place" | "person"),
+        "task" => matches!(
+            match_kind,
+            "task" | "task_list" | "list" | "person" | "place"
+        ),
+        "note" => matches!(match_kind, "note" | "notebook" | "person" | "place"),
+        "document" => matches!(match_kind, "document" | "folder" | "person" | "place"),
+        "person" => matches!(match_kind, "person" | "place"),
+        other => kind_matches(match_kind, other),
+    }
+}
+
+fn matching_handles(matches: &[VaultMatch], pred: impl Fn(&str) -> bool) -> Vec<u8> {
+    matches
+        .iter()
+        .take(8)
+        .enumerate()
+        .filter_map(|(i, m)| pred(&m.kind).then_some((i + 1) as u8))
+        .collect()
+}
+
+#[must_use]
+pub fn compile_gbnf(
+    schema: &AssistSchema,
+    lexed: &LexedTurn,
+    extra_actions: &[ActionCard],
+    focus_kind: Option<&str>,
+    matches: &[VaultMatch],
+) -> String {
+    let mut rules = Vec::new();
+    let mut root_alts = Vec::new();
+    let mut pools = HandlePools::default();
+
+    let mut owned_extras: Vec<ActionCard> = extra_actions
+        .iter()
+        .filter(|a| !schema.actions.iter().any(|base| base.op == a.op))
+        .cloned()
+        .collect();
+    for a in &mut owned_extras {
+        canonicalize_action_fields(a);
+    }
+
+    let mut all_actions: Vec<&ActionCard> = schema.actions.iter().collect();
+    all_actions.extend(owned_extras.iter());
+
+    let num_alts = if lexed.numbers.is_empty() {
+        vec!["\"1\"".to_owned()]
+    } else {
+        lexed.numbers.iter().map(|n| gbnf_str(n)).collect()
+    };
+    rules.push(format!("num-lit ::= {}", num_alts.join(" | ")));
+
+    let mut limit_vals: BTreeSet<u32> = [1, 3, 5, 10].into_iter().collect();
+    for n in &lexed.numbers {
+        if !n.contains('.')
+            && let Ok(v) = n.parse::<u32>()
+            && (1..=50).contains(&v)
+        {
+            limit_vals.insert(v);
+        }
+    }
+    let limit_alts: Vec<String> = limit_vals
+        .into_iter()
+        .map(|v| gbnf_str(&v.to_string()))
+        .collect();
+    rules.push(format!("limit-lit ::= {}", limit_alts.join(" | ")));
+
+    let money_alts: Vec<String> = if lexed.money.is_empty() {
+        vec!["num-lit".to_owned()]
+    } else {
+        let mut v: Vec<String> = lexed
+            .money
+            .iter()
+            .map(|m| gbnf_str(&format!("'{m}'")))
+            .collect();
+        v.push("num-lit".to_owned());
+        v
+    };
+    rules.push(format!("money-lit ::= {}", money_alts.join(" | ")));
+
+    if !lexed.phones.is_empty() {
+        let p_alts: Vec<String> = lexed
+            .phones
+            .iter()
+            .map(|p| gbnf_str(&format!("'{p}'")))
+            .collect();
+        rules.push(format!("phone-lit ::= {}", p_alts.join(" | ")));
+    }
+    if !lexed.emails.is_empty() {
+        let e_alts: Vec<String> = lexed
+            .emails
+            .iter()
+            .map(|e| gbnf_str(&format!("'{e}'")))
+            .collect();
+        rules.push(format!("email-lit ::= {}", e_alts.join(" | ")));
+    }
+
+    rules.push(gbnf_temporal_rules_with_nums(&lexed.numbers));
+    push_during_lit_rules(lexed, &mut rules);
+    rules.push(r#"sql-str ::= "'" [^'\n\r\\{}]+ "'""#.to_owned());
+    rules.push(r#"str-list ::= "[" sql-str (", " sql-str)* "]""#.to_owned());
+    rules.push(r#"ref-str ::= "ref(" sql-str ")""#.to_owned());
+    rules.push(r#"at-expr ::= "at(" at-temporal-lit ")""#.to_owned());
+    rules.push(r#"bool-lit ::= "true" | "false""#.to_owned());
+    rules.push(r#"cmp-eq ::= " = " | " != ""#.to_owned());
+    rules.push(r#"cmp-ord ::= " = " | " != " | " < " | " <= " | " > " | " >= ""#.to_owned());
+
+    let phys_unit_alts: Vec<String> = crate::math::DimUnit::ALL_PHYSICAL_CANONICAL
+        .iter()
+        .map(|u| gbnf_str(u))
+        .collect();
+    rules.push(format!("src-unit ::= {}", phys_unit_alts.join(" | ")));
+    rules.push(r#"dst-unit ::= "%" | src-unit"#.to_owned());
+
+    let sel_prefix = gbnf_str(centraid_domain::chat_dialect::SELECT_PREFIX);
+    rules.push(format!(
+        r#"free-at-select ::= {sel_prefix} ("free_at(" during-lit ")" | "clashes_at(" during-lit ")")"#,
+    ));
+
+    let mut table_select_alts = Vec::new();
+    let mut bind_select_alts = Vec::new();
+    let mut subquery_alts = Vec::new();
+    let mut enum_pool = BTreeSet::new();
+
+    for table in &schema.tables {
+        let tid = &table.name;
+        let rid = gbnf_rule_id(tid);
+        let sel_cols = build_select_cols_rule(table);
+        let where_rules = build_where_rules(table, &mut enum_pool, focus_kind, matches, &mut pools);
+        rules.extend(where_rules);
+        rules.push(format!("cols-{rid} ::= {sel_cols}"));
+
+        let mut clauses = vec![
+            format!("{sel_prefix} cols-{rid} \" FROM {tid}\""),
+            format!("(\" WHERE \" or-{rid})?"),
+        ];
+
+        let group_cols: Vec<String> = table
+            .columns
+            .iter()
+            .filter(|c| c.ty.is_groupable())
+            .map(|c| gbnf_str(&c.name))
+            .collect();
+        if !group_cols.is_empty() {
+            rules.push(format!("group-{rid} ::= {}", group_cols.join(" | ")));
+            clauses.push(format!("(\" GROUP BY \" group-{rid})?"));
+        }
+
+        let sort_cols: Vec<String> = table
+            .columns
+            .iter()
+            .filter(|c| c.ty.is_sortable())
+            .map(|c| gbnf_str(&c.name))
+            .collect();
+        if !sort_cols.is_empty() {
+            rules.push(format!("order-{rid} ::= {}", sort_cols.join(" | ")));
+            clauses.push(format!(
+                "(\" ORDER BY \" order-{rid} (\" ASC\" | \" DESC\"))?"
+            ));
+        }
+        clauses.push("(\" LIMIT \" limit-lit)?".to_owned());
+
+        let rname = format!("select-{rid}");
+        rules.push(format!("{rname} ::= {}", clauses.join(" ")));
+        table_select_alts.push(rname);
+
+        if let Some(bind_cols) = build_bind_cols_rule(table) {
+            rules.push(format!("bcols-{rid} ::= {bind_cols}"));
+            let mut bclauses = vec![
+                format!("{sel_prefix} bcols-{rid} \" FROM {tid}\""),
+                format!("(\" WHERE \" or-{rid})?"),
+            ];
+            if !sort_cols.is_empty() {
+                bclauses.push(format!(
+                    "(\" ORDER BY \" order-{rid} (\" ASC\" | \" DESC\"))?"
+                ));
+            }
+            bclauses.push("(\" LIMIT \" limit-lit)?".to_owned());
+            let bname = format!("bselect-{rid}");
+            rules.push(format!("{bname} ::= {}", bclauses.join(" ")));
+            bind_select_alts.push(bname);
+        }
+
+        if table.columns.iter().any(|c| c.name == "id") {
+            let sub_name = format!("subq-{rid}");
+            let subq_prefix = gbnf_str(&format!(
+                "{}{tid}",
+                centraid_domain::chat_dialect::SUBQUERY_ID_PREFIX
+            ));
+            rules.push(format!(
+                "{sub_name} ::= {subq_prefix} (\" WHERE \" or-{rid})? \")\""
+            ));
+            subquery_alts.push(sub_name);
+        }
+    }
+
+    for (ename, vals) in enum_pool {
+        let lits: Vec<String> = vals.iter().map(|v| gbnf_str(&format!("'{v}'"))).collect();
+        rules.push(format!("{ename} ::= {}", lits.join(" | ")));
+    }
+
+    rules.push(format!(
+        "table-select ::= {}",
+        table_select_alts.join(" | ")
+    ));
+    rules.push("select-stmt ::= table-select | free-at-select".to_owned());
+    root_alts.push("select-stmt");
+
+    push_eval_expr_rules("0", &[], &mut rules);
+    if !bind_select_alts.is_empty() {
+        rules.push(format!("bind-select ::= {}", bind_select_alts.join(" | ")));
+        push_eval_expr_rules("1", &["\"$1\""], &mut rules);
+        push_eval_expr_rules("2", &["\"$1\"", "\"$2\""], &mut rules);
+        let eval_kw = gbnf_str(centraid_domain::chat_dialect::EVAL_PREFIX);
+        rules.push(format!(
+            "eval-stmt ::= (\"$1 = \" bind-select \"; \" (\"$2 = \" bind-select \"; \" {eval_kw} eval-expr-2 | {eval_kw} eval-expr-1)) | ({eval_kw} eval-expr-0)"
+        ));
+    } else {
+        let eval_kw = gbnf_str(centraid_domain::chat_dialect::EVAL_PREFIX);
+        rules.push(format!("eval-stmt ::= {eval_kw} eval-expr-0"));
+    }
+    root_alts.push("eval-stmt");
+
+    if !subquery_alts.is_empty() {
+        rules.push(format!("id-subquery ::= {}", subquery_alts.join(" | ")));
+    }
+
+    // Action rules
+    if !all_actions.is_empty() {
+        let mut s1_alts = Vec::new();
+        let mut s2_alts = Vec::new();
+        let mut s3_alts = Vec::new();
+        for (idx, card) in all_actions.iter().enumerate() {
+            for (f_idx, f) in card.fields.iter().enumerate() {
+                if let FieldType::Enum(vals) = &f.field_type
+                    && !vals.is_empty()
+                {
+                    let erule = format!("aenum-{idx}-{f_idx}");
+                    let alts: Vec<String> = vals.iter().map(|v| gbnf_str(v)).collect();
+                    rules.push(format!("{erule} ::= {}", alts.join(" | ")));
+                }
+            }
+        }
+        for (idx, card) in all_actions.iter().enumerate() {
+            let has_ref = card
+                .fields
+                .iter()
+                .any(|f| matches!(f.field_type, FieldType::EntityRef));
+            let bulk = supports_bulk_subquery(&card.op) && !subquery_alts.is_empty();
+            if has_ref {
+                let r1 = format!("do-s1-{idx}");
+                let r2 = format!("do-s2-{idx}");
+                let r3 = format!("do-s3-{idx}");
+                build_do_rule_indexed(
+                    &r1, idx, card, 0, bulk, lexed, focus_kind, matches, &mut pools, &mut rules,
+                );
+                build_do_rule_indexed(
+                    &r2, idx, card, 1, bulk, lexed, focus_kind, matches, &mut pools, &mut rules,
+                );
+                build_do_rule_indexed(
+                    &r3, idx, card, 2, bulk, lexed, focus_kind, matches, &mut pools, &mut rules,
+                );
+                s1_alts.push(r1);
+                s2_alts.push(r2);
+                s3_alts.push(r3);
+            } else {
+                let r = format!("do-op-{idx}");
+                build_do_rule_indexed(
+                    &r, idx, card, 0, bulk, lexed, focus_kind, matches, &mut pools, &mut rules,
+                );
+                s1_alts.push(r.clone());
+                s2_alts.push(r.clone());
+                s3_alts.push(r);
+            }
+        }
+
+        rules.push(format!("do-step-1 ::= {}", s1_alts.join(" | ")));
+        rules.push(format!("do-step-2 ::= {}", s2_alts.join(" | ")));
+        rules.push(format!("do-step-3 ::= {}", s3_alts.join(" | ")));
+        rules.push(
+            r#"do-call ::= "do(" do-step-1 (", " do-step-2 (", " do-step-3)?)? ")""#.to_owned(),
+        );
+        root_alts.push("do-call");
+    }
+
+    let guide_alts: Vec<String> = schema
+        .guides
+        .iter()
+        .filter(|g| g.id != "locker.wall")
+        .map(|g| gbnf_str(&format!("OPEN(\"{}\")", g.id)))
+        .collect();
+    if !guide_alts.is_empty() {
+        rules.push(format!("open-call ::= {}", guide_alts.join(" | ")));
+        root_alts.push("open-call");
+    }
+
+    rules.extend(pools.rules);
+    root_alts.push(r#""MORE()""#);
+    root_alts.push(r#""CHAT()""#);
+    root_alts.push(r#""CLARIFY()""#);
+    root_alts.push(r#""UNDO()""#);
+    root_alts.push(r#""CANCEL()""#);
+
+    rules.push(format!("root ::= {}", root_alts.join(" | ")));
+    rules.join("\n")
+}
+
+fn push_during_lit_rules(lexed: &LexedTurn, rules: &mut Vec<String>) {
+    if lexed.months.is_empty() || lexed.other_time_words {
+        rules.push("during-lit ::= temporal-lit".to_owned());
+        return;
+    }
+    let months: Vec<String> = lexed
+        .months
+        .iter()
+        .map(|m| gbnf_str(month_name_for_num(*m)))
+        .collect();
+    rules.push(format!("during-month ::= {}", months.join(" | ")));
+    let mut body = vec!["\"'\" during-month".to_owned()];
+    for (rule, values) in [
+        ("during-day", quoted_numbers(&lexed.month_days)),
+        ("during-year", quoted_numbers(&lexed.month_years)),
+    ] {
+        if !values.is_empty() {
+            rules.push(format!("{rule} ::= {}", values.join(" | ")));
+            body.push(format!("(\" \" {rule})?"));
+        }
+    }
+    body.push(r#"(" " (temporal-pod | temporal-hhmm))?"#.to_owned());
+    body.push("\"'\"".to_owned());
+    rules.push(format!("during-lit ::= {}", body.join(" ")));
+}
+
+fn quoted_numbers<T: ToString>(values: &[T]) -> Vec<String> {
+    values.iter().map(|v| gbnf_str(&v.to_string())).collect()
+}
+
+pub(crate) fn build_select_cols_rule(table: &crate::schema::TableDef) -> String {
+    let tid = &table.name;
+    let mut item_alts = Vec::new();
+    let plain_cols: Vec<String> = table
+        .columns
+        .iter()
+        .filter(|c| c.name != "id")
+        .map(|c| gbnf_str(&c.name))
+        .collect();
+    let agg_cols: Vec<String> = table
+        .columns
+        .iter()
+        .filter(|c| c.ty.is_aggregatable())
+        .map(|c| {
+            format!(
+                "\"sum({n})\" | \"avg({n})\" | \"min({n})\" | \"max({n})\"",
+                n = c.name
+            )
+        })
+        .collect();
+    let date_aggs: Vec<String> = table
+        .columns
+        .iter()
+        .filter(|c| c.ty == ColType::Date)
+        .map(|c| format!("\"min({n})\" | \"max({n})\"", n = c.name))
+        .collect();
+
+    item_alts.extend(plain_cols);
+    item_alts.push("\"count(*)\"".to_owned());
+    item_alts.extend(agg_cols);
+    item_alts.extend(date_aggs);
+
+    let _ = tid;
+    format!(
+        "\"*\" | ({items} (\", \" {items})?)",
+        items = format!("({})", item_alts.join(" | "))
+    )
+}
+
+fn build_bind_cols_rule(table: &crate::schema::TableDef) -> Option<String> {
+    let mut alts = vec!["\"count(*)\"".to_owned()];
+    for c in &table.columns {
+        if c.ty.is_aggregatable() {
+            alts.push(format!(
+                "\"sum({n})\" | \"avg({n})\" | \"min({n})\" | \"max({n})\"",
+                n = c.name
+            ));
+            alts.push(gbnf_str(&c.name));
+        } else if c.ty == ColType::Date {
+            alts.push(format!("\"min({n})\" | \"max({n})\"", n = c.name));
+            alts.push(gbnf_str(&c.name));
+        }
+    }
+    (!alts.is_empty()).then(|| alts.join(" | "))
+}
+
+fn push_eval_expr_rules(suffix: &str, regs: &[&str], rules: &mut Vec<String>) {
+    let mut atom_alts = Vec::new();
+    atom_alts.extend(regs.iter().map(|r| (*r).to_owned()));
+    atom_alts.push(format!("\"(\" eval-expr-{suffix} \")\""));
+    atom_alts.push("\"today()\"".to_owned());
+    atom_alts.push("\"date(\" temporal-point-lit \")\"".to_owned());
+    atom_alts.push("\"days(\" during-lit \")\"".to_owned());
+    atom_alts.push(format!(
+        "\"weekday(\" (temporal-point-lit | eval-expr-{suffix}) \")\""
+    ));
+    atom_alts.push("num-lit \"%\"".to_owned());
+    atom_alts.push("num-lit \" \" src-unit".to_owned());
+    atom_alts.push("num-lit".to_owned());
+    rules.push(format!("eval-atom-{suffix} ::= {}", atom_alts.join(" | ")));
+    rules.push(format!("eval-unary-{suffix} ::= \"-\"? eval-atom-{suffix}"));
+    rules.push(format!(
+        "eval-mul-{suffix} ::= eval-unary-{suffix} ((\" * \" | \" / \") eval-unary-{suffix})*"
+    ));
+    rules.push(format!(
+        "eval-add-{suffix} ::= eval-mul-{suffix} ((\" + \" | \" - \") eval-mul-{suffix})*"
+    ));
+    rules.push(format!(
+        "eval-expr-{suffix} ::= eval-add-{suffix} (\" in \" dst-unit)*"
+    ));
+}
+
+fn build_where_rules(
+    table: &crate::schema::TableDef,
+    enum_pool: &mut BTreeSet<(String, Vec<String>)>,
+    focus_kind: Option<&str>,
+    matches: &[VaultMatch],
+    pools: &mut HandlePools,
+) -> Vec<String> {
+    let rid = gbnf_rule_id(&table.name);
+    let mut atoms = Vec::new();
+    if table.primary_date.is_some() {
+        atoms.push("\"during(\" during-lit \")\"".to_owned());
+    }
+    if table.searchable {
+        let about_handles = matching_handles(matches, |mk| about_accepts(&table.kind_id, mk));
+        let about_rule = pools.intern_about(about_handles);
+        let tbl_handles = matching_handles(matches, |mk| {
+            table.kind_id == "vault" || kind_matches(mk, &table.kind_id)
+        });
+        let tbl_allow_it = focus_kind
+            .is_some_and(|fk| table.kind_id == "vault" || kind_matches(fk, &table.kind_id));
+        let tbl_ref_rule = pools.intern_ref(tbl_handles, tbl_allow_it);
+        atoms.push(format!("\"about(\" {about_rule} \")\""));
+        atoms.push(format!("\"NOT about(\" {about_rule} \")\""));
+        atoms.push(tbl_ref_rule.clone());
+        atoms.push(format!("\"NOT \" {tbl_ref_rule}"));
+    }
+    for col in &table.columns {
+        match col.ty {
+            ColType::Id => {}
+            ColType::Enum(vals) if !vals.is_empty() => {
+                let erule = format!("col-enum-{rid}-{}", gbnf_rule_id(&col.name));
+                let vec_vals: Vec<String> = vals.iter().map(|v| (*v).to_owned()).collect();
+                enum_pool.insert((erule.clone(), vec_vals));
+                atoms.push(format!("{} cmp-eq {erule}", gbnf_str(&col.name)));
+            }
+            ColType::Bool => {
+                atoms.push(format!("{} cmp-eq bool-lit", gbnf_str(&col.name)));
+            }
+            ColType::Date => {
+                atoms.push(format!("{} cmp-ord at-expr", gbnf_str(&col.name)));
+                atoms.push(format!(
+                    "{} (\" IS NULL\" | \" IS NOT NULL\")",
+                    gbnf_str(&col.name)
+                ));
+            }
+            ColType::Money => {
+                atoms.push(format!("{} cmp-ord money-lit", gbnf_str(&col.name)));
+            }
+            ColType::Number => {
+                atoms.push(format!("{} cmp-ord num-lit", gbnf_str(&col.name)));
+            }
+            ColType::Text => {
+                atoms.push(format!("{} cmp-eq sql-str", gbnf_str(&col.name)));
+            }
+            ColType::LinkRef(target_kind) => {
+                let link_handles = matching_handles(matches, |mk| kind_matches(mk, target_kind));
+                let link_allow_it = focus_kind.is_some_and(|fk| kind_matches(fk, target_kind));
+                let link_ref_rule = pools.intern_ref(link_handles, link_allow_it);
+                atoms.push(format!("{} \" = \" {link_ref_rule}", gbnf_str(&col.name)));
+                atoms.push(format!(
+                    "{} (\" IS NULL\" | \" IS NOT NULL\")",
+                    gbnf_str(&col.name)
+                ));
+            }
+            ColType::Enum(_) => {}
+        }
+    }
+
+    let atom_rule = format!(
+        "atom-{rid} ::= {} | \"(\" or-{rid} \")\"",
+        atoms.join(" | ")
+    );
+    let and_rule = format!("and-{rid} ::= atom-{rid} (\" AND \" atom-{rid})*");
+    let or_rule = format!("or-{rid} ::= and-{rid} (\" OR \" and-{rid})*");
+    vec![atom_rule, and_rule, or_rule]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_do_rule_indexed(
+    rule_name: &str,
+    card_idx: usize,
+    card: &ActionCard,
+    step_idx: usize,
+    bulk: bool,
+    lexed: &LexedTurn,
+    focus_kind: Option<&str>,
+    matches: &[VaultMatch],
+    pools: &mut HandlePools,
+    rules: &mut Vec<String>,
+) {
+    if card.fields.is_empty() {
+        rules.push(format!(
+            "{rule_name} ::= {}",
+            gbnf_str(&format!("{}()", card.op))
+        ));
+        return;
+    }
+
+    let mut req_parts = Vec::new();
+    let mut opt_parts = Vec::new();
+    for (f_idx, f) in card.fields.iter().enumerate() {
+        let val_rule = do_field_value_rule(
+            &card.op, card_idx, f_idx, f, step_idx, bulk, lexed, focus_kind, matches, pools,
+        );
+        let pair = format!("{} \"=\" {val_rule}", gbnf_str(&f.name));
+        if f.required {
+            req_parts.push(pair);
+        } else {
+            opt_parts.push(pair);
+        }
+    }
+
+    let opt_head = if opt_parts.is_empty() {
+        None
+    } else {
+        for j in (0..opt_parts.len()).rev() {
+            let opt_rule = format!("{rule_name}-opt-{j}");
+            if j + 1 == opt_parts.len() {
+                rules.push(format!("{opt_rule} ::= {}", opt_parts[j]));
+            } else {
+                let next_rule = format!("{rule_name}-opt-{}", j + 1);
+                rules.push(format!(
+                    "{opt_rule} ::= {} (\", \" {next_rule})? | {next_rule}",
+                    opt_parts[j]
+                ));
+            }
+        }
+        Some(format!("{rule_name}-opt-0"))
+    };
+
+    let open = gbnf_str(&format!("{}(", card.op));
+    let body = match (req_parts.is_empty(), opt_head) {
+        (true, None) => String::new(),
+        (true, Some(opt)) => format!("({opt})?"),
+        (false, None) => {
+            let req_seq = req_parts.join(" \", \" ");
+            if card.op == "task.add" {
+                format!("({req_seq} | \"due=\" at-expr)")
+            } else {
+                req_seq
+            }
+        }
+        (false, Some(opt)) => {
+            let req_seq = req_parts.join(" \", \" ");
+            if card.op == "task.add" {
+                format!("({req_seq} (\", \" {opt})? | \"due=\" at-expr)")
+            } else {
+                format!("{req_seq} (\", \" {opt})?")
+            }
+        }
+    };
+
+    if body.is_empty() {
+        rules.push(format!("{rule_name} ::= {open} \")\""));
+    } else {
+        rules.push(format!("{rule_name} ::= {open} {body} \")\""));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn do_field_value_rule(
+    op: &str,
+    card_idx: usize,
+    f_idx: usize,
+    field: &crate::manifest::FieldCard,
+    step_idx: usize,
+    bulk: bool,
+    lexed: &LexedTurn,
+    focus_kind: Option<&str>,
+    matches: &[VaultMatch],
+    pools: &mut HandlePools,
+) -> String {
+    if field.name == "shift" {
+        return "interval-lit".to_owned();
+    }
+    if field.name == "items" && matches!(field.field_type, FieldType::Set) {
+        return "str-list".to_owned();
+    }
+    match &field.field_type {
+        FieldType::Enum(vals) => {
+            if vals.is_empty() {
+                "sql-str".to_owned()
+            } else {
+                format!("aenum-{card_idx}-{f_idx}")
+            }
+        }
+        FieldType::Date => "at-expr".to_owned(),
+        FieldType::Money => "money-lit".to_owned(),
+        FieldType::Number => "num-lit".to_owned(),
+        FieldType::Bool => "bool-lit".to_owned(),
+        FieldType::Text => "sql-str".to_owned(),
+        FieldType::Phone => {
+            if lexed.phones.is_empty() {
+                "sql-str".to_owned()
+            } else {
+                "phone-lit".to_owned()
+            }
+        }
+        FieldType::Email => {
+            if lexed.emails.is_empty() {
+                "sql-str".to_owned()
+            } else {
+                "email-lit".to_owned()
+            }
+        }
+        FieldType::ContactValue => {
+            let mut alts = vec!["sql-str"];
+            if !lexed.phones.is_empty() {
+                alts.push("phone-lit");
+            }
+            if !lexed.emails.is_empty() {
+                alts.push("email-lit");
+            }
+            format!("({})", alts.join(" | "))
+        }
+        FieldType::EntityRef | FieldType::Set => {
+            let handles = matching_handles(matches, |mk| reference_accepts(op, &field.name, mk));
+            let allow_it = focus_kind.is_some_and(|fk| reference_accepts(op, &field.name, fk));
+            let ref_rule = pools.intern_ref(handles, allow_it);
+            let mut alts = vec![ref_rule];
+            if step_idx >= 1 {
+                alts.push("\"$1\"".to_owned());
+            }
+            if step_idx >= 2 {
+                alts.push("\"$2\"".to_owned());
+            }
+            if bulk && (field.name == "id" || field.name == "ids") {
+                alts.push("id-subquery".to_owned());
+            }
+            if alts.len() == 1 {
+                alts.pop().unwrap()
+            } else {
+                format!("({})", alts.join(" | "))
+            }
+        }
+    }
+}
+
+pub(crate) fn gbnf_rule_id(s: &str) -> String {
+    s.replace('_', "-")
+}
+
+pub(crate) fn gbnf_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gbnf_compiles_with_valid_rules_and_root() {
+        let schema = AssistSchema::compiled();
+        let lexed = LexedTurn::extract("what is 18 percent of 2450", &[], None);
+        let matches = vec![
+            VaultMatch {
+                handle: "@m1".to_owned(),
+                kind: "person".to_owned(),
+                entity_id: "p1".to_owned(),
+                title: "Ada".to_owned(),
+                detail: String::new(),
+                overlap_words: Vec::new(),
+            },
+            VaultMatch {
+                handle: "@m2".to_owned(),
+                kind: "album".to_owned(),
+                entity_id: "a1".to_owned(),
+                title: "Goa".to_owned(),
+                detail: String::new(),
+                overlap_words: Vec::new(),
+            },
+        ];
+        let gbnf = compile_gbnf(schema, &lexed, &[], None, &matches);
+        assert!(gbnf.contains("root ::="));
+        assert!(gbnf.contains("select-tasks ::="));
+        assert!(gbnf.contains("eval-stmt ::="));
+        assert!(gbnf.contains("do-call ::="));
+        assert!(gbnf.contains("temporal-lit ::="));
+        assert!(gbnf.contains("interval-lit ::="));
+        assert!(gbnf.contains("limit-lit ::="));
+        assert!(gbnf.contains("clashes_at("));
+        assert!(gbnf.contains("\" IS NULL\" | \" IS NOT NULL\""));
+        assert!(gbnf.contains("\"NOT about(\" about-s"));
+        assert!(gbnf.contains("\"@m1\""));
+        assert!(gbnf.contains("\"@m2\""));
+        assert!(gbnf.contains("\"18\""));
+        assert!(gbnf.contains("\"2450\""));
+    }
+}

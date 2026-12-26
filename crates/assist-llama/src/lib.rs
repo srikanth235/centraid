@@ -5,6 +5,8 @@ pub mod cache;
 pub mod cartridge;
 #[cfg(feature = "engine")]
 pub mod engine;
+#[cfg(any(feature = "engine", test))]
+mod forced;
 pub mod generate;
 pub mod sampling;
 pub mod wire;
@@ -28,6 +30,9 @@ pub const ON_SIMULATOR: bool = cfg!(all(
     target_os = "ios",
     any(target_abi = "sim", target_arch = "x86_64")
 ));
+
+/// The working sequence and the pinned prefix; recurrent state is allocated for each.
+pub const SEQUENCES: u32 = 2;
 
 /// Default context window (4096 tokens).
 pub const DEFAULT_CONTEXT: u32 = 4096;
@@ -164,6 +169,11 @@ fn dev_chat_script() -> Option<Box<dyn centraid_assist::model::ModelLoader>> {
 pub fn process_host() -> Arc<ModelHost> {
     static HOST: OnceLock<Arc<ModelHost>> = OnceLock::new();
     Arc::clone(HOST.get_or_init(|| {
+        // The arm64 ggml is built for dotprod; without it the first kernel is a SIGILL.
+        #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+        if !std::arch::is_aarch64_feature_detected!("dotprod") {
+            return Arc::new(ModelHost::unsupported_phone());
+        }
         let loader: Box<dyn centraid_assist::model::ModelLoader> =
             dev_chat_script().unwrap_or_else(|| Box::new(LlamaLoader::default()));
         Arc::new(ModelHost::new(loader))
@@ -190,7 +200,6 @@ mod tests {
         const LINEAR_LAYERS: u64 = 18;
         const RECURRENT: u64 = 16 * 128 * 128 * 4;
         const CONVOLUTION: u64 = 3 * 6144 * 4;
-        const PINNED_SEQ_SLOTS: u64 = 2;
         const MIB: u64 = 1 << 20;
 
         let f16_kv_bytes = FULL_ATTENTION_LAYERS
@@ -200,7 +209,7 @@ mod tests {
             * 2
             * u64::from(Config::default().context);
         let q8_kv_bytes = f16_kv_bytes * Q8_0_BYTES / (2 * Q8_0_ELEMS);
-        let recurrent_bytes = PINNED_SEQ_SLOTS * LINEAR_LAYERS * (RECURRENT + CONVOLUTION);
+        let recurrent_bytes = u64::from(SEQUENCES) * LINEAR_LAYERS * (RECURRENT + CONVOLUTION);
         assert!(q8_kv_bytes <= 26 * MIB, "Q8_0 KV {q8_kv_bytes} bytes");
         assert!(
             recurrent_bytes < 40 * MIB,

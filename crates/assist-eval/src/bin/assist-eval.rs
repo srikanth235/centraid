@@ -3,15 +3,17 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use centraid_assist_eval::{
-    DEFAULT_MIN_Z, EvalReport, compare_reports, load_eval_cases_jsonl, load_predictions_jsonl,
-    score_predictions,
+    DEFAULT_MIN_Z, EvalReport, VaultEvalReport, compare_reports, compare_vault_reports,
+    evaluate_replay_predictions, load_eval_cases_jsonl, load_predictions_jsonl,
+    load_vault_gold_jsonl, load_vault_inputs_jsonl, load_vault_predictions_jsonl,
+    score_predictions, verify_inputs_match_gold,
 };
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
 #[command(
     name = "assist-eval",
-    about = "Centraid Assist v0 frozen S1-S12 evaluator"
+    about = "Centraid Assist frozen S1-S12 evaluator and execution-scored vault benchmark"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -54,6 +56,42 @@ enum Command {
         /// Enforce the full held-out release coverage and minimum promotion threshold.
         #[arg(long)]
         promotion: bool,
+    },
+    /// Execute replay predictions against a seeded demo vault and score outcomes.
+    VaultScore {
+        #[arg(long)]
+        pred: PathBuf,
+        #[arg(long)]
+        gold: PathBuf,
+        #[arg(long)]
+        inputs: Option<PathBuf>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Run a live GGUF model end-to-end against a seeded demo vault and score outcomes.
+    #[cfg(feature = "engine")]
+    VaultRun {
+        #[arg(long)]
+        inputs: PathBuf,
+        #[arg(long)]
+        gold: PathBuf,
+        #[arg(long)]
+        model: PathBuf,
+        #[arg(long)]
+        mmproj: Option<PathBuf>,
+        #[arg(long)]
+        adapter: Option<PathBuf>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Compare two execution-scored VaultEvalReport JSON files across protocol/adapter changes.
+    VaultCompare {
+        #[arg(long)]
+        base: PathBuf,
+        #[arg(long)]
+        cand: PathBuf,
+        #[arg(long, default_value_t = DEFAULT_MIN_Z)]
+        min_z: f64,
     },
 }
 
@@ -177,6 +215,116 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+        Command::VaultScore {
+            pred,
+            gold,
+            inputs,
+            out,
+        } => {
+            let gold_cases = match load_vault_gold_jsonl(&gold) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if let Some(inputs_path) = inputs {
+                match load_vault_inputs_jsonl(&inputs_path)
+                    .and_then(|ins| verify_inputs_match_gold(&ins, &gold_cases))
+                {
+                    Ok(()) => {}
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            let pred_records = match load_vault_predictions_jsonl(&pred) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let report = match evaluate_replay_predictions(&gold_cases, &pred_records) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let json = match serde_json::to_string_pretty(&report) {
+                Ok(j) => j,
+                Err(e) => {
+                    eprintln!("error: serialize vault report: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if let Some(out_path) = out
+                && let Err(e) = fs::write(&out_path, &json)
+            {
+                eprintln!("error: write {}: {e}", out_path.display());
+                return ExitCode::FAILURE;
+            }
+            println!("{json}");
+            ExitCode::SUCCESS
+        }
+        #[cfg(feature = "engine")]
+        Command::VaultRun {
+            inputs,
+            gold,
+            model,
+            mmproj,
+            adapter,
+            out,
+        } => match vault_run(&inputs, &gold, model, mmproj, adapter, out.as_deref()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::VaultCompare { base, cand, min_z } => {
+            let base_report: VaultEvalReport = match fs::read_to_string(&base)
+                .map_err(|e| format!("read {}: {e}", base.display()))
+                .and_then(|s| serde_json::from_str(&s).map_err(|e| format!("parse base: {e}")))
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let cand_report: VaultEvalReport = match fs::read_to_string(&cand)
+                .map_err(|e| format!("read {}: {e}", cand.display()))
+                .and_then(|s| serde_json::from_str(&s).map_err(|e| format!("parse cand: {e}")))
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let comparison = match compare_vault_reports(&base_report, &cand_report, min_z) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match serde_json::to_string_pretty(&comparison) {
+                Ok(j) => println!("{j}"),
+                Err(e) => {
+                    eprintln!("error: serialize comparison: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            if comparison.passed {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
     }
 }
 
@@ -240,12 +388,14 @@ fn predict(
         let request = Request {
             static_prefix: prefix.to_owned(),
             dynamic_prompt,
+            prompt_head: 0,
             gbnf_grammar: Some(input.grammar),
             lora_on: paths.adapter_path.is_some(),
             max_tokens: 96,
             stop: vec!["<|im_end|>".into()],
             image_png: input.image_png,
             return_ids: false,
+            count_only: false,
         }
         .to_generate_request()
         .map_err(anyhow::Error::msg)?;
@@ -261,5 +411,36 @@ fn predict(
     }
     ensure!(!predictions.is_empty(), "no blind inputs");
     fs::write(out, predictions)?;
+    Ok(())
+}
+
+#[cfg(feature = "engine")]
+fn vault_run(
+    inputs_path: &std::path::Path,
+    gold_path: &std::path::Path,
+    base_path: PathBuf,
+    mmproj_path: Option<PathBuf>,
+    adapter_path: Option<PathBuf>,
+    out_path: Option<&std::path::Path>,
+) -> anyhow::Result<()> {
+    use centraid_assist::model::{BundlePaths, ModelLoader};
+    use centraid_assist_eval::evaluate_with_model;
+    use centraid_assist_llama::{Config, LlamaLoader};
+
+    let inputs = load_vault_inputs_jsonl(inputs_path).map_err(anyhow::Error::msg)?;
+    let gold = load_vault_gold_jsonl(gold_path).map_err(anyhow::Error::msg)?;
+    let paths = BundlePaths {
+        base_path,
+        mmproj_path,
+        adapter_path,
+        kv_cache_dir: None,
+    };
+    let model = LlamaLoader::for_evaluation(Config::default()).load(&paths)?;
+    let report = evaluate_with_model(&inputs, &gold, model.as_ref()).map_err(anyhow::Error::msg)?;
+    let json = serde_json::to_string_pretty(&report)?;
+    if let Some(out) = out_path {
+        fs::write(out, &json)?;
+    }
+    println!("{json}");
     Ok(())
 }

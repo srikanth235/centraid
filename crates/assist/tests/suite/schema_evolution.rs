@@ -1,21 +1,20 @@
-use centraid_assist::grammar::compile_provenance_gbnf_with_state;
-use centraid_assist::ground::{CeixHit, PreGrounder};
-use centraid_assist::ir::{
-    AstGuard, AstGuardError, IntentIr, ResolvedWrite, SlotValue, parse_ir, resolve_partial_ir,
-};
+use centraid_assist::ast::{DoValue, Statement};
+use centraid_assist::gbnf::compile_gbnf;
+use centraid_assist::lex::LexedTurn;
 use centraid_assist::manifest::{ActionCard, CatalogManifest, FieldCard, FieldType, PROTOCOL_HASH};
-use centraid_assist::state::SessionState;
+use centraid_assist::parse::{parse_statement, validate_statement};
+use centraid_assist::prompt::{PromptContext, render_dynamic_prompt};
+use centraid_assist::schema::AssistSchema;
 
 #[test]
-fn runtime_added_and_mutated_action_cards_pass_retrieval_gbnf_and_resolution_without_protocol_change()
- {
+fn runtime_added_and_mutated_action_cards_pass_prompt_gbnf_and_validation_without_protocol_change()
+{
     let base_catalog = CatalogManifest::compiled();
     let base_hash = base_catalog.compute_catalog_hash();
     assert_eq!(base_hash, base_catalog.catalog_hash);
     let base_proto = base_catalog.protocol_hash.clone();
 
-    let mut mutated = base_catalog;
-    mutated.actions.push(ActionCard {
+    let extra = ActionCard {
         op: "vehicle.log_service".to_owned(),
         app: "garage".to_owned(),
         command: "vehicle.log_service".to_owned(),
@@ -57,89 +56,60 @@ fn runtime_added_and_mutated_action_cards_pass_retrieval_gbnf_and_resolution_wit
                 cue: None,
             },
         ],
-    });
+    };
+
+    let mut mutated = base_catalog;
+    mutated.actions.push(extra.clone());
 
     assert_ne!(base_hash, mutated.compute_catalog_hash());
     assert_eq!(base_proto, PROTOCOL_HASH);
     assert_eq!(mutated.protocol_hash, PROTOCOL_HASH);
 
-    let state = SessionState::default();
-    let hits = vec![CeixHit {
-        kind: "vehicle".to_owned(),
-        entity_id: "veh_civic".to_owned(),
-        title: "Honda Civic".to_owned(),
-        exact: true,
-    }];
-    let grounded = PreGrounder::new().ground_with_catalog(
-        "Log an oil change for Honda Civic today for $85.00 at 45000 miles",
-        &[],
-        &state,
-        &mutated,
-        &hits,
-        None,
-        "UTC",
-        Some("2026-12-01T10:00"),
-    );
+    let user_text = "Log an oil change for Honda Civic today for $85.00 at 45000 miles";
+    let lexed = LexedTurn::extract(user_text, &[], None);
+    let extras = vec![extra.clone()];
+    let ctx = PromptContext {
+        today_line: "2026-12-01 (Tuesday)",
+        prev_stmt: None,
+        focus: None,
+        pending: None,
+        undo: None,
+        extra_actions: &extras,
+        matches: &[],
+        ocr_lines: &[],
+        user_text,
+        image: false,
+    };
 
-    let prompt = grounded.render_for_input(&state, &mutated, false);
+    let prompt = render_dynamic_prompt(&ctx);
     assert!(
-        prompt.contains("EXTRA_TOOLS:") && prompt.contains("vehicle.log_service("),
-        "new runtime action must surface in EXTRA_TOOLS delta: {prompt}"
+        prompt.contains("EXTRA_ACTIONS:") && prompt.contains("vehicle.log_service("),
+        "new runtime action must surface in EXTRA_ACTIONS delta: {prompt}"
     );
 
-    let gbnf = compile_provenance_gbnf_with_state(&grounded, &mutated, &state);
-    assert!(gbnf.contains("vehicle.log_service("));
-    assert!(gbnf.contains("money-handle ::= \"@m1\""));
-    assert!(gbnf.contains("number-handle ::= \"@n1\""));
-    assert!(gbnf.contains("date-handle ::= \"@d1\""));
-    assert!(gbnf.contains("\"oil_change\""));
+    let schema = AssistSchema::compiled().with_extra_actions(&extras);
+    let gbnf = compile_gbnf(AssistSchema::compiled(), &lexed, &extras, None, &[]);
+    assert!(gbnf.contains("vehicle.log_service("), "{gbnf}");
+    assert!(gbnf.contains("\"oil_change\""), "{gbnf}");
 
-    let complete = parse_ir(
-        "do(vehicle.log_service(vehicle_id=@e1, service=oil_change, cost=@m1, mileage=@n1, date=@d1))",
+    let complete = parse_statement(
+        "do(vehicle.log_service(vehicle_id=ref('Honda Civic'), service=oil_change, cost='85.00', mileage=45000, date=at('today')))",
     )
     .expect("parse complete");
-    AstGuard::check(&complete.ir).expect("ast guard ok");
-    let IntentIr::Do(calls) = complete.ir else {
+    validate_statement(&complete, &schema).expect("validate complete with runtime action");
+
+    let Statement::Do(steps) = complete else {
         panic!("expected do");
     };
-    let resolved = resolve_partial_ir(&calls, &grounded, &state, &mutated);
-    let ResolvedWrite::Complete {
-        calls: resolved_calls,
-    } = resolved
-    else {
-        panic!("expected complete write");
-    };
-    assert_eq!(
-        resolved_calls[0].slots.get("cost"),
-        Some(&SlotValue::Text("85.00 USD".to_owned()))
-    );
-    assert_eq!(
-        resolved_calls[0].slots.get("mileage"),
-        Some(&SlotValue::Text("45000 miles".to_owned()))
-    );
-    assert_eq!(
-        resolved_calls[0].slots.get("date"),
-        Some(&SlotValue::Text("2026-12-01".to_owned()))
-    );
-
-    let partial = parse_ir("do(vehicle.log_service(vehicle_id=@e1, cost=@m1))").expect("partial");
-    let IntentIr::Do(p_calls) = partial.ir else {
-        panic!("expected do");
-    };
-    let incomplete = resolve_partial_ir(&p_calls, &grounded, &state, &mutated);
-    let ResolvedWrite::Incomplete {
-        proposal, chips, ..
-    } = incomplete
-    else {
-        panic!("expected incomplete proposal");
-    };
-    assert!(!proposal.ready);
-    assert_eq!(proposal.missing_slots, vec!["0:service"]);
-    assert_eq!(chips.len(), 3);
-
-    let dup = parse_ir("do(vehicle.log_service(cost=@n1, mileage=@n1))").expect("dup");
+    assert_eq!(steps[0].op, "vehicle.log_service");
     assert!(matches!(
-        AstGuard::check(&dup.ir),
-        Err(AstGuardError::DuplicateNumericHandle { .. })
+        steps[0].args.iter().find(|(k, _)| k == "mileage").map(|(_, v)| v),
+        Some(DoValue::Number(n)) if n == "45000"
     ));
+
+    let bad_enum = parse_statement(
+        "do(vehicle.log_service(vehicle_id=ref('Honda Civic'), service=bogus_service))",
+    )
+    .expect("parses syntactically");
+    assert!(validate_statement(&bad_enum, &schema).is_err());
 }

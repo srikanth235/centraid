@@ -244,6 +244,20 @@ pub const LIST_OPEN_COUNT: Read<i64> = read(
     |row| row.get("count"),
 );
 
+pub const TASK_DUE: Read<Option<String>> = read(
+    ReadDecl {
+        name: "reminders.task_due",
+        shape: Shape::ByKey,
+        sql: "SELECT due FROM task WHERE id = :id",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["task"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("due"),
+);
+
 impl TaskListRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {

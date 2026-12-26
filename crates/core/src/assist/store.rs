@@ -9,7 +9,7 @@ use std::io::Cursor;
 
 use base64::Engine as _;
 use centraid_api_proto::core_v1 as wire;
-use centraid_assist::result::Card;
+use centraid_assist::result::{CARD_CAP, Card, Chip, ChipKind};
 use centraid_assist::state::{RecentTurn, SessionState, TurnContextCheckpoint};
 use centraid_vault::commands::CommandStatus;
 
@@ -69,6 +69,8 @@ pub struct Reopened {
     pub state: SessionState,
     pub scope: Option<String>,
     pub title: String,
+    pub last_assistant_ordinal: Option<i64>,
+    pub last_card_count: usize,
 }
 
 pub(crate) fn wire_reason(
@@ -109,6 +111,46 @@ pub fn encode_checkpoint(checkpoint: &TurnContextCheckpoint) -> Option<String> {
 #[must_use]
 pub fn decode_checkpoint(bytes: &[u8]) -> Option<TurnContextCheckpoint> {
     serde_json::from_slice(bytes).ok()
+}
+
+/// Builds a `[Show more]` chip for a reopened session state whose active working set has more rows.
+#[must_use]
+pub fn reopened_show_more_chip(state: &SessionState, shown_cards: usize) -> Option<Chip> {
+    if shown_cards == 0 {
+        return None;
+    }
+    let set = centraid_assist::turn::active_page_set(state)?;
+    let remaining = usize::try_from(set.total_count)
+        .unwrap_or(usize::MAX)
+        .saturating_sub(shown_cards);
+    if remaining == 0 {
+        return None;
+    }
+    let next = remaining.min(CARD_CAP);
+    let label = if next == 1 {
+        "Show 1 more result".to_owned()
+    } else {
+        format!("Show {next} more results")
+    };
+    Some(Chip {
+        id: centraid_assist::turn::page_chip_id(set),
+        label,
+        kind: ChipKind::ShowMore,
+        payload: set.handle.clone(),
+    })
+}
+
+/// Builds `(chip_id, label)` from stored `thread.turn_context` bytes for the UI before live session start.
+#[must_use]
+pub fn stored_show_more_chip(
+    turn_context: Option<&[u8]>,
+    shown_cards: usize,
+) -> Option<(String, String)> {
+    let bytes = turn_context?;
+    let checkpoint = decode_checkpoint(bytes)?;
+    let state = SessionState::from_checkpoint(checkpoint);
+    let chip = reopened_show_more_chip(&state, shown_cards)?;
+    Some((chip.id, chip.label))
 }
 
 /// Encodes a small JPEG thumbnail `data:` URI from decoded RGB pixels.
@@ -200,11 +242,15 @@ fn card_json(card: &Card) -> serde_json::Value {
     out
 }
 
+fn is_entity_backed_card(card: &Card) -> bool {
+    !matches!(card.entity.as_str(), "daily_figure" | "budget" | "rule")
+}
+
 fn command_input(turned: &Turned<'_>, thread: Option<&str>) -> serde_json::Value {
     let mut answer = serde_json::json!({
         "outcome": turned.said.outcome,
         "text": turned.said.text,
-        "cards": turned.said.cards.iter().map(card_json).collect::<Vec<_>>(),
+        "cards": turned.said.cards.iter().filter(|c| is_entity_backed_card(c)).map(card_json).collect::<Vec<_>>(),
         "apps": turned.said.apps,
     });
     if let Some(word) = turned.said.refusal {
@@ -385,6 +431,8 @@ pub fn reopen(handle: &Handle, thread_id: &str) -> crate::error::Result<Option<R
         let Some(stored) = vault.resume_thread(thread_id)? else {
             return Ok(None);
         };
+        let last_assistant_ordinal = stored.last_answered_ordinal;
+        let last_card_count = stored.last_answered_cards;
         let scope = stored
             .thread
             .scope_app
@@ -412,6 +460,8 @@ pub fn reopen(handle: &Handle, thread_id: &str) -> crate::error::Result<Option<R
             state,
             scope,
             title: stored.thread.title,
+            last_assistant_ordinal,
+            last_card_count,
         }))
     })
 }
@@ -506,6 +556,54 @@ mod tests {
         assert!(
             reopened.state.pending_proposal.is_none(),
             "pending proposals are memory-only and never restored on reopen"
+        );
+    }
+
+    #[test]
+    fn non_entity_cards_do_not_persist_as_deleted_tombstones_on_reopen() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+
+        let said = Said {
+            outcome: "answered",
+            text: "Found 1 daily figure: Sleep (7 hr 15 min, today).".to_owned(),
+            cards: vec![Card::new(
+                "health",
+                "daily_figure",
+                "2026-12-20:sleep_min",
+                "Sleep",
+            )],
+            apps: vec!["health".to_owned()],
+            ..Said::default()
+        };
+        let saved = save(
+            &handle,
+            &Turned {
+                key: "test-non-entity-cards-1",
+                thread: None,
+                revise_last: false,
+                append_to: None,
+                scope: Some("health"),
+                question: "How much did I sleep?",
+                attachments: &[],
+                said: &said,
+                checkpoint: None,
+            },
+        )
+        .expect("turn saves");
+
+        let stored = handle
+            .with_vault(|vault| Ok(vault.chat_thread(&saved.thread_id)?))
+            .unwrap()
+            .expect("thread exists");
+        assert!(
+            stored.messages[1].cards.is_empty(),
+            "{:?}",
+            stored.messages[1].cards
         );
     }
 }

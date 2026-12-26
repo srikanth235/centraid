@@ -2,7 +2,8 @@
 //! phase, a sent question streams into the room through `Event.assist`, a proposed change is made
 //! and taken back by taps, and a read that finds nothing or a refusal says so with Try again.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use centraid_api_proto::core_v1 as wire;
@@ -601,7 +602,10 @@ fn finding_nothing_not_understanding_and_failing_each_say_so() {
     let _ = phone.open();
     let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
     let nothing = phone.ask(&shown, "When did I last see the plumber?");
-    assert_eq!(answer(&nothing).text, "Nothing in your vault answers that.");
+    assert_eq!(
+        answer(&nothing).text,
+        "Plumber\n\nNothing in your vault answers that."
+    );
 
     let unclear = phone.ask(&nothing, "What is the weather?");
     let said = answer(&unclear);
@@ -983,6 +987,22 @@ fn a_proposed_title_wears_its_capital() {
 }
 
 #[test]
+fn a_repeating_events_card_names_the_day_the_answer_means() {
+    let mut phone = phone(true);
+    crate::room_support::command(
+        &phone.handle,
+        "event.propose",
+        serde_json::json!({"title": "Plumber", "starts": "2026-11-03T09:00", "ends": "2026-11-03T10:00", "timing": "floating", "rule": "FREQ=WEEKLY"}),
+        "plumber",
+    );
+    let _ = phone.open();
+    let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    let shown = phone.ask(&shown, "When is the plumber?");
+    let metas: Vec<String> = answer(&shown).items.into_iter().map(|i| i.meta).collect();
+    assert_eq!(metas, ["Tue 1 Dec · 09:00–10:00"]);
+}
+
+#[test]
 fn a_reopened_source_card_says_when_as_its_own_app_does() {
     use crate::room_support::{command, open};
     use serde_json::json;
@@ -1010,11 +1030,16 @@ fn a_reopened_source_card_says_when_as_its_own_app_does() {
             "holiday",
             json!({"title": "Holiday", "starts": "2030-03-05", "timing": "all-day"}),
         ),
+        add(
+            "event.propose",
+            "yoga",
+            json!({"title": "Yoga", "starts": "2030-03-05T07:00", "ends": "2030-03-05T08:00", "timing": "floating", "rule": "FREQ=WEEKLY"}),
+        ),
     ];
     let saved = command(
         &phone.handle,
         "thread.save_turn",
-        json!({"turn":{"question":{"text":"What is due"},"answer":{"outcome":"answered","text":"Five.","cards": cards}}}),
+        json!({"turn":{"question":{"text":"What is due"},"answer":{"outcome":"answered","text":"Six.","cards": cards}}}),
         "turn",
     );
     let id = saved["thread_id"].as_str().unwrap();
@@ -1035,6 +1060,7 @@ fn a_reopened_source_card_says_when_as_its_own_app_does() {
             "",
             "5 Mar 2030 · 11:15–12:30 · Café Lume",
             "5 Mar 2030",
+            "Weekly · 07:00–08:00",
         ]
     );
 }
@@ -1997,4 +2023,212 @@ fn a_change_undone_in_the_live_chat_reopens_as_undone() {
         .expect("receipts");
     assert_eq!(card.steps[0].receipt, "Undone");
     assert_eq!(card.state(), wire::RoomChatChangeState::Undone);
+}
+
+fn chat_with_more_results() -> (Phone, wire::RoomShown) {
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let mut shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    for i in 1..=8 {
+        shown = phone.ask(&shown, &format!("Remind me to inspect document {i}"));
+        let change = answer(&shown).change.expect("preview");
+        let add = action(&change.actions, "Add");
+        shown = phone
+            .tap(shown.instance, &add.selector_id)
+            .shown
+            .pop()
+            .expect("applied");
+    }
+    let shown = phone.ask(&shown, "What is due?");
+    (phone, shown)
+}
+
+#[test]
+fn reopened_chat_does_not_offer_old_results_on_a_new_answer() {
+    let (mut phone, shown) = chat_with_more_results();
+    let _ = phone.ask(&shown, "Tell me a joke");
+    let id = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap()[0]
+        .thread_id
+        .clone();
+    let reopened = crate::room_support::open(&phone.handle, &format!("chat/{id}"), true);
+    assert!(
+        answer(&reopened)
+            .reply_chips
+            .iter()
+            .all(|a| !a.label.contains("more"))
+    );
+}
+
+#[test]
+fn reopened_chat_shows_more_results_chip_and_loads_next_page() {
+    use crate::room_support::open;
+    let (phone, _) = chat_with_more_results();
+    let id = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap()[0]
+        .thread_id
+        .clone();
+
+    let reopened = open(&phone.handle, &format!("chat/{id}"), true);
+    let msg_before = answer(&reopened);
+    assert_eq!(msg_before.items.len(), 6);
+    let more = action(&msg_before.reply_chips, "Show 2 more results");
+    let after = phone
+        .tap(reopened.instance, &more.selector_id)
+        .shown
+        .pop()
+        .expect("reloaded after stored more");
+    let msg_after = answer(&after);
+    assert_eq!(msg_after.items.len(), 8);
+    assert!(
+        msg_after
+            .reply_chips
+            .iter()
+            .all(|a| !a.label.contains("more")),
+        "Show more chip disappears once all 8 cards are shown: {:?}",
+        msg_after.reply_chips
+    );
+}
+
+/// Passes the bundle health check, and holds a load while the gate is taken.
+#[derive(Clone, Default)]
+struct GatedLoader {
+    loads: Arc<AtomicUsize>,
+    gate: Arc<Mutex<()>>,
+}
+
+impl ModelLoader for GatedLoader {
+    fn load(&self, _: &BundlePaths) -> Result<EngineHandle, ModelError> {
+        let _open = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        self.loads.fetch_add(1, Ordering::SeqCst);
+        Ok(Arc::new(Healthy))
+    }
+
+    fn runs_vision(&self) -> bool {
+        false
+    }
+}
+
+struct Healthy;
+
+impl Model for Healthy {
+    fn generate(
+        &self,
+        _: &GenerateRequest,
+        _: &mut dyn FnMut(&str),
+    ) -> Result<GenerateOutput, ModelError> {
+        Ok(GenerateOutput {
+            text: "find(task)".to_owned(),
+            decision_prob: Some(1.0),
+            tokens_generated: 1,
+        })
+    }
+
+    fn has_vision(&self) -> bool {
+        false
+    }
+
+    fn has_adapter(&self) -> bool {
+        false
+    }
+}
+
+fn unloaded_model(phone: &Phone) -> (GatedLoader, Arc<ModelHost>) {
+    hold_a_model(phone, false);
+    let loader = GatedLoader::default();
+    let host = Arc::new(ModelHost::new(Box::new(loader.clone())));
+    phone.handle.assist().use_host(Arc::clone(&host));
+    (loader, host)
+}
+
+impl Phone {
+    fn lifecycle(&self, phase: wire::room_lifecycle::Phase) -> wire::RoomResponse {
+        self.call(wire::room_request::Kind::Lifecycle(wire::RoomLifecycle {
+            phase: phase as i32,
+        }))
+    }
+
+    fn until_loaded(&self) {
+        loop {
+            match self.handle.next_event(Duration::from_secs(10)) {
+                Ok(Some(wire::Event {
+                    kind: Some(wire::event::Kind::Assist(event)),
+                })) if matches!(event.kind, Some(wire::assist_event::Kind::Loaded(_))) => return,
+                Ok(Some(_)) => {}
+                other => panic!("no model finished loading: {other:?}"),
+            }
+        }
+    }
+
+    fn until_ready(&self, shown: &mut wire::RoomShown) {
+        while !composer(shown).enabled {
+            match self.handle.next_event(Duration::from_secs(10)) {
+                Ok(Some(wire::Event {
+                    kind: Some(wire::event::Kind::Room(pushed)),
+                })) if pushed.instance == shown.instance => *shown = *pushed,
+                Ok(Some(_)) => {}
+                other => panic!("Chat never got ready: {other:?}"),
+            }
+        }
+    }
+}
+
+fn composer(shown: &wire::RoomShown) -> wire::RoomChatComposer {
+    thread(shown.room.as_ref().expect("room"))
+        .composer
+        .expect("a composer")
+}
+
+#[test]
+fn the_model_is_prepared_before_any_chat_room_and_unloaded_in_the_background() {
+    use wire::room_lifecycle::Phase;
+    let phone = phone(false);
+    let (loader, host) = unloaded_model(&phone);
+    let loads = || loader.loads.load(Ordering::SeqCst);
+
+    let _ = phone.facts(wire::AssistNetwork::Wifi);
+    phone.until_loaded();
+    assert_eq!(loads(), 1);
+    assert!(host.engine().is_some());
+
+    let _ = phone.lifecycle(Phase::Background);
+    assert!(host.engine().is_none());
+    let _ = phone.facts(wire::AssistNetwork::Cellular);
+
+    let _ = phone.lifecycle(Phase::Foreground);
+    phone.until_loaded();
+    assert_eq!(loads(), 2);
+
+    host.unload();
+    let _ = phone.facts(wire::AssistNetwork::Wifi);
+    assert_eq!(loads(), 2);
+    assert!(host.engine().is_none());
+}
+
+#[test]
+fn a_chat_left_open_says_it_is_getting_ready_when_the_member_comes_back() {
+    use wire::room_lifecycle::Phase;
+    let phone = phone(false);
+    let (loader, host) = unloaded_model(&phone);
+    let _ = phone.open();
+    let mut shown = phone
+        .facts(wire::AssistNetwork::Wifi)
+        .expect("the facts redraw the chat");
+    phone.until_ready(&mut shown);
+    assert_eq!(loader.loads.load(Ordering::SeqCst), 1);
+
+    assert!(phone.lifecycle(Phase::Background).shown.is_empty());
+    assert!(host.engine().is_none());
+    assert!(
+        phone.facts(wire::AssistNetwork::Cellular).is_none(),
+        "a chat told while away would load again"
+    );
+
+    let held = loader.gate.lock().unwrap_or_else(PoisonError::into_inner);
+    let back = phone.lifecycle(Phase::Foreground).shown;
+    assert_eq!(back.len(), 1, "one drawing of the chat: {back:?}");
+    let mut shown = back.into_iter().next().expect("the chat");
+    assert!(!composer(&shown).enabled);
+    assert_eq!(composer(&shown).placeholder, "Getting Chat ready");
+    drop(held);
+    phone.until_ready(&mut shown);
+    assert_eq!(loader.loads.load(Ordering::SeqCst), 2);
 }

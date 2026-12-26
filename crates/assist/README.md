@@ -4,8 +4,8 @@ Centraid Chat runs on the phone. This crate turns a member’s request into a re
 
 ## Following a turn
 
-1. [Grounding](src/ground/mod.rs) resolves references in the request using the available context. Treat retrieved text and OCR as data. [Escaping](src/escape.rs) keeps control tokens in that data from changing the prompt structure.
-2. The [catalogue](src/manifest.rs) and [grammar](src/grammar.rs) constrain the model’s choices. The [parser](src/ir.rs) reads the result. Some actions [hand off to an app](../../contracts/assist/README.md).
+1. The [schema](src/schema.rs) and [grammar](src/gbnf.rs) constrain the model to SQL `SELECT` reads, typed `do(...)` writes and session commands. [Escaping](src/escape.rs) protects prompt boundaries around retrieved text and OCR.
+2. The [parser](src/parse.rs) reads the statement. Rust validates its fields, resolves references and evaluates [dates](src/temporal.rs) against the vault clock. Some actions [hand off to an app](../../contracts/assist/README.md). See the [runtime specification](docs/SPEC.md).
 3. The [turn handler](src/turn.rs) manages proposals and [session state](src/state.rs). **Every write needs a preview and a confirmation tap**, including reversible edits. The core runs a preview against the vault in a savepoint and checks the action again at confirmation.
 
 Stored Locker secrets stay out of model input and transcripts. Recognized text-only secret requests return a [Locker guide](../../.agents/skills/assistant/SKILL.md) before inference. A guide directs the member to Locker. It does not save a password.

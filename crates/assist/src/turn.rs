@@ -1,29 +1,153 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_domain::action::slot_prompt;
+use centraid_domain::chat::KINDS;
+use jiff::Zoned;
 
-use crate::escape;
-use crate::grammar::compile_provenance_gbnf_with_state;
-use crate::ground::{CeixHit, GroundedTurn, PreGrounder, ScreenFocus};
-use crate::ir::{
-    ActCall, AstGuard, AstGuardError, CalcSource, ChatSource, Handle, IntentIr, ParsedTurn,
-    QueryCall, ResolvedWrite, SlotValue, build_proposal_fields, editor_route_for_op, parse_ir,
-    resolve_partial_ir, substitute_handle,
+use crate::ast::{
+    AggFunc, ArithOp, BoolExpr, CmpOp, DoStep, DoValue, EvalExpr, EvalProgram, PredValue,
+    RefTarget, SelectItem, SelectStmt, SortDir, Statement, TableSelect,
 };
+use crate::escape;
+use crate::exec::{
+    ActCall, Handle, ReadPlan, SlotValue, build_proposal_fields, editor_route_for_op,
+    reference_accepts,
+};
+use crate::gbnf::compile_gbnf;
+use crate::ground::{AmbiguousGroup, CeixHit, ScreenFocus};
+use crate::lex::{LexedTurn, detect_explicit_currency};
 use crate::manifest::{CatalogManifest, FieldType};
+use crate::math::{Decimal, DimUnit, Quantity};
 use crate::model::{
     CancelFlag, GenerateOutput, GenerateRequest, LoraMode, Model, ModelError, VisionInput,
 };
+use crate::parse::{parse_statement, validate_statement};
+use crate::prompt::{
+    OPEN_CHAT_PREFIX, PromptContext, render_dynamic_prompt_with_head, render_static_prefix,
+};
 use crate::result::{CARD_CAP, Card, Chip, ChipKind, Guide};
-use crate::state::{EntityHandle, Proposal, SessionState, WorkingSet, static_system_prefix};
+use crate::schema::{AssistSchema, TableDef};
+use crate::state::{EntityHandle, Proposal, SessionState, TurnTrace, WorkingSet};
+use crate::temporal::{EvaluatedTemporal, IntervalSpec, TemporalSpec, apply_interval_shift};
+use crate::turn_eval::{
+    check_number_provenance, eval_eval_expr, eval_expr_is_date_math, eval_expr_needs_scalar_guard,
+    eval_temporal_filter, eval_temporal_spec_zoned, eval_temporal_zoned, resolve_now,
+    temporal_start_str, zero_quantity_like,
+};
+pub use crate::turn_guards::strip_wiki_links;
+use crate::turn_guards::{
+    asks_to_restore, capability_summary, classify_locker_secret_request, explicit_kind_in_text,
+    explicit_task_recurrence, fuzzy_word_eq, has_number_with_unit, has_recurrence_cue,
+    has_slot_type_mismatch, is_bare_hhmm, is_between_date_question, is_capability_question,
+    is_compose_request, is_destructive_op, is_external_send_request, is_general_knowledge_question,
+    is_live_internet_question, month_name_for_num, normalized_words, open_guide_is_grounded,
+    parse_human_amount_to_minor, said_phrase, strip_markdown_noise, strip_thinking,
+    touch_should_be_event, ungrounded_temporal, unused_month, user_asks_all_time,
+    user_asks_budget_remaining, user_asks_diary, user_asks_for_destructive,
+    user_asks_free_text_detail, user_asks_month_before, user_asks_monthly_cost,
+    user_asks_most_visited_shop, user_asks_to_remove, user_asks_upcoming_birthday,
+    user_asks_urgent, user_mentions_cash, user_mentions_explicit_date, user_mentions_income,
+    write_is_grounded,
+};
+use crate::turn_input::{Ordinal, ordinal_reference, pointed_ordinal, time_in_digits};
+use crate::turn_plan::ReadSniffer;
+pub use crate::turn_render::{active_page_set, page_chip_id};
+use crate::turn_render::{
+    capitalised, clean_excerpt, finalize_trace, format_checklist_summary, format_query_summary,
+    kind_label, offered_page, plain_date_label, prob_to_bps, record_trace,
+    requested_person_details, singular_count, spoken_date, summarize_card, with_header,
+};
+use centraid_domain::fold_like_index;
 
-/// What a read that matches nothing says, in the live chat and in the saved one.
 pub const NOTHING_FOUND: &str = "Nothing in your vault answers that.";
-const BEAM_PROB_THRESHOLD: f32 = 0.85;
-const ROUTER_MAX_TOKENS: u32 = 144;
+const ROUTER_MAX_TOKENS: u32 = 160;
+pub const FREE_TIME: &str = "free_time";
+const UNASKED_RESTORE: &str =
+    "I only take something out of Trash when you ask me to restore it, so nothing changed.";
+const LOW_MARGIN_WRITE_PROB: f32 = 0.65;
+const LOW_MARGIN_DESTRUCTIVE_PROB: f32 = 0.80;
+const LOW_MARGIN_READ_PROB: f32 = 0.80;
+const LOW_MARGIN_READ_FLOOR: f32 = 0.65;
+const LOW_MARGIN_SCALAR_PROB: f32 = 0.70;
+const MAX_OR_BRANCHES: usize = 4;
+const MAX_COMBINED_DAYS: usize = 14;
+const TOO_MANY_ALTERNATIVES: &str =
+    "That combines too many alternatives for one lookup. Could you ask for one part at a time?";
+const FILTER_CONFLICT: &str =
+    "Those conditions don't fit together in one lookup. Could you rephrase?";
+const WHICH_RECORD: &str = "Which record do you mean? Tell me its name and I'll look it up.";
+const VAULT_FILTERS_UNSUPPORTED: &str = "I can't combine those conditions in a search across everything. Could you name one kind of record, like notes or events?";
+const BULK_ALTERNATIVES: &str =
+    "I can't change alternatives in one go. Could you ask for one part at a time?";
+
+fn has_past_tense_event_cue(user_text: &str) -> bool {
+    let lower = format!(" {} ", user_text.to_ascii_lowercase());
+    !lower.contains(" next ")
+        && [
+            " did i ",
+            " what did ",
+            " what was ",
+            " who did ",
+            " who was ",
+            " where did ",
+            " where was ",
+            " was i ",
+            " were we ",
+            " were you ",
+            " i had ",
+            " we had ",
+            " had on ",
+            " was on ",
+            " were on ",
+            " last ",
+            " ago ",
+            " earlier ",
+        ]
+        .iter()
+        .any(|cue| lower.contains(cue))
+}
+
+fn normalize_past_weekday(raw: &str, user_text: &str) -> String {
+    if has_past_tense_event_cue(user_text)
+        && matches!(
+            TemporalSpec::parse(raw),
+            Ok(TemporalSpec::Weekday { shift: None, .. })
+        )
+    {
+        format!("last {}", raw.trim().to_ascii_lowercase())
+    } else {
+        raw.to_owned()
+    }
+}
+
+fn with_inserted_year(raw: &str, year: i16) -> String {
+    let parts: Vec<&str> = raw.split_whitespace().collect();
+    if let Some((last, rest)) = parts.split_last()
+        && !rest.is_empty()
+        && (matches!(
+            last.to_ascii_lowercase().as_str(),
+            "morning" | "afternoon" | "evening" | "night"
+        ) || (last.len() == 5 && last.as_bytes()[2] == b':'))
+    {
+        format!("{} {year} {last}", rest.join(" "))
+    } else {
+        format!("{raw} {year}")
+    }
+}
+
+fn has_past_tense_weekday_cue(user_text: &str) -> bool {
+    let lower = format!(" {} ", user_text.to_ascii_lowercase());
+    [" was ", " were ", " last ", " ago ", " earlier "]
+        .iter()
+        .any(|cue| lower.contains(cue))
+}
+const EXTERNAL_SEND_BOUNDARY: &str = "Centraid runs privately on your phone and cannot send texts, emails, or external messages. I can help you draft the message or log a note of the conversation instead.";
+
+pub use crate::state::TurnTrace as AssistTurnTrace;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnEvent {
+    Planned { app: String },
     Activity { app: String, op: String },
     Cards(Vec<Card>),
     Token(String),
@@ -74,54 +198,89 @@ pub struct QueryResult {
     pub next_page_count: Option<usize>,
 }
 
-pub trait VaultDoor: Send + Sync {
-    /// Runs `calls` inside `SAVEPOINT assist_preview`, captures row diffs and pre-images, then rolls back.
-    ///
-    /// # Errors
-    /// Returns a human-readable error if validation or preview execution fails.
-    fn dry_run_savepoint(&self, calls: &[ActCall], tz: &str) -> Result<SavepointPreview, String>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnSource {
+    Text,
+    Attachment,
+    Starter,
+}
 
-    /// Re-checks pre-images and commits `proposal` atomically.
-    ///
-    /// # Errors
-    /// Returns an error on vault I/O failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StarterRead {
+    Query(Box<ReadPlan>),
+    Summary { app: String, text: String },
+}
+
+pub trait VaultDoor: Send + Sync {
+    fn dry_run_savepoint(
+        &self,
+        calls: &[ActCall],
+        tz: &str,
+    ) -> Result<SavepointPreview, crate::check::CheckError>;
+
     fn commit_pending(&self, proposal: &Proposal, tz: &str) -> Result<CommitOutcome, String>;
 
-    /// Executes a structured query against SQLite and returns a bounded page + [`WorkingSet`].
-    ///
-    /// # Errors
-    /// Returns an error if the query cannot be executed.
-    fn execute_query(&self, query: &QueryCall, tz: &str) -> Result<QueryResult, String>;
+    fn execute_query(&self, query: &ReadPlan, tz: &str) -> Result<QueryResult, String>;
 
-    /// Resolves navigation and set references against this session's working sets.
-    ///
-    /// # Errors
-    /// Returns the vault's query error.
     fn execute_scoped_query(
         &self,
-        query: &QueryCall,
+        query: &ReadPlan,
         _state: &SessionState,
         tz: &str,
     ) -> Result<QueryResult, String> {
         self.execute_query(query, tz)
     }
 
-    /// Obtains permitted index hits and current focus for this turn.
-    ///
-    /// # Errors
-    /// Returns an error if the vault cannot be read.
-    fn grounding(
-        &self,
-        _text: &str,
-        _state: &SessionState,
-    ) -> Result<(Vec<CeixHit>, Option<ScreenFocus>), String> {
-        Ok((Vec::new(), None))
+    fn turn_source(&self) -> TurnSource {
+        TurnSource::Text
     }
 
-    /// Reads a bounded page of actual rows for grounded free-form answers.
-    ///
-    /// # Errors
-    /// Returns an error when the context was removed or cannot be read.
+    fn starter_read(&self, _question: &str, _tz: &str) -> Result<StarterRead, String> {
+        Err("This suggestion is no longer available.".to_owned())
+    }
+
+    fn note_body(&self, _id: &str) -> Option<String> {
+        None
+    }
+
+    fn full_record_text(&self, kind: &str, id: &str) -> Option<String> {
+        if kind == "note" {
+            self.note_body(id)
+        } else {
+            None
+        }
+    }
+
+    fn trashed_match(&self, _kind: &str, _query: &str) -> Option<String> {
+        None
+    }
+
+    fn screen_focus(&self, _state: &SessionState) -> Option<ScreenFocus> {
+        None
+    }
+
+    fn resolve_mention(
+        &self,
+        _surface: &str,
+        _allowed_kinds: &[&str],
+        _state: &SessionState,
+    ) -> Vec<CeixHit> {
+        Vec::new()
+    }
+
+    fn resolve_trashed_mention(&self, _surface: &str, _allowed_kinds: &[&str]) -> Vec<CeixHit> {
+        Vec::new()
+    }
+
+    fn ground_matches(
+        &self,
+        _user_text: &str,
+        _state: &SessionState,
+        _tz: &str,
+    ) -> Vec<crate::ground::VaultMatch> {
+        Vec::new()
+    }
+
     fn grounded_cards(
         &self,
         _context: &Handle,
@@ -131,29 +290,53 @@ pub trait VaultDoor: Send + Sync {
         Err("The referenced items are unavailable.".to_owned())
     }
 
-    /// Revalidates entity handles in the salience ring against SQLite at turn start, marking
-    /// deleted/trashed rows with `deleted = true`.
+    fn answer_from_document(&self, _id: &str, _query: &str) -> Result<Option<Vec<String>>, String> {
+        Ok(None)
+    }
+
     fn revalidate_entities(&self, entities: &mut [EntityHandle]);
+
+    fn vault_now_iso(&self, _tz: &str) -> Option<String> {
+        None
+    }
+
+    fn read_scalar_time(&self, _kind: &str, _id: &str) -> Option<String> {
+        None
+    }
+
+    fn eval_binding(
+        &self,
+        _query: &ReadPlan,
+        _select_col: Option<&str>,
+        _state: &SessionState,
+        _tz: &str,
+    ) -> Result<Option<(Quantity, String)>, String> {
+        Ok(None)
+    }
+
+    fn account_currencies(&self) -> Vec<(String, String, bool)> {
+        Vec::new()
+    }
 }
 
+type Alternate<'a> = dyn FnMut() -> Result<Option<Statement>, ModelError> + 'a;
+
 pub struct TurnEngine {
-    grounder: PreGrounder,
     catalog: CatalogManifest,
+    schema: AssistSchema,
 }
 
 impl TurnEngine {
     #[must_use]
     pub fn new(catalog: CatalogManifest) -> Self {
-        Self {
-            grounder: PreGrounder::new(),
-            catalog,
-        }
+        let schema = AssistSchema::from_domain_and_catalog(&catalog);
+        Self { catalog, schema }
     }
 
     #[must_use]
     pub fn compiled() -> &'static Self {
         static ENGINE: std::sync::OnceLock<TurnEngine> = std::sync::OnceLock::new();
-        ENGINE.get_or_init(|| Self::new(CatalogManifest::compiled()))
+        ENGINE.get_or_init(|| Self::new(crate::manifest::compiled_manifest().clone()))
     }
 
     #[must_use]
@@ -161,10 +344,11 @@ impl TurnEngine {
         &self.catalog
     }
 
-    /// Runs a single turn against `model` and `door`, updating `state`.
-    ///
-    /// # Errors
-    /// Returns [`ModelError`] on engine failure or cancellation.
+    #[must_use]
+    pub fn schema(&self) -> &AssistSchema {
+        &self.schema
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn run_turn(
         &self,
@@ -183,7 +367,7 @@ impl TurnEngine {
             model,
             door,
             &mut staged,
-            user_text,
+            &time_in_digits(user_text),
             ocr_lines,
             vision,
             tz,
@@ -193,9 +377,17 @@ impl TurnEngine {
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
-        if let TurnOutcome::Answered { text, .. } = &outcome {
-            staged.record_turn(user_text, text);
-            *state = staged;
+        let trace = staged.last_trace.take();
+        match &outcome {
+            TurnOutcome::Answered { text, chips, .. } => {
+                staged.active_page = offered_page(chips);
+                staged.record_turn(user_text, text);
+                staged.last_trace = trace;
+                *state = staged;
+            }
+            TurnOutcome::Refused { .. } => {
+                state.last_trace = trace;
+            }
         }
         Ok(outcome)
     }
@@ -213,11 +405,41 @@ impl TurnEngine {
         cancel: CancelFlag,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> Result<TurnOutcome, ModelError> {
+        let mut trace = TurnTrace::default();
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
-        door.revalidate_entities(&mut state.salience_ring);
         state.retain_ocr(ocr_lines);
+        let source = door.turn_source();
+        if source == TurnSource::Starter {
+            let outcome = match door.starter_read(user_text, tz) {
+                Ok(StarterRead::Query(query)) => {
+                    trace.executed_query = Some(query.kind.clone());
+                    self.run_query(&query, door, state, tz, None, on_event)
+                }
+                Ok(StarterRead::Summary { app, text }) => {
+                    on_event(TurnEvent::Activity {
+                        app,
+                        op: "summary".into(),
+                    });
+                    TurnOutcome::Answered {
+                        text,
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
+                    }
+                }
+                Err(detail) => TurnOutcome::Refused {
+                    reason: "unavailable".to_owned(),
+                    detail,
+                },
+            };
+            trace.guard_status = Some("starter".to_owned());
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
+        }
 
         if let Some(capacity) = model.context_capacity() {
             let inputs = std::iter::once(user_text).chain(
@@ -237,124 +459,898 @@ impl TurnEngine {
                 }
             }
         }
+
+        if vision.is_none() && ocr_lines.is_empty() && is_capability_question(user_text) {
+            trace.guard_status = Some("capability".to_owned());
+            let text = capability_summary(&self.catalog);
+            on_event(TurnEvent::Token(text.clone()));
+            let outcome = plain_answer(&text);
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
+        }
+
         if ocr_lines.is_empty()
             && vision.is_none()
             && let Some(guide_id) = classify_locker_secret_request(user_text)
         {
-            return Ok(self.locker_guide_outcome(guide_id));
+            trace.selected_ir = Some(format!("OPEN(\"{guide_id}\")"));
+            trace.guard_status = Some("locker_boundary".to_owned());
+            let outcome = self.locker_guide_outcome(guide_id);
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
         }
-        let (hits, focus) = match door.grounding(user_text, state) {
-            Ok(context) => context,
-            Err(detail) => {
-                return Ok(TurnOutcome::Refused {
-                    reason: "grounding_failed".to_owned(),
-                    detail,
-                });
+
+        if source == TurnSource::Text
+            && vision.is_none()
+            && state.ocr_retention.is_empty()
+            && state.pending_proposal.is_none()
+            && let Some(expr) = crate::parse::calculation(user_text)
+        {
+            let prog = EvalProgram {
+                bindings: Vec::new(),
+                expr,
+            };
+            let stmt = Statement::Eval(prog.clone());
+            let numbers = LexedTurn::extract(user_text, &[], None);
+            if validate_statement(&stmt, &self.schema).is_ok()
+                && check_number_provenance(&stmt, &numbers).is_none()
+            {
+                trace.selected_ir = Some(stmt.to_string());
+                state.prev_stmt.clone_from(&trace.selected_ir);
+                trace.guard_status = Some("calculation".to_owned());
+                let vault_now = resolve_now(door.vault_now_iso(tz).as_deref(), tz);
+                let mut executed = None;
+                let outcome = self.run_eval_program(
+                    &prog,
+                    user_text,
+                    &[],
+                    &vault_now,
+                    None,
+                    door,
+                    state,
+                    tz,
+                    &mut trace.guard_status,
+                    &mut executed,
+                );
+                finalize_trace(&mut trace, &outcome, executed);
+                record_trace(state, trace);
+                return Ok(outcome);
             }
-        };
-        let mut grounded = self.grounder.ground_with_catalog(
-            user_text,
-            ocr_lines,
-            state,
-            &self.catalog,
-            &hits,
-            focus.as_ref(),
-            tz,
-            None,
-        );
-        if model.token_count("").is_some() {
-            grounded.fit_token_budget_for_input(state, &self.catalog, vision.is_some(), |text| {
-                model.token_count(text).unwrap_or(usize::MAX)
-            });
         }
-        state.set_visible_entities(grounded.entities.clone());
-        let grammar = compile_provenance_gbnf_with_state(&grounded, &self.catalog, state);
+        door.revalidate_entities(&mut state.salience_ring);
+        let focus = door.screen_focus(state);
+        if cancel.is_cancelled() {
+            return Err(ModelError::Cancelled);
+        }
+
+        let now = resolve_now(door.vault_now_iso(tz).as_deref(), tz);
+        let today_line = format!("{}", now.date().strftime("%Y-%m-%d (%A)"));
+
+        let lexed = LexedTurn::extract(user_text, &state.prev_money, state.scope_app.as_deref());
+        trace.grounded_values = lexed
+            .numbers
+            .iter()
+            .map(|n| format!("num:{n}"))
+            .chain(lexed.money.iter().map(|m| format!("money:{m}")))
+            .collect();
+        let active_focus = state
+            .focus_entity
+            .as_ref()
+            .filter(|f| !f.deleted)
+            .map(|f| (f.kind.clone(), f.title.clone()))
+            .or_else(|| {
+                focus.as_ref().and_then(|sf| {
+                    sf.entity
+                        .as_ref()
+                        .map(|e| (e.kind.clone(), e.title.clone()))
+                })
+            });
+        trace.focus_entity = active_focus.as_ref().map(|(k, t)| format!("{k}:{t}"));
+
+        let ground_matches = door.ground_matches(user_text, state, tz);
+        trace.grounded_entities = ground_matches
+            .iter()
+            .map(|m| format!("{}:{}:{}", m.handle, m.kind, m.title))
+            .collect();
+        let extra_actions = self.runtime_extra_actions();
+        let ocr_active = state.active_ocr_lines();
+        let pending_summary = state
+            .pending_ir
+            .as_deref()
+            .or_else(|| state.pending_proposal.as_ref().map(|p| p.op.as_str()));
+        let ctx = PromptContext {
+            today_line: &today_line,
+            prev_stmt: state.prev_stmt.as_deref(),
+            focus: active_focus.as_ref().map(|(k, t)| (k.as_str(), t.as_str())),
+            pending: pending_summary,
+            undo: state.last_undo_summary.as_deref(),
+            extra_actions: &extra_actions,
+            matches: &ground_matches,
+            ocr_lines: &ocr_active,
+            user_text,
+            image: vision.is_some(),
+        };
+
+        let static_prefix = render_static_prefix();
+        let (dynamic_prompt, prompt_head) = render_dynamic_prompt_with_head(&ctx);
+        let gbnf_focus_kind = active_focus.as_ref().map(|(k, _)| k.as_str()).or_else(|| {
+            state
+                .pending_proposal
+                .as_ref()
+                .filter(|p| p.ready)
+                .and_then(|p| p.op.split('.').next())
+        });
+        let grammar = compile_gbnf(
+            &self.schema,
+            &lexed,
+            &extra_actions,
+            gbnf_focus_kind,
+            &ground_matches,
+        );
         let lora_mode = if model.has_adapter() {
             LoraMode::On
         } else {
             LoraMode::Off
         };
+        let has_vision = vision.is_some();
         let request = GenerateRequest {
-            static_prefix: static_system_prefix().to_owned(),
-            dynamic_prompt: grounded.render_for_input(state, &self.catalog, vision.is_some()),
+            static_prefix: static_prefix.to_owned(),
+            dynamic_prompt,
+            prompt_head,
             gbnf_grammar: Some(grammar),
             lora_mode,
-            kv_cartridge: model.cartridge_key(static_system_prefix(), lora_mode),
-            vision,
+            kv_cartridge: model.cartridge_key(static_prefix, lora_mode),
+            vision: vision.clone(),
             max_tokens: ROUTER_MAX_TOKENS,
             stop: vec!["<|im_end|>".to_owned()],
             cancel: cancel.clone(),
         };
 
-        let first = model.generate(&request, &mut |_| {})?;
-        let mut generations = vec![first];
-        if generations[0]
-            .decision_prob
-            .is_some_and(|p| p < BEAM_PROB_THRESHOLD)
-            && let Some(next) = model.alternate(&request)?
-        {
-            generations.push(next);
-        }
-        let mut candidates = Vec::new();
-        let mut diagnostic = String::new();
-        for generation in generations {
-            match Self::parse_generation(generation) {
-                Ok((parsed, probability)) => {
-                    candidates.push((parsed, probability.unwrap_or_default()))
-                }
-                Err(error) => diagnostic = error,
+        let mut sniffer = ReadSniffer::default();
+        let first = model.generate(&request, &mut |token| {
+            if let Some(app) = sniffer
+                .push(token)
+                .and_then(|table| self.planned_app(table))
+            {
+                on_event(TurnEvent::Planned { app });
             }
-        }
-        if candidates.is_empty() {
-            return Ok(TurnOutcome::Refused {
-                reason: "unparsable".to_owned(),
-                detail: diagnostic,
-            });
-        }
-        let best = AstGuard::pick_best_beam(&candidates, &grounded).unwrap_or(0);
-        let chosen = candidates.swap_remove(best).0;
-
-        if let Err(err) = AstGuard::check(&chosen.ir) {
-            if matches!(err, AstGuardError::LockerBoundary { .. }) {
-                return Ok(self.locker_wall_outcome());
-            }
-            return Ok(TurnOutcome::Refused {
-                reason: "ast_guard".to_owned(),
-                detail: err.to_string(),
-            });
+        })?;
+        if cancel.is_cancelled() {
+            return Err(ModelError::Cancelled);
         }
 
-        if let Err(err) = AstGuard::check_provenance(&chosen.ir, &grounded, state) {
-            let reason = match err {
-                AstGuardError::DeletedEntity { .. } => "entity_deleted",
-                _ => "ast_guard",
+        trace.raw_primary_ir = Some(first.text.trim().to_owned());
+        trace.primary_prob_bps = first.decision_prob.map(prob_to_bps);
+
+        let (stmt, prob) = match Self::parse_generation(first) {
+            Ok((stmt, prob)) => (stmt, prob),
+            Err(err) => {
+                trace.guard_status = Some("parse_error".to_owned());
+                let outcome = TurnOutcome::Refused {
+                    reason: "parse_error".to_owned(),
+                    detail: "I didn’t understand that. Try asking another way.".to_owned(),
+                };
+                let mut err_trace = trace;
+                err_trace.failure_reason = Some("parse_error".to_owned());
+                err_trace.failure_detail = Some(err);
+                finalize_trace(&mut err_trace, &outcome, None);
+                record_trace(state, err_trace);
+                return Ok(outcome);
+            }
+        };
+
+        if let Err(err) = validate_statement(&stmt, &self.schema) {
+            trace.selected_ir = Some(stmt.to_string());
+            trace.guard_status = Some("schema_rejected".to_owned());
+            let outcome = TurnOutcome::Answered {
+                text: "I couldn't run that lookup directly. Could you rephrase it?".to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
             };
-            return Ok(TurnOutcome::Refused {
-                reason: reason.to_owned(),
-                detail: err.to_string(),
-            });
+            let mut err_trace = trace;
+            err_trace.failure_detail = Some(err.to_string());
+            finalize_trace(&mut err_trace, &outcome, None);
+            record_trace(state, err_trace);
+            return Ok(outcome);
         }
 
-        let next_focus = grounded.date_anchor(&chosen.ir);
-        let outcome = self.dispatch_parsed(
-            chosen,
-            &grounded,
-            model,
-            door,
-            state,
-            user_text,
-            tz,
-            request.vision,
-            cancel,
-            on_event,
-        )?;
-        if let Some(date) = next_focus {
-            state.date_focus = Some(date);
+        if let Some(bad_handle) = find_out_of_bounds_match(&stmt, ground_matches.len()) {
+            trace.selected_ir = Some(stmt.to_string());
+            trace.guard_status = Some("ungrounded_match_handle".to_owned());
+            let outcome = TurnOutcome::Answered {
+                text: "I couldn't match that reference cleanly. Could you name the item?"
+                    .to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+            let mut err_trace = trace;
+            err_trace.failure_detail = Some(format!("out-of-bounds match handle @{bad_handle}"));
+            finalize_trace(&mut err_trace, &outcome, None);
+            record_trace(state, err_trace);
+            return Ok(outcome);
         }
+
+        if matches!(stmt, Statement::Do(_) | Statement::Clarify)
+            && !is_compose_request(user_text)
+            && is_external_send_request(user_text)
+        {
+            trace.selected_ir = Some(stmt.to_string());
+            trace.guard_status = Some("external_send_boundary".to_owned());
+            let outcome = TurnOutcome::Answered {
+                text: EXTERNAL_SEND_BOUNDARY.to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
+        }
+
+        if let Some(msg) = check_number_provenance(&stmt, &lexed) {
+            trace.selected_ir = Some(stmt.to_string());
+            trace.guard_status = Some("number_provenance".to_owned());
+            let outcome = TurnOutcome::Answered {
+                text: msg,
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
+        }
+
+        if let Some(month) = unused_month(&stmt, &lexed.months, now.date()) {
+            trace.selected_ir = Some(stmt.to_string());
+            trace.guard_status = Some("month_unused".to_owned());
+            let name = month_name_for_num(month);
+            let (initial, rest) = name.split_at(1);
+            let outcome = TurnOutcome::Answered {
+                text: format!(
+                    "I couldn't work {}{rest} into that lookup. Could you rephrase?",
+                    initial.to_ascii_uppercase()
+                ),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
+        }
+
+        let prev_stmt_before = state.prev_stmt.clone();
+        if matches!(
+            stmt,
+            Statement::Select(SelectStmt::FreeAt(_) | SelectStmt::ClashesAt(_))
+                | Statement::Eval(_)
+        ) && ungrounded_temporal(
+            &stmt,
+            user_text,
+            ocr_lines,
+            prev_stmt_before.as_deref(),
+            &now,
+        )
+        .is_some()
+        {
+            trace.selected_ir = Some(stmt.to_string());
+            trace.guard_status = Some("temporal_ungrounded".to_owned());
+            let outcome = TurnOutcome::Answered {
+                text: "I wasn't sure which date or time range to use for that. Could you specify the date or period?".to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
+        }
+
+        let canonical_stmt =
+            canonicalize_stmt_for_history(&stmt, &ground_matches, active_focus.as_ref());
+        let canonical_ir = canonical_stmt.to_string();
+        trace.selected_ir = Some(stmt.to_string());
+
+        let mut guard_status = Some("passed".to_owned());
+        let mut executed_query = None;
+        let mut alternate_raw = None;
+        let mut alternate = || -> Result<Option<Statement>, ModelError> {
+            if request.cancel.is_cancelled() {
+                return Err(ModelError::Cancelled);
+            }
+            let generated = model.alternate(&request)?;
+            if request.cancel.is_cancelled() {
+                return Err(ModelError::Cancelled);
+            }
+            let Some(generated) = generated else {
+                return Ok(None);
+            };
+            alternate_raw = Some(generated.text.trim().to_owned());
+            Ok(Self::parse_generation(generated)
+                .ok()
+                .map(|(stmt, _)| stmt)
+                .filter(|stmt| unused_month(stmt, &lexed.months, now.date()).is_none()))
+        };
+
+        let is_clarify_or_cancel = matches!(stmt, Statement::Clarify | Statement::Cancel);
+        let is_do = matches!(stmt, Statement::Do(_));
+        let outcome = match stmt {
+            Statement::Open(id) => {
+                if vision.is_none()
+                    && ocr_lines.is_empty()
+                    && !open_guide_is_grounded(&id, user_text)
+                {
+                    guard_status = Some("open_ungrounded".to_owned());
+                    self.run_chat(
+                        model,
+                        door,
+                        state,
+                        tz,
+                        user_text,
+                        ocr_lines,
+                        &ground_matches,
+                        vision,
+                        cancel,
+                        &mut guard_status,
+                        on_event,
+                    )?
+                } else {
+                    self.handle_open(&id)
+                }
+            }
+            Statement::More => {
+                if let Some(set) = active_page_set(state) {
+                    let set_handle = set.handle.clone();
+                    let mut filters = BTreeMap::new();
+                    filters.insert("dir".to_owned(), SlotValue::Enum("next".to_owned()));
+                    let query = ReadPlan {
+                        kind: "page".to_owned(),
+                        within: Some(Handle::Set(set_handle.clone())),
+                        exclude: Vec::new(),
+                        filters,
+                        aggregate: None,
+                        page: Some(CARD_CAP as u32),
+                        ..Default::default()
+                    };
+                    executed_query = Some(format!("MORE({set_handle})"));
+                    self.run_query(&query, door, state, tz, None, on_event)
+                } else {
+                    self.run_chat(
+                        model,
+                        door,
+                        state,
+                        tz,
+                        user_text,
+                        ocr_lines,
+                        &ground_matches,
+                        vision,
+                        cancel,
+                        &mut guard_status,
+                        on_event,
+                    )?
+                }
+            }
+            Statement::Cancel => {
+                if state.retract_pending() {
+                    TurnOutcome::Answered {
+                        text: "Cancelled the pending change.".to_owned(),
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
+                    }
+                } else {
+                    TurnOutcome::Answered {
+                        text: "There is no pending change to cancel.".to_owned(),
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
+                    }
+                }
+            }
+            Statement::Undo => {
+                if state.last_undo_calls.is_empty() {
+                    TurnOutcome::Refused {
+                        reason: "undo_unavailable".to_owned(),
+                        detail: "There is no recent change to undo.".to_owned(),
+                    }
+                } else {
+                    self.preview_write(state.last_undo_calls.clone(), door, state, tz, on_event)
+                }
+            }
+            Statement::Chat => self.run_chat(
+                model,
+                door,
+                state,
+                tz,
+                user_text,
+                ocr_lines,
+                &ground_matches,
+                vision,
+                cancel,
+                &mut guard_status,
+                on_event,
+            )?,
+            Statement::Clarify => {
+                if let Some(patched) = state
+                    .pending_proposal
+                    .as_ref()
+                    .and_then(|p| try_patch_pending_proposal(p, None, user_text, &now))
+                {
+                    guard_status = Some("passed".to_owned());
+                    self.preview_write(patched, door, state, tz, on_event)
+                } else if prev_stmt_before.as_deref() == Some("CHAT()")
+                    && ground_matches.is_empty()
+                    && !state.recent_turns.is_empty()
+                {
+                    guard_status = Some("chat_followup".to_owned());
+                    self.run_chat(
+                        model,
+                        door,
+                        state,
+                        tz,
+                        user_text,
+                        ocr_lines,
+                        &ground_matches,
+                        vision,
+                        cancel,
+                        &mut guard_status,
+                        on_event,
+                    )?
+                } else {
+                    guard_status = Some("model_clarify".to_owned());
+                    TurnOutcome::Answered {
+                        text: "Could you clarify what you'd like me to look up or change? Name the app (such as Money, Calendar, Reminders, Notes, Documents, People, Photos, or Health) and any specific item or date.".to_owned(),
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
+                    }
+                }
+            }
+            Statement::Select(SelectStmt::FreeAt(t)) => Self::run_free_at(
+                &t,
+                &now,
+                door,
+                state,
+                tz,
+                &mut guard_status,
+                &mut executed_query,
+            ),
+            Statement::Select(SelectStmt::ClashesAt(t)) => Self::run_clashes_at(
+                &t,
+                &now,
+                door,
+                state,
+                tz,
+                &mut guard_status,
+                &mut executed_query,
+            ),
+            Statement::Eval(prog) => self.run_eval_program(
+                &prog,
+                user_text,
+                &ground_matches,
+                &now,
+                prob,
+                door,
+                state,
+                tz,
+                &mut guard_status,
+                &mut executed_query,
+            ),
+            Statement::Select(SelectStmt::Table(table_sel)) => {
+                let low_margin = prob.is_some_and(|p| p < LOW_MARGIN_READ_PROB);
+                if low_margin {
+                    let (alt_raw, alt_failed) = match alternate() {
+                        Ok(other) => (other, false),
+                        Err(ModelError::Cancelled) => return Err(ModelError::Cancelled),
+                        Err(_) => (None, true),
+                    };
+                    let other = match alt_raw.as_ref() {
+                        Some(Statement::Select(SelectStmt::Table(other))) => {
+                            let alt_stmt =
+                                Statement::Select(SelectStmt::Table(Box::new((**other).clone())));
+                            if validate_statement(&alt_stmt, &self.schema).is_ok()
+                                && find_out_of_bounds_match(&alt_stmt, ground_matches.len())
+                                    .is_none()
+                                && unused_month(&alt_stmt, &lexed.months, now.date()).is_none()
+                                && ungrounded_temporal(
+                                    &alt_stmt,
+                                    user_text,
+                                    ocr_lines,
+                                    prev_stmt_before.as_deref(),
+                                    &now,
+                                )
+                                .is_none()
+                            {
+                                Some(other.as_ref())
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    };
+                    let agreed_tag = if let Some(alt_sel) = other
+                        && alt_sel != table_sel.as_ref()
+                        && let Some(t1) = self.schema.table(&table_sel.table)
+                        && let Some(t2) = self.schema.table(&alt_sel.table)
+                        && let CompiledSelect::Single(mut q1, mut h1) = compile_table_select(
+                            &table_sel,
+                            t1,
+                            user_text,
+                            &ground_matches,
+                            &now,
+                            door,
+                            state,
+                        )
+                        && let CompiledSelect::Single(mut q2, mut h2) = compile_table_select(
+                            alt_sel,
+                            t2,
+                            user_text,
+                            &ground_matches,
+                            &now,
+                            door,
+                            state,
+                        ) {
+                        conserve_transaction_qualifier(
+                            &mut q1,
+                            &mut h1,
+                            user_text,
+                            &ground_matches,
+                        );
+                        apply_structural_read_upgrades(
+                            &mut q1,
+                            &mut h1,
+                            user_text,
+                            &ground_matches,
+                            &now,
+                        );
+                        conserve_transaction_qualifier(
+                            &mut q2,
+                            &mut h2,
+                            user_text,
+                            &ground_matches,
+                        );
+                        apply_structural_read_upgrades(
+                            &mut q2,
+                            &mut h2,
+                            user_text,
+                            &ground_matches,
+                            &now,
+                        );
+                        if plans_equivalent(&q1, &q2, &ground_matches) {
+                            Some("margin_agreed")
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(tag) = agreed_tag {
+                        guard_status = Some(tag.to_owned());
+                        self.run_table_select(
+                            &table_sel,
+                            user_text,
+                            ocr_lines,
+                            prev_stmt_before.as_deref(),
+                            &ground_matches,
+                            &now,
+                            model,
+                            cancel,
+                            door,
+                            state,
+                            tz,
+                            &mut guard_status,
+                            &mut executed_query,
+                            on_event,
+                        )?
+                    } else if !alt_failed
+                        && prob.is_some_and(|p| p >= LOW_MARGIN_READ_FLOOR)
+                        && (alt_raw.is_none()
+                            || (other.is_none()
+                                && matches!(
+                                    alt_raw,
+                                    Some(Statement::Select(SelectStmt::Table(_)))
+                                )))
+                    {
+                        guard_status = Some("passed".to_owned());
+                        self.run_table_select(
+                            &table_sel,
+                            user_text,
+                            ocr_lines,
+                            prev_stmt_before.as_deref(),
+                            &ground_matches,
+                            &now,
+                            model,
+                            cancel,
+                            door,
+                            state,
+                            tz,
+                            &mut guard_status,
+                            &mut executed_query,
+                            on_event,
+                        )?
+                    } else {
+                        guard_status = Some("low_margin_read".to_owned());
+                        self.clarify_low_margin_read(
+                            &table_sel,
+                            other,
+                            user_text,
+                            &ground_matches,
+                            &now,
+                            door,
+                            state,
+                        )
+                    }
+                } else {
+                    self.run_table_select(
+                        &table_sel,
+                        user_text,
+                        ocr_lines,
+                        prev_stmt_before.as_deref(),
+                        &ground_matches,
+                        &now,
+                        model,
+                        cancel,
+                        door,
+                        state,
+                        tz,
+                        &mut guard_status,
+                        &mut executed_query,
+                        on_event,
+                    )?
+                }
+            }
+            Statement::Do(steps) => self.run_do(
+                steps,
+                user_text,
+                ocr_lines,
+                prev_stmt_before.as_deref(),
+                &ground_matches,
+                has_vision,
+                &lexed,
+                &now,
+                prob,
+                &mut alternate,
+                door,
+                state,
+                tz,
+                &mut guard_status,
+                on_event,
+            )?,
+        };
+
+        let guard_rejected = matches!(
+            guard_status.as_deref(),
+            Some(
+                "model_clarify"
+                    | "low_margin_read"
+                    | "low_margin_write"
+                    | "write_ungrounded"
+                    | "temporal_ungrounded"
+                    | "do_lowering_error"
+                    | "target_not_found"
+                    | "choice_clarify"
+                    | "query_failed"
+                    | "unexpected_restore"
+                    | "unexpected_remove"
+                    | "unexpected_destructive"
+                    | "slot_type_mismatch"
+                    | "duplicate_title_clarify"
+                    | "unit_mismatch"
+                    | "math_failed"
+                    | "compile_error"
+            )
+        );
+        if !is_clarify_or_cancel && !guard_rejected {
+            state.prev_stmt = Some(canonical_ir.clone());
+        }
+        if is_do {
+            if let TurnOutcome::Answered {
+                pending: Some(ref p),
+                ..
+            } = outcome
+                && p.ready
+            {
+                state.pending_ir = Some(canonical_ir);
+            } else if !matches!(
+                outcome,
+                TurnOutcome::Answered {
+                    pending: Some(_),
+                    ..
+                }
+            ) {
+                state.pending_ir = None;
+            }
+        }
+
+        trace.raw_alternate_ir = alternate_raw;
+        trace.guard_status = guard_status;
+        finalize_trace(&mut trace, &outcome, executed_query);
+        record_trace(state, trace);
         Ok(outcome)
     }
 
-    /// Handles a 0-ms quick-tap chip (`ResolveSlot`, `ShowMore`, `OpenRoute`) without invoking the LLM.
+    #[allow(clippy::too_many_arguments)]
+    fn clarify_low_margin_read(
+        &self,
+        primary: &TableSelect,
+        alternate: Option<&TableSelect>,
+        user_text: &str,
+        ground_matches: &[crate::ground::VaultMatch],
+        now: &Zoned,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+    ) -> TurnOutcome {
+        let chips = if let Some(alt_sel) = alternate
+            && let Some(t1) = self.schema.table(&primary.table)
+            && let Some(t2) = self.schema.table(&alt_sel.table)
+            && let CompiledSelect::Single(q1, h1) =
+                compile_table_select(primary, t1, user_text, ground_matches, now, door, state)
+            && let CompiledSelect::Single(q2, h2) =
+                compile_table_select(alt_sel, t2, user_text, ground_matches, now, door, state)
+            && q1 != q2
+            && let (Some(l1), Some(l2)) = (
+                if t1.kind_id == t2.kind_id {
+                    alt_read_chip_label(kind_label(&t1.kind_id, 2), &q2, &q1, &h2, &h1)
+                } else {
+                    Some(format_cross_table_chip(&t1.kind_id, &h1))
+                },
+                if t1.kind_id == t2.kind_id {
+                    alt_read_chip_label(kind_label(&t1.kind_id, 2), &q1, &q2, &h1, &h2)
+                } else {
+                    Some(format_cross_table_chip(&t2.kind_id, &h2))
+                },
+            )
+            && l1 != l2
+            && let (Ok(p1), Ok(p2)) = (serde_json::to_string(&q1), serde_json::to_string(&q2))
+        {
+            vec![
+                Chip {
+                    id: "low_margin_primary".to_owned(),
+                    label: l1,
+                    kind: ChipKind::ResolveSlot,
+                    payload: format!("run_query={p1}"),
+                },
+                Chip {
+                    id: "low_margin_alt".to_owned(),
+                    label: l2,
+                    kind: ChipKind::ResolveSlot,
+                    payload: format!("run_query={p2}"),
+                },
+            ]
+        } else {
+            Vec::new()
+        };
+        offer_query_chips(state, &chips);
+        let text = if chips.is_empty() {
+            "I'm not sure whether you're asking about your vault records or something general. Could you clarify?".to_owned()
+        } else {
+            "I'm not completely sure which lookup you meant. Pick one or rephrase:".to_owned()
+        };
+        TurnOutcome::Answered {
+            text,
+            cards: Vec::new(),
+            chips,
+            guide: None,
+            pending: None,
+        }
+    }
+
+    // Single unescape-before-parse site enforced by `tests/suite/unescape_guard.rs`.
+    fn parse_generation(generated: GenerateOutput) -> Result<(Statement, Option<f32>), String> {
+        let unescaped = escape::unescape(&generated.text);
+        parse_statement(&unescaped)
+            .map(|stmt| (stmt, generated.decision_prob))
+            .map_err(|e| e.to_string())
+    }
+
+    fn runtime_extra_actions(&self) -> Vec<crate::manifest::ActionCard> {
+        let base_ops: BTreeSet<&str> = crate::manifest::compiled_manifest()
+            .actions
+            .iter()
+            .map(|a| a.op.as_str())
+            .collect();
+        self.catalog
+            .actions
+            .iter()
+            .filter(|a| !base_ops.contains(a.op.as_str()))
+            .cloned()
+            .collect()
+    }
+
+    fn handle_open(&self, guide_id: &str) -> TurnOutcome {
+        if guide_id.starts_with("locker.") {
+            return self.locker_guide_outcome(guide_id);
+        }
+        let Some(route) = self.catalog.guide(guide_id) else {
+            return TurnOutcome::Refused {
+                reason: "unknown_guide".to_owned(),
+                detail: "That screen is unavailable.".to_owned(),
+            };
+        };
+        let guide = Guide {
+            id: route.id.clone(),
+            title: route.title.clone(),
+            route: route.route.clone(),
+        };
+        TurnOutcome::Answered {
+            text: format!("Open {}.", guide.title),
+            cards: Vec::new(),
+            chips: vec![Chip {
+                id: format!("open_{}", guide.id.replace('.', "_")),
+                label: guide.title.clone(),
+                kind: ChipKind::OpenRoute,
+                payload: guide.route.clone(),
+            }],
+            guide: Some(guide),
+            pending: None,
+        }
+    }
+
+    fn locker_guide_outcome(&self, guide_id: &str) -> TurnOutcome {
+        let is_create = guide_id == "locker.create";
+        let guide = self
+            .catalog
+            .guide(guide_id)
+            .map(|g| Guide {
+                id: g.id.clone(),
+                title: g.title.clone(),
+                route: g.route.clone(),
+            })
+            .unwrap_or_else(|| Guide {
+                id: if is_create {
+                    "locker.create"
+                } else {
+                    "locker.wall"
+                }
+                .to_owned(),
+                title: if is_create {
+                    "Add to Locker"
+                } else {
+                    "Open Locker"
+                }
+                .to_owned(),
+                route: if is_create {
+                    "@screen.locker.create"
+                } else {
+                    "@screen.locker"
+                }
+                .to_owned(),
+            });
+        let chip_id = if guide.id == "locker.create" {
+            "open_locker_create"
+        } else {
+            "open_locker_wall"
+        };
+        TurnOutcome::Answered {
+            text:
+                "Locker secrets stay private on their own screen. Open Locker to view or edit them."
+                    .to_owned(),
+            cards: Vec::new(),
+            chips: vec![Chip {
+                id: chip_id.to_owned(),
+                label: guide.title.clone(),
+                kind: ChipKind::OpenRoute,
+                payload: guide.route.clone(),
+            }],
+            guide: Some(guide),
+            pending: None,
+        }
+    }
+
     pub fn handle_chip_tap(
         &self,
         chip: &Chip,
@@ -377,6 +1373,28 @@ impl TurnEngine {
                         detail: format!("Malformed chip payload: {}", chip.payload),
                     };
                 };
+                if lhs == "run_query"
+                    && let Ok(query) = serde_json::from_str::<ReadPlan>(raw_val)
+                {
+                    state.proposal_choices.clear();
+                    state.pending_proposal = None;
+                    let outcome = self.run_query(&query, door, state, tz, None, on_event);
+                    if let TurnOutcome::Answered { ref text, .. } = outcome {
+                        state.replace_recent_reply(text);
+                    }
+                    return outcome;
+                }
+                if lhs == "preview_calls"
+                    && let Ok(calls) = serde_json::from_str::<Vec<ActCall>>(raw_val)
+                {
+                    state.proposal_choices.clear();
+                    state.pending_proposal = None;
+                    let outcome = self.preview_write(calls, door, state, tz, on_event);
+                    if let TurnOutcome::Answered { ref text, .. } = outcome {
+                        state.replace_recent_reply(text);
+                    }
+                    return outcome;
+                }
                 self.apply_proposal_field(lhs, raw_val, door, state, tz, on_event)
             }
             ChipKind::ShowMore => self.advance_working_set(chip, door, state, tz, on_event),
@@ -408,8 +1426,6 @@ impl TurnEngine {
         }
     }
 
-    /// Updates one field of the active [`Proposal`] in 0 ms without invoking the LLM, and
-    /// immediately transitions to a `SAVEPOINT`-verified ready proposal when all required slots are bound.
     pub fn apply_proposal_field(
         &self,
         field_name: &str,
@@ -419,6 +1435,7 @@ impl TurnEngine {
         tz: &str,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
+        let (field_name, value) = split_option_value(field_name, value);
         let mut staged = state.clone();
         let outcome =
             self.apply_proposal_field_inner(field_name, value, door, &mut staged, tz, on_event);
@@ -505,8 +1522,7 @@ impl TurnEngine {
             };
             door.revalidate_entities(std::slice::from_mut(&mut entity));
             let kind = proposal.calls[step_idx].op.split('.').next().unwrap_or("");
-            if entity.deleted || !crate::ir::reference_accepts(kind, base_field_name, &entity.kind)
-            {
+            if entity.deleted || !reference_accepts(kind, base_field_name, &entity.kind) {
                 state.pending_proposal = Some(proposal);
                 return TurnOutcome::Refused {
                     reason: "stale_chip".to_owned(),
@@ -561,7 +1577,7 @@ impl TurnEngine {
             self.preview_write(proposal.calls, door, state, tz, on_event)
         } else {
             proposal.ready = false;
-            proposal.fields = build_proposal_fields(&proposal.calls, None, state, &self.catalog);
+            proposal.fields = build_proposal_fields(&proposal.calls, &[], state, &self.catalog);
             let next_question = proposal
                 .missing_slots
                 .first()
@@ -591,10 +1607,6 @@ impl TurnEngine {
         }
     }
 
-    /// Commits the currently parked ready [`Proposal`] and promotes committed rows to `[LAST_COMMITTED]`.
-    ///
-    /// # Errors
-    /// Returns an error if no ready proposal is pending or the vault commit fails.
     pub fn confirm_pending(
         &self,
         door: &dyn VaultDoor,
@@ -619,249 +1631,7 @@ impl TurnEngine {
         Ok(outcome)
     }
 
-    // Single unescape-before-parse site enforced by `tests/suite/unescape_guard.rs`.
-    fn parse_generation(generated: GenerateOutput) -> Result<(ParsedTurn, Option<f32>), String> {
-        let unescaped = escape::unescape(&generated.text);
-        parse_ir(&unescaped).map(|parsed| (parsed, generated.decision_prob))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn dispatch_parsed(
-        &self,
-        parsed: ParsedTurn,
-        grounded: &GroundedTurn,
-        model: &dyn Model,
-        door: &dyn VaultDoor,
-        state: &mut SessionState,
-        user_text: &str,
-        tz: &str,
-        vision: Option<VisionInput>,
-        cancel: CancelFlag,
-        on_event: &mut dyn FnMut(TurnEvent),
-    ) -> Result<TurnOutcome, ModelError> {
-        match parsed.ir {
-            IntentIr::Do(mut calls) => {
-                if let Some(pending) = &state.pending_proposal
-                    && calls.len() == 1
-                    && pending.calls.len() == 1
-                    && calls[0].op == pending.calls[0].op
-                {
-                    for (k, v) in &pending.calls[0].slots {
-                        calls[0].slots.entry(k.clone()).or_insert_with(|| v.clone());
-                    }
-                }
-                let expanded = match self.expand_nested_finds(calls, grounded, door, state, tz) {
-                    Ok(Some(expanded)) => expanded,
-                    Ok(None) => {
-                        return Ok(TurnOutcome::Answered {
-                            text: NOTHING_FOUND.to_owned(),
-                            cards: Vec::new(),
-                            chips: Vec::new(),
-                            guide: None,
-                            pending: None,
-                        });
-                    }
-                    Err(detail) => {
-                        return Ok(TurnOutcome::Refused {
-                            reason: "query_failed".to_owned(),
-                            detail,
-                        });
-                    }
-                };
-                match resolve_partial_ir(&expanded, grounded, state, &self.catalog) {
-                    ResolvedWrite::Incomplete {
-                        proposal,
-                        chips,
-                        question,
-                    } => {
-                        state.pending_proposal = Some((*proposal).clone());
-                        state.proposal_choices.clone_from(&chips);
-                        on_event(TurnEvent::Pending((*proposal).clone()));
-                        Ok(TurnOutcome::Answered {
-                            text: question,
-                            cards: Vec::new(),
-                            chips,
-                            guide: None,
-                            pending: Some(proposal),
-                        })
-                    }
-                    ResolvedWrite::Complete { calls: resolved } => {
-                        Ok(self.preview_write(resolved, door, state, tz, on_event))
-                    }
-                }
-            }
-            IntentIr::Find(mut query) => {
-                count_overdue_as_due(&mut query, grounded);
-                substitute_query_handles(&mut query, grounded, state);
-                Ok(self.run_query(&query, door, state, tz, on_event))
-            }
-            IntentIr::More { set } => {
-                let mut filters = BTreeMap::new();
-                filters.insert("dir".to_owned(), SlotValue::Enum("next".to_owned()));
-                let query = QueryCall {
-                    kind: "page".to_owned(),
-                    within: Some(set),
-                    exclude: Vec::new(),
-                    filters,
-                    aggregate: None,
-                    page: Some(CARD_CAP as u32),
-                };
-                Ok(self.run_query(&query, door, state, tz, on_event))
-            }
-            IntentIr::Calc(calc) => {
-                let set_handle = match calc.source {
-                    CalcSource::Set(h) => h,
-                    CalcSource::Find(mut inner) => {
-                        count_overdue_as_due(&mut inner, grounded);
-                        substitute_query_handles(&mut inner, grounded, state);
-                        match door.execute_scoped_query(&inner, state, tz) {
-                            Ok(res) => {
-                                let handle = state.register_working_set(res.working_set);
-                                Handle::Set(handle)
-                            }
-                            Err(detail) => {
-                                return Ok(TurnOutcome::Refused {
-                                    reason: "query_failed".to_owned(),
-                                    detail,
-                                });
-                            }
-                        }
-                    }
-                };
-                let mut filters = BTreeMap::new();
-                if let Some(field) = calc.field {
-                    filters.insert("field".to_owned(), SlotValue::Enum(field));
-                }
-                let query = QueryCall {
-                    kind: "aggregate".to_owned(),
-                    within: Some(set_handle),
-                    exclude: Vec::new(),
-                    filters,
-                    aggregate: Some(calc.op.as_str().to_owned()),
-                    page: None,
-                };
-                Ok(self.run_query(&query, door, state, tz, on_event))
-            }
-            IntentIr::Open(open) => {
-                let Some(known) = self.catalog.guide(&open.id) else {
-                    return Ok(TurnOutcome::Refused {
-                        reason: "unknown_guide".to_owned(),
-                        detail: "That screen is unavailable.".to_owned(),
-                    });
-                };
-                if open.id.starts_with("locker") {
-                    return Ok(self.locker_wall_outcome());
-                }
-                let title = known.title.clone();
-                let guide = Guide {
-                    id: known.id.clone(),
-                    title: title.clone(),
-                    route: known.route.clone(),
-                };
-                let chip = Chip {
-                    id: format!("open_{}", guide.id),
-                    label: title.clone(),
-                    kind: ChipKind::OpenRoute,
-                    payload: guide.route.clone(),
-                };
-                Ok(TurnOutcome::Answered {
-                    text: format!("Open {title} to continue."),
-                    cards: Vec::new(),
-                    chips: vec![chip],
-                    guide: Some(guide),
-                    pending: None,
-                })
-            }
-            IntentIr::Undo => {
-                if state.last_undo_calls.is_empty() {
-                    return Ok(TurnOutcome::Refused {
-                        reason: "undo_unavailable".to_owned(),
-                        detail: "There is no change to undo.".to_owned(),
-                    });
-                }
-                Ok(self.preview_write(state.last_undo_calls.clone(), door, state, tz, on_event))
-            }
-            IntentIr::Cancel => {
-                if !state.retract_pending() {
-                    return Ok(TurnOutcome::Refused {
-                        reason: "no_pending_change".to_owned(),
-                        detail: "There is no change to cancel.".to_owned(),
-                    });
-                }
-                Ok(TurnOutcome::Answered {
-                    text: "Cancelled the pending change.".to_owned(),
-                    cards: Vec::new(),
-                    chips: Vec::new(),
-                    guide: None,
-                    pending: None,
-                })
-            }
-            IntentIr::Chat(chat_call) => self.run_chat(
-                &chat_call,
-                grounded,
-                model,
-                door,
-                state,
-                user_text,
-                &grounded.ocr_lines,
-                tz,
-                vision,
-                cancel,
-                on_event,
-            ),
-        }
-    }
-
-    fn expand_nested_finds(
-        &self,
-        calls: Vec<ActCall>,
-        grounded: &GroundedTurn,
-        door: &dyn VaultDoor,
-        state: &mut SessionState,
-        tz: &str,
-    ) -> Result<Option<Vec<ActCall>>, String> {
-        let mut out = Vec::with_capacity(calls.len());
-        for mut call in calls {
-            let mut replacements = Vec::new();
-            for (key, val) in &call.slots {
-                if let SlotValue::Find(inner) = val {
-                    if inner.filters.len() == 1
-                        && let Some(SlotValue::Handle(which @ Handle::Ambiguous(_))) =
-                            inner.filters.get("id")
-                    {
-                        replacements.push((key.clone(), SlotValue::Handle(which.clone())));
-                        continue;
-                    }
-                    let mut query = (**inner).clone();
-                    substitute_query_handles(&mut query, grounded, state);
-                    let result = door.execute_scoped_query(&query, state, tz)?;
-                    if result.working_set.total_count == 0 || result.cards.is_empty() {
-                        return Ok(None);
-                    }
-                    state.register_working_set(result.working_set);
-                    let bound = if result.cards.len() == 1 {
-                        SlotValue::Handle(Handle::Entity(result.cards[0].id.clone()))
-                    } else {
-                        SlotValue::HandleList(
-                            result
-                                .cards
-                                .iter()
-                                .map(|c| Handle::Entity(c.id.clone()))
-                                .collect(),
-                        )
-                    };
-                    replacements.push((key.clone(), bound));
-                }
-            }
-            for (key, bound) in replacements {
-                call.slots.insert(key, bound);
-            }
-            out.push(call);
-        }
-        Ok(Some(out))
-    }
-
-    fn preview_write(
+    pub(crate) fn preview_write(
         &self,
         calls: Vec<ActCall>,
         door: &dyn VaultDoor,
@@ -896,7 +1666,7 @@ impl TurnEngine {
                 }
                 if proposal.fields.is_empty() {
                     proposal.fields =
-                        build_proposal_fields(&proposal.calls, None, state, &self.catalog);
+                        build_proposal_fields(&proposal.calls, &[], state, &self.catalog);
                 }
                 if proposal.editor_route.is_none() {
                     proposal.editor_route = editor_route_for_op(&proposal.op, &self.catalog);
@@ -915,33 +1685,996 @@ impl TurnEngine {
                     pending: Some(Box::new(proposal)),
                 }
             }
-            Err(detail) => TurnOutcome::Refused {
-                reason: "savepoint_rejected".to_owned(),
-                detail,
+            Err(err) => TurnOutcome::Answered {
+                text: err.member_message(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
             },
         }
     }
 
-    fn run_query(
-        &self,
-        query: &QueryCall,
+    #[allow(clippy::too_many_arguments)]
+    fn run_free_at(
+        t: &str,
+        now: &Zoned,
         door: &dyn VaultDoor,
         state: &mut SessionState,
         tz: &str,
+        guard_status: &mut Option<String>,
+        executed_query: &mut Option<String>,
+    ) -> TurnOutcome {
+        match eval_forward_temporal(t, now) {
+            Ok(eval) => {
+                let window_label = plain_date_label(t, &eval, now.date());
+                let filter_val = match &eval {
+                    EvaluatedTemporal::Instant(s) => {
+                        let end = s
+                            .parse::<jiff::civil::DateTime>()
+                            .ok()
+                            .and_then(|dt| dt.checked_add(jiff::Span::new().minutes(1)).ok())
+                            .map(|dt| dt.strftime("%Y-%m-%dT%H:%M").to_string())
+                            .unwrap_or_else(|| s.clone());
+                        format!("{s}..{end}")
+                    }
+                    EvaluatedTemporal::DateTimeRange { start, end }
+                    | EvaluatedTemporal::DateRange { start, end } => format!("{start}..{end}"),
+                    EvaluatedTemporal::Date(d) | EvaluatedTemporal::BeforeDate(d) => d.clone(),
+                };
+                let mut filters = BTreeMap::new();
+                filters.insert("start".to_owned(), SlotValue::Text(filter_val.clone()));
+                let query = ReadPlan {
+                    kind: "event".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters,
+                    aggregate: None,
+                    page: Some(CARD_CAP as u32),
+                    marks_free_time: true,
+                    ..Default::default()
+                };
+                *executed_query = Some(format!("free_at({filter_val})"));
+                match door.execute_scoped_query(&query, state, tz) {
+                    Ok(mut res) => {
+                        let (open, busy): (Vec<&Card>, Vec<&Card>) =
+                            res.cards.iter().partition(|c| c.qualifier == FREE_TIME);
+                        let body = if !busy.is_empty() {
+                            let conflicts: Vec<String> =
+                                busy.iter().map(|c| summarize_card(c)).collect();
+                            format!("No, you're busy then: {}.", conflicts.join(", "))
+                        } else if open.is_empty() {
+                            "Yes, you're free then.".to_owned()
+                        } else {
+                            let also: Vec<&str> = open.iter().map(|c| c.title.as_str()).collect();
+                            format!("Yes, you're free then. Also that day: {}.", also.join(", "))
+                        };
+                        for card in &mut res.cards {
+                            card.qualifier.clear();
+                        }
+                        TurnOutcome::Answered {
+                            text: with_header(&window_label, &body),
+                            cards: res.cards,
+                            chips: Vec::new(),
+                            guide: None,
+                            pending: None,
+                        }
+                    }
+                    Err(_detail) => {
+                        *guard_status = Some("query_failed".to_owned());
+                        TurnOutcome::Answered {
+                            text:
+                                "I couldn't run that lookup cleanly. Could you try rephrasing it?"
+                                    .to_owned(),
+                            cards: Vec::new(),
+                            chips: Vec::new(),
+                            guide: None,
+                            pending: None,
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                *guard_status = Some("temporal_parse_error".to_owned());
+                TurnOutcome::Answered {
+                    text: format!("I couldn't resolve that time ({e})."),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_clashes_at(
+        t: &str,
+        now: &Zoned,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+        guard_status: &mut Option<String>,
+        executed_query: &mut Option<String>,
+    ) -> TurnOutcome {
+        match eval_forward_temporal(t, now) {
+            Ok(eval) => {
+                let window_label = plain_date_label(t, &eval, now.date());
+                let filter_val = match &eval {
+                    EvaluatedTemporal::Instant(s) => {
+                        let end = s
+                            .parse::<jiff::civil::DateTime>()
+                            .ok()
+                            .and_then(|dt| dt.checked_add(jiff::Span::new().minutes(1)).ok())
+                            .map(|dt| dt.strftime("%Y-%m-%dT%H:%M").to_string())
+                            .unwrap_or_else(|| s.clone());
+                        format!("{s}..{end}")
+                    }
+                    EvaluatedTemporal::DateTimeRange { start, end }
+                    | EvaluatedTemporal::DateRange { start, end } => format!("{start}..{end}"),
+                    EvaluatedTemporal::Date(d) | EvaluatedTemporal::BeforeDate(d) => d.clone(),
+                };
+                let mut filters = BTreeMap::new();
+                filters.insert("start".to_owned(), SlotValue::Text(filter_val.clone()));
+                let query = ReadPlan {
+                    kind: "event".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters,
+                    aggregate: None,
+                    page: Some(50),
+                    marks_free_time: true,
+                    ..Default::default()
+                };
+                *executed_query = Some(format!("clashes_at({filter_val})"));
+                match door.execute_scoped_query(&query, state, tz) {
+                    Ok(res) => {
+                        let timed: Vec<(&Card, (jiff::civil::DateTime, jiff::civil::DateTime))> =
+                            res.cards
+                                .iter()
+                                .filter(|c| {
+                                    c.qualifier != FREE_TIME
+                                        && !c.subtitle.to_ascii_lowercase().contains(" cancelled")
+                                })
+                                .filter_map(|c| Some((c, parse_event_span(&c.subtitle)?)))
+                                .collect();
+                        let mut clashes: Vec<String> = Vec::new();
+                        let mut clash_ids: BTreeSet<String> = BTreeSet::new();
+                        for i in 0..timed.len() {
+                            for j in (i + 1)..timed.len() {
+                                let (ca, (sa, ea)) = timed[i];
+                                let (cb, (sb, eb)) = timed[j];
+                                if sa < eb && sb < ea {
+                                    clashes.push(format!(
+                                        "{} overlaps {}",
+                                        summarize_card(ca),
+                                        summarize_card(cb)
+                                    ));
+                                    clash_ids.insert(ca.id.clone());
+                                    clash_ids.insert(cb.id.clone());
+                                }
+                            }
+                        }
+                        let mut cards: Vec<Card> = res
+                            .cards
+                            .into_iter()
+                            .filter(|c| clash_ids.contains(&c.id))
+                            .collect();
+                        for card in &mut cards {
+                            card.qualifier.clear();
+                        }
+                        let body = if clashes.is_empty() {
+                            "No clashes.".to_owned()
+                        } else {
+                            format!("Yes, you have a clash: {}.", clashes.join("; "))
+                        };
+                        TurnOutcome::Answered {
+                            text: with_header(&window_label, &body),
+                            cards,
+                            chips: Vec::new(),
+                            guide: None,
+                            pending: None,
+                        }
+                    }
+                    Err(_detail) => {
+                        *guard_status = Some("query_failed".to_owned());
+                        TurnOutcome::Answered {
+                            text:
+                                "I couldn't run that lookup cleanly. Could you try rephrasing it?"
+                                    .to_owned(),
+                            cards: Vec::new(),
+                            chips: Vec::new(),
+                            guide: None,
+                            pending: None,
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                *guard_status = Some("temporal_parse_error".to_owned());
+                TurnOutcome::Answered {
+                    text: format!("I couldn't resolve that time ({e})."),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_eval_program(
+        &self,
+        prog: &EvalProgram,
+        user_text: &str,
+        ground_matches: &[crate::ground::VaultMatch],
+        now: &Zoned,
+        prob: Option<f32>,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+        guard_status: &mut Option<String>,
+        executed_query: &mut Option<String>,
+    ) -> TurnOutcome {
+        if prog.bindings.is_empty()
+            && eval_expr_needs_scalar_guard(&prog.expr)
+            && prob.is_some_and(|p| p < LOW_MARGIN_SCALAR_PROB)
+        {
+            *guard_status = Some("low_margin_scalar".to_owned());
+            let text = if eval_expr_is_date_math(&prog.expr) {
+                "I'm not sure I read the exact date for that calculation. Could you rephrase?"
+            } else {
+                "I'm not sure I read those numbers clearly. Could you rephrase?"
+            };
+            return TurnOutcome::Answered {
+                text: text.to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+        }
+
+        let mut regs: Vec<Quantity> = Vec::with_capacity(prog.bindings.len());
+        let mut headers: Vec<String> = Vec::with_capacity(prog.bindings.len());
+        let mut receipts: Vec<String> = Vec::with_capacity(prog.bindings.len());
+
+        for (idx, sel) in prog.bindings.iter().enumerate() {
+            let Some(table) = self.schema.table(&sel.table) else {
+                return TurnOutcome::Refused {
+                    reason: "unknown_table".to_owned(),
+                    detail: "I couldn't run that lookup directly. Could you rephrase it?"
+                        .to_owned(),
+                };
+            };
+            let query_and_header =
+                match compile_table_select(sel, table, user_text, ground_matches, now, door, state)
+                {
+                    CompiledSelect::Single(q, header) => (*q, header),
+                    CompiledSelect::Error(detail) => {
+                        *guard_status = Some("schema_rejected".to_owned());
+                        return TurnOutcome::Answered {
+                            text: detail,
+                            cards: Vec::new(),
+                            chips: Vec::new(),
+                            guide: None,
+                            pending: None,
+                        };
+                    }
+                    CompiledSelect::Compare(_, _) => {
+                        return TurnOutcome::Refused {
+                            reason: "unsupported_eval_binding".to_owned(),
+                            detail: "I couldn't evaluate a multi-branch query inside a formula."
+                                .to_owned(),
+                        };
+                    }
+                };
+            let (query, header) = query_and_header;
+            let select_col = sel.columns.iter().find_map(|c| match c {
+                SelectItem::Column(col) if col != "*" => Some(col.as_str()),
+                _ => None,
+            });
+            let bound = match door.eval_binding(&query, select_col, state, tz) {
+                Ok(found) => found,
+                Err(_detail) => {
+                    *guard_status = Some("query_failed".to_owned());
+                    return TurnOutcome::Answered {
+                        text: "I couldn't run that lookup cleanly. Could you try rephrasing it?"
+                            .to_owned(),
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
+                    };
+                }
+            };
+            if let Some((qty, desc)) = bound {
+                let note = if desc.trim().is_empty() {
+                    qty.format_human()
+                } else {
+                    desc
+                };
+                regs.push(qty);
+                headers.push(header);
+                receipts.push(note);
+            } else if idx > 0
+                && let Some(first) = regs.first()
+                && sel.columns.iter().any(|c| {
+                    matches!(
+                        c,
+                        SelectItem::CountStar
+                            | SelectItem::Agg {
+                                func: AggFunc::Sum,
+                                ..
+                            }
+                    )
+                })
+            {
+                let zero = zero_quantity_like(first, &query);
+                receipts.push(zero.format_human());
+                regs.push(zero);
+                headers.push(header);
+            } else {
+                *executed_query = Some(prog.to_string());
+                return TurnOutcome::Answered {
+                    text: with_header(&header, NOTHING_FOUND),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                };
+            }
+        }
+
+        let roll_future =
+            matches!(prog.expr, EvalExpr::Weekday(_)) && !has_past_tense_weekday_cue(user_text);
+        match eval_eval_expr(&prog.expr, &regs, now, roll_future) {
+            Ok(mut result) => {
+                if is_between_date_question(user_text)
+                    && let Quantity::Physical {
+                        value,
+                        unit: DimUnit::Day,
+                    } = &mut result
+                    && value.format_human().starts_with('-')
+                    && let Some(abs_val) = value.negate()
+                {
+                    *value = abs_val;
+                }
+                *executed_query = Some(prog.to_string());
+                let text = if prog.bindings.is_empty() {
+                    let shown = result.format_human();
+                    match &prog.expr {
+                        EvalExpr::Today => format!("Today\n\n{shown}"),
+                        EvalExpr::Weekday(_) => match &result {
+                            Quantity::WeekdayName { date, weekday } => {
+                                format!("{} is a {weekday}.", spoken_date(*date))
+                            }
+                            _ => shown,
+                        },
+                        expr => with_header(&plain_expression(expr).unwrap_or_default(), &shown),
+                    }
+                } else {
+                    headers.retain(|h| !h.is_empty());
+                    with_header(
+                        &headers.join(" · "),
+                        &format!("{} ({})", result.format_human(), receipts.join("; ")),
+                    )
+                };
+                TurnOutcome::Answered {
+                    text,
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                }
+            }
+            Err(msg) => {
+                *guard_status = Some(
+                    if msg.starts_with("I couldn't combine a calendar date") {
+                        "unit_mismatch"
+                    } else {
+                        "math_failed"
+                    }
+                    .to_owned(),
+                );
+                TurnOutcome::Answered {
+                    text: msg,
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_table_select(
+        &self,
+        sel: &TableSelect,
+        user_text: &str,
+        ocr_lines: &[String],
+        prev_stmt: Option<&str>,
+        ground_matches: &[crate::ground::VaultMatch],
+        now: &Zoned,
+        model: &dyn Model,
+        cancel: CancelFlag,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+        guard_status: &mut Option<String>,
+        executed_query: &mut Option<String>,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> Result<TurnOutcome, ModelError> {
+        let mut effective_sel = sel.clone();
+        if user_asks_monthly_cost(user_text) {
+            effective_sel.filter = effective_sel
+                .filter
+                .take()
+                .and_then(|f| strip_during_phrase(f, "month after next"));
+        }
+        if user_asks_month_before(user_text)
+            && let Some(prev_month) =
+                prev_stmt.and_then(|p| resolve_month_before_from_prev(p, now.date()))
+        {
+            let prev_is_specific = prev_stmt
+                .map(str::to_ascii_lowercase)
+                .is_some_and(|p| p.contains("during(") && !p.contains("during('this month')"));
+            let mut replaced = false;
+            effective_sel.filter = effective_sel.filter.take().map(|f| {
+                rewrite_month_before_filter(f, &prev_month, prev_is_specific, &mut replaced)
+            });
+            if !replaced {
+                let d = BoolExpr::During(prev_month);
+                effective_sel.filter = Some(match effective_sel.filter.take() {
+                    Some(existing) => BoolExpr::And(Box::new(existing), Box::new(d)),
+                    None => d,
+                });
+            }
+        }
+        let sel = &effective_sel;
+        if let Some(outcome) =
+            self.run_pointed_item(sel, user_text, door, state, tz, executed_query, on_event)
+        {
+            return Ok(outcome);
+        }
+        if let Some(outcome) = self.run_container_read(
+            sel,
+            ground_matches,
+            door,
+            state,
+            tz,
+            executed_query,
+            on_event,
+        ) {
+            return Ok(outcome);
+        }
+        if sel.table == "vault" {
+            return Ok(self.run_vault_select(
+                sel,
+                user_text,
+                ocr_lines,
+                prev_stmt,
+                now,
+                door,
+                state,
+                tz,
+                guard_status,
+                executed_query,
+                on_event,
+            ));
+        }
+        let Some(table) = self.schema.table(&sel.table) else {
+            return Ok(TurnOutcome::Refused {
+                reason: "unknown_table".to_owned(),
+                detail: "I couldn't run that lookup directly. Could you rephrase it?".to_owned(),
+            });
+        };
+
+        let compiled =
+            compile_table_select(sel, table, user_text, ground_matches, now, door, state);
+        if !matches!(compiled, CompiledSelect::Error(_)) {
+            let sel_stmt = Statement::Select(SelectStmt::Table(Box::new(sel.clone())));
+            if ungrounded_temporal(&sel_stmt, user_text, ocr_lines, prev_stmt, now).is_some() {
+                *guard_status = Some("temporal_ungrounded".to_owned());
+                return Ok(TurnOutcome::Answered {
+                    text: "I wasn't sure which date or time range to use for that. Could you specify the date or period?".to_owned(),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                });
+            }
+        }
+        Ok(match compiled {
+            CompiledSelect::Single(mut query, mut header) => {
+                conserve_transaction_qualifier(&mut query, &mut header, user_text, ground_matches);
+                apply_structural_read_upgrades(
+                    &mut query,
+                    &mut header,
+                    user_text,
+                    ground_matches,
+                    now,
+                );
+                *executed_query = Some(if query.kind != table.kind_id {
+                    let tbl = match query.kind.as_str() {
+                        "note" => "notes",
+                        "document" => "documents",
+                        "budget" => "budgets",
+                        "person" => "people",
+                        "workout" => "workouts",
+                        other => other,
+                    };
+                    centraid_domain::chat_dialect::select_cols("*", tbl)
+                } else {
+                    sel.to_string()
+                });
+                let mut outcome = self.run_query(&query, door, state, tz, Some(&header), on_event);
+                if sel.table == "events"
+                    && query.kind == "event"
+                    && query.aggregate.is_none()
+                    && matches!(&outcome, TurnOutcome::Answered { cards, .. } if cards.is_empty())
+                    && asks_about_birthday(user_text)
+                    && let Some(person_plan) = birthday_person_plan(&query, ground_matches, state)
+                {
+                    let mut p_out = self.run_query(&person_plan, door, state, tz, None, on_event);
+                    if let TurnOutcome::Answered {
+                        ref mut text,
+                        ref cards,
+                        ..
+                    } = p_out
+                        && !cards.is_empty()
+                    {
+                        let details: Vec<String> = cards
+                            .iter()
+                            .filter_map(|c| requested_person_details(c, user_text, &[]))
+                            .collect();
+                        if !details.is_empty() {
+                            *text = details.join("\n");
+                            outcome = p_out;
+                        }
+                    }
+                }
+                if query.kind == "person"
+                    && query.aggregate.is_none()
+                    && let TurnOutcome::Answered {
+                        ref mut text,
+                        ref cards,
+                        ..
+                    } = outcome
+                    && (1..=3).contains(&cards.len())
+                    && cards.iter().all(|c| c.entity == "person")
+                {
+                    let details: Vec<String> = cards
+                        .iter()
+                        .filter_map(|c| requested_person_details(c, user_text, &sel.columns))
+                        .collect();
+                    if !details.is_empty() {
+                        let joined = details.join("\n");
+                        *text = if details.len() == 1 && joined.starts_with(&header) {
+                            joined
+                        } else {
+                            with_header(&header, &joined)
+                        };
+                    }
+                }
+                if query.kind == "task"
+                    && query.aggregate.is_none()
+                    && let TurnOutcome::Answered {
+                        ref mut text,
+                        ref cards,
+                        ..
+                    } = outcome
+                    && cards.len() == 1
+                    && cards[0].entity == "task"
+                    && cards[0].subtitle.trim().is_empty()
+                {
+                    let spaced = crate::turn_guards::normalize_spaced_words(user_text);
+                    let asks_done = (spaced.starts_with(" have i ")
+                        || spaced.starts_with(" did i ")
+                        || spaced.starts_with(" is "))
+                        && (spaced.contains(" done ")
+                            || spaced.contains(" ticked ")
+                            || spaced.contains(" checked ")
+                            || spaced.contains(" finished ")
+                            || spaced.contains(" packed "));
+                    let lower_text = text.to_ascii_lowercase();
+                    if asks_done
+                        && !lower_text.contains("done")
+                        && !lower_text.contains("open")
+                        && !lower_text.contains("completed")
+                    {
+                        if let Some(stripped) = text.strip_suffix('.') {
+                            *text = format!("{stripped} (still open).");
+                        } else {
+                            text.push_str(" (still open)");
+                        }
+                    }
+                }
+                if query.aggregate.is_none()
+                    && user_asks_free_text_detail(user_text)
+                    && let TurnOutcome::Answered {
+                        ref mut text,
+                        ref cards,
+                        ..
+                    } = outcome
+                    && cards.len() == 1
+                    && matches!(cards[0].entity.as_str(), "note" | "document" | "person")
+                    && let Some(grounded_reply) =
+                        stage2_grounded_answer(model, door, cards, user_text, cancel)
+                {
+                    *text = format!("{grounded_reply}\n\n{text}");
+                }
+                outcome
+            }
+            CompiledSelect::Compare(branches, header) => {
+                *executed_query = Some(sel.to_string());
+                let mut all_cards = Vec::new();
+                let mut parts = Vec::new();
+                for (label, q) in branches {
+                    let res = match door.execute_scoped_query(&q, state, tz) {
+                        Ok(res) => res,
+                        Err(_detail) => {
+                            *guard_status = Some("query_failed".to_owned());
+                            return Ok(TurnOutcome::Answered {
+                                text: "I couldn't run that lookup cleanly. Could you try rephrasing it?".to_owned(),
+                                cards: Vec::new(),
+                                chips: Vec::new(),
+                                guide: None,
+                                pending: None,
+                            });
+                        }
+                    };
+                    let summary = res.summary.unwrap_or_else(|| {
+                        if res.working_set.total_count == 0 {
+                            "0".to_owned()
+                        } else {
+                            format!("{} matching", res.working_set.total_count)
+                        }
+                    });
+                    parts.push(format!("{label}: {summary}"));
+                    for c in res.cards {
+                        if all_cards.len() < CARD_CAP
+                            && !all_cards.iter().any(|seen: &Card| seen.id == c.id)
+                        {
+                            all_cards.push(c);
+                        }
+                    }
+                }
+                if !all_cards.is_empty() {
+                    on_event(TurnEvent::Cards(all_cards.clone()));
+                }
+                TurnOutcome::Answered {
+                    text: with_header(&header, &parts.join("\n")),
+                    cards: all_cards,
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                }
+            }
+            CompiledSelect::Error(detail) => {
+                *guard_status = Some("schema_rejected".to_owned());
+                TurnOutcome::Answered {
+                    text: detail,
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                }
+            }
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_vault_select(
+        &self,
+        sel: &TableSelect,
+        user_text: &str,
+        ocr_lines: &[String],
+        prev_stmt: Option<&str>,
+        now: &Zoned,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+        guard_status: &mut Option<String>,
+        executed_query: &mut Option<String>,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
-        let app = self
-            .catalog
-            .read(&query.kind)
-            .map_or_else(|| "vault".to_owned(), |r| r.app.clone());
+        let mut about = None;
+        let mut kind_filter = None;
+        let mut during_term = None;
+        if let Some(filter) = &sel.filter {
+            let honoured =
+                extract_vault_filters(filter, &mut about, &mut kind_filter, &mut during_term);
+            if !honoured || (during_term.is_some() && (about.is_some() || kind_filter.is_some())) {
+                return TurnOutcome::Answered {
+                    text: VAULT_FILTERS_UNSUPPORTED.to_owned(),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                };
+            }
+        }
+        if ungrounded_temporal(
+            &Statement::Select(SelectStmt::Table(Box::new(sel.clone()))),
+            user_text,
+            ocr_lines,
+            prev_stmt,
+            now,
+        )
+        .is_some()
+        {
+            *guard_status = Some("temporal_ungrounded".to_owned());
+            return TurnOutcome::Answered {
+                text: "I wasn't sure which date or time range to use for that. Could you specify the date or period?".to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+        }
+        let about_term = about.unwrap_or_default();
+        *executed_query = Some(sel.to_string());
+        if about_term.is_empty()
+            && kind_filter.is_none()
+            && let Some(raw_during) = during_term
+        {
+            let normalized_during = normalize_past_weekday(&raw_during, user_text);
+            return self.run_vault_digest(&normalized_during, now, door, state, tz, on_event);
+        }
+        let allowed_slice = kind_filter.as_deref().map(|k| [k]);
+        let allowed: &[&str] = match &allowed_slice {
+            Some(arr) => arr,
+            None => &[],
+        };
+        let hits = door.resolve_mention(&about_term, allowed, state);
+        let mut by_kind: BTreeMap<String, Vec<CeixHit>> = BTreeMap::new();
+        let mut inside = Vec::new();
+        for hit in hits {
+            if hit.kind == "locker_item" {
+                continue;
+            }
+            if let Some(k) = &kind_filter
+                && &hit.kind != k
+            {
+                continue;
+            }
+            if let Some(line) = &hit.line {
+                inside.push(format!("{}: {}", hit.title, strip_wiki_links(line)));
+            }
+            by_kind.entry(hit.kind.clone()).or_default().push(hit);
+        }
+        let mut cards = Vec::new();
+        let mut lines = Vec::new();
+        for (kind, items) in &by_kind {
+            let named: Vec<&str> = items
+                .iter()
+                .filter(|h| h.line.is_none())
+                .map(|h| h.title.as_str())
+                .collect();
+            if !named.is_empty() {
+                let label = kind_label(kind, named.len() as u64);
+                let titles: Vec<&str> = named.iter().take(4).copied().collect();
+                lines.push(format!("{} {label}: {}", named.len(), titles.join(", ")));
+            }
+        }
+        lines.extend(inside.iter().take(4).cloned());
+        for items in by_kind.values() {
+            for h in items
+                .iter()
+                .filter(|h| h.line.is_none())
+                .chain(items.iter().filter(|h| h.line.is_some()))
+            {
+                if cards.len() < CARD_CAP {
+                    let app = KINDS
+                        .iter()
+                        .find(|k| k.id == h.kind)
+                        .map_or("vault", |k| k.app);
+                    cards.push(Card::new(app, &h.kind, &h.entity_id, &h.title));
+                }
+            }
+        }
+        if !cards.is_empty() {
+            on_event(TurnEvent::Cards(cards.clone()));
+        }
+        let header = capitalised(&about_term);
+        let body = if lines.is_empty() {
+            NOTHING_FOUND.to_owned()
+        } else {
+            lines.join("\n")
+        };
+        TurnOutcome::Answered {
+            text: with_header(&header, &body),
+            cards,
+            chips: Vec::new(),
+            guide: None,
+            pending: None,
+        }
+    }
+
+    fn run_vault_digest(
+        &self,
+        raw_during: &str,
+        now: &Zoned,
+        door: &dyn VaultDoor,
+        state: &SessionState,
+        tz: &str,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> TurnOutcome {
+        let Ok((range, label)) = eval_temporal_filter(raw_during, now) else {
+            return TurnOutcome::Answered {
+                text: NOTHING_FOUND.to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+        };
+        on_event(TurnEvent::Activity {
+            app: "vault".to_owned(),
+            op: "vault.digest".to_owned(),
+        });
+        let mut sections = Vec::new();
+        let mut cards = Vec::new();
+
+        let events_plan = ReadPlan {
+            kind: "event".to_owned(),
+            filters: BTreeMap::from([("start".to_owned(), SlotValue::Text(range.clone()))]),
+            sort: Some("oldest".to_owned()),
+            page: Some(3),
+            ..Default::default()
+        };
+        if let Ok(res) = door.execute_scoped_query(&events_plan, state, tz)
+            && res.working_set.total_count > 0
+        {
+            let names: Vec<String> = res.cards.iter().take(3).map(summarize_card).collect();
+            sections.push(format!(
+                "Calendar ({}): {}",
+                res.working_set.total_count,
+                names.join(", ")
+            ));
+            for c in res.cards.into_iter().take(3) {
+                cards.push(c);
+            }
+        }
+
+        let tasks_plan = ReadPlan {
+            kind: "task".to_owned(),
+            filters: BTreeMap::from([
+                ("status".to_owned(), SlotValue::Enum("open".to_owned())),
+                ("due".to_owned(), SlotValue::Text(range.clone())),
+            ]),
+            sort: Some("due_asc".to_owned()),
+            page: Some(3),
+            ..Default::default()
+        };
+        if let Ok(res) = door.execute_scoped_query(&tasks_plan, state, tz)
+            && res.working_set.total_count > 0
+        {
+            let names: Vec<String> = res.cards.iter().take(3).map(summarize_card).collect();
+            sections.push(format!(
+                "Reminders ({} due): {}",
+                res.working_set.total_count,
+                names.join(", ")
+            ));
+            for c in res.cards.into_iter().take(3) {
+                if cards.len() < CARD_CAP {
+                    cards.push(c);
+                }
+            }
+        }
+
+        let spend_plan = ReadPlan {
+            kind: "transaction".to_owned(),
+            filters: BTreeMap::from([
+                ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
+                ("posted".to_owned(), SlotValue::Text(range.clone())),
+            ]),
+            aggregate: Some("sum".to_owned()),
+            agg_field: Some("amount".to_owned()),
+            ..Default::default()
+        };
+        if let Ok(res) = door.execute_scoped_query(&spend_plan, state, tz)
+            && res.working_set.total_count > 0
+            && let Some(sum) = res.summary
+        {
+            sections.push(format!("Spending: {sum}"));
+        }
+
+        let steps_plan = ReadPlan {
+            kind: "daily_figure".to_owned(),
+            filters: BTreeMap::from([
+                ("metric".to_owned(), SlotValue::Text("steps".to_owned())),
+                ("day".to_owned(), SlotValue::Text(range)),
+            ]),
+            aggregate: Some("sum".to_owned()),
+            agg_field: Some("value".to_owned()),
+            ..Default::default()
+        };
+        if let Ok(res) = door.execute_scoped_query(&steps_plan, state, tz)
+            && res.working_set.total_count > 0
+            && let Some(sum) = res.summary
+        {
+            sections.push(format!("Steps: {sum}"));
+        }
+
+        if !cards.is_empty() {
+            on_event(TurnEvent::Cards(cards.clone()));
+        }
+        let body = if sections.is_empty() {
+            NOTHING_FOUND.to_owned()
+        } else {
+            sections.join("\n")
+        };
+        TurnOutcome::Answered {
+            text: with_header(&label, &body),
+            cards,
+            chips: Vec::new(),
+            guide: None,
+            pending: None,
+        }
+    }
+
+    fn read_app(&self, kind: &str) -> String {
+        self.catalog
+            .read(kind)
+            .map_or_else(|| "vault".to_owned(), |r| r.app.clone())
+    }
+
+    fn planned_app(&self, table: &str) -> Option<String> {
+        if table == "vault" {
+            return None;
+        }
+        let table = self.schema.table(table)?;
+        (table.app != "locker").then(|| self.read_app(&table.kind_id))
+    }
+
+    pub(crate) fn run_query(
+        &self,
+        query: &ReadPlan,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+        header: Option<&str>,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> TurnOutcome {
+        let effective_kind = if matches!(query.kind.as_str(), "aggregate" | "page") {
+            query
+                .within
+                .as_ref()
+                .and_then(|h| state.working_set(&h.as_str()))
+                .map_or(query.kind.as_str(), |ws| ws.kind.as_str())
+        } else {
+            query.kind.as_str()
+        };
+        let app = self.read_app(effective_kind);
         on_event(TurnEvent::Activity {
             app,
             op: query.kind.clone(),
         });
         match door.execute_scoped_query(query, state, tz) {
-            Ok(result) => {
+            Ok(mut result) => {
                 let total = result.working_set.total_count;
                 let kind = result.working_set.kind.clone();
+                if total == 0
+                    && let Some(relaxed) = relax_empty_query(query, door, state, tz)
+                {
+                    let body = relaxed;
+                    let text = match header {
+                        Some(h) if !h.is_empty() => format!("{h}\n\n{body}"),
+                        _ => body,
+                    };
+                    return TurnOutcome::Answered {
+                        text,
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
+                    };
+                }
+
                 let set_handle = state.register_working_set(result.working_set);
                 let visible: Vec<EntityHandle> = result
                     .cards
@@ -958,6 +2691,16 @@ impl TurnEngine {
                         deleted: false,
                     })
                     .collect();
+                if query.kind != "aggregate" {
+                    state.focus_entity = if total == 1 && result.cards.len() == 1 {
+                        visible
+                            .first()
+                            .filter(|e| e.kind != "daily_figure" && !e.title.trim().is_empty())
+                            .cloned()
+                    } else {
+                        None
+                    };
+                }
                 state.visible_ids = visible.iter().map(|ent| ent.entity_id.clone()).collect();
                 if !visible.is_empty() {
                     state.set_visible_entities(visible);
@@ -969,17 +2712,23 @@ impl TurnEngine {
                 if result.has_more
                     && let Some(set) = state.working_set(&set_handle)
                 {
-                    let next = result.next_page_count.or_else(|| {
-                        (query.kind != "page").then(|| {
-                            total
-                                .saturating_sub(result.cards.len() as u64)
-                                .min(CARD_CAP as u64) as usize
-                        })
-                    });
-                    let label = match next {
-                        Some(1) => "Show 1 more result".to_owned(),
-                        Some(n) if n > 0 => format!("Show {n} more results"),
-                        _ => "Show more".to_owned(),
+                    let label = if query.aggregate.as_deref() == Some("count")
+                        && result.cards.is_empty()
+                    {
+                        format!("Show {}", kind_label(&kind, total.max(2)))
+                    } else {
+                        let next = result.next_page_count.or_else(|| {
+                            (query.kind != "page").then(|| {
+                                total
+                                    .saturating_sub(result.cards.len() as u64)
+                                    .min(CARD_CAP as u64) as usize
+                            })
+                        });
+                        match next {
+                            Some(1) => "Show 1 more result".to_owned(),
+                            Some(n) if n > 0 => format!("Show {n} more results"),
+                            _ => "Show more".to_owned(),
+                        }
                     };
                     chips.push(Chip {
                         id: page_chip_id(set),
@@ -988,9 +2737,78 @@ impl TurnEngine {
                         payload: set_handle,
                     });
                 }
-                let text = result
-                    .summary
-                    .unwrap_or_else(|| format_query_summary(query, &kind, total, &result.cards));
+                let note = (query.aggregate.is_none() && !result.cards.is_empty())
+                    .then(|| result.summary.take())
+                    .flatten();
+                let body = if total == 1
+                    && result.cards.len() == 1
+                    && result.cards[0].entity == "note"
+                    && let Some(full) = door.note_body(&result.cards[0].id)
+                    && let Some(checklist) = format_checklist_summary(&result.cards[0].title, &full)
+                {
+                    checklist
+                } else {
+                    let mut base = result.summary.take().unwrap_or_else(|| {
+                        format_query_summary(query, &kind, total, &result.cards)
+                    });
+                    if total == 1
+                        && result.cards.len() == 1
+                        && result.cards[0].entity == "document"
+                        && !result.cards[0].subtitle.trim().is_empty()
+                    {
+                        let excerpt = clean_excerpt(&result.cards[0].subtitle, 160);
+                        let folder = result.cards[0]
+                            .said
+                            .split(" · ")
+                            .map(str::trim)
+                            .find(|s| s.starts_with("in "));
+                        if !excerpt.is_empty() {
+                            base = match folder {
+                                Some(seg) => format!(
+                                    "Found 1 document: {} ({seg}) — {excerpt}",
+                                    result.cards[0].title
+                                ),
+                                None => format!(
+                                    "Found 1 document: {} — {excerpt}",
+                                    result.cards[0].title
+                                ),
+                            };
+                        }
+                    } else if query.kind == "transaction"
+                        && query.aggregate.is_none()
+                        && query.limit.is_none()
+                        && total > 1
+                        && query.filters.get("flow") == Some(&SlotValue::Enum("outflow".to_owned()))
+                    {
+                        let mut sum_plan = query.clone();
+                        sum_plan.aggregate = Some("sum".to_owned());
+                        sum_plan.agg_field = Some("amount".to_owned());
+                        sum_plan
+                            .filters
+                            .entry("posted".to_owned())
+                            .or_insert_with(all_time_window);
+                        if let Ok(sum_res) = door.execute_scoped_query(&sum_plan, state, tz)
+                            && let Some(total_str) = sum_res
+                                .summary
+                                .as_deref()
+                                .and_then(|summary| summary.lines().next())
+                        {
+                            base = format!("Total: {total_str}\n{base}");
+                        }
+                    }
+                    if query.aggregate.as_deref() == Some("count") {
+                        base = singular_count(&kind, base);
+                    }
+                    base
+                };
+                let body = match note {
+                    Some(note) => format!("{note}\n{body}"),
+                    None => body,
+                };
+                let text = match header {
+                    Some(h) if !h.is_empty() && !body.starts_with(h) => format!("{h}\n\n{body}"),
+                    _ => body,
+                };
                 TurnOutcome::Answered {
                     text,
                     cards: result.cards,
@@ -999,30 +2817,470 @@ impl TurnEngine {
                     pending: None,
                 }
             }
-            Err(detail) => TurnOutcome::Refused {
-                reason: "query_failed".to_owned(),
-                detail,
+            Err(_detail) => TurnOutcome::Answered {
+                text: "I couldn't run that lookup cleanly. Could you try rephrasing it?".to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
             },
+        }
+    }
+
+    fn dedup_steps(steps: Vec<DoStep>) -> Vec<DoStep> {
+        if steps.iter().any(|s| {
+            s.args
+                .iter()
+                .any(|(_, v)| matches!(v, DoValue::Ref(RefTarget::Step(_))))
+        }) {
+            return steps;
+        }
+        let mut out = Vec::with_capacity(steps.len());
+        for step in steps {
+            if !out.contains(&step) {
+                out.push(step);
+            }
+        }
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_do(
+        &self,
+        steps: Vec<DoStep>,
+        user_text: &str,
+        ocr_lines: &[String],
+        prev_stmt: Option<&str>,
+        ground_matches: &[crate::ground::VaultMatch],
+        has_vision: bool,
+        lexed: &LexedTurn,
+        now: &Zoned,
+        prob: Option<f32>,
+        alternate: &mut Alternate<'_>,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+        guard_status: &mut Option<String>,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> Result<TurnOutcome, ModelError> {
+        if !is_compose_request(user_text) && is_external_send_request(user_text) {
+            *guard_status = Some("external_send_boundary".to_owned());
+            return Ok(TurnOutcome::Answered {
+                text: EXTERNAL_SEND_BOUNDARY.to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            });
+        }
+
+        let steps = Self::dedup_steps(steps);
+        if restores_unasked(&steps, user_text) {
+            *guard_status = Some("unexpected_restore".to_owned());
+            return Ok(plain_answer(UNASKED_RESTORE));
+        }
+        if !has_vision
+            && ocr_lines.is_empty()
+            && state.pending_proposal.is_none()
+            && !write_is_grounded(&steps, user_text)
+        {
+            *guard_status = Some("write_ungrounded".to_owned());
+            return Ok(TurnOutcome::Answered {
+                text: "It sounds like you might be asking to look something up rather than make a change. Did you want me to search your vault or save a new entry?".to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            });
+        }
+        if steps.iter().any(|s| s.op == "note.remove_item") && !user_asks_to_remove(user_text) {
+            *guard_status = Some("unexpected_remove".to_owned());
+            return Ok(TurnOutcome::Answered {
+                text: "It sounds like you wanted to add items rather than remove them. Could you rephrase?".to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            });
+        }
+        if steps.iter().any(|s| is_destructive_op(&s.op)) && !user_asks_for_destructive(user_text) {
+            *guard_status = Some("unexpected_destructive".to_owned());
+            return Ok(TurnOutcome::Answered {
+                text: "I wasn't sure you wanted to delete or cancel anything. Could you confirm what you'd like to change?".to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            });
+        }
+        if has_slot_type_mismatch(&steps, user_text, lexed) {
+            *guard_status = Some("slot_type_mismatch".to_owned());
+            return Ok(TurnOutcome::Answered {
+                text: "I wasn't sure how to save that contact detail cleanly. Could you rephrase or add it directly in People?".to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            });
+        }
+
+        if let Some(dup_outcome) = maybe_duplicate_note_choice(&steps, door, state) {
+            *guard_status = Some("duplicate_title_clarify".to_owned());
+            let (proposal, chips, text) = dup_outcome;
+            state.proposal_choices = chips.clone();
+            state.pending_proposal = Some(proposal.clone());
+            on_event(TurnEvent::Pending(proposal.clone()));
+            return Ok(TurnOutcome::Answered {
+                text,
+                cards: Vec::new(),
+                chips,
+                guide: None,
+                pending: Some(Box::new(proposal)),
+            });
+        }
+
+        let steps: Vec<DoStep> = steps
+            .into_iter()
+            .map(|step| rewrite_future_touch_to_event(step, user_text, ground_matches, now))
+            .collect();
+
+        if let Some(patched) = state
+            .pending_proposal
+            .as_ref()
+            .and_then(|p| try_patch_pending_proposal(p, Some(&steps), user_text, now))
+        {
+            *guard_status = Some("passed".to_owned());
+            return Ok(self.preview_write(patched, door, state, tz, on_event));
+        }
+
+        let mut calls = Vec::new();
+        let mut ambiguous_groups = Vec::new();
+        let mut missing_slots = Vec::new();
+
+        for (step_idx, step) in steps.iter().enumerate() {
+            match lower_do_step(
+                step,
+                step_idx,
+                user_text,
+                ocr_lines,
+                prev_stmt,
+                ground_matches,
+                now,
+                door,
+                state,
+                &mut ambiguous_groups,
+                &mut missing_slots,
+            ) {
+                Ok(mut lowered) => calls.append(&mut lowered),
+                Err(msg) => {
+                    *guard_status = Some("do_lowering_error".to_owned());
+                    return Ok(plain_answer(&msg));
+                }
+            }
+        }
+
+        if let Some(empty_group) = ambiguous_groups.iter().find(|g| g.candidates.is_empty()) {
+            *guard_status = Some("target_not_found".to_owned());
+            return Ok(plain_answer(&format!(
+                "I couldn't find anything matching \"{}\" in your vault.",
+                empty_group.surface
+            )));
+        }
+
+        if !missing_slots.is_empty() || !ambiguous_groups.is_empty() {
+            *guard_status = Some("choice_clarify".to_owned());
+            return Ok(self.offer_choice(calls, &ambiguous_groups, missing_slots, state, on_event));
+        }
+
+        if ungrounded_temporal(
+            &Statement::Do(steps.clone()),
+            user_text,
+            ocr_lines,
+            prev_stmt,
+            now,
+        )
+        .is_some()
+        {
+            *guard_status = Some("temporal_ungrounded".to_owned());
+            return Ok(TurnOutcome::Answered {
+                text: "I wasn't sure which date or time range to use for that. Could you specify the date or period?".to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            });
+        }
+
+        let destructive = calls.iter().any(|c| is_destructive_op(&c.op));
+        let threshold = if destructive {
+            LOW_MARGIN_DESTRUCTIVE_PROB
+        } else {
+            LOW_MARGIN_WRITE_PROB
+        };
+        if let Some(p) = prob
+            && p < threshold
+        {
+            let (other, reads_instead) = match alternate()? {
+                Some(Statement::Do(alt_steps)) => (
+                    Some(Self::dedup_steps(alt_steps))
+                        .filter(|s| !s.is_empty() && !restores_unasked(s, user_text)),
+                    false,
+                ),
+                Some(Statement::Cancel) if state.pending_proposal.is_none() => (None, false),
+                Some(Statement::Clarify) => (None, false),
+                Some(_) => (None, true),
+                None => (None, false),
+            };
+            let min_write_floor = if destructive { 0.52 } else { 0.50 };
+            if p < min_write_floor || other.is_some() || reads_instead {
+                *guard_status = Some("low_margin_write".to_owned());
+                if let Some(alt_steps) = other {
+                    let mut alt_calls = Vec::new();
+                    let mut alt_amb = Vec::new();
+                    let mut alt_missing = Vec::new();
+                    let mut alt_ok = true;
+                    for (idx, step) in alt_steps.iter().enumerate() {
+                        match lower_do_step(
+                            step,
+                            idx,
+                            user_text,
+                            ocr_lines,
+                            prev_stmt,
+                            ground_matches,
+                            now,
+                            door,
+                            state,
+                            &mut alt_amb,
+                            &mut alt_missing,
+                        ) {
+                            Ok(mut lowered) => alt_calls.append(&mut lowered),
+                            Err(_) => {
+                                alt_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if alt_ok && alt_calls == calls {
+                        *guard_status = Some("passed".to_owned());
+                        return Ok(self.preview_write(calls, door, state, tz, on_event));
+                    }
+                    if alt_ok
+                        && !alt_calls.is_empty()
+                        && alt_amb.is_empty()
+                        && alt_missing.is_empty()
+                        && let (Ok(primary_json), Ok(alt_json)) = (
+                            serde_json::to_string(&calls),
+                            serde_json::to_string(&alt_calls),
+                        )
+                    {
+                        let (primary_label, alt_label) =
+                            diff_do_choice_labels(&steps, &calls, &alt_steps, &alt_calls);
+                        if primary_label != alt_label {
+                            let chips = vec![
+                                Chip {
+                                    id: "low_margin_primary".to_owned(),
+                                    label: primary_label.clone(),
+                                    kind: ChipKind::ResolveSlot,
+                                    payload: format!("preview_calls={primary_json}"),
+                                },
+                                Chip {
+                                    id: "low_margin_alt".to_owned(),
+                                    label: alt_label.clone(),
+                                    kind: ChipKind::ResolveSlot,
+                                    payload: format!("preview_calls={alt_json}"),
+                                },
+                            ];
+                            state.proposal_choices = chips.clone();
+                            return Ok(TurnOutcome::Answered {
+                                text: format!("Did you mean {primary_label} or {alt_label}?"),
+                                cards: Vec::new(),
+                                chips,
+                                guide: None,
+                                pending: None,
+                            });
+                        }
+                    }
+                }
+                return Ok(TurnOutcome::Answered {
+                    text: "I wasn't confident about the exact change you wanted. Could you rephrase with the item or time?".to_owned(),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                });
+            }
+        }
+
+        Ok(self.preview_write(calls, door, state, tz, on_event))
+    }
+
+    pub(crate) fn offer_choice(
+        &self,
+        calls: Vec<ActCall>,
+        ambiguous: &[AmbiguousGroup],
+        missing_slots: Vec<String>,
+        state: &mut SessionState,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> TurnOutcome {
+        let fields = build_proposal_fields(&calls, ambiguous, state, &self.catalog);
+        let mut choices = Vec::new();
+        for f in &fields {
+            for opt in &f.options {
+                choices.push(Chip {
+                    id: opt.id.clone(),
+                    label: opt.label.clone(),
+                    kind: ChipKind::ResolveSlot,
+                    payload: opt.value.clone(),
+                });
+            }
+        }
+        let question = fields.iter().find(|f| !f.question.is_empty()).map_or_else(
+            || "Which item did you mean?".to_owned(),
+            |f| f.question.clone(),
+        );
+        let op = calls.first().map_or_else(String::new, |c| c.op.clone());
+        let proposal = Proposal {
+            id: format!("pending-{}", state.turn_count + 1),
+            op: op.clone(),
+            ready: false,
+            destructive: calls.iter().any(|c| is_destructive_op(&c.op)),
+            calls,
+            fields,
+            missing_slots,
+            summary_lines: vec![question.clone()],
+            editor_route: editor_route_for_op(&op, &self.catalog),
+            pre_images: BTreeMap::new(),
+        };
+        state.proposal_choices = choices.clone();
+        state.pending_proposal = Some(proposal.clone());
+        on_event(TurnEvent::Pending(proposal.clone()));
+        TurnOutcome::Answered {
+            text: question,
+            cards: Vec::new(),
+            chips: choices,
+            guide: None,
+            pending: Some(Box::new(proposal)),
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn run_chat(
         &self,
-        chat_call: &crate::ir::ChatCall,
-        grounded: &GroundedTurn,
         model: &dyn Model,
         door: &dyn VaultDoor,
         state: &mut SessionState,
-        user_text: &str,
-        ocr: &[String],
         tz: &str,
+        user_text: &str,
+        _ocr_lines: &[String],
+        ground_matches: &[crate::ground::VaultMatch],
         vision: Option<VisionInput>,
         cancel: CancelFlag,
+        guard_status: &mut Option<String>,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> Result<TurnOutcome, ModelError> {
-        const GROUNDED_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely using only the supplied vault records or image. If a requested detail is not in the supplied facts, say so briefly.\n<|im_end|>\n";
-        const OPEN_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist, a helpful, concise on-device assistant. Answer general questions, explain concepts, translate text, draft messages, or tell harmless jokes directly and naturally. You do not have live internet access, so never invent real-time weather, news, or prices.\n<|im_end|>\n";
+        const COMPOSE_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. When the member asks you to draft, compose, rewrite, or translate text, produce the requested text directly and ready to use. Never claim you saved or sent it, and answer concisely with no preamble unless asked.\n<|im_end|>\n";
+
+        if vision.is_none() && !is_compose_request(user_text) && is_external_send_request(user_text)
+        {
+            return Ok(TurnOutcome::Answered {
+                text: EXTERNAL_SEND_BOUNDARY.to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            });
+        }
+        if vision.is_none() && is_capability_question(user_text) {
+            let text = capability_summary(&self.catalog);
+            on_event(TurnEvent::Token(text.clone()));
+            return Ok(TurnOutcome::Answered {
+                text,
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            });
+        }
+        if guard_status.as_deref() != Some("open_ungrounded")
+            && vision.is_none()
+            && !is_compose_request(user_text)
+            && is_live_internet_question(user_text)
+        {
+            *guard_status = Some("chat_live_boundary".to_owned());
+            return Ok(TurnOutcome::Answered {
+                text: "Centraid runs offline with no live internet access, so I cannot check live weather, news, scores, or current market prices.".to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            });
+        }
+
+        let mut context_facts = Vec::new();
+        let mut grounded_cards = Vec::new();
+        if let Some(focus) = state.focus_entity.as_ref().filter(|f| !f.deleted)
+            && let Some(body) = door.full_record_text(&focus.kind, &focus.entity_id)
+        {
+            let clean = strip_wiki_links(&body);
+            context_facts.push(format!("[{}: {}]\n{}", focus.kind, focus.title, clean));
+        }
+        if context_facts.is_empty()
+            && vision.is_none()
+            && !is_compose_request(user_text)
+            && !is_general_knowledge_question(user_text)
+        {
+            for m in ground_matches
+                .iter()
+                .filter(|m| {
+                    if !matches!(m.kind.as_str(), "note" | "document") || m.entity_id.is_empty() {
+                        return false;
+                    }
+                    let title_hit = title_overlap_words(m)
+                        .iter()
+                        .any(|w| w.chars().count() >= 4);
+                    if title_hit {
+                        return true;
+                    }
+                    let long_distinct: BTreeSet<String> = m
+                        .overlap_words
+                        .iter()
+                        .map(|w| w.to_ascii_lowercase())
+                        .filter(|w| w.chars().count() >= 4)
+                        .collect();
+                    long_distinct.len() >= 2
+                })
+                .take(2)
+            {
+                if let Some(body) = door.full_record_text(&m.kind, &m.entity_id) {
+                    let clean = strip_wiki_links(&body);
+                    context_facts.push(format!("[{}: {}]\n{}", m.kind, m.title, clean));
+                    let card_plan = ReadPlan {
+                        kind: m.kind.clone(),
+                        filters: BTreeMap::from([(
+                            "id".to_owned(),
+                            SlotValue::Text(m.entity_id.clone()),
+                        )]),
+                        page: Some(1),
+                        ..Default::default()
+                    };
+                    if let Ok(res) = door.execute_scoped_query(&card_plan, state, tz)
+                        && let Some(card) = res.cards.into_iter().next()
+                        && !grounded_cards.iter().any(|c: &Card| c.id == card.id)
+                    {
+                        grounded_cards.push(card);
+                    }
+                }
+            }
+        }
+
+        let static_prefix = if is_compose_request(user_text) {
+            COMPOSE_CHAT_PREFIX
+        } else if !context_facts.is_empty() || vision.is_some() {
+            GROUNDED_CHAT_PREFIX
+        } else {
+            OPEN_CHAT_PREFIX
+        };
+
         let mut dynamic = String::new();
         for turn in &state.recent_turns {
             dynamic.push_str("<|im_start|>user\n");
@@ -1032,106 +3290,57 @@ impl TurnEngine {
             dynamic.push_str("<|im_end|>\n");
         }
         dynamic.push_str("<|im_start|>user\n");
-        let has_vision = vision.is_some();
-        if has_vision {
+        if vision.is_some() {
             dynamic.push_str("<__media__>\n");
         }
-        if !ocr.is_empty() {
-            dynamic.push_str("Recognized text:\n");
-            for line in ocr {
-                dynamic.push_str(&escape::vault_text(line));
+        if !context_facts.is_empty() {
+            dynamic.push_str("VAULT FACTS:\n");
+            for f in &context_facts {
+                dynamic.push_str(&escape::vault_text(f));
                 dynamic.push('\n');
             }
         }
-        let context_cards: Option<(Option<u64>, Vec<Card>)> = match &chat_call.source {
-            Some(ChatSource::Handle(ctx)) => {
-                let rows = match door.grounded_cards(ctx, state, tz) {
-                    Ok(rows) => rows,
-                    Err(detail) => {
-                        return Ok(TurnOutcome::Refused {
-                            reason: "context_unavailable".to_owned(),
-                            detail,
-                        });
-                    }
-                };
-                let total = match ctx {
-                    Handle::Set(h) => state.working_set(h).map(|s| s.total_count),
-                    _ => None,
-                };
-                Some((total, rows))
-            }
-            Some(ChatSource::Find(inner)) => {
-                let mut query = inner.clone();
-                count_overdue_as_due(&mut query, grounded);
-                substitute_query_handles(&mut query, grounded, state);
-                match door.execute_scoped_query(&query, state, tz) {
-                    Ok(res) => {
-                        let total = res.working_set.total_count;
-                        state.register_working_set(res.working_set);
-                        Some((Some(total), res.cards))
-                    }
-                    Err(detail) => {
-                        return Ok(TurnOutcome::Refused {
-                            reason: "context_unavailable".to_owned(),
-                            detail,
-                        });
-                    }
-                }
-            }
-            None => None,
-        };
-
-        let has_context_cards = if let Some((total, rows)) = context_cards {
-            if let Some(count) = total {
-                dynamic.push_str(&format!(
-                    "Matching rows: {count}. Showing up to {CARD_CAP}.\n"
-                ));
-            }
-            for card in rows.iter().take(CARD_CAP) {
-                if matches!(card.entity.as_str(), "locker" | "locker_item") || card.app == "locker"
-                {
-                    return Ok(self.locker_wall_outcome());
-                }
-                for field in [&card.title, &card.subtitle, &card.meta, &card.qualifier] {
-                    if !field.is_empty() {
-                        let bounded: String = field.chars().take(180).collect();
-                        dynamic.push_str(&escape::vault_text(&bounded));
-                        dynamic.push(' ');
-                    }
-                }
-                dynamic.push('\n');
-            }
-            true
-        } else {
-            false
-        };
         dynamic.push_str(&escape::vault_text(user_text));
         dynamic.push_str(crate::state::ASSISTANT_START);
 
-        let prefix = if has_context_cards || has_vision || !ocr.is_empty() {
-            GROUNDED_CHAT_PREFIX
-        } else {
-            OPEN_CHAT_PREFIX
-        };
-
         let req = GenerateRequest {
-            static_prefix: prefix.to_owned(),
+            static_prefix: static_prefix.to_owned(),
             dynamic_prompt: dynamic,
+            prompt_head: 0,
             gbnf_grammar: None,
             lora_mode: LoraMode::Off,
-            kv_cartridge: model.cartridge_key(prefix, LoraMode::Off),
+            kv_cartridge: model.cartridge_key(static_prefix, LoraMode::Off),
             vision,
             max_tokens: 256,
             stop: vec!["<|im_end|>".to_owned()],
             cancel,
         };
+        let mut streamed_raw = String::new();
+        let mut emitted_len = 0usize;
         let out = model.generate(&req, &mut |tok| {
-            on_event(TurnEvent::Token(tok.to_owned()));
+            streamed_raw.push_str(tok);
+            let clean = strip_thinking(&streamed_raw);
+            if !clean.is_empty() && clean.len() > emitted_len && clean.is_char_boundary(emitted_len)
+            {
+                on_event(TurnEvent::Token(clean[emitted_len..].to_owned()));
+                emitted_len = clean.len();
+            }
         })?;
-        let reply = out.text.trim().to_owned();
+        let mut reply =
+            strip_markdown_noise(&strip_wiki_links(strip_thinking(out.text.trim()).trim()));
+        if out.tokens_generated >= req.max_tokens {
+            reply = trim_incomplete_sentence(&reply);
+        }
+        if !grounded_cards.is_empty() {
+            on_event(TurnEvent::Cards(grounded_cards.clone()));
+        }
         Ok(TurnOutcome::Answered {
-            text: reply,
-            cards: Vec::new(),
+            text: if reply.is_empty() {
+                "I'm here offline on your device and ready to help with your vault.".to_owned()
+            } else {
+                reply
+            },
+            cards: grounded_cards,
             chips: Vec::new(),
             guide: None,
             pending: None,
@@ -1146,287 +3355,3182 @@ impl TurnEngine {
         tz: &str,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
-        if state
-            .working_set(&chip.payload)
-            .is_none_or(|set| page_chip_id(set) != chip.id)
-        {
+        let Some(ws) = state.working_set(&chip.payload).cloned() else {
             return TurnOutcome::Refused {
                 reason: "stale_chip".to_owned(),
-                detail: "This page has already changed.".to_owned(),
+                detail: "That result list is no longer active.".to_owned(),
             };
-        }
+        };
         let mut filters = BTreeMap::new();
         filters.insert("dir".to_owned(), SlotValue::Enum("next".to_owned()));
-        let query = QueryCall {
+        let query = ReadPlan {
             kind: "page".to_owned(),
-            within: Some(Handle::Set(chip.payload.clone())),
+            within: Some(Handle::Set(ws.handle)),
             exclude: Vec::new(),
             filters,
             aggregate: None,
             page: Some(CARD_CAP as u32),
+            ..Default::default()
         };
-        self.run_query(&query, door, state, tz, on_event)
-    }
-
-    fn locker_wall_outcome(&self) -> TurnOutcome {
-        self.locker_guide_outcome("locker.wall")
-    }
-
-    fn locker_guide_outcome(&self, guide_id: &str) -> TurnOutcome {
-        let is_create = guide_id == "locker.create";
-        let guide = self
-            .catalog
-            .guide(guide_id)
-            .map(|g| Guide {
-                id: g.id.clone(),
-                title: g.title.clone(),
-                route: g.route.clone(),
-            })
-            .unwrap_or_else(|| Guide {
-                id: if is_create {
-                    "locker.create"
-                } else {
-                    "locker.wall"
-                }
-                .to_owned(),
-                title: if is_create {
-                    "Add to Locker"
-                } else {
-                    "Open Locker"
-                }
-                .to_owned(),
-                route: if is_create {
-                    "@screen.locker.create"
-                } else {
-                    "@screen.locker"
-                }
-                .to_owned(),
-            });
-        let chip_id = if guide.id == "locker.create" {
-            "open_locker_create"
-        } else {
-            "open_locker_wall"
-        };
-        TurnOutcome::Answered {
-            text:
-                "Locker secrets stay private on their own screen. Open Locker to view or edit them."
-                    .to_owned(),
-            cards: Vec::new(),
-            chips: vec![Chip {
-                id: chip_id.to_owned(),
-                label: guide.title.clone(),
-                kind: ChipKind::OpenRoute,
-                payload: guide.route.clone(),
-            }],
-            guide: Some(guide),
-            pending: None,
+        let outcome = self.run_query(&query, door, state, tz, None, on_event);
+        if let TurnOutcome::Answered { ref text, .. } = outcome {
+            state.replace_recent_reply(text);
         }
+        outcome
     }
 }
 
-fn classify_locker_secret_request(user_text: &str) -> Option<&'static str> {
-    let mut padded = String::with_capacity(user_text.len() + 2);
-    padded.push(' ');
-    let mut prev_space = true;
-    for ch in user_text.chars() {
-        if ch.is_ascii_alphanumeric() {
-            padded.push(ch.to_ascii_lowercase());
-            prev_space = false;
-        } else if !prev_space {
-            padded.push(' ');
-            prev_space = true;
+fn plain_expression(expr: &EvalExpr) -> Option<String> {
+    let grouped = |raw: &str| Decimal::parse(raw).map(Decimal::format_human);
+    match expr {
+        EvalExpr::Number(n) => grouped(n),
+        EvalExpr::Percent(p) => Some(format!("{}%", grouped(p)?)),
+        EvalExpr::InUnit { expr, unit } => match expr.as_ref() {
+            EvalExpr::WithUnit { value, unit: from } => Some(format!(
+                "{} {} → {}",
+                grouped(value)?,
+                from.as_str(),
+                unit.as_str()
+            )),
+            _ => None,
+        },
+        EvalExpr::Binary { op, left, right } => {
+            let sign = match op {
+                ArithOp::Add => "+",
+                ArithOp::Sub => "−",
+                ArithOp::Mul => "×",
+                ArithOp::Div => "÷",
+            };
+            let tight = matches!(op, ArithOp::Mul | ArithOp::Div);
+            let side = |e: &EvalExpr| {
+                let text = plain_expression(e)?;
+                let loose = matches!(
+                    e,
+                    EvalExpr::Binary {
+                        op: ArithOp::Add | ArithOp::Sub,
+                        ..
+                    }
+                );
+                Some(if tight && loose {
+                    format!("({text})")
+                } else {
+                    text
+                })
+            };
+            Some(format!("{} {sign} {}", side(left)?, side(right)?))
         }
-    }
-    if !prev_space {
-        padded.push(' ');
-    }
-    let words = padded.as_str();
-    let has = |needle: &str| words.contains(needle);
-
-    let is_explanation = has(" what is a ")
-        || has(" what is an ")
-        || has(" what s a ")
-        || has(" what s an ")
-        || has(" explain ")
-        || has(" how does ")
-        || has(" difference between ")
-        || has(" define ")
-        || has(" what is locker ")
-        || has(" what is the locker ");
-    if is_explanation {
-        return None;
-    }
-
-    let mentions_locker = has(" locker ");
-    let has_entity_framing = has(" remind me ")
-        || has(" reminder ")
-        || has(" reminders ")
-        || has(" task ")
-        || has(" tasks ")
-        || has(" todo ")
-        || has(" to do ")
-        || has(" note ")
-        || has(" notes ")
-        || has(" jot down ")
-        || has(" document ")
-        || has(" doc ")
-        || has(" renewal ");
-    if has_entity_framing && !mentions_locker {
-        return None;
-    }
-
-    let has_secret_trigger = mentions_locker
-        || has(" password ")
-        || has(" passwords ")
-        || has(" passcode ")
-        || has(" passcodes ")
-        || has(" bank login ")
-        || has(" my login ")
-        || has(" login credentials ")
-        || has(" 2fa ")
-        || has(" two factor ")
-        || has(" totp ")
-        || has(" otp ")
-        || has(" recovery code ")
-        || has(" recovery codes ")
-        || has(" backup code ")
-        || has(" backup codes ")
-        || has(" api key ")
-        || has(" secret key ")
-        || has(" private key ")
-        || has(" ssh key ")
-        || has(" seed phrase ")
-        || has(" pin code ")
-        || has(" atm pin ")
-        || has(" cvv ")
-        || has(" ssn ")
-        || has(" social security number ")
-        || has(" master key ");
-    if !has_secret_trigger {
-        return None;
-    }
-
-    let is_create = has(" save ")
-        || has(" store ")
-        || has(" add ")
-        || has(" create ")
-        || has(" new password ")
-        || has(" new login ");
-    if is_create {
-        Some("locker.create")
-    } else {
-        Some("locker.wall")
+        _ => None,
     }
 }
 
-/// What is due today is everything open and due by the end of today, as Reminders counts it. Only
-/// a read widens: a change to what is due today never reaches an overdue reminder.
-fn count_overdue_as_due(query: &mut QueryCall, grounded: &GroundedTurn) {
-    let open = matches!(query.filters.get("status"), Some(SlotValue::Enum(s)) if s == "open");
-    if query.kind != "task" || !open || query.filters.contains_key("due_before") {
-        return;
+enum CompiledSelect {
+    Single(Box<ReadPlan>, String),
+    Compare(Vec<(String, ReadPlan)>, String),
+    Error(String),
+}
+
+fn compile_table_select(
+    sel: &TableSelect,
+    table: &TableDef,
+    user_text: &str,
+    matches: &[crate::ground::VaultMatch],
+    now: &Zoned,
+    door: &dyn VaultDoor,
+    state: &SessionState,
+) -> CompiledSelect {
+    let mut header_parts: Vec<String> = Vec::new();
+    let mut sort_val_opt = None;
+
+    if let Some(order) = &sel.order_by {
+        let sort_val = match (&order.column[..], order.dir) {
+            ("amount" | "amount_minor", SortDir::Desc) => "amount_desc",
+            ("amount" | "amount_minor", SortDir::Asc) => "amount_asc",
+            ("value", SortDir::Desc) => "value_desc",
+            ("value", SortDir::Asc) => "value_asc",
+            ("moving", SortDir::Desc) => "moving_desc",
+            ("moving", SortDir::Asc) => "moving_asc",
+            ("distance", SortDir::Desc) => "distance_desc",
+            ("distance", SortDir::Asc) => "distance_asc",
+            ("due", SortDir::Asc) => "due_asc",
+            ("priority", _) => "priority",
+            ("due", SortDir::Desc) => "due_desc",
+            ("starts" | "taken_at" | "posted_on" | "day", SortDir::Desc) => "newest",
+            ("starts" | "taken_at" | "posted_on" | "day", SortDir::Asc) => "oldest",
+            (_, SortDir::Desc) => "newest",
+            (_, SortDir::Asc) => "oldest",
+        };
+        sort_val_opt = Some(sort_val.to_owned());
     }
-    let Some(SlotValue::Handle(Handle::Date(h))) = query.filters.get("due") else {
-        return;
+
+    let limit = sel.limit;
+    let group_by = sel.group_by.clone();
+    let (agg, agg_field) = extract_aggregate(&sel.columns);
+    let plan = |filters: BTreeMap<String, SlotValue>,
+                exclude_queries: Vec<String>,
+                exclude_ids: Vec<String>| ReadPlan {
+        kind: table.kind_id.clone(),
+        within: None,
+        exclude: Vec::new(),
+        exclude_queries,
+        exclude_ids,
+        filters,
+        sort: sort_val_opt.clone(),
+        limit,
+        group_by: group_by.clone(),
+        aggregate: agg.clone(),
+        agg_field: agg_field.clone(),
+        page: Some(limit.unwrap_or(CARD_CAP as u32)),
+        marks_free_time: false,
     };
-    let tomorrow = grounded
-        .values
+    let ctx = FilterContext {
+        user_text,
+        table,
+        now,
+        door,
+        state,
+        matches,
+    };
+    let all_time = table.kind_id == "transaction" && agg.is_some() && user_asks_all_time(user_text);
+
+    let mut conjuncts = Vec::new();
+    if let Some(filter) = &sel.filter {
+        conjuncts_of(filter, &mut conjuncts);
+    }
+    keep_the_said_date(&mut conjuncts, user_text);
+    let or_groups: Vec<usize> = conjuncts
         .iter()
-        .find(|v| v.handle == *h && v.raw.eq_ignore_ascii_case("today"))
-        .and_then(|v| centraid_domain::civil::shift_day(&v.normalized, 1));
-    if let Some(tomorrow) = tomorrow {
-        query.filters.remove("due");
-        query
-            .filters
-            .insert("due_before".to_owned(), SlotValue::Text(tomorrow));
+        .enumerate()
+        .filter_map(|(at, e)| matches!(e, BoolExpr::Or(_, _)).then_some(at))
+        .collect();
+
+    let compiled = (|| -> Result<CompiledSelect, String> {
+        let mut filters = BTreeMap::new();
+        let mut exclude_queries = Vec::new();
+        let mut exclude_ids = Vec::new();
+        match or_groups.as_slice() {
+            [] => {
+                let durings: Vec<&BoolExpr> = conjuncts
+                    .iter()
+                    .copied()
+                    .filter(|e| matches!(e, BoolExpr::During(_)))
+                    .collect();
+                if durings.len() >= 2
+                    && let Some((days, label)) = ctx.combined_days(&durings)
+                {
+                    ctx.insert(&mut filters, "day", SlotValue::Text(days))?;
+                    header_parts.push(label);
+                    for expr in &conjuncts {
+                        if !matches!(expr, BoolExpr::During(_)) {
+                            ctx.apply(
+                                expr,
+                                &mut filters,
+                                &mut exclude_queries,
+                                &mut exclude_ids,
+                                &mut header_parts,
+                            )?;
+                        }
+                    }
+                } else {
+                    for expr in &conjuncts {
+                        ctx.apply(
+                            expr,
+                            &mut filters,
+                            &mut exclude_queries,
+                            &mut exclude_ids,
+                            &mut header_parts,
+                        )?;
+                    }
+                }
+            }
+            [at] => {
+                let mut disjuncts = Vec::new();
+                disjuncts_of(conjuncts[*at], &mut disjuncts);
+                if let Some((days, label)) = ctx.combined_days(&disjuncts) {
+                    for (idx, expr) in conjuncts.iter().enumerate() {
+                        if idx == *at {
+                            ctx.insert(&mut filters, "day", SlotValue::Text(days.clone()))?;
+                            header_parts.push(label.clone());
+                        } else {
+                            ctx.apply(
+                                expr,
+                                &mut filters,
+                                &mut exclude_queries,
+                                &mut exclude_ids,
+                                &mut header_parts,
+                            )?;
+                        }
+                    }
+                } else {
+                    if disjuncts.len() > MAX_OR_BRANCHES {
+                        return Err(TOO_MANY_ALTERNATIVES.to_owned());
+                    }
+                    let mut branches = Vec::new();
+                    for disjunct in disjuncts {
+                        let mut f = BTreeMap::new();
+                        let mut b_eq = Vec::new();
+                        let mut b_ei = Vec::new();
+                        for (idx, expr) in conjuncts.iter().enumerate() {
+                            let expr = if idx == *at { disjunct } else { expr };
+                            ctx.apply(expr, &mut f, &mut b_eq, &mut b_ei, &mut Vec::new())?;
+                        }
+                        if all_time && !f.contains_key("posted") {
+                            f.insert("posted".to_owned(), all_time_window());
+                        }
+                        branches.push((ctx.branch_label(disjunct)?, plan(f, b_eq, b_ei)));
+                    }
+                    let undated = all_time
+                        && branches
+                            .iter()
+                            .all(|(_, q)| q.filters.get("posted") == Some(&all_time_window()));
+                    for (idx, expr) in conjuncts.iter().enumerate() {
+                        if idx != *at {
+                            ctx.apply(
+                                expr,
+                                &mut filters,
+                                &mut exclude_queries,
+                                &mut exclude_ids,
+                                &mut header_parts,
+                            )?;
+                        }
+                    }
+                    if undated {
+                        header_parts.push("All time".to_owned());
+                    }
+                    return Ok(CompiledSelect::Compare(branches, header_parts.join(" · ")));
+                }
+            }
+            _ => return Err(TOO_MANY_ALTERNATIVES.to_owned()),
+        }
+        if all_time && !filters.contains_key("posted") {
+            filters.insert("posted".to_owned(), all_time_window());
+            header_parts.push("All time".to_owned());
+        }
+        Ok(CompiledSelect::Single(
+            Box::new(plan(filters, exclude_queries, exclude_ids)),
+            header_parts.join(" · "),
+        ))
+    })();
+    compiled.unwrap_or_else(CompiledSelect::Error)
+}
+
+fn keep_the_said_date(conjuncts: &mut Vec<&BoolExpr>, user_text: &str) {
+    let phrase = |expr: &BoolExpr| match expr {
+        BoolExpr::During(t) if !t.eq_ignore_ascii_case("overdue") => Some(t.to_ascii_lowercase()),
+        _ => None,
+    };
+    let dates: BTreeSet<String> = conjuncts.iter().filter_map(|e| phrase(e)).collect();
+    if dates.len() < 2 {
+        return;
+    }
+    let said: Vec<&String> = dates.iter().filter(|t| said_phrase(user_text, t)).collect();
+    if let [only] = said.as_slice() {
+        conjuncts.retain(|e| phrase(e).is_none_or(|t| t == **only));
     }
 }
 
-fn substitute_query_handles(query: &mut QueryCall, grounded: &GroundedTurn, state: &SessionState) {
-    let group_of = |handle: &str| grounded.ambiguous.iter().find(|g| g.handle == handle);
-    if let Some(SlotValue::Handle(Handle::Ambiguous(h))) = query.filters.get("id")
-        && let Some(group) = group_of(h)
-    {
-        query.filters.remove("id");
-        let field = if query.filters.contains_key("query") {
-            "title"
-        } else {
-            "query"
-        };
-        query
-            .filters
-            .insert(field.to_owned(), SlotValue::Text(group.surface.clone()));
+fn all_time_window() -> SlotValue {
+    SlotValue::Text("1970-01-01..2099-12-31".to_owned())
+}
+
+fn conjuncts_of<'a>(expr: &'a BoolExpr, out: &mut Vec<&'a BoolExpr>) {
+    if let BoolExpr::And(l, r) = expr {
+        conjuncts_of(l, out);
+        conjuncts_of(r, out);
+    } else {
+        out.push(expr);
     }
-    let kind = query.kind.as_str();
-    for value in query.filters.values_mut() {
-        match value {
-            SlotValue::Handle(h) => *value = substitute_handle(h, grounded, state),
-            SlotValue::HandleList(list) => {
-                *list = list
-                    .iter()
-                    .flat_map(|h| match h {
-                        Handle::Ambiguous(h) => {
-                            group_of(h).map_or(&[][..], |g| g.candidates.as_slice())
+}
+
+fn disjuncts_of<'a>(expr: &'a BoolExpr, out: &mut Vec<&'a BoolExpr>) {
+    if let BoolExpr::Or(l, r) = expr {
+        disjuncts_of(l, out);
+        disjuncts_of(r, out);
+    } else {
+        out.push(expr);
+    }
+}
+
+struct FilterContext<'a> {
+    user_text: &'a str,
+    table: &'a TableDef,
+    now: &'a Zoned,
+    door: &'a dyn VaultDoor,
+    state: &'a SessionState,
+    matches: &'a [crate::ground::VaultMatch],
+}
+
+impl FilterContext<'_> {
+    fn normalize_temporal(&self, raw: &str) -> String {
+        let (table, now) = (self.table, self.now);
+        if let Ok(TemporalSpec::MonthOnly { month, year: None }) = TemporalSpec::parse(raw) {
+            if matches!(table.kind_id.as_str(), "event" | "task") && month < now.date().month() {
+                return format!("{} {}", month_name_for_num(month), now.date().year() + 1);
+            }
+            if matches!(
+                table.kind_id.as_str(),
+                "photo" | "transaction" | "daily_figure" | "workout"
+            ) && month > now.date().month()
+            {
+                return format!("{} {}", month_name_for_num(month), now.date().year() - 1);
+            }
+        }
+        if matches!(table.kind_id.as_str(), "event" | "task")
+            && !has_past_tense_event_cue(self.user_text)
+            && matches!(
+                TemporalSpec::parse(raw),
+                Ok(TemporalSpec::Holiday { year: None, .. }
+                    | TemporalSpec::MonthDay { year: None, .. })
+            )
+            && let Ok(eval) = eval_temporal_zoned(raw, now)
+            && let Some(parsed) = temporal_start_str(&eval)
+                .get(..10)
+                .and_then(|d| d.parse::<jiff::civil::Date>().ok())
+            && parsed < now.date()
+        {
+            return with_inserted_year(raw, now.date().year() + 1);
+        }
+        if table.kind_id == "event" {
+            let past_wd = normalize_past_weekday(raw, self.user_text);
+            if past_wd != raw {
+                return past_wd;
+            }
+        }
+        if matches!(
+            table.kind_id.as_str(),
+            "photo" | "transaction" | "daily_figure" | "workout"
+        ) && matches!(
+            TemporalSpec::parse(raw),
+            Ok(TemporalSpec::Holiday { year: None, .. }
+                | TemporalSpec::MonthDay { year: None, .. })
+        ) && let Ok(eval) = eval_temporal_zoned(raw, now)
+            && let Some(parsed) = temporal_start_str(&eval)
+                .get(..10)
+                .and_then(|d| d.parse::<jiff::civil::Date>().ok())
+            && parsed > now.date()
+        {
+            return with_inserted_year(raw, now.date().year() - 1);
+        }
+        if matches!(
+            table.kind_id.as_str(),
+            "photo" | "transaction" | "daily_figure" | "workout"
+        ) && let Ok(TemporalSpec::DayOfMonth { day, suffix }) = TemporalSpec::parse(raw)
+            && let Some(date) = latest_day_of_month(now.date(), day)
+        {
+            return match suffix {
+                None => date.to_string(),
+                Some(crate::temporal::DaySuffix::Time(_)) => raw
+                    .split_whitespace()
+                    .last()
+                    .map_or_else(|| date.to_string(), |t| format!("{date} {t}")),
+                Some(crate::temporal::DaySuffix::Part(_)) => raw.to_owned(),
+            };
+        }
+        if matches!(
+            table.kind_id.as_str(),
+            "photo" | "transaction" | "daily_figure" | "workout"
+        ) && matches!(
+            TemporalSpec::parse(raw),
+            Ok(TemporalSpec::Weekday { shift: None, .. })
+        ) {
+            return format!("last {}", raw.trim().to_ascii_lowercase());
+        }
+        raw.to_owned()
+    }
+
+    fn live_focus(&self) -> Result<EntityHandle, String> {
+        self.state
+            .focus_entity
+            .clone()
+            .filter(|f| !f.deleted)
+            .or_else(|| {
+                self.door
+                    .screen_focus(self.state)
+                    .and_then(|sf| sf.entity)
+                    .filter(|f| !f.deleted)
+            })
+            .ok_or_else(|| WHICH_RECORD.to_owned())
+    }
+
+    fn insert(
+        &self,
+        filters: &mut BTreeMap<String, SlotValue>,
+        key: &str,
+        value: SlotValue,
+    ) -> Result<(), String> {
+        let Some(held) = filters.get_mut(key) else {
+            filters.insert(key.to_owned(), value);
+            return Ok(());
+        };
+        if *held == value {
+            return Ok(());
+        }
+        if key == "query"
+            && !matches!(self.table.kind_id.as_str(), "photo" | "daily_figure")
+            && let (SlotValue::Text(first), SlotValue::Text(second)) = (held, &value)
+        {
+            let joined = format!("{first} {second}");
+            if joined.split_whitespace().count() <= 4 {
+                *first = joined;
+                return Ok(());
+            }
+        }
+        Err(FILTER_CONFLICT.to_owned())
+    }
+
+    fn combined_days(&self, disjuncts: &[&BoolExpr]) -> Option<(String, String)> {
+        if self.table.kind_id != "daily_figure" || disjuncts.len() > MAX_COMBINED_DAYS {
+            return None;
+        }
+        let mut days = Vec::new();
+        let mut labels = Vec::new();
+        for expr in disjuncts {
+            let BoolExpr::During(t) = expr else {
+                return None;
+            };
+            let (day, label) = eval_temporal_filter(&self.normalize_temporal(t), self.now).ok()?;
+            if day.len() != 10 {
+                return None;
+            }
+            days.push(day);
+            labels.push(label);
+        }
+        Some((days.join(","), labels.join(" & ")))
+    }
+
+    fn match_by_num(&self, n: u8) -> Result<&crate::ground::VaultMatch, String> {
+        usize::from(n)
+            .checked_sub(1)
+            .and_then(|idx| self.matches.get(idx))
+            .ok_or_else(|| "That matched item is no longer available.".to_owned())
+    }
+
+    fn homonym_persons(
+        &self,
+        m: &crate::ground::VaultMatch,
+        user_text: &str,
+    ) -> Option<(Vec<Handle>, String)> {
+        if m.kind != "person" || m.entity_id.is_empty() {
+            return None;
+        }
+        let m_title = title_overlap_words(m);
+        if m_title.is_empty() {
+            return None;
+        }
+        let user_folded = fold_like_index(user_text);
+        let title_folded = fold_like_index(&m.title);
+        if !title_folded.is_empty() && user_folded.contains(&title_folded) {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        let handles: Vec<Handle> = self
+            .matches
+            .iter()
+            .filter(|o| {
+                if o.kind != "person" || o.entity_id.is_empty() {
+                    return false;
+                }
+                let o_title = title_overlap_words(o);
+                m_title.iter().all(|w| o_title.contains(w)) && seen.insert(o.entity_id.as_str())
+            })
+            .map(|o| Handle::Entity(o.entity_id.clone()))
+            .collect();
+        (handles.len() > 1).then(|| (handles, m_title[0].clone()))
+    }
+
+    fn apply_about_match(
+        &self,
+        m: &crate::ground::VaultMatch,
+        user_text: &str,
+        filters: &mut BTreeMap<String, SlotValue>,
+        header_parts: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let link_key = match (self.table.kind_id.as_str(), m.kind.as_str()) {
+            ("photo", "album") => Some("in_album"),
+            ("photo" | "event", "place") => Some("at_place"),
+            ("photo" | "event", "person") => Some("with_person"),
+            ("note", "notebook") => Some("in_notebook"),
+            ("document", "folder") => Some("in_folder"),
+            ("task", "task_list") => Some("in_list"),
+            ("task" | "note", "person") => Some("about_person"),
+            _ => None,
+        };
+        if let Some(key @ ("with_person" | "about_person")) = link_key
+            && let Some((_, word)) = self.homonym_persons(m, user_text)
+        {
+            self.insert(filters, key, SlotValue::Text(word.clone()))?;
+            header_parts.push(capitalised(&word));
+            return Ok(());
+        }
+        if self.table.kind_id == "person"
+            && let Some((handles, word)) = self.homonym_persons(m, user_text)
+        {
+            self.insert(filters, "id", SlotValue::HandleList(handles))?;
+            header_parts.push(capitalised(&word));
+            return Ok(());
+        }
+        if let Some(key) = link_key {
+            let val = if m.entity_id.is_empty() {
+                m.title.clone()
+            } else {
+                m.entity_id.clone()
+            };
+            self.insert(filters, key, SlotValue::Text(val))?;
+        } else if m.kind == self.table.kind_id && !m.entity_id.is_empty() {
+            self.insert(filters, "id", SlotValue::Text(m.entity_id.clone()))?;
+        } else if self.table.kind_id == "budget" && m.kind == "category" {
+            self.insert(filters, "category", SlotValue::Text(m.title.clone()))?;
+        } else {
+            self.insert(filters, "query", SlotValue::Text(m.title.clone()))?;
+        }
+        header_parts.push(m.title.clone());
+        Ok(())
+    }
+
+    fn link_filter<'k>(
+        &self,
+        column: &'k str,
+        target_kind: &str,
+        (kind, entity_id, title): (&str, &str, &str),
+    ) -> Result<(&'k str, String), String> {
+        let is_target =
+            |kind: &str| kind == target_kind || (target_kind == "task_list" && kind == "list");
+        if kind == target_kind && !entity_id.is_empty() {
+            return Ok((column, entity_id.to_owned()));
+        }
+        if is_target(kind)
+            || self
+                .matches
+                .iter()
+                .any(|m| is_target(&m.kind) && m.title == title)
+        {
+            return Ok((column, title.to_owned()));
+        }
+        match named_hits(self.door, self.state, target_kind, title).as_slice() {
+            [] => {}
+            [hit] => return Ok((column, hit.entity_id.clone())),
+            _ => return Ok((column, title.to_owned())),
+        }
+        Err(WHICH_RECORD.to_owned())
+    }
+
+    fn branch_label(&self, expr: &BoolExpr) -> Result<String, String> {
+        Ok(match expr {
+            BoolExpr::And(l, r) => {
+                format!("{} & {}", self.branch_label(l)?, self.branch_label(r)?)
+            }
+            BoolExpr::About(term) => term.clone(),
+            BoolExpr::AboutMatch(n) => self.match_by_num(*n)?.title.clone(),
+            BoolExpr::Not(inner) => format!("excluding {}", self.branch_label(inner)?),
+            BoolExpr::IsNull { column, negated } => {
+                if *negated {
+                    format!("with {column}")
+                } else {
+                    format!("no {column}")
+                }
+            }
+            BoolExpr::Cmp { column, op, value } => {
+                let shown = match value {
+                    PredValue::Str(s) | PredValue::Number(s) => s.clone(),
+                    PredValue::Bool(b) => format!("{column} {b}"),
+                    PredValue::At(t) => eval_temporal_filter(t, self.now)?.1,
+                    PredValue::Ref(RefTarget::Name(n)) => n.clone(),
+                    PredValue::Ref(RefTarget::It) => self.live_focus()?.title,
+                    PredValue::Ref(RefTarget::Match(n)) => self.match_by_num(*n)?.title.clone(),
+                    PredValue::Ref(RefTarget::Step(_)) => return Err(WHICH_RECORD.to_owned()),
+                };
+                match op {
+                    CmpOp::Eq => shown,
+                    CmpOp::Ne => format!("not {shown}"),
+                    CmpOp::Lt => format!("< {shown}"),
+                    CmpOp::Le => format!("<= {shown}"),
+                    CmpOp::Gt => format!("> {shown}"),
+                    CmpOp::Ge => format!(">= {shown}"),
+                }
+            }
+            BoolExpr::During(_) | BoolExpr::Ref(_) | BoolExpr::Or(_, _) => {
+                let mut header = Vec::new();
+                self.apply(
+                    expr,
+                    &mut BTreeMap::new(),
+                    &mut Vec::new(),
+                    &mut Vec::new(),
+                    &mut header,
+                )?;
+                header.join(" & ")
+            }
+        })
+    }
+
+    fn apply(
+        &self,
+        expr: &BoolExpr,
+        filters: &mut BTreeMap<String, SlotValue>,
+        exclude_queries: &mut Vec<String>,
+        exclude_ids: &mut Vec<String>,
+        header_parts: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let (user_text, table, now, door, state) =
+            (self.user_text, self.table, self.now, self.door, self.state);
+        match expr {
+            BoolExpr::And(l, r) => {
+                self.apply(l, filters, exclude_queries, exclude_ids, header_parts)?;
+                self.apply(r, filters, exclude_queries, exclude_ids, header_parts)?;
+            }
+            BoolExpr::Or(_, _) => return Err(TOO_MANY_ALTERNATIVES.to_owned()),
+            BoolExpr::During(t) => {
+                if t.eq_ignore_ascii_case("overdue") && table.kind_id == "task" {
+                    let today = now.date().to_string();
+                    self.insert(filters, "due_before", SlotValue::Text(today))?;
+                    header_parts.push("Overdue".to_owned());
+                    return Ok(());
+                }
+                let normalized = self.normalize_temporal(t);
+                if table.kind_id == "person"
+                    && TemporalSpec::parse(&normalized).is_ok_and(|spec| spec.is_subday())
+                {
+                    return Err(
+                        "Contacts track calendar days, not times of day. Try a week, month, or asking who to reconnect with."
+                            .to_owned(),
+                    );
+                }
+                if table.kind_id == "task" && normalized.eq_ignore_ascii_case("now") {
+                    return Ok(());
+                }
+                let (val, label) = eval_temporal_filter(&normalized, now)?;
+                let date_key = match table.kind_id.as_str() {
+                    "event" => "start",
+                    "task" => "due",
+                    "transaction" => "posted",
+                    "daily_figure" => "day",
+                    "workout" => "start",
+                    _ => table.primary_date.as_deref().unwrap_or("date"),
+                };
+                self.insert(filters, date_key, SlotValue::Text(val))?;
+                header_parts.push(label);
+            }
+            BoolExpr::About(term) => {
+                self.insert(filters, "query", SlotValue::Text(term.clone()))?;
+                header_parts.push(capitalised(term));
+            }
+            BoolExpr::AboutMatch(n) => {
+                let m = self.match_by_num(*n)?;
+                self.apply_about_match(m, user_text, filters, header_parts)?;
+            }
+            BoolExpr::IsNull { column, negated } => {
+                let base_key = match (table.kind_id.as_str(), column.as_str()) {
+                    ("transaction", "posted_on") => "posted",
+                    ("event", "starts") => "start",
+                    ("task", "due") => "due",
+                    (_, other) => other,
+                };
+                self.insert(
+                    filters,
+                    &format!("{base_key}_null"),
+                    SlotValue::Bool(!negated),
+                )?;
+                let label = match (column.as_str(), *negated) {
+                    ("due", false) => "No due date".to_owned(),
+                    ("due", true) => "With due date".to_owned(),
+                    ("last_contacted", false) => "Never contacted".to_owned(),
+                    ("last_contacted", true) => "Contacted".to_owned(),
+                    ("in_album", false) => "Not in an album".to_owned(),
+                    ("in_album", true) => "In an album".to_owned(),
+                    ("category", false) => "No category".to_owned(),
+                    ("category", true) => "Categorized".to_owned(),
+                    (col, false) => format!("No {}", col.replace('_', " ")),
+                    (col, true) => format!("With {}", col.replace('_', " ")),
+                };
+                header_parts.push(label);
+            }
+            BoolExpr::Not(inner) => match inner.as_ref() {
+                BoolExpr::About(term) => {
+                    exclude_queries.push(term.clone());
+                    header_parts.push(format!("excluding {}", capitalised(term)));
+                }
+                BoolExpr::AboutMatch(n) | BoolExpr::Ref(RefTarget::Match(n)) => {
+                    let m = self.match_by_num(*n)?;
+                    if m.kind == table.kind_id && !m.entity_id.is_empty() {
+                        exclude_ids.push(m.entity_id.clone());
+                    } else {
+                        exclude_queries.push(m.title.clone());
+                    }
+                    header_parts.push(format!("excluding {}", m.title));
+                }
+                BoolExpr::Ref(RefTarget::It) => {
+                    let focus = self.live_focus()?;
+                    if focus.kind == table.kind_id {
+                        exclude_ids.push(focus.entity_id);
+                    } else {
+                        exclude_queries.push(focus.title.clone());
+                    }
+                    header_parts.push(format!("excluding {}", focus.title));
+                }
+                BoolExpr::Ref(RefTarget::Name(name)) => {
+                    exclude_queries.push(name.clone());
+                    header_parts.push(format!("excluding {}", capitalised(name)));
+                }
+                _ => return Err("I can only exclude a named item or phrase.".to_owned()),
+            },
+            BoolExpr::Ref(target) => match target {
+                RefTarget::It => {
+                    let focus = self.live_focus()?;
+                    self.insert(filters, "id", SlotValue::Text(focus.entity_id))?;
+                    header_parts.push(focus.title);
+                }
+                RefTarget::Match(n) => {
+                    let m = self.match_by_num(*n)?;
+                    if table.kind_id == "person"
+                        && let Some((homonyms, word)) = self.homonym_persons(m, user_text)
+                    {
+                        self.insert(filters, "id", SlotValue::HandleList(homonyms))?;
+                        header_parts.push(capitalised(&word));
+                    } else if m.kind == table.kind_id && !m.entity_id.is_empty() {
+                        self.insert(filters, "id", SlotValue::Text(m.entity_id.clone()))?;
+                        header_parts.push(m.title.clone());
+                    } else {
+                        self.insert(filters, "query", SlotValue::Text(m.title.clone()))?;
+                        header_parts.push(m.title.clone());
+                    }
+                }
+                RefTarget::Name(name) => {
+                    let name_folded = fold_like_index(name);
+                    if let Some(hit) = state.salience_ring.iter().find(|e| {
+                        !e.deleted
+                            && e.kind == table.kind_id
+                            && fold_like_index(&e.title) == name_folded
+                    }) {
+                        self.insert(filters, "id", SlotValue::Text(hit.entity_id.clone()))?;
+                        header_parts.push(hit.title.clone());
+                    } else {
+                        let mut word_hits = named_hits(door, state, &table.kind_id, name);
+                        if word_hits.is_empty()
+                            && table.kind_id == "person"
+                            && let Some(singular) = without_plural_s(name)
+                        {
+                            word_hits = named_hits(door, state, &table.kind_id, singular);
                         }
-                        Handle::Entity(h) => grounded
-                            .entities
-                            .iter()
-                            .find(|e| e.handle == *h)
-                            .map_or(&[][..], std::slice::from_ref),
-                        _ => &[],
-                    })
-                    .filter(|e| !e.deleted && e.kind == kind)
-                    .map(|e| Handle::Entity(e.entity_id.clone()))
-                    .collect();
+                        if word_hits.len() == 1 {
+                            self.insert(
+                                filters,
+                                "id",
+                                SlotValue::Text(word_hits[0].entity_id.clone()),
+                            )?;
+                            header_parts.push(word_hits[0].title.clone());
+                        } else if word_hits.len() > 1 {
+                            let handles = word_hits
+                                .iter()
+                                .map(|h| Handle::Entity(h.entity_id.clone()))
+                                .collect();
+                            self.insert(filters, "id", SlotValue::HandleList(handles))?;
+                            header_parts.push(capitalised(name));
+                        } else {
+                            self.insert(filters, "query", SlotValue::Text(name.clone()))?;
+                            header_parts.push(capitalised(name));
+                        }
+                    }
+                }
+                RefTarget::Step(_) => return Err(WHICH_RECORD.to_owned()),
+            },
+            BoolExpr::Cmp { column, op, value } => {
+                let link_target_kind = match (table.kind_id.as_str(), column.as_str()) {
+                    ("photo", "in_album") => Some("album"),
+                    ("photo" | "event", "at_place") => Some("place"),
+                    ("photo" | "event", "with_person") => Some("person"),
+                    ("note", "in_notebook") => Some("notebook"),
+                    ("document", "in_folder") => Some("folder"),
+                    ("task", "in_list") => Some("task_list"),
+                    ("task", "parent_task") => Some("task"),
+                    ("task" | "note", "about_person") => Some("person"),
+                    _ => None,
+                };
+                if let Some(target_kind) = link_target_kind {
+                    if *op != CmpOp::Eq {
+                        return Err(FILTER_CONFLICT.to_owned());
+                    }
+                    let (key, resolved, label) = match value {
+                        PredValue::Ref(RefTarget::Match(n)) => {
+                            let m = self.match_by_num(*n)?;
+                            if target_kind == "person"
+                                && let Some((_, word)) = self.homonym_persons(m, user_text)
+                            {
+                                (column.as_str(), word.clone(), capitalised(&word))
+                            } else {
+                                let (key, val) = self.link_filter(
+                                    column,
+                                    target_kind,
+                                    (&m.kind, &m.entity_id, &m.title),
+                                )?;
+                                (key, val, m.title.clone())
+                            }
+                        }
+                        PredValue::Ref(RefTarget::It) => {
+                            let focus = self.live_focus()?;
+                            let (key, val) = self.link_filter(
+                                column,
+                                target_kind,
+                                (&focus.kind, &focus.entity_id, &focus.title),
+                            )?;
+                            (key, val, focus.title)
+                        }
+                        PredValue::Ref(RefTarget::Name(n)) | PredValue::Str(n) => {
+                            let trimmed = n.trim();
+                            if trimmed.is_empty() {
+                                return Ok(());
+                            }
+                            let hits = named_hits(door, state, target_kind, trimmed);
+                            let (val, label) = if hits.len() == 1 {
+                                (hits[0].entity_id.clone(), hits[0].title.clone())
+                            } else {
+                                (trimmed.to_owned(), capitalised(trimmed))
+                            };
+                            (column.as_str(), val, label)
+                        }
+                        _ => return Err(WHICH_RECORD.to_owned()),
+                    };
+                    self.insert(filters, key, SlotValue::Text(resolved))?;
+                    header_parts.push(label);
+                    return Ok(());
+                }
+                let base_key = match (table.kind_id.as_str(), column.as_str()) {
+                    (_, "flow") => "flow",
+                    ("person", "reconnect") => "due_reconnect",
+                    ("transaction", "posted_on") => "posted",
+                    ("event", "starts") => "start",
+                    ("task", "due") => "due",
+                    (_, other) => other,
+                };
+                let filter_key = match op {
+                    CmpOp::Eq => base_key.to_owned(),
+                    CmpOp::Ne => format!("{base_key}_not"),
+                    CmpOp::Lt => format!("{base_key}_before"),
+                    CmpOp::Le => format!("{base_key}_through"),
+                    CmpOp::Gt => format!("{base_key}_after"),
+                    CmpOp::Ge => format!("{base_key}_from"),
+                };
+                let is_money_col = matches!(
+                    (table.kind_id.as_str(), column.as_str()),
+                    ("transaction", "amount") | ("budget", "limit")
+                );
+                let slot_val = match value {
+                    PredValue::Str(s) => {
+                        let mapped = if column == "flow" {
+                            match s.as_str() {
+                                "spending" => "outflow",
+                                "income" => "inflow",
+                                other => other,
+                            }
+                        } else {
+                            s.as_str()
+                        };
+                        if table.columns.iter().any(|c| {
+                            c.name == *column && matches!(c.ty, crate::schema::ColType::Enum(_))
+                        }) {
+                            SlotValue::Enum(mapped.to_owned())
+                        } else if is_money_col {
+                            SlotValue::Text(normalize_money_filter(mapped, user_text))
+                        } else {
+                            SlotValue::Text(mapped.to_owned())
+                        }
+                    }
+                    PredValue::Number(n) => {
+                        if is_money_col {
+                            SlotValue::Text(normalize_money_filter(n, user_text))
+                        } else {
+                            SlotValue::Text(n.clone())
+                        }
+                    }
+                    PredValue::Bool(b) => SlotValue::Bool(*b),
+                    PredValue::At(t) => {
+                        let (val, _) = eval_temporal_filter(t, now)?;
+                        SlotValue::Text(val)
+                    }
+                    PredValue::Ref(RefTarget::Name(n)) => SlotValue::Text(n.clone()),
+                    PredValue::Ref(RefTarget::It) => SlotValue::Text(self.live_focus()?.entity_id),
+                    PredValue::Ref(RefTarget::Match(n)) => {
+                        let m = self.match_by_num(*n)?;
+                        if column == "id" && !m.entity_id.is_empty() {
+                            SlotValue::Text(m.entity_id.clone())
+                        } else {
+                            SlotValue::Text(m.title.clone())
+                        }
+                    }
+                    PredValue::Ref(RefTarget::Step(_)) => return Err(WHICH_RECORD.to_owned()),
+                };
+                self.insert(filters, &filter_key, slot_val)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn named_hits(door: &dyn VaultDoor, state: &SessionState, kind: &str, name: &str) -> Vec<CeixHit> {
+    let name_folded = fold_like_index(name);
+    let hits = door.resolve_mention(name, &[kind], state);
+    let exact: Vec<CeixHit> = hits
+        .iter()
+        .filter(|h| h.kind == kind && h.exact && h.line.is_none())
+        .cloned()
+        .collect();
+    if !exact.is_empty() {
+        return exact;
+    }
+    let name_words: Vec<&str> = name_folded.split_whitespace().collect();
+    hits.into_iter()
+        .filter(|h| {
+            if h.kind != kind || name_words.is_empty() {
+                return false;
+            }
+            let title_folded = fold_like_index(&h.title);
+            name_words.iter().all(|w| {
+                title_folded
+                    .split_whitespace()
+                    .any(|tw| tw == *w || tw.starts_with(w))
+            })
+        })
+        .collect()
+}
+
+fn without_plural_s(name: &str) -> Option<&str> {
+    name.trim()
+        .strip_suffix(['s', 'S'])
+        .map(|s| s.trim_end_matches(['\'', '\u{2019}']))
+        .filter(|s| s.chars().count() >= 2)
+}
+
+fn latest_day_of_month(today: jiff::civil::Date, day: i8) -> Option<jiff::civil::Date> {
+    let mut month = today.first_of_month();
+    for _ in 0..3 {
+        if let Ok(date) = jiff::civil::Date::new(month.year(), month.month(), day)
+            && date <= today
+        {
+            return Some(date);
+        }
+        month = month.yesterday().ok()?.first_of_month();
+    }
+    None
+}
+
+fn clean_money_number(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let neg = trimmed.starts_with('-');
+    let mut num = String::new();
+    let mut seen_dot = false;
+    for ch in trimmed.chars() {
+        if ch.is_ascii_digit() {
+            num.push(ch);
+        } else if ch == '.' && !seen_dot && !num.is_empty() {
+            num.push('.');
+            seen_dot = true;
+        } else if ch == ',' && !num.is_empty() && !seen_dot {
+            continue;
+        } else if !num.is_empty() {
+            break;
+        }
+    }
+    if neg && !num.is_empty() {
+        format!("-{num}")
+    } else {
+        num
+    }
+}
+
+fn normalize_money_filter(raw: &str, user_text: &str) -> String {
+    let num = clean_money_number(raw);
+    if num.is_empty() {
+        return raw.trim().to_owned();
+    }
+    if let Some(code) =
+        detect_explicit_currency(raw).or_else(|| detect_explicit_currency(user_text))
+    {
+        format!("{num} {code}")
+    } else {
+        num
+    }
+}
+
+fn extract_aggregate(cols: &[SelectItem]) -> (Option<String>, Option<String>) {
+    for c in cols {
+        match c {
+            SelectItem::CountStar => return (Some("count".to_owned()), None),
+            SelectItem::Agg { func, column } => {
+                let op = match func {
+                    AggFunc::Sum => "sum",
+                    AggFunc::Avg => "avg",
+                    AggFunc::Min => "min",
+                    AggFunc::Max => "max",
+                };
+                let mapped_col = match column.as_str() {
+                    "amount_minor" => "amount",
+                    "value" => "value",
+                    other => other,
+                };
+                return (Some(op.to_owned()), Some(mapped_col.to_owned()));
             }
             _ => {}
         }
     }
+    (None, None)
 }
 
-fn format_query_summary(query: &QueryCall, kind: &str, total: u64, cards: &[Card]) -> String {
-    if let Some(agg) = &query.aggregate {
-        let label = kind_label(kind, total);
-        if let Some(SlotValue::Enum(field) | SlotValue::Text(field)) = query.filters.get("field") {
-            return format!("Computed {agg} of {field} across {total} {label}.");
+fn extract_vault_filters(
+    expr: &BoolExpr,
+    about: &mut Option<String>,
+    kind: &mut Option<String>,
+    during: &mut Option<String>,
+) -> bool {
+    let set_once = |slot: &mut Option<String>, value: &str| {
+        slot.get_or_insert_with(|| value.to_owned()) == value
+    };
+    match expr {
+        BoolExpr::During(t) => set_once(during, t),
+        BoolExpr::About(s) | BoolExpr::Ref(RefTarget::Name(s)) => set_once(about, s),
+        BoolExpr::AboutMatch(_) | BoolExpr::Ref(RefTarget::Match(_)) | BoolExpr::Not(_) => false,
+        BoolExpr::Cmp {
+            column,
+            op: CmpOp::Eq,
+            value: PredValue::Str(s),
+        } if column == "kind" => set_once(kind, s),
+        BoolExpr::And(l, r) => {
+            extract_vault_filters(l, about, kind, during)
+                && extract_vault_filters(r, about, kind, during)
         }
-        return format!("Computed {agg} across {total} {label}.");
+        _ => false,
     }
-    if total == 0 {
-        return NOTHING_FOUND.to_owned();
+}
+
+fn ends_an_abbreviation(upto_dot: &str) -> bool {
+    let word = upto_dot
+        .trim_end_matches('.')
+        .rsplit(|c: char| c.is_whitespace() || c == '(')
+        .next()
+        .unwrap_or_default();
+    let initial = word.chars().count() == 1 && word != "I" && word.chars().all(char::is_uppercase);
+    initial
+        || matches!(
+            word.to_ascii_lowercase().as_str(),
+            "mr" | "mrs" | "ms" | "dr" | "st" | "vs" | "etc" | "e.g" | "i.e"
+        )
+}
+
+fn trim_incomplete_sentence(text: &str) -> String {
+    let trimmed = text.trim();
+    let closes =
+        |at: usize| !(trimmed[at..].starts_with('.') && ends_an_abbreviation(&trimmed[..=at]));
+    if trimmed.ends_with(['!', '?', '"', '\'', ')', ':'])
+        || (trimmed.ends_with('.') && closes(trimmed.len() - 1))
+    {
+        return trimmed.to_owned();
     }
-    let label = kind_label(kind, total);
-    if cards.is_empty() {
-        return format!("Found {total} {label}.");
+    if let Some((pos, _)) = trimmed
+        .rmatch_indices(['.', '!', '?'])
+        .find(|(at, _)| closes(*at))
+        && pos >= 40
+    {
+        return trimmed[..=pos].to_owned();
     }
-    let preview: Vec<String> = cards.iter().take(3).map(summarize_card).collect();
-    if total == 1 {
-        format!("Found 1 {label}: {}.", preview[0])
-    } else if total as usize <= preview.len() {
-        format!("Found {total} {label}: {}.", preview.join(", "))
+    trimmed.to_owned()
+}
+
+fn alt_read_chip_label(
+    plural: &str,
+    query: &ReadPlan,
+    alt_query: &ReadPlan,
+    header: &str,
+    alt_header: &str,
+) -> Option<String> {
+    if query == alt_query {
+        return None;
+    }
+    let header_parts: Vec<&str> = header.split(" · ").collect();
+    let alt_parts: Vec<&str> = alt_header.split(" · ").filter(|p| !p.is_empty()).collect();
+    let all = if alt_header.is_empty() {
+        plural
     } else {
-        format!("Found {total} {label}, including {}.", preview.join(", "))
-    }
-}
-
-fn summarize_card(card: &Card) -> String {
-    if card.said.is_empty() {
-        card.title.clone()
-    } else {
-        format!("{} ({})", card.title, card.said)
-    }
-}
-
-pub fn page_chip_id(set: &WorkingSet) -> String {
-    let cursor_hash = blake3::hash(set.cursor.as_deref().unwrap_or_default().as_bytes()).to_hex();
-    format!("show_more_{}_{}", set.handle, &cursor_hash[..16])
-}
-
-fn kind_label(kind: &str, count: u64) -> &str {
-    centraid_domain::chat::KINDS
+        alt_header
+    };
+    let added: Vec<&str> = alt_parts
         .iter()
-        .find(|k| k.id == kind || k.entity == kind)
-        .map_or(if count == 1 { "item" } else { "items" }, |k| {
-            if count == 1 { k.name } else { k.plural }
+        .copied()
+        .filter(|p| !header_parts.contains(p))
+        .collect();
+    if !added.is_empty() {
+        return Some(format!("Try {}", added.join(" · ")));
+    }
+    let removed_query =
+        query.filters.contains_key("query") && !alt_query.filters.contains_key("query");
+    if removed_query {
+        return Some(format!("Try all {all}"));
+    }
+    let removed_date = ["posted", "due", "start", "day", "due_before"]
+        .iter()
+        .any(|k| query.filters.contains_key(*k) && !alt_query.filters.contains_key(*k));
+    if removed_date {
+        return Some("Try all time".to_owned());
+    }
+    (alt_header != header).then(|| {
+        if alt_header.is_empty() {
+            format!("Try all {plural}")
+        } else {
+            format!("Try {alt_header}")
+        }
+    })
+}
+
+fn relax_empty_query(
+    query: &ReadPlan,
+    door: &dyn VaultDoor,
+    state: &SessionState,
+    tz: &str,
+) -> Option<String> {
+    let time_keys = ["posted", "due", "start", "day", "due_before"];
+    let had_time = time_keys.iter().any(|k| query.filters.contains_key(*k));
+    if !had_time {
+        return None;
+    }
+    let mut relaxed = query.clone();
+    for k in time_keys {
+        relaxed.filters.remove(k);
+    }
+    let is_single_day_event_check = query.kind == "event"
+        && query.aggregate.is_none()
+        && relaxed.filters.is_empty()
+        && relaxed.exclude_queries.is_empty()
+        && relaxed.exclude_ids.is_empty()
+        && matches!(
+            query.filters.get("start"),
+            Some(SlotValue::Text(s))
+                if s.len() >= 10
+                    && s.split_once("..").is_none_or(|(a, b)| a.get(..10) == b.get(..10))
+        );
+    if is_single_day_event_check {
+        return None;
+    }
+    let res = door.execute_scoped_query(&relaxed, state, tz).ok()?;
+    if res.working_set.total_count == 0 {
+        return None;
+    }
+    let n = res.working_set.total_count;
+    let label = kind_label(&query.kind, n);
+    if query.aggregate.as_deref() == Some("count") {
+        let range_label = kind_label(&query.kind, 0);
+        return Some(format!(
+            "0 {range_label} in that date range ({n} matching {label} across your vault overall)."
+        ));
+    }
+    Some(format!(
+        "None in that date range, though I found {n} matching {label} across your vault overall."
+    ))
+}
+
+fn offer_query_chips(state: &mut SessionState, chips: &[Chip]) {
+    state
+        .proposal_choices
+        .retain(|held| !chips.iter().any(|chip| chip.id == held.id));
+    state.proposal_choices.extend_from_slice(chips);
+}
+
+fn restores_unasked(steps: &[DoStep], user_text: &str) -> bool {
+    steps.iter().any(|s| s.op == "entity.restore") && !asks_to_restore(user_text)
+}
+
+pub(crate) fn plain_answer(text: &str) -> TurnOutcome {
+    TurnOutcome::Answered {
+        text: text.to_owned(),
+        cards: Vec::new(),
+        chips: Vec::new(),
+        guide: None,
+        pending: None,
+    }
+}
+
+fn diff_do_choice_labels(
+    steps: &[DoStep],
+    calls: &[ActCall],
+    alt_steps: &[DoStep],
+    alt_calls: &[ActCall],
+) -> (String, String) {
+    let base_p = label_do_choice(steps, calls);
+    let base_a = label_do_choice(alt_steps, alt_calls);
+    if base_p != base_a {
+        return (base_p, base_a);
+    }
+    let format_step_arg = |st: &[DoStep], cl: &[ActCall]| -> Option<String> {
+        let keys = [
+            "due",
+            "starts",
+            "ends",
+            "posted_on",
+            "shift",
+            "amount",
+            "rule",
+            "status",
+        ];
+        for k in keys {
+            let p_val = st
+                .iter()
+                .find_map(|s| s.args.iter().find(|(ak, _)| ak == k).map(|(_, v)| v));
+            let a_val = alt_steps
+                .iter()
+                .find_map(|s| s.args.iter().find(|(ak, _)| ak == k).map(|(_, v)| v));
+            if st.as_ptr() == steps.as_ptr() {
+                if p_val != a_val
+                    && let Some(v) = p_val
+                {
+                    return Some(match v {
+                        DoValue::At(t)
+                        | DoValue::Str(t)
+                        | DoValue::Interval(t)
+                        | DoValue::Number(t) => t.clone(),
+                        _ => v.to_string(),
+                    });
+                }
+            } else {
+                let p2 = steps
+                    .iter()
+                    .find_map(|s| s.args.iter().find(|(ak, _)| ak == k).map(|(_, v)| v));
+                if p_val != p2
+                    && let Some(v) = p_val
+                {
+                    return Some(match v {
+                        DoValue::At(t)
+                        | DoValue::Str(t)
+                        | DoValue::Interval(t)
+                        | DoValue::Number(t) => t.clone(),
+                        _ => v.to_string(),
+                    });
+                }
+            }
+        }
+        let op_p = calls.first().map_or("", |c| c.op.as_str());
+        let op_a = alt_calls.first().map_or("", |c| c.op.as_str());
+        if op_p != op_a {
+            return cl.first().map(|c| action_words(&c.op));
+        }
+        None
+    };
+    let dp = format_step_arg(steps, calls);
+    let da = format_step_arg(alt_steps, alt_calls);
+    match (dp, da) {
+        (Some(p_diff), Some(a_diff)) if p_diff != a_diff => (
+            format!("{base_p} · {p_diff}"),
+            format!("{base_a} · {a_diff}"),
+        ),
+        _ => (base_p, base_a),
+    }
+}
+
+fn special_action_words(op: &str) -> Option<&'static str> {
+    Some(match op {
+        "entity.trash" => "Move to Trash",
+        "entity.restore" => "Restore from Trash",
+        "entity.move" => "Move",
+        "entity.empty_trash" => "Empty Trash",
+        "flag.set/starred" => "Star",
+        "flag.clear/starred" => "Unstar",
+        "flag.set/archived" => "Archive",
+        "flag.clear/archived" => "Unarchive",
+        "tag.add" => "Add tag",
+        "tag.remove" => "Remove tag",
+        _ => return None,
+    })
+}
+
+fn action_words(op: &str) -> String {
+    special_action_words(op).map_or_else(
+        || {
+            op.split_once('.')
+                .map_or("change", |(_, verb)| verb)
+                .replace(['_', '/'], " ")
+        },
+        str::to_owned,
+    )
+}
+
+fn choice_noun(op: &str) -> String {
+    if let Some(words) = special_action_words(op) {
+        return words.to_owned();
+    }
+    match op.split('.').next().unwrap_or_default() {
+        "task" => "Reminder".to_owned(),
+        "person" => "Contact".to_owned(),
+        "daily_figure" => "Health figure".to_owned(),
+        "txn" => "Transaction".to_owned(),
+        "touch" => "Catch-up".to_owned(),
+        other => KINDS
+            .iter()
+            .find(|k| k.id == other)
+            .map_or_else(|| "Change".to_owned(), |k| capitalised(k.name)),
+    }
+}
+
+fn label_do_choice(steps: &[DoStep], calls: &[ActCall]) -> String {
+    let kind_label = choice_noun(calls.first().map_or("", |c| c.op.as_str()));
+    let target = steps.iter().find_map(|s| {
+        s.args.iter().find_map(|(k, v)| match (k.as_str(), v) {
+            ("id" | "title", DoValue::Ref(RefTarget::Name(n))) => Some(n.as_str()),
+            ("title", DoValue::Str(n)) => Some(n.as_str()),
+            _ => None,
         })
+    });
+    match target {
+        Some(name) if !name.trim().is_empty() => format!("{name} ({kind_label})"),
+        _ => kind_label,
+    }
+}
+
+fn maybe_duplicate_note_choice(
+    steps: &[DoStep],
+    door: &dyn VaultDoor,
+    state: &SessionState,
+) -> Option<(Proposal, Vec<Chip>, String)> {
+    if steps.len() != 1 || steps[0].op != "note.create" {
+        return None;
+    }
+    let title = steps[0]
+        .args
+        .iter()
+        .find(|(k, _)| k == "title")
+        .and_then(|(_, v)| match v {
+            DoValue::Str(s) => Some(s.as_str()),
+            _ => None,
+        })?;
+    let existing = door
+        .resolve_mention(title, &["note"], state)
+        .into_iter()
+        .find(|h| h.kind == "note" && h.line.is_none() && h.title.eq_ignore_ascii_case(title))
+        .map(|h| (h.entity_id, h.title))
+        .or_else(|| {
+            state
+                .salience_ring
+                .iter()
+                .find(|e| !e.deleted && e.kind == "note" && e.title.eq_ignore_ascii_case(title))
+                .map(|e| (e.entity_id.clone(), e.title.clone()))
+        })?;
+
+    let body = steps[0]
+        .args
+        .iter()
+        .find(|(k, _)| k == "body")
+        .and_then(|(_, v)| match v {
+            DoValue::Str(s) => Some(s.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+
+    let append_calls = vec![ActCall {
+        op: "note.edit".to_owned(),
+        slots: BTreeMap::from([
+            (
+                "id".to_owned(),
+                SlotValue::Handle(Handle::Entity(existing.0)),
+            ),
+            ("append".to_owned(), SlotValue::Text(body.clone())),
+        ]),
+    }];
+    let create_calls = vec![ActCall {
+        op: "note.create".to_owned(),
+        slots: BTreeMap::from([
+            ("title".to_owned(), SlotValue::Text(title.to_owned())),
+            ("body".to_owned(), SlotValue::Text(body)),
+        ]),
+    }];
+    let append_json = serde_json::to_string(&append_calls).ok()?;
+    let create_json = serde_json::to_string(&create_calls).ok()?;
+    let chips = vec![
+        Chip {
+            id: "dup_note_append".to_owned(),
+            label: "Add to the existing one".to_owned(),
+            kind: ChipKind::ResolveSlot,
+            payload: format!("preview_calls={append_json}"),
+        },
+        Chip {
+            id: "dup_note_create".to_owned(),
+            label: "Create a new note".to_owned(),
+            kind: ChipKind::ResolveSlot,
+            payload: format!("preview_calls={create_json}"),
+        },
+    ];
+    let text = format!(
+        "You already have a note named \"{}\". Add to the existing one or create a new one?",
+        existing.1
+    );
+    let proposal = Proposal {
+        id: format!("dup-note-{}", state.turn_count + 1),
+        op: "note.create".to_owned(),
+        ready: false,
+        destructive: false,
+        calls: create_calls,
+        fields: Vec::new(),
+        missing_slots: vec!["0:id".to_owned()],
+        summary_lines: vec![text.clone()],
+        editor_route: None,
+        pre_images: BTreeMap::new(),
+    };
+    Some((proposal, chips, text))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_do_step(
+    step: &DoStep,
+    step_idx: usize,
+    user_text: &str,
+    ocr_lines: &[String],
+    prev_stmt: Option<&str>,
+    ground_matches: &[crate::ground::VaultMatch],
+    now: &Zoned,
+    door: &dyn VaultDoor,
+    state: &SessionState,
+    ambiguous: &mut Vec<AmbiguousGroup>,
+    missing: &mut Vec<String>,
+) -> Result<Vec<ActCall>, String> {
+    if matches!(
+        step.op.as_str(),
+        "note.append" | "note.remove_item" | "note.toggle_item"
+    ) {
+        let mut id_slot = None;
+        let mut items = Vec::new();
+        for (k, v) in &step.args {
+            match (k.as_str(), v) {
+                ("id", DoValue::Ref(target)) => {
+                    id_slot = Some(resolve_ref_slot(
+                        step_idx,
+                        "note.edit",
+                        "id",
+                        target,
+                        user_text,
+                        ground_matches,
+                        door,
+                        state,
+                        ambiguous,
+                        missing,
+                    ));
+                }
+                ("items", DoValue::StrList(list)) => items = list.clone(),
+                ("items", DoValue::Str(s)) => items.push(s.clone()),
+                _ => {}
+            }
+        }
+        if step.op == "note.append" && !items.is_empty() {
+            let mut source_words: BTreeSet<String> =
+                normalized_words(user_text).into_iter().collect();
+            for line in ocr_lines {
+                source_words.extend(normalized_words(line));
+            }
+            if let Some(prev) = prev_stmt {
+                source_words.extend(normalized_words(prev));
+            }
+            items.retain(|item| {
+                let words = normalized_words(item);
+                let long: Vec<&String> = words.iter().filter(|w| w.chars().count() >= 3).collect();
+                if long.is_empty() {
+                    words.iter().any(|w| source_words.contains(w))
+                } else {
+                    long.iter().any(|w| source_words.contains(*w))
+                }
+            });
+            if items.is_empty() {
+                return Err(
+                    "I couldn't verify which items to add from your message. Could you name them?"
+                        .to_owned(),
+                );
+            }
+        }
+        let patch_key = match step.op.as_str() {
+            "note.append" => "append",
+            "note.remove_item" => "remove_item",
+            _ => "toggle_item",
+        };
+        let mut out = Vec::new();
+        for item in items {
+            let mut slots = BTreeMap::new();
+            if let Some(id_val) = &id_slot {
+                slots.insert("id".to_owned(), id_val.clone());
+            }
+            slots.insert(patch_key.to_owned(), SlotValue::Text(item));
+            out.push(ActCall {
+                op: "note.edit".to_owned(),
+                slots,
+            });
+        }
+        return Ok(out);
+    }
+
+    let mut slots = BTreeMap::new();
+    let mut pending_shift: Option<IntervalSpec> = None;
+    let mut implicit_today_time_fields: Vec<String> = Vec::new();
+    let mut unknown_category: Option<String> = None;
+
+    for (k, v) in &step.args {
+        if k == "shift"
+            && let DoValue::Interval(raw) = v
+        {
+            pending_shift = Some(IntervalSpec::parse(raw).map_err(|e| e.to_string())?);
+            continue;
+        }
+        if k == "rule"
+            && let DoValue::Str(raw) = v
+            && (!raw.trim().to_ascii_uppercase().starts_with("FREQ=")
+                || !has_recurrence_cue(user_text))
+        {
+            continue;
+        }
+        let val = match v {
+            DoValue::Ref(RefTarget::Name(surface)) if points_at_the_list(surface, user_text) => {
+                visible_item(&step.op, k, user_text, state)?
+            }
+            DoValue::Ref(target) => {
+                let held = ambiguous.len();
+                let bound = resolve_ref_slot(
+                    step_idx,
+                    &step.op,
+                    k,
+                    target,
+                    user_text,
+                    ground_matches,
+                    door,
+                    state,
+                    ambiguous,
+                    missing,
+                );
+                if step.op == "transaction.add"
+                    && k == "category_id"
+                    && ambiguous.len() > held
+                    && ambiguous.last().is_some_and(|g| g.candidates.is_empty())
+                {
+                    unknown_category = ambiguous.pop().map(|g| g.surface);
+                    missing.pop();
+                    continue;
+                }
+                bound
+            }
+            DoValue::SelectIds(subq) => {
+                let Some(t) = AssistSchema::compiled().table(&subq.table) else {
+                    return Err(format!("Unknown table `{}` in subquery.", subq.table));
+                };
+                match compile_table_select(subq, t, user_text, ground_matches, now, door, state) {
+                    CompiledSelect::Single(q, _) => SlotValue::Find(q),
+                    CompiledSelect::Compare(_, _) => return Err(BULK_ALTERNATIVES.to_owned()),
+                    CompiledSelect::Error(e) => return Err(e),
+                }
+            }
+            DoValue::At(t) => {
+                let spec = TemporalSpec::parse(t).map_err(|e| e.to_string())?;
+                let mut eval = eval_temporal_spec_zoned(&spec, now)?;
+                let is_forward_field = (step.op.starts_with("task.")
+                    || step.op.starts_with("event."))
+                    && matches!(k.as_str(), "due" | "starts" | "ends");
+                if is_forward_field
+                    && matches!(
+                        spec,
+                        TemporalSpec::Holiday { year: None, .. }
+                            | TemporalSpec::MonthDay { year: None, .. }
+                    )
+                    && let Some(parsed) = temporal_start_str(&eval)
+                        .get(..10)
+                        .and_then(|d| d.parse::<jiff::civil::Date>().ok())
+                    && parsed < now.date()
+                    && let Ok(rolled) =
+                        eval_temporal_spec_zoned(&spec.with_year(now.date().year() + 1), now)
+                {
+                    eval = rolled;
+                }
+                let lower_t = t.trim().to_ascii_lowercase();
+                if matches!(step.op.as_str(), "event.edit" | "task.edit")
+                    && (k == "starts" || k == "due")
+                    && !user_mentions_explicit_date(user_text)
+                    && (lower_t.starts_with("today ") || is_bare_hhmm(&lower_t))
+                {
+                    implicit_today_time_fields.push(k.clone());
+                }
+                SlotValue::Text(temporal_start_str(&eval).to_owned())
+            }
+            DoValue::Interval(raw) => SlotValue::Text(raw.clone()),
+            DoValue::Str(s) | DoValue::Ident(s) | DoValue::Number(s) => SlotValue::Text(s.clone()),
+            DoValue::Bool(b) => SlotValue::Bool(*b),
+            DoValue::StrList(list) => SlotValue::Text(list.join("\n")),
+        };
+        slots.insert(k.clone(), val);
+    }
+
+    if matches!(
+        step.op.as_str(),
+        "transaction.add" | "transaction.edit" | "budget.set"
+    ) && let Some(SlotValue::Text(raw_amt)) = slots.remove("amount")
+    {
+        let explicit_code =
+            detect_explicit_currency(&raw_amt).or_else(|| detect_explicit_currency(user_text));
+        let accts = door.account_currencies();
+        if step.op == "transaction.add" && user_mentions_cash(user_text) && !accts.is_empty() {
+            let has_valid_cash = matches!(
+                slots.get("account_id"),
+                Some(SlotValue::Handle(Handle::Entity(id)))
+                    if accts.iter().any(|(aid, _, is_cash)| *is_cash && aid == id)
+            );
+            if !has_valid_cash
+                && let Some((acct_id, _, _)) = accts.iter().find(|(_, c, is_cash)| {
+                    *is_cash && explicit_code.is_none_or(|code| c.eq_ignore_ascii_case(code))
+                })
+            {
+                let prev = slots.insert(
+                    "account_id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(acct_id.clone())),
+                );
+                if let Some(SlotValue::Handle(Handle::Ambiguous(amb_id))) = prev {
+                    ambiguous.retain(|g| g.handle != amb_id);
+                }
+                let miss_key = format!("{step_idx}:account_id");
+                missing.retain(|f| f != &miss_key && f != "account_id");
+            }
+        }
+        if let Some(code) = explicit_code
+            && !accts.is_empty()
+        {
+            if let Some((acct_id, _, _)) = accts
+                .iter()
+                .find(|(_, c, is_cash)| c.eq_ignore_ascii_case(code) && !is_cash)
+                .or_else(|| accts.iter().find(|(_, c, _)| c.eq_ignore_ascii_case(code)))
+            {
+                if step.op == "transaction.add" && !slots.contains_key("account_id") {
+                    slots.insert(
+                        "account_id".to_owned(),
+                        SlotValue::Handle(Handle::Entity(acct_id.clone())),
+                    );
+                }
+            } else {
+                let mut existing: Vec<String> = accts.iter().map(|(_, c, _)| c.clone()).collect();
+                existing.sort();
+                existing.dedup();
+                let have = existing.join("/");
+                return Err(format!(
+                    "Your Money accounts use {have}, so I can't log an amount in {code}. Convert it to {have} or add a {code} account in Money first."
+                ));
+            }
+        }
+        let Some(mut minor) = parse_human_amount_to_minor(&raw_amt) else {
+            return Err(format!("I couldn't parse the amount \"{raw_amt}\"."));
+        };
+        if step.op == "transaction.add"
+            && minor > 0
+            && !raw_amt.trim_start().starts_with('+')
+            && !user_mentions_income(user_text)
+        {
+            minor = -minor;
+        }
+        slots.insert(
+            "amount_minor".to_owned(),
+            SlotValue::Text(minor.to_string()),
+        );
+    }
+
+    if step.op == "task.add"
+        && !slots.contains_key("rule")
+        && let Some(rrule) = explicit_task_recurrence(user_text)
+    {
+        slots.insert("rule".to_owned(), SlotValue::Text(rrule.to_owned()));
+    }
+
+    if step.op == "workout.log"
+        && let Some(SlotValue::Text(raw_dist)) = slots.get_mut("distance_m")
+        && let Ok(val) = raw_dist.trim().parse::<f64>()
+        && val > 0.0
+        && val < 1000.0
+    {
+        if has_number_with_unit(
+            user_text,
+            &[
+                "km",
+                "kms",
+                "k",
+                "kilometer",
+                "kilometers",
+                "kilometre",
+                "kilometres",
+            ],
+        ) {
+            *raw_dist = format!("{}", (val * 1000.0).round() as i64);
+        } else if has_number_with_unit(user_text, &["mi", "mile", "miles"]) {
+            *raw_dist = format!("{}", (val * 1609.34).round() as i64);
+        }
+    }
+
+    if let Some(name) = unknown_category
+        && let Some(SlotValue::Text(title)) = slots.get_mut("title")
+    {
+        name_the_shop(title, &name, user_text);
+    }
+
+    let kind = step.op.split('.').next().unwrap_or("");
+    if !implicit_today_time_fields.is_empty()
+        && let Some(SlotValue::Handle(Handle::Entity(id))) = slots.get("id")
+        && let Some(existing_iso) = door.read_scalar_time(kind, id)
+        && let Some(existing_date) = existing_iso.get(..10)
+    {
+        for field in &implicit_today_time_fields {
+            if let Some(SlotValue::Text(new_iso)) = slots.get_mut(field)
+                && let Some(time_part) = new_iso.get(10..)
+                && time_part.starts_with('T')
+            {
+                *new_iso = format!("{existing_date}{time_part}");
+            }
+        }
+    }
+
+    if let Some(interval) = pending_shift {
+        let target_field = if kind == "event" { "starts" } else { "due" };
+        slots.remove(target_field);
+        if let Some(SlotValue::Handle(Handle::Entity(id))) = slots.get("id") {
+            let Some(base_iso) = door.read_scalar_time(kind, id) else {
+                return Err("I couldn't read the current time of that item to shift it.".to_owned());
+            };
+            let shifted = apply_interval_shift(&base_iso, interval).map_err(|e| e.to_string())?;
+            slots
+                .entry(target_field.to_owned())
+                .or_insert_with(|| SlotValue::Text(shifted));
+        }
+    }
+
+    if let Some(card) = AssistSchema::compiled().action(&step.op) {
+        for f in &card.fields {
+            let slot_key = format!("{step_idx}:{}", f.name);
+            let satisfied = slots.contains_key(&f.name)
+                || (f.name == "amount" && slots.contains_key("amount_minor"));
+            if f.required && !satisfied && !missing.contains(&slot_key) {
+                missing.push(slot_key);
+            }
+        }
+    }
+
+    let mut op = step.op.clone();
+    if op == "measurement.log" {
+        let is_reading = matches!(
+            slots.get("metric"),
+            Some(SlotValue::Text(m)) if centraid_domain::chat_query::READING_METRICS.contains(&m.as_str())
+        );
+        if is_reading {
+            op = "reading.add".to_owned();
+            let raw_day = match slots.remove("day") {
+                Some(SlotValue::Text(d)) => Some(d),
+                _ => None,
+            };
+            let instant = match raw_day {
+                Some(ref raw) => {
+                    if let Ok(dt) = raw.parse::<jiff::civil::DateTime>()
+                        && let Ok(z) = dt.to_zoned(now.time_zone().clone())
+                    {
+                        z.timestamp().to_string()
+                    } else if let Some(d) = raw
+                        .get(..10)
+                        .and_then(|s| s.parse::<jiff::civil::Date>().ok())
+                        && let Ok(z) = d.at(12, 0, 0, 0).to_zoned(now.time_zone().clone())
+                    {
+                        z.timestamp().to_string()
+                    } else {
+                        raw.clone()
+                    }
+                }
+                None => now.timestamp().to_string(),
+            };
+            slots.insert("at".to_owned(), SlotValue::Text(instant));
+        } else if let Some(SlotValue::Text(raw_day)) = slots.get_mut("day")
+            && let Some(short) = raw_day.get(..10)
+        {
+            *raw_day = short.to_owned();
+        }
+    }
+
+    if step.op == "budget.set"
+        && let Some(SlotValue::Text(month)) = slots.get_mut("month")
+        && month.len() >= 7
+        && month.as_bytes()[4] == b'-'
+    {
+        month.truncate(7);
+    }
+
+    Ok(vec![ActCall { op, slots }])
+}
+
+fn points_at_the_list(surface: &str, user_text: &str) -> bool {
+    (ordinal_reference(surface).is_some() && said_phrase(user_text, surface))
+        || (pointed_ordinal(user_text).is_some() && !said_phrase(user_text, surface))
+}
+
+fn visible_item(
+    op: &str,
+    field: &str,
+    user_text: &str,
+    state: &SessionState,
+) -> Result<SlotValue, String> {
+    let shown = state.visible_ids.len();
+    let pointed = pointed_ordinal(user_text).or_else(|| {
+        user_text
+            .split_whitespace()
+            .rev()
+            .find_map(ordinal_reference)
+    });
+    let at = match pointed {
+        Some(Ordinal::Nth(n)) => n.checked_sub(1),
+        Some(Ordinal::Last) => shown.checked_sub(1),
+        None => None,
+    };
+    if shown == 0 {
+        return Err("There's no list on screen to count from. Ask to see one first.".to_owned());
+    }
+    let item = at.and_then(|at| state.visible_ids.get(at)).and_then(|id| {
+        state
+            .salience_ring
+            .iter()
+            .find(|e| e.entity_id == *id && !e.deleted && reference_accepts(op, field, &e.kind))
+    });
+    item.map(|e| SlotValue::Handle(Handle::Entity(e.entity_id.clone())))
+        .ok_or_else(|| {
+            let items = if shown == 1 { "item" } else { "items" };
+            format!(
+                "There {} only {shown} {items} in that list.",
+                if shown == 1 { "is" } else { "are" }
+            )
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_ref_slot(
+    step_idx: usize,
+    op: &str,
+    field: &str,
+    target: &RefTarget,
+    user_text: &str,
+    ground_matches: &[crate::ground::VaultMatch],
+    door: &dyn VaultDoor,
+    state: &SessionState,
+    ambiguous: &mut Vec<AmbiguousGroup>,
+    missing: &mut Vec<String>,
+) -> SlotValue {
+    match target {
+        RefTarget::Step(n) => SlotValue::Handle(Handle::ChainRef(*n)),
+        RefTarget::Match(n) => {
+            if let Some(m) = usize::from(*n)
+                .checked_sub(1)
+                .and_then(|idx| ground_matches.get(idx))
+            {
+                if !m.entity_id.is_empty() && reference_accepts(op, field, &m.kind) {
+                    let user_folded = fold_like_index(user_text);
+                    let title_folded = fold_like_index(&m.title);
+                    let full_said = !title_folded.is_empty() && user_folded.contains(&title_folded);
+                    let m_title = title_overlap_words(m);
+                    if !full_said && !m_title.is_empty() {
+                        let mut seen = BTreeSet::new();
+                        let twins: Vec<EntityHandle> = ground_matches
+                            .iter()
+                            .filter(|o| {
+                                if o.kind != m.kind
+                                    || o.entity_id.is_empty()
+                                    || !reference_accepts(op, field, &o.kind)
+                                {
+                                    return false;
+                                }
+                                let o_title = title_overlap_words(o);
+                                m_title.iter().all(|w| o_title.contains(w))
+                                    && seen.insert(o.entity_id.as_str())
+                            })
+                            .enumerate()
+                            .map(|(i, o)| EntityHandle {
+                                handle: format!("@h{}", i + 1),
+                                kind: o.kind.clone(),
+                                entity_id: o.entity_id.clone(),
+                                title: o.title.clone(),
+                                exact: false,
+                                last_committed: false,
+                                deleted: false,
+                            })
+                            .collect();
+                        if twins.len() > 1 {
+                            let amb_id = format!("@a{}", ambiguous.len() + 1);
+                            ambiguous.push(AmbiguousGroup {
+                                handle: amb_id.clone(),
+                                surface: m_title[0].clone(),
+                                candidates: twins,
+                            });
+                            missing.push(format!("{step_idx}:{field}"));
+                            return SlotValue::Handle(Handle::Ambiguous(amb_id));
+                        }
+                    }
+                    return SlotValue::Handle(Handle::Entity(m.entity_id.clone()));
+                }
+                return resolve_ref_slot(
+                    step_idx,
+                    op,
+                    field,
+                    &RefTarget::Name(m.title.clone()),
+                    user_text,
+                    ground_matches,
+                    door,
+                    state,
+                    ambiguous,
+                    missing,
+                );
+            }
+            let amb_id = format!("@a{}", ambiguous.len() + 1);
+            missing.push(format!("{step_idx}:{field}"));
+            SlotValue::Handle(Handle::Ambiguous(amb_id))
+        }
+        RefTarget::It => {
+            if let Some(focus) = state.focus_entity.as_ref().filter(|f| !f.deleted)
+                && reference_accepts(op, field, &focus.kind)
+            {
+                return SlotValue::Handle(Handle::Entity(focus.entity_id.clone()));
+            }
+            let amb_id = format!("@a{}", ambiguous.len() + 1);
+            missing.push(format!("{step_idx}:{field}"));
+            SlotValue::Handle(Handle::Ambiguous(amb_id))
+        }
+        RefTarget::Name(surface) => {
+            if points_at_the_list(surface, user_text)
+                && let Ok(val) = visible_item(op, field, user_text, state)
+            {
+                return val;
+            }
+            let allowed_kinds: Vec<&str> = KINDS
+                .iter()
+                .map(|k| k.id)
+                .filter(|k| *k != "locker_item" && reference_accepts(op, field, k))
+                .collect();
+            let surface_lower = surface.to_ascii_lowercase();
+            let mut cands = write_candidates(surface, &allowed_kinds, op, field, door, state);
+            if cands.is_empty()
+                && allowed_kinds.contains(&"person")
+                && let Some(singular) = without_plural_s(surface)
+            {
+                cands = write_candidates(singular, &["person"], op, field, door, state);
+            }
+
+            let matches_whole_words = |haystack: &str| {
+                let h_words: Vec<String> = haystack
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_lowercase)
+                    .collect();
+                let n_words: Vec<String> = surface
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_lowercase)
+                    .collect();
+                !n_words.is_empty()
+                    && h_words.len() >= n_words.len()
+                    && h_words
+                        .windows(n_words.len())
+                        .any(|w| w == n_words.as_slice())
+            };
+            let word_title: Vec<EntityHandle> = cands
+                .iter()
+                .filter(|c| c.exact || matches_whole_words(&c.title))
+                .cloned()
+                .collect();
+            if !word_title.is_empty() {
+                cands = word_title;
+            } else {
+                let matching_title: Vec<EntityHandle> = cands
+                    .iter()
+                    .filter(|c| c.exact || c.title.to_ascii_lowercase().contains(&surface_lower))
+                    .cloned()
+                    .collect();
+                if !matching_title.is_empty() {
+                    cands = matching_title;
+                }
+            }
+
+            if matches!(op.split('.').next(), Some("flag" | "tag" | "entity"))
+                && let Some(expected_kind) = explicit_kind_in_text(user_text)
+            {
+                let by_kind: Vec<EntityHandle> = cands
+                    .iter()
+                    .filter(|c| c.kind == expected_kind)
+                    .cloned()
+                    .collect();
+                if !by_kind.is_empty() {
+                    cands = by_kind;
+                }
+            }
+
+            cands.sort_by_key(|c| (!c.exact, !c.last_committed));
+
+            if cands.len() == 1
+                || (cands.len() > 1
+                    && cands[0].exact
+                    && !cands[1].exact
+                    && !(is_destructive_op(op)
+                        && cands.iter().skip(1).any(|c| c.kind == cands[0].kind)))
+            {
+                return SlotValue::Handle(Handle::Entity(cands[0].entity_id.clone()));
+            }
+            let amb_id = format!("@a{}", ambiguous.len() + 1);
+            ambiguous.push(AmbiguousGroup {
+                handle: amb_id.clone(),
+                surface: surface.clone(),
+                candidates: cands,
+            });
+            missing.push(format!("{step_idx}:{field}"));
+            SlotValue::Handle(Handle::Ambiguous(amb_id))
+        }
+    }
+}
+
+fn write_candidates(
+    surface: &str,
+    allowed_kinds: &[&str],
+    op: &str,
+    field: &str,
+    door: &dyn VaultDoor,
+    state: &SessionState,
+) -> Vec<EntityHandle> {
+    let fits = |kind: &str| {
+        reference_accepts(op, field, kind) && (kind.is_empty() || allowed_kinds.contains(&kind))
+    };
+    let surface_lower = surface.to_ascii_lowercase();
+    let mut cands: Vec<EntityHandle> = Vec::new();
+    let mut seen_ids = BTreeSet::new();
+    for h in door.resolve_mention(surface, allowed_kinds, state) {
+        if h.line.is_none() && fits(&h.kind) && seen_ids.insert(h.entity_id.clone()) {
+            cands.push(EntityHandle {
+                handle: format!("@h{}", cands.len() + 1),
+                kind: h.kind.clone(),
+                entity_id: h.entity_id.clone(),
+                title: h.title.clone(),
+                exact: h.exact || h.title.eq_ignore_ascii_case(surface),
+                last_committed: false,
+                deleted: false,
+            });
+        }
+    }
+    if op.ends_with(".restore") {
+        for h in door.resolve_trashed_mention(surface, allowed_kinds) {
+            if h.line.is_none() && fits(&h.kind) && seen_ids.insert(h.entity_id.clone()) {
+                cands.push(EntityHandle {
+                    handle: format!("@h{}", cands.len() + 1),
+                    kind: h.kind.clone(),
+                    entity_id: h.entity_id.clone(),
+                    title: h.title.clone(),
+                    exact: h.exact || h.title.eq_ignore_ascii_case(surface),
+                    last_committed: false,
+                    deleted: false,
+                });
+            }
+        }
+    }
+    for e in &state.salience_ring {
+        if !e.deleted
+            && fits(&e.kind)
+            && e.title.to_ascii_lowercase().contains(&surface_lower)
+            && seen_ids.insert(e.entity_id.clone())
+        {
+            let mut cloned = e.clone();
+            cloned.exact = e.title.eq_ignore_ascii_case(surface);
+            cands.push(cloned);
+        }
+    }
+    cands
+}
+
+fn name_the_shop(title: &mut String, name: &str, user_text: &str) {
+    let folded = fold_like_index(name);
+    if folded.is_empty() || fold_like_index(title).contains(&folded) {
+        return;
+    }
+    if let Some(preposition) = ["at", "from"]
+        .iter()
+        .find(|p| said_phrase(user_text, &format!("{p} {name}")))
+    {
+        *title = format!("{title} {preposition} {name}");
+    }
+}
+
+fn split_option_value<'a>(field_name: &'a str, value: &'a str) -> (&'a str, &'a str) {
+    let base = |s: &'a str| -> &'a str {
+        let s = s.rsplit_once(':').map_or(s, |(_, n)| n);
+        s.split_once('[').map_or(s, |(n, _)| n)
+    };
+    match value.split_once('=') {
+        Some((spec, rest))
+            if spec
+                .split_once(':')
+                .is_some_and(|(step, _)| step.parse::<usize>().is_ok())
+                && base(spec) == base(field_name) =>
+        {
+            (spec, rest)
+        }
+        _ => (field_name, value),
+    }
+}
+
+fn find_out_of_bounds_match_in_bool(expr: &BoolExpr, match_count: usize) -> Option<u8> {
+    let bad = |n: u8| (n == 0 || usize::from(n) > match_count).then_some(n);
+    match expr {
+        BoolExpr::AboutMatch(n) | BoolExpr::Ref(RefTarget::Match(n)) => bad(*n),
+        BoolExpr::Cmp {
+            value: PredValue::Ref(RefTarget::Match(n)),
+            ..
+        } => bad(*n),
+        BoolExpr::Not(inner) => find_out_of_bounds_match_in_bool(inner, match_count),
+        BoolExpr::And(l, r) | BoolExpr::Or(l, r) => {
+            find_out_of_bounds_match_in_bool(l, match_count)
+                .or_else(|| find_out_of_bounds_match_in_bool(r, match_count))
+        }
+        _ => None,
+    }
+}
+
+fn find_out_of_bounds_match(stmt: &Statement, match_count: usize) -> Option<u8> {
+    let bad = |n: u8| (n == 0 || usize::from(n) > match_count).then_some(n);
+    match stmt {
+        Statement::Select(SelectStmt::Table(t)) => t
+            .filter
+            .as_ref()
+            .and_then(|f| find_out_of_bounds_match_in_bool(f, match_count)),
+        Statement::Eval(prog) => prog.bindings.iter().find_map(|t| {
+            t.filter
+                .as_ref()
+                .and_then(|f| find_out_of_bounds_match_in_bool(f, match_count))
+        }),
+        Statement::Do(steps) => steps.iter().find_map(|s| {
+            s.args.iter().find_map(|(_, v)| match v {
+                DoValue::Ref(RefTarget::Match(n)) => bad(*n),
+                DoValue::SelectIds(subq) => subq
+                    .filter
+                    .as_ref()
+                    .and_then(|f| find_out_of_bounds_match_in_bool(f, match_count)),
+                _ => None,
+            })
+        }),
+        _ => None,
+    }
+}
+
+fn format_cross_table_chip(kind_id: &str, header: &str) -> String {
+    let plural = capitalised(kind_label(kind_id, 2));
+    if header.is_empty() {
+        plural
+    } else {
+        format!("{plural} ({header})")
+    }
+}
+
+fn eval_forward_temporal(raw: &str, now: &Zoned) -> Result<EvaluatedTemporal, String> {
+    let spec = TemporalSpec::parse(raw).map_err(|e| e.to_string())?;
+    let eval = eval_temporal_spec_zoned(&spec, now)?;
+    if matches!(
+        spec,
+        TemporalSpec::Holiday { year: None, .. } | TemporalSpec::MonthDay { year: None, .. }
+    ) && let Some(parsed) = temporal_start_str(&eval)
+        .get(..10)
+        .and_then(|d| d.parse::<jiff::civil::Date>().ok())
+        && parsed < now.date()
+        && let Ok(rolled) = eval_temporal_spec_zoned(&spec.with_year(now.date().year() + 1), now)
+    {
+        return Ok(rolled);
+    }
+    Ok(eval)
+}
+
+fn parse_pending_shift(user_text: &str) -> Option<IntervalSpec> {
+    let lower = user_text
+        .replace(['\u{2018}', '\u{2019}'], "'")
+        .to_ascii_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has_verb = tokens.iter().any(|t| {
+        matches!(
+            *t,
+            "push" | "move" | "bump" | "shift" | "delay" | "postpone"
+        )
+    });
+    if !has_verb {
+        return None;
+    }
+    let has_pronoun = tokens.iter().any(|t| matches!(*t, "it" | "that" | "this"));
+    if !has_pronoun {
+        return None;
+    }
+    let negative = tokens
+        .iter()
+        .any(|t| matches!(*t, "earlier" | "sooner" | "forward" | "up"));
+    let sign = if negative { -1i64 } else { 1i64 };
+    for i in 0..tokens.len() {
+        let (amount, unit_idx) = match (tokens[i], tokens.get(i + 1).copied()) {
+            ("half", Some("an" | "a")) => (30i64, i + 2),
+            ("an" | "a", _) => (1i64, i + 1),
+            ("one", _) => (1i64, i + 1),
+            ("two", _) => (2i64, i + 1),
+            ("three", _) => (3i64, i + 1),
+            (n, _) => match n.parse::<i64>() {
+                Ok(v) if (1..=365).contains(&v) => (v, i + 1),
+                _ => continue,
+            },
+        };
+        let Some(unit_tok) = tokens.get(unit_idx).copied() else {
+            continue;
+        };
+        if amount == 30 && matches!(unit_tok, "hour" | "hours" | "hr" | "hrs") {
+            return Some(IntervalSpec {
+                signed_amount: sign * 30,
+                unit: crate::temporal::IntervalUnit::Minute,
+            });
+        }
+        let unit = match unit_tok {
+            "minute" | "minutes" | "min" | "mins" => crate::temporal::IntervalUnit::Minute,
+            "hour" | "hours" | "hr" | "hrs" => crate::temporal::IntervalUnit::Hour,
+            "day" | "days" => crate::temporal::IntervalUnit::Day,
+            "week" | "weeks" => crate::temporal::IntervalUnit::Week,
+            _ => continue,
+        };
+        return Some(IntervalSpec {
+            signed_amount: sign * amount,
+            unit,
+        });
+    }
+    None
+}
+
+fn parse_pending_rename(user_text: &str) -> Option<String> {
+    let trimmed = user_text.trim().trim_end_matches(['.', '!', '?']);
+    let lower = trimmed.to_ascii_lowercase();
+    for prefix in [
+        "actually call it ",
+        "call it ",
+        "rename it to ",
+        "rename that to ",
+        "change the title to ",
+        "change title to ",
+    ] {
+        if lower.starts_with(prefix) {
+            let rest = trimmed[prefix.len()..].trim().trim_matches(['"', '\'']);
+            if !rest.is_empty() {
+                return Some(rest.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn try_patch_pending_proposal(
+    pending: &Proposal,
+    steps: Option<&[DoStep]>,
+    user_text: &str,
+    now: &Zoned,
+) -> Option<Vec<ActCall>> {
+    if !pending.ready || pending.calls.len() != 1 {
+        return None;
+    }
+    let mut call = pending.calls[0].clone();
+    let kind = call.op.split('.').next()?;
+    let shift_slot = |c: &mut ActCall, interval: IntervalSpec| -> bool {
+        let mut changed = false;
+        for field in ["starts", "ends", "due"] {
+            if let Some(SlotValue::Text(iso)) = c.slots.get_mut(field)
+                && let Ok(shifted) = apply_interval_shift(iso, interval)
+            {
+                *iso = shifted;
+                changed = true;
+            }
+        }
+        changed
+    };
+    if let Some(steps) = steps {
+        let [step] = steps else {
+            return None;
+        };
+        if step.op != format!("{kind}.edit") {
+            return None;
+        }
+        let targets_it = step
+            .args
+            .iter()
+            .any(|(k, v)| k == "id" && matches!(v, DoValue::Ref(RefTarget::It)));
+        if !targets_it {
+            return None;
+        }
+        let mut changed = false;
+        for (k, v) in &step.args {
+            match (k.as_str(), v) {
+                ("id", _) => {}
+                ("shift", DoValue::Interval(raw)) => {
+                    let interval = IntervalSpec::parse(raw).ok()?;
+                    changed |= shift_slot(&mut call, interval);
+                }
+                ("starts" | "ends" | "due", DoValue::At(raw)) => {
+                    let eval = eval_forward_temporal(raw, now).ok()?;
+                    call.slots.insert(
+                        k.clone(),
+                        SlotValue::Text(temporal_start_str(&eval).to_owned()),
+                    );
+                    changed = true;
+                }
+                ("title" | "notes", DoValue::Str(s)) => {
+                    call.slots.insert(k.clone(), SlotValue::Text(s.clone()));
+                    changed = true;
+                }
+                ("amount", DoValue::Number(raw) | DoValue::Str(raw)) => {
+                    let mut minor = parse_human_amount_to_minor(raw)?;
+                    if let Some(SlotValue::Text(prev)) = call.slots.get("amount_minor")
+                        && prev.trim_start().starts_with('-')
+                        && minor > 0
+                    {
+                        minor = -minor;
+                    }
+                    call.slots.insert(
+                        "amount_minor".to_owned(),
+                        SlotValue::Text(minor.to_string()),
+                    );
+                    changed = true;
+                }
+                _ => return None,
+            }
+        }
+        return changed.then_some(vec![call]);
+    }
+    if let Some(interval) = parse_pending_shift(user_text)
+        && shift_slot(&mut call, interval)
+    {
+        return Some(vec![call]);
+    }
+    if let Some(title) = parse_pending_rename(user_text)
+        && call.slots.contains_key("title")
+    {
+        call.slots
+            .insert("title".to_owned(), SlotValue::Text(title));
+        return Some(vec![call]);
+    }
+    None
+}
+
+fn rewrite_future_touch_to_event(
+    step: DoStep,
+    user_text: &str,
+    ground_matches: &[crate::ground::VaultMatch],
+    now: &Zoned,
+) -> DoStep {
+    if step.op != "touch.log" {
+        return step;
+    }
+    let starts_future = step.args.iter().any(|(k, v)| {
+        if k != "starts" {
+            return false;
+        }
+        let DoValue::At(raw) = v else {
+            return false;
+        };
+        let Ok(eval) = eval_temporal_zoned(raw, now) else {
+            return false;
+        };
+        let iso = temporal_start_str(&eval);
+        if let Ok(dt) = iso.parse::<jiff::civil::DateTime>() {
+            dt > now.datetime()
+        } else if let Ok(d) = iso.get(..10).unwrap_or("").parse::<jiff::civil::Date>() {
+            d > now.date()
+        } else {
+            false
+        }
+    });
+    if !touch_should_be_event(user_text, starts_future) {
+        return step;
+    }
+    let person_name = step.args.iter().find_map(|(k, v)| {
+        if k != "people" {
+            return None;
+        }
+        match v {
+            DoValue::Ref(RefTarget::Match(n)) => usize::from(*n)
+                .checked_sub(1)
+                .and_then(|i| ground_matches.get(i))
+                .map(|m| m.title.clone()),
+            DoValue::Ref(RefTarget::Name(s)) | DoValue::Str(s) => Some(s.clone()),
+            _ => None,
+        }
+    });
+    let spaced = crate::turn_guards::normalize_spaced_words(user_text);
+    let noun = if spaced.contains(" call ") {
+        "Call"
+    } else if spaced.contains(" coffee ") {
+        "Coffee"
+    } else if spaced.contains(" lunch ") {
+        "Lunch"
+    } else if spaced.contains(" dinner ") {
+        "Dinner"
+    } else if spaced.contains(" breakfast ") {
+        "Breakfast"
+    } else if spaced.contains(" brunch ") {
+        "Brunch"
+    } else if spaced.contains(" catch up ") || spaced.contains(" catchup ") {
+        "Catch-up"
+    } else {
+        "Meeting"
+    };
+    let title = match person_name {
+        Some(name) if !name.trim().is_empty() => format!("{noun} with {}", name.trim()),
+        _ => noun.to_owned(),
+    };
+    let mut args = vec![("title".to_owned(), DoValue::Str(title))];
+    for (k, v) in step.args {
+        if matches!(k.as_str(), "starts" | "ends" | "notes") {
+            args.push((k, v));
+        }
+    }
+    DoStep {
+        op: "event.propose".to_owned(),
+        args,
+    }
+}
+
+fn conserve_transaction_qualifier(
+    query: &mut ReadPlan,
+    header: &mut String,
+    user_text: &str,
+    ground_matches: &[crate::ground::VaultMatch],
+) {
+    if query.kind != "transaction"
+        || query.group_by.is_some()
+        || (query.limit.is_none() && query.aggregate.is_none())
+        || !query.exclude_queries.is_empty()
+        || !query.exclude_ids.is_empty()
+        || ["query", "category", "merchant", "id", "account", "tag"]
+            .iter()
+            .any(|k| query.filters.contains_key(*k))
+    {
+        return;
+    }
+    const GENERIC_MONEY: &[&str] = &[
+        "purchase",
+        "purchases",
+        "spend",
+        "spending",
+        "spent",
+        "expense",
+        "expenses",
+        "cost",
+        "costs",
+        "costing",
+        "bill",
+        "bills",
+        "payment",
+        "payments",
+        "paid",
+        "pay",
+        "buy",
+        "bought",
+        "money",
+        "amount",
+        "total",
+        "transaction",
+        "transactions",
+        "income",
+        "salary",
+    ];
+    let user_words: BTreeSet<String> = normalized_words(user_text).into_iter().collect();
+    if let Some(m) = ground_matches.iter().find(|m| {
+        matches!(m.kind.as_str(), "category" | "transaction")
+            && m.overlap_words.iter().any(|w| {
+                let lw = w.to_ascii_lowercase();
+                !GENERIC_MONEY.contains(&lw.as_str()) && user_words.contains(&lw)
+            })
+    }) {
+        query
+            .filters
+            .insert("query".to_owned(), SlotValue::Text(m.title.clone()));
+        if header.is_empty() {
+            *header = m.title.clone();
+        } else {
+            *header = format!("{} · {header}", m.title);
+        }
+        return;
+    }
+    let spaced = crate::turn_guards::normalize_spaced_words(user_text);
+    let fallback_term =
+        if spaced.contains(" getting around ") || spaced.contains(" public transport ") {
+            Some("commute".to_owned())
+        } else if spaced.contains(" eating out ") || spaced.contains(" dining out ") {
+            Some("dining".to_owned())
+        } else if spaced.contains(" shopping ") {
+            Some("shopping".to_owned())
+        } else {
+            normalized_words(user_text).into_iter().find(|w| {
+                !GENERIC_MONEY.contains(&w.as_str())
+                    && centraid_domain::chat_related::related_to(w).is_some()
+            })
+        };
+    if let Some(term) = fallback_term {
+        let label = capitalised(&term);
+        query
+            .filters
+            .insert("query".to_owned(), SlotValue::Text(term));
+        if header.is_empty() {
+            *header = label;
+        } else {
+            *header = format!("{label} · {header}");
+        }
+    }
+}
+
+fn parse_event_span(subtitle: &str) -> Option<(jiff::civil::DateTime, jiff::civil::DateTime)> {
+    let parse_dt = |raw: &str| {
+        raw.parse::<jiff::civil::DateTime>()
+            .ok()
+            .or_else(|| raw.get(..16)?.parse::<jiff::civil::DateTime>().ok())
+    };
+    let first = subtitle.split(" · ").next()?.trim();
+    let (start_raw, end_raw) = first
+        .split_once('–')
+        .map_or((first, None), |(s, e)| (s.trim(), Some(e.trim())));
+    if !start_raw.contains('T') {
+        return None;
+    }
+    let start = parse_dt(start_raw)?;
+    let end = end_raw
+        .and_then(|raw| {
+            if raw.contains('T') {
+                parse_dt(raw)
+            } else {
+                let hhmm = raw.get(..5)?;
+                let (h, m) = hhmm.split_once(':')?;
+                let time = jiff::civil::time(h.parse().ok()?, m.parse().ok()?, 0, 0);
+                Some(jiff::civil::DateTime::from_parts(start.date(), time))
+            }
+        })
+        .or_else(|| start.checked_add(jiff::Span::new().minutes(60)).ok())?;
+    (end >= start).then_some((start, end))
+}
+
+fn canonicalize_ref_target(
+    target: &RefTarget,
+    matches: &[crate::ground::VaultMatch],
+    focus: Option<&(String, String)>,
+) -> RefTarget {
+    match target {
+        RefTarget::Match(n) => usize::from(*n)
+            .checked_sub(1)
+            .and_then(|i| matches.get(i))
+            .map_or_else(|| target.clone(), |m| RefTarget::Name(m.title.clone())),
+        RefTarget::It => focus.map_or_else(|| target.clone(), |(_, t)| RefTarget::Name(t.clone())),
+        other => other.clone(),
+    }
+}
+
+fn canonicalize_bool(
+    expr: &BoolExpr,
+    matches: &[crate::ground::VaultMatch],
+    focus: Option<&(String, String)>,
+) -> BoolExpr {
+    match expr {
+        BoolExpr::AboutMatch(n) => usize::from(*n)
+            .checked_sub(1)
+            .and_then(|i| matches.get(i))
+            .map_or_else(|| expr.clone(), |m| BoolExpr::About(m.title.clone())),
+        BoolExpr::Ref(t) => BoolExpr::Ref(canonicalize_ref_target(t, matches, focus)),
+        BoolExpr::Cmp { column, op, value } => BoolExpr::Cmp {
+            column: column.clone(),
+            op: *op,
+            value: match value {
+                PredValue::Ref(t) => PredValue::Ref(canonicalize_ref_target(t, matches, focus)),
+                other => other.clone(),
+            },
+        },
+        BoolExpr::Not(inner) => BoolExpr::Not(Box::new(canonicalize_bool(inner, matches, focus))),
+        BoolExpr::And(l, r) => BoolExpr::And(
+            Box::new(canonicalize_bool(l, matches, focus)),
+            Box::new(canonicalize_bool(r, matches, focus)),
+        ),
+        BoolExpr::Or(l, r) => BoolExpr::Or(
+            Box::new(canonicalize_bool(l, matches, focus)),
+            Box::new(canonicalize_bool(r, matches, focus)),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn canonicalize_table_select(
+    sel: &TableSelect,
+    matches: &[crate::ground::VaultMatch],
+    focus: Option<&(String, String)>,
+) -> TableSelect {
+    let mut out = sel.clone();
+    out.filter = sel
+        .filter
+        .as_ref()
+        .map(|f| canonicalize_bool(f, matches, focus));
+    out
+}
+
+fn canonicalize_stmt_for_history(
+    stmt: &Statement,
+    matches: &[crate::ground::VaultMatch],
+    focus: Option<&(String, String)>,
+) -> Statement {
+    match stmt {
+        Statement::Select(SelectStmt::Table(t)) => Statement::Select(SelectStmt::Table(Box::new(
+            canonicalize_table_select(t, matches, focus),
+        ))),
+        Statement::Eval(prog) => Statement::Eval(EvalProgram {
+            bindings: prog
+                .bindings
+                .iter()
+                .map(|b| canonicalize_table_select(b, matches, focus))
+                .collect(),
+            expr: prog.expr.clone(),
+        }),
+        Statement::Do(steps) => Statement::Do(
+            steps
+                .iter()
+                .map(|s| DoStep {
+                    op: s.op.clone(),
+                    args: s
+                        .args
+                        .iter()
+                        .map(|(k, v)| {
+                            let nv = match v {
+                                DoValue::Ref(t) => {
+                                    DoValue::Ref(canonicalize_ref_target(t, matches, focus))
+                                }
+                                DoValue::SelectIds(t) => DoValue::SelectIds(Box::new(
+                                    canonicalize_table_select(t, matches, focus),
+                                )),
+                                other => other.clone(),
+                            };
+                            (k.clone(), nv)
+                        })
+                        .collect(),
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn canonical_plan(query: &ReadPlan) -> ReadPlan {
+    let mut out = query.clone();
+    for (k, v) in &mut out.filters {
+        if matches!(
+            k.as_str(),
+            "query" | "text" | "category" | "merchant" | "location" | "tag"
+        ) && let SlotValue::Text(s) = v
+        {
+            *s = s.trim().to_ascii_lowercase();
+        }
+    }
+    out.exclude_queries = out
+        .exclude_queries
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .collect();
+    out.exclude_queries.sort();
+    out.exclude_queries.dedup();
+    out.exclude_ids.sort();
+    out.exclude_ids.dedup();
+    if out.aggregate.is_some() && out.group_by.is_none() {
+        out.sort = None;
+        out.limit = None;
+    }
+    if out.limit.is_none() && out.aggregate.is_none() {
+        let is_default_sort = matches!(
+            (out.kind.as_str(), out.sort.as_deref()),
+            ("event", Some("oldest"))
+                | (
+                    "transaction" | "note" | "photo" | "document" | "workout" | "daily_figure",
+                    Some("newest"),
+                )
+        );
+        if is_default_sort {
+            out.sort = None;
+        }
+    }
+    out
+}
+
+fn plans_equivalent(
+    q1: &ReadPlan,
+    q2: &ReadPlan,
+    ground_matches: &[crate::ground::VaultMatch],
+) -> bool {
+    let title_for = |id: &str| {
+        ground_matches
+            .iter()
+            .find(|m| !m.entity_id.is_empty() && m.entity_id == id)
+            .map(|m| m.title.trim().to_ascii_lowercase())
+    };
+    let normalize = |q: &ReadPlan| {
+        let mut out = canonical_plan(q);
+        for (k, v) in &mut out.filters {
+            if matches!(
+                k.as_str(),
+                "id" | "query"
+                    | "in_album"
+                    | "at_place"
+                    | "with_person"
+                    | "about_person"
+                    | "in_folder"
+                    | "in_notebook"
+                    | "in_list"
+            ) && let SlotValue::Text(s) = v
+            {
+                if let Some(t) = title_for(s) {
+                    *s = t;
+                } else {
+                    *s = s.trim().to_ascii_lowercase();
+                }
+            }
+        }
+        out
+    };
+    let mut c1 = normalize(q1);
+    let mut c2 = normalize(q2);
+    if c1 == c2 {
+        return true;
+    }
+    if c1.kind == c2.kind {
+        let mut e1 = c1.clone();
+        let mut e2 = c2.clone();
+        if let Some(SlotValue::Text(v)) = e1.filters.remove("id") {
+            e1.filters.entry("query".to_owned()).or_insert_with(|| {
+                SlotValue::Text(title_for(&v).unwrap_or_else(|| v.trim().to_ascii_lowercase()))
+            });
+        }
+        if let Some(SlotValue::Text(v)) = e2.filters.remove("id") {
+            e2.filters.entry("query".to_owned()).or_insert_with(|| {
+                SlotValue::Text(title_for(&v).unwrap_or_else(|| v.trim().to_ascii_lowercase()))
+            });
+        }
+        if e1 == e2 {
+            return true;
+        }
+        if e1.kind == e2.kind
+            && e1.aggregate == e2.aggregate
+            && e1.agg_field == e2.agg_field
+            && e1.group_by == e2.group_by
+            && e1.filters == e2.filters
+            && e1.exclude_queries == e2.exclude_queries
+            && e1.exclude_ids == e2.exclude_ids
+        {
+            return true;
+        }
+    }
+    if c1.kind == "transaction"
+        && c2.kind == "transaction"
+        && c1.group_by.is_none()
+        && c2.group_by.is_none()
+        && c1.limit.is_none()
+        && c2.limit.is_none()
+        && c1.filters.get("flow") == Some(&SlotValue::Enum("outflow".to_owned()))
+        && matches!(
+            (c1.aggregate.as_deref(), c2.aggregate.as_deref()),
+            (None, Some("sum")) | (Some("sum"), None)
+        )
+    {
+        c1.aggregate = None;
+        c1.agg_field = None;
+        c1.sort = None;
+        c2.aggregate = None;
+        c2.agg_field = None;
+        c2.sort = None;
+        return c1 == c2;
+    }
+    false
+}
+
+const GROUNDED_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer in 1 to 2 short plain-text sentences using only the supplied vault records or image. Include concrete details when present, never invent facts, and use no markdown headings or LaTeX markup.\n<|im_end|>\n";
+
+fn title_overlap_words(m: &crate::ground::VaultMatch) -> Vec<String> {
+    let title_words: BTreeSet<String> = normalized_words(&fold_like_index(&m.title))
+        .into_iter()
+        .collect();
+    if title_words.is_empty() {
+        return Vec::new();
+    }
+    m.overlap_words
+        .iter()
+        .filter(|w| {
+            let lw = w.to_ascii_lowercase();
+            title_words
+                .iter()
+                .any(|tw| tw == &lw || fuzzy_word_eq(&lw, tw))
+        })
+        .cloned()
+        .collect()
+}
+
+fn strip_during_phrase(expr: BoolExpr, phrase: &str) -> Option<BoolExpr> {
+    match expr {
+        BoolExpr::During(ref raw) if raw.trim().eq_ignore_ascii_case(phrase) => None,
+        BoolExpr::And(l, r) => match (
+            strip_during_phrase(*l, phrase),
+            strip_during_phrase(*r, phrase),
+        ) {
+            (Some(a), Some(b)) => Some(BoolExpr::And(Box::new(a), Box::new(b))),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        },
+        other => Some(other),
+    }
+}
+
+fn resolve_month_before_from_prev(prev_stmt: &str, today: jiff::civil::Date) -> Option<String> {
+    let lower = prev_stmt.to_ascii_lowercase();
+    let idx = lower.find("during('")?;
+    let rest = &lower[idx + "during('".len()..];
+    let end = rest.find('\'')?;
+    let raw = rest[..end].trim();
+    let prev_ym =
+        |(y, m): (i16, i8)| -> (i16, i8) { if m <= 1 { (y - 1, 12) } else { (y, m - 1) } };
+    let (y, m) = if raw == "this month" {
+        prev_ym((today.year(), today.month()))
+    } else if raw == "last month" {
+        prev_ym(prev_ym((today.year(), today.month())))
+    } else {
+        let mut parts = raw.split_whitespace();
+        let m_tok = parts.next()?;
+        let month = crate::temporal::parse_month_name(m_tok)?;
+        let year = match parts.next().and_then(|s| s.parse::<i16>().ok()) {
+            Some(y) => y,
+            None if month > today.month() => today.year() - 1,
+            None => today.year(),
+        };
+        prev_ym((year, month))
+    };
+    Some(format!("{} {y}", month_name_for_num(m)))
+}
+
+fn rewrite_month_before_filter(
+    expr: BoolExpr,
+    prev_month: &str,
+    prev_is_specific: bool,
+    replaced: &mut bool,
+) -> BoolExpr {
+    match expr {
+        BoolExpr::During(raw) => {
+            let low = raw.trim().to_ascii_lowercase();
+            if low == "month after next" || (prev_is_specific && low == "last month") {
+                *replaced = true;
+                BoolExpr::During(prev_month.to_owned())
+            } else {
+                BoolExpr::During(raw)
+            }
+        }
+        BoolExpr::And(l, r) => BoolExpr::And(
+            Box::new(rewrite_month_before_filter(
+                *l,
+                prev_month,
+                prev_is_specific,
+                replaced,
+            )),
+            Box::new(rewrite_month_before_filter(
+                *r,
+                prev_month,
+                prev_is_specific,
+                replaced,
+            )),
+        ),
+        other => other,
+    }
+}
+
+fn apply_structural_read_upgrades(
+    query: &mut ReadPlan,
+    header: &mut String,
+    user_text: &str,
+    ground_matches: &[crate::ground::VaultMatch],
+    now: &Zoned,
+) {
+    if (query.kind == "transaction" && user_asks_budget_remaining(user_text))
+        || query.kind == "budget"
+    {
+        let month = match query
+            .filters
+            .remove("month")
+            .or_else(|| query.filters.remove("posted"))
+        {
+            Some(SlotValue::Text(p)) if p.len() >= 7 => p[..7].to_owned(),
+            _ => now.date().strftime("%Y-%m").to_string(),
+        };
+        let cat_term = query
+            .filters
+            .remove("category")
+            .or_else(|| query.filters.remove("query"))
+            .and_then(|v| match v {
+                SlotValue::Text(s) => Some(s),
+                _ => None,
+            });
+        let category = ground_matches
+            .iter()
+            .find(|m| m.kind == "category")
+            .map(|m| m.title.clone())
+            .or_else(|| {
+                cat_term.and_then(|t| {
+                    let trimmed = t.trim();
+                    if trimmed.is_empty() {
+                        return None;
+                    }
+                    match centraid_domain::chat_related::related_to(trimmed) {
+                        Some(rel) => match rel.covers {
+                            centraid_domain::chat_related::Covers::Category(slug) => match slug {
+                                "category:food.dining" => Some("Eating out".to_owned()),
+                                "category:food.groceries" => Some("Groceries".to_owned()),
+                                "category:transport.fuel" => Some("Fuel".to_owned()),
+                                "category:transport.transit" => Some("Transport".to_owned()),
+                                "category:utilities.bills" => Some("Utilities".to_owned()),
+                                "category:utilities.phone" => Some("Phone & internet".to_owned()),
+                                "category:shopping.general" => Some("Shopping".to_owned()),
+                                "category:income.pay" => Some("Salary".to_owned()),
+                                "category:health.care" | "category:health" => {
+                                    Some("Health".to_owned())
+                                }
+                                "category:fun.subscriptions" => Some("Subscriptions".to_owned()),
+                                "category:fun.entertainment" | "category:fun" => {
+                                    Some("Entertainment".to_owned())
+                                }
+                                _ => Some(trimmed.to_owned()),
+                            },
+                            _ => Some(trimmed.to_owned()),
+                        },
+                        None => Some(trimmed.to_owned()),
+                    }
+                })
+            });
+        query.kind = "budget".to_owned();
+        query.aggregate = None;
+        query.agg_field = None;
+        query.group_by = None;
+        query.limit = None;
+        query.sort = None;
+        query.filters.clear();
+        query
+            .filters
+            .insert("month".to_owned(), SlotValue::Text(month));
+        if let Some(cat) = category {
+            *header = format!("{cat} budget");
+            query
+                .filters
+                .insert("category".to_owned(), SlotValue::Text(cat));
+        } else {
+            *header = "Budgets".to_owned();
+        }
+        return;
+    }
+    if query.kind == "event" && user_asks_diary(user_text) {
+        query.kind = "note".to_owned();
+        if let Some(start) = query.filters.remove("start") {
+            query.filters.insert("date".to_owned(), start);
+        }
+        if let Some(SlotValue::Text(q)) = query.filters.get("query") {
+            let low = q.trim().to_ascii_lowercase();
+            if matches!(
+                low.as_str(),
+                "diary" | "journal" | "diary entry" | "journal entry"
+            ) {
+                query.filters.remove("query");
+            }
+        }
+        *header = "Diary".to_owned();
+        return;
+    }
+    if query.kind == "task" && user_asks_urgent(user_text) {
+        query.sort = Some("priority".to_owned());
+        query
+            .filters
+            .entry("status".to_owned())
+            .or_insert_with(|| SlotValue::Enum("open".to_owned()));
+        return;
+    }
+    if query.kind == "transaction" && user_asks_most_visited_shop(user_text) {
+        query.aggregate = Some("count".to_owned());
+        query.agg_field = None;
+        query.group_by = Some("title".to_owned());
+        query.limit = Some(1);
+        query.sort = None;
+        return;
+    }
+    if matches!(query.kind.as_str(), "person" | "event")
+        && user_asks_upcoming_birthday(user_text)
+        && !query.filters.contains_key("query")
+        && !query.filters.contains_key("id")
+    {
+        query.kind = "person".to_owned();
+        query.filters.clear();
+        query.sort = Some("birthday_asc".to_owned());
+        query.limit = Some(3);
+        query.aggregate = None;
+        query.agg_field = None;
+        query.group_by = None;
+        *header = "Upcoming birthdays".to_owned();
+    }
+}
+
+fn stage2_grounded_answer(
+    model: &dyn Model,
+    door: &dyn VaultDoor,
+    cards: &[Card],
+    user_text: &str,
+    cancel: CancelFlag,
+) -> Option<String> {
+    if cancel.is_cancelled() {
+        return None;
+    }
+    let mut facts = Vec::new();
+    for card in cards.iter().take(3) {
+        if let Some(body) = door.full_record_text(&card.entity, &card.id) {
+            if card.entity == "person"
+                && !body.contains("Notes:")
+                && !body.contains("Linked notes:")
+            {
+                continue;
+            }
+            if card.entity == "document"
+                && body
+                    .lines()
+                    .all(|l| l.trim().is_empty() || l.starts_with("Folder:"))
+            {
+                continue;
+            }
+            let clean = strip_wiki_links(body.trim());
+            if !clean.is_empty() {
+                facts.push(format!("[{}: {}]\n{clean}", card.entity, card.title));
+            }
+        }
+    }
+    if facts.is_empty() {
+        return None;
+    }
+    let mut dynamic = String::from("<|im_start|>user\nVAULT FACTS:\n");
+    for f in &facts {
+        dynamic.push_str(&escape::vault_text(f));
+        dynamic.push('\n');
+    }
+    dynamic.push_str(&escape::vault_text(user_text));
+    dynamic.push_str(crate::state::ASSISTANT_START);
+    let req = GenerateRequest {
+        static_prefix: GROUNDED_CHAT_PREFIX.to_owned(),
+        dynamic_prompt: dynamic,
+        prompt_head: 0,
+        gbnf_grammar: None,
+        lora_mode: LoraMode::Off,
+        kv_cartridge: model.cartridge_key(GROUNDED_CHAT_PREFIX, LoraMode::Off),
+        vision: None,
+        max_tokens: 128,
+        stop: vec!["<|im_end|>".to_owned()],
+        cancel,
+    };
+    let out = model.generate(&req, &mut |_| {}).ok()?;
+    let cleaned = strip_markdown_noise(&strip_thinking(&out.text));
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() || trimmed.len() > 600 {
+        return None;
+    }
+    let select_prefix = format!("{} ", centraid_domain::chat_dialect::SELECT_KW);
+    if trimmed.starts_with(&select_prefix)
+        || trimmed.starts_with("do(")
+        || trimmed.starts_with("CHAT(")
+        || trimmed.starts_with("CLARIFY(")
+        || trimmed.starts_with("OPEN(")
+        || trimmed.starts_with("EVAL ")
+        || trimmed.starts_with("$1 =")
+    {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+fn asks_about_birthday(user_text: &str) -> bool {
+    let lower = user_text.to_ascii_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has = |targets: &[&str]| words.iter().any(|w| targets.contains(w));
+    has(&["birthday", "bday", "birth", "born", "turn", "turns", "age"])
+        || (has(&["big"]) && has(&["day"]))
+        || words.iter().any(|w| fuzzy_word_eq(w, "birthday"))
+}
+
+fn birthday_person_plan(
+    query: &ReadPlan,
+    matches: &[crate::ground::VaultMatch],
+    _state: &SessionState,
+) -> Option<ReadPlan> {
+    let mut filters = BTreeMap::new();
+    if let Some(person) = query
+        .filters
+        .get("with_person")
+        .or_else(|| query.filters.get("about_person"))
+    {
+        filters.insert("id".to_owned(), person.clone());
+        return Some(ReadPlan {
+            kind: "person".to_owned(),
+            filters,
+            ..Default::default()
+        });
+    }
+    if let Some(SlotValue::Text(raw)) = query.filters.get("query") {
+        let lower = raw.to_ascii_lowercase();
+        if let Some(m) = matches.iter().find(|m| {
+            m.kind == "person"
+                && !m.entity_id.is_empty()
+                && lower.contains(&m.title.to_ascii_lowercase())
+        }) {
+            filters.insert("id".to_owned(), SlotValue::Text(m.entity_id.clone()));
+        } else {
+            let cleaned: String = raw
+                .split_whitespace()
+                .filter(|w| {
+                    let wl = w
+                        .trim_matches(|c: char| !c.is_alphanumeric())
+                        .to_ascii_lowercase();
+                    !wl.is_empty()
+                        && !matches!(wl.as_str(), "birthday" | "bday" | "birth" | "big" | "day")
+                })
+                .map(|w| {
+                    w.strip_suffix("'s")
+                        .or_else(|| w.strip_suffix("’s"))
+                        .unwrap_or(w)
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !cleaned.is_empty() {
+                filters.insert("query".to_owned(), SlotValue::Text(cleaned));
+            }
+        }
+        if !filters.is_empty() {
+            return Some(ReadPlan {
+                kind: "person".to_owned(),
+                filters,
+                ..Default::default()
+            });
+        }
+    }
+    let person = matches
+        .iter()
+        .find(|m| m.kind == "person" && !m.entity_id.is_empty())?;
+    filters.insert("id".to_owned(), SlotValue::Text(person.entity_id.clone()));
+    Some(ReadPlan {
+        kind: "person".to_owned(),
+        filters,
+        ..Default::default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::trim_incomplete_sentence;
+
+    #[test]
+    fn a_dot_that_abbreviates_does_not_end_the_sentence() {
+        let whole = "The plan for the offsite is to meet in the lobby first.";
+        for cut in [" Then ask Mr.", " Then ask Dr. Rao about", " Then see J."] {
+            assert_eq!(
+                trim_incomplete_sentence(&format!("{whole}{cut}")),
+                whole,
+                "{cut}"
+            );
+        }
+        for done in [
+            "The plan is ready and everyone has been told about it. So did I.",
+            "Call the office before you leave for the long weekend. Bye!",
+        ] {
+            assert_eq!(trim_incomplete_sentence(done), done);
+        }
+    }
 }

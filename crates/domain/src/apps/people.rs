@@ -494,6 +494,36 @@ pub const RECONNECT_COUNT: Read<ReconnectCount> = read(
     },
 );
 
+pub const RECONNECT_PEOPLE: Read<(RosterPerson, DerivedContact)> = read(
+    ReadDecl {
+        name: "people.reconnect_people",
+        shape: Shape::PagedList,
+        sql: concat!(
+            "SELECT e.id AS id, e.title AS title, p.role AS role, e.starred_at AS starred_at, \
+                    p.cadence_days AS cadence_days, e.created_at AS created_at, p.last_touch_at AS last_touch, ",
+            contact_dates!(),
+            " FROM entity e INDEXED BY entity_by_title_nocase JOIN person p ON p.id = e.id \
+              WHERE e.kind = 'person' AND e.deleted_at IS NULL AND p.cadence_days > 0 \
+                AND ((e.title COLLATE NOCASE),e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n"
+        ),
+        params: &[
+            param("now", ParamTy::Int),
+            param("now_text", ParamTy::Text),
+            param("today", ParamTy::Day),
+        ],
+        reads: &["person", "event_guest", "edge"],
+        across: &["entity", "event", "txn", "photo"],
+        bound: 200,
+        cursor: &[
+            asc("title", "a"),
+            asc_int("created_at", "b"),
+            asc_id("id", "c"),
+        ],
+    },
+    |row| Ok((RosterPerson::of(row)?, DerivedContact::of(row)?)),
+);
+
 /// Dates with a reminder on whose month-day (`MM-DD`) falls in `[:from_md, :to_md]`, for Touch's
 /// Upcoming; a window across the new year is asked as two ranges.
 pub const UPCOMING_DATES: Read<super::calendar::PersonDateOnDay> = read(
@@ -1112,6 +1142,7 @@ pub const READS: &[ReadDecl] = &[
     DERIVED_CONTACTS.decl,
     DERIVED_CONTACT.decl,
     RECONNECT_COUNT.decl,
+    RECONNECT_PEOPLE.decl,
     UPCOMING_DATES.decl,
     RECENT_TOUCHES.decl,
     TOUCH_BY_ID.decl,

@@ -248,3 +248,139 @@ fn match_expr(
     memo.insert(key, result.iter().copied().collect());
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use centraid_assist::gbnf::compile_gbnf;
+    use centraid_assist::lex::LexedTurn;
+    use centraid_assist::schema::AssistSchema;
+    use centraid_domain::chat_dialect::{eval_expr, select_where};
+
+    use super::gbnf_accepts;
+
+    fn grammar(text: &str) -> String {
+        compile_gbnf(
+            AssistSchema::compiled(),
+            &LexedTurn::extract(text, &[], None),
+            &[],
+            None,
+            &[],
+        )
+    }
+
+    #[test]
+    fn a_typed_month_rejects_every_other_month() {
+        let locked = grammar("rent paid in august 2025");
+        let during = |lit: &str| select_where("*", "transactions", &format!("during('{lit}')"));
+        for lit in ["august", "august 2025"] {
+            assert!(gbnf_accepts(&locked, &during(lit)), "{lit}");
+        }
+        for lit in [
+            "september",
+            "last month",
+            "2025-08",
+            "august 2024",
+            "august 3",
+        ] {
+            assert!(!gbnf_accepts(&locked, &during(lit)), "{lit}");
+        }
+        assert!(gbnf_accepts(&grammar("rent paid"), &during("september")));
+    }
+
+    #[test]
+    fn an_iso_date_needs_a_typed_number_and_the_wall_is_not_offered() {
+        let iso = eval_expr("weekday(date('2027-03-09'))");
+        assert!(!gbnf_accepts(
+            &grammar("what weekday is the deadline"),
+            &iso
+        ));
+        assert!(gbnf_accepts(
+            &grammar("what weekday is march 9"),
+            &eval_expr("weekday(date('march 9'))")
+        ));
+        assert!(gbnf_accepts(&grammar("what weekday is 9 3 2027"), &iso));
+        let any = grammar("open my locker");
+        assert!(!gbnf_accepts(&any, "OPEN(\"locker.wall\")"));
+        assert!(gbnf_accepts(&any, "OPEN(\"locker.create\")"));
+    }
+
+    #[test]
+    fn match_handles_not_integer_limit_and_grounded_years() {
+        use centraid_assist::ground::VaultMatch;
+        let matches = vec![
+            VaultMatch {
+                handle: "@m1".to_owned(),
+                kind: "transaction".to_owned(),
+                entity_id: String::new(),
+                title: "Blue Bottle".to_owned(),
+                detail: "merchant".to_owned(),
+                overlap_words: Vec::new(),
+            },
+            VaultMatch {
+                handle: "@m2".to_owned(),
+                kind: "place".to_owned(),
+                entity_id: String::new(),
+                title: "Mysuru".to_owned(),
+                detail: String::new(),
+                overlap_words: Vec::new(),
+            },
+            VaultMatch {
+                handle: "@m3".to_owned(),
+                kind: "album".to_owned(),
+                entity_id: "0102030405060708090a0b0c0d0e0f01".to_owned(),
+                title: "Goa".to_owned(),
+                detail: String::new(),
+                overlap_words: Vec::new(),
+            },
+        ];
+        let g = compile_gbnf(
+            AssistSchema::compiled(),
+            &LexedTurn::extract("add brunch on new year's day", &[], None),
+            &[],
+            None,
+            &matches,
+        );
+        assert!(gbnf_accepts(
+            &g,
+            &select_where("*", "transactions", "about(@m1)")
+        ));
+        assert!(gbnf_accepts(
+            &g,
+            &select_where("*", "transactions", "NOT about(@m1)")
+        ));
+        assert!(gbnf_accepts(
+            &g,
+            &select_where("*", "photos", "in_album = ref(@m3)")
+        ));
+        assert!(!gbnf_accepts(
+            &g,
+            &select_where("*", "photos", "in_album = ref(@m2)")
+        ));
+        assert!(gbnf_accepts(
+            &g,
+            &select_where("*", "photos", "at_place = ref(@m2)")
+        ));
+        assert!(!gbnf_accepts(
+            &g,
+            &select_where("*", "transactions", "about(@m4)")
+        ));
+        assert!(gbnf_accepts(
+            &g,
+            "do(event.propose(title='Brunch', starts=at('new year')))"
+        ));
+        assert!(!gbnf_accepts(
+            &g,
+            "do(event.propose(title='Brunch', starts=at('1970-01-01')))"
+        ));
+        let g_float = compile_gbnf(
+            AssistSchema::compiled(),
+            &LexedTurn::extract("show top 2.5 notes", &[], None),
+            &[],
+            None,
+            &[],
+        );
+        let notes_q = centraid_domain::chat_dialect::select_cols("*", "notes");
+        assert!(!gbnf_accepts(&g_float, &format!("{notes_q} LIMIT 2.5")));
+        assert!(gbnf_accepts(&g_float, &format!("{notes_q} LIMIT 3")));
+    }
+}

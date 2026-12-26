@@ -160,8 +160,9 @@ pub(super) fn app_words(app: &str) -> String {
 }
 
 /// What the vault knows about a card's item that the title does not say: when a task is due, when
-/// and where an event is. Empty for a kind with nothing to add or an item that is gone.
-pub(super) fn card_detail(b: &mut Build<'_>, kind: &str, id: &str) -> String {
+/// and where an event is. Empty for a kind with nothing to add or an item that is gone. `facts` are
+/// the answer's own, which name the day of a repeating event it means; a saved card has none.
+pub(super) fn card_detail(b: &mut Build<'_>, kind: &str, id: &str, facts: &str) -> String {
     use centraid_domain::apps::{calendar, reminders};
     let args = Args::new().text("id", id);
     match kind {
@@ -185,8 +186,15 @@ pub(super) fn card_detail(b: &mut Build<'_>, kind: &str, id: &str) -> String {
             .run(&calendar::BY_ID, &args)
             .ok()
             .and_then(|page| page.rows.into_iter().next())
-            .map(|event| {
-                let when = event_when(b.door, &event);
+            .map(|mut event| {
+                let placed = event.rule.is_some() && place(&mut event, facts);
+                let when = match event.rule.as_deref() {
+                    Some(rule) if !placed => {
+                        let rule = super::schedule_words::repeat(EN, rule);
+                        with_time(&rule, &event_time(b.door, &event))
+                    }
+                    _ => event_when(b.door, &event),
+                };
                 match event.location.filter(|place| !place.trim().is_empty()) {
                     Some(place) => format!("{when} · {place}"),
                     None => when,
@@ -209,34 +217,68 @@ fn day_and_time(door: &dyn Door, day: &str, time: &str) -> String {
     if day.is_empty() {
         return String::new();
     }
-    let day = crate::kit::civil::short(EN, day, &door.today());
+    with_time(&crate::kit::civil::short(EN, day, &door.today()), time)
+}
+
+fn with_time(day: &str, time: &str) -> String {
     if time.is_empty() {
-        return day;
+        return day.to_owned();
     }
     fill(
         &crate::strings::shared::version_when(EN),
-        &[("day", &day), ("time", time)],
+        &[("day", day), ("time", time)],
     )
 }
 
+fn place(event: &mut centraid_domain::apps::calendar::EventDetail, facts: &str) -> bool {
+    let span = facts.split(' ').next().unwrap_or_default();
+    let (starts, ends) = span
+        .split_once('–')
+        .map_or((span, None), |(starts, ends)| (starts, Some(ends)));
+    let day = starts.get(..10).unwrap_or_default();
+    if crate::kit::civil::epoch_day_of(day).is_none() {
+        return false;
+    }
+    starts.clone_into(&mut event.starts);
+    event.ends = ends.map(str::to_owned);
+    true
+}
+
 fn event_when(door: &dyn Door, event: &centraid_domain::apps::calendar::EventDetail) -> String {
-    let local = |value: &str| {
-        super::calendar::local_wall(door, value, &event.timing).unwrap_or_else(|| value.to_owned())
-    };
-    let start = local(&event.starts);
-    let day = start.get(..10).unwrap_or_default();
+    let start = event_wall(door, event, &event.starts);
+    day_and_time(
+        door,
+        start.get(..10).unwrap_or_default(),
+        &event_time(door, event),
+    )
+}
+
+fn event_wall(
+    door: &dyn Door,
+    event: &centraid_domain::apps::calendar::EventDetail,
+    value: &str,
+) -> String {
+    super::calendar::local_wall(door, value, &event.timing).unwrap_or_else(|| value.to_owned())
+}
+
+fn event_time(door: &dyn Door, event: &centraid_domain::apps::calendar::EventDetail) -> String {
     if event.timing == "all-day" {
-        return day_and_time(door, day, "");
+        return String::new();
     }
     let at = |wall: &str| clock(door, wall.get(11..16).unwrap_or_default());
-    let mut time = at(&start);
-    if let Some(end) = event.ends.as_deref().map(local)
-        && end.get(..10) == Some(day)
-        && !time.is_empty()
-    {
-        time = format!("{time}–{}", at(&end));
+    let start = event_wall(door, event, &event.starts);
+    let time = at(&start);
+    match event.ends.as_deref() {
+        Some(end) if !time.is_empty() => {
+            let end = event_wall(door, event, end);
+            if end.get(..10) == start.get(..10) {
+                format!("{time}–{}", at(&end))
+            } else {
+                time
+            }
+        }
+        _ => time,
     }
-    day_and_time(door, day, &time)
 }
 
 /// A vault item an answer named, as a card in its app's colour.
@@ -265,7 +307,7 @@ pub(crate) fn app_of_kind(kind: &str) -> (&'static str, String) {
     match kind {
         "event" | "calendar" => ("calendar", home_words::app_calendar(EN)),
         "task" | "task_list" | "list" => ("reminders", home_words::app_reminders(EN)),
-        "person" => ("people", home_words::app_people(EN)),
+        "person" | "touch" => ("people", home_words::app_people(EN)),
         "note" | "notebook" => ("notes", home_words::app_notes(EN)),
         "document" | "folder" => ("docs", home_words::app_docs(EN)),
         "photo" | "album" | "place" => ("photos", home_words::app_photos(EN)),
@@ -1171,6 +1213,7 @@ impl RoomScreen for ThreadDetailRoom {
         let mut thread_messages = Vec::new();
         let mut last_question: Option<(&reads::MessageRow, &chat_stored::Parts)> = None;
         let mut last_answer: Option<&reads::MessageRow> = None;
+        let mut last_answer_info: Option<(usize, i64, usize)> = None;
         let mut at_newest = true;
         let rows: Vec<&reads::MessageRow> = self.history.messages.iter().take(visible).collect();
         let mut i = 0;
@@ -1195,6 +1238,8 @@ impl RoomScreen for ThreadDetailRoom {
                         last_question = Some((each, &exchange.parts));
                     } else {
                         last_answer = Some(each);
+                        let cards = exchange.parts.cards.get(&each.ordinal).map_or(0, Vec::len);
+                        last_answer_info = Some((thread_messages.len(), each.ordinal, cards));
                     }
                     thread_messages.push(message);
                 }
@@ -1206,6 +1251,18 @@ impl RoomScreen for ThreadDetailRoom {
                 };
                 continue;
             }
+            if row.role == "user" {
+                last_question = Some((row, &self.history.parts));
+            } else {
+                last_answer = Some(row);
+                let cards = self
+                    .history
+                    .parts
+                    .cards
+                    .get(&row.ordinal)
+                    .map_or(0, Vec::len);
+                last_answer_info = Some((thread_messages.len(), row.ordinal, cards));
+            }
             thread_messages.push(chat_stored::message(
                 b,
                 Some(&mut chat_stored::Reveal {
@@ -1216,11 +1273,6 @@ impl RoomScreen for ThreadDetailRoom {
                 row,
                 &self.history.parts,
             ));
-            if row.role == "user" {
-                last_question = Some((row, &self.history.parts));
-            } else {
-                last_answer = Some(row);
-            }
             at_newest = true;
             i += 1;
         }
@@ -1273,6 +1325,24 @@ impl RoomScreen for ThreadDetailRoom {
             });
         }
 
+        if !live
+            && at_newest
+            && let Some((msg_idx, _ord, shown_cards)) = last_answer_info
+            && let Some((chip_id, label)) = centraid_core::assist::store::stored_show_more_chip(
+                thread.turn_context.as_deref(),
+                shown_cards,
+            )
+            && let Some(msg) = thread_messages.get_mut(msg_idx)
+        {
+            msg.reply_chips.push(blocks::action(
+                &mut b.sel,
+                &format!("stored/{chip_id}/more"),
+                &label,
+                "",
+                Handler::Tag(format!("chat:stored-more:{chip_id}")),
+            ));
+        }
+
         self.revealed
             .retain(|key, _| self.reveal_targets.contains_key(key));
 
@@ -1317,6 +1387,14 @@ impl RoomScreen for ThreadDetailRoom {
         if tag == "chat:earlier" {
             self.pages = self.pages.saturating_add(1);
             return Outcome::default();
+        }
+        if let Some(chip_id) = tag.strip_prefix("chat:stored-more:") {
+            let outcome = self
+                .assist
+                .tap_stored_chip(e.door, &self.id, chip_id)
+                .unwrap_or_default();
+            self.history = ChatHistory::default();
+            return outcome;
         }
         if let Some(card_key) = tag.strip_prefix("chat:reveal:") {
             if let Input::Effect(result) = input {
@@ -1622,5 +1700,6 @@ mod scope_tests {
             Some("money/new".into())
         );
         assert_eq!(assist_route_to_room_key("@screen.unknown"), None);
+        assert_eq!(app_of_kind("touch").0, "people");
     }
 }

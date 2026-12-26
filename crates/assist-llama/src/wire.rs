@@ -15,6 +15,8 @@ pub struct Request {
     pub return_ids: bool,
     pub dynamic_prompt: String,
     #[serde(default)]
+    pub prompt_head: usize,
+    #[serde(default)]
     pub count_only: bool,
     #[serde(default)]
     pub gbnf_grammar: Option<String>,
@@ -56,6 +58,7 @@ impl Request {
         Ok(GenerateRequest {
             static_prefix: self.static_prefix.clone(),
             dynamic_prompt: self.dynamic_prompt.clone(),
+            prompt_head: self.prompt_head,
             gbnf_grammar: self.gbnf_grammar.clone(),
             lora_mode: if self.lora_on {
                 LoraMode::On

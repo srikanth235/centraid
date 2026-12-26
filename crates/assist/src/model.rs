@@ -56,6 +56,8 @@ pub struct VisionInput {
 pub struct GenerateRequest {
     pub static_prefix: String,
     pub dynamic_prompt: String,
+    /// Leading bytes of `dynamic_prompt` that later turns repeat; 0 for none.
+    pub prompt_head: usize,
     pub gbnf_grammar: Option<String>,
     pub lora_mode: LoraMode,
     pub kv_cartridge: Option<KvCartridgeKey>,
@@ -120,7 +122,7 @@ pub trait Model: Send + Sync {
         Ok(None)
     }
 
-    fn warm_prefix(&self, _static_prefix: &str, _lora_mode: LoraMode) {}
+    fn warm_prefix(&self, _static_prefix: &str, _lora_mode: LoraMode, _cancel: &CancelFlag) {}
 
     /// Names the cached prefix for the actual loaded weights and adapter scale.
     fn cartridge_key(&self, _prefix: &str, _mode: LoraMode) -> Option<KvCartridgeKey> {

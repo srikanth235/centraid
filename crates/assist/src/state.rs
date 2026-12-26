@@ -1,11 +1,9 @@
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
 use crate::escape::vault_text;
-use crate::ir::ActCall;
-use crate::manifest::compiled_manifest;
+use crate::exec::ActCall;
 
 pub const SALIENCE_RING_CAP: usize = 8;
 pub const WORKING_SET_ID_CAP: usize = 1_000;
@@ -18,22 +16,7 @@ pub const ASSISTANT_START: &str = "<|im_end|>\n<|im_start|>assistant\n<think>\n\
 
 #[must_use]
 pub fn static_system_prefix() -> &'static str {
-    static PREFIX: OnceLock<String> = OnceLock::new();
-    PREFIX.get_or_init(|| {
-        format!(
-            "<|im_start|>system\n\
-Compile the request to one call using the offered tools and live handles.\n\
-do(op(k=v), op2(id=$1)) writes up to three steps. Omit unknown fields.\n\
-find(kind, k=v) searches (can nest once inside do, calc, or chat). more(@s1) shows the next page.\n\
-calc(find(...)|@s1, sum|avg|count, field) aggregates. chat(), chat(@s1), or chat(find(...)) answers.\n\
-open(\"id\") opens a screen. undo() undoes the last commit. cancel() cancels the pending change.\n\
-Handles: @e(kind) rows, @?(kind) choices, @s sets, $1/$2 step refs, @d dates (@d0 focus), @m money, @n numbers, @p phones, @em emails, @reply last reply. Route Locker to open(\"locker.wall\").\n\
-If EXTRA_TOOLS defines a new or updated op, prefer it over the static catalog.\n\
-{}\n\
-<|im_end|>\n",
-            compiled_manifest().render_static_catalog()
-        )
-    })
+    crate::prompt::render_static_prefix()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +86,33 @@ pub struct RetainedOcr {
     pub lines: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastQuery {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub filters: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agg_field: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnTrace {
+    pub grounded_values: Vec<String>,
+    pub grounded_entities: Vec<String>,
+    pub focus_entity: Option<String>,
+    pub raw_primary_ir: Option<String>,
+    pub primary_prob_bps: Option<u16>,
+    pub raw_alternate_ir: Option<String>,
+    pub selected_ir: Option<String>,
+    pub guard_status: Option<String>,
+    pub executed_query: Option<String>,
+    pub outcome_kind: String,
+    pub failure_reason: Option<String>,
+    pub failure_detail: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnContextCheckpoint {
     pub version: u32,
@@ -112,12 +122,20 @@ pub struct TurnContextCheckpoint {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub visible_ids: Vec<String>,
     pub working_sets: Vec<WorkingSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_page: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus_entity: Option<EntityHandle>,
     pub last_reply: Option<String>,
     pub recent_turns: Vec<RecentTurn>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub last_undo_calls: Vec<ActCall>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_undo_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_query: Option<LastQuery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_stmt: Option<String>,
 }
 
 impl TurnContextCheckpoint {
@@ -143,27 +161,38 @@ impl TurnContextCheckpoint {
             for ent in &mut compact.salience_ring {
                 ent.title = truncate_chars(&ent.title, 24);
             }
+            if let Some(f) = &mut compact.focus_entity {
+                f.title = truncate_chars(&f.title, 24);
+            }
             bytes = serde_json::to_vec(&compact)?;
         }
         while bytes.len() > MAX_CHECKPOINT_BYTES && !compact.recent_turns.is_empty() {
             compact.recent_turns.remove(0);
             bytes = serde_json::to_vec(&compact)?;
         }
-        while bytes.len() > MAX_CHECKPOINT_BYTES && compact.salience_ring.len() > 2 {
+        while bytes.len() > MAX_CHECKPOINT_BYTES && !compact.salience_ring.is_empty() {
             compact.salience_ring.pop();
             bytes = serde_json::to_vec(&compact)?;
         }
+        while bytes.len() > MAX_CHECKPOINT_BYTES && compact.working_sets.len() > 1 {
+            compact.working_sets.remove(0);
+            bytes = serde_json::to_vec(&compact)?;
+        }
         while bytes.len() > MAX_CHECKPOINT_BYTES {
-            if !compact.working_sets.is_empty() {
-                compact.working_sets.remove(0);
-            } else if !compact.salience_ring.is_empty() {
-                compact.salience_ring.pop();
-            } else {
+            if !compact.last_undo_calls.is_empty() || compact.last_undo_summary.is_some() {
                 compact.last_undo_calls.clear();
                 compact.last_undo_summary = None;
+            } else if compact.focus_entity.is_some() {
+                compact.focus_entity = None;
+            } else if compact.last_query.is_some() {
+                compact.last_query = None;
+            } else if !compact.working_sets.is_empty() {
+                compact.working_sets.remove(0);
+            } else {
                 compact.scope_app = None;
                 compact.date_focus = None;
                 compact.last_reply = None;
+                compact.prev_stmt = None;
             }
             bytes = serde_json::to_vec(&compact)?;
         }
@@ -193,6 +222,20 @@ impl TurnContextCheckpoint {
         }
         if self.scope_app.as_deref() == Some("locker") {
             self.scope_app = None;
+        }
+        if self
+            .last_query
+            .as_ref()
+            .is_some_and(|q| q.kind.starts_with("locker"))
+        {
+            self.last_query = None;
+        }
+        if self
+            .focus_entity
+            .as_ref()
+            .is_some_and(|e| e.kind == "locker" || e.kind == "locker_item")
+        {
+            self.focus_entity = None;
         }
         self.salience_ring
             .retain(|e| e.kind != "locker" && e.kind != "locker_item");
@@ -227,15 +270,21 @@ pub struct SessionState {
     pub salience_ring: Vec<EntityHandle>,
     pub visible_ids: Vec<String>,
     pub working_sets: Vec<WorkingSet>,
+    pub active_page: Option<String>,
+    pub focus_entity: Option<EntityHandle>,
     pub pending_proposal: Option<Proposal>,
+    pub pending_ir: Option<String>,
     pub proposal_choices: Vec<crate::result::Chip>,
     pub last_undo_summary: Option<String>,
     pub last_undo_calls: Vec<ActCall>,
     pub last_reply: Option<String>,
+    pub prev_stmt: Option<String>,
     pub recent_turns: Vec<RecentTurn>,
+    pub last_query: Option<LastQuery>,
     pub prev_money: Vec<String>,
     pub ocr_retention: Vec<RetainedOcr>,
     pub turn_count: u32,
+    pub last_trace: Option<TurnTrace>,
 }
 
 impl SessionState {
@@ -252,6 +301,8 @@ impl SessionState {
                 .cloned()
                 .collect(),
             visible_ids: self.visible_ids.clone(),
+            active_page: self.active_page.clone(),
+            focus_entity: self.focus_entity.clone(),
             working_sets: self
                 .working_sets
                 .iter()
@@ -261,8 +312,10 @@ impl SessionState {
                 .cloned()
                 .collect(),
             last_reply: self.last_reply.clone(),
+            prev_stmt: self.prev_stmt.clone(),
             last_undo_calls: self.last_undo_calls.clone(),
             last_undo_summary: self.last_undo_summary.clone(),
+            last_query: self.last_query.clone(),
             recent_turns: self
                 .recent_turns
                 .iter()
@@ -282,27 +335,37 @@ impl SessionState {
         let prev_money = checkpoint
             .last_reply
             .as_deref()
-            .map_or_else(Vec::new, crate::ground::prior_money);
+            .map_or_else(Vec::new, crate::lex::prior_money);
         Self {
             scope_app: checkpoint.scope_app,
             date_focus: checkpoint.date_focus,
             salience_ring: checkpoint.salience_ring,
             visible_ids: checkpoint.visible_ids,
+            active_page: checkpoint.active_page,
+            focus_entity: checkpoint.focus_entity,
             working_sets: checkpoint.working_sets,
             pending_proposal: None,
+            pending_ir: None,
             proposal_choices: Vec::new(),
             last_undo_summary: checkpoint.last_undo_summary,
             last_undo_calls: checkpoint.last_undo_calls,
             last_reply: checkpoint.last_reply,
+            prev_stmt: checkpoint.prev_stmt,
             recent_turns: checkpoint.recent_turns,
+            last_query: checkpoint.last_query,
             prev_money,
             ocr_retention: Vec::new(),
             turn_count: 0,
+            last_trace: None,
         }
     }
 
     pub fn push_salient(&mut self, entity: EntityHandle) {
-        if entity.kind == "locker" || entity.kind == "locker_item" {
+        if entity.kind == "locker"
+            || entity.kind == "locker_item"
+            || entity.kind == "daily_figure"
+            || entity.title.trim().is_empty()
+        {
             return;
         }
         self.salience_ring
@@ -312,12 +375,17 @@ impl SessionState {
         for (idx, item) in self.salience_ring.iter_mut().enumerate() {
             item.handle = format!("@e{}", idx + 1);
         }
+        self.sync_focus_handle();
     }
 
     pub fn set_visible_entities(&mut self, visible: Vec<EntityHandle>) {
         let mut merged = Vec::with_capacity(SALIENCE_RING_CAP);
         for item in visible {
-            if item.kind == "locker" || item.kind == "locker_item" {
+            if item.kind == "locker"
+                || item.kind == "locker_item"
+                || item.kind == "daily_figure"
+                || item.title.trim().is_empty()
+            {
                 continue;
             }
             if !merged
@@ -340,6 +408,23 @@ impl SessionState {
             item.handle = format!("@e{}", idx + 1);
         }
         self.salience_ring = merged;
+        self.sync_focus_handle();
+    }
+
+    fn sync_focus_handle(&mut self) {
+        if let Some(focus) = &mut self.focus_entity {
+            if focus.kind == "daily_figure" || focus.title.trim().is_empty() {
+                self.focus_entity = None;
+                return;
+            }
+            if let Some(live) = self
+                .salience_ring
+                .iter()
+                .find(|e| e.entity_id == focus.entity_id)
+            {
+                focus.handle.clone_from(&live.handle);
+            }
+        }
     }
 
     pub fn register_working_set(&mut self, mut set: WorkingSet) -> String {
@@ -421,7 +506,7 @@ impl SessionState {
         }
         if !assistant.trim().is_empty() {
             self.last_reply = Some(assistant.to_owned());
-            self.prev_money = crate::ground::prior_money(assistant);
+            self.prev_money = crate::lex::prior_money(assistant);
         }
         let min_turn = self.turn_count.saturating_sub(OCR_RETENTION_TURNS - 1);
         self.ocr_retention
@@ -432,7 +517,7 @@ impl SessionState {
         if let Some(turn) = self.recent_turns.last_mut() {
             turn.assistant = truncate_chars(reply, 200);
             self.last_reply = Some(reply.to_owned());
-            self.prev_money = crate::ground::prior_money(reply);
+            self.prev_money = crate::lex::prior_money(reply);
         }
     }
 
@@ -446,6 +531,7 @@ impl SessionState {
             self.push_salient(entity);
         }
         self.pending_proposal = None;
+        self.pending_ir = None;
         self.proposal_choices.clear();
         self.last_undo_calls.clear();
         self.last_undo_summary = Some(truncate_chars(&undo_summary, 120));
@@ -459,12 +545,18 @@ impl SessionState {
     pub fn retract_pending(&mut self) -> bool {
         let had = self.pending_proposal.is_some();
         self.pending_proposal = None;
+        self.pending_ir = None;
         self.proposal_choices.clear();
         had
     }
 
     #[must_use]
     pub fn render_session_state(&self) -> String {
+        self.render_session_state_with_focus(None)
+    }
+
+    #[must_use]
+    pub(crate) fn render_session_state_with_focus(&self, focus_handle: Option<&str>) -> String {
         let mut out = String::new();
         out.push_str("SESSION_STATE:");
         if let Some(scope) = &self.scope_app {
@@ -474,6 +566,14 @@ impl SessionState {
         if let Some(date) = &self.date_focus {
             out.push_str(" @d0=");
             out.push_str(&vault_text(date));
+        }
+        if let Some(handle) = focus_handle {
+            out.push_str(" FOCUS=");
+            out.push_str(&vault_text(handle));
+        }
+        if let Some(lq) = &self.last_query {
+            out.push_str(" LAST_QUERY=");
+            out.push_str(&vault_text(&render_last_query(lq)));
         }
         if let Some(proposal) = &self.pending_proposal {
             let rendered: Vec<String> = proposal.calls.iter().map(render_pending_call).collect();
@@ -539,7 +639,28 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     }
 }
 
+fn render_last_query(lq: &LastQuery) -> String {
+    let mut parts = vec![lq.kind.clone()];
+    for (k, v) in &lq.filters {
+        parts.push(format!(
+            "{k}=\"{}\"",
+            truncate_chars(v, 32).replace('"', "'")
+        ));
+    }
+    let find_str = format!("find({})", parts.join(", "));
+    if let Some(agg) = &lq.aggregate {
+        if let Some(field) = &lq.agg_field {
+            format!("calc({find_str}, {agg}, {field})")
+        } else {
+            format!("calc({find_str}, {agg})")
+        }
+    } else {
+        find_str
+    }
+}
+
 fn render_pending_call(call: &ActCall) -> String {
+    use crate::exec::{Handle, SlotValue};
     if call.slots.is_empty() {
         return call.op.clone();
     }
@@ -548,19 +669,19 @@ fn render_pending_call(call: &ActCall) -> String {
         .iter()
         .filter_map(|(k, v)| {
             let rendered = match v {
-                crate::ir::SlotValue::Text(s) => {
+                SlotValue::Text(s) => {
                     let bounded = truncate_chars(s, 48).replace('"', "'");
                     format!("\"{bounded}\"")
                 }
-                crate::ir::SlotValue::Enum(s) => s.clone(),
-                crate::ir::SlotValue::Bool(b) => b.to_string(),
-                crate::ir::SlotValue::Handle(h) => h.token().into_owned(),
-                crate::ir::SlotValue::HandleList(list) => {
-                    let items: Vec<_> = list.iter().map(crate::ir::Handle::token).collect();
+                SlotValue::Enum(s) => s.clone(),
+                SlotValue::Bool(b) => b.to_string(),
+                SlotValue::Handle(h) => h.as_str(),
+                SlotValue::HandleList(list) => {
+                    let items: Vec<String> = list.iter().map(Handle::as_str).collect();
                     format!("[{}]", items.join(","))
                 }
-                crate::ir::SlotValue::Json(val) => truncate_chars(&val.to_string(), 48),
-                crate::ir::SlotValue::Find(_) => return None,
+                SlotValue::Json(val) => truncate_chars(&val.to_string(), 48),
+                SlotValue::Find(_) => return None,
             };
             Some(format!("{k}={rendered}"))
         })
@@ -628,5 +749,69 @@ mod tests {
         assert_eq!(restored.recent_turns.len(), 2);
         assert!(restored.working_sets[0].entity_ids.is_empty());
         assert_eq!(restored.working_sets[0].total_count, 250);
+    }
+
+    #[test]
+    fn checkpoint_preserves_newest_working_set_and_last_query_when_trimming_to_budget() {
+        let mut state = SessionState::default();
+        for i in 1..=SALIENCE_RING_CAP {
+            state.push_salient(EntityHandle {
+                handle: format!("@e{i}"),
+                kind: "task".to_owned(),
+                entity_id: format!("id_{i}"),
+                title: format!("Long reminder title number {i} for padding budget"),
+                exact: true,
+                last_committed: false,
+                deleted: false,
+            });
+        }
+        state.register_working_set(WorkingSet {
+            handle: "@s1".to_owned(),
+            kind: "task".to_owned(),
+            predicate: "status='open' AND long_filter='older'".to_owned(),
+            sort: "due ASC".to_owned(),
+            total_count: 20,
+            cursor: Some("cursor_older".to_owned()),
+            entity_ids: Vec::new(),
+        });
+        state.register_working_set(WorkingSet {
+            handle: "@s2".to_owned(),
+            kind: "transaction".to_owned(),
+            predicate: "category='groceries' AND posted='2026-12'".to_owned(),
+            sort: "updated_at DESC".to_owned(),
+            total_count: 14,
+            cursor: Some("cursor_newest_txns_with_extra_payload_padding".to_owned()),
+            entity_ids: Vec::new(),
+        });
+        state.last_query = Some(LastQuery {
+            kind: "transaction".to_owned(),
+            filters: BTreeMap::from([
+                ("category".to_owned(), "groceries".to_owned()),
+                ("posted".to_owned(), "2026-12".to_owned()),
+            ]),
+            aggregate: Some("sum".to_owned()),
+            agg_field: Some("amount".to_owned()),
+        });
+        state.record_turn(
+            "How much did I spend on groceries this month?",
+            "Total spending on groceries this month is $120.00 across 14 items.",
+        );
+        state.record_turn(
+            "Show me details for the largest transactions?",
+            "Here are the top grocery transactions for this month.",
+        );
+
+        let bytes = state
+            .to_checkpoint()
+            .to_json_bytes()
+            .expect("serialize checkpoint");
+        assert!(bytes.len() <= MAX_CHECKPOINT_BYTES, "len={}", bytes.len());
+        let restored = TurnContextCheckpoint::from_json_bytes(&bytes).expect("parse");
+        assert!(
+            restored.working_sets.iter().any(|w| w.handle == "@s2"),
+            "newest working set must survive: {:?}",
+            restored.working_sets
+        );
+        assert_eq!(restored.last_query, state.last_query);
     }
 }

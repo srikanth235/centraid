@@ -17,7 +17,7 @@ impl Model for ChatModel {
         on_token: &mut dyn FnMut(&str),
     ) -> Result<GenerateOutput, ModelError> {
         let reply = if _request.gbnf_grammar.is_some() {
-            "chat()"
+            "CHAT()"
         } else {
             "Hello there."
         };
@@ -39,7 +39,7 @@ impl Model for ChatModel {
 }
 
 #[test]
-fn v0_session_saves_turn_context_and_reopens_thread() {
+fn session_saves_turn_context_and_reopens_thread() {
     let sample = common::chat::sample();
     sample.install(Arc::new(ChatModel));
     let session = sample.start("reminders");
@@ -64,8 +64,66 @@ fn v0_session_saves_turn_context_and_reopens_thread() {
     assert_eq!(started.scope_app, "reminders");
 }
 
+/// Proposes a reminder first, then only talks.
+struct ProposesOnce(std::sync::atomic::AtomicBool);
+
+impl Model for ProposesOnce {
+    fn generate(
+        &self,
+        request: &GenerateRequest,
+        on_token: &mut dyn FnMut(&str),
+    ) -> Result<GenerateOutput, ModelError> {
+        if request.gbnf_grammar.is_some() && !self.0.swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Ok(GenerateOutput {
+                text: "do(task.add(title='Buy lemons'))".to_owned(),
+                decision_prob: Some(0.99),
+                tokens_generated: 1,
+            });
+        }
+        ChatModel.generate(request, on_token)
+    }
+
+    fn has_vision(&self) -> bool {
+        true
+    }
+
+    fn has_adapter(&self) -> bool {
+        true
+    }
+}
+
 #[test]
-fn v0_locker_scope_is_rejected_on_start_and_suggest() {
+fn a_new_answer_dismisses_the_waiting_card_and_is_shown() {
+    let sample = common::chat::sample();
+    sample.install(Arc::new(ProposesOnce(false.into())));
+    let session = sample.start("");
+    let answered = |sent: wire::AssistSent| match sent.outcome {
+        Some(wire::assist_sent::Outcome::Answered(answer)) => answer,
+        other => panic!("expected an answer, got {other:?}"),
+    };
+
+    let first = answered(sample.send(session, 1, "add a reminder to buy lemons"));
+    let waiting = first.pending.expect("a card waits");
+
+    let second = answered(sample.send(session, 2, "hello"));
+    assert_eq!(second.text, "Hello there.");
+    assert!(second.pending.is_none());
+
+    let settled = sample
+        .assist(Ask::Confirm(wire::AssistConfirmRequest {
+            session_id: session,
+            pending_id: waiting.pending_id,
+        }))
+        .expect("a late tap is answered");
+    let Some(wire::assist_response::Kind::Settled(settled)) = settled.kind else {
+        panic!("expected Settled, got {:?}", settled.kind);
+    };
+    assert_eq!(settled.outcome(), wire::AssistSettleOutcome::NothingWaiting);
+}
+
+#[test]
+fn session_locker_scope_is_rejected_on_start_and_suggest() {
     let sample = common::chat::sample();
     assert!(
         sample
@@ -120,6 +178,32 @@ fn starters(handle: &centraid_core::Handle) -> Vec<wire::AssistStarter> {
     suggestions.starters
 }
 
+fn tap(handle: &centraid_core::Handle, question: &str) -> wire::assist_sent::Outcome {
+    handle.assist().use_mock_model();
+    let ask = |kind| {
+        centraid_core::assist::answer(handle, &wire::AssistRequest { kind: Some(kind) })
+            .unwrap()
+            .kind
+            .unwrap()
+    };
+    let wire::assist_response::Kind::Started(start) =
+        ask(Ask::Start(wire::AssistStartRequest::default()))
+    else {
+        panic!("expected a new session")
+    };
+    let wire::assist_response::Kind::Sent(sent) = ask(Ask::Send(wire::AssistSendRequest {
+        session_id: start.session_id,
+        turn_id: 1,
+        text: question.to_owned(),
+        tz: "UTC".into(),
+        starter: true,
+        ..Default::default()
+    })) else {
+        panic!("expected a reply")
+    };
+    sent.outcome.unwrap()
+}
+
 /// How many statements the starters ran, counted by the connection.
 fn statements_run(handle: &centraid_core::Handle) -> usize {
     use centraid_vault::rusqlite::trace::{TraceEvent, TraceEventCodes};
@@ -154,11 +238,20 @@ fn an_empty_vault_opens_chat_with_four_general_questions_and_never_locker() {
         assert_eq!(starter.title, starter.question);
         assert!(!starter.meta.is_empty() && !starter.app.is_empty());
         assert_ne!(starter.app, "locker");
+        let answer = tap(&handle, &starter.question);
+        assert!(
+            matches!(&answer, wire::assist_sent::Outcome::Answered(a) if a.pending.is_none()),
+            "{answer:?}"
+        );
     }
     assert!(
         statements_run(&handle) <= 6,
         "bounded statements, however full the vault"
     );
+    assert!(matches!(
+        tap(&handle, "Tell me about a removed event"),
+        wire::assist_sent::Outcome::Refused(_)
+    ));
 }
 
 #[test]
@@ -183,18 +276,28 @@ fn starters_are_what_the_vault_holds_today_then_the_general_questions() {
         "measurement.log",
         serde_json::json!({"day":day,"metric":"sleep_min","value":430}),
     );
+    run(
+        "measurement.log",
+        serde_json::json!({"day":centraid_domain::civil::shift_day(&day, -6).unwrap(),"metric":"sleep_min","value":470}),
+    );
     let account = run(
         "account.add",
         serde_json::json!({"title":"Cash","type":"checking","currency":"USD"}),
     );
     let category = run("category.add", serde_json::json!({"title":"Eating out"}));
-    for (n, amount) in [-1200, -800].into_iter().enumerate() {
-        run(
-            "txn.add",
-            serde_json::json!({"account_id":account["id"],"category_id":category["id"],"posted_on":day,"amount_minor":amount,"title":"Lunch"}),
-        );
-        let _ = n;
-    }
+    let other = run(
+        "category.add",
+        serde_json::json!({"title":"Eating out extras"}),
+    );
+    run(
+        "txn.add",
+        serde_json::json!({"account_id":account["id"],"category_id":category["id"],"posted_on":day,"amount_minor":-1200,"title":"Lunch"}),
+    );
+    run(
+        "txn.add",
+        serde_json::json!({"account_id":account["id"],"posted_on":day,"amount_minor":-1100,"title":"Lunch with extras",
+            "splits":[{"category_id":category["id"], "amount_minor":-800},{"category_id":other["id"], "amount_minor":-300}]}),
+    );
     run(
         "locker.add_item",
         serde_json::json!({"item_id":"01900000-0000-7000-8000-0000000000a1","type":"passport","title":"Passport","fields":[{"label":"Number","kind":"text","value":"X123"}]}),
@@ -216,13 +319,28 @@ fn starters_are_what_the_vault_holds_today_then_the_general_questions() {
     assert_eq!(opened[1].question, "Tell me about Lunch with Ana");
     assert_eq!(
         opened[3].question,
-        "What did I spend on Eating out this month?"
+        "How much did I spend on Eating out this month?"
     );
     assert!(
         statements_run(&handle) <= 6,
         "one bounded statement for each part: {}",
         statements_run(&handle)
     );
+    for (card, expected) in
+        opened
+            .iter()
+            .zip(["Pay rent", "Lunch with Ana", "7 hr 30 min", "20.00"])
+    {
+        let outcome = tap(&handle, &card.question);
+        let wire::assist_sent::Outcome::Answered(answer) = &outcome else {
+            panic!("{outcome:?}")
+        };
+        assert!(answer.pending.is_none());
+        assert!(
+            answer.text.contains(expected) || answer.cards.iter().any(|c| c.title == expected),
+            "{card:?} {answer:?}"
+        );
+    }
 }
 
 #[test]

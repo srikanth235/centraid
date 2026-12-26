@@ -118,6 +118,8 @@ fn is_chat_hidden_field(name: &str, has_id_slot: bool) -> bool {
             | "anchor"
             | "position"
             | "reminders"
+            | "defer_collect"
+            | "limit"
     )
 }
 
@@ -194,6 +196,54 @@ fn infer_action_field(decl: &ActionDecl, field: &centraid_domain::action::Field)
             cue: Some("high(urgent,important)|medium(normal)|low|none".to_owned()),
         };
     }
+    if decl.kind == "workout" && name == "with" {
+        return FieldCard {
+            name: name.to_owned(),
+            field_type: FieldType::EntityRef,
+            required: field.required,
+            cue: None,
+        };
+    }
+    if matches!(decl.kind, "container" | "entity") && name == "parent" {
+        return FieldCard {
+            name: name.to_owned(),
+            field_type: FieldType::EntityRef,
+            required: field.required,
+            cue: None,
+        };
+    }
+    if matches!(decl.kind, "person" | "place") && name == "into" {
+        return FieldCard {
+            name: name.to_owned(),
+            field_type: FieldType::EntityRef,
+            required: field.required,
+            cue: None,
+        };
+    }
+    if decl.kind == "event" && name == "address" {
+        return FieldCard {
+            name: name.to_owned(),
+            field_type: FieldType::Email,
+            required: field.required,
+            cue: None,
+        };
+    }
+    if decl.kind == "workout" && name == "moving_s" {
+        return FieldCard {
+            name: name.to_owned(),
+            field_type: FieldType::Number,
+            required: field.required,
+            cue: Some("duration,minutes".to_owned()),
+        };
+    }
+    if decl.kind == "workout" && name == "distance_m" {
+        return FieldCard {
+            name: name.to_owned(),
+            field_type: FieldType::Number,
+            required: field.required,
+            cue: Some("distance,km,miles".to_owned()),
+        };
+    }
     let cues = enum_cues_for(decl.kind, name);
     let (field_type, cue) = match centraid_domain::action::semantic_type(decl, field) {
         centraid_domain::action::SemanticType::Enum(vals) => {
@@ -244,6 +294,7 @@ fn action_gloss(decl: &ActionDecl, op: &str) -> String {
         "workout.log" => "log physical exercise or workout session".to_owned(),
         "reading.add" => "log health vital or body metric reading".to_owned(),
         "measurement.log" => "log body weight or measurement".to_owned(),
+        "category.delete" | "workout_kind.add" => String::new(),
         _ => match decl.qualifier {
             Some(q) => format!("{} {} ({})", decl.verb.replace('_', " "), decl.kind, q),
             None => format!("{} {}", decl.verb.replace('_', " "), decl.kind),
@@ -254,7 +305,7 @@ fn action_gloss(decl: &ActionDecl, op: &str) -> String {
 fn action_card_from_decl(decl: &ActionDecl, op: String) -> ActionCard {
     let has_id_slot = decl.input.iter().any(|f| !f.minted && f.name == "id");
     let has_ids_slot = decl.input.iter().any(|f| !f.minted && f.name == "ids");
-    let fields: Vec<FieldCard> = decl
+    let mut fields: Vec<FieldCard> = decl
         .input
         .iter()
         .filter(|f| {
@@ -270,6 +321,33 @@ fn action_card_from_decl(decl: &ActionDecl, op: String) -> ActionCard {
             card
         })
         .collect();
+    if matches!(op.as_str(), "event.propose" | "event.edit")
+        && !fields.iter().any(|f| f.name == "duration_min")
+    {
+        fields.push(FieldCard {
+            name: "duration_min".to_owned(),
+            field_type: FieldType::Number,
+            required: false,
+            cue: Some("minutes,duration".to_owned()),
+        });
+    }
+    if op == "note.edit" {
+        fields.retain(|f| f.name != "body");
+        for (name, cue) in [
+            ("append", "add item,put on list,append"),
+            ("remove_item", "remove item,drop from list,cross off"),
+            ("toggle_item", "check off,tick,mark done on list"),
+        ] {
+            if !fields.iter().any(|f| f.name == name) {
+                fields.push(FieldCard {
+                    name: name.to_owned(),
+                    field_type: FieldType::Text,
+                    required: false,
+                    cue: Some(cue.to_owned()),
+                });
+            }
+        }
+    }
 
     let destructive = matches!(decl.confirm, Confirm::Outlined | Confirm::Owner)
         || matches!(decl.inverse, Inverse::None)
@@ -330,11 +408,54 @@ fn read_card_from_kind(kind: &ChatKind) -> ReadCard {
             required: false,
             cue: before_cue,
         });
+        if base == "due" {
+            push_field(FieldCard {
+                name: "due_through".to_owned(),
+                field_type: FieldType::Date,
+                required: false,
+                cue: Some("on or before,through,by".to_owned()),
+            });
+        }
         push_field(FieldCard {
             name: format!("{base}_after"),
             field_type: FieldType::Date,
             required: false,
             cue: Some("after".to_owned()),
+        });
+    }
+    if kind.id == "transaction" {
+        push_field(FieldCard {
+            name: "flow".to_owned(),
+            field_type: FieldType::Enum(vec!["outflow".to_owned(), "inflow".to_owned()]),
+            required: false,
+            cue: Some("outflow(spent,expense)|inflow(income,salary)".to_owned()),
+        });
+        push_field(FieldCard {
+            name: "sort".to_owned(),
+            field_type: FieldType::Enum(vec![
+                "newest".to_owned(),
+                "oldest".to_owned(),
+                "amount_desc".to_owned(),
+                "amount_asc".to_owned(),
+            ]),
+            required: false,
+            cue: Some(
+                "amount_desc(largest,biggest,top,highest)|amount_asc(smallest,lowest)".to_owned(),
+            ),
+        });
+        push_field(FieldCard {
+            name: "limit".to_owned(),
+            field_type: FieldType::Number,
+            required: false,
+            cue: Some("top N,first N".to_owned()),
+        });
+    }
+    if kind.id == "person" {
+        push_field(FieldCard {
+            name: "due_reconnect".to_owned(),
+            field_type: FieldType::Bool,
+            required: false,
+            cue: Some("reconnect,catch up,overdue touch".to_owned()),
         });
     }
     if kind.name_source.0 == "entity" {

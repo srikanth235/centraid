@@ -63,9 +63,9 @@ catalog! {
     plain starter_event_question = ("Tell me about {title}", "Tell me about {title}");
     plain starter_event_meta = ("Today, {time}", "Today, {time}");
     plain starter_sleep_title = ("How did I sleep?", "How did I sleep?");
-    plain starter_sleep_question = ("How did I sleep this week?", "How did I sleep this week?");
+    plain starter_sleep_question = ("How did I sleep over the last 7 nights?", "How did I sleep over the last 7 nights?");
     plain starter_sleep_meta = ("Last 7 nights", "Last 7 nights");
-    plain starter_spent_question = ("What did I spend on {category} this month?", "What did I spend on {category} this month?");
+    plain starter_spent_question = ("How much did I spend on {category} this month?", "How much did I spend on {category} this month?");
     plain starter_spent_meta = ("This month", "This month");
 
     plain said_today = ("today", "today");
