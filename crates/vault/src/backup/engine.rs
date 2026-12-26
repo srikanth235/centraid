@@ -841,17 +841,20 @@ impl<'e, 's> GatewayPass<'e, 's> {
         Ok(true)
     }
 
-    fn choose_blob(&mut self) -> Result<Option<BlobRow>> {
+    fn choose_blobs(&mut self) -> Result<Vec<BlobRow>> {
         self.oldest_turn = self.env.state.library_schedule()?.oldest;
         self.selection_pending = false;
         let gateway = self.gateway()?;
         for tier in 0..=self.max_tier {
-            let mut candidates =
-                self.env
-                    .state
-                    .ready_blobs(tier, tier == 2 && self.oldest_turn, 32)?;
-            let full_page = candidates.len() == 32;
-            for row in candidates.drain(..) {
+            let candidates = self.env.state.ready_blobs(
+                tier,
+                tier == 2 && self.oldest_turn,
+                BUNDLE_MAX_FRAMES as u32,
+            )?;
+            let full_page = candidates.len() == BUNDLE_MAX_FRAMES;
+            let mut selected = Vec::new();
+            let mut bytes = 0;
+            for row in candidates {
                 let class = if tier == 0 {
                     Class::Thumbnails
                 } else {
@@ -879,12 +882,63 @@ impl<'e, 's> GatewayPass<'e, 's> {
                     )?;
                     continue;
                 }
-                return Ok(Some(row));
+                if row.size > sealed::CHUNK_BYTES as u64 {
+                    if selected.is_empty() {
+                        return Ok(vec![row]);
+                    }
+                    continue;
+                }
+                if bytes + row.size > BUNDLE_TARGET_BYTES {
+                    break;
+                }
+                bytes += row.size;
+                selected.push(row);
+            }
+            if !selected.is_empty() {
+                return Ok(selected);
             }
             self.selection_pending |= full_page;
         }
-        Ok(None)
+        Ok(Vec::new())
     }
+
+    fn missing_small_blobs(&mut self, rows: Vec<BlobRow>) -> Result<Vec<BlobRow>> {
+        let names: Vec<_> = rows
+            .iter()
+            .map(|row| sealed::chunk_name(self.env.keys, &row.hash))
+            .collect();
+        let now = i64::try_from(self.env.now_ms).unwrap_or(i64::MAX);
+        self.env.state.transaction(|state| {
+            for (row, name) in rows.iter().zip(&names) {
+                state.note_pending_ingest_name(&format!("store:{}", row.hash), name, now)?;
+            }
+            Ok(())
+        })?;
+        self.stats.exists_calls += 1;
+        let missing = self
+            .store
+            .exists(&names)?
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let mut send = Vec::new();
+        let mut held = Vec::new();
+        for (row, name) in rows.into_iter().zip(names) {
+            if missing.contains(&name) {
+                send.push(row);
+            } else {
+                held.push(row.hash);
+            }
+        }
+        if !held.is_empty() {
+            if !self.refresh_after_ack()? {
+                return Ok(Vec::new());
+            }
+            self.confirm_sources(&held)?;
+            self.stats.there += held.len() as u64;
+        }
+        Ok(send)
+    }
+
     fn begin_blob(&mut self, row: BlobRow) -> Result<BlobUpload> {
         self.pipeline.take();
         self.active.clear();
@@ -992,7 +1046,7 @@ impl<'e, 's> GatewayPass<'e, 's> {
         let hashes = Arc::new(content::ChunkHashes::new(hashes, metadata_memory)?);
         let mut held =
             content::HeldChunks::new(count, self.memory(count.div_ceil(64) as usize * 8)?)?;
-        if known {
+        if known && row.size > sealed::CHUNK_BYTES as u64 {
             for (batch_index, batch) in hashes.values().chunks(NAMES_PER_CALL).enumerate() {
                 let names = batch
                     .iter()
@@ -1186,31 +1240,32 @@ impl<'e, 's> GatewayPass<'e, 's> {
                 return Ok(self.stop.clone().map_or(Step::Worked, Step::Stopped));
             }
         }
-        self.confirm_source(&upload.row.hash, true)?;
+        if self.refresh_after_ack()? {
+            self.confirm_sources(&[upload.row.hash])?;
+        }
         Ok(Step::Worked)
     }
 
-    fn confirm_source(&mut self, hash: &PlaintextHash, refresh: bool) -> Result<()> {
-        if refresh && !self.refresh_after_ack()? {
-            return Ok(());
-        }
+    fn confirm_sources(&self, hashes: &[PlaintextHash]) -> Result<()> {
+        let incarnation = self
+            .incarnation
+            .as_ref()
+            .ok_or_else(|| invariant("a blob acknowledgement has no gateway incarnation"))?;
         self.env.state.transaction(|state| {
-            let incarnation = self
-                .incarnation
-                .as_ref()
-                .ok_or_else(|| invariant("a blob acknowledgement has no gateway incarnation"))?;
-            if !state.mark_blob_confirmed_at_incarnation(&self.id, incarnation, hash)? {
-                return Ok(());
-            }
-            let source_key = format!("store:{hash}");
-            state.remove_partial_ingest(&source_key)?;
             let writes = state.applied_vault_writes()?;
-            state.commit_pending_ingest(&source_key, writes)?;
-            if state
+            let acknowledged = state
                 .gateway(&self.id)?
-                .is_some_and(|gateway| gateway.acked_writes >= writes)
-            {
-                state.clear_pending_ingest_names(&source_key)?;
+                .is_some_and(|gateway| gateway.acked_writes >= writes);
+            for hash in hashes {
+                if !state.mark_blob_confirmed_at_incarnation(&self.id, incarnation, hash)? {
+                    continue;
+                }
+                let source_key = format!("store:{hash}");
+                state.remove_partial_ingest(&source_key)?;
+                state.commit_pending_ingest(&source_key, writes)?;
+                if acknowledged {
+                    state.clear_pending_ingest_names(&source_key)?;
+                }
             }
             Ok(())
         })
@@ -1222,7 +1277,8 @@ impl<'e, 's> GatewayPass<'e, 's> {
         {
             return Ok(self.stop.clone().map_or(Step::Restarted, Step::Stopped));
         }
-        let Some(first) = self.choose_blob()? else {
+        let mut candidates = self.choose_blobs()?;
+        let Some(first) = candidates.first() else {
             if self.selection_pending {
                 return Ok(Step::Worked);
             }
@@ -1232,33 +1288,12 @@ impl<'e, 's> GatewayPass<'e, 's> {
         };
         self.last_media_tier = Some(first.tier);
         let small = first.size <= sealed::CHUNK_BYTES as u64;
-        let candidates = if small {
-            let mut candidates =
-                self.env
-                    .state
-                    .ready_blobs(first.tier, first.tier == 2 && self.oldest_turn, 32)?;
-            let gateway = self.gateway()?;
-            candidates.retain(|row| {
-                row.size <= sealed::CHUNK_BYTES as u64
-                    && self
-                        .env
-                        .policy
-                        .wait_reason(
-                            if row.tier == 0 {
-                                Class::Thumbnails
-                            } else {
-                                Class::Originals
-                            },
-                            row.forbid_metered,
-                            self.store.is_relayed(),
-                            gateway.relay_custom,
-                        )
-                        .is_none()
-            });
-            candidates
-        } else {
-            vec![first]
-        };
+        if small {
+            candidates = self.missing_small_blobs(candidates)?;
+            if candidates.is_empty() {
+                return Ok(self.stop.clone().map_or(Step::Worked, Step::Stopped));
+            }
+        }
         let mut frames = Vec::new();
         let mut prepared = Vec::new();
         let mut checkpoints = Vec::new();
@@ -1323,13 +1358,17 @@ impl<'e, 's> GatewayPass<'e, 's> {
                     break;
                 }
                 let name = sealed::chunk_name(self.env.keys, &chunk.hash);
-                self.env.state.note_pending_ingest_name(
-                    &format!("store:{}", hash),
-                    &name,
-                    i64::try_from(self.env.now_ms).unwrap_or(i64::MAX),
-                )?;
-                self.stats.exists_calls += 1;
-                let missing = !self.store.exists(&[name])?.is_empty();
+                let missing = if small {
+                    true
+                } else {
+                    self.env.state.note_pending_ingest_name(
+                        &format!("store:{}", hash),
+                        &name,
+                        i64::try_from(self.env.now_ms).unwrap_or(i64::MAX),
+                    )?;
+                    self.stats.exists_calls += 1;
+                    !self.store.exists(&[name])?.is_empty()
+                };
                 let content::pipeline::PreparedChunk {
                     bytes,
                     frontier,
@@ -1384,6 +1423,7 @@ impl<'e, 's> GatewayPass<'e, 's> {
         }
         drop(frames);
         self.advance_quantum(self.last_media_tier.unwrap_or(1), payload)?;
+        let mut confirmed = Vec::new();
         for upload in prepared {
             let count = content::chunk_count(upload.row.size).max(1);
             if !upload.known && upload.hashes.bytes() > 128 * 1024 {
@@ -1391,10 +1431,13 @@ impl<'e, 's> GatewayPass<'e, 's> {
             }
             self.remember_partial(&upload)?;
             if upload.next == count && upload.row.size <= sealed::CHUNK_BYTES as u64 {
-                self.confirm_source(&upload.row.hash, false)?;
+                confirmed.push(upload.row.hash);
             } else {
                 self.active.insert(upload.row.hash, upload);
             }
+        }
+        if !confirmed.is_empty() {
+            self.confirm_sources(&confirmed)?;
         }
         Ok(Step::Worked)
     }

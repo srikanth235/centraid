@@ -6,6 +6,7 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_blobs::{ByteStore, ContentHash};
 use centraid_media::sealed::{self, BackupKeys, Name, PlaintextHash};
 use centraid_vault::backup::content::{MemoryBudget, SEAL_RESERVATION_BYTES};
+use centraid_vault::backup::engine::{BUNDLE_MAX_FRAMES, BUNDLE_TARGET_BYTES};
 use centraid_vault::backup::state::{
     BlobRow, DeviceState, EXCLUDED_UNASKED_PAGE, LocalBytes, LocalSource,
 };
@@ -226,7 +227,7 @@ fn have_local(state: &DeviceState, bytes: &ByteStore, hash: &PlaintextHash) -> R
         })?
         .is_some();
     if in_store {
-        remember_local(state, *hash)?;
+        state.put_local(&local_copy(*hash)).map_err(plane_error)?;
         return Ok(true);
     }
     Ok(state
@@ -235,15 +236,13 @@ fn have_local(state: &DeviceState, bytes: &ByteStore, hash: &PlaintextHash) -> R
         .is_some_and(|local| local.source == LocalSource::Os))
 }
 
-fn remember_local(state: &DeviceState, hash: PlaintextHash) -> Result<()> {
-    state
-        .put_local(&LocalBytes {
-            hash,
-            source: LocalSource::Store,
-            os_ref: None,
-            edited: false,
-        })
-        .map_err(plane_error)
+fn local_copy(hash: PlaintextHash) -> LocalBytes {
+    LocalBytes {
+        hash,
+        source: LocalSource::Store,
+        os_ref: None,
+        edited: false,
+    }
 }
 
 pub(crate) fn found_again(state: &DeviceState, hash: &PlaintextHash) -> Result<()> {
@@ -252,24 +251,28 @@ pub(crate) fn found_again(state: &DeviceState, hash: &PlaintextHash) -> Result<(
         .map_err(plane_error)?
         .is_some_and(|row| row.source_kind == 2)
     {
-        remember_local(state, *hash)?;
+        state.put_local(&local_copy(*hash)).map_err(plane_error)?;
     }
     Ok(())
 }
 
 fn remember_restored(state: &DeviceState, hash: PlaintextHash) -> Result<()> {
     state
-        .mark_blob_confirmed(&hash, true)
-        .map_err(plane_error)?;
-    remember_local(state, hash)?;
-    state.finish_restore_blob(&hash).map_err(plane_error)
+        .transaction(|state| {
+            state.mark_blob_confirmed(&hash, true)?;
+            state.put_local(&local_copy(hash))?;
+            state.finish_restore_blob(&hash)
+        })
+        .map_err(plane_error)
 }
 
 fn unavailable_restore(state: &DeviceState, hash: &PlaintextHash) -> Result<()> {
     state
-        .mark_blob_confirmed(hash, false)
-        .map_err(plane_error)?;
-    state.finish_restore_blob(hash).map_err(plane_error)
+        .transaction(|state| {
+            state.mark_blob_confirmed(hash, false)?;
+            state.finish_restore_blob(hash)
+        })
+        .map_err(plane_error)
 }
 
 fn announce_arrival(handle: &Handle, hash: &PlaintextHash) -> Result<()> {
@@ -304,30 +307,51 @@ fn store_plain(bytes: &ByteStore, hash: &PlaintextHash, plain: &[u8]) -> Result<
     Ok(stored.hash.as_bytes() == hash.as_bytes())
 }
 
-struct PreviewFetch {
+fn can_batch(bytes: &ByteStore, row: &BlobRow) -> Result<bool> {
+    if row.size > sealed::CHUNK_BYTES as u64 {
+        return Ok(false);
+    }
+    let partial = bytes
+        .recovery_path(ContentHash::from_bytes(*row.hash.as_bytes()))
+        .map_err(|error| CoreError::Invariant {
+            context: format!("looking for a partial file: {error}"),
+        })?;
+    Ok(!partial
+        .try_exists()
+        .map_err(|error| plane_error(error.into()))?)
+}
+
+#[derive(Default)]
+struct BatchFetch {
     landed: Vec<PlaintextHash>,
     interrupted: bool,
 }
 
-fn fetch_previews(
+fn fetch_single_chunks(
     store: &dyn Store,
     keys: &BackupKeys,
     state: &DeviceState,
     bytes: &ByteStore,
     batch: &[&BlobRow],
     cancellation: &Option<crate::handle::Cancellation>,
-) -> Result<PreviewFetch> {
-    let _memory = MemoryBudget::acquire(SEAL_RESERVATION_BYTES).map_err(plane_error)?;
+    out_of_time: &dyn Fn() -> bool,
+) -> Result<BatchFetch> {
+    let _memory = MemoryBudget::acquire(2 * sealed::MAX_OBJECT_BYTES).map_err(plane_error)?;
+    let mut names = Vec::with_capacity(batch.len());
     let mut by_name = BTreeMap::new();
     for row in batch {
-        by_name.insert(sealed::chunk_name(keys, &row.hash), *row);
+        let name = sealed::chunk_name(keys, &row.hash);
+        names.push(name);
+        by_name.insert(name, *row);
     }
-    let names: Vec<_> = by_name.keys().copied().collect();
     let mut landed = Vec::new();
     let mut failure = None;
+    if out_of_time() {
+        return Ok(BatchFetch::default());
+    }
     let response = store.get_many(&names, &mut |name, object| {
         let Some(row) = by_name.remove(name) else {
-            return Err(std::io::Error::other("unasked preview"));
+            return Err(std::io::Error::other("unasked file"));
         };
         let keep = (|| -> Result<bool> {
             let plain = match sealed::open_blob_chunk(keys, &row.hash, object) {
@@ -350,7 +374,7 @@ fn fetch_previews(
             Ok(false) => {}
             Err(error) => {
                 failure = Some(error);
-                return Err(std::io::Error::other("keeping preview failed"));
+                return Err(std::io::Error::other("keeping fetched file failed"));
             }
         }
         Ok(())
@@ -370,9 +394,12 @@ fn fetch_previews(
         }
         Err(error @ StoreError::Moved { .. }) => return Err(store_error(error)),
         Err(StoreError::Damaged(_) | StoreError::Missing(_)) => {
-            for row in by_name.into_values() {
+            for row in names.iter().filter_map(|name| by_name.get(name)) {
                 if let Some(stop) = cancellation {
                     stop.check()?;
+                }
+                if out_of_time() {
+                    break;
                 }
                 match assemble_into(store, keys, &row.hash, row.size, bytes)? {
                     Assembled::Landed(_) => {
@@ -383,7 +410,7 @@ fn fetch_previews(
                         unavailable_restore(state, &row.hash)?;
                     }
                     Assembled::Unreachable | Assembled::Untrusted => {
-                        return Ok(PreviewFetch {
+                        return Ok(BatchFetch {
                             landed,
                             interrupted: true,
                         });
@@ -392,13 +419,13 @@ fn fetch_previews(
             }
         }
         Err(_) => {
-            return Ok(PreviewFetch {
+            return Ok(BatchFetch {
                 landed,
                 interrupted: true,
             });
         }
     }
-    Ok(PreviewFetch {
+    Ok(BatchFetch {
         landed,
         interrupted: false,
     })
@@ -440,95 +467,73 @@ pub(crate) fn bring_originals(
     let mut store =
         GatewayStore::for_gateway(&gateway, *token, keyring.vault.identity.signing(), runtime)?;
     store.set_cancellation(cancellation.clone());
-    let mut advanced = false;
-    let mut interrupted = false;
-    let mut previews = Vec::new();
-    let mut preview_bytes = 0_u64;
-    for row in &page {
+    let mut remaining = page.iter().peekable();
+    while let Some(row) = remaining.next() {
         if let Some(stop) = &cancellation {
             stop.check()?;
         }
         if out_of_time() {
-            break;
+            return Ok(true);
         }
-        if !(previews.is_empty() || row.tier == 0 && row.size <= sealed::CHUNK_BYTES as u64) {
-            let fetched = fetch_previews(
+        if have_local(&state, bytes, &row.hash)? {
+            state.finish_restore_blob(&row.hash).map_err(plane_error)?;
+            continue;
+        }
+        if can_batch(bytes, row)? {
+            let mut group = vec![row];
+            let mut size = row.size;
+            while let Some(&next) = remaining.peek() {
+                if out_of_time() {
+                    return Ok(true);
+                }
+                if next.tier != row.tier
+                    || group.len() >= BUNDLE_MAX_FRAMES
+                    || next.size > BUNDLE_TARGET_BYTES - size
+                    || !can_batch(bytes, next)?
+                {
+                    break;
+                }
+                if let Some(stop) = &cancellation {
+                    stop.check()?;
+                }
+                let _ = remaining.next();
+                if have_local(&state, bytes, &next.hash)? {
+                    state.finish_restore_blob(&next.hash).map_err(plane_error)?;
+                    continue;
+                }
+                group.push(next);
+                size += next.size;
+            }
+            let fetched = fetch_single_chunks(
                 &store,
                 &keyring.backup,
                 &state,
                 bytes,
-                &previews,
+                &group,
                 &cancellation,
+                out_of_time,
             )?;
             announce_arrivals(handle, &fetched.landed)?;
-            advanced |= !fetched.landed.is_empty() || !fetched.interrupted;
-            previews.clear();
-            preview_bytes = 0;
             if fetched.interrupted {
-                interrupted = true;
-                break;
+                return Ok(false);
             }
-        }
-        if have_local(&state, bytes, &row.hash)? {
-            state.finish_restore_blob(&row.hash).map_err(plane_error)?;
-            advanced = true;
             continue;
         }
-        if row.tier == 0 && row.size <= sealed::CHUNK_BYTES as u64 {
-            if !previews.is_empty()
-                && (previews.len() >= 32 || preview_bytes + row.size > 8 * 1024 * 1024)
-            {
-                let fetched = fetch_previews(
-                    &store,
-                    &keyring.backup,
-                    &state,
-                    bytes,
-                    &previews,
-                    &cancellation,
-                )?;
-                announce_arrivals(handle, &fetched.landed)?;
-                advanced |= !fetched.landed.is_empty() || !fetched.interrupted;
-                previews.clear();
-                preview_bytes = 0;
-                if fetched.interrupted {
-                    interrupted = true;
-                    break;
-                }
-            }
-            previews.push(row);
-            preview_bytes += row.size;
-            continue;
+        if out_of_time() {
+            return Ok(true);
         }
         match assemble_into(&store, &keyring.backup, &row.hash, row.size, bytes)? {
             Assembled::Landed(_) => {
                 remember_restored(&state, row.hash)?;
                 announce_arrival(handle, &row.hash)?;
-                advanced = true;
             }
             Assembled::Missing | Assembled::Damaged => {
                 unavailable_restore(&state, &row.hash)?;
-                advanced = true;
             }
-            Assembled::Unreachable | Assembled::Untrusted => {
-                interrupted = true;
-                break;
-            }
+            Assembled::Unreachable | Assembled::Untrusted => return Ok(false),
         }
     }
-    if !previews.is_empty() && !out_of_time() {
-        let fetched = fetch_previews(
-            &store,
-            &keyring.backup,
-            &state,
-            bytes,
-            &previews,
-            &cancellation,
-        )?;
-        announce_arrivals(handle, &fetched.landed)?;
-        advanced |= !fetched.landed.is_empty() || !fetched.interrupted;
-        interrupted |= fetched.interrupted;
-    }
-    Ok(advanced && !interrupted && !batch(1)?.is_empty())
+    Ok(!batch(1)?.is_empty())
 }
 
 pub(crate) fn ask_about_excluded(
@@ -599,6 +604,66 @@ mod tests {
             frames.push(Outgoing::of(object.name, object.object));
         }
         (plain.len() as u64, frames)
+    }
+
+    #[test]
+    fn a_single_chunk_batch_keeps_only_verified_files_and_resumes_after_the_deadline() {
+        use centraid_vault::backup::state::commits_on_this_thread;
+
+        let dir = tempfile::tempdir().expect("phone");
+        let bytes = ByteStore::open(dir.path().join("bytes")).expect("store");
+        let state = DeviceState::open(dir.path().join("vault.state.db")).expect("ledger");
+        let keys = centraid_vault::backup::naming::keys_from_root(&[8; 32], &[42; 32]);
+        let store = MemoryStore::new("desk");
+        let whole = vec![7; sealed::CHUNK_BYTES];
+        let damaged = b"damaged file";
+        let absent = b"absent file";
+        let mut frames = Vec::new();
+        for data in [whole.as_slice(), damaged, absent] {
+            let hash = PlaintextHash::of(data);
+            state
+                .mark_blob_uploaded(&hash, data.len() as u64)
+                .expect("receipt");
+            if data != absent {
+                let chunk = sealed::seal_blob_chunk(&keys, data).expect("chunk");
+                frames.push(Outgoing::of(chunk.name, chunk.object));
+            }
+        }
+        store.bundle(&frames).expect("uploaded");
+        assert!(store.flip_bit(&frames[1].name));
+        state.mark_restore_sources().expect("new phone");
+        let pending = || {
+            state
+                .eligible_restore_blobs(true, true, 32)
+                .expect("pending files")
+        };
+        let page = pending();
+        assert_eq!(page.len(), 3);
+        assert!(
+            page.iter()
+                .all(|row| can_batch(&bytes, row).expect("single chunk"))
+        );
+        let batch = page.iter().collect::<Vec<_>>();
+        let fetch = |expired: bool| {
+            fetch_single_chunks(&store, &keys, &state, &bytes, &batch, &None, &|| expired)
+                .expect("batch")
+        };
+        assert!(fetch(true).landed.is_empty());
+        assert_eq!(store.fetches(), 0);
+        assert_eq!(pending(), page);
+        let commits = commits_on_this_thread();
+        let fetched = fetch(false);
+        assert!(!fetched.interrupted);
+        assert_eq!(fetched.landed, [PlaintextHash::of(&whole)]);
+        assert_eq!(store.fetches(), 1);
+        assert_eq!(commits_on_this_thread() - commits, 3);
+        assert!(pending().is_empty());
+        for row in page {
+            let present = row.hash == PlaintextHash::of(&whole);
+            assert_eq!(state.blob_confirmed(&row.hash).expect("receipt"), present);
+            assert_eq!(state.local(&row.hash).expect("locator").is_some(), present);
+        }
+        assert_eq!(bytes.hashes().expect("files").len(), 1);
     }
 
     #[test]
