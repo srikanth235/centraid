@@ -265,3 +265,30 @@ fn a_tag_on_more_items_than_one_command_takes_is_removed_with_one_undo() {
     let page = rendered(&open(&handle, &format!("notes/tag/{again}")));
     assert!(page.contains(&format!("{total} items in 1 app")), "{page}");
 }
+
+#[test]
+fn a_chip_in_the_note_editor_names_the_note_that_back_reopens() {
+    let world = world();
+    let note = format!("notes/note/{}", world.note);
+    open(&world.handle, "notes");
+    let editor = push(&world.handle, &note);
+    let tag = last(send(
+        &world.handle,
+        &editor,
+        tap(&format!("tag-field/{}", world.tag)),
+    ));
+    let back = tag
+        .room
+        .as_ref()
+        .unwrap()
+        .header
+        .as_ref()
+        .unwrap()
+        .back
+        .as_ref()
+        .unwrap();
+    assert_eq!(back.label, "Lisbon plans");
+    let returned = last(send(&world.handle, &tag, tap(&back.selector_id)));
+    assert_eq!(returned.instance, editor.instance);
+    assert_eq!(returned.room.unwrap().key, note);
+}

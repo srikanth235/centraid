@@ -427,6 +427,7 @@ impl Rooms {
             .and_then(|room| room.header.as_ref())
             .map(|header| header.title.trim().to_owned())
             .filter(|title| !title.is_empty())
+            .or_else(|| beneath.and_then(super::notes::editor_back_title))
             .or_else(|| {
                 beneath
                     .filter(|room| room.key == super::first::WELCOME)
