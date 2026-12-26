@@ -46,6 +46,8 @@ pub struct Show {
     finished: bool,
     /// The owner check; no passcode refuses (the words are the vault's key).
     gate: OwnerGate,
+    check_effect_id: Option<u64>,
+    at_passcode_screen: bool,
     /// The claim of a saved copy is being recorded; the screen closes once it is.
     saving: bool,
     words: Vec<String>,
@@ -91,6 +93,8 @@ impl Show {
             phase: Phase::Ask,
             finished: false,
             gate: OwnerGate::default(),
+            check_effect_id: None,
+            at_passcode_screen: false,
             saving: false,
             words: Vec::new(),
             seed_held: false,
@@ -111,6 +115,7 @@ impl Show {
 
     fn ask(&mut self, locale: Locale) -> Vec<wire::Effect> {
         self.failure = None;
+        self.check_effect_id = None;
         self.gate.begin(locale, Leaving::Reveal)
     }
 
@@ -200,6 +205,9 @@ impl Show {
 
     fn checked(&mut self, result: &wire::EffectResult, ctx: &Ctx) -> Vec<wire::Effect> {
         use wire::effect_result::Outcome;
+        if self.check_effect_id != Some(result.effect_id) {
+            return Vec::new();
+        }
         let checked = match &result.outcome {
             Some(Outcome::OwnerChecked(checked)) => *checked,
             Some(Outcome::Failed(_)) => wire::OwnerChecked {
@@ -213,7 +221,11 @@ impl Show {
             // THE WORDS ARE READ ONLY AFTER THE PHONE SAID IT IS ITS OWNER.
             Some(Answer::Passed | Answer::PassedUnprotected(_)) => {
                 self.phase = Phase::Loading;
-                self.begin(Job::reload(), ctx)
+                if self.at_passcode_screen {
+                    Vec::new()
+                } else {
+                    self.begin(Job::reload(), ctx)
+                }
             }
             // A CANCELLED CHECK IS A NO: the explanation it came from stays, with
             // why the key is still hidden and the key to ask again.
@@ -401,6 +413,12 @@ impl Show {
 }
 
 impl Screen for Show {
+    fn effects_numbered(&mut self, ids: &[Option<u64>]) {
+        if self.gate.asking() && self.check_effect_id.is_none() {
+            self.check_effect_id = ids.first().copied().flatten();
+        }
+    }
+
     fn update(&mut self, event: wire::ScreenEvent, ctx: &Ctx) -> Vec<wire::Effect> {
         if self.finished {
             return Vec::new();
@@ -434,13 +452,27 @@ impl Screen for Show {
                     None => Vec::new(),
                 }
             }
+            Some(E::Lifecycle(lifecycle)) if lifecycle.foreground => {
+                if std::mem::take(&mut self.at_passcode_screen) && self.phase == Phase::Loading {
+                    return self.begin(Job::reload(), ctx);
+                }
+                Vec::new()
+            }
+            Some(E::Lifecycle(lifecycle))
+                if self.gate.asking()
+                    && lifecycle.owner_check_effect_id != 0
+                    && self.check_effect_id == Some(lifecycle.owner_check_effect_id) =>
+            {
+                self.at_passcode_screen = true;
+                Vec::new()
+            }
             // THE WORDS ARE DROPPED the moment the app leaves the foreground.
-            Some(E::Lifecycle(lifecycle)) if !lifecycle.foreground && self.filing => {
+            Some(E::Lifecycle(_)) if self.filing => {
                 self.words.clear();
                 self.phase = Phase::Loading;
                 Vec::new()
             }
-            Some(E::Lifecycle(lifecycle)) if !lifecycle.foreground => {
+            Some(E::Lifecycle(_)) => {
                 self.close();
                 self.gate.cancel()
             }

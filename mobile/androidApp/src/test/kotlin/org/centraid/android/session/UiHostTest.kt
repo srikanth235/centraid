@@ -3,6 +3,7 @@ package org.centraid.android.session
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
 import org.centraid.android.session.AppSession.Presence.HandedOff
 import org.centraid.android.session.AppSession.Presence.Front
 import org.centraid.android.session.AppSession.Presence.Back
@@ -32,13 +33,44 @@ import org.junit.Test
 
 class UiHostTest {
     @Test
-    fun onlyTheLockedWallCanHandOffToTheSystemPasscodeScreen() {
+    fun onlyTheLockedWallCanKeepRoomsOpenForItsOwnPasscode() {
         val wall = Room(secure = true, ready = RoomReady(blocks = listOf(RoomBlock(wall = RoomWall()))))
-        assertTrue(AppSession.credentialHandoff(wall, confirming = true))
-        assertEquals(false, AppSession.credentialHandoff(wall, confirming = false))
-        assertEquals(false, AppSession.credentialHandoff(wall.copy(ready = RoomReady()), confirming = true))
-        assertEquals(false, AppSession.credentialHandoff(wall.copy(secure = false), confirming = true))
-        assertEquals(false, AppSession.credentialHandoff(null, confirming = true))
+        val roomPrompt = OwnerPrompt.Passcode(0L)
+        assertEquals(HandedOff, AppSession.onStop(wall, roomPrompt))
+        assertEquals(Back(), AppSession.onStop(wall, null))
+        assertEquals(Back(), AppSession.onStop(wall.copy(ready = RoomReady()), roomPrompt))
+        assertEquals(Back(), AppSession.onStop(wall.copy(secure = false), roomPrompt))
+        assertEquals(Back(), AppSession.onStop(null, roomPrompt))
+        assertEquals(Back(19L), AppSession.onStop(wall, OwnerPrompt.Passcode(19L)))
+    }
+
+    @Test
+    fun theScreenPasscodeSurvivesOnlyItsOwnStopAndStillBackgroundsRooms() = runTest {
+        val steps = mutableListOf<Pair<Boolean, Long>>()
+        val presence = AppSession.PresenceSteps({ rooms, id -> steps += rooms to id }, {})
+        val stopped = AppSession.onStop(null, OwnerPrompt.Passcode(23L))
+        presence.move(stopped)
+        presence.move(stopped)
+        presence.move(Front)
+        presence.move(AppSession.onStop(null, null))
+        assertEquals(listOf(true to 23L, true to 0L), steps)
+    }
+
+    @Test
+    fun aQuickPasscodeResultWaitsForTheQueuedStopEvenIfRoomsAreBusy() = runTest {
+        val busy = CompletableDeferred<Unit>()
+        val presence = AppSession.PresenceSteps({ _, _ -> busy.await() }, {})
+        val passcode = OwnerPrompt.Passcode(7L)
+        val stop = AppSession.onStop(null, passcode)
+        val delivery = async { presence.move(stop) }
+        val answer = async { passcode.stop?.await() }
+        runCurrent()
+        assertEquals(false, answer.isCompleted)
+        busy.complete(Unit)
+        delivery.await()
+        answer.await()
+        presence.move(AppSession.onStop(null, passcode))
+        assertEquals(true, passcode.stop?.isCompleted)
     }
 
     @Test
@@ -60,8 +92,14 @@ class UiHostTest {
     @Test
     fun aPasscodeHandOffLeavesTheRoomsAloneAndARealLeavingStillClosesThem() = runTest {
         val steps = mutableListOf<String>()
-        val presence = AppSession.PresenceSteps({ steps += "leave rooms=$it" }, { steps += "return rooms=$it" })
-        for (next in listOf(Front, HandedOff, HandedOff, Front, HandedOff, Back, HandedOff, Back, Front)) {
+        val presence = AppSession.PresenceSteps(
+            { rooms, id ->
+                assertEquals(0L, id)
+                steps += "leave rooms=$rooms"
+            },
+            { steps += "return rooms=$it" },
+        )
+        for (next in listOf(Front, HandedOff, HandedOff, Front, HandedOff, Back(), HandedOff, Back(), Front)) {
             presence.move(next)
         }
         assertEquals(

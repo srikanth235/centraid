@@ -1218,7 +1218,10 @@ fn an_open_page_is_drawn_again_each_minute_and_reads_nothing_for_it() {
     page.send(tick());
     assert_eq!((asked(&page), page.reads()), (2, reads));
     assert_ne!(page.card(), before);
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: false }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: false,
+        ..Default::default()
+    }));
     page.send(tick());
     assert_eq!(asked(&page), 2, "a page behind another app stands still");
 }
@@ -1792,12 +1795,18 @@ fn a_foreground_return_reads_the_stores_again() {
     page.shell
         .device
         .insert(secrets::LOCAL_SEED.to_owned(), SEED.to_owned());
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: true }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: true,
+        ..Default::default()
+    }));
     page.serve();
     assert!(!page.data().key_synced);
     // Going to the background reads nothing.
     let reads = page.reads();
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: false }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: false,
+        ..Default::default()
+    }));
     assert_eq!(page.reads(), reads);
     assert!(page.effects.is_empty());
 }
@@ -1906,7 +1915,10 @@ fn rediscovery_matches_by_identity_asks_the_core_and_stops_on_a_kept_address() {
     }));
     assert!(browses(&page.effects).is_empty());
     // A page opened anew looks again.
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: true }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: true,
+        ..Default::default()
+    }));
     assert_eq!(browses(&page.effects), [true]);
 }
 
@@ -1924,7 +1936,10 @@ fn a_browse_ends_when_the_gateway_answers_the_app_leaves_the_front_or_the_page_i
     // THE APP LEAVES THE FRONT: a browse is foreground work, and comes back with the front.
     let mut page = Page::open(lost());
     page.effects.clear();
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: false }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: false,
+        ..Default::default()
+    }));
     assert_eq!(browses(&page.effects), [false]);
     page.effects.clear();
     page.send(E::DataChanged(wire::DataChanged { tables: vec![] }));
@@ -1932,7 +1947,10 @@ fn a_browse_ends_when_the_gateway_answers_the_app_leaves_the_front_or_the_page_i
         browses(&page.effects).is_empty(),
         "nothing browses in the background"
     );
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: true }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: true,
+        ..Default::default()
+    }));
     assert_eq!(browses(&page.effects), [true]);
 
     // THE PAGE IS LEFT.

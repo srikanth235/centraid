@@ -288,6 +288,7 @@ internal class RustRoot(private val lastAppearance: String) {
             org.centraid.android.kit.SheetRoom(
                 title = "",
                 onDismiss = { pop(top.instance) },
+                secure = view.words_show != null,
                 expanded = true,
                 scrolls = false,
                 ground = Surface.page,

@@ -88,7 +88,7 @@ internal object OwnerPrompt {
      * raises the prompt once and answers its terminal outcome. A single
      * unrecognised touch is not an answer: the prompt stays up and says so itself.
      */
-    suspend fun check(context: Context, ask: OwnerCheck): EffectResult {
+    suspend fun check(context: Context, ask: OwnerCheck, effectId: Long = 0L): EffectResult {
         // THE MEMBER LEFT LOCKER BEFORE ANSWERING: the prompt is cancelled (its
         // callback answers `ERROR_CANCELED`, a cancel Rust ignores as late).
         if (ask.cancel) {
@@ -122,18 +122,21 @@ internal object OwnerPrompt {
             .build()
         val throughPasscodeScreen =
             Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q && biometry == Biometry.BIOMETRY_PASSCODE
+        val handoff = if (throughPasscodeScreen) Passcode(effectId) else null
         var prompt: BiometricPrompt? = null
         val raised = runCatching {
             // The prompt is the main thread's: this effect is performed from composition's scope.
             val current = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), callback)
             prompt = current
             pending = current
-            handedOff = throughPasscodeScreen
+            passcode = handoff
             current.authenticate(info)
         }
         if (raised.isFailure) outcome.complete(OwnerChecked.Outcome.OUTCOME_UNAVAILABLE)
         try {
-            return answer(settled(outcome.await(), throughPasscodeScreen) { pending === prompt })
+            val result = outcome.await()
+            handoff?.stop?.await()
+            return answer(settled(result, throughPasscodeScreen) { pending === prompt })
         } finally {
             if (pending === prompt) clearPending()
         }
@@ -142,9 +145,12 @@ internal object OwnerPrompt {
     /** The prompt that is up, so a `cancel` can take it down. Main thread only. */
     private var pending: BiometricPrompt? = null
 
-    private var handedOff = false
+    class Passcode(val effectId: Long) {
+        var stop: CompletableDeferred<Unit>? = null
+    }
 
-    val confirmingPasscode: Boolean get() = handedOff
+    var passcode: Passcode? = null
+        private set
 
     val resumed = MutableStateFlow(false)
 
@@ -164,7 +170,7 @@ internal object OwnerPrompt {
     }
 
     private fun clearPending() {
-        handedOff = false
+        passcode = null
         pending = null
     }
 

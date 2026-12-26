@@ -258,7 +258,7 @@ internal fun HostScreenEffects(
                         screenshotShield.set(effect.screenshot_shield!!.on, context.activity()?.window)
                         EffectResult(done = EffectDone())
                     }
-                    effect.owner_check != null -> OwnerPrompt.check(context, effect.owner_check!!)
+                    effect.owner_check != null -> OwnerPrompt.check(context, effect.owner_check!!, request.effect_id)
                     effect.scan_code != null ->
                         scanDoor.scan(effect.scan_code!!.photo_label)?.let { EffectResult(code_scanned = CodeScanned(text = it)) }
                             ?: EffectResult(failed = EffectFailed(reason = EffectReason.CANCELLED, cancelled = true))
