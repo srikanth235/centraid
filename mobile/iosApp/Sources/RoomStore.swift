@@ -454,16 +454,21 @@ final class RoomStore: ObservableObject {
         .with { $0.kind = .lifecycle(.with { $0.phase = phase }) }
     }
 
-    var waitForLock: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    var waitForLock: @Sendable (ContinuousClock.Instant, Duration) async throws -> Void = {
+        try await Task.sleep(until: $0, tolerance: $1, clock: .continuous)
+    }
     private(set) var lockTimer: Task<Void, Never>?
 
     private func askWhenLockIsDue(inMs: UInt64) {
         lockTimer?.cancel()
         lockTimer = nil
         guard inMs > 0 else { return }
+        // The core supplies the time remaining. Queueing the task and coalescing
+        // its wake with other timers must not extend the unlocked interval.
+        let deadline = ContinuousClock().now.advanced(by: .milliseconds(Int64(clamping: inMs)))
         let wait = waitForLock
         lockTimer = Task { [weak self] in
-            guard (try? await wait(.milliseconds(Int64(clamping: inMs)))) != nil else { return }
+            guard (try? await wait(deadline, .zero)) != nil, !Task.isCancelled else { return }
             self?.lockTimer = nil
             await self?.sendRoomRequest(Self.lifecycleRequest(.idle), quiet: true)
         }

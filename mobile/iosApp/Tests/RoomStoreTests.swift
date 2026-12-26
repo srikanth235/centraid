@@ -1483,9 +1483,11 @@ final class RoomStoreTests: XCTestCase {
         for room in [locker, item, form] { store.apply(room) }
         XCTAssertEqual(store.sheet?.room.key, "locker/item/a/edit")
 
-        let waited = expectation(description: "waits for the time the core gave")
-        store.waitForLock = { wait in
-            if wait == .milliseconds(90_000) { waited.fulfill() }
+        let waited = expectation(description: "uses the core deadline without additional tolerance")
+        let earliest = ContinuousClock().now.advanced(by: .seconds(90))
+        store.waitForLock = { deadline, tolerance in
+            let latest = ContinuousClock().now.advanced(by: .seconds(90))
+            if (earliest...latest).contains(deadline) && tolerance == .zero { waited.fulfill() }
         }
         _ = await store.reportDeviceFacts(.init())
         await store.lockTimer?.value
@@ -1494,6 +1496,27 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertNil(store.sheet)
         XCTAssertEqual(store.currentStack.map(\.room.key), ["locker"])
         XCTAssertNil(store.lockTimer)
+    }
+
+    func testACancelledLockerWaitCannotClearItsReplacement() async throws {
+        let core = RoomEffectTestCore { _ in .with { $0.locksInMs = 300_000 } }
+        let store = RoomStore(core: core)
+        let started = expectation(description: "the first wait started")
+        let gate = AsyncStream<Void>.makeStream()
+        store.waitForLock = { _, _ in
+            started.fulfill()
+            for await _ in gate.stream { break }
+        }
+        _ = await store.reportDeviceFacts(.init())
+        await fulfillment(of: [started], timeout: 2)
+        let previous = try XCTUnwrap(store.lockTimer)
+        store.waitForLock = { _, _ in try await Task.sleep(for: .seconds(60)) }
+        _ = await store.reportDeviceFacts(.init())
+        let current = try XCTUnwrap(store.lockTimer)
+        defer { current.cancel() }
+        gate.continuation.finish()
+        await previous.value
+        XCTAssertEqual(store.lockTimer, current)
     }
 
     func testTheFrontRoomThatSaysHowLongAgoIsAskedWhenItComesInFrontAndEachMinuteAfter() async {
