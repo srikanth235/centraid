@@ -143,3 +143,46 @@ fn a_tag_the_text_already_says_put_on_by_hand_too_outlives_the_text() {
     w.ok("note.edit", json!({ "id": &id, "body": "Pack" }));
     assert_eq!(tags_of(&w, &id), ["lisbon"]);
 }
+
+#[test]
+fn merging_a_manual_tag_into_a_written_tag_keeps_the_manual_choice_in_either_order() {
+    let w = World::new("tag_merge_origin");
+    let manual_source = note(&w, "First #travel");
+    let manual_target = note(&w, "Second #trip");
+    let automatic = note(&w, "Third #travel #trip");
+    let from = w.ok("tag.add", json!({"id": manual_source, "label": "trip"}))["tag"].clone();
+    let into = w.ok("tag.add", json!({"id": manual_target, "label": "travel"}))["tag"].clone();
+    w.ok("concept.merge", json!({"from": from, "into": into}));
+    for id in [&manual_source, &manual_target, &automatic] {
+        assert_eq!(tags_of(&w, id), ["travel"]);
+        w.ok("note.edit", json!({"id": id, "body": "No written tags"}));
+    }
+    assert!(tags_of(&w, &automatic).is_empty());
+    assert_eq!(tags_of(&w, &manual_target), ["travel"]);
+    assert_eq!(tags_of(&w, &manual_source), ["travel"]);
+}
+
+#[test]
+fn a_hash_with_only_separators_never_prevents_saving_a_note() {
+    let w = World::new("tag_only_separators");
+    let id = note(&w, "#_");
+    assert_eq!(body_of(&w, &id), "#_");
+    assert!(tags_of(&w, &id).is_empty());
+    w.ok("note.edit", json!({"id": id, "body": "#_-_ #_word"}));
+    assert_eq!(body_of(&w, &id), "#_-_ #_word");
+    assert_eq!(tags_of(&w, &id), ["_word"]);
+}
+
+#[test]
+fn a_decomposed_accent_keeps_the_whole_tag_through_a_rename() {
+    let w = World::new("tag_combining_mark");
+    let id = note(&w, "Route #Cafe\u{301}-trail now");
+    let attached = w.ok("tag.add", json!({"id": id, "label": "Café trail"}));
+    assert_eq!(attached["added"], false);
+    w.ok(
+        "entity.retitle",
+        json!({"id": attached["tag"], "title":"Walking Trail"}),
+    );
+    assert_eq!(body_of(&w, &id), "Route #Walking-Trail now");
+    assert_eq!(tags_of(&w, &id), ["Walking Trail"]);
+}
