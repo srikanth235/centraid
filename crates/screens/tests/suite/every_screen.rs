@@ -120,6 +120,7 @@ impl RoomCtx for Ctx<'_> {
         free fn locker_unlocked(&self) -> bool;
         read fn locker_shared_password_items(&self) -> Result<Vec<String>>;
         free fn locker_epoch(&self) -> u64;
+        free fn locker_activity(&self);
         free fn locker_locks_in_ms(&self) -> u64;
         free fn locker_cancel_check(&self);
         free fn locker_unlock(&self) -> Result<(u32, Option<String>)>;

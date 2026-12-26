@@ -1408,23 +1408,34 @@ impl Rooms {
             .collect()
     }
 
-    /// Forget what every Locker room revealed, keeping each room where it is: Locker locked
-    /// itself (the idle minutes ran out) while a request was on its way, and the request is
-    /// still handled.
-    pub fn forget_locker_reveals(&mut self, door: &dyn Door) {
-        self.clear_chat_ephemeral(door);
-        for stack in self.stacks.values_mut() {
-            for entry in stack
-                .iter_mut()
-                .filter(|entry| entry.screen.key().starts_with("locker"))
-            {
-                for tag in entry.pending.values() {
-                    super::export::cleanup_pending(door, tag);
-                }
-                entry.screen.clear_ephemeral();
-                scrub_locker_snapshot(entry);
-                entry.deferred_effect_results.clear();
-            }
+    pub(super) fn is_locker_input(&self, instance: u64, event: &wire::RoomEvent) -> bool {
+        let Some(entry) = self
+            .active_tab
+            .as_ref()
+            .and_then(|tab| self.stacks.get(tab))
+            .and_then(|stack| stack.last())
+        else {
+            return false;
+        };
+        if self.locker_left_ms.is_some()
+            || entry.id != instance
+            || !entry.last.as_ref().is_some_and(|room| {
+                room.secure
+                    && (room.key == super::locker::LOCKER || room.key.starts_with("locker/"))
+            })
+        {
+            return false;
+        }
+        match &event.kind {
+            Some(E::Tap(tap)) => entry
+                .handlers
+                .get(&tap.selector_id)
+                .is_some_and(|handler| !matches!(handler, Handler::NextPage(_))),
+            Some(E::Change(change)) => matches!(
+                entry.handlers.get(&change.selector_id),
+                Some(Handler::Field(_) | Handler::SearchTerm | Handler::Tag(_))
+            ),
+            _ => false,
         }
     }
 

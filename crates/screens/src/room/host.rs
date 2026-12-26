@@ -1284,13 +1284,14 @@ impl RoomHost for RoomRuntime {
                 return Ok(response(ctx, shown, Vec::new()));
             }
         }
-        // Locker's idle lock fires inside the core when it is next asked; when that ask is this
-        // request, forget what Locker rooms revealed before anything is drawn.
         let epoch = ctx.locker_epoch();
-        let locked_itself = !ctx.locker_unlocked() && ctx.locker_epoch() != epoch;
-        if locked_itself {
-            rooms.forget_locker_reveals(&door);
-        }
+        let expired = !ctx.locker_unlocked() && ctx.locker_epoch() != epoch;
+        // Retire the old selectors before handling an input that arrived at the idle limit.
+        let walls = if expired {
+            rooms.lock_locker(&door)
+        } else {
+            Vec::new()
+        };
         let mut shown = match &request.kind {
             Some(K::Open(open)) => {
                 if !open.platform.is_empty() {
@@ -1342,13 +1343,19 @@ impl RoomHost for RoomRuntime {
                 shown.extend(rooms.take_transitions());
                 shown
             }
+            Some(K::Send(send)) if walls.iter().any(|wall| wall.instance == send.instance) => {
+                Vec::new()
+            }
             Some(K::Send(send)) => {
                 let event = send.event.clone().unwrap_or_default();
-                let mut shown: Vec<_> = rooms
+                let locker_input = rooms.is_locker_input(send.instance, &event);
+                let updated = rooms
                     .event(&door, send.instance, &event)
-                    .map_err(|r| refused(&r))?
-                    .into_iter()
-                    .collect();
+                    .map_err(|r| refused(&r))?;
+                if locker_input && updated.is_some() && ctx.locker_epoch() == epoch {
+                    ctx.locker_activity();
+                }
+                let mut shown: Vec<_> = updated.into_iter().collect();
                 shown.extend(rooms.take_transitions());
                 shown
             }
@@ -1372,7 +1379,9 @@ impl RoomHost for RoomRuntime {
                     Some(wire::room_lifecycle::Phase::Foreground) => {
                         rooms.returned(&door, || ctx.locker_lock())
                     }
-                    Some(wire::room_lifecycle::Phase::Idle) if !ctx.locker_unlocked() => {
+                    Some(wire::room_lifecycle::Phase::Idle)
+                        if !expired && !ctx.locker_unlocked() =>
+                    {
                         rooms.lock_locker(&door)
                     }
                     _ => Vec::new(),
@@ -1384,8 +1393,10 @@ impl RoomHost for RoomRuntime {
                 });
             }
         };
-        if locked_itself && matches!(&request.kind, Some(K::Facts(_) | K::Progress(_))) {
-            shown.extend(rooms.lock_locker(&door));
+        for wall in walls {
+            if !shown.iter().any(|current| current.tab == wall.tab) {
+                shown.push(wall);
+            }
         }
         if !rooms.reviews_an_import() {
             ctx.locker_import_forget();
