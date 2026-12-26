@@ -657,11 +657,29 @@ impl LockerKindRoom {
         match self.code {
             "codes" => b.reload(&reads::ITEMS, &only("", true), self.loaded),
             "shared" => {
-                let shared = b.door.locker_shared_password_items()?;
-                let mut page = b.reload(&reads::ITEMS, &only("", false), 500)?;
-                page.rows.retain(|item| shared.contains(&item.id));
-                page.next = None;
-                Ok(page)
+                let mut shared: BTreeSet<_> =
+                    b.door.locker_shared_password_items()?.into_iter().collect();
+                b.read(&reads::ITEMS.decl);
+                let mut rows = Vec::new();
+                let mut next = None;
+                while !shared.is_empty() {
+                    let mut args = only("", false);
+                    if let Some(cursor) = &next {
+                        args = args.after(cursor);
+                    }
+                    let page = b.run(&reads::ITEMS, &args)?;
+                    for item in page.rows.into_iter().filter(|item| shared.remove(&item.id)) {
+                        if rows.len() == self.loaded {
+                            return Ok(Answer { rows, next });
+                        }
+                        rows.push(item);
+                    }
+                    next = page.next;
+                    if next.is_none() {
+                        break;
+                    }
+                }
+                Ok(Answer { rows, next: None })
             }
             item_type => b.reload(&reads::ITEMS, &only(item_type, false), self.loaded),
         }
@@ -865,35 +883,36 @@ impl RoomScreen for LockerItemsRoom {
                 .build();
         }
 
-        let page = b.reload(&reads::ITEMS, &only("", false), self.page_size());
+        // Search only unlocked, indexed plaintext metadata. Never query the index from the wall.
+        let term = b.ui.search_term().trim().to_owned();
+        let searching = !term.is_empty();
+        let page = if searching {
+            super::search_view::load(b.ui, b.door, &["locker_item"], &term).map(|()| Answer {
+                rows: Vec::new(),
+                next: None,
+            })
+        } else {
+            b.reload(&reads::ITEMS, &only("", false), self.page_size())
+                .map_err(|refused| refused.0)
+        };
         let page = match page {
             Ok(ans) => ans,
-            Err(refused) => {
+            Err(sentence) => {
                 return room(wire::RoomKind::AppPlace, LOCKER)
                     .title(&words::title(EN))
                     .secure()
                     .band(locker_band(&mut b.sel, LOCKER, true))
                     .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
             }
         };
 
-        // Search only unlocked, indexed plaintext metadata. Never query the index from the wall.
-        let term = b.ui.search_term().trim().to_owned();
-        if !term.is_empty()
-            && let Err(sentence) = super::search_view::load(b.ui, b.door, &["locker_item"], &term)
-        {
-            return room(wire::RoomKind::AppPlace, LOCKER)
-                .title(&words::title(EN))
-                .secure()
-                .band(locker_band(&mut b.sel, LOCKER, true))
-                .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-                .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
-                .build();
+        if searching {
+            b.ui.list(super::search_view::selectable_ids(b.ui));
+        } else {
+            b.ui.list(page.rows.iter().map(|item| item.id.clone()));
         }
-        let searching = !term.is_empty();
-        b.ui.list(page.rows.iter().map(|item| item.id.clone()));
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let blocks_out = if searching {

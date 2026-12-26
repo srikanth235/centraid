@@ -550,6 +550,54 @@ fn people_search_reads_no_roster_until_the_query_is_cleared() {
 }
 
 #[test]
+fn locker_search_reads_and_selects_only_matching_items() {
+    use centraid_search::runner::{Batch, Status};
+
+    let door = Recorder::default();
+    door.locker_open.store(true, Ordering::Relaxed);
+    let mut page = centraid_screens::room::locker::registry()
+        .make("locker")
+        .expect("the Locker page");
+    let mut ui = centraid_screens::room::ui::Ui::default();
+    ui.set_term("Harbour");
+    *door.search_reply.lock().unwrap() = Some(Status::Pending);
+    let pending = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(pending.secure);
+    assert_eq!(door.read_calls.load(Ordering::Relaxed), 0);
+    assert!(ready_blocks(&pending).is_empty());
+
+    let item = "01900000-0000-7000-8000-000000000123";
+    *door.search_reply.lock().unwrap() = Some(Status::Ready(Ok(Batch {
+        page: centraid_search::Page {
+            rows: vec![centraid_search::Target {
+                entity: "locker_item".to_owned(),
+                id: item.to_owned(),
+                title: "Harbour".to_owned(),
+                ..Default::default()
+            }],
+            next: None,
+        },
+        corrected: String::new(),
+        indexing: false,
+        scope: "locker".to_owned(),
+    })));
+    ui.select_mode(true);
+    ui.pick("unrelated");
+    let found = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(found.secure);
+    assert_eq!(door.read_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(ui.picked_count(), 0);
+    assert!(!ui.pick_all());
+    assert_eq!(ui.picked().collect::<Vec<_>>(), [item]);
+
+    ui.set_term("  ");
+    let list = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(list.secure);
+    assert!(matches!(list.state, Some(wire::room::State::Failed(_))));
+    assert_eq!(door.read_calls.load(Ordering::Relaxed), 2);
+}
+
+#[test]
 fn a_search_does_not_load_the_pages_hidden_behind_its_results() {
     use centraid_screens::room::{docs, notes, photos};
     use centraid_search::runner::Status;

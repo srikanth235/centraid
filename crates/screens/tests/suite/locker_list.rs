@@ -154,6 +154,46 @@ fn codes_lists_only_the_items_that_keep_one() {
 }
 
 #[test]
+fn shared_passwords_page_past_the_first_five_hundred_locker_items() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-shared-pages");
+    handle.locker_unlock().expect("unlock to seed");
+    for n in 0..500 {
+        command(
+            &handle,
+            "locker.add_item",
+            json!({
+                "item_id": format!("019a1111-1111-7111-8111-{n:012}"),
+                "type": "note",
+                "title": format!("A {n:03}"),
+                "fields": []
+            }),
+            &format!("note-{n}"),
+        );
+    }
+    let names: Vec<_> = (1..=52).map(|n| format!("Z {n:02}")).collect();
+    for n in 1..=52 {
+        add_login(
+            &handle,
+            &id(n),
+            &names[usize::from(n - 1)],
+            &field_id_of(&id(n), "password"),
+            "synthetic",
+        );
+    }
+    assert_eq!(
+        handle.locker_shared_password_items().expect("shared").len(),
+        names.len(),
+    );
+    let page = open(&handle, "locker/type/shared", true);
+    assert_eq!(sections(&page), [(String::new(), names[..50].to_vec())]);
+    let next = super::paging::next_page(&page).expect("two more");
+    let all = first(tap(&handle, page.instance, &next));
+    assert_eq!(sections(&all), [(String::new(), names)]);
+    assert!(super::paging::next_page(&all).is_none());
+}
+
+#[test]
 fn a_more_row_on_the_wall_unlocks_first_and_then_goes_there() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "locker-then-there");
