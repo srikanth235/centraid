@@ -5,6 +5,20 @@ import XCTest
 @testable import CentraidApp
 
 final class PhotoGridTests: XCTestCase {
+    @MainActor func testUnreadableWholePageKeepsItsPreviewTarget() {
+        let preview = ContentImage(fit: true, placeholderIcon: Centraid_Core_V1_RoomMediaKind.file.placeholderIcon)
+        let host = UIHostingController(rootView: preview)
+        let size = host.sizeThatFits(in: CGSize(width: 360, height: .greatestFiniteMagnitude))
+        XCTAssertGreaterThanOrEqual(size.height, CentraidGeometry.targetMinCoarse)
+    }
+
+    @MainActor func testEveryMediaPlaceholderHasArtwork() {
+        let kinds: [Centraid_Core_V1_RoomMediaKind] = [.image, .video, .scan, .file, .unspecified, .UNRECOGNIZED(99)]
+        for kind in kinds {
+            XCTAssertFalse(CentraidCatalog.icons[kind.placeholderIcon, default: []].isEmpty, kind.placeholderIcon)
+        }
+    }
+
     func testCancelledPhotoLibraryRequestIgnoresLateImage() async {
         let request = PhotoImageRequest()
         let result = await withCheckedContinuation { continuation in

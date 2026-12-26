@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -40,6 +41,8 @@ import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomLoading
 import centraid.core.v1.RoomMark
 import centraid.core.v1.RoomMedia
+import centraid.core.v1.RoomMediaKind
+import centraid.core.v1.RoomThumb
 import centraid.core.v1.RoomMenu
 import centraid.core.v1.RoomMenuItem
 import centraid.core.v1.RoomMenuSection
@@ -262,6 +265,31 @@ class RoomInteractionParityTest {
         val amount = rule.onNodeWithText("23.50", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertTrue(meta.right <= chip.left && chip.right < amount.left)
         assertEquals(meta.center.y, chip.center.y, 2f)
+    }
+
+    @Test
+    fun aFileWithoutAPreviewKeepsItsTapTargetInsteadOfDecodingTheOriginalAsAPhoto() {
+        var tapped = ""
+        var photoRequest = false
+        val resolver = RoomPhotoContentResolver("files") {
+            photoRequest = true
+            it.associateWith { "/non-image.pdf" }
+        }
+        val file = RoomMedia(
+            selector_id = "doc/preview",
+            kind = RoomMediaKind.ROOM_MEDIA_KIND_FILE,
+            thumb = RoomThumb(ref = "document", content_hash = "file", media_type = "application/pdf", alt = "Statement"),
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(LocalRoomPhotoContentResolver provides resolver) {
+                    RoomMediaBlock(file, { tapped = it })
+                }
+            }
+        }
+        rule.onNodeWithContentDescription("Statement").assertIsDisplayed().performClick()
+        assertEquals("doc/preview", tapped)
+        assertTrue(!photoRequest)
     }
 
     @Test

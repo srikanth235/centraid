@@ -2745,6 +2745,17 @@ struct RoomProseBlock: View {
 
 // MARK: - Media
 
+extension Centraid_Core_V1_RoomMediaKind {
+    var placeholderIcon: String {
+        switch self {
+        case .video: return "Video"
+        case .scan: return "Camera"
+        case .file: return "FileText"
+        case .image, .unspecified, .UNRECOGNIZED: return "Image"
+        }
+    }
+}
+
 struct RoomMediaBlock: View {
     let media: Centraid_Core_V1_RoomMedia
     let onTap: (String) -> Void
@@ -2758,15 +2769,18 @@ struct RoomMediaBlock: View {
         let tile = VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .bottomTrailing) {
                 if let location {
-                    ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, fit: true)
+                    ContentImage(
+                        path: location.path, assetIdentifier: location.assetIdentifier, fit: true,
+                        placeholderIcon: media.kind.placeholderIcon
+                    )
                         .frame(maxWidth: .infinity)
                         .shadow(color: Color.black.opacity(0.12), radius: 12, y: 4)
                 } else {
                     RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous)
-                        .fill(KitHue.color(media.thumb.hueKey, scheme: scheme) ?? Surface.fill)
+                        .fill(media.kind == .file ? Surface.fill : KitHue.color(media.thumb.hueKey, scheme: scheme) ?? Surface.fill)
                         .aspectRatio(ratio, contentMode: .fit)
                         .overlay {
-                            CentraidIconView(iconKey: mediaIcon, tint: Surface.meta, size: 28)
+                            CentraidIconView(iconKey: media.kind.placeholderIcon, tint: Surface.meta, size: 28)
                             if !media.thumb.contentHash.isEmpty { DocPreviewView(thumb: media.thumb, fitPicture: true) }
                         }
                 }
@@ -2805,15 +2819,6 @@ struct RoomMediaBlock: View {
             let loaded = await resolve([media.thumb.ref])
             guard !Task.isCancelled else { return }
             location = loaded[media.thumb.ref]
-        }
-    }
-
-    private var mediaIcon: String {
-        switch media.kind {
-        case .video: return KitWords.PHOTO_KIND_VIDEO
-        case .scan: return KitWords.PHOTO_KIND_SCAN
-        case .file: return "File"
-        case .image, .unspecified, .UNRECOGNIZED: return "Image"
         }
     }
 }

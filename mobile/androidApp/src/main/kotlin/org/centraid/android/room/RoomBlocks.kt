@@ -2227,7 +2227,9 @@ internal fun RoomMediaBlock(
     modifier: Modifier = Modifier,
 ) {
     val ratio = if (media.aspect_milli > 0) media.aspect_milli / 1000f else 16f / 9f
-    val path = rememberResolvedPath(media.thumb?.ref)
+    // A file path is not necessarily a picture. If the document decoder could not
+    // produce a preview (for example, a locked PDF), keep the tappable file glyph.
+    val path = rememberResolvedPath(media.thumb?.ref?.takeUnless { media.kind == RoomMediaKind.ROOM_MEDIA_KIND_FILE })
     val docPreview = rememberDocPreview(media.thumb)
     val icon = when (media.kind) {
         RoomMediaKind.ROOM_MEDIA_KIND_VIDEO -> "Play"

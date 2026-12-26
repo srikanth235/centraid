@@ -1133,7 +1133,7 @@ private struct PhotoViewerView: View {
                         targetEdge: max(size.width, size.height)
                     )
                 } else if viewer.hasCurrent {
-                    CentraidIconView(iconKey: mediaIcon(viewer.current.kind), tint: Surface.meta, size: 36)
+                    CentraidIconView(iconKey: viewer.current.kind.placeholderIcon, tint: Surface.meta, size: 36)
                 }
             }
             .aspectRatio(aspect, contentMode: .fit)
@@ -1424,15 +1424,6 @@ private struct PhotoViewerView: View {
         event.selectorID = viewerSelectorID
         event.kind = .photoPage(paged)
         callbacks.canvas(event)
-    }
-
-    private func mediaIcon(_ kind: Centraid_Core_V1_RoomMediaKind) -> String {
-        switch kind {
-        case .video: return "Video"
-        case .scan: return "Camera"
-        case .file: return "FileText"
-        case .image, .unspecified, .UNRECOGNIZED: return "Image"
-        }
     }
 }
 

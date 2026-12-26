@@ -19,6 +19,7 @@ struct ContentImage: View {
     var fit = false
     /// A hairline around a white page, which nothing else sets off from a white card.
     var edged = false
+    var placeholderIcon: String?
 
     private struct Source: Equatable {
         let path: String?
@@ -46,6 +47,10 @@ struct ContentImage: View {
                     .overlay { if edged { Rectangle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline) } }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
+            } else if let placeholderIcon {
+                CentraidIconView(iconKey: placeholderIcon, tint: Surface.meta, size: 28)
+                    .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
+                    .background(Surface.fill, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius))
             } else {
                 Color.clear
             }
