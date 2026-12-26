@@ -278,6 +278,8 @@ fn parameter_value(
                 "tag" => Some("tag"),
                 "source" | "destination" | "category" => Some("category"),
                 "id" if decl.name == "photos.photo_albums" => Some("photo"),
+                "id" if decl.name == "notes.note_tags" => Some("note"),
+                "id" if decl.name == "locker.item_tags" => Some("locker_item"),
                 _ => None,
             };
             if name == "person"
@@ -608,6 +610,13 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     world.ok("flag.set", json!({ "id": photo, "flag": "archived" }));
     world.ok("flag.set", json!({ "id": locker_item, "flag": "starred" }));
     world.ok("locker.mark_used", json!({ "item_id": locker_item }));
+    let tagged_note = id_for(&world, "note");
+    for index in 0..55 {
+        world.ok(
+            "tag.add",
+            json!({ "ids": [tagged_note, locker_item], "label": format!("Audit label {index:02}") }),
+        );
+    }
     world.ok(
         "edge.add",
         json!({ "from": album, "rel": "contains", "to": photo }),
@@ -1093,6 +1102,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "health.workouts_in_range",
                 "health.readings_by_metric",
                 "health.latest_reading",
+                "locker.item_tags",
                 "money.txn_activity",
                 "money.txn_activity_filtered",
                 "money.txn_by_category",
@@ -1101,6 +1111,8 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "notes.newest_own",
                 "notes.list_by_title",
                 "notes.in_notebook",
+                "notes.tags",
+                "notes.note_tags",
                 "notes.about_kind",
                 "people.roster",
                 "people.derived_contacts",
