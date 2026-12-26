@@ -88,6 +88,34 @@ struct RoomHostView: View {
     }
 }
 
+struct EdgeSwipeHome: View {
+    @Environment(\.layoutDirection) private var direction
+    let home: () -> Void
+
+    static func selector(in room: Centraid_Core_V1_Room) -> String? {
+        guard room.kind == .appPlace, room.hasBand, !room.band.homeSelectorID.isEmpty,
+              !room.header.hasBack, !room.search.open, !room.selection.on else { return nil }
+        return room.band.homeSelectorID
+    }
+
+    static func accepts(_ drag: CGSize, rightToLeft: Bool) -> Bool {
+        let inward = rightToLeft ? -drag.width : drag.width
+        return inward > 64 && abs(drag.height) < inward
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 16)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 24).onEnded { drag in
+                    if Self.accepts(drag.translation, rightToLeft: direction == .rightToLeft) { home() }
+                }
+            )
+            .accessibilityHidden(true)
+    }
+}
+
 struct RoomView: View {
     @Environment(\.dynamicTypeSize) private var bandTypeSize
 
@@ -434,7 +462,12 @@ struct RoomView: View {
         .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))
         .background(Surface.page.ignoresSafeArea())
         .background(alignment: .top) { roundHeroWash }
-        .overlay(alignment: .leading) { chatDrawerEdge }
+        .overlay(alignment: .leading) {
+            chatDrawerEdge
+            if !isOverlay, !covered, !ownsChrome, let selector = EdgeSwipeHome.selector(in: room) {
+                EdgeSwipeHome { callbacks.tap(selector) }
+            }
+        }
         .environment(\.chatStatus, chatStatus)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }

@@ -13,6 +13,38 @@ final class PopGestureTests: XCTestCase {
         XCTAssertTrue(nav.interactivePopGestureRecognizer?.delegate === nav)
     }
 
+    func testOnlyAnAppRootWithAHomeActionCanSwipeHome() {
+        var room = Centraid_Core_V1_Room()
+        room.kind = .appPlace
+        XCTAssertNil(EdgeSwipeHome.selector(in: room))
+        room.band.homeSelectorID = "band/home"
+        XCTAssertEqual(EdgeSwipeHome.selector(in: room), "band/home")
+
+        room.search.open = true
+        XCTAssertNil(EdgeSwipeHome.selector(in: room))
+        room.search.open = false
+        room.selection.on = true
+        XCTAssertNil(EdgeSwipeHome.selector(in: room))
+        room.selection.on = false
+        room.header.back.selectorID = "back"
+        XCTAssertNil(EdgeSwipeHome.selector(in: room))
+
+        room.clearHeader()
+        for kind: Centraid_Core_V1_RoomKind in [.home, .pushedPage, .editor, .sheet, .stage, .chat] {
+            room.kind = kind
+            XCTAssertNil(EdgeSwipeHome.selector(in: room))
+        }
+    }
+
+    func testHomeRequiresAPredominantlyInwardSwipeFromTheLeadingEdge() {
+        XCTAssertTrue(EdgeSwipeHome.accepts(CGSize(width: 90, height: -12), rightToLeft: false))
+        XCTAssertTrue(EdgeSwipeHome.accepts(CGSize(width: -90, height: 12), rightToLeft: true))
+        XCTAssertFalse(EdgeSwipeHome.accepts(CGSize(width: 90, height: 12), rightToLeft: true))
+        XCTAssertFalse(EdgeSwipeHome.accepts(CGSize(width: -90, height: 12), rightToLeft: false))
+        XCTAssertFalse(EdgeSwipeHome.accepts(CGSize(width: 12, height: 1), rightToLeft: false))
+        XCTAssertFalse(EdgeSwipeHome.accepts(CGSize(width: 90, height: 120), rightToLeft: false))
+    }
+
     func testTheSwipeBeginsOnlyWithAPageToGoBackTo() {
         XCTAssertFalse(UINavigationController.popMayBegin(depth: 1))
         XCTAssertTrue(UINavigationController.popMayBegin(depth: 2))
