@@ -92,6 +92,14 @@ const RELATED: &[Related] = &[
             words: &["pharmacy", "chemist", "drugstore"],
         },
     },
+    Related {
+        id: "fitness",
+        words: &["gym", "fitness", "membership", "crossfit", "pilates"],
+        covers: Covers::Titles {
+            said: "fitness",
+            words: &["gym", "fit", "fitness", "crossfit", "yoga", "pilates"],
+        },
+    },
 ];
 
 const FILLER: &[&str] = &[

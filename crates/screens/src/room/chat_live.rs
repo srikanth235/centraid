@@ -1289,6 +1289,14 @@ impl AssistChatState {
                 if !is_newest && chip.kind() != wire::AssistChipKind::OpenRoute {
                     continue;
                 }
+                if chip.kind() == wire::AssistChipKind::OpenRoute
+                    && answer
+                        .guide
+                        .as_ref()
+                        .is_some_and(|g| g.route == chip.payload)
+                {
+                    continue;
+                }
                 if chip.kind() == wire::AssistChipKind::ResolveSlot
                     && turn.change.as_ref().is_some_and(|ch| {
                         ch.state == ChangeState::Proposed
@@ -3799,5 +3807,48 @@ mod tests {
         let msg = state.answer_message(&mut sel, &state.live_turns[0], &[], true);
         assert!(msg.reply_chips.is_empty(), "{:?}", msg.reply_chips);
         assert_eq!(msg.change.unwrap().fields[0].choices.len(), 2);
+    }
+
+    #[test]
+    fn guide_open_route_chip_is_deduplicated() {
+        let turn = LiveTurn {
+            turn_id: 8,
+            saved_ordinal: None,
+            retry_of: None,
+            question: "show me the wifi password".into(),
+            attachments: Vec::new(),
+            text: "Open Locker to view it.".into(),
+            activity: String::new(),
+            activity_steps: Vec::new(),
+            apps: Vec::new(),
+            revises: false,
+            group: None,
+            end: End::Answered,
+            answer: Some(wire::AssistAnswer {
+                guide: Some(wire::AssistGuide {
+                    id: "locker.wall".into(),
+                    title: "Open Locker".into(),
+                    route: "@screen.locker".into(),
+                }),
+                chips: vec![wire::AssistChip {
+                    id: "open_locker_wall".into(),
+                    label: "Open Locker".into(),
+                    kind: wire::AssistChipKind::OpenRoute as i32,
+                    payload: "@screen.locker".into(),
+                }],
+                ..Default::default()
+            }),
+            cards: Vec::new(),
+            change: None,
+        };
+        let state = AssistChatState {
+            session_id: Some(1),
+            live_turns: vec![turn],
+            ..AssistChatState::default()
+        };
+        let mut sel = Sel::new();
+        let msg = state.answer_message(&mut sel, &state.live_turns[0], &[], true);
+        assert_eq!(msg.items.len(), 1);
+        assert!(msg.reply_chips.is_empty(), "{:?}", msg.reply_chips);
     }
 }

@@ -9,7 +9,7 @@ use crate::words;
 
 pub(super) struct Said {
     zone: FireZone,
-    today: String,
+    pub(super) today: String,
     twelve: bool,
 }
 
@@ -105,31 +105,77 @@ impl Said {
             }
             "workout" => {
                 parts.extend(self.when(first));
-                let seconds = rest.trim_start_matches("· ").trim_end_matches(" seconds");
-                if let Some(minutes) = seconds.parse::<i64>().ok().filter(|s| *s >= 60) {
-                    parts.push(words::said_minutes(minutes / 60));
+                for seg in rest.split(" · ") {
+                    let s = seg.trim().trim_start_matches("· ").trim();
+                    if let Some(secs) = s.strip_suffix(" seconds") {
+                        if let Some(minutes) = secs.parse::<i64>().ok().filter(|v| *v >= 60) {
+                            parts.push(words::said_minutes(minutes / 60));
+                        }
+                    } else if let Some(meters_raw) = s.strip_suffix(" m") {
+                        if let Ok(m) = meters_raw.parse::<f64>()
+                            && m > 0.0
+                        {
+                            if m >= 1000.0 {
+                                let km = format!("{:.1}", m / 1000.0);
+                                let km = km.strip_suffix(".0").unwrap_or(&km);
+                                parts.push(format!("{km} km"));
+                            } else {
+                                parts.push(format!("{} m", m.round() as i64));
+                            }
+                        }
+                    } else if let Some(kcal_raw) = s.strip_suffix(" kcal")
+                        && let Ok(k) = kcal_raw.parse::<f64>()
+                        && k > 0.0
+                    {
+                        parts.push(format!("{} kcal", k.round() as i64));
+                    }
                 }
                 ""
             }
             "person" => {
                 let mut out = Vec::new();
+                let mut saw_last_contact = false;
+                let mut prev_word = "";
                 for token in facts.split_whitespace() {
                     let clean =
                         token.trim_matches(|c: char| matches!(c, ',' | '.' | ';' | '(' | ')'));
+                    let is_contact_label = prev_word == "last" && clean.starts_with("contact:");
+                    if is_contact_label {
+                        saw_last_contact = true;
+                    }
                     if clean.len() == 10
                         && clean.as_bytes()[4] == b'-'
                         && clean.as_bytes()[7] == b'-'
                         && let Some(formatted) = Self::human_iso_date(clean)
                     {
                         out.push(token.replace(clean, &formatted));
+                        if saw_last_contact {
+                            if let Some(days) = self.days_ago(clean)
+                                && days >= 2
+                            {
+                                out.push(format!("({days} days ago)"));
+                            }
+                            saw_last_contact = false;
+                        }
                     } else if clean.len() >= 10
                         && clean.bytes().all(|b| b.is_ascii_digit())
                         && let Some(formatted) = self.when(clean)
                     {
                         out.push(token.replace(clean, &formatted));
+                        if saw_last_contact {
+                            if let Some(local) = self.local_iso(clean)
+                                && let Some(day) = local.get(..10)
+                                && let Some(days) = self.days_ago(day)
+                                && days >= 2
+                            {
+                                out.push(format!("({days} days ago)"));
+                            }
+                            saw_last_contact = false;
+                        }
                     } else {
                         out.push(token.to_owned());
                     }
+                    prev_word = clean;
                 }
                 return out.join(" ");
             }
@@ -150,6 +196,25 @@ impl Said {
         ];
         let mon = *MONTHS.get(usize::from(month.checked_sub(1)?))?;
         Some(format!("{d} {mon} {year}"))
+    }
+
+    pub(super) fn days_ago(&self, day: &str) -> Option<i64> {
+        let civil_days = |s: &str| -> Option<i64> {
+            let y: i64 = s.get(0..4)?.parse().ok()?;
+            let m: i64 = s.get(5..7)?.parse().ok()?;
+            let d: i64 = s.get(8..10)?.parse().ok()?;
+            let y = y - i64::from(m <= 2);
+            let era = if y >= 0 { y } else { y - 399 } / 400;
+            let yoe = y - era * 400;
+            let mp = m + if m > 2 { -3 } else { 9 };
+            let doy = (153 * mp + 2) / 5 + d - 1;
+            let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+            Some(era * 146_097 + doe - 719_468)
+        };
+        let today = civil_days(&self.today)?;
+        let then = civil_days(day)?;
+        let diff = today - then;
+        (diff >= 0).then_some(diff)
     }
 
     /// `today at 10:00`, `yesterday`, `Wed 9 Dec`; none when `at` is not a day or an instant.
@@ -533,6 +598,17 @@ mod tests {
         assert_eq!(
             said.daily_figure("steps", "2026-12-15 · 4300.0"),
             "4,300 steps, today"
+        );
+        assert_eq!(
+            said.of(
+                "workout",
+                "1797061680000 · 1830 seconds · 5300 m · 410 kcal"
+            ),
+            "Sat 12 Dec at 13:18, 30 min, 5.3 km, 410 kcal"
+        );
+        assert_eq!(
+            said.of("person", "Friend · last contact: 2026-12-05"),
+            "Friend · last contact: 5 Dec 2026 (10 days ago)"
         );
     }
 }

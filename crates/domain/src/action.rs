@@ -644,6 +644,13 @@ pub fn field_label(field_name: &str) -> &'static str {
         "merchant" => "Merchant",
         "currency" => "Currency",
         "tag" | "tags" => "Tag",
+        "guests" | "people" | "with" => "People",
+        "rule" => "Repeats",
+        "duration_min" | "moving_s" => "Duration",
+        "distance_m" => "Distance",
+        "shift" => "Shift",
+        "notes" | "memo" => "Notes",
+        "items" => "Items",
         _ => "Field",
     }
 }

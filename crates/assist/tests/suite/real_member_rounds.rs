@@ -6262,3 +6262,395 @@ fn round19_gap_fixes() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn wave1_round21_fixes() {
+    use centraid_assist::exec::Handle;
+    use centraid_assist::ground::VaultMatch;
+    use centraid_assist::state::{Proposal, RecentTurn};
+
+    let engine = TurnEngine::compiled();
+    let schema = AssistSchema::compiled();
+
+    let add_note = schema.action("person.add_note").unwrap();
+    assert!(add_note.fields.iter().any(|f| f.name == "body"));
+    assert!(!add_note.fields.iter().any(|f| f.name == "note_id"));
+
+    let quoted_ref = parse_statement("do(task.complete(id=ref('@m1')))").unwrap();
+    assert_eq!(quoted_ref.to_string(), "do(task.complete(id=ref(@m1)))");
+
+    struct ChatFollowDoor {
+        inner: Round5Door,
+        accts: Vec<(String, String, bool)>,
+        matches: Vec<VaultMatch>,
+    }
+    impl VaultDoor for ChatFollowDoor {
+        fn dry_run_savepoint(
+            &self,
+            calls: &[ActCall],
+            _tz: &str,
+        ) -> Result<SavepointPreview, centraid_assist::check::CheckError> {
+            Ok(SavepointPreview {
+                proposal: Proposal {
+                    id: "p_w1".to_owned(),
+                    op: calls.first().map(|c| c.op.clone()).unwrap_or_default(),
+                    calls: calls.to_vec(),
+                    ready: true,
+                    destructive: false,
+                    missing_slots: Vec::new(),
+                    summary_lines: Vec::new(),
+                    pre_images: BTreeMap::new(),
+                    fields: Vec::new(),
+                    editor_route: None,
+                },
+                summary_lines: Vec::new(),
+            })
+        }
+        fn commit_pending(&self, _p: &Proposal, _tz: &str) -> Result<CommitOutcome, String> {
+            unreachable!()
+        }
+        fn execute_query(&self, q: &ReadPlan, tz: &str) -> Result<QueryResult, String> {
+            self.inner.execute_query(q, tz)
+        }
+        fn ground_matches(&self, _t: &str, _s: &SessionState, _tz: &str) -> Vec<VaultMatch> {
+            self.matches.clone()
+        }
+        fn resolve_mention(
+            &self,
+            surface: &str,
+            kinds: &[&str],
+            state: &SessionState,
+        ) -> Vec<CeixHit> {
+            self.inner.resolve_mention(surface, kinds, state)
+        }
+        fn account_currencies(&self) -> Vec<(String, String, bool)> {
+            self.accts.clone()
+        }
+        fn full_record_text(&self, kind: &str, id: &str) -> Option<String> {
+            self.inner.full_record_text(kind, id)
+        }
+        fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
+        fn vault_now_iso(&self, _tz: &str) -> Option<String> {
+            Some("2026-12-26T10:00:00Z".to_owned())
+        }
+    }
+
+    let door = ChatFollowDoor {
+        inner: Round5Door::new(),
+        accts: vec![
+            ("a_card".to_owned(), "INR".to_owned(), false),
+            ("a_cash".to_owned(), "INR".to_owned(), true),
+        ],
+        matches: Vec::new(),
+    };
+
+    let mut st_chat = SessionState {
+        prev_stmt: Some("CHAT()".to_owned()),
+        recent_turns: vec![RecentTurn {
+            user: "write a short birthday message for ana".to_owned(),
+            assistant: "Happy birthday Ana!".to_owned(),
+        }],
+        ..Default::default()
+    };
+    let out_follow = engine
+        .run_turn(
+            &ScriptedModel::stmt("CLARIFY()"),
+            &door,
+            &mut st_chat,
+            "make it funnier",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(matches!(out_follow, TurnOutcome::Answered { .. }));
+    assert_eq!(
+        st_chat
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("chat_followup")
+    );
+
+    let gk_door = ChatFollowDoor {
+        inner: Round5Door::new(),
+        accts: Vec::new(),
+        matches: vec![VaultMatch {
+            handle: "@m1".to_owned(),
+            kind: "document".to_owned(),
+            entity_id: "doc-eng".to_owned(),
+            title: "Engine design notes".to_owned(),
+            detail: String::new(),
+            overlap_words: vec!["score".to_owned()],
+        }],
+    };
+    let out_gk = engine
+        .run_turn(
+            &ScriptedModel::stmt("CHAT()"),
+            &gk_door,
+            &mut SessionState::default(),
+            "how does a credit score work",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_gk {
+        TurnOutcome::Answered { cards, .. } => assert!(cards.is_empty(), "{cards:?}"),
+        other => panic!("{other:?}"),
+    }
+
+    let out_cash = engine
+        .run_turn(
+            &ScriptedModel::stmt("do(transaction.add(title='Auto', amount=250))"),
+            &door,
+            &mut SessionState::default(),
+            "paid 250 cash for an auto today",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_cash {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert_eq!(
+                p.calls[0].slots.get("account_id"),
+                Some(&SlotValue::Handle(Handle::Entity("a_cash".to_owned())))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let out_recur = engine
+        .run_turn(
+            &ScriptedModel::stmt("do(task.add(title='Plan week', due=at('tomorrow 17:00')))"),
+            &door,
+            &mut SessionState::default(),
+            "remind me every sunday evening to plan the week",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_recur {
+        TurnOutcome::Answered {
+            pending: Some(p), ..
+        } => {
+            assert_eq!(
+                p.calls[0].slots.get("rule"),
+                Some(&SlotValue::Text("FREQ=WEEKLY;BYDAY=SU".to_owned()))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut cancel_door = Round5Door::new();
+    cancel_door.hits = vec![CeixHit {
+        kind: "event".to_owned(),
+        entity_id: "ev_dent".to_owned(),
+        title: "Dentist".to_owned(),
+        exact: true,
+        line: None,
+    }];
+    let mut st_cancel = SessionState::default();
+    let out_cancel = engine
+        .run_turn(
+            &ScriptedModel::low_margin(
+                "do(event.cancel(id=ref('Dentist')))",
+                0.55,
+                Some("CANCEL()".to_owned()),
+            ),
+            &ChatFollowDoor {
+                accts: Vec::new(),
+                inner: cancel_door,
+                matches: vec![VaultMatch {
+                    handle: "@m1".to_owned(),
+                    kind: "event".to_owned(),
+                    entity_id: "ev_dent".to_owned(),
+                    title: "Dentist".to_owned(),
+                    detail: String::new(),
+                    overlap_words: vec!["dentist".to_owned()],
+                }],
+            },
+            &mut st_cancel,
+            "cancel my dentist appointment",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(matches!(out_cancel, TurnOutcome::Answered { .. }));
+    assert_eq!(
+        st_cancel
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("passed")
+    );
+
+    let budget_door = Round5Door::new();
+    engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where(
+                "sum(amount)",
+                "transactions",
+                "flow = 'spending' AND about('restaurants') AND during('this month')",
+            )),
+            &budget_door,
+            &mut SessionState::default(),
+            "how much can i still spend on restaurants this month",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        budget_door.queries.lock().unwrap().last().unwrap().kind,
+        "budget"
+    );
+
+    let diary_door = Round5Door::new();
+    engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "events", "during('today')")),
+            &diary_door,
+            &mut SessionState::default(),
+            "what's in today's diary entry",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        diary_door.queries.lock().unwrap().last().unwrap().kind,
+        "note"
+    );
+
+    let shop_door = Round5Door::new();
+    engine
+        .run_turn(
+            &ScriptedModel::stmt(format!(
+                "{} ORDER BY amount DESC LIMIT 1",
+                select_where(
+                    "*",
+                    "transactions",
+                    "flow = 'spending' AND about('Groceries')"
+                )
+            )),
+            &shop_door,
+            &mut SessionState::default(),
+            "which shop do i buy groceries from the most",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let shop_q = shop_door.queries.lock().unwrap().last().unwrap().clone();
+    assert_eq!(shop_q.aggregate.as_deref(), Some("count"));
+    assert_eq!(shop_q.group_by.as_deref(), Some("title"));
+    assert_eq!(shop_q.limit, Some(1));
+
+    let bday_door = Round5Door::new();
+    engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "events", "during('next week')")),
+            &bday_door,
+            &mut SessionState::default(),
+            "whose birthday is coming up next",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let bday_q = bday_door.queries.lock().unwrap().last().unwrap().clone();
+    assert_eq!(bday_q.kind, "person");
+    assert_eq!(bday_q.sort.as_deref(), Some("birthday_asc"));
+
+    let urgent_door = Round5Door::new();
+    engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where("*", "tasks", "status = 'open'")),
+            &urgent_door,
+            &mut SessionState::default(),
+            "what's the most urgent thing on my plate",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        urgent_door
+            .queries
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .sort
+            .as_deref(),
+        Some("priority")
+    );
+
+    let twin_door = ChatFollowDoor {
+        accts: Vec::new(),
+        inner: Round5Door::new(),
+        matches: vec![
+            VaultMatch {
+                handle: "@m1".to_owned(),
+                kind: "person".to_owned(),
+                entity_id: "p_ada".to_owned(),
+                title: "Ada Lindell".to_owned(),
+                detail: String::new(),
+                overlap_words: vec!["book".to_owned()],
+            },
+            VaultMatch {
+                handle: "@m2".to_owned(),
+                kind: "person".to_owned(),
+                entity_id: "p_sana".to_owned(),
+                title: "Sana Sheikh".to_owned(),
+                detail: String::new(),
+                overlap_words: vec!["book".to_owned()],
+            },
+        ],
+    };
+    let out_twin = engine
+        .run_turn(
+            &ScriptedModel::stmt(
+                "do(event.propose(title='Dinner', starts=at('friday 20:00'), guests=ref(@m1)))",
+            ),
+            &twin_door,
+            &mut SessionState::default(),
+            "book a table at toit for friday at 8pm",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    match out_twin {
+        TurnOutcome::Answered { chips, .. } => assert!(chips.is_empty(), "{chips:?}"),
+        other => panic!("{other:?}"),
+    }
+}

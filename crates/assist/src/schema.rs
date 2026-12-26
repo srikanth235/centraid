@@ -366,7 +366,7 @@ fn curate_actions(base: &[ActionCard]) -> Vec<ActionCard> {
             });
         }
         if cloned.op == "person.add_note" {
-            cloned.fields.retain(|f| f.name != "body");
+            cloned.fields.retain(|f| f.name != "note_id");
         }
         if matches!(cloned.op.as_str(), "task.add" | "task.edit") {
             cloned

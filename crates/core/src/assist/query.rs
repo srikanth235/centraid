@@ -1699,6 +1699,48 @@ fn query_rows(
             });
         }
         if let Some(group_col) = q.group_by.as_deref()
+            && matches!(group_col, "category" | "account" | "title" | "month")
+            && kind.id == "transaction"
+            && op == "count"
+        {
+            let ascending = matches!(
+                q.sort.as_deref(),
+                Some("count_asc" | "value_asc" | "amount_asc" | "oldest")
+            );
+            let lim = q.limit.map_or(20, |n| (n as usize).clamp(1, 50));
+            let compiled = matched
+                .grouped_txn_count(group_col, ascending, lim)
+                .map_err(|e| e.0)?;
+            let mut stmt = conn
+                .prepare_cached(&compiled.sql)
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params_from_iter(values(&compiled.binds)), |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })
+                .map_err(|e| e.to_string())?;
+            let mut lines = Vec::new();
+            for row in rows {
+                let (grp, cnt) = row.map_err(|e| e.to_string())?;
+                let unit = if cnt == 1 { "visit" } else { "visits" };
+                lines.push(format!("{grp}: {cnt} {unit}"));
+            }
+            let summary = if lines.is_empty() {
+                "No matching transactions.".to_owned()
+            } else {
+                lines.join("\n")
+            };
+            let mut current = base.cloned().unwrap_or(set);
+            current.total_count = total;
+            return Ok(QueryResult {
+                working_set: current,
+                cards: Vec::new(),
+                has_more: false,
+                next_page_count: None,
+                summary: Some(with_note(summary)),
+            });
+        }
+        if let Some(group_col) = q.group_by.as_deref()
             && group_col == "day"
             && kind.id == "event"
             && op == "count"
@@ -1830,6 +1872,16 @@ fn query_rows(
         None => None,
     };
     let said = super::said::Said::new(tz, twelve, now_ms);
+    if kind.id == "person" && q.sort.as_deref() == Some("birthday_asc") {
+        let cards = upcoming_birthdays(conn, limit, said.as_ref())?;
+        return Ok(QueryResult {
+            working_set: set,
+            cards,
+            has_more: false,
+            next_page_count: None,
+            summary: empty_filter_summary.or(widened_note),
+        });
+    }
     let slice = PageSlice {
         after: after.as_ref(),
         back,
@@ -1837,7 +1889,7 @@ fn query_rows(
         sort_override,
         marks_free_time: q.marks_free_time,
     };
-    let (cards, mut has_more, mut next_page_count) = match &listing {
+    let (mut cards, mut has_more, mut next_page_count) = match &listing {
         Some(listing) => listed_page_cards(kind, listing, &mut set, slice, said.as_ref())?,
         None => {
             let mut page = fetch_page_cards(conn, &matched, kind, &mut set, slice, said.as_ref())?;
@@ -1849,6 +1901,12 @@ fn query_rows(
             page
         }
     };
+    match kind.id {
+        "event" => show_event_guests(conn, &mut cards)?,
+        "document" => show_document_folders(conn, &mut cards)?,
+        "budget" => show_budget_headroom(conn, &mut cards)?,
+        _ => {}
+    }
     if explicit_limit.is_some() {
         has_more = false;
         next_page_count = None;
@@ -2200,9 +2258,18 @@ pub(super) fn full_record_text(
             &Args::new().text("id", id),
         )?
         .and_then(|d| {
+            let mut lines = Vec::new();
+            if let Some(pid) = d.parent_id.as_deref()
+                && let Ok(Some(meta)) = one(conn, &entity::META_BY_ID, &Args::new().text("id", pid))
+            {
+                lines.push(format!("Folder: {}", meta.title));
+            }
             let body = d.body_text.unwrap_or_default();
             let trimmed = body.trim();
-            (!trimmed.is_empty()).then(|| bounded_text(trimmed, 4000))
+            if !trimmed.is_empty() {
+                lines.push(trimmed.to_owned());
+            }
+            (!lines.is_empty()).then(|| bounded_text(&lines.join("\n"), 4000))
         })),
         "event" => Ok(one(
             conn,
@@ -2233,6 +2300,26 @@ pub(super) fn full_record_text(
             }
             if let Some(loc) = e.location.as_deref().filter(|s| !s.trim().is_empty()) {
                 lines.push(format!("Location: {loc}"));
+            }
+            let guests = run_on(
+                conn,
+                &centraid_domain::apps::calendar::GUESTS,
+                &Args::new().text("event_id", id),
+            )
+            .map_err(|err| err.to_string())?;
+            let guest_names: Vec<String> = guests
+                .rows
+                .into_iter()
+                .filter_map(|g| {
+                    g.name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|n| !n.is_empty())
+                        .map(str::to_owned)
+                })
+                .collect();
+            if !guest_names.is_empty() {
+                lines.push(format!("Guests: {}", guest_names.join(", ")));
             }
             if let Some(rule) = e.rule.as_deref().filter(|s| !s.trim().is_empty()) {
                 let r = super::said::Said::human_rule(rule).unwrap_or_else(|| rule.to_owned());
@@ -2337,8 +2424,61 @@ pub(super) fn full_record_text(
             if let Some(notes) = p.notes.as_deref().filter(|s| !s.trim().is_empty()) {
                 lines.push(format!("Notes: {notes}"));
             }
+            if let Ok(raw_person) = centraid_vault::id::parse_id_bytes(id)
+                && let q = compile::person_linked_notes(raw_person.to_vec(), 8)
+                && let Ok(mut stmt) = conn.prepare_cached(&q.sql)
+                && let Ok(rows) = stmt.query_map(params_from_iter(values(&q.binds)), |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })
+            {
+                let mut linked = Vec::new();
+                for row in rows.flatten() {
+                    let (t, b) = row;
+                    let b_clean = strip_wiki_links(b.trim());
+                    if b_clean.is_empty() || b_clean.eq_ignore_ascii_case(t.trim()) {
+                        linked.push(t);
+                    } else {
+                        linked.push(format!("{t}: {}", bounded_text(&b_clean, 240)));
+                    }
+                }
+                if !linked.is_empty() {
+                    lines.push(format!("Linked notes: {}", linked.join(" | ")));
+                }
+            }
             Ok(Some(bounded_text(&lines.join("\n"), 4000)))
         }
+        "workout" => Ok(one(
+            conn,
+            &centraid_domain::apps::health::WORKOUT_BY_ID,
+            &Args::new().text("id", id),
+        )?
+        .map(|w| {
+            let mut lines = vec![w.title];
+            let when = said
+                .as_ref()
+                .and_then(|s| s.when(&w.starts))
+                .unwrap_or_else(|| w.starts.clone());
+            lines.push(format!("When: {when}"));
+            if let Some(secs) = w.moving_s.filter(|s| *s >= 60) {
+                lines.push(format!("Duration: {} min", secs / 60));
+            }
+            if let Some(m) = w.distance_m.filter(|v| *v > 0.0) {
+                if m >= 1000.0 {
+                    let km = format!("{:.1}", m / 1000.0);
+                    let km = km.strip_suffix(".0").unwrap_or(&km);
+                    lines.push(format!("Distance: {km} km"));
+                } else {
+                    lines.push(format!("Distance: {} m", m.round() as i64));
+                }
+            }
+            if let Some(k) = w.energy_kcal.filter(|v| *v > 0.0) {
+                lines.push(format!("Energy: {} kcal", k.round() as i64));
+            }
+            if let Some(notes) = w.notes.as_deref().filter(|s| !s.trim().is_empty()) {
+                lines.push(format!("Notes: {notes}"));
+            }
+            bounded_text(&lines.join("\n"), 4000)
+        })),
         _ => Ok(None),
     }
 }
@@ -2498,6 +2638,173 @@ fn show_balances(conn: &Connection, cards: &mut [Card]) -> Result<(), String> {
         card.meta = card.said.clone();
     }
     Ok(())
+}
+
+fn show_event_guests(conn: &Connection, cards: &mut [Card]) -> Result<(), String> {
+    for card in cards {
+        if card.id.is_empty() {
+            continue;
+        }
+        let guests = run_on(
+            conn,
+            &calendar::GUESTS,
+            &Args::new().text("event_id", &card.id),
+        )
+        .map_err(|e| e.to_string())?;
+        let names: Vec<String> = guests
+            .rows
+            .into_iter()
+            .filter_map(|g| {
+                g.name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_owned)
+            })
+            .collect();
+        if names.is_empty() {
+            continue;
+        }
+        let shown = if names.len() > 4 {
+            format!("{} +{} more", names[..4].join(", "), names.len() - 4)
+        } else {
+            names.join(", ")
+        };
+        let suffix = format!("with {shown}");
+        if card.said.is_empty() {
+            card.said = suffix.clone();
+        } else if !card.said.contains(&suffix) {
+            card.said = format!("{} · {suffix}", card.said);
+        }
+        if card.meta.is_empty() {
+            card.meta = suffix;
+        } else if !card.meta.contains("with ") {
+            card.meta = compact_meta(&format!("{} · {suffix}", card.meta));
+        }
+    }
+    Ok(())
+}
+
+fn show_document_folders(conn: &Connection, cards: &mut [Card]) -> Result<(), String> {
+    for card in cards {
+        if card.id.is_empty() {
+            continue;
+        }
+        let Some(doc) = one(conn, &docs::BY_ID, &Args::new().text("id", &card.id))? else {
+            continue;
+        };
+        let Some(pid) = doc.parent_id.as_deref() else {
+            continue;
+        };
+        let Some(meta) = one(conn, &entity::META_BY_ID, &Args::new().text("id", pid))? else {
+            continue;
+        };
+        let folder = meta.title;
+        if folder.trim().is_empty() {
+            continue;
+        }
+        let suffix = format!("in {folder}");
+        if card.said.is_empty() {
+            card.said = suffix.clone();
+        } else if !card.said.contains(&suffix) {
+            card.said = format!("{} · {suffix}", card.said);
+        }
+        if card.meta.is_empty() {
+            card.meta = suffix;
+        } else if !card.meta.contains(&suffix) {
+            card.meta = format!("{} · {suffix}", card.meta);
+        }
+    }
+    Ok(())
+}
+
+fn show_budget_headroom(conn: &Connection, cards: &mut [Card]) -> Result<(), String> {
+    for card in cards {
+        let Some((cat_hex, month)) = card.id.split_once('/') else {
+            continue;
+        };
+        let Ok(cat_bytes) = hex::decode(cat_hex) else {
+            continue;
+        };
+        let budget_q = compile::budget_for_category_month(cat_bytes.clone(), month);
+        let row: Option<(i64, String)> = conn
+            .query_row(
+                &budget_q.sql,
+                params_from_iter(values(&budget_q.binds)),
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some((limit_minor, currency)) = row else {
+            continue;
+        };
+        let spent_q = compile::category_month_net_minor(cat_bytes, month, &currency);
+        let net_minor: i64 = conn
+            .query_row(
+                &spent_q.sql,
+                params_from_iter(values(&spent_q.binds)),
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let spent_minor = (-net_minor).max(0);
+        let month_label = if let Some((year, num_str)) = month.split_once('-')
+            && let Ok(num) = num_str.parse::<usize>()
+            && let Some(mname) = crate::words::said_month(num)
+        {
+            format!("{mname} {year}")
+        } else {
+            month.to_owned()
+        };
+        let limit_s = format_money_minor(limit_minor, &currency, false);
+        let spent_s = format_money_minor(spent_minor, &currency, false);
+        let line = if spent_minor <= limit_minor {
+            let left_s = format_money_minor(limit_minor - spent_minor, &currency, false);
+            format!("{left_s} left of {limit_s} ({spent_s} spent) · {month_label}")
+        } else {
+            let over_s = format_money_minor(spent_minor - limit_minor, &currency, false);
+            format!("{over_s} over {limit_s} budget ({spent_s} spent) · {month_label}")
+        };
+        card.said.clone_from(&line);
+        card.meta = line;
+    }
+    Ok(())
+}
+
+fn upcoming_birthdays(
+    conn: &Connection,
+    limit: usize,
+    said: Option<&super::said::Said>,
+) -> Result<Vec<Card>, String> {
+    let today_mmdd = said
+        .and_then(|s| s.today.get(5..10))
+        .unwrap_or("01-01")
+        .to_owned();
+    let q = compile::upcoming_birthdays(&today_mmdd, limit.clamp(1, CARD_CAP));
+    let mut stmt = conn.prepare_cached(&q.sql).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params_from_iter(values(&q.binds)), |r| {
+            Ok((
+                r.get::<_, Vec<u8>>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut cards = Vec::new();
+    for row in rows {
+        let (raw_id, title, date, label) = row.map_err(|e| e.to_string())?;
+        let id = centraid_vault::id::format_id_bytes(&raw_id).map_err(|e| e.to_string())?;
+        let pretty = super::said::Said::human_iso_date(&date).unwrap_or_else(|| date.clone());
+        let line = format!("{label}: {pretty}");
+        cards.push(
+            Card::new("people", "person", id, title)
+                .subtitle(line.clone())
+                .said(line.clone())
+                .meta(line),
+        );
+    }
+    Ok(cards)
 }
 
 pub(super) fn trashed_match(
@@ -3553,6 +3860,9 @@ pub(super) fn ground_matches(
             let (entity_id, detail, snippet_only) = if is_txn {
                 (String::new(), "merchant".to_owned(), false)
             } else if !title_has_match && !t.snippet.is_empty() {
+                if !matches!(cat.id, "note" | "document") {
+                    continue;
+                }
                 (t.id.clone(), t.snippet.clone(), true)
             } else {
                 (t.id.clone(), String::new(), false)
@@ -3563,7 +3873,11 @@ pub(super) fn ground_matches(
                 entity_id,
                 t.title.clone(),
                 detail,
-                &t.snippet,
+                if matches!(cat.id, "note" | "document") {
+                    &t.snippet
+                } else {
+                    ""
+                },
                 snippet_only,
             );
         }
@@ -3695,6 +4009,54 @@ pub(super) fn ground_matches(
                 title,
                 "open".to_owned(),
                 "",
+                false,
+            );
+        }
+    }
+
+    {
+        let q = compile::live_person_profiles(200);
+        let mut stmt = conn.prepare_cached(&q.sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params_from_iter(values(&q.binds)), |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (raw_id, title, nickname, role, org, dept, extra_orgs) =
+                row.map_err(|e| e.to_string())?;
+            let id = centraid_vault::id::format_id_bytes(&raw_id).map_err(|e| e.to_string())?;
+            let detail = [role.trim(), org.trim()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let profile = [
+                nickname.as_str(),
+                role.as_str(),
+                org.as_str(),
+                dept.as_str(),
+                extra_orgs.as_str(),
+            ]
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+            push_hit(
+                &mut raw_hits,
+                "person".to_owned(),
+                id,
+                title,
+                detail,
+                &profile,
                 false,
             );
         }
@@ -6342,5 +6704,312 @@ mod tests {
             )
             .unwrap();
         assert_eq!(preview.steps[0].kind, "person", "{:?}", preview.steps);
+    }
+
+    #[test]
+    fn wave1_round21_core_enrichments_and_person_note() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let now = centraid_vault::clock::parse_iso_ms("2026-12-26T10:00:00.000Z").unwrap();
+        let handle = crate::Core::open(
+            crate::CoreConfig::new(dir.path().join("vault.db")).with_clock(
+                std::sync::Arc::new(centraid_vault::clock::FixedClock::at(now)),
+                std::sync::Arc::new(centraid_vault::clock::ClockIds::new(Box::new(
+                    centraid_vault::clock::FixedClock::at(now),
+                ))),
+            ),
+        )
+        .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+
+        let leo_id = handle
+            .command(
+                "person.add",
+                &serde_json::json!({"title": "Leo Vance"}),
+                "p-leo",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "person.add_date",
+                &serde_json::json!({
+                    "id": leo_id,
+                    "kind": "birthday",
+                    "date": "1992-01-04",
+                    "label": "Birthday"
+                }),
+                "pd-leo",
+            )
+            .unwrap();
+        let ana_id = handle
+            .command(
+                "person.add",
+                &serde_json::json!({"title": "Ana Diaz"}),
+                "p-ana",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "person.add_date",
+                &serde_json::json!({
+                    "id": ana_id,
+                    "kind": "birthday",
+                    "date": "1990-12-28",
+                    "label": "Birthday"
+                }),
+                "pd-ana",
+            )
+            .unwrap();
+
+        let door = handle.assist_door();
+        let note_call = vec![ActCall {
+            op: "person.add_note".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Handle(centraid_assist::exec::Handle::Entity(leo_id.clone())),
+                ),
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Allergic to peanuts".to_owned()),
+                ),
+            ]),
+        }];
+        let preview = door.dry_run_savepoint(&note_call, "UTC").unwrap();
+        assert_eq!(preview.proposal.op, "person.add_note");
+        let proposal = centraid_assist::state::Proposal {
+            id: "prop-note".to_owned(),
+            op: "person.add_note".to_owned(),
+            calls: note_call,
+            summary_lines: preview.summary_lines,
+            pre_images: BTreeMap::new(),
+            destructive: false,
+            ready: true,
+            missing_slots: Vec::new(),
+            fields: Vec::new(),
+            editor_route: None,
+        };
+        door.commit_pending(&proposal, "UTC").unwrap();
+        let leo_text = door.full_record_text("person", &leo_id).unwrap();
+        assert!(leo_text.contains("Allergic to peanuts"), "{leo_text}");
+
+        let ev_id = handle
+            .command(
+                "event.propose",
+                &serde_json::json!({
+                    "title": "Trip planning",
+                    "starts": "2026-12-30T18:00",
+                    "ends": "2026-12-30T19:00"
+                }),
+                "ev-trip",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "event.add_guest",
+                &serde_json::json!({
+                    "id": ev_id,
+                    "person_id": leo_id,
+                    "name": "Leo Vance"
+                }),
+                "eg-leo",
+            )
+            .unwrap();
+        let ev_text = door.full_record_text("event", &ev_id).unwrap();
+        assert!(ev_text.contains("Guests: Leo Vance"), "{ev_text}");
+        let ev_cards = door
+            .execute_query(
+                &ReadPlan {
+                    kind: "event".to_owned(),
+                    filters: BTreeMap::from([("id".to_owned(), SlotValue::Text(ev_id))]),
+                    ..Default::default()
+                },
+                "UTC",
+            )
+            .unwrap()
+            .cards;
+        assert!(
+            ev_cards[0].said.contains("with Leo Vance"),
+            "{:?}",
+            ev_cards[0]
+        );
+
+        let folder_id = handle
+            .command(
+                "container.create",
+                &serde_json::json!({"kind": "folder", "title": "Insurance"}),
+                "f-ins",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let bh = "a".repeat(64);
+        handle
+            .command(
+                "blob.stage",
+                &serde_json::json!({"hash": bh, "size": 10}),
+                "b-doc",
+            )
+            .unwrap();
+        let doc_id = handle
+            .command(
+                "document.add",
+                &serde_json::json!({
+                    "title": "Policy PDF",
+                    "blob": bh,
+                    "media_type": "application/pdf",
+                    "folder_id": folder_id
+                }),
+                "d-pol",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let doc_text = door.full_record_text("document", &doc_id).unwrap();
+        assert!(doc_text.contains("Folder: Insurance"), "{doc_text}");
+        let doc_cards = door
+            .execute_query(
+                &ReadPlan {
+                    kind: "document".to_owned(),
+                    filters: BTreeMap::from([("id".to_owned(), SlotValue::Text(doc_id))]),
+                    ..Default::default()
+                },
+                "UTC",
+            )
+            .unwrap()
+            .cards;
+        assert!(
+            doc_cards[0].said.contains("in Insurance"),
+            "{:?}",
+            doc_cards[0]
+        );
+
+        let acct_id = handle
+            .command(
+                "account.add",
+                &serde_json::json!({
+                    "title": "Main Bank",
+                    "type": "checking",
+                    "currency": "INR"
+                }),
+                "a-main",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let cat_id = handle
+            .command(
+                "category.add",
+                &serde_json::json!({"title": "Eating out"}),
+                "c-eat",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "budget.set",
+                &serde_json::json!({
+                    "category_id": cat_id,
+                    "month": "2026-12",
+                    "currency": "INR",
+                    "amount_minor": 1400000
+                }),
+                "b-eat",
+            )
+            .unwrap();
+        for (idx, merchant) in ["Cafe One", "Cafe One", "Cafe Two"].into_iter().enumerate() {
+            handle
+                .command(
+                    "txn.add",
+                    &serde_json::json!({
+                        "account_id": acct_id,
+                        "title": merchant,
+                        "amount_minor": -100000,
+                        "posted_on": "2026-12-10",
+                        "splits": [{"category_id": cat_id, "amount_minor": -100000}]
+                    }),
+                    &format!("tx-{idx}"),
+                )
+                .unwrap();
+        }
+        let budget_cards = door
+            .execute_query(
+                &ReadPlan {
+                    kind: "budget".to_owned(),
+                    filters: BTreeMap::from([
+                        (
+                            "category".to_owned(),
+                            SlotValue::Text("Eating out".to_owned()),
+                        ),
+                        ("month".to_owned(), SlotValue::Text("2026-12".to_owned())),
+                    ]),
+                    ..Default::default()
+                },
+                "UTC",
+            )
+            .unwrap()
+            .cards;
+        assert_eq!(budget_cards.len(), 1);
+        assert!(
+            budget_cards[0].said.contains("11,000.00 left of"),
+            "{:?}",
+            budget_cards[0]
+        );
+
+        let grouped = door
+            .execute_query(
+                &ReadPlan {
+                    kind: "transaction".to_owned(),
+                    filters: BTreeMap::from([(
+                        "flow".to_owned(),
+                        SlotValue::Enum("outflow".to_owned()),
+                    )]),
+                    aggregate: Some("count".to_owned()),
+                    group_by: Some("title".to_owned()),
+                    limit: Some(1),
+                    ..Default::default()
+                },
+                "UTC",
+            )
+            .unwrap();
+        assert_eq!(grouped.summary.as_deref(), Some("Cafe One: 2 visits"));
+
+        let bdays = door
+            .execute_query(
+                &ReadPlan {
+                    kind: "person".to_owned(),
+                    sort: Some("birthday_asc".to_owned()),
+                    limit: Some(2),
+                    ..Default::default()
+                },
+                "UTC",
+            )
+            .unwrap()
+            .cards;
+        assert_eq!(bdays.len(), 2);
+        assert_eq!(bdays[0].title, "Ana Diaz");
+        assert_eq!(bdays[1].title, "Leo Vance");
     }
 }

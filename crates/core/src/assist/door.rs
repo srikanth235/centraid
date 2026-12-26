@@ -185,9 +185,10 @@ fn slot_text(slots: &BTreeMap<String, SlotValue>, key: &str) -> Option<String> {
 }
 
 #[must_use]
-pub fn proposal_to_wire(
+pub(super) fn proposal_to_wire(
     proposal: &Proposal,
     cached: Option<&wire::AssistPending>,
+    said: Option<&super::said::Said>,
 ) -> wire::AssistPending {
     let op = if proposal.op.is_empty() {
         proposal
@@ -225,9 +226,14 @@ pub fn proposal_to_wire(
         let title = slot_text(&call.slots, "title")
             .or_else(|| slot_text(&call.slots, "name"))
             .unwrap_or_default();
-        let when = slot_text(&call.slots, "due")
+        let raw_when = slot_text(&call.slots, "due")
             .or_else(|| slot_text(&call.slots, "starts"))
             .unwrap_or_default();
+        let when = if raw_when.is_empty() {
+            raw_when
+        } else {
+            said.and_then(|s| s.when(&raw_when)).unwrap_or(raw_when)
+        };
         let named = if kind == "entity" { "item" } else { &kind };
         let summary = step_phrase(&command, &verb, named, &title);
         verbs.push(verb.clone());
@@ -2156,6 +2162,23 @@ fn resolve_slots(
                 let iso = centraid_domain::civil::civil_minute(zone.zoned_parts(now_ms));
                 let today = iso.get(..10).unwrap_or(&iso).to_owned();
                 out.insert("day".to_owned(), Value::String(today));
+            }
+        }
+        if command == "person.add_note" {
+            out.remove("note_id");
+            let needs_body = out
+                .get("body")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.trim().is_empty());
+            if needs_body
+                && let Some(title) = out
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            {
+                out.insert("body".to_owned(), Value::String(title));
             }
         }
         for field in action.input {

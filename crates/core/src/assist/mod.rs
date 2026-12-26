@@ -1012,6 +1012,10 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
     let ocr_lines = &resolved_attachments.ocr_lines;
 
     let mut read_ran = false;
+    let now_said = handle
+        .with_vault(|vault| Ok(vault.clock().now_ms()))
+        .ok()
+        .and_then(|now| said::Said::new(&tz, handle.hour_cycle_12(), now));
     let mut read_apps: Vec<String> = Vec::new();
     let outcome = engine.run_turn(
         model.as_ref(),
@@ -1069,8 +1073,11 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
                 wire::assist_event::Kind::Token(wire::AssistToken { text: piece }),
             ),
             TurnEvent::Pending(proposal) => {
-                let wire_pending =
-                    door::proposal_to_wire(&proposal, locked(&door.pending).as_ref());
+                let wire_pending = door::proposal_to_wire(
+                    &proposal,
+                    locked(&door.pending).as_ref(),
+                    now_said.as_ref(),
+                );
                 *locked(&slot.last_pending_wire) = Some(wire_pending.clone());
                 emit(
                     handle,
@@ -1098,7 +1105,11 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
             let wire_pending = pending.as_ref().map(|prop| {
                 let door_cached = locked(&door.pending);
                 let slot_cached = locked(&slot.last_pending_wire);
-                door::proposal_to_wire(prop, door_cached.as_ref().or(slot_cached.as_ref()))
+                door::proposal_to_wire(
+                    prop,
+                    door_cached.as_ref().or(slot_cached.as_ref()),
+                    now_said.as_ref(),
+                )
             });
             let parked = wire_pending.is_some();
             let checkpoint = answered_state.to_checkpoint();
@@ -1268,9 +1279,13 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
         ));
     };
     *locked(&slot.last_chips) = chips.clone();
-    let pending = pending
-        .as_deref()
-        .map(|proposal| door::proposal_to_wire(proposal, locked(&door.pending).as_ref()));
+    let now_said = handle
+        .with_vault(|vault| Ok(vault.clock().now_ms()))
+        .ok()
+        .and_then(|now| said::Said::new(&tz, handle.hour_cycle_12(), now));
+    let pending = pending.as_deref().map(|proposal| {
+        door::proposal_to_wire(proposal, locked(&door.pending).as_ref(), now_said.as_ref())
+    });
     *locked(&slot.last_pending_wire) = pending.clone();
     if let Some(verified) = &pending {
         emit(

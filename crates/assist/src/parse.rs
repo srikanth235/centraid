@@ -1309,7 +1309,16 @@ impl<'a> Parser<'a> {
         } else if let Some(n) = self.try_parse_match_handle() {
             RefTarget::Match(n)
         } else {
-            RefTarget::Name(self.parse_single_str()?)
+            let s = self.parse_single_str()?;
+            if let Some(digits) = s.strip_prefix("@m")
+                && !digits.is_empty()
+                && digits.bytes().all(|b| b.is_ascii_digit())
+                && let Ok(n) = digits.parse::<u8>()
+            {
+                RefTarget::Match(n)
+            } else {
+                RefTarget::Name(s)
+            }
         };
         self.expect_char(')')?;
         Ok(target)

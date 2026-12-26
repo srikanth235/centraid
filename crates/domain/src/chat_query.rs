@@ -185,7 +185,9 @@ impl Source {
             "person" => {
                 "ltrim(coalesce(nullif(t.role,''),'') || coalesce(' · ' || coalesce(nullif(t.org,''), (SELECT group_concat(CASE WHEN nullif(po.role,'') IS NOT NULL AND nullif(po.org,'') IS NOT NULL THEN po.role || ' at ' || po.org ELSE coalesce(nullif(po.org,''), nullif(po.role,'')) END, ', ') FROM person_org po WHERE po.person_id=t.id)),'') || coalesce(' · ' || (SELECT group_concat(CASE WHEN cp.label IS NOT NULL AND cp.label!='' THEN cp.kind || ' (' || cp.label || '): ' || cp.value ELSE cp.kind || ': ' || cp.value END, ', ') FROM contact_point cp WHERE cp.person_id=t.id),'') || coalesce(' · ' || (SELECT group_concat(coalesce(pd.label,pd.kind) || ': ' || pd.date, ', ') FROM person_date pd WHERE pd.person_id=t.id),'') || coalesce(' · last contact: ' || nullif(t.last_touch_at,''),''),' ·')"
             }
-            "workout" => "t.starts || ' · ' || coalesce(t.moving_s,0) || ' seconds'",
+            "workout" => {
+                "t.starts || ' · ' || coalesce(t.moving_s,0) || ' seconds' || CASE WHEN coalesce(t.distance_m,0)>0 THEN ' · ' || round(t.distance_m, 0) || ' m' ELSE '' END || CASE WHEN coalesce(t.energy_kcal,0)>0 THEN ' · ' || round(t.energy_kcal, 0) || ' kcal' ELSE '' END"
+            }
             "account" => "t.currency || ' · ' || t.type",
             _ => "''",
         };
@@ -988,13 +990,30 @@ fn predicate_sql(
             if f.ty == "epoch" {
                 let lo_b = bind(values, Bind::Int(lo));
                 let hi_b = bind(values, Bind::Int(hi));
-                match cmp {
-                    Some('<') => clauses.push(format!("({expr}<{lo_b})")),
-                    Some('L') => clauses.push(format!("({expr}<{hi_b})")),
-                    Some('>') => clauses.push(format!("({expr}>={hi_b})")),
-                    Some('G') => clauses.push(format!("({expr}>={lo_b})")),
-                    Some('!') => clauses.push(format!("({expr}<{lo_b} OR {expr}>={hi_b})")),
-                    _ => clauses.push(format!("({expr}>={lo_b} AND {expr}<{hi_b})")),
+                let epoch_clause = match cmp {
+                    Some('<') => format!("({expr}<{lo_b})"),
+                    Some('L') => format!("({expr}<{hi_b})"),
+                    Some('>') => format!("({expr}>={hi_b})"),
+                    Some('G') => format!("({expr}>={lo_b})"),
+                    Some('!') => format!("({expr}<{lo_b} OR {expr}>={hi_b})"),
+                    _ => format!("({expr}>={lo_b} AND {expr}<{hi_b})"),
+                };
+                if kind.id == "note" && expr == "e.created_at" {
+                    let lo_s = bind(values, Bind::Text(lo_day));
+                    let hi_s = bind(values, Bind::Text(hi_excl_day));
+                    let journal_clause = match cmp {
+                        Some('<') => format!("(t.journal_on<{lo_s})"),
+                        Some('L') => format!("(t.journal_on<{hi_s})"),
+                        Some('>') => format!("(t.journal_on>={hi_s})"),
+                        Some('G') => format!("(t.journal_on>={lo_s})"),
+                        Some('!') => format!("(t.journal_on<{lo_s} OR t.journal_on>={hi_s})"),
+                        _ => format!("(t.journal_on>={lo_s} AND t.journal_on<{hi_s})"),
+                    };
+                    clauses.push(format!(
+                        "((t.journal_on IS NOT NULL AND {journal_clause}) OR (t.journal_on IS NULL AND {epoch_clause}))"
+                    ));
+                } else {
+                    clauses.push(epoch_clause);
                 }
             } else if f.ty == "temporal" {
                 let timing = if kind.id == "task" {
@@ -1203,18 +1222,37 @@ fn predicate_sql(
             let normalized = normalize_query_text(kind, mapped);
             let tokens: Vec<&str> = normalized.split_whitespace().take(4).collect();
             let token_match = |tok: &str, values: &mut Vec<Bind>| -> String {
-                let folded_tok = tok
-                    .replace(['\u{2019}', '\u{2018}'], "'")
-                    .replace(['\u{201D}', '\u{201C}'], "\"");
-                let p = bind(values, Bind::Text(folded_tok));
-                if tok.len() <= 3 && tok.bytes().all(|b| b.is_ascii_alphabetic()) {
-                    format!(
-                        "instr(' ' || lower(replace(replace(replace(replace(replace({expr}, '''', ' '), '’', ' '), ',', ' '), '-', ' '), '.', ' ')) || ' ', ' ' || lower({p}) || ' ')>0"
-                    )
+                let single = |term: &str, values: &mut Vec<Bind>| -> String {
+                    let folded_tok = term
+                        .replace(['\u{2019}', '\u{2018}'], "'")
+                        .replace(['\u{201D}', '\u{201C}'], "\"");
+                    let p = bind(values, Bind::Text(folded_tok));
+                    if term.len() <= 3 && term.bytes().all(|b| b.is_ascii_alphabetic()) {
+                        format!(
+                            "instr(' ' || lower(replace(replace(replace(replace(replace({expr}, '''', ' '), '’', ' '), ',', ' '), '-', ' '), '.', ' ')) || ' ', ' ' || lower({p}) || ' ')>0"
+                        )
+                    } else {
+                        format!(
+                            "instr(lower(replace(replace(replace(replace({expr}, '’', ''''), '‘', ''''), '”', '\"'), '“', '\"')),lower({p}))>0"
+                        )
+                    }
+                };
+                let alt = if kind.id == "transaction" {
+                    match tok.to_ascii_lowercase().as_str() {
+                        "amazon" => Some("amzn"),
+                        "amzn" => Some("amazon"),
+                        "mcdonalds" => Some("mcd"),
+                        "mcd" => Some("mcdonalds"),
+                        _ => None,
+                    }
                 } else {
-                    format!(
-                        "instr(lower(replace(replace(replace(replace({expr}, '’', ''''), '‘', ''''), '”', '\"'), '“', '\"')),lower({p}))>0"
-                    )
+                    None
+                };
+                match alt {
+                    Some(alias) => {
+                        format!("({} OR {})", single(tok, values), single(alias, values))
+                    }
+                    None => single(tok, values),
                 }
             };
             if tokens.len() >= 2 {
@@ -1527,6 +1565,41 @@ impl Matched {
         })
     }
 
+    /// Transaction counts grouped by `category`, `account`, `title`, or `month`.
+    ///
+    /// # Errors
+    /// Returns an error if the kind is not `transaction` or the group column is unsupported.
+    pub fn grouped_txn_count(
+        &self,
+        group_by: &str,
+        ascending: bool,
+        limit: usize,
+    ) -> Result<Compiled> {
+        if self.kind.id != "transaction" {
+            return Err("Breakdown is only supported for transactions.".into());
+        }
+        let lim = limit.clamp(1, 50);
+        let key_expr = match group_by {
+            "category" => {
+                "COALESCE(NULLIF((SELECT group_concat(c.title, ', ') FROM txn_split s JOIN entity c ON c.id=s.category_id WHERE s.txn_id=t.id), ''), 'Uncategorized')"
+            }
+            "account" => {
+                "COALESCE(NULLIF((SELECT a.title FROM entity a WHERE a.id=t.account_id), ''), 'Account')"
+            }
+            "title" => "COALESCE(NULLIF(e.title, ''), 'Untitled')",
+            "month" => "substr(t.posted_on, 1, 7)",
+            _ => return Err("Unsupported transaction grouping.".into()),
+        };
+        let dir = if ascending { "ASC" } else { "DESC" };
+        Ok(Compiled {
+            sql: format!(
+                "SELECT {key_expr} AS grp, COUNT(*) AS cnt {} GROUP BY grp ORDER BY cnt {dir}, grp ASC LIMIT {lim}",
+                self.from
+            ),
+            binds: self.binds.clone(),
+        })
+    }
+
     pub fn grouped_event_count(&self, ascending: bool, limit: usize) -> Result<Compiled> {
         if self.kind.id != "event" {
             return Err("Daily event counts are only supported for events.".into());
@@ -1831,6 +1904,84 @@ pub fn recent_trashed(limit: usize) -> Compiled {
             "SELECT id, kind, title FROM entity INDEXED BY entity_trashed \
              WHERE deleted_at IS NOT NULL AND kind != 'locker_item' \
              ORDER BY deleted_at DESC LIMIT {limit}"
+        ),
+        binds: Vec::new(),
+    }
+}
+
+pub fn person_linked_notes(person_id: Vec<u8>, limit: usize) -> Compiled {
+    let lim = limit.clamp(1, 50);
+    Compiled {
+        sql: format!(
+            "SELECT ne.title, coalesce(n.body, '') \
+             FROM edge ed \
+             JOIN entity ne ON ne.id = ed.from_id AND ne.kind = 'note' AND ne.deleted_at IS NULL \
+             JOIN note n ON n.id = ne.id \
+             WHERE ed.rel = 'about' AND ed.to_id = ?1 \
+             ORDER BY ne.updated_at DESC LIMIT {lim}"
+        ),
+        binds: vec![Bind::Blob(person_id)],
+    }
+}
+
+pub fn budget_for_category_month(category_id: Vec<u8>, month: &str) -> Compiled {
+    Compiled {
+        sql: "SELECT amount_minor, currency FROM budget WHERE category_id = ?1 AND month = ?2 LIMIT 1"
+            .to_owned(),
+        binds: vec![Bind::Blob(category_id), Bind::Text(month.to_owned())],
+    }
+}
+
+pub fn category_month_net_minor(category_id: Vec<u8>, month: &str, currency: &str) -> Compiled {
+    Compiled {
+        sql: "SELECT COALESCE(SUM(s.amount_minor), 0) \
+              FROM txn_split s INDEXED BY txn_split_by_category \
+              JOIN txn t ON t.id = s.txn_id \
+              JOIN entity e ON e.id = t.id \
+              JOIN account a ON a.id = t.account_id \
+              WHERE s.category_id = ?1 AND substr(t.posted_on, 1, 7) = ?2 AND a.currency = ?3 \
+                AND t.status = 'posted' AND e.deleted_at IS NULL \
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id = t.id)"
+            .to_owned(),
+        binds: vec![
+            Bind::Blob(category_id),
+            Bind::Text(month.to_owned()),
+            Bind::Text(currency.to_owned()),
+        ],
+    }
+}
+
+pub fn upcoming_birthdays(today_mmdd: &str, limit: usize) -> Compiled {
+    let lim = limit.clamp(1, 50);
+    Compiled {
+        sql: format!(
+            "SELECT e.id, e.title, pd.date, coalesce(nullif(pd.label, ''), pd.kind) \
+             FROM person_date pd \
+             JOIN entity e ON e.id = pd.person_id \
+             WHERE e.kind = 'person' AND e.deleted_at IS NULL \
+               AND (lower(pd.kind) = 'birthday' OR lower(coalesce(pd.label, '')) LIKE '%birthday%') \
+               AND length(pd.date) >= 10 \
+             ORDER BY CASE WHEN substr(pd.date, 6, 5) >= ?1 THEN 0 ELSE 1 END, \
+                      substr(pd.date, 6, 5) ASC, e.title ASC \
+             LIMIT {lim}"
+        ),
+        binds: vec![Bind::Text(today_mmdd.to_owned())],
+    }
+}
+
+pub fn live_person_profiles(limit: usize) -> Compiled {
+    let lim = limit.clamp(1, 500);
+    Compiled {
+        sql: format!(
+            "SELECT e.id, e.title, coalesce(p.nickname, ''), coalesce(p.role, ''), \
+                    coalesce(p.org, ''), coalesce(p.department, ''), \
+                    coalesce((SELECT group_concat(coalesce(po.role, '') || ' ' || coalesce(po.org, '') || ' ' || coalesce(po.department, ''), ' ') \
+                              FROM person_org po WHERE po.person_id = p.id), '') \
+             FROM entity e INDEXED BY entity_by_updated \
+             JOIN person p ON p.id = e.id \
+             WHERE e.kind = 'person' AND e.deleted_at IS NULL \
+             ORDER BY e.updated_at DESC LIMIT {lim}"
         ),
         binds: Vec::new(),
     }

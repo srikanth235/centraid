@@ -908,11 +908,15 @@ pub(crate) fn ungrounded_temporal(
     let spaced = normalize_spaced_words(&combined);
     let words = normalized_words(&combined);
     let prev_lower = prev_stmt.map(str::to_ascii_lowercase);
+    let has_prev_during = prev_lower.as_deref().is_some_and(|p| p.contains("during("));
     for raw in raws {
         if prev_lower
             .as_deref()
             .is_some_and(|p| p.contains(&raw.to_ascii_lowercase()))
         {
+            continue;
+        }
+        if has_prev_during && user_asks_month_before(user_text) {
             continue;
         }
         let Ok(spec) = TemporalSpec::parse(&raw) else {
@@ -2040,6 +2044,201 @@ pub(crate) fn is_live_internet_question(user_text: &str) -> bool {
         return !GENERAL_ADVICE.iter().any(|c| spaced.contains(c));
     }
     false
+}
+
+pub(crate) fn is_general_knowledge_question(text: &str) -> bool {
+    let w = normalize_spaced_words(text);
+    let personal = [
+        " my ",
+        " me ",
+        " mine ",
+        " i ",
+        " ive ",
+        " im ",
+        " we ",
+        " our ",
+        " ours ",
+        " this ",
+        " these ",
+        " that ",
+        " those ",
+        " last ",
+        " next ",
+        " today ",
+        " yesterday ",
+        " tomorrow ",
+    ];
+    if personal.iter().any(|p| w.contains(p)) {
+        return false;
+    }
+    w.contains(" how does a ")
+        || w.contains(" how does an ")
+        || w.contains(" how do ")
+        || w.contains(" what is a ")
+        || w.contains(" what is an ")
+        || w.contains(" whats a ")
+        || w.contains(" whats an ")
+        || w.contains(" what are ")
+        || w.contains(" explain ")
+        || w.contains(" define ")
+        || w.contains(" difference between ")
+        || w.contains(" why does ")
+        || w.contains(" why do ")
+        || w.contains(" why is ")
+}
+
+pub(crate) fn explicit_task_recurrence(text: &str) -> Option<&'static str> {
+    let w = normalize_spaced_words(text);
+    if w.contains(" every monday ") || w.contains(" every mon ") {
+        Some("FREQ=WEEKLY;BYDAY=MO")
+    } else if w.contains(" every tuesday ") || w.contains(" every tue ") {
+        Some("FREQ=WEEKLY;BYDAY=TU")
+    } else if w.contains(" every wednesday ") || w.contains(" every wed ") {
+        Some("FREQ=WEEKLY;BYDAY=WE")
+    } else if w.contains(" every thursday ") || w.contains(" every thu ") {
+        Some("FREQ=WEEKLY;BYDAY=TH")
+    } else if w.contains(" every friday ") || w.contains(" every fri ") {
+        Some("FREQ=WEEKLY;BYDAY=FR")
+    } else if w.contains(" every saturday ") || w.contains(" every sat ") {
+        Some("FREQ=WEEKLY;BYDAY=SA")
+    } else if w.contains(" every sunday ") || w.contains(" every sun ") {
+        Some("FREQ=WEEKLY;BYDAY=SU")
+    } else if w.contains(" every day ") || w.contains(" daily ") || w.contains(" each day ") {
+        Some("FREQ=DAILY")
+    } else if w.contains(" every month ") || w.contains(" monthly ") || w.contains(" each month ") {
+        Some("FREQ=MONTHLY")
+    } else if w.contains(" every week ") || w.contains(" weekly ") || w.contains(" each week ") {
+        Some("FREQ=WEEKLY")
+    } else {
+        None
+    }
+}
+
+pub(crate) fn user_mentions_cash(text: &str) -> bool {
+    normalize_spaced_words(text).contains(" cash ")
+}
+
+pub(crate) fn user_asks_budget_remaining(text: &str) -> bool {
+    let w = normalize_spaced_words(text);
+    w.contains(" still spend ")
+        || w.contains(" left to spend ")
+        || w.contains(" left in my ")
+        || w.contains(" left on my ")
+        || w.contains(" left of my ")
+        || w.contains(" remaining budget ")
+        || w.contains(" budget left ")
+        || w.contains(" budget remaining ")
+        || w.contains(" under budget ")
+        || w.contains(" over budget ")
+        || w.contains(" can i still spend ")
+}
+
+pub(crate) fn user_asks_diary(text: &str) -> bool {
+    let w = normalize_spaced_words(text);
+    w.contains(" diary ") || w.contains(" journal ")
+}
+
+pub(crate) fn user_asks_urgent(text: &str) -> bool {
+    let w = normalize_spaced_words(text);
+    w.contains(" most urgent ")
+        || w.contains(" highest priority ")
+        || w.contains(" top priority ")
+        || w.contains(" urgent ")
+        || w.contains(" most important ")
+}
+
+pub(crate) fn user_asks_most_visited_shop(text: &str) -> bool {
+    let w = normalize_spaced_words(text);
+    (w.contains(" which shop ")
+        || w.contains(" what shop ")
+        || w.contains(" which store ")
+        || w.contains(" what store ")
+        || w.contains(" which place ")
+        || w.contains(" where do i "))
+        && (w.contains(" the most ") || w.contains(" most often ") || w.contains(" most times "))
+}
+
+pub(crate) fn user_asks_upcoming_birthday(text: &str) -> bool {
+    let w = normalize_spaced_words(text);
+    (w.contains(" birthday ") || w.contains(" bday "))
+        && (w.contains(" whose ")
+            || w.contains(" who has ")
+            || w.contains(" coming up ")
+            || w.contains(" next "))
+}
+
+pub(crate) fn user_asks_month_before(text: &str) -> bool {
+    let w = normalize_spaced_words(text);
+    w.contains(" month before ")
+        || w.contains(" previous month ")
+        || w.contains(" prior month ")
+        || w.contains(" month earlier ")
+}
+
+pub(crate) fn user_asks_monthly_cost(text: &str) -> bool {
+    let w = normalize_spaced_words(text);
+    (w.contains(" a month ")
+        || w.contains(" per month ")
+        || w.contains(" each month ")
+        || w.contains(" monthly "))
+        && (w.contains(" cost ")
+            || w.contains(" pay ")
+            || w.contains(" spend ")
+            || w.contains(" charge "))
+}
+
+pub(crate) fn user_asks_free_text_detail(text: &str) -> bool {
+    let w = normalize_spaced_words(text);
+    let cues = [
+        " who else ",
+        " allergic ",
+        " allergy ",
+        " spare key ",
+        " price ",
+        " menu ",
+        " do they serve ",
+        " do they have ",
+        " does ",
+        " first day ",
+        " itinerary ",
+        " plan for ",
+        " percentage ",
+        " percent ",
+        " how much is it going up ",
+        " what book ",
+        " reading ",
+        " folder ",
+        " which folder ",
+        " how far ",
+        " distance ",
+        " how long has it been ",
+        " how long ago ",
+        " argue about ",
+        " what did it say ",
+        " what does it say ",
+    ];
+    cues.iter().any(|c| w.contains(c))
+}
+
+pub(crate) fn user_asks_first_day_trip(text: &str) -> bool {
+    let w = normalize_spaced_words(text);
+    (w.contains(" first day ") || w.contains(" day 1 ") || w.contains(" day one "))
+        && (w.contains(" plan ")
+            || w.contains(" itinerary ")
+            || w.contains(" schedule ")
+            || w.contains(" doing "))
+}
+
+pub(crate) fn user_asks_merchant_menu(text: &str) -> bool {
+    let w = normalize_spaced_words(text);
+    w.contains(" menu ")
+        || w.contains(" price ")
+        || ((w.starts_with(" does ") || w.starts_with(" do "))
+            && (w.contains(" have ")
+                || w.contains(" serve ")
+                || w.contains(" offer ")
+                || w.contains(" sell ")
+                || w.contains(" do ")))
 }
 
 #[cfg(test)]
