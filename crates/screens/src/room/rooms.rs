@@ -287,6 +287,8 @@ pub struct Rooms {
     /// When Centraid went to the background with Locker's lock delay running (the core clock's
     /// milliseconds); the lock is decided when the member returns.
     locker_left_ms: Option<i64>,
+    /// The last room response used a live session. A separate status read can expire it.
+    pub(super) locker_was_open: bool,
 }
 
 /// A question asked in place of the room until it is answered.
@@ -321,6 +323,7 @@ impl Rooms {
             kept: BTreeMap::new(),
             active_tab: None,
             locker_left_ms: None,
+            locker_was_open: false,
         }
     }
 
@@ -424,6 +427,7 @@ impl Rooms {
             .and_then(|room| room.header.as_ref())
             .map(|header| header.title.trim().to_owned())
             .filter(|title| !title.is_empty())
+            .or_else(|| beneath.and_then(canvas_title))
             .or_else(|| {
                 beneath
                     .filter(|room| room.key == super::first::WELCOME)
@@ -600,6 +604,7 @@ impl Rooms {
             }
         }
         self.stacks.clear();
+        self.locker_was_open = false;
 
         let mut shown = Vec::with_capacity(tabs.len());
         for tab in tabs {
@@ -1308,7 +1313,19 @@ impl Rooms {
         shown
     }
 
+    /// A pending redraw or edit can finish after its deadline. Return only the new wall on
+    /// affected tabs and leave other tabs' updates intact.
+    pub(super) fn retire_expired_locker(&mut self, door: &dyn Door, shown: &mut Vec<Shown>) {
+        if self.locker_was_open && !door.locker_unlocked() {
+            for wall in self.lock_locker(door) {
+                shown.retain(|page| page.tab != wall.tab);
+                shown.push(wall);
+            }
+        }
+    }
+
     fn wipe_locker_rooms(&mut self, door: &dyn Door) -> Vec<String> {
+        self.locker_was_open = false;
         let tabs: Vec<String> = self.stacks.keys().cloned().collect();
         for tab in &tabs {
             let Some(stack) = self.stacks.get_mut(tab) else {
@@ -1408,23 +1425,34 @@ impl Rooms {
             .collect()
     }
 
-    /// Forget what every Locker room revealed, keeping each room where it is: Locker locked
-    /// itself (the idle minutes ran out) while a request was on its way, and the request is
-    /// still handled.
-    pub fn forget_locker_reveals(&mut self, door: &dyn Door) {
-        self.clear_chat_ephemeral(door);
-        for stack in self.stacks.values_mut() {
-            for entry in stack
-                .iter_mut()
-                .filter(|entry| entry.screen.key().starts_with("locker"))
-            {
-                for tag in entry.pending.values() {
-                    super::export::cleanup_pending(door, tag);
-                }
-                entry.screen.clear_ephemeral();
-                scrub_locker_snapshot(entry);
-                entry.deferred_effect_results.clear();
-            }
+    pub(super) fn is_locker_input(&self, instance: u64, event: &wire::RoomEvent) -> bool {
+        let Some(entry) = self
+            .active_tab
+            .as_ref()
+            .and_then(|tab| self.stacks.get(tab))
+            .and_then(|stack| stack.last())
+        else {
+            return false;
+        };
+        if self.locker_left_ms.is_some()
+            || entry.id != instance
+            || !entry.last.as_ref().is_some_and(|room| {
+                room.secure
+                    && (room.key == super::locker::LOCKER || room.key.starts_with("locker/"))
+            })
+        {
+            return false;
+        }
+        match &event.kind {
+            Some(E::Tap(tap)) => entry
+                .handlers
+                .get(&tap.selector_id)
+                .is_some_and(|handler| !matches!(handler, Handler::NextPage(_))),
+            Some(E::Change(change)) => matches!(
+                entry.handlers.get(&change.selector_id),
+                Some(Handler::Field(_) | Handler::SearchTerm | Handler::Tag(_))
+            ),
+            _ => false,
         }
     }
 
@@ -1794,6 +1822,29 @@ fn question(key: &str, asking: &Asking) -> Result<(wire::Room, HandlerMap), Room
     Ok((room, sel.finish()?))
 }
 
+/// Some detail pages put the title on the page itself and leave the bar empty.
+/// Only use the page heading, never a secondary card or a Locker item.
+fn canvas_title(room: &wire::Room) -> Option<String> {
+    if room.key.starts_with("locker") {
+        return None;
+    }
+    let wire::room::State::Ready(ready) = room.state.as_ref()? else {
+        return None;
+    };
+    ready.blocks.iter().find_map(|block| match &block.kind {
+        Some(wire::room_block::Kind::NoteEditor(editor)) => Some(super::notes::note_display_title(
+            &editor.title,
+            &editor.body,
+        )),
+        Some(wire::room_block::Kind::Hero(hero))
+            if hero.leading && !hero.title.trim().is_empty() =>
+        {
+            Some(hero.title.trim().to_owned())
+        }
+        _ => None,
+    })
+}
+
 fn confirm_cancel(room: &wire::Room) -> Option<String> {
     let wire::room::State::Ready(ready) = room.state.as_ref()? else {
         return None;
@@ -2063,6 +2114,20 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
         }
         Handler::SelectMode(on) => {
             entry.ui.select_mode(on);
+            Then::Rebuild
+        }
+        Handler::SelectPhoto => {
+            let Input::Canvas(wire::room_canvas_event::Kind::PhotoRun(run)) = input else {
+                return Then::Nothing;
+            };
+            let [id] = run.photo_ids.as_slice() else {
+                return Then::Nothing;
+            };
+            if !run.picked || entry.ui.selecting() || !entry.ui.listed_here(id) {
+                return Then::Nothing;
+            }
+            entry.ui.select_mode(true);
+            entry.ui.set_picked(id, true);
             Then::Rebuild
         }
         Handler::SelectWith(id) => {

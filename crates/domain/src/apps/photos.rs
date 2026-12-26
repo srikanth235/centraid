@@ -347,6 +347,32 @@ macro_rules! hidden_photos {
     };
 }
 
+pub const LIBRARY_WINDOW: Read<PhotoTile> = read(
+    ReadDecl {
+        name: "photos.library_window",
+        shape: Shape::PagedList,
+        sql: concat!(
+            hidden_photos!(),
+            "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
+                    p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
+             FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=p.id \
+             WHERE (p.effective_at,p.id) <= ( \
+                SELECT w.effective_at,w.id FROM photo w INDEXED BY photo_by_effective \
+                WHERE w.effective_at >= -9223372036854775808 AND w.id NOT IN hidden \
+                ORDER BY w.effective_at DESC,w.id DESC LIMIT 1 OFFSET :newer) \
+               AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
+               AND (p.effective_at,p.id) < (:a,:b) \
+             ORDER BY p.effective_at DESC,p.id DESC LIMIT :n"
+        ),
+        params: &[param("newer", ParamTy::Int)],
+        reads: &["photo", "entity"],
+        across: &[],
+        bound: 200,
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+    },
+    PhotoTile::of,
+);
+
 // Keep the rank and both seeks in one SQLite snapshot. Only the anchor carries
 // the counts. The previous strip's ranks expire on any vault write.
 pub const LIBRARY_STRIP: Read<StripPhoto> = read(
@@ -675,21 +701,43 @@ pub const TAG_ORDER: Read<Ordered> = ordered!(
     &["edge", "entity", "photo"]
 );
 
+macro_rules! requested_photos {
+    () => {
+        " FROM photo p CROSS JOIN entity e ON e.id = p.id \
+              WHERE p.id IN (:i0, :i1, :i2, :i3, :i4, :i5, :i6, :i7, :i8, :i9, \
+                             :i10, :i11, :i12, :i13, :i14, :i15, :i16, :i17, :i18, :i19, \
+                             :i20, :i21, :i22, :i23, :i24, :i25, :i26, :i27, :i28, :i29, \
+                             :i30, :i31, :i32, :i33, :i34, :i35, :i36, :i37, :i38, :i39, \
+                             :i40, :i41, :i42, :i43, :i44, :i45, :i46, :i47, :i48, :i49) \
+                AND e.parent_id IS NULL AND e.deleted_at IS NULL"
+    };
+}
+
+pub const LIBRARY_MEMBERS: Read<String> = read(
+    ReadDecl {
+        name: "photos.library_members",
+        sql: concat!(
+            "SELECT p.id",
+            requested_photos!(),
+            " AND e.archived_at IS NULL LIMIT 51"
+        ),
+        ..TILES.decl
+    },
+    |row| id(row, "id"),
+);
+
 /// The tiles of up to [`TILES_AT_ONCE`] photos named by id, in no order of their own. An id left
 /// empty names nothing.
 pub const TILES: Read<PhotoTile> = read(
     ReadDecl {
         name: "photos.tiles",
         shape: Shape::BoundedChild,
-        sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
-              FROM photo p CROSS JOIN entity e ON e.id = p.id \
-              WHERE p.id IN (:i0, :i1, :i2, :i3, :i4, :i5, :i6, :i7, :i8, :i9, \
-                             :i10, :i11, :i12, :i13, :i14, :i15, :i16, :i17, :i18, :i19, \
-                             :i20, :i21, :i22, :i23, :i24, :i25, :i26, :i27, :i28, :i29, \
-                             :i30, :i31, :i32, :i33, :i34, :i35, :i36, :i37, :i38, :i39, \
-                             :i40, :i41, :i42, :i43, :i44, :i45, :i46, :i47, :i48, :i49) \
-                AND e.parent_id IS NULL AND e.deleted_at IS NULL LIMIT 51",
+        sql: concat!(
+            "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
+                    p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s",
+            requested_photos!(),
+            " LIMIT 51"
+        ),
         params: &[
             param("i0", ParamTy::OptId),
             param("i1", ParamTy::OptId),
@@ -1160,8 +1208,10 @@ pub const READS: &[ReadDecl] = &[
     PLACE_ORDER.decl,
     TAG_ORDER.decl,
     TILES.decl,
+    LIBRARY_MEMBERS.decl,
     LIBRARY.decl,
     LIBRARY_GRID.decl,
+    LIBRARY_WINDOW.decl,
     LIBRARY_STRIP.decl,
     LIBRARY_JUMP.decl,
     LIBRARY_COUNT.decl,

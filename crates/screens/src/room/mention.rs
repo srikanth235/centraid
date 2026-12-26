@@ -2,6 +2,8 @@
 //! in a note or in any text field that takes mentions. A pick writes `[[Title]]` and is pinned to
 //! the item (`Fields::pick_mention`); the save carries the pins as `mentions`.
 
+use std::collections::BTreeSet;
+
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::notes as reads;
 
@@ -80,6 +82,7 @@ pub fn tag_sheet(
 ) -> wire::RoomNoteMentionSuggest {
     let wanted = fold_label(&query);
     let typing = typing.map(fold_label);
+    let skip: BTreeSet<_> = skip.iter().map(String::as_str).collect();
     let (tags, unavailable) = match b.all(&centraid_domain::apps::notes::TAGS, &Args::new()) {
         Ok(tags) => (
             tags.into_iter()
@@ -93,7 +96,7 @@ pub fn tag_sheet(
     let (mut starts, mut contains) = (Vec::new(), Vec::new());
     for tag in tags {
         let folded = fold_label(&tag.title);
-        if skip.contains(&folded) {
+        if skip.contains(folded.as_str()) {
             continue;
         }
         if folded.starts_with(&wanted) {

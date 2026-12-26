@@ -120,6 +120,7 @@ impl RoomCtx for Ctx<'_> {
         free fn locker_unlocked(&self) -> bool;
         read fn locker_shared_password_items(&self) -> Result<Vec<String>>;
         free fn locker_epoch(&self) -> u64;
+        free fn locker_activity(&self);
         free fn locker_locks_in_ms(&self) -> u64;
         free fn locker_cancel_check(&self);
         free fn locker_unlock(&self) -> Result<(u32, Option<String>)>;
@@ -232,6 +233,7 @@ fn get<'a>(node: &'a Node, field: &str) -> &'a str {
 #[derive(Clone, Debug, PartialEq)]
 enum Control {
     Tap,
+    HoldPhoto(String),
     Text,
     Option(String),
     Flag,
@@ -277,6 +279,19 @@ fn controls(room: &wire::Room) -> Vec<(String, Control, String)> {
             let mut push = |control| out.push((id.clone(), control, label.clone()));
             if field == "text_selector_id" || node.name == "RoomSearch" && field == "selector_id" {
                 push(Control::Text);
+            } else if node.name == "RoomPhotoGrid" && field == "select_selector_id" {
+                // The grid sends a canvas event with a visible tile, never a bare tap.
+                if let Some(wire::room::State::Ready(ready)) = &room.state
+                    && let Some(thumb) = super::photo_lists::grids(&ready.blocks)
+                        .into_iter()
+                        .filter(|grid| grid.select_selector_id == *id)
+                        .flat_map(|grid| &grid.sections)
+                        .flat_map(|section| &section.tiles)
+                        .filter(|tile| !tile.existing && !tile.selector_id.is_empty())
+                        .find_map(|tile| tile.thumb.as_ref())
+                {
+                    push(Control::HoldPhoto(thumb.r#ref.clone()));
+                }
             } else if node.name == "RoomField" && field == "selector_id" {
                 let below = |name: &str| {
                     all.iter()
@@ -577,6 +592,20 @@ impl Phone {
         use wire::room_change::Value as V;
         let value = match control {
             Control::Tap => return self.tap(instance, id),
+            Control::HoldPhoto(photo) => {
+                return self.send(
+                    instance,
+                    E::Canvas(wire::RoomCanvasEvent {
+                        selector_id: id.to_owned(),
+                        kind: Some(wire::room_canvas_event::Kind::PhotoRun(
+                            wire::RoomPhotoRunPicked {
+                                photo_ids: vec![photo.clone()],
+                                picked: true,
+                            },
+                        )),
+                    }),
+                );
+            }
             Control::Text => V::Text(text.to_owned()),
             Control::Option(option) => V::Option(option.clone()),
             Control::Flag => V::Flag(true),
@@ -722,6 +751,29 @@ fn walk(phone: &Phone, seeds: &[String]) -> Report {
                     continue;
                 }
             };
+            if let Control::HoldPhoto(photo) = &control {
+                let selected = answer.shown.last().is_some_and(|shown| {
+                    let Some(wire::room::State::Ready(ready)) = &shown.room.state else {
+                        return false;
+                    };
+                    super::photo_lists::grids(&ready.blocks)
+                        .into_iter()
+                        .filter(|grid| grid.selecting && grid.viewer.is_none())
+                        .flat_map(|grid| &grid.sections)
+                        .flat_map(|section| &section.tiles)
+                        .filter(|tile| tile.selected)
+                        .filter_map(|tile| tile.thumb.as_ref())
+                        .map(|thumb| &thumb.r#ref)
+                        .eq([photo])
+                });
+                if !selected {
+                    report.add(
+                        &here,
+                        "long press",
+                        "expected only the held photo to be selected",
+                    );
+                }
+            }
             if control == Control::Tap
                 && answer.effects.is_empty()
                 && must_answer(&at.room, &id)
@@ -1329,7 +1381,9 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
         };
         refused_autosave(phone, report, key, (seed, path));
         let form = controls(&page.room).iter().any(|(id, c, _)| {
-            (*c != Control::Tap && !id.starts_with("search")) || id == "confirm/yes"
+            (matches!(c, Control::Text | Control::Flag | Control::Option(_))
+                && !id.starts_with("search"))
+                || id == "confirm/yes"
         });
         if !form && !key.contains('*') {
             continue;
@@ -1421,7 +1475,7 @@ fn refused_autosave(phone: &Phone, report: &mut Report, key: &str, way: (&str, &
         return;
     }
     for (id, control, _) in controls(&page.room) {
-        if control == Control::Tap || id.starts_with("search") {
+        if matches!(control, Control::Tap | Control::HoldPhoto(_)) || id.starts_with("search") {
             continue;
         }
         let Ok(at) = phone.reach(way.0, way.1) else {

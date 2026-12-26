@@ -1,4 +1,4 @@
-# Home's search: one field over every app, grouped by app, a row opening in its own app.
+# Home's search: a single match is promoted to Top hit, and a miss shows the empty block.
 # Requires the starter note “This note is yours” in the open vault.
 appId: org.centraid.Centraid
 name: home-search
@@ -15,10 +15,10 @@ name: home-search
 - tapOn:
     id: "search/input/.*"
 - inputText: "yours"
-# Grouped by app: the Notes group heads the hit.
+# The single matching note is the Top hit, so there is no remaining Notes group.
 - extendedWaitUntil:
     visible:
-      id: "search/section/notes"
+      id: "search/top/.*"
     timeout: 5000
 - assertVisible: ".*This note is yours.*"
 # A term nothing matches draws the empty block and no correction line.
@@ -29,7 +29,7 @@ name: home-search
       id: "block-empty"
     timeout: 5000
 - assertNotVisible:
-    id: "search-corrected"
+    text: "Including results for .*"
 # The close key goes home.
 - tapOn:
     id: "search/close"

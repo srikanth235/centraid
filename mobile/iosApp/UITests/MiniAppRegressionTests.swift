@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 final class MiniAppRegressionTests: XCTestCase {
@@ -277,6 +278,44 @@ final class MiniAppRegressionTests: XCTestCase {
         capture("notes-autosave-after-relaunch")
     }
 
+    @MainActor func testWordsAboveAWrappedLinkEditTheNoteAndTheLinkStillOpens() throws {
+        launch()
+        open("notes")
+        add()
+        let title = app.textFields["editor-title"]
+        let body = app.textViews["editor-body"]
+        let destination = "Trip \(runID) and tickets"
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        title.tap()
+        title.typeText(destination)
+        body.tap()
+        body.typeText("A second page")
+        let status = app.staticTexts["note-autosave-status"]
+        XCTAssertTrue(waitFor { status.exists && status.label.hasPrefix("Saved") })
+        app.el("back").tap()
+        add()
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        title.tap()
+        title.typeText("Packing list \(runID)")
+        body.tap()
+        body.typeText("The untouched page. Before travel [[Trip \(runID)")
+        let match = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'suggest/' AND label CONTAINS %@", destination
+        )).firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 10))
+        match.tap()
+        app.el("note-format-hide").tap()
+        let link = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'link/'")).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        let above = link.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .withOffset(CGVector(dx: 34, dy: -link.frame.height))
+        above.tap()
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        app.el("note-format-hide").tap()
+        link.tap()
+        XCTAssertTrue(waitFor { title.value as? String == destination })
+    }
+
     @MainActor func testSavedNoteIncludesTheLastLineAfterRelaunch() {
         launch(); open("notes"); add()
         let title = "Last line \(runID)"
@@ -320,8 +359,52 @@ final class MiniAppRegressionTests: XCTestCase {
         try app.performAccessibilityAudit(for: .sufficientElementDescription)
     }
 
+    @MainActor func testLockLockerMenuOpensByTheChevronsFromTheWholeRow() {
+        continueAfterFailure = false
+        launch()
+        app.el("tile/settings").tap()
+        let row = app.buttons["choice/locker-lock"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let original = row.label
+        let frame = row.frame
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
+        let option = app.buttons["minute"].firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        if UIView.userInterfaceLayoutDirection(for: .unspecified) == .rightToLeft {
+            XCTAssertLessThanOrEqual(option.frame.minX, frame.minX)
+        } else {
+            XCTAssertGreaterThanOrEqual(option.frame.maxX, frame.maxX)
+        }
+        XCTAssertFalse(option.frame.intersects(frame))
+        capture("settings-lock-menu")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.18)).tap()
+        XCTAssertEqual(row.label, original)
+    }
+
+    @MainActor func testMoneyMenuOffersSelectionBeforeFilters() {
+        continueAfterFailure = false
+        launch()
+        open("money")
+        let menu = app.buttons["money/filter"].firstMatch
+        menu.tap()
+        let select = app.buttons["filter/select"].firstMatch
+        let filter = app.buttons["filter/open"].firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        XCTAssertLessThan(select.frame.midY, filter.frame.midY)
+        capture("money-filter-menu")
+        select.tap()
+        let done = app.buttons["selection/done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        menu.tap()
+        filter.tap()
+        XCTAssertTrue(app.el("filter/sheet").waitForExistence(timeout: 5))
+    }
+
     @MainActor func testMoneyTransactionSurvivesRelaunch() {
-        launch(); open("money"); add()
+        launch()
+        open("money")
+        app.buttons["key/add"].firstMatch.tap()
         let amount = app.textFields.matching(identifier: "field/amount").firstMatch
         XCTAssertTrue(amount.waitForExistence(timeout: 10))
         if amount.exists { amount.tap(); amount.typeText("12.34") }

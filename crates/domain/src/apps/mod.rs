@@ -181,16 +181,26 @@ impl Held {
     }
 }
 
+macro_rules! trash_title_sql {
+    () => {
+        "CASE WHEN t.kind = 'note' AND t.title = '' THEN (SELECT n.sort_title FROM note n WHERE n.id = t.id) ELSE t.title END"
+    };
+}
+pub(crate) use trash_title_sql;
+
 /// A Trash list over the kinds named, as `'a', 'b'`: `entity_trashed` in the order the trash is
 /// emptied, newest first, ending in the row number.
 macro_rules! trash {
     ($name:literal, $kinds:literal) => {
+        $crate::apps::trash!($name, $kinds, "t.title")
+    };
+    ($name:literal, $kinds:literal, $title:expr $(, $table:literal)*) => {
         $crate::read::read(
             $crate::read::ReadDecl {
                 name: $name,
                 shape: $crate::read::Shape::PagedList,
                 sql: concat!(
-                    "SELECT t.id, t.kind, t.title, t.deleted_at, t.purge_at, t.n, ",
+                    "SELECT t.id, t.kind, ", $title, " AS title, t.deleted_at, t.purge_at, t.n, ",
                     $crate::apps::went_sql!(),
                     " FROM entity t INDEXED BY entity_trashed \
                      WHERE t.deleted_at IS NOT NULL AND t.trashed_by IS NULL AND t.kind IN (",
@@ -199,7 +209,7 @@ macro_rules! trash {
                      ORDER BY t.deleted_at DESC, t.n DESC LIMIT :n"
                 ),
                 params: &[],
-                reads: &["entity"],
+                reads: &["entity" $(, $table)*],
                 across: &[],
                 bound: $crate::read::DEFAULT_PAGE,
                 cursor: &[

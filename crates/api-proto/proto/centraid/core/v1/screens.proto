@@ -75,6 +75,8 @@ message ScreenRequest {
 // causes); Android `ON_STOP` (NOT `ON_PAUSE`).
 message AppLifecycle {
   bool foreground = 1;
+  // Pending OwnerCheck that opened the system credential activity. Zero for ordinary stops.
+  uint64 owner_check_effect_id = 2;
 }
 
 message SnapshotRequest {}

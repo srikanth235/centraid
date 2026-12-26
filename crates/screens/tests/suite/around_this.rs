@@ -334,3 +334,192 @@ fn an_event_across_midnight_is_as_close_as_the_hours_it_spans() {
         rendered(&shown)
     );
 }
+
+#[test]
+fn one_more_request_in_linked_photos_reaches_the_first_photo_beyond_a_full_page() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "linked-photos-more");
+    let here = event(&handle, "Here", "10:00", "10:30");
+    let ids: Vec<_> = (0..101).map(|i| photo(&handle, i, "10:05")).collect();
+    command(
+        &handle,
+        "link.add",
+        json!({"a":here,"b":ids[0],"more":&ids[1..]}),
+        "link-photos",
+    );
+    let group = page(&handle, &here);
+    let grid = last(send(&handle, &group, tap("linked/photos")));
+    let initial = rendered(&grid);
+    assert_eq!(initial.matches("tile/").count(), 100);
+    assert!(initial.contains("linked/more"));
+    let more = last(send(&handle, &grid, tap("linked/more")));
+    let all = rendered(&more);
+    assert_eq!(all.matches("tile/").count(), 101);
+    assert!(!all.contains("linked/more"));
+    for id in &ids {
+        assert!(all.contains(id));
+    }
+}
+
+#[test]
+fn same_named_targets_keep_separate_links_across_restarts_trash_and_tag_removal() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "link-tag-cycle");
+    let hub = event(&handle, "Team review", "10:30", "11:00");
+    let note = |body: &str| made(&handle, "note.create", json!({"title":"Plans","body":body}));
+    let first = note("Draft one");
+    let second = note("Draft two");
+    command(
+        &handle,
+        "tag.add",
+        json!({"ids":[hub,first,second],"label":"Roadmap"}),
+        "roadmap",
+    );
+    for (source, target) in [(&hub, &second), (&second, &hub)] {
+        command(
+            &handle,
+            "link.add",
+            json!({"a":source,"b":target}),
+            &format!("pair-{source}"),
+        );
+    }
+    let linked = |handle: &Handle| {
+        let event = page(handle, &hub);
+        let text = rendered(&event);
+        assert_eq!(rows(&event, "row #linked/").len(), 1);
+        assert!(text.contains(&format!("row #linked/{second} ")));
+        assert!(!text.contains(&format!("linked/{first}")));
+        let opened = last(send(handle, &event, tap(&format!("linked/{second}"))));
+        assert_eq!(
+            opened.room.as_ref().expect("note").key,
+            format!("notes/note/{second}")
+        );
+        let back = last(send(handle, &opened, tap("back")));
+        assert_eq!(back.instance, event.instance);
+        assert!(
+            rendered(&open(handle, &format!("notes/note/{second}/linked")))
+                .contains(&format!("linked/{hub}"))
+        );
+    };
+    linked(&handle);
+    drop(handle);
+    let handle = super::promise_support::bare_phone(dir.path(), "link-tag-reopen");
+    handle
+        .open_own_bytes(dir.path().join("vault.bytes"))
+        .expect("reopened");
+    centraid_screens::attach(&handle);
+    linked(&handle);
+    command(
+        &handle,
+        "tag.remove",
+        json!({"id":second,"label":"Roadmap"}),
+        "remove-tag",
+    );
+    linked(&handle);
+    command(
+        &handle,
+        "entity.trash",
+        json!({"ids":[second]}),
+        "trash-note",
+    );
+    assert!(rows(&page(&handle, &hub), "row #linked/").is_empty());
+    command(
+        &handle,
+        "entity.restore",
+        json!({"id":second}),
+        "restore-note",
+    );
+    linked(&handle);
+    let unlinked = last(send(
+        &handle,
+        &page(&handle, &hub),
+        tap(&format!("linked/{second}/remove")),
+    ));
+    assert!(rows(&unlinked, "row #linked/").is_empty());
+    assert!(
+        !rendered(&open(&handle, &format!("notes/note/{second}/linked")))
+            .contains(&format!("linked/{hub}"))
+    );
+}
+
+#[test]
+fn grouped_photo_removal_and_undo_apply_to_the_entire_group_beyond_one_hundred() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "around-remove-photos");
+    let here = event(&handle, "Here", "10:00", "10:30");
+    let ids: Vec<_> = (0..101).map(|i| photo(&handle, i, "10:05")).collect();
+    command(
+        &handle,
+        "link.add",
+        json!({"a":here,"b":ids[0],"more":&ids[1..]}),
+        "link-photos",
+    );
+    let group = page(&handle, &here);
+    let removed = last(send(&handle, &group, tap("linked/photos/remove")));
+    assert!(
+        rows(&removed, "row #linked/").is_empty(),
+        "{:?}",
+        said(&rows(&removed, "row #linked/"))
+    );
+    let rendered_removed = rendered(&removed);
+    let undo = rendered_removed
+        .split_whitespace()
+        .find(|word| word.contains("status/undo"))
+        .expect("Undo")
+        .trim_start_matches('#');
+    let restored = last(send(&handle, &removed, tap(undo)));
+    assert!(rendered(&restored).contains("linked/photos"));
+    let grid = last(send(&handle, &restored, tap("linked/photos")));
+    let next = last(send(&handle, &grid, tap("linked/more")));
+    let text = rendered(&next);
+    assert!(ids.iter().all(|id| text.contains(id)));
+}
+
+#[test]
+fn multiple_pages_of_manual_links_have_no_duplicate_rows_or_stale_more_button() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "manual-links-pages");
+    let here = event(&handle, "Here", "10:00", "10:30");
+    let ids: Vec<_> = (0..151)
+        .map(|i| {
+            made(
+                &handle,
+                "note.create",
+                json!({"title":format!("Record {i}"),"body":"Shared"}),
+            )
+        })
+        .collect();
+    command(
+        &handle,
+        "link.add",
+        json!({"a":here,"b":ids[0],"more":&ids[1..]}),
+        "link-all",
+    );
+    let mut shown = page(&handle, &here);
+    for n in [50, 100, 150, 151] {
+        let text = rendered(&shown);
+        assert_eq!(rows(&shown, "row #linked/").len(), n);
+        assert_eq!(
+            ids.iter()
+                .filter(|id| text.contains(&format!("row #linked/{id} ")))
+                .count(),
+            n
+        );
+        if n < 151 {
+            let selector = text
+                .split_whitespace()
+                .find_map(|value| {
+                    value
+                        .strip_prefix("next=#")
+                        .filter(|id| id.starts_with("linked/more"))
+                })
+                .expect("current page selector");
+            shown = last(send(&handle, &shown, tap(selector)));
+            assert!(send(&handle, &shown, tap(selector)).shown.is_empty());
+        } else {
+            assert!(!text.contains("linked/more"));
+        }
+    }
+    let repeated = send(&handle, &shown, tap("linked/more"));
+    assert!(repeated.shown.is_empty());
+}

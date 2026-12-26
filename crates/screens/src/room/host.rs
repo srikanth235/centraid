@@ -259,11 +259,21 @@ fn unversioned_inverse(
         .iter()
         .filter_map(|item| item.get("id")?.as_str())
         .collect();
+    let manual_tags: BTreeSet<&str> = output
+        .get("manual_tag_ids")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
     let rest: Vec<&serde_json::Value> = output
         .get("changed_ids")?
         .as_array()?
         .iter()
-        .filter(|id| id.as_str().is_some_and(|id| !restored.contains(id)))
+        .filter(|id| {
+            id.as_str()
+                .is_some_and(|id| !restored.contains(id) || manual_tags.contains(id))
+        })
         .collect();
     if rest.is_empty() {
         return None;
@@ -1284,13 +1294,16 @@ impl RoomHost for RoomRuntime {
                 return Ok(response(ctx, shown, Vec::new()));
             }
         }
-        // Locker's idle lock fires inside the core when it is next asked; when that ask is this
-        // request, forget what Locker rooms revealed before anything is drawn.
         let epoch = ctx.locker_epoch();
-        let locked_itself = !ctx.locker_unlocked() && ctx.locker_epoch() != epoch;
-        if locked_itself {
-            rooms.forget_locker_reveals(&door);
-        }
+        let live = ctx.locker_unlocked();
+        let expired = !live && (rooms.locker_was_open || ctx.locker_epoch() != epoch);
+        rooms.locker_was_open = live;
+        // Retire the old selectors before handling an input that arrived at the idle limit.
+        let walls = if expired {
+            rooms.lock_locker(&door)
+        } else {
+            Vec::new()
+        };
         let mut shown = match &request.kind {
             Some(K::Open(open)) => {
                 if !open.platform.is_empty() {
@@ -1342,13 +1355,19 @@ impl RoomHost for RoomRuntime {
                 shown.extend(rooms.take_transitions());
                 shown
             }
+            Some(K::Send(send)) if walls.iter().any(|wall| wall.instance == send.instance) => {
+                Vec::new()
+            }
             Some(K::Send(send)) => {
                 let event = send.event.clone().unwrap_or_default();
-                let mut shown: Vec<_> = rooms
+                let locker_input = rooms.is_locker_input(send.instance, &event);
+                let updated = rooms
                     .event(&door, send.instance, &event)
-                    .map_err(|r| refused(&r))?
-                    .into_iter()
-                    .collect();
+                    .map_err(|r| refused(&r))?;
+                if locker_input && updated.is_some() && ctx.locker_epoch() == epoch {
+                    ctx.locker_activity();
+                }
+                let mut shown: Vec<_> = updated.into_iter().collect();
                 shown.extend(rooms.take_transitions());
                 shown
             }
@@ -1372,7 +1391,9 @@ impl RoomHost for RoomRuntime {
                     Some(wire::room_lifecycle::Phase::Foreground) => {
                         rooms.returned(&door, || ctx.locker_lock())
                     }
-                    Some(wire::room_lifecycle::Phase::Idle) if !ctx.locker_unlocked() => {
+                    Some(wire::room_lifecycle::Phase::Idle)
+                        if !expired && !ctx.locker_unlocked() =>
+                    {
                         rooms.lock_locker(&door)
                     }
                     _ => Vec::new(),
@@ -1384,9 +1405,12 @@ impl RoomHost for RoomRuntime {
                 });
             }
         };
-        if locked_itself && matches!(&request.kind, Some(K::Facts(_) | K::Progress(_))) {
-            shown.extend(rooms.lock_locker(&door));
+        for wall in walls {
+            if !shown.iter().any(|current| current.tab == wall.tab) {
+                shown.push(wall);
+            }
         }
+        rooms.retire_expired_locker(&door, &mut shown);
         if !rooms.reviews_an_import() {
             ctx.locker_import_forget();
         }
@@ -1398,7 +1422,9 @@ impl RoomHost for RoomRuntime {
         }) {
             ctx.locker_cancel_check();
         }
-        Ok(response(ctx, shown, effects))
+        let result = response(ctx, shown, effects);
+        rooms.locker_was_open = result.locks_in_ms > 0;
+        Ok(result)
     }
 
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]) {
@@ -1408,8 +1434,9 @@ impl RoomHost for RoomRuntime {
             if let Some(shown) = self.transition_vault(ctx, &mut rooms) {
                 (shown, rooms.take_effects())
             } else {
-                let shown = rooms.changed(&door, tables.iter().map(String::as_str));
-                (shown, Vec::new())
+                let mut shown = rooms.changed(&door, tables.iter().map(String::as_str));
+                rooms.retire_expired_locker(&door, &mut shown);
+                (shown, rooms.take_effects())
             }
         };
         for effect in effects {
@@ -1424,11 +1451,12 @@ impl RoomHost for RoomRuntime {
 
     fn environment_changed(&self, ctx: &dyn RoomCtx) {
         let door = CtxDoor { ctx, runtime: self };
-        let shown = self
-            .rooms
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .redraw(&door);
+        let shown = {
+            let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut shown = rooms.redraw(&door);
+            rooms.retire_expired_locker(&door, &mut shown);
+            shown
+        };
         for each in shown {
             let mut shown = each.wire();
             shown.secure_epoch = ctx.locker_epoch();
@@ -1440,7 +1468,8 @@ impl RoomHost for RoomRuntime {
         let door = CtxDoor { ctx, runtime: self };
         let (shown, effects) = {
             let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);
-            let shown = rooms.assist(&door, event);
+            let mut shown = rooms.assist(&door, event);
+            rooms.retire_expired_locker(&door, &mut shown);
             (shown, rooms.take_effects())
         };
         for effect in effects {

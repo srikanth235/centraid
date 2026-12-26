@@ -357,11 +357,7 @@ fn a_file_not_saved_claims_nothing_and_says_so_unless_the_member_cancelled() {
 #[test]
 fn a_file_saver_that_covers_the_app_drops_the_words_but_still_hears_whether_the_file_was_saved() {
     let leave = |phone: &mut Phone| {
-        phone
-            .driver
-            .call(wire::screen_request::Kind::Lifecycle(wire::AppLifecycle {
-                foreground: false,
-            }));
+        lifecycle(phone, false, 0);
         let state = phone.show();
         assert!(state.words.is_empty() && state.groups.is_empty() && !state.finished);
     };
@@ -416,15 +412,109 @@ fn saved_it_ends_when_the_shell_fails_the_claim_write() {
     assert!(phone.show().finished);
 }
 
+fn lifecycle(phone: &mut Phone, foreground: bool, owner_check_effect_id: u64) {
+    phone
+        .driver
+        .call(wire::screen_request::Kind::Lifecycle(wire::AppLifecycle {
+            foreground,
+            owner_check_effect_id,
+        }));
+    phone.serve();
+}
+
+#[test]
+fn the_system_passcode_activity_keeps_only_its_pending_check_alive() {
+    let mut phone = show_phone_on("android");
+    let check = phone.driver.effects[0].effect_id;
+    lifecycle(&mut phone, false, check);
+    assert!(!phone.show().finished && phone.show().words.is_empty());
+    assert!(matches!(phone.pending().as_slice(), [wire::effect::Kind::OwnerCheck(c)] if c.ask));
+    lifecycle(&mut phone, true, 0);
+    answer_check(&mut phone, Checked::Succeeded);
+    assert!(phone.show().secure && phone.show().words.len() == 24);
+    lifecycle(&mut phone, false, check);
+    assert!(phone.show().finished && phone.show().words.is_empty());
+}
+
+#[test]
+fn approval_before_the_foreground_event_does_not_read_the_stores_until_return() {
+    let mut phone = show_phone_on("android");
+    let check = phone.driver.effects[0].effect_id;
+    lifecycle(&mut phone, false, check);
+    phone
+        .driver
+        .answer_effect(owner_checked(Checked::Succeeded));
+    assert!(phone.pending().is_empty() && phone.show().words.is_empty());
+    lifecycle(&mut phone, true, 0);
+    assert!(phone.show().secure && phone.show().words.len() == 24);
+}
+
+#[test]
+fn a_second_stop_clears_an_approval_that_arrived_before_the_foreground_event() {
+    let mut phone = show_phone_on("android");
+    let check = phone.driver.effects[0].effect_id;
+    lifecycle(&mut phone, false, check);
+    answer_check(&mut phone, Checked::Succeeded);
+    lifecycle(&mut phone, false, 0);
+    lifecycle(&mut phone, true, 0);
+    assert!(phone.show().finished && phone.show().words.is_empty());
+}
+
+#[test]
+fn cancelling_the_system_passcode_returns_to_retry_and_rejects_the_old_check() {
+    let mut phone = show_phone_on("android");
+    let first = phone.driver.effects[0].effect_id;
+    lifecycle(&mut phone, false, first);
+    lifecycle(&mut phone, true, 0);
+    answer_check(&mut phone, Checked::Cancelled);
+    assert!(!phone.show().finished && phone.show().words.is_empty());
+    assert!(!phone.show().notice.is_empty());
+    phone.send_show(K::Primary(wire::WordsPrimary {}));
+    let second = phone.driver.effects[0].effect_id;
+    assert_ne!(first, second);
+    phone.driver.send(
+        phone.id,
+        wire::screen_event::Kind::EffectResult(wire::EffectResult {
+            effect_id: first,
+            outcome: Some(owner_checked(Checked::Succeeded)),
+        }),
+    );
+    phone.serve();
+    assert!(phone.show().words.is_empty());
+    lifecycle(&mut phone, false, second);
+    lifecycle(&mut phone, true, 0);
+    answer_check(&mut phone, Checked::Succeeded);
+    assert!(phone.show().secure && phone.show().words.len() == 24);
+}
+
+#[test]
+fn a_real_stop_or_someone_elses_handoff_still_cancels_a_pending_check() {
+    for different_prompt in [false, true] {
+        let mut phone = show_phone_on("android");
+        let check = phone.driver.effects[0].effect_id;
+        lifecycle(
+            &mut phone,
+            false,
+            if different_prompt { check + 1 } else { 0 },
+        );
+        assert!(phone.show().finished && phone.show().words.is_empty());
+        assert!(
+            phone
+                .pending()
+                .iter()
+                .any(|k| matches!(k, wire::effect::Kind::OwnerCheck(c) if c.cancel))
+        );
+        lifecycle(&mut phone, true, 0);
+        answer_check(&mut phone, Checked::Succeeded);
+        assert!(phone.show().finished && phone.show().words.is_empty());
+    }
+}
+
 #[test]
 fn leaving_the_foreground_or_swiping_away_drops_the_words() {
     let mut phone = show_phone();
     answer_check(&mut phone, Checked::Succeeded);
-    phone
-        .driver
-        .call(wire::screen_request::Kind::Lifecycle(wire::AppLifecycle {
-            foreground: false,
-        }));
+    lifecycle(&mut phone, false, 0);
     assert!(phone.show().finished && phone.show().words.is_empty());
 
     let mut swiped = show_phone();

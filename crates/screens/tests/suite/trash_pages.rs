@@ -262,6 +262,27 @@ fn trashed(handle: &centraid_core::Handle, id: &str) {
 }
 
 #[test]
+fn body_only_notes_keep_their_first_line_through_the_delete_question() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "trash-body-only");
+    for name in ["Packing list", "Packing for Lisbon"] {
+        let id = seeded(
+            &handle,
+            "note.create",
+            json!({"title": "", "body": format!("{name}\nPassport")}),
+            name,
+        );
+        trashed(&handle, &id);
+        let trash = open(&handle, "notes/trash", true);
+        assert!(rendered(&trash).contains(name));
+        let opened = last(send(&handle, &trash, tap(&format!("trash/{id}"))));
+        assert!(rendered(&opened).contains(name));
+        let asked = last(send(&handle, &opened, tap("trash/purge")));
+        assert!(rendered(&asked).contains(&format!("Delete “{name}” forever?")));
+    }
+}
+
+#[test]
 fn a_trashed_item_opens_read_only_with_restore_and_delete_forever() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "trash-opens");

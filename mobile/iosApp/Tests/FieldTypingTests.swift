@@ -263,6 +263,23 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertFalse(room.isCompactSheet, "a paragraph grows as it is written")
     }
 
+    func testAPickerKeepsTheSearchFieldWhenResultsShrinkAndEmpty() {
+        var room = Centraid_Core_V1_Room()
+        room.kind = .sheet
+        var field = Centraid_Core_V1_RoomField()
+        field.text.kind = .search
+        var search = Centraid_Core_V1_RoomBlock()
+        search.form.fields = [field]
+        var result = Centraid_Core_V1_RoomBlock()
+        result.row.title = "A result"
+        var empty = Centraid_Core_V1_RoomBlock()
+        empty.empty.title = "No matches"
+        for rows in [[result, result, result], [result], [empty], []] {
+            room.ready.blocks = [search] + rows
+            XCTAssertFalse(room.isCompactSheet)
+        }
+    }
+
     func testASheetWithAFieldAndKeysKeepsItsShapeWhileTyping() {
         var room = Centraid_Core_V1_Room()
         room.kind = .sheet

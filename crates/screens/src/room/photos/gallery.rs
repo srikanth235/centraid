@@ -10,6 +10,7 @@ use centraid_domain::read::{Args, Read};
 use super::super::door::{Door, Refused};
 use super::super::screen::Build;
 use super::{EN, on_this_day};
+use crate::backup::line::grouped;
 use crate::strings::{fill, photos as words, shared};
 
 /// How far the strip reaches to either side of the photo on screen.
@@ -431,16 +432,37 @@ pub(super) fn tiles(b: &mut Build<'_>, ids: &[String]) -> Result<Vec<reads::Phot
     Ok(tiles)
 }
 
-/// "13 photos, 1 video".
+pub(super) fn photo_count(photos: u64) -> String {
+    fill(
+        &words::photos_count(EN, photos),
+        &[("count", &grouped(photos))],
+    )
+}
+
 pub(super) fn counted(total: usize, videos: usize) -> String {
-    let photos = total.saturating_sub(videos);
-    match (photos, videos) {
-        (_, 0) => words::photos_count(EN, photos as u64),
-        (0, _) => words::videos_count(EN, videos as u64),
-        _ => format!(
-            "{}, {}",
-            words::photos_count(EN, photos as u64),
-            words::videos_count(EN, videos as u64)
-        ),
+    let photos = total.saturating_sub(videos) as u64;
+    let videos = videos as u64;
+    if videos == 0 {
+        return photo_count(photos);
     }
+    let clips = fill(
+        &words::videos_count(EN, videos),
+        &[("count", &grouped(videos))],
+    );
+    if photos == 0 {
+        clips
+    } else {
+        format!("{}, {clips}", photo_count(photos))
+    }
+}
+
+#[test]
+fn finished_counts_keep_the_import_grouping_and_the_right_plural() {
+    assert_eq!(counted(0, 0), "0 photos");
+    assert_eq!(counted(2, 1), "1 photo, 1 video");
+    assert_eq!(counted(999, 0), "999 photos");
+    assert_eq!(counted(1_000, 0), "1,000 photos");
+    assert_eq!(counted(4_167, 457), "3,710 photos, 457 videos");
+    assert_eq!(counted(10_002, 10_001), "1 photo, 10,001 videos");
+    assert_eq!(counted(1_000_000, 1_000_000), "1,000,000 videos");
 }

@@ -118,17 +118,27 @@ pub(crate) fn set_tagged(
     concept: &str,
     how: Tagging,
 ) -> Result<bool> {
+    Ok(change_tagging(ctx, id, concept, how)?.is_some())
+}
+
+fn change_tagging(
+    ctx: &CommandCtx<'_, '_>,
+    id: &str,
+    concept: &str,
+    how: Tagging,
+) -> Result<Option<Tagging>> {
     require(ctx.connection(), id)?;
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let concept_bytes = crate::id::parse_id_bytes(concept)?;
     let connection = ctx.connection();
     let changed = if how == Tagging::Off {
-        connection.execute(
-            "DELETE FROM edge WHERE from_id = ?1 AND rel = 'tagged' AND to_id = ?2",
+        connection.query_row(
+            "DELETE FROM edge WHERE from_id = ?1 AND rel = 'tagged' AND to_id = ?2 RETURNING from_text",
             rusqlite::params![id_bytes, concept_bytes],
-        )?
+            |row| Ok(if row.get::<_, bool>(0)? { Tagging::FromText } else { Tagging::ByHand }),
+        ).optional()?
     } else {
-        connection.execute(
+        let inserted = connection.execute(
             "INSERT INTO edge (from_id, rel, to_id, created_at, from_text)
              VALUES (?1, 'tagged', ?2, ?3, ?4) ON CONFLICT DO NOTHING",
             rusqlite::params![
@@ -137,20 +147,21 @@ pub(crate) fn set_tagged(
                 ctx.now_ms,
                 how == Tagging::FromText
             ],
-        )?
+        )?;
+        (inserted > 0).then_some(how)
     };
-    if changed == 0 && how == Tagging::ByHand {
+    if changed.is_none() && how == Tagging::ByHand {
         connection.execute(
             "UPDATE edge SET from_text = 0
               WHERE from_id = ?1 AND rel = 'tagged' AND to_id = ?2 AND from_text = 1",
             rusqlite::params![id_bytes, concept_bytes],
         )?;
     }
-    if changed > 0 {
+    if changed.is_some() {
         crate::index::queue_id(ctx.connection(), id)?;
         crate::commands::note::clear_teaching_starter(ctx, id)?;
     }
-    Ok(changed > 0)
+    Ok(changed)
 }
 
 #[derive(serde::Deserialize)]
@@ -186,16 +197,23 @@ fn remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         return Ok(serde_json::json!({ "tag": null, "removed": false, "changed_ids": [] }));
     };
     let mut removed_ids = Vec::new();
+    let mut manual_ids = Vec::new();
     for id in ctx.target_ids() {
-        if set_tagged(ctx, &id, &tag, Tagging::Off)? {
-            crate::commands::note::strike_tag(ctx, &id, &input.label)?;
+        if let Some(origin) = change_tagging(ctx, &id, &tag, Tagging::Off)? {
+            if crate::commands::note::strike_tag(ctx, &id, &input.label)?
+                && origin == Tagging::ByHand
+            {
+                manual_ids.push(id.clone());
+            }
             removed_ids.push(id);
         }
     }
     prune_unworn(ctx, &tag)?;
-    Ok(
-        serde_json::json!({ "tag": tag, "removed": !removed_ids.is_empty(), "changed_ids": removed_ids }),
-    )
+    let mut output = serde_json::json!({ "tag": tag, "removed": !removed_ids.is_empty(), "changed_ids": removed_ids });
+    if !manual_ids.is_empty() {
+        output["manual_tag_ids"] = serde_json::json!(manual_ids);
+    }
+    Ok(output)
 }
 
 fn pre_label(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {

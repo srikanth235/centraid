@@ -129,6 +129,8 @@ fn a_typed_tag_is_kept_by_done_and_by_leaving_the_field_and_a_worn_or_empty_word
     assert_eq!(worn(), ["family"]);
     assert!(!sheet("Family").contains("Tagged"));
     assert!(!sheet("  ").contains("Tagged"));
+    assert!(!sheet(" #  ＃ # ").contains("Tagged"));
+    assert!(!sheet(" # #FAMILY ").contains("Tagged"));
     assert_eq!(worn(), ["family"]);
 
     let shown = open(&handle, &format!("notes/note/{note}"));
@@ -141,6 +143,69 @@ fn a_typed_tag_is_kept_by_done_and_by_leaving_the_field_and_a_worn_or_empty_word
     let text = rendered(&last(send(&handle, &shown, tap("tag-field/close"))));
     assert!(!text.contains("#field/tag-field"), "{text}");
     assert_eq!(worn(), ["family", "travel"]);
+    assert!(sheet("﹟C#").contains("Tagged 1 note"));
+    assert!(worn().iter().any(|name| name == "C#"));
+}
+
+#[test]
+fn a_hash_typed_in_the_tag_field_finds_the_tag_and_never_makes_a_second_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "tag-hash");
+    command(
+        &handle,
+        "note.create",
+        json!({ "title": "Other", "body": "#travel", "format": "plain" }),
+        "other",
+    );
+    let note = command(
+        &handle,
+        "note.create",
+        json!({ "title": "Trip", "body": "Packing", "format": "plain" }),
+        "note",
+    )["id"]
+        .as_str()
+        .expect("a note")
+        .to_owned();
+    let shown = open(&handle, &format!("notes/note/{note}"));
+    let shown = last(send(&handle, &shown, tap("tag-field/open")));
+    let shown = last(send(
+        &handle,
+        &shown,
+        text_change("field/tag-field", 1, "#tr"),
+    ));
+    let text = rendered(&shown);
+    assert!(text.contains("candidate \"#travel\""), "{text}");
+    assert!(text.contains("Create “tr”"), "{text}");
+    let shown = last(send(
+        &handle,
+        &shown,
+        text_change("field/tag-field", 2, "  # #Tr"),
+    ));
+    let text = rendered(&shown);
+    assert!(text.contains("candidate \"#travel\""), "{text}");
+    assert!(text.contains("Create “Tr”"), "{text}");
+    let shown = last(send(
+        &handle,
+        &shown,
+        text_change("field/tag-field", 3, "＃TRAVEL "),
+    ));
+    let text = rendered(&shown);
+    assert!(text.contains("candidate \"#travel\""), "{text}");
+    assert!(!text.contains("Create “"), "{text}");
+    let shown = last(send(
+        &handle,
+        &shown,
+        text_change("field/tag-field", 4, "#travel"),
+    ));
+    let text = rendered(&shown);
+    assert!(text.contains("candidate \"#travel\""), "{text}");
+    assert!(!text.contains("Create “"), "{text}");
+    send(&handle, &shown, tap("tag-field/return"));
+    let titles: Vec<String> = tag_ids(&handle)
+        .into_iter()
+        .map(|(_, title)| title)
+        .collect();
+    assert_eq!(titles, ["travel"]);
 }
 
 fn trigger(trigger: &str, query: &str) -> centraid_api_proto::core_v1::room_event::Kind {
@@ -336,6 +401,51 @@ fn a_chip_remove_and_a_tag_delete_act_at_once_and_one_undo_puts_each_back() {
 }
 
 #[test]
+fn undo_restores_a_tag_added_by_hand_even_when_the_note_also_says_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "tag-undo-source");
+    let make = |title: &str| {
+        command(
+            &handle,
+            "note.create",
+            json!({"title": title, "body": "Pack #travel", "format": "plain"}),
+            title,
+        )["id"]
+            .as_str()
+            .expect("a note")
+            .to_owned()
+    };
+    let automatic = make("Automatic");
+    let both = make("Both");
+    let added = command(
+        &handle,
+        "tag.add",
+        json!({"id": both, "label": "travel"}),
+        "manual",
+    );
+    let tag = added["tag"].as_str().expect("tag");
+    let page = open(&handle, &format!("notes/tag/{tag}"));
+    let removed = last(send(&handle, &page, tap("header/menu/remove")));
+    let text = rendered(&removed);
+    let undo = text
+        .split_whitespace()
+        .find(|word| word.contains("status/undo"))
+        .expect("Undo")
+        .trim_start_matches('#');
+    let _ = last(send(&handle, &removed, tap(undo)));
+    for id in [&automatic, &both] {
+        assert_eq!(body_of(&handle, id), "Pack #travel");
+        command(&handle, "note.edit", json!({"id": id, "body": "Pack"}), id);
+        let tags = super::promise_support::read(
+            &handle,
+            &centraid_domain::apps::notes::NOTE_TAGS,
+            &centraid_domain::read::Args::new().text("id", id),
+        );
+        assert_eq!(tags.iter().any(|tag| tag.title == "travel"), id == &both);
+    }
+}
+
+#[test]
 fn renaming_a_tag_onto_an_existing_one_offers_the_merge() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "tag-merge");
@@ -509,4 +619,134 @@ fn a_hash_word_becomes_a_chip_only_once_it_is_finished() {
     );
     let reopened = open(&handle, &format!("notes/note/{note}"));
     assert!(rendered(&reopened).contains("\"#trip\""));
+}
+
+#[test]
+fn people_workouts_and_transactions_show_worn_tags_that_open_the_shared_page() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "detail-tags");
+    let make = |name: &str, input| {
+        command(&handle, name, input, name)["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned()
+    };
+    let person = make("person.add", json!({"title": "Ana Lima"}));
+    let workout = make(
+        "workout.log",
+        json!({"type":"run", "title":"Morning run", "starts":"2026-11-26T10:00:00.000Z"}),
+    );
+    let account = make(
+        "account.add",
+        json!({"title":"Budget","type":"checking","currency":"USD"}),
+    );
+    let payment = make(
+        "txn.add",
+        json!({"account_id":account,"title":"Steps","amount_minor":-500,"posted_on":"2026-11-26"}),
+    );
+    let tag = command(
+        &handle,
+        "tag.add",
+        json!({"ids":[person, workout, payment], "label":"Training day"}),
+        "manual",
+    );
+    let chip = format!("tag-field/{}", tag["tag"].as_str().expect("tag"));
+    for route in [
+        format!("person/{person}"),
+        format!("health/workout/{workout}"),
+        format!("money/txn/{payment}"),
+    ] {
+        let detail = open(&handle, &route);
+        let shown = rendered(&detail);
+        assert!(shown.contains("#Training day"), "{route}: {shown}");
+        assert!(!shown.contains("tag-field/open"), "{shown}");
+        let opened = last(send(&handle, &detail, tap(&chip)));
+        assert!(
+            rendered(&opened).contains("3 items in 3 apps"),
+            "{route}: {}",
+            rendered(&opened)
+        );
+    }
+}
+
+#[test]
+fn the_note_detail_and_picker_keep_all_tags_when_one_item_has_more_than_fifty() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "many-tags");
+    let note = command(
+        &handle,
+        "note.create",
+        json!({"title":"Trip", "body":"Packing", "format":"plain"}),
+        "note",
+    )["id"]
+        .as_str()
+        .expect("note")
+        .to_owned();
+    let person = command(&handle, "person.add", json!({"title":"Ana Lima"}), "person")["id"]
+        .as_str()
+        .expect("person")
+        .to_owned();
+    let mut ids = (0..101)
+        .map(|n| {
+            let label = format!("Route {n:03}");
+            command(
+                &handle,
+                "tag.add",
+                json!({"ids":[note,person],"label":label}),
+                &label,
+            )["tag"]
+                .as_str()
+                .expect("tag")
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    ids.sort();
+    let mut partial = String::new();
+    for n in 1..=9 {
+        let label = format!("Spare {n}");
+        partial = command(
+            &handle,
+            "tag.add",
+            json!({"ids":[person],"label":label}),
+            &label,
+        )["tag"]
+            .as_str()
+            .expect("partial tag")
+            .to_owned();
+    }
+    let route = format!("notes/note/{note}");
+    let editor = open(&handle, &route);
+    let note_body = rendered(&editor);
+    assert!(note_body.contains("Packing"), "{note_body}");
+    let suggestions = rendered(&last(send(&handle, &editor, tap("tag-field/open"))));
+    assert!(!suggestions.contains("candidate \"#Route"));
+    assert_eq!(suggestions.matches("candidate \"#Spare").count(), 8);
+    let detail = rendered(&open(&handle, &format!("person/{person}")));
+    let picker = open(&handle, &format!("organize/{note},{person}"));
+    let sheet = rendered(&picker);
+    for view in [&note_body, &detail, &sheet] {
+        let mut tail = view.as_str();
+        for id in &ids {
+            tail = tail
+                .split_once(id)
+                .expect("a chip for each tag in id order")
+                .1;
+        }
+    }
+    let give_to_all = format!("tag-field/{partial}/all");
+    let picker = last(send(&handle, &picker, tap(&give_to_all)));
+    assert!(rendered(&picker).contains(&format!("tag-field/{partial}/remove")));
+    let last_id = ids.pop().expect("one tag on page three");
+    let remove = format!("tag-field/{last_id}/remove");
+    let changed = last(send(&handle, &picker, tap(&remove)));
+    for shown in [
+        changed,
+        open(&handle, &route),
+        open(&handle, &format!("person/{person}")),
+    ] {
+        let text = rendered(&shown);
+        assert!(!text.contains(&last_id));
+        assert!(text.contains(&partial));
+        assert!(ids.iter().all(|id| text.contains(id)));
+    }
 }

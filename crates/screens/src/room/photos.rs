@@ -84,6 +84,8 @@ pub fn registry() -> Registry {
                     return Some(Box::new(LibraryPage {
                         gallery: gallery.clone(),
                         loaded: PAGE,
+                        window: None,
+                        tally: None,
                         zoom: None,
                     }));
                 }
@@ -706,14 +708,23 @@ fn build_photo_sections(
         .collect()
 }
 
+fn long_press(sel: &mut Sel, selecting: bool) -> String {
+    if selecting {
+        String::new()
+    } else {
+        sel.on("photo-grid-select", Handler::SelectPhoto)
+    }
+}
+
 /// A page of one list, drawn as the page's own grid.
 fn grid_of(
     b: &mut Build<'_>,
     tiles: &[reads::PhotoTile],
     scope: &Scope,
-    selecting: bool,
+    selectable: bool,
     next_page_selector_id: String,
 ) -> wire::RoomBlock {
+    let selecting = selectable && b.ui.selecting();
     let sections = build_photo_sections(
         b.door,
         &mut b.sel,
@@ -726,6 +737,12 @@ fn grid_of(
     blocks::photo_grid(wire::RoomPhotoGrid {
         sections,
         next_page_selector_id,
+        selecting,
+        select_selector_id: if selectable {
+            long_press(&mut b.sel, selecting)
+        } else {
+            String::new()
+        },
         ..Default::default()
     })
 }
@@ -741,11 +758,11 @@ fn listed(
     gallery: &Gallery,
     scope: &Scope,
     loaded: usize,
-    selecting: bool,
 ) -> Result<Listed, super::door::Refused> {
     let photos = gallery.list(b, scope)?;
     let shown = &photos.ids[..photos.ids.len().min(loaded)];
     let tiles = gallery::tiles(b, shown)?;
+    b.ui.list(tiles.iter().map(|tile| tile.id.clone()));
     let next = if shown.len() < photos.ids.len() {
         b.sel.next_page("grid/more", "grid")
     } else {
@@ -753,7 +770,7 @@ fn listed(
     };
     Ok(Listed {
         count: gallery::counted(photos.ids.len(), photos.videos),
-        grid: (!tiles.is_empty()).then(|| grid_of(b, &tiles, scope, selecting, next)),
+        grid: (!tiles.is_empty()).then(|| grid_of(b, &tiles, scope, true, next)),
     })
 }
 
@@ -838,8 +855,9 @@ fn search_content(
     b: &mut Build<'_>,
     gallery: &Gallery,
     only_starred: bool,
-    selecting: bool,
+    selectable: bool,
 ) -> Result<Vec<wire::RoomBlock>, super::door::Refused> {
+    let selecting = selectable && b.ui.selecting();
     let hits: Vec<_> = b.ui.search_hits().to_vec();
     let (photos, others): (Vec<_>, Vec<_>) = hits
         .into_iter()
@@ -847,14 +865,14 @@ fn search_content(
     let ids: Vec<String> = photos.into_iter().map(|hit| hit.id).collect();
     let mut tiles = gallery::tiles(b, &ids)?;
     tiles.retain(|tile| !only_starred || tile.starred);
+    b.ui.list(tiles.iter().map(|tile| tile.id.clone()));
     gallery.found(tiles.iter().map(|tile| tile.id.clone()).collect());
 
     let mut content = Vec::new();
     if !tiles.is_empty() {
-        let mut grid = grid_of(b, &tiles, &Scope::Found, selecting, String::new());
+        let mut grid = grid_of(b, &tiles, &Scope::Found, selectable, String::new());
         if let Some(wire::room_block::Kind::PhotoGrid(grid)) = grid.kind.as_mut() {
             grid.in_page = true;
-            grid.selecting = selecting;
         }
         content.push(grid);
     }
@@ -1011,7 +1029,24 @@ fn handle_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
     }
 }
 
-fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
+fn selection_actions(b: &mut Build<'_>, ids: &[String]) -> Vec<wire::RoomMenuItem> {
+    let tiles = gallery::tiles(b, ids).unwrap_or_default();
+    let (starred, plain): (Vec<_>, Vec<_>) = tiles.iter().partition(|tile| tile.starred);
+    let remove = !starred.is_empty() && plain.is_empty();
+    let targets: Vec<_> = if remove { starred } else { plain }
+        .into_iter()
+        .map(|tile| &tile.id)
+        .collect();
+    let (key, label, command) = if remove {
+        (
+            "selection/unstar",
+            words::menu_unstar(EN),
+            "flag.clear/starred",
+        )
+    } else {
+        ("selection/star", words::menu_star(EN), "flag.set/starred")
+    };
+    let sel = &mut b.sel;
     let mut trash = blocks::menu_item(
         sel,
         "selection/trash",
@@ -1028,11 +1063,11 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
         ),
         blocks::menu_item(
             sel,
-            "selection/star",
-            &words::menu_star(EN),
+            key,
+            &label,
             super::selecting::act(
-                ids,
-                Act::new("flag.set/starred", json!({ "flag": "starred", "ids": ids })),
+                if targets.is_empty() { &[] } else { ids },
+                Act::new(command, json!({ "flag": "starred", "ids": targets })),
             ),
         ),
         blocks::menu_item(
@@ -1040,18 +1075,6 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
             "selection/organize",
             &shared::organize(EN),
             super::selecting::page(ids, super::organize::route),
-        ),
-        blocks::menu_item(
-            sel,
-            "selection/unstar",
-            &words::menu_unstar(EN),
-            super::selecting::act(
-                ids,
-                Act::new(
-                    "flag.clear/starred",
-                    json!({ "flag": "starred", "ids": ids }),
-                ),
-            ),
         ),
         trash,
     ]
@@ -1079,14 +1102,25 @@ fn add_menu(sel: &mut Sel, camera: bool) -> wire::RoomMenu {
 /// The most photos a drag of the scroll indicator loads at once; past it the grid pages as it scrolls.
 const JUMP_MAX_TILES: usize = 2_000;
 
+fn window_start(target: u32, total: usize) -> usize {
+    let width = reads::LIBRARY_WINDOW.decl.bound;
+    let last = total.saturating_sub(width).div_ceil(4) * 4;
+    ((target as usize).saturating_sub(width / 2) / 4 * 4).min(last)
+}
+
 struct LibraryPage {
     gallery: Gallery,
     loaded: usize,
+    window: Option<u32>,
+    tally: Option<(reads::Stamp, reads::Tally)>,
     zoom: Option<wire::RoomPhotoZoom>,
 }
 
 /// The newest photos of the Library, or of its starred ones, and how many there are in all.
+#[derive(Default)]
 struct Newest {
+    newer_count: Option<u32>,
+    listed_elsewhere: Vec<String>,
     tiles: Vec<reads::PhotoTile>,
     more: bool,
     total: usize,
@@ -1094,8 +1128,66 @@ struct Newest {
 }
 
 impl LibraryPage {
+    fn library_tally(&mut self, b: &mut Build<'_>) -> Result<reads::Tally, super::door::Refused> {
+        b.read(&reads::LIBRARY_COUNT.decl);
+        let stamp = b.run(&reads::STAMP, &Args::new())?.rows.pop();
+        if let Some((prior, tally)) = &self.tally
+            && stamp.as_ref() == Some(prior)
+        {
+            return Ok(*tally);
+        }
+        let tally = b
+            .run(&reads::LIBRARY_COUNT, &Args::new())?
+            .rows
+            .pop()
+            .unwrap_or(reads::Tally {
+                count: 0,
+                videos: 0,
+            });
+        self.tally = stamp.map(|stamp| (stamp, tally));
+        Ok(tally)
+    }
+
+    fn window_at(
+        &mut self,
+        b: &mut Build<'_>,
+        target: u32,
+    ) -> Result<Newest, super::door::Refused> {
+        let tally = self.library_tally(b)?;
+        let total = usize::try_from(tally.count).unwrap_or(0);
+        let start = window_start(target, total);
+        let mut tiles = b
+            .run(
+                &reads::LIBRARY_WINDOW,
+                &Args::new().int("newer", i64::try_from(start).unwrap_or(0)),
+            )?
+            .rows;
+        tiles.reverse();
+        let mut listed_elsewhere = Vec::new();
+        if b.ui.selecting() && b.ui.picked_count() != 0 {
+            let visible = tiles.iter().map(|t| t.id.as_str()).collect::<BTreeSet<_>>();
+            let other =
+                b.ui.picked()
+                    .filter(|id| !visible.contains(id))
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+            for ids in other.chunks(reads::TILES_AT_ONCE) {
+                listed_elsewhere
+                    .extend(b.run(&reads::LIBRARY_MEMBERS, &reads::tiles_of(ids))?.rows);
+            }
+        }
+        Ok(Newest {
+            newer_count: Some(u32::try_from(start).unwrap_or(0)),
+            listed_elsewhere,
+            more: start + tiles.len() < total,
+            total,
+            videos: usize::try_from(tally.videos).unwrap_or(0),
+            tiles,
+        })
+    }
+
     fn newest(
-        &self,
+        &mut self,
         b: &mut Build<'_>,
         only_starred: bool,
     ) -> Result<Newest, super::door::Refused> {
@@ -1103,11 +1195,16 @@ impl LibraryPage {
             let starred = self.gallery.list(b, &Scope::Starred)?;
             let from = starred.ids.len().saturating_sub(self.loaded);
             return Ok(Newest {
+                newer_count: None,
+                listed_elsewhere: Vec::new(),
                 tiles: gallery::tiles(b, &starred.ids[from..])?,
                 more: from > 0,
                 total: starred.ids.len(),
                 videos: starred.videos,
             });
+        }
+        if let Some(target) = self.window {
+            return self.window_at(b, target);
         }
         let page = b.pages(
             &reads::LIBRARY_GRID,
@@ -1118,24 +1215,19 @@ impl LibraryPage {
         let mut tiles = page.rows;
         tiles.reverse();
         let more = page.next.is_some();
-        let counted = if more {
-            b.run(&reads::LIBRARY_COUNT, &Args::new())?.rows.pop()
+        let (total, videos) = if more {
+            let tally = self.library_tally(b)?;
+            (
+                usize::try_from(tally.count).unwrap_or(0),
+                usize::try_from(tally.videos).unwrap_or(0),
+            )
         } else {
-            None
+            let videos = tiles.iter().filter(|tile| tile.form == "video").count();
+            (tiles.len(), videos)
         };
-        let (total, videos) = counted.map_or_else(
-            || {
-                let videos = tiles.iter().filter(|tile| tile.form == "video").count();
-                (tiles.len(), videos)
-            },
-            |all| {
-                (
-                    usize::try_from(all.count).unwrap_or(0),
-                    usize::try_from(all.videos).unwrap_or(0),
-                )
-            },
-        );
         Ok(Newest {
+            newer_count: None,
+            listed_elsewhere: Vec::new(),
             tiles,
             more,
             total,
@@ -1154,16 +1246,20 @@ impl RoomScreen for LibraryPage {
         let only_starred = b.ui.is_filtered(FILTER_STARRED);
         let term = b.ui.search_term().trim().to_owned();
 
-        let newest = match self.newest(b, only_starred) {
-            Ok(newest) => newest,
-            Err(err) => {
-                return room(wire::RoomKind::AppPlace, PHOTOS)
-                    .title(&words::title(EN))
-                    .band(photos_band(b, PHOTOS))
-                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
+        let newest = if term.is_empty() {
+            match self.newest(b, only_starred) {
+                Ok(newest) => newest,
+                Err(err) => {
+                    return room(wire::RoomKind::AppPlace, PHOTOS)
+                        .title(&words::title(EN))
+                        .band(photos_band(b, PHOTOS))
+                        .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+                        .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                        .build();
+                }
             }
+        } else {
+            Newest::default()
         };
 
         let rows = &newest.tiles;
@@ -1178,15 +1274,11 @@ impl RoomScreen for LibraryPage {
                 .build();
         }
 
-        let ids: Vec<String> = if term.is_empty() {
-            rows.iter().map(|r| r.id.clone()).collect()
-        } else {
-            b.ui.search_hits().iter().map(|r| r.id.clone()).collect()
-        };
-        b.ui.list(ids);
+        if term.is_empty() {
+            b.ui.list_window(rows.iter().map(|r| r.id.clone()), newest.listed_elsewhere);
+        }
 
         let selecting = b.ui.selecting();
-        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let connected = first::following(b.door, "photos") && !first::refused(b.door, "photos");
 
         let mut f_all = blocks::menu_item(
@@ -1216,7 +1308,7 @@ impl RoomScreen for LibraryPage {
         let mut content = Vec::new();
         let mut restore_line = None;
         if !term.is_empty() {
-            content = match search_content(b, &self.gallery, only_starred, selecting) {
+            content = match search_content(b, &self.gallery, only_starred, true) {
                 Ok(content) => content,
                 Err(refused) => {
                     return room(wire::RoomKind::AppPlace, PHOTOS)
@@ -1311,7 +1403,10 @@ impl RoomScreen for LibraryPage {
             } else {
                 zoom
             };
-            let scrubber = if !selecting && !only_starred && newest.total > 1 {
+            let scrubber = if (!selecting || newest.newer_count.is_some())
+                && !only_starred
+                && newest.total > 1
+            {
                 Some(wire::RoomPhotoScrubber {
                     total: u32::try_from(newest.total).unwrap_or(u32::MAX),
                     a11y_label: words::scrub_a11y(EN),
@@ -1321,10 +1416,12 @@ impl RoomScreen for LibraryPage {
             };
             content.push(blocks::photo_grid(wire::RoomPhotoGrid {
                 zoom: shown_zoom as i32,
+                select_selector_id: long_press(&mut b.sel, selecting),
                 sections,
                 next_page_selector_id: next_page,
                 viewer: None,
                 scrubber,
+                newer_count: newest.newer_count,
                 selecting,
                 library: true,
                 in_page: false,
@@ -1341,7 +1438,7 @@ impl RoomScreen for LibraryPage {
         let count_line = if let Some(sentence) = restore_line.filter(|_| !selecting) {
             sentence
         } else if let Some(coming) = (!selecting && term.is_empty() && !only_starred)
-            .then(|| super::shell::photos_coming(b.door))
+            .then(|| super::shell::photos_coming(b))
             .flatten()
         {
             coming
@@ -1352,11 +1449,12 @@ impl RoomScreen for LibraryPage {
             && !only_starred
             && first::refused(b.door, "photos")
         {
-            words::photos_count(EN, 0)
+            gallery::photo_count(0)
         } else {
             String::new()
         };
-        let mut sel_actions = selection_actions(&mut b.sel, &picked);
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
+        let mut sel_actions = selection_actions(b, &picked);
         sel_actions.insert(
             0,
             blocks::menu_item(
@@ -1375,20 +1473,12 @@ impl RoomScreen for LibraryPage {
         } else {
             frame.title(&words::search_title(EN))
         };
-        if only_starred || (term.is_empty() && !rows.is_empty()) {
+        if term.is_empty() && !rows.is_empty() {
+            frame = frame.filter_select(&mut b.sel, filter_menu, Vec::new(), b.ui);
+        } else if only_starred {
             frame = frame.filter(&mut b.sel, filter_menu, Vec::new(), b.ui);
         }
         if term.is_empty() {
-            if !rows.is_empty() {
-                frame = frame.key(
-                    &mut b.sel,
-                    "header/select",
-                    wire::RoomKeyRole::Verb,
-                    "",
-                    &shared::menu_select(EN),
-                    Handler::SelectMode(true),
-                );
-            }
             let camera = b.door.has_camera();
             let add = add_menu(&mut b.sel, camera);
             frame = frame.add_menu(&mut b.sel, "header/add", &words::add_photo(EN), add);
@@ -1440,6 +1530,9 @@ impl RoomScreen for LibraryPage {
             };
         }
         if let Input::Canvas(wire::room_canvas_event::Kind::PhotoRun(run)) = input {
+            if tag != "run" {
+                return Outcome::default();
+            }
             let full = run
                 .photo_ids
                 .iter()
@@ -1451,8 +1544,13 @@ impl RoomScreen for LibraryPage {
             };
         }
         if let Input::Canvas(wire::room_canvas_event::Kind::PhotoScrub(scrubbed)) = input {
-            let through = (scrubbed.position as usize).saturating_add(50);
-            self.loaded = self.loaded.max(through.min(JUMP_MAX_TILES));
+            if scrubbed.windowed {
+                self.window = Some(scrubbed.position.saturating_sub(1));
+            } else {
+                self.window = None;
+                let through = (scrubbed.position as usize).saturating_add(PAGE);
+                self.loaded = self.loaded.max(through.min(JUMP_MAX_TILES));
+            }
             return Outcome::default();
         }
         if let Input::Canvas(wire::room_canvas_event::Kind::PhotoZoom(z)) = input {
@@ -2506,9 +2604,8 @@ impl RoomScreen for AlbumDetail {
                 )])
                 .build();
         };
-        let selecting = b.ui.selecting();
         let scope = Scope::Album(self.id.clone());
-        let members = match listed(b, &self.gallery, &scope, self.loaded, selecting) {
+        let members = match listed(b, &self.gallery, &scope, self.loaded) {
             Ok(members) => members,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
@@ -2536,7 +2633,7 @@ impl RoomScreen for AlbumDetail {
             )
         });
 
-        let menu = ItemMenu::new(&mut b.sel, "header/menu", &self.id)
+        let mut menu = ItemMenu::new(&mut b.sel, "header/menu", &self.id)
             .own(
                 "rename",
                 &words::menu_rename(EN),
@@ -2547,21 +2644,21 @@ impl RoomScreen for AlbumDetail {
             .build();
 
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let actions = selection_actions(&mut b.sel, &picked);
+        let actions = selection_actions(b, &picked);
         let sel_label = words::selected_count(EN, picked.len() as u64);
-        let mut page = room(wire::RoomKind::PushedPage, &self.key())
+        let page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&album.title)
             .subtitle(&members.count)
             .back(&mut b.sel, &words::collections_title(EN));
         if !empty {
-            page = page.key(
+            let select = blocks::menu_item(
                 &mut b.sel,
                 "header/select",
-                wire::RoomKeyRole::Verb,
-                "",
                 &shared::menu_select(EN),
                 Handler::SelectMode(true),
             );
+            menu.sections
+                .insert(0, blocks::menu_section("", vec![select]));
         }
         page.menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu)
             .key(
@@ -3110,7 +3207,7 @@ impl RoomScreen for ShelfPage {
         let page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&title)
             .back(&mut b.sel, &back);
-        let shelf = match listed(b, &self.gallery, &self.scope, self.loaded, false) {
+        let shelf = match listed(b, &self.gallery, &self.scope, self.loaded) {
             Ok(shelf) => shelf,
             Err(err) => {
                 return page
@@ -3127,7 +3224,21 @@ impl RoomScreen for ShelfPage {
                 )])
                 .build();
         };
-        page.subtitle(&shelf.count).ready(vec![grid]).build()
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
+        let actions = selection_actions(b, &picked);
+        let label = words::selected_count(EN, picked.len() as u64);
+        page.subtitle(&shelf.count)
+            .key(
+                &mut b.sel,
+                "header/select",
+                wire::RoomKeyRole::Verb,
+                "",
+                &shared::menu_select(EN),
+                Handler::SelectMode(true),
+            )
+            .selection(&mut b.sel, b.ui, &label, actions)
+            .ready(vec![grid])
+            .build()
     }
 
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
@@ -3214,7 +3325,7 @@ impl RoomScreen for PlacesList {
                     );
                     card.count_label = found.map_or_else(
                         || words::count_empty(EN),
-                        |tally| words::photos_count(EN, tally.count as u64),
+                        |tally| gallery::photo_count(tally.count as u64),
                     );
                     if place.title.trim().is_empty() {
                         card.action = Some(blocks::action(
@@ -3748,7 +3859,7 @@ fn keep_section(b: &mut Build<'_>, loaded: usize) -> Result<Vec<wire::RoomBlock>
             let meta = if count == 0 {
                 words::count_empty(EN)
             } else {
-                words::photos_count(EN, count as u64)
+                gallery::photo_count(count as u64)
             };
             blocks::row(
                 &mut b.sel,
@@ -3882,7 +3993,7 @@ impl RoomScreen for FreeSpaceReview {
                 page,
             )
         } else {
-            let count = words::photos_count(EN, photo_count as u64);
+            let count = gallery::photo_count(photo_count as u64);
             let size_label = format_bytes(size);
             let summary = fill(
                 &words::free_up_space_batch(EN),
@@ -4402,6 +4513,25 @@ pub(super) fn empty_trash_warning(b: &mut Build<'_>) -> Result<String, super::do
         })
         .collect();
     Ok(unbacked_warning(b.door, &photos))
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    #[test]
+    fn every_jump_covers_the_requested_tile_and_keeps_rows_aligned() {
+        let width = reads::LIBRARY_WINDOW.decl.bound;
+        for total in [1, width, width + 1, 2_051, 4_151] {
+            for target in 0..total {
+                let start = window_start(u32::try_from(target).expect("test rank fits"), total);
+                assert_eq!(start % 4, 0);
+                assert!((start..start + width).contains(&target));
+            }
+            let end = window_start(u32::MAX, total);
+            assert!((end..end + width).contains(&(total - 1)));
+        }
+    }
 }
 
 #[cfg(test)]

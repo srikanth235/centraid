@@ -429,3 +429,77 @@ fn today_runs_by_the_hour_and_offers_no_order_it_cannot_keep() {
     assert!(at("Sooner") < at("Later"), "{page}");
     assert!(!page.contains("sort-manual"), "{page}");
 }
+
+fn selection(shown: &wire::RoomShown) -> &wire::RoomSelection {
+    shown
+        .room
+        .as_ref()
+        .and_then(|room| room.selection.as_ref())
+        .filter(|bar| bar.on)
+        .expect("selection")
+}
+
+#[test]
+fn a_list_keeps_visible_subtasks_selected_and_excludes_hidden_completed_ones() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "list-select-children");
+    let home = list(&handle, "Errands");
+    let parent = add(&handle, json!({ "title": "Market", "parent_id": home }));
+    let child = add(&handle, json!({ "title": "Peas", "parent_id": parent }));
+    let done = add(&handle, json!({ "title": "Milk", "parent_id": parent }));
+    command(&handle, "task.complete", json!({ "id": done }), "done");
+    let page = open(&handle, &format!("reminders/list/{home}"));
+    let picked = last(send(
+        &handle,
+        &page,
+        tap(&format!("list-sub/{child}/menu/select")),
+    ));
+    assert_eq!(selection(&picked).count, 1);
+    assert!(
+        selection(&picked)
+            .actions
+            .iter()
+            .any(|item| item.selector_id == "selection/star" && item.label == "Star")
+    );
+    let all = last(send(&handle, &picked, tap("selection/all")));
+    assert_eq!(selection(&all).count, 2);
+    let page = last(send(&handle, &all, tap("selection/done")));
+    let shown = last(send(&handle, &page, tap("reminders-filter-show-completed")));
+    let picking = last(send(&handle, &shown, tap("filter/select")));
+    let all = last(send(&handle, &picking, tap("selection/all")));
+    assert_eq!(selection(&all).count, 3);
+}
+
+#[test]
+fn today_selects_completed_rows_and_never_selects_filtered_out_tasks() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "today-select-completed");
+    for title in ["Pay rent", "Bake bread"] {
+        add(&handle, json!({ "title": title, "due": "2026-11-21" }));
+    }
+    let done = add(
+        &handle,
+        json!({ "title": "Collect parcel", "due": "2026-11-21" }),
+    );
+    command(&handle, "task.complete", json!({ "id": done }), "done");
+    command(
+        &handle,
+        "flag.set",
+        json!({ "ids": [done], "flag": "starred" }),
+        "star",
+    );
+    let page = open(&handle, "reminders/smart/today");
+    let filtered = last(send(&handle, &page, tap("reminders-filter-show-starred")));
+    let picking = last(send(&handle, &filtered, tap("filter/select")));
+    let all = last(send(&handle, &picking, tap("selection/all")));
+    assert_eq!(selection(&all).count, 1);
+    let none = last(send(&handle, &all, tap(&format!("task/{done}"))));
+    assert_eq!(selection(&none).count, 0);
+    let page = last(send(&handle, &none, tap("selection/done")));
+    let picked = last(send(
+        &handle,
+        &page,
+        tap(&format!("task/{done}/menu/select")),
+    ));
+    assert_eq!(selection(&picked).count, 1);
+}

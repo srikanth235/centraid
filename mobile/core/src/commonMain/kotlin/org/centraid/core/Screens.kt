@@ -100,8 +100,8 @@ public class Screens(
         )
 
     /** Report the app's foreground or background; Rust's screens and the Locker's relock hear it. */
-    public suspend fun lifecycle(foreground: Boolean): CoreOutcome<Unit> =
-        request(ScreenRequest(lifecycle = AppLifecycle(foreground = foreground)))
+    public suspend fun lifecycle(foreground: Boolean, ownerCheckEffectId: Long = 0L): CoreOutcome<Unit> =
+        request(ScreenRequest(lifecycle = AppLifecycle(foreground = foreground, owner_check_effect_id = ownerCheckEffectId)))
 
     /**
      * Report a fact about the phone: the link, a background window the OS granted, the vaults

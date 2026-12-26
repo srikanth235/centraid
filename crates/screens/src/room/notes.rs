@@ -346,7 +346,7 @@ pub(super) fn note_look(
         meta = format!("{meta} · {book}");
     }
     let mut row = blocks::row(sel, key, &title, tap)
-        .snippet(&snippet_of(&note.head, &title))
+        .snippet(&snippet_of(&note.head, &title, note.markdown))
         .meta(&meta);
     if let Some(about) = &note.about_title {
         row = row
@@ -541,7 +541,7 @@ fn link_span(body: &str, title: &str) -> Option<(u32, u32)> {
 
 /// The first line of the body that is not the title, as plain words: list, checklist, quote
 /// and heading marks dropped, a `[[link]]` as its words.
-fn snippet_of(head: &str, title: &str) -> String {
+fn snippet_of(head: &str, title: &str, markdown: bool) -> String {
     head.lines()
         .map(|line| {
             let mut line = line.trim();
@@ -551,7 +551,12 @@ fn snippet_of(head: &str, title: &str) -> String {
                     break;
                 }
             }
-            untagged(&super::search_view::unlinked(heading_text(line)))
+            let line = heading_text(line);
+            if markdown && line.contains(['*', '`']) {
+                untagged(&crate::kit::rich_text::parse_one(line).words())
+            } else {
+                untagged(&super::search_view::unlinked(line))
+            }
         })
         .filter(|line| !line.is_empty())
         .find(|line| line != title.trim())
@@ -617,7 +622,7 @@ fn counted(b: &mut Build<'_>, read: &Read<i64>, args: &Args) -> Option<usize> {
     usize::try_from(answer.rows.first().copied()?).ok()
 }
 
-fn note_display_title(title: &str, body: &str) -> String {
+pub(super) fn note_display_title(title: &str, body: &str) -> String {
     let title = title.trim();
     if !title.is_empty() {
         return title.chars().take(MAX_NAME_CHARS).collect();
@@ -884,7 +889,6 @@ impl RoomScreen for NotesList {
         if std::mem::take(&mut self.select_on_open) {
             b.ui.select_mode(true);
         }
-        let notebooks = notebook_titles(b);
         let own = own_count(b);
         let only_starred = b.ui.is_filtered(FILTER_STARRED);
         let about_kind = if b.ui.is_filtered(FILTER_ABOUT_PEOPLE) {
@@ -896,47 +900,49 @@ impl RoomScreen for NotesList {
         };
         let term = b.ui.search_term().trim().to_owned();
 
-        let answer = if let Some(kind) = about_kind {
-            b.pages(
-                &reads::ABOUT_KIND,
-                &Args::new().text("kind", kind),
-                self.loaded,
-                LastPage::Trim,
-            )
-        } else if only_starred {
-            if self.sort == SORT_TITLE {
+        let (rows, more) = if term.is_empty() {
+            let answer = if let Some(kind) = about_kind {
                 b.pages(
-                    &reads::STARRED_BY_TITLE,
+                    &reads::ABOUT_KIND,
+                    &Args::new().text("kind", kind),
+                    self.loaded,
+                    LastPage::Trim,
+                )
+            } else if only_starred {
+                if self.sort == SORT_TITLE {
+                    b.pages(
+                        &reads::STARRED_BY_TITLE,
+                        &Args::new(),
+                        self.loaded,
+                        LastPage::Trim,
+                    )
+                } else {
+                    b.pages(&reads::STARRED, &Args::new(), self.loaded, LastPage::Trim)
+                }
+            } else if self.sort == SORT_TITLE {
+                b.pages(
+                    &reads::LIST_BY_TITLE,
                     &Args::new(),
                     self.loaded,
                     LastPage::Trim,
                 )
             } else {
-                b.pages(&reads::STARRED, &Args::new(), self.loaded, LastPage::Trim)
+                b.pages(&reads::LIST, &Args::new(), self.loaded, LastPage::Trim)
+            };
+            match answer {
+                Ok(answer) => (answer.rows, answer.next.is_some()),
+                Err(err) => {
+                    return room(wire::RoomKind::AppPlace, NOTES)
+                        .title(&words::title(EN))
+                        .band(notes_band(b, NOTES))
+                        .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+                        .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                        .build();
+                }
             }
-        } else if self.sort == SORT_TITLE {
-            b.pages(
-                &reads::LIST_BY_TITLE,
-                &Args::new(),
-                self.loaded,
-                LastPage::Trim,
-            )
         } else {
-            b.pages(&reads::LIST, &Args::new(), self.loaded, LastPage::Trim)
+            (Vec::new(), false)
         };
-        let answer = match answer {
-            Ok(answer) => answer,
-            Err(err) => {
-                return room(wire::RoomKind::AppPlace, NOTES)
-                    .title(&words::title(EN))
-                    .band(notes_band(b, NOTES))
-                    .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-
-        let rows = answer.rows;
 
         if !term.is_empty()
             && let Err(sentence) = search_view::load(b.ui, b.door, &["note", "notebook"], &term)
@@ -952,15 +958,16 @@ impl RoomScreen for NotesList {
         let ids: Vec<String> = if term.is_empty() {
             rows.iter().map(|r| r.id.clone()).collect()
         } else {
-            b.ui.search_hits().iter().map(|r| r.id.clone()).collect()
+            search_view::selectable_ids(b.ui)
         };
+        let listed = ids.len();
         b.ui.list(ids);
 
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let filtered = only_starred || about_kind.is_some();
         let shown = if !term.is_empty() {
-            Some(b.ui.search_hits().len())
+            Some(listed)
         } else if let Some(kind) = about_kind {
             counted(b, &reads::ABOUT_KIND_COUNT, &Args::new().text("kind", kind))
         } else if only_starred {
@@ -1032,34 +1039,16 @@ impl RoomScreen for NotesList {
                 content.push(blocks::no_match("notes", &term));
             }
         } else if rows.is_empty() {
-            if term.is_empty() {
-                content.push(first_open_card(b));
-            } else {
-                content.push(blocks::no_match("notes", &term));
-            }
-        } else if !filtered && own == Some(0) {
             content.push(first_open_card(b));
-            let starters: Vec<_> = rows
-                .iter()
-                .map(|row| {
-                    let sel_on = b.ui.is_picked(&row.id);
-                    build_note_row(
-                        b.door, &mut b.sel, "note", row, &notebooks, selecting, sel_on,
-                    )
-                })
-                .collect();
-            content.push(
-                blocks::section(&mut b.sel, "section/starters", &words::section_starters(EN))
-                    .style(wire::RoomSectionStyle::Eyebrow)
-                    .blocks(starters)
-                    .into_block(),
-            );
         } else {
-            let (starred_rows, regular_rows): (Vec<_>, Vec<_>) = if !filtered && term.is_empty() {
-                rows.iter().partition(|r| r.starred)
-            } else {
-                (Vec::new(), rows.iter().collect())
-            };
+            let notebooks = notebook_titles(b);
+            if !filtered && own == Some(0) {
+                content.push(first_open_card(b));
+            }
+            let (examples, notes): (Vec<_>, Vec<_>) =
+                rows.iter().partition(|r| !filtered && r.teaching_starter);
+            let (starred_rows, regular_rows): (Vec<_>, Vec<_>) =
+                notes.into_iter().partition(|r| !filtered && r.starred);
 
             if !starred_rows.is_empty() {
                 let blocks_starred: Vec<_> = starred_rows
@@ -1071,13 +1060,15 @@ impl RoomScreen for NotesList {
                         )
                     })
                     .collect();
-                content.push(
+                let mut section =
                     blocks::section(&mut b.sel, "section/starred", &words::section_starred(EN))
                         .icon("Star")
                         .icon_hue(NOTES)
-                        .blocks(blocks_starred)
-                        .into_block(),
-                );
+                        .blocks(blocks_starred);
+                if more && regular_rows.is_empty() {
+                    section = section.next_page(&mut b.sel, "section/starred/more");
+                }
+                content.push(section.into_block());
             }
 
             if !regular_rows.is_empty() {
@@ -1098,10 +1089,27 @@ impl RoomScreen for NotesList {
                 let mut sec =
                     blocks::section(&mut b.sel, "section/notes", &heading).blocks(blocks_regular);
 
-                if answer.next.is_some() {
+                if more {
                     sec = sec.next_page(&mut b.sel, "section/notes/more");
                 }
                 content.push(sec.into_block());
+            }
+            if !examples.is_empty() {
+                let starters: Vec<_> = examples
+                    .iter()
+                    .map(|row| {
+                        let sel_on = b.ui.is_picked(&row.id);
+                        build_note_row(
+                            b.door, &mut b.sel, "note", row, &notebooks, selecting, sel_on,
+                        )
+                    })
+                    .collect();
+                content.push(
+                    blocks::section(&mut b.sel, "section/starters", &words::section_starters(EN))
+                        .style(wire::RoomSectionStyle::Eyebrow)
+                        .blocks(starters)
+                        .into_block(),
+                );
             }
         }
 

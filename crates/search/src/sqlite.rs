@@ -748,6 +748,106 @@ impl<'a> SqliteDoor<'a> {
             Ok(accepted.first().map(|(w, _)| w.clone()))
         })
     }
+    fn tagged(
+        &self,
+        request: &SearchRequest,
+        prefix: &str,
+        grouped: bool,
+    ) -> Result<Page<Target>, SearchError> {
+        let kinds = kinds_of(&request.kinds)?;
+        let limit = request.page.limit.min(MAX_MATCH_ROWS);
+        probe_limit(&request.page)?;
+        let (start, after) = if let Some(cursor) = &request.page.after {
+            let (key, label) = serde_json::from_str::<(String, String)>(&cursor.sort_key)
+                .map_err(|_| SearchError::Sqlite("invalid search cursor".to_owned()))?;
+            if key != request_key(request) || !label.starts_with(prefix) {
+                return Err(SearchError::Sqlite(
+                    "the cursor belongs to another query".to_owned(),
+                ));
+            }
+            let id = centraid_vault::id::parse_id_bytes(&cursor.pk)
+                .map_err(|_| SearchError::Sqlite("invalid search cursor".to_owned()))?;
+            (label, id.to_vec())
+        } else {
+            (prefix.to_owned(), Vec::new())
+        };
+        let allowed = sql_kinds(&kinds, false);
+        let mut statement = self
+            .connection
+            .prepare_cached(&format!(
+                "SELECT g.key, x.from_id, e.kind, e.display_title, e.summary_json, tag.title
+             FROM main.grouping g
+             CROSS JOIN main.entity tag ON tag.id=g.id AND tag.deleted_at IS NULL
+             CROSS JOIN main.edge x ON x.to_id=g.id AND x.rel='tagged'
+             CROSS JOIN ix.search_entry e ON e.id=x.from_id
+             WHERE g.kind='tag' AND g.key>=?1 AND g.key<?2
+               AND x.from_id>CASE WHEN g.key=?1 THEN ?3 ELSE X'' END
+               AND e.kind IN ({allowed}) AND (?4=0 OR e.flags & 2=0)
+               AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid)
+               AND NOT EXISTS(
+                   SELECT 1 FROM main.edge other
+                   JOIN main.grouping first ON first.id=other.to_id
+                   JOIN main.entity live ON live.id=other.to_id AND live.deleted_at IS NULL
+                   WHERE other.from_id=x.from_id AND other.rel='tagged' AND first.kind='tag'
+                     AND first.key>=?5 AND first.key<g.key)
+             ORDER BY g.key, g.rowid, tag.rowid, x.from_id"
+            ))
+            .map_err(sqlite)?;
+        let mut matched = statement
+            .query(params![
+                start,
+                format!("{prefix}{}", char::MAX),
+                after,
+                notes_scope(request),
+                prefix
+            ])
+            .map_err(sqlite)?;
+        let length = u32::try_from(prefix.encode_utf16().count()).unwrap_or_default();
+        let mut counts = BTreeMap::<String, usize>::new();
+        let mut rows = Vec::<Target>::new();
+        let mut last_key = String::new();
+        let mut next = None;
+        while let Some(row) = matched.next().map_err(sqlite)? {
+            let kind: String = row.get(2).map_err(sqlite)?;
+            let count = counts.entry(kind.clone()).or_default();
+            if grouped && *count == limit {
+                continue;
+            }
+            let id = centraid_vault::id::get_id(row, 1).map_err(sqlite)?;
+            if request.excluded_ids.contains(&id) {
+                continue;
+            }
+            if !grouped && rows.len() == limit {
+                next = Some(PageCursor {
+                    sort_key: serde_json::to_string(&(request_key(request), last_key))
+                        .map_err(|error| SearchError::Sqlite(error.to_string()))?,
+                    pk: rows.last().map_or_else(String::new, |row| row.id.clone()),
+                });
+                break;
+            }
+            *count += 1;
+            last_key = row.get(0).map_err(sqlite)?;
+            rows.push(Target {
+                subtitle: centraid_ontology::strings::search::kind_label(&kind).to_owned(),
+                entity: kind,
+                id,
+                title: row.get(3).map_err(sqlite)?,
+                summary: row.get(4).map_err(sqlite)?,
+                snippet: row.get(5).map_err(sqlite)?,
+                snippet_highlights: vec![crate::Highlight { start: 0, length }],
+                matched_in: MatchedIn::Tag,
+                ..Target::default()
+            });
+            if grouped && rows.len() == limit * kinds.len() {
+                break;
+            }
+        }
+        if grouped {
+            rows.sort_by_key(|target| kinds.iter().position(|kind| kind.as_str() == target.entity));
+        }
+        Ok(Page { rows, next })
+    }
+
     fn starting(
         &self,
         request: &SearchRequest,
@@ -949,6 +1049,12 @@ impl Search for SqliteDoor<'_> {
                 window: request.page.limit.min(8),
             });
         }
+        if let Some(prefix) = crate::matching::tag_prefix(&request.query) {
+            return Ok(Answer::Data {
+                page: self.tagged(request, &prefix, false)?,
+                window: request.page.limit.min(MAX_MATCH_ROWS),
+            });
+        }
         if let Some(letter) = crate::one_letter(&request.query) {
             return self.starting_page(request, &letter);
         }
@@ -1025,6 +1131,10 @@ impl Search for SqliteDoor<'_> {
         group_request
             .original_query
             .clone_from(&request.original_query);
+        if let Some(prefix) = crate::matching::tag_prefix(&request.query) {
+            let group_request = group_request.excluding(request.excluded_ids.clone());
+            return Ok(self.tagged(&group_request, &prefix, true)?.rows);
+        }
         if let Some(letter) = crate::one_letter(&request.query) {
             let group_request = group_request.excluding(request.excluded_ids.clone());
             let mut found = Vec::new();

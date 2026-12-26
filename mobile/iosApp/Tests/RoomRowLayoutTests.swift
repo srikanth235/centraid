@@ -20,6 +20,24 @@ final class RoomRowLayoutTests: XCTestCase {
         XCTAssertGreaterThan(choicesHeight(.accessibility3), 8 * 64)
     }
 
+    func testAHeadlineAmountKeepsItsFractionOnTheSameLineAtLargeText() {
+        let amount = "₹9,74,410.04"
+        XCTAssertEqual(figureHeight(amount, .large), figureHeight("₹9", .large), accuracy: 1)
+        XCTAssertLessThanOrEqual(figureHeight(amount, .accessibility5), figureHeight("₹9", .accessibility5) + 1)
+        XCTAssertGreaterThan(figureHeight("A longer message that wraps naturally", .accessibility5),
+                             figureHeight("One", .accessibility5))
+    }
+
+    private func figureHeight(_ value: String, _ size: DynamicTypeSize) -> CGFloat {
+        var figure = Centraid_Core_V1_RoomFigure()
+        figure.value = value
+        let host = UIHostingController(
+            rootView: RoomFigureBlock(figure: figure, onTap: { _ in })
+                .environment(\.dynamicTypeSize, size)
+        )
+        return host.sizeThatFits(in: CGSize(width: 390, height: CGFloat.greatestFiniteMagnitude)).height
+    }
+
     private func choicesHeight(_ size: DynamicTypeSize) -> CGFloat {
         var grid = Centraid_Core_V1_RoomCategoryGrid()
         grid.choices = true

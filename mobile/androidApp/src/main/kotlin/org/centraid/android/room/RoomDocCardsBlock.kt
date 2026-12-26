@@ -41,7 +41,7 @@ import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.rememberLargestText
 
-private const val DOC_COLUMNS = 3
+internal const val DOC_COLUMNS = 3
 private val TILE_RADIUS = 20.dp
 private val TILE_PREVIEW_RADIUS = 12.dp
 
@@ -61,12 +61,22 @@ internal fun RoomDocCardsBlock(cards: RoomDocCards, onTap: (String) -> Unit, mod
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         cards.cards.chunked(columns).forEach { line ->
-            // One small centred card to a row at the largest text, so two documents stay in view.
-            Row(Modifier.fillMaxWidth(if (columns == 1) 0.62f else 1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                line.forEach { card -> DocCard(card, onTap, Modifier.weight(1f)) }
-                repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
-            }
+            RoomDocCardLine(line, columns, onTap)
         }
+    }
+}
+
+@Composable
+internal fun RoomDocCardLine(
+    line: List<RoomDocCard>,
+    columns: Int,
+    onTap: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // One small centred card to a row at the largest text, so two documents stay in view.
+    Row(modifier.fillMaxWidth(if (columns == 1) 0.62f else 1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        line.forEach { card -> DocCard(card, onTap, Modifier.weight(1f)) }
+        repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
     }
 }
 

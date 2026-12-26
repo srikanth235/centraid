@@ -626,6 +626,9 @@ impl RoomScreen for LinkedPhotos {
         );
         match answer {
             Ok(photos) => {
+                // The photo read can return a larger first page than ordinary links.
+                // Advance from the number already drawn on the next More request.
+                b.ui.linked_loaded = b.ui.linked_loaded.max(photos.rows.len());
                 let title = fill(
                     &shared::around_photos(EN),
                     &[(

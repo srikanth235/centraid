@@ -704,6 +704,41 @@ fn each(kinds: &[&str], query: &str, per_kind: usize) -> EachRequest {
 }
 
 #[test]
+fn tag_prefix_pages_are_disjoint_across_labels_kinds_and_omitted_rows() {
+    let world = World::new();
+    for id in ["path", "bag", "train", "map", "travel"] {
+        world.note(id, "Travel", "Train");
+    }
+    world.person("guide", "Trip", None);
+    world.run(
+        "tag.add",
+        serde_json::json!({"label":"Tráíl","ids":["bag","path","guide"]}),
+    );
+    world.run(
+        "tag.add",
+        serde_json::json!({"label":"Travel","ids":["map","bag","train","guide"]}),
+    );
+    let mut found = world.walk(request(&["note"], "#Tr", 1));
+    found.sort();
+    assert_eq!(ids(&found), ["bag", "map", "path", "train"]);
+    let mut found = world.walk(request(&["note"], "#t", 2).excluding(vec![common::map("bag")]));
+    found.sort();
+    assert_eq!(ids(&found), ["map", "path", "train"]);
+    let hits = world
+        .each(&each(&["person", "note"], "#tr", 1).excluding(vec![common::map("path")]))
+        .expect("each kind");
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].id, common::map("guide"));
+    assert_eq!(hits[1].id, common::map("bag"));
+    assert!(
+        hits.iter()
+            .all(|hit| hit.snippet == "Tráíl" && hit.matched_in == centraid_search::MatchedIn::Tag)
+    );
+    assert!(world.ask(&["note"], "#travl").is_empty());
+    assert_eq!(world.ask(&["note"], "Travel").len(), 5);
+}
+
+#[test]
 fn one_statement_answers_a_few_rows_of_each_kind_in_the_order_the_kinds_were_named() {
     let world = World::new();
     for index in 0..4 {

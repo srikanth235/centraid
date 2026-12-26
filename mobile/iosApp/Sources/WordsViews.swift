@@ -47,6 +47,18 @@ struct VaultWordsView: View {
     let onDone: () -> Void
 
     var body: some View {
+        Group {
+            if state.phase == .checking || state.phase == .making {
+                VaultMakingView(title: state.title, line: state.body)
+            } else {
+                answers
+            }
+        }
+        .onAppear { if state.finished { onDone() } }
+        .onChange(of: state.finished) { _, finished in if finished { onDone() } }
+    }
+
+    private var answers: some View {
         WordsFrame(
             closeLabel: state.secondaryLabel,
             closeIdentifier: "words-make-secondary",
@@ -55,11 +67,6 @@ struct VaultWordsView: View {
         ) {
             WordsHead(title: state.title, lead: state.body)
             WordsNotice(notice: state.notice)
-            if state.phase == .checking || state.phase == .making {
-                KitSpinner()
-                    .frame(maxWidth: .infinity)
-                    .accessibilityIdentifier("words-making")
-            }
         } footer: {
             if !state.primaryLabel.isEmpty {
                 KitInkButton(label: state.primaryLabel) {
@@ -81,14 +88,45 @@ struct VaultWordsView: View {
                 .accessibilityIdentifier("words-make-restore")
             }
         }
-        .onAppear { if state.finished { onDone() } }
-        .onChange(of: state.finished) { _, finished in if finished { onDone() } }
     }
 
     static func event(_ build: (inout Centraid_Core_V1_WordsMakeEvent) -> Void) -> Centraid_Core_V1_WordsMakeEvent {
         var event = Centraid_Core_V1_WordsMakeEvent()
         build(&event)
         return event
+    }
+}
+
+private struct VaultMakingView: View {
+    let title: String
+    let line: String
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            page
+            ScrollView { page }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Surface.page)
+    }
+
+    private var page: some View {
+        VStack(spacing: 6) {
+            CourtyardLoader(size: 128)
+                .accessibilityHidden(true)
+                .padding(.bottom, 26)
+            Text(title)
+                .kitType(.section)
+                .foregroundStyle(Surface.ink)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("words-making")
+            Text(line)
+                .kitType(.row)
+                .foregroundStyle(Surface.body)
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(32)
     }
 }
 

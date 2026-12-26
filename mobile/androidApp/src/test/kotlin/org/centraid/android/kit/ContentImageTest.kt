@@ -18,6 +18,7 @@ import org.robolectric.Shadows.shadowOf
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.CountDownLatch
 import android.os.ParcelFileDescriptor
+import android.os.CancellationSignal
 import android.os.Bundle
 import android.os.Build
 import android.net.Uri
@@ -34,9 +35,15 @@ import android.os.Looper
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 import java.util.Base64
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertNull
@@ -52,6 +59,44 @@ import org.robolectric.annotation.Config
 class ContentImageTest {
     @get:Rule val temporary = TemporaryFolder()
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun vaultGridCropsTheCenterAndNeverReusesAnotherPathOrClosedScope() = runBlocking {
+        val source = Bitmap.createBitmap(32, 16, Bitmap.Config.ARGB_8888)
+        source.eraseColor(android.graphics.Color.RED)
+        for (x in 8 until 24) for (y in 0 until 16) source.setPixel(x, y, android.graphics.Color.BLUE)
+        val file = temporary.newFile("landscape.png")
+        file.outputStream().use { source.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val cache = LibraryThumbnails()
+        val tile = requireNotNull(cache.load("photo", file.path, 32) { decodeVaultTile(file, 32) })
+        assertEquals(16, tile.width)
+        assertEquals(16, tile.height)
+        val pixels = IntArray(256)
+        tile.readPixels(pixels)
+        assertTrue(pixels.all { it == android.graphics.Color.BLUE })
+        assertSame(tile, cache.peek("photo", 32, file.path))
+        assertNull(cache.peek("photo", 32, "elsewhere"))
+        cache.close()
+        assertNull(cache.peek("photo", 32, file.path))
+        assertNull(decodeVaultTile(temporary.newFile("empty"), 32))
+    }
+
+    @Test
+    fun cameraRollTilesCropBeforeScalingAndNeverStretchSmallFrames() {
+        val wide = Bitmap.createBitmap(48, 24, Bitmap.Config.ARGB_8888)
+        wide.eraseColor(android.graphics.Color.RED)
+        for (x in 12 until 36) for (y in 0 until 24) wide.setPixel(x, y, android.graphics.Color.BLUE)
+        val tile = squareTile(wide, 16)
+        assertEquals(16, tile.width)
+        assertEquals(16, tile.height)
+        val pixels = IntArray(256)
+        tile.readPixels(pixels)
+        assertTrue(pixels.all { it == android.graphics.Color.BLUE })
+        val tall = squareTile(Bitmap.createBitmap(12, 48, Bitmap.Config.ARGB_8888), 16)
+        assertEquals(12, tall.width)
+        assertEquals(12, tall.height)
+    }
 
     @Test
     fun contentImageDecoderRunsOffTheMainLooperAndReadsAValidImage() = runBlocking {
@@ -90,6 +135,28 @@ class ContentImageTest {
         assertEquals(16L, cache.sizeBytes)
         cache.clearScope(scope)
         assertEquals(0L, cache.sizeBytes)
+    }
+
+    @Test
+    fun cancellingAnInFlightThumbnailSignalsTheBlockedReader() = runBlocking {
+        val started = CompletableDeferred<CancellationSignal>()
+        val release = CountDownLatch(1)
+        val request = launch(Dispatchers.IO) {
+            cancellableThumbnail { signal ->
+                started.complete(signal)
+                release.await()
+                signal.throwIfCanceled()
+                null
+            }
+        }
+        try {
+            val signal = withTimeout(5_000) { started.await() }
+            request.cancel()
+            assertTrue(signal.isCanceled)
+        } finally {
+            release.countDown()
+            request.cancelAndJoin()
+        }
     }
 
     @Test

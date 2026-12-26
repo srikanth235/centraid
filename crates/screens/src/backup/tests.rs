@@ -1218,7 +1218,10 @@ fn an_open_page_is_drawn_again_each_minute_and_reads_nothing_for_it() {
     page.send(tick());
     assert_eq!((asked(&page), page.reads()), (2, reads));
     assert_ne!(page.card(), before);
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: false }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: false,
+        ..Default::default()
+    }));
     page.send(tick());
     assert_eq!(asked(&page), 2, "a page behind another app stands still");
 }
@@ -1545,6 +1548,36 @@ fn photos_still_coming_in_are_one_count_on_home_and_backup() {
     assert_eq!(photos(&status), None, "all of them are in");
 }
 
+#[test]
+fn photos_explain_a_stalled_import_without_blaming_unrelated_backup_waits() {
+    let mut status = wire::BackupStatusResponse {
+        photos_total: 3,
+        discovery_pending: 1,
+        waiting: waiting(&[(wire::WaitReason::LibraryUnreadable, 1)]),
+        ..Default::default()
+    };
+    let subtitle = |status: &wire::BackupStatusResponse| line::photos_coming(EN, &reading(status));
+    assert_eq!(subtitle(&status).as_deref(), Some("2 of 3 photos"));
+    status.discovery_unreadable = 1;
+    assert_eq!(subtitle(&status).as_deref(), Some("Couldn’t read 1 photo"));
+    status.discovery_pending = 2;
+    assert_eq!(subtitle(&status).as_deref(), Some("1 of 3 photos"));
+    status.discovery_unreadable = 2;
+    assert_eq!(subtitle(&status).as_deref(), Some("Couldn’t read 2 photos"));
+    status.discovery_pending = 1_001;
+    status.discovery_unreadable = 1_001;
+    status.photos_total = 1_002;
+    assert_eq!(
+        subtitle(&status).as_deref(),
+        Some("Couldn’t read 1,001 photos")
+    );
+    status.destinations = steady().destinations;
+    status.photos_held = 1;
+    assert_eq!(subtitle(&status).as_deref(), Some("1 of 1,002 photos"));
+    status.discovery_pending = 0;
+    assert_eq!(subtitle(&status), None);
+}
+
 // ---- the recovery key ----------------------------------------------------
 
 #[test]
@@ -1762,12 +1795,18 @@ fn a_foreground_return_reads_the_stores_again() {
     page.shell
         .device
         .insert(secrets::LOCAL_SEED.to_owned(), SEED.to_owned());
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: true }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: true,
+        ..Default::default()
+    }));
     page.serve();
     assert!(!page.data().key_synced);
     // Going to the background reads nothing.
     let reads = page.reads();
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: false }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: false,
+        ..Default::default()
+    }));
     assert_eq!(page.reads(), reads);
     assert!(page.effects.is_empty());
 }
@@ -1876,7 +1915,10 @@ fn rediscovery_matches_by_identity_asks_the_core_and_stops_on_a_kept_address() {
     }));
     assert!(browses(&page.effects).is_empty());
     // A page opened anew looks again.
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: true }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: true,
+        ..Default::default()
+    }));
     assert_eq!(browses(&page.effects), [true]);
 }
 
@@ -1894,7 +1936,10 @@ fn a_browse_ends_when_the_gateway_answers_the_app_leaves_the_front_or_the_page_i
     // THE APP LEAVES THE FRONT: a browse is foreground work, and comes back with the front.
     let mut page = Page::open(lost());
     page.effects.clear();
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: false }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: false,
+        ..Default::default()
+    }));
     assert_eq!(browses(&page.effects), [false]);
     page.effects.clear();
     page.send(E::DataChanged(wire::DataChanged { tables: vec![] }));
@@ -1902,7 +1947,10 @@ fn a_browse_ends_when_the_gateway_answers_the_app_leaves_the_front_or_the_page_i
         browses(&page.effects).is_empty(),
         "nothing browses in the background"
     );
-    page.send(E::Lifecycle(wire::AppLifecycle { foreground: true }));
+    page.send(E::Lifecycle(wire::AppLifecycle {
+        foreground: true,
+        ..Default::default()
+    }));
     assert_eq!(browses(&page.effects), [true]);
 
     // THE PAGE IS LEFT.

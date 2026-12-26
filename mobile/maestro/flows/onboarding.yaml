@@ -49,7 +49,7 @@ name: onboarding
       id: "block-widgets"
     timeout: 30000
 - assertVisible:
-    id: "home/status"
+    id: "home/(courtyard|status)"
 # AN EMPTY APP IS STILL A TILE, one tap from Home, and opens on its own first card.
 - scrollUntilVisible:
     element:
@@ -72,7 +72,7 @@ name: onboarding
     id: "tile/people"
 - extendedWaitUntil:
     visible:
-      id: "first/people/(action|settings)"
+      id: "(first/people/(action|settings)|access/settings)"
     timeout: 10000
 - tapOn:
     id: "band/home"

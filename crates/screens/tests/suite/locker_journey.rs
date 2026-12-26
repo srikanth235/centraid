@@ -21,6 +21,83 @@ const ITEM: &str = "019a1111-1111-7111-8111-111111111111";
 const SECRET: &str = "never-render-this-secret";
 
 #[test]
+fn editing_a_title_restarts_locker_idle_but_replayed_input_and_clock_ticks_do_not() {
+    use super::room_support::change_text;
+    use wire::room_lifecycle::Phase;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let clock = Arc::new(FixedClock::at(NOW));
+    let handle = phone_at(dir.path(), "locker-edit-idle", clock.clone());
+    handle.locker_unlock().expect("unlock");
+    open(&handle, "locker", true);
+    let form = open(&handle, "locker/new", false);
+    clock.advance_ms(299_000);
+    let draft = "Weekend pass";
+    let typing = change_text(&handle, form.instance, "field/title", draft);
+    assert_eq!(typing.locks_in_ms, 300_000);
+    clock.advance_ms(1_000);
+    assert_eq!(lifecycle(&handle, Phase::Idle).locks_in_ms, 299_000);
+    clock.advance_ms(298_999);
+    let replay = change_text(&handle, form.instance, "field/title", draft);
+    assert_eq!(replay.locks_in_ms, 1);
+    clock.advance_ms(1);
+    let wall = first(lifecycle(&handle, Phase::Idle));
+    assert!(!handle.locker_unlocked());
+    assert_eq!(wall.room.as_ref().expect("wall").key, "locker");
+    assert!(!text(&wall).contains(draft));
+    let _ = unlock_wall(&handle, &wall, passed());
+    assert!(!text(&open(&handle, "locker/new", false)).contains(draft));
+}
+
+#[test]
+fn a_manual_save_counts_as_use_but_closed_forms_and_expired_sessions_stay_closed() {
+    use super::room_support::{change_text, change_text_seq};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let clock = Arc::new(FixedClock::at(NOW));
+    let handle = phone_at(dir.path(), "locker-save-idle", clock.clone());
+    handle.locker_unlock().expect("unlock");
+    open(&handle, "locker", true);
+    let form = open(&handle, "locker/new", false);
+    change_text(&handle, form.instance, "field/title", "Weekend pass");
+    clock.advance_ms(299_000);
+    let saved = tap(&handle, form.instance, "form/save");
+    assert_eq!(saved.locks_in_ms, 300_000);
+    clock.advance_ms(299_999);
+    let stale = change_text_seq(&handle, form.instance, "field/title", 2, "Late");
+    assert!(stale.shown.is_empty());
+    assert_eq!(stale.locks_in_ms, 1);
+    let next = open(&handle, "locker/new", false);
+    clock.advance_ms(1);
+    let late = change_text(&handle, next.instance, "field/title", "Expired draft");
+    assert!(!handle.locker_unlocked());
+    assert_eq!(late.locks_in_ms, 0);
+    assert_eq!(late.shown.len(), 1);
+    assert_eq!(late.shown[0].room.as_ref().expect("wall").key, "locker");
+    assert!(
+        late.shown
+            .iter()
+            .all(|page| !text(page).contains("Expired draft"))
+    );
+}
+
+#[test]
+fn activity_outside_locker_does_not_extend_its_session() {
+    use wire::room_lifecycle::Phase;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let clock = Arc::new(FixedClock::at(NOW));
+    let handle = phone_at(dir.path(), "locker-away-idle", clock.clone());
+    handle.locker_unlock().expect("unlock");
+    let notes = open(&handle, "notes", true);
+    clock.advance_ms(299_000);
+    let opened = tap(&handle, notes.instance, "header/add");
+    assert!(!opened.shown.is_empty());
+    assert_eq!(opened.locks_in_ms, 1_000);
+    clock.advance_ms(1_000);
+    assert_eq!(lifecycle(&handle, Phase::Idle).locks_in_ms, 0);
+    assert!(!handle.locker_unlocked());
+}
+
+#[test]
 fn an_open_page_left_alone_is_locked_when_its_time_is_up() {
     use wire::room_lifecycle::Phase;
     use wire::room_request::Kind;
@@ -482,4 +559,214 @@ fn a_locker_search_that_finds_nothing_says_so() {
         "{missed}"
     );
     assert!(!missed.contains("Ask about"), "{missed}");
+}
+
+#[test]
+fn a_status_read_that_notices_expiry_before_the_next_edit_also_retires_the_form() {
+    use super::room_support::change_text;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let clock = Arc::new(FixedClock::at(NOW));
+    let handle = phone_at(dir.path(), "locker-expired-before-edit", clock.clone());
+    handle.locker_unlock().expect("unlock");
+    open(&handle, "locker", true);
+    let form = open(&handle, "locker/new", false);
+    clock.advance_ms(300_000);
+    assert!(!handle.locker_unlocked());
+    let late = change_text(&handle, form.instance, "field/title", "Expired draft");
+    assert_eq!(late.locks_in_ms, 0);
+    assert!(
+        late.shown
+            .iter()
+            .all(|page| !text(page).contains("Expired draft"))
+    );
+    assert_eq!(late.shown.len(), 1);
+    assert_eq!(late.shown[0].room.as_ref().expect("wall").key, "locker");
+}
+
+#[test]
+fn an_item_with_more_than_fifty_tags_can_still_be_read_and_edited_behind_the_lock() {
+    use super::room_support::change_text;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-tags");
+    handle.locker_unlock().expect("unlock to seed");
+    add_login(
+        &handle,
+        ITEM,
+        "Private item",
+        &field_id_of(ITEM, "password"),
+        SECRET,
+    );
+    let route = format!("locker/item/{ITEM}");
+    let edit = format!("{route}/edit");
+    open(&handle, "locker", true);
+    let form = open(&handle, &edit, false);
+    let mut tags: Vec<_> = (0..51).map(|n| n.to_string()).collect();
+    change_text(&handle, form.instance, "field/tags", &tags.join(","));
+    tap(&handle, form.instance, "form/save");
+    tags.sort();
+    let detail = open(&handle, &route, false);
+    assert!(detail.room.as_ref().expect("detail").secure);
+    assert!(
+        text(&detail).contains(&tags.join(" · ")),
+        "{}",
+        text(&detail)
+    );
+    assert!(!text(&detail).contains(SECRET));
+    let editor = open(&handle, &edit, false);
+    assert!(editor.room.as_ref().expect("editor").secure);
+    assert!(
+        text(&editor).contains(&tags.join(", ")),
+        "{}",
+        text(&editor)
+    );
+    assert!(!text(&editor).contains(SECRET));
+    change_text(&handle, editor.instance, "field/title", "Edited item");
+    tap(&handle, editor.instance, "form/save");
+    let updated = text(&open(&handle, &route, false));
+    assert!(updated.contains("Edited item") && updated.contains(&tags.join(" · ")));
+    handle.locker_lock().expect("lock");
+    let wall = open(&handle, &route, true);
+    assert!(text(&wall).contains("Locker is locked"));
+    assert!(!text(&wall).contains(&tags.join(" · ")));
+    assert!(!text(&wall).contains(SECRET));
+}
+
+#[test]
+fn editing_the_first_locker_tag_never_truncates_untouched_labels() {
+    use super::room_support::change_text;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-tag-spacing");
+    handle.locker_unlock().expect("unlock to seed");
+    add_login(
+        &handle,
+        ITEM,
+        "Private item",
+        &field_id_of(ITEM, "password"),
+        SECRET,
+    );
+    open(&handle, "locker", true);
+    let route = format!("locker/item/{ITEM}");
+    let edit = format!("{route}/edit");
+    let form = open(&handle, &edit, false);
+    let mut tags: Vec<_> = (0..50).map(|n| format!("{n:03}")).collect();
+    let typed = tags.join(",");
+    assert_eq!(typed.len(), 199);
+    change_text(&handle, form.instance, "field/tags", &typed);
+    tap(&handle, form.instance, "form/save");
+
+    let editor = open(&handle, &edit, false);
+    assert!(text(&editor).contains(&typed));
+    let cut = first(change_text(
+        &handle,
+        editor.instance,
+        "field/tags",
+        &format!("XX{typed}"),
+    ));
+    assert!(text(&cut).contains("Cut to 200 characters"));
+    super::room_support::change_text_seq(
+        &handle,
+        editor.instance,
+        "field/tags",
+        2,
+        &typed.replacen("000", "AAA", 1),
+    );
+    tap(&handle, editor.instance, "form/save");
+    tags[0] = "AAA".to_owned();
+    tags.sort();
+    let updated = text(&open(&handle, &route, false));
+    assert!(updated.contains(&tags.join(" · ")), "{updated}");
+}
+
+#[test]
+fn editing_the_title_or_a_single_tag_keeps_an_oversized_existing_locker_tag_set() {
+    use super::room_support::change_text;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-extra-tags");
+    handle.locker_unlock().expect("unlock to seed");
+    add_login(
+        &handle,
+        ITEM,
+        "Private item",
+        &field_id_of(ITEM, "password"),
+        SECRET,
+    );
+    let mut tags: Vec<_> = (0..51).map(|n| format!("Legacy {n:02}")).collect();
+    assert!(tags.join(",").len() > 200);
+    for tag in &tags {
+        command(&handle, "tag.add", json!({"ids":[ITEM],"label":tag}), tag);
+    }
+    open(&handle, "locker", true);
+    let route = format!("locker/item/{ITEM}");
+    let editor = open(&handle, &format!("{route}/edit"), false);
+    change_text(&handle, editor.instance, "field/title", "New title");
+    tap(&handle, editor.instance, "form/save");
+    let after = text(&open(&handle, &route, false));
+    assert!(after.contains("New title"));
+    assert!(after.contains(&tags.join(" · ")));
+    assert!(!after.contains(SECRET));
+
+    let editor = open(&handle, &format!("{route}/edit"), false);
+    tags[0] = "Legacy 0A".to_owned();
+    change_text(&handle, editor.instance, "field/tags", &tags.join(","));
+    tap(&handle, editor.instance, "form/save");
+    tags.sort();
+    let edited = text(&open(&handle, &route, false));
+    assert!(edited.contains(&tags.join(" · ")), "{edited}");
+
+    let editor = open(&handle, &format!("{route}/edit"), false);
+    let longer = format!("X{}", tags.join(","));
+    let cut = first(change_text(&handle, editor.instance, "field/tags", &longer));
+    assert!(
+        text(&cut).contains("Cut to 509 characters"),
+        "{}",
+        text(&cut)
+    );
+    tap(&handle, editor.instance, "form/save");
+    let after = text(&open(&handle, &route, false));
+    assert!(after.contains(&tags.join(" · ")));
+}
+
+#[test]
+fn equivalent_locker_tag_spellings_keep_the_same_assignments() {
+    use super::room_support::change_text;
+    use centraid_domain::{apps::locker::ITEM_TAGS, read::Args};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-equivalent");
+    handle.locker_unlock().expect("unlock to seed");
+    add_login(
+        &handle,
+        ITEM,
+        "Private item",
+        &field_id_of(ITEM, "password"),
+        SECRET,
+    );
+    open(&handle, "locker", true);
+    let edit = format!("locker/item/{ITEM}/edit");
+    let save = |labels: &str| {
+        let editor = open(&handle, &edit, false);
+        assert!(editor.room.as_ref().expect("editor").secure);
+        change_text(&handle, editor.instance, "field/tags", labels);
+        tap(&handle, editor.instance, "form/save");
+        reader(&handle)
+            .run(&ITEM_TAGS, &Args::new().text("id", ITEM))
+            .expect("item tags")
+            .rows
+    };
+    let original = save("A-B, Café");
+    assert_eq!(original.len(), 2);
+    assert_eq!(save("A_B, Café"), original);
+    assert_eq!(save("A-B, CAFE\u{301}"), original);
+    assert_eq!(save("a b, A_B, ＣＡＦＥ, Café"), original);
+    let changed = save("A_B, a-b, Archive");
+    assert_eq!(changed.len(), 2);
+    assert!(
+        changed
+            .iter()
+            .any(|tag| tag.title == "A-B" && original.contains(tag))
+    );
+    assert!(changed.iter().any(|tag| tag.title == "Archive"));
 }

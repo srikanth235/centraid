@@ -1,6 +1,17 @@
 import SwiftUI
 import UIKit
 
+private struct ReservedLeadingSwipeKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    var reservedLeadingSwipe: CGFloat {
+        get { self[ReservedLeadingSwipeKey.self] }
+        set { self[ReservedLeadingSwipeKey.self] = newValue }
+    }
+}
+
 /// A drag that claims the finger only once it moves clearly sideways and leaves every other drag to the page.
 /// A SwiftUI `DragGesture` on a row takes the touch from the scroll view before its direction is known.
 struct SidewaysPan: UIViewRepresentable {
@@ -11,12 +22,23 @@ struct SidewaysPan: UIViewRepresentable {
 
     static func isSideways(_ move: CGPoint) -> Bool { abs(move.x) > abs(move.y) * 1.5 }
 
+    static func acceptsStart(x: CGFloat, in bounds: CGRect, reserved: CGFloat, rightToLeft: Bool) -> Bool {
+        let leadingDistance = rightToLeft ? bounds.maxX - x : x - bounds.minX
+        return leadingDistance >= reserved
+    }
+
     func makeUIView(context: Context) -> Host { Host() }
 
-    func updateUIView(_ view: Host, context: Context) { view.pan = self }
+    func updateUIView(_ view: Host, context: Context) {
+        view.pan = self
+        view.reserved = context.environment.reservedLeadingSwipe
+        view.rightToLeft = context.environment.layoutDirection == .rightToLeft
+    }
 
     final class Host: UIView, UIGestureRecognizerDelegate {
         var pan: SidewaysPan?
+        var reserved: CGFloat = 0
+        var rightToLeft = false
         private(set) lazy var recognizer: UIPanGestureRecognizer = {
             let recognizer = UIPanGestureRecognizer(target: self, action: #selector(moved))
             recognizer.maximumNumberOfTouches = 1
@@ -65,7 +87,11 @@ struct SidewaysPan: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            bounds.contains(touch.location(in: self))
+            guard bounds.contains(touch.location(in: self)) else { return false }
+            // Calendar can install its period pan on the whole page, including the Home gesture strip.
+            guard reserved > 0, let page = hostingView else { return true }
+            return SidewaysPan.acceptsStart(x: touch.location(in: page).x, in: page.bounds,
+                                           reserved: reserved, rightToLeft: rightToLeft)
         }
 
         func gestureRecognizer(

@@ -62,6 +62,19 @@ fn filed_under(handle: &Handle, txn: &str) -> Vec<String> {
 }
 
 #[test]
+fn an_activity_page_is_consumed_once_even_when_the_last_day_changes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-page-once");
+    let account = cash(&handle);
+    for day in ["2026-11-08", "2026-11-09"] {
+        for price in 1..=60 {
+            paid(&handle, &account, "Lunch", day, -price);
+        }
+    }
+    super::paging::assert_three_pages_once(&handle, "money", "row #row/");
+}
+
+#[test]
 fn a_month_is_compared_only_with_the_budgets_it_has() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "money-budgeted-only");

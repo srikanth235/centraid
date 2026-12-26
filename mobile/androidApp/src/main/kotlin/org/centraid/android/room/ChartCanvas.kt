@@ -476,7 +476,7 @@ internal fun ChartCanvas(
                     val widthPx = with(density) { maxWidth.toPx() }
                     val insetPx = with(density) { plotHorizontalInset(domain).toPx() }
                     val usableW = (widthPx - insetPx * 2f).coerceAtLeast(1f)
-                    val maxSlotPx = (insetPx * 2f).coerceAtLeast(with(density) { 36.dp.toPx() })
+                    val maxSlotPx = if (chart.x_ticks.size == 2) widthPx / 2f else (insetPx * 2f).coerceAtLeast(with(density) { 36.dp.toPx() })
                     val labelSlotW = (widthPx / chart.x_ticks.size.coerceAtLeast(1)).coerceAtMost(maxSlotPx)
 
                     HoldGridText {

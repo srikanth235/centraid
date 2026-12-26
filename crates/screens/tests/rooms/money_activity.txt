@@ -1,12 +1,12 @@
 room app_place key="money"
   header title="Money"
-    key menu sym="MoreHoriz" "More" #key/menu
-      menu #menu
-        section
-          item "Select" #menu/select
     key add sym="Plus" "New transaction" #key/add
     filter clear=#filter/clear show="Show 5"
       menu #money/filter
+        section
+          item "Select" #filter/select
+        section
+          item "Filter" chevron opens_filters #filter/open
       menu title="Filter" sheet #filter/sheet
         section "Show"
           item "No category" #filter/uncategorized

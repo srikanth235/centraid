@@ -36,7 +36,7 @@ struct RoomTagsBlock: View {
     }
 
     private func chipRow(inline field: Centraid_Core_V1_RoomField?, text: Centraid_Core_V1_RoomText?) -> some View {
-        KitWrapLayout(spacing: 8, lineSpacing: 8) {
+        KitWrapLayout(spacing: 4, lineSpacing: 0, constrainToWidth: true) {
             ForEach(Array(tags.chips.enumerated()), id: \.offset) { _, chip in
                 tagChip(chip)
             }
@@ -51,7 +51,7 @@ struct RoomTagsBlock: View {
                             .kitType(.meta)
                             .foregroundStyle(Surface.meta)
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 8)
                     .frame(minHeight: 32)
                     .overlay(
                         Capsule().strokeBorder(Surface.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
@@ -84,7 +84,13 @@ struct RoomTagChip: View {
         HStack(spacing: 0) {
             if opens {
                 Button { onTap(chip.selectorID) } label: {
-                    word.frame(minHeight: CentraidGeometry.targetMinCoarse).contentShape(Rectangle())
+                    word
+                        .frame(
+                            minWidth: CentraidGeometry.targetMinCoarse,
+                            minHeight: CentraidGeometry.targetMinCoarse,
+                            alignment: comesOff ? .trailing : .center
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(chip.selectorID)
@@ -94,21 +100,25 @@ struct RoomTagChip: View {
             if comesOff {
                 Button { onTap(chip.removeSelectorID) } label: {
                     CentraidIconView(iconKey: "X", tint: Surface.meta, size: 10)
-                        .frame(width: 28)
-                        .frame(minHeight: opens ? CentraidGeometry.targetMinCoarse : 24)
+                        .frame(width: 24)
+                        .padding(.trailing, 4)
+                        .frame(minHeight: CentraidGeometry.targetMinCoarse)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .fixedSize()
                 .accessibilityLabel(KitWords.removeChip(label: chip.label))
                 .accessibilityIdentifier(chip.removeSelectorID)
+                .padding(.trailing, -4)
             }
         }
         .background {
             Group {
                 if offered {
-                    Capsule().strokeBorder(Surface.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    RoundedRectangle(cornerRadius: 16)
+                        .strokeBorder(Surface.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                 } else {
-                    Capsule().fill(Surface.fill)
+                    RoundedRectangle(cornerRadius: 16).fill(Surface.fill)
                 }
             }
             .padding(.vertical, opens ? (CentraidGeometry.targetMinCoarse - 32) / 2 : 0)
@@ -123,10 +133,12 @@ struct RoomTagChip: View {
             Text(chip.label)
                 .kitType(.meta)
                 .foregroundStyle(offered ? Surface.meta : Surface.ink)
-                .lineLimit(1)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.leading, 12)
-        .padding(.trailing, comesOff ? 4 : 12)
+        .padding(.leading, 8)
+        .padding(.trailing, comesOff ? 0 : 8)
+        .padding(.vertical, opens ? 12 : 4)
         .frame(minHeight: 32)
     }
 }
@@ -136,14 +148,18 @@ struct KitWrapLayout: Layout {
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 8
     var baselineAligned = false
+    var constrainToWidth = false
 
     private struct Item {
         let size: CGSize
         let baseline: CGFloat
     }
 
-    private func item(_ subview: LayoutSubview) -> Item {
-        let size = subview.sizeThatFits(.unspecified)
+    private func item(_ subview: LayoutSubview, width: CGFloat) -> Item {
+        var size = subview.sizeThatFits(.unspecified)
+        if constrainToWidth, size.width > width {
+            size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        }
         let baseline = baselineAligned ? subview.dimensions(in: ProposedViewSize(size))[.firstTextBaseline] : 0
         return Item(size: size, baseline: baseline)
     }
@@ -159,7 +175,7 @@ struct KitWrapLayout: Layout {
         var rows: [[(index: Int, item: Item)]] = [[]]
         var x: CGFloat = 0
         for (index, subview) in subviews.enumerated() {
-            let measured = item(subview)
+            let measured = item(subview, width: width)
             if x > 0, x + measured.size.width > width {
                 rows.append([])
                 x = 0

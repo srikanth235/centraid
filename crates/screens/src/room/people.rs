@@ -679,7 +679,12 @@ impl Circle {
 
     /// "12 people · 3 to reconnect · 2 starred".
     fn counts(&self, people: usize) -> String {
-        let (overdue, starred) = (self.overdue().len() as u64, self.starred() as u64);
+        let overdue = self
+            .people
+            .iter()
+            .filter(|p| p.overdue_by.is_some())
+            .count() as u64;
+        let starred = self.starred() as u64;
         [
             Some(words::people_count(EN, people as u64)),
             (overdue > 0).then(|| words::to_reconnect(EN, overdue)),
@@ -1378,6 +1383,45 @@ fn handle_people_import(
     }
 }
 
+fn people_selection(b: &mut Build<'_>, mut frame: frame::Frame, ids: Vec<String>) -> frame::Frame {
+    b.ui.list(ids);
+
+    if b.ui.selecting() {
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
+        let count = u64::try_from(picked.len()).unwrap_or(u64::MAX);
+        let mut bulk_trash = blocks::menu_item(
+            &mut b.sel,
+            "selection/trash",
+            &shared::trash_move(EN),
+            Handler::Tag("bulk:trash".to_owned()),
+        );
+        bulk_trash.destructive = true;
+        let bulk_actions = vec![
+            blocks::menu_item(
+                &mut b.sel,
+                "selection/organize",
+                &shared::organize(EN),
+                super::selecting::page(&picked, super::organize::route),
+            ),
+            blocks::menu_item(
+                &mut b.sel,
+                "selection/star",
+                &words::menu_star(EN),
+                Handler::Tag("bulk:star".to_owned()),
+            ),
+            bulk_trash,
+        ];
+        frame = frame.selection(
+            &mut b.sel,
+            b.ui,
+            &words::selected_count(EN, count),
+            bulk_actions,
+        );
+    }
+
+    frame
+}
+
 impl RoomScreen for PeopleList {
     fn key(&self) -> String {
         PEOPLE.to_owned()
@@ -1389,15 +1433,7 @@ impl RoomScreen for PeopleList {
         }
         let starred_only = b.ui.is_filtered(FILTER_STARRED);
         let sort_recent = b.ui.lens() == Some(SORT_RECENT);
-
         let overdue_only = b.ui.is_filtered(FILTER_OVERDUE);
-        let answer = read_person_pages_up_to(b, &reads::ROSTER, Args::new(), MAX_ROSTER_PEOPLE);
-        let self_id = b
-            .run(&reads::SELF_ID, &Args::new())
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|row| row.0);
-
         let mut frame = room(wire::RoomKind::AppPlace, PEOPLE).title(&words::title(EN));
 
         let mut starred_item = blocks::menu_item(
@@ -1462,95 +1498,58 @@ impl RoomScreen for PeopleList {
             frame = frame.band(people_band(b, PEOPLE));
         }
 
-        let mut window = match answer {
-            Ok(rows) => rows,
-            Err(refused) => {
+        let term = b.ui.search_term().trim().to_owned();
+        if !term.is_empty() {
+            if let Err(sentence) = search_view::load(b.ui, b.door, &["person", "list"], &term) {
                 return frame
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
             }
-        };
-
-        let term = b.ui.search_term().trim().to_owned();
-        if !term.is_empty()
-            && let Err(sentence) = search_view::load(b.ui, b.door, &["person", "list"], &term)
-        {
-            return frame
-                .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
-                .build();
-        }
-        let today = b.door.today();
-        with_derived_contacts(b, &mut window);
-        let circle = Circle::fold(b, window, &today);
-        let mut visible: Vec<&Folded> = if term.is_empty() {
-            circle
-                .people
-                .iter()
-                .filter(|p| !starred_only || p.person.starred_at.is_some())
-                .filter(|p| !overdue_only || p.overdue_by.is_some())
-                .collect()
-        } else {
-            Vec::new()
-        };
-        if sort_recent {
-            visible.sort_by(|a, b| b.person.created_at.cmp(&a.person.created_at));
-        }
-
-        let ids: Vec<String> = if term.is_empty() {
-            visible.iter().map(|p| p.person.id.clone()).collect()
-        } else {
-            b.ui.search_hits().iter().map(|p| p.id.clone()).collect()
-        };
-        b.ui.list(ids);
-
-        if b.ui.selecting() {
-            let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-            let count = u64::try_from(picked.len()).unwrap_or(u64::MAX);
-            let mut bulk_trash = blocks::menu_item(
-                &mut b.sel,
-                "selection/trash",
-                &shared::trash_move(EN),
-                Handler::Tag("bulk:trash".to_owned()),
-            );
-            bulk_trash.destructive = true;
-            let bulk_actions = vec![
-                blocks::menu_item(
-                    &mut b.sel,
-                    "selection/organize",
-                    &shared::organize(EN),
-                    super::selecting::page(&picked, super::organize::route),
-                ),
-                blocks::menu_item(
-                    &mut b.sel,
-                    "selection/star",
-                    &words::menu_star(EN),
-                    Handler::Tag("bulk:star".to_owned()),
-                ),
-                bulk_trash,
-            ];
-            frame = frame.selection(
-                &mut b.sel,
-                b.ui,
-                &words::selected_count(EN, count),
-                bulk_actions,
-            );
-        }
-
-        let blocks_out = if !term.is_empty() {
-            let results = {
-                let selecting = b.ui.selecting();
-                search_view::rows(b, selecting)
-            };
+            let ids = search_view::selectable_ids(b.ui);
+            let frame = people_selection(b, frame, ids);
+            let mut results = search_view::rows(b, b.ui.selecting());
             if results.is_empty()
                 && b.ui.search_hits().is_empty()
                 && !b.ui.search_pending
                 && !b.ui.search_indexing
             {
-                vec![blocks::no_match("", &term)]
-            } else {
-                results
+                results.push(blocks::no_match("", &term));
             }
-        } else if circle.people.is_empty() {
+            return frame.ready(results).build();
+        }
+
+        let mut window =
+            match read_person_pages_up_to(b, &reads::ROSTER, Args::new(), MAX_ROSTER_PEOPLE) {
+                Ok(rows) => rows,
+                Err(refused) => {
+                    return frame
+                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                        .build();
+                }
+            };
+
+        let self_id = b
+            .run(&reads::SELF_ID, &Args::new())
+            .ok()
+            .and_then(|a| a.rows.into_iter().next())
+            .map(|row| row.0);
+        let today = b.door.today();
+        with_derived_contacts(b, &mut window);
+        let circle = Circle::fold(b, window, &today);
+        let mut visible: Vec<&Folded> = circle
+            .people
+            .iter()
+            .filter(|p| !starred_only || p.person.starred_at.is_some())
+            .filter(|p| !overdue_only || p.overdue_by.is_some())
+            .collect();
+        if sort_recent {
+            visible.sort_by(|a, b| b.person.created_at.cmp(&a.person.created_at));
+        }
+
+        let ids = visible.iter().map(|p| p.person.id.clone()).collect();
+        frame = people_selection(b, frame, ids);
+
+        let blocks_out = if circle.people.is_empty() {
             vec![people_first_card(b)]
         } else if visible.is_empty() {
             vec![blocks::empty(
@@ -1591,17 +1590,15 @@ impl RoomScreen for PeopleList {
                         .into_block(),
                 );
             } else {
-                let mut letters: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
+                let mut letters = BTreeMap::new();
                 for person in rest {
                     let letter = letter_of(&person.person.title);
-                    let row = roster_row(b, person, false, selecting);
-                    match letters.last_mut() {
-                        Some((last, rows)) if *last == letter => rows.push(row),
-                        _ => letters.push((letter, vec![row])),
-                    }
+                    letters
+                        .entry((letter == "#", letter))
+                        .or_insert_with(Vec::new)
+                        .push(roster_row(b, person, false, selecting));
                 }
-                letters.sort_by(|a, b| (a.0 == "#").cmp(&(b.0 == "#")).then(a.0.cmp(&b.0)));
-                for (letter, rows) in letters {
+                for ((_, letter), rows) in letters {
                     out.push(
                         blocks::section(&mut b.sel, &format!("section/letter/{letter}"), &letter)
                             .tone(wire::RoomTone::Accent)
@@ -1619,12 +1616,10 @@ impl RoomScreen for PeopleList {
         };
 
         let mut blocks_out = blocks_out;
-        if !visible.is_empty() && term.is_empty() && !first::holds(b, "person") {
+        if !visible.is_empty() && !first::holds(b, "person") {
             blocks_out = vec![people_first_card(b)];
         }
-        if term.is_empty() {
-            blocks_out.splice(0..0, first::access_off(b, "people"));
-        }
+        blocks_out.splice(0..0, first::access_off(b, "people"));
         frame.ready(blocks_out).build()
     }
 
@@ -1967,6 +1962,7 @@ impl RoomScreen for PersonDetail {
         log.primary = true;
         actions.push(log);
         blocks_out.push(blocks::round_actions(actions));
+        blocks_out.extend(super::organize::worn_tags(b, &self.id));
 
         if !sorted.is_empty() {
             let facts: Vec<wire::RoomFact> = sorted

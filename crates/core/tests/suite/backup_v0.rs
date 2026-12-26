@@ -243,6 +243,87 @@ fn reenable_video_after_restoring_photos() {
 }
 
 #[test]
+fn single_chunk_restore_keeps_tier_order_and_reuses_a_verified_local_file() {
+    let home = gateway();
+    let old = tempfile::tempdir().expect("old phone");
+    let source = phone(old.path());
+    pair(&source, &home);
+    let mut expected = std::collections::BTreeMap::new();
+    for index in 0..4 {
+        let data = bytes_of(&format!("photo {index}"), 48_000);
+        let photo = stage(&source, owned("image/jpeg", &data), &data);
+        add_asset(&source, &photo, "photo");
+        if index == 0 {
+            let note = command(
+                &source,
+                "note.create",
+                &json!({"title":"Travel","body":"Here","format":"plain"}),
+                "travel",
+            );
+            command(
+                &source,
+                "note.asset_add",
+                &json!({"id":note["id"],"blob":photo.content_hash,"media_type":"image/jpeg","name":"view.jpg"}),
+                "shared-photo",
+            );
+        }
+        let thumb = bytes_of(&format!("thumb {index}"), 2_048);
+        stage(&source, thumb_of(&photo, &thumb), &thumb);
+        for part in [data, thumb] {
+            expected.insert(PlaintextHash::of(&part), part);
+        }
+    }
+    assert_eq!(drain(&source, at_home()).pending_bytes, 0);
+    source.close();
+    let fresh = tempfile::tempdir().expect("replacement");
+    let restored = restore(fresh.path(), &home);
+    let path = std::path::Path::new(&restored.vaults[0].path);
+    let replacement = reopen(path);
+    let bytes = replacement.bytes().expect("store");
+    let queue = state(path)
+        .eligible_restore_blobs(true, true, 32)
+        .expect("queue");
+    assert_eq!(queue.len(), expected.len());
+    let partial = queue
+        .iter()
+        .find(|row| row.tier != 0)
+        .expect("an original")
+        .hash;
+    let saved = bytes
+        .store()
+        .recovery_path(centraid_blobs::ContentHash::from_bytes(*partial.as_bytes()))
+        .expect("partial");
+    std::fs::write(&saved, &expected[&partial]).expect("verified chunk before a power loss");
+    let keys = keys();
+    let order: Vec<_> = queue
+        .iter()
+        .filter(|row| row.hash != partial)
+        .map(|row| *centraid_media::sealed::chunk_name(&keys.backup, &row.hash).as_bytes())
+        .collect();
+    let reads = || home.spawned.shared().store().knobs().get_names();
+    let start = reads().len();
+    let answer = drain(&replacement, at_home());
+    assert!(!answer.restore_more);
+    assert!(status(&replacement).restoring.is_none());
+    assert!(!saved.exists());
+    let skipped = centraid_media::sealed::chunk_name(&keys.backup, &partial);
+    assert!(!reads()[start..].contains(skipped.as_bytes()));
+    let media: Vec<_> = reads()
+        .into_iter()
+        .skip(start)
+        .filter(|name| order.contains(name))
+        .collect();
+    assert_eq!(media, order);
+    for (hash, data) in expected {
+        let local = bytes
+            .path_of(&hash.to_hex())
+            .expect("path")
+            .expect("landed");
+        assert_eq!(std::fs::read(local).expect("bytes"), data);
+    }
+}
+
+#[test]
 fn requested_foreground_restore_does_not_finish_with_an_original_pending() {
     let home = gateway();
     let old = tempfile::tempdir().unwrap();

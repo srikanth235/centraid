@@ -72,22 +72,39 @@ import org.json.JSONObject
  * application class is never an opener.
  */
 internal object AppSession {
-    fun credentialHandoff(room: Room?, confirming: Boolean): Boolean =
-        confirming && room?.secure == true && room.ready?.blocks?.any { it.wall != null } == true
+    sealed interface Presence {
+        data object Front : Presence
+        data object HandedOff : Presence
+        data class Back(val ownerCheckEffectId: Long = 0L) : Presence {
+            val delivered = if (ownerCheckEffectId != 0L) CompletableDeferred<Unit>() else null
+        }
+    }
 
-    enum class Presence { Front, HandedOff, Back }
+    fun onStop(room: Room?, passcode: OwnerPrompt.Passcode?): Presence =
+        if (passcode?.effectId == 0L && room?.secure == true && room.ready?.blocks?.any { it.wall != null } == true) {
+            Presence.HandedOff
+        } else {
+            Presence.Back(passcode?.effectId ?: 0L).also { passcode?.stop = it.delivered }
+        }
 
     /** A hand-off to the system's passcode screen leaves the rooms alone: the locked page's request is live. */
     class PresenceSteps(
-        private val leave: suspend (rooms: Boolean) -> Unit,
+        private val leave: suspend (rooms: Boolean, ownerCheckEffectId: Long) -> Unit,
         private val comeBack: suspend (rooms: Boolean) -> Unit,
     ) {
         private var at: Presence? = null
 
         suspend fun move(to: Presence) {
             val from = at
-            if (from == to || (from == Presence.Back && to == Presence.HandedOff)) return
-            if (to == Presence.Front) comeBack(from != Presence.HandedOff) else leave(to == Presence.Back)
+            if (from is Presence.Back && to == Presence.HandedOff) return
+            if (from != to) {
+                when (to) {
+                    Presence.Front -> comeBack(from != Presence.HandedOff)
+                    Presence.HandedOff -> leave(false, 0L)
+                    is Presence.Back -> leave(true, to.ownerCheckEffectId)
+                }
+            }
+            if (to is Presence.Back) to.delivered?.complete(Unit)
             at = to
         }
     }
@@ -170,13 +187,9 @@ internal object AppSession {
 
         fun leaving() {
             val room = rooms.tabs.value[rooms.activeTab.value]?.room
-            // Android 10 opens Settings for a passcode. Backgrounding cancels the locked wall's own request.
-            if (credentialHandoff(room, OwnerPrompt.confirmingPasscode)) {
-                presenceChanges.trySend(Presence.HandedOff)
-                return
-            }
-            rooms.coverSecureRoomsImmediately()
-            presenceChanges.trySend(Presence.Back)
+            val next = onStop(room, OwnerPrompt.passcode)
+            if (next != Presence.HandedOff) rooms.coverSecureRoomsImmediately()
+            presenceChanges.trySend(next)
         }
 
         fun foreground() {
@@ -194,11 +207,11 @@ internal object AppSession {
             screens.lifecycle(foreground = true)
         }
 
-        private suspend fun leave(withRooms: Boolean) {
+        private suspend fun leave(withRooms: Boolean, ownerCheckEffectId: Long) {
             effects.backgrounded()
             if (withRooms) rooms.background()
             unloadAssistModel()
-            screens.lifecycle(foreground = false)
+            screens.lifecycle(foreground = false, ownerCheckEffectId = ownerCheckEffectId)
         }
     }
 

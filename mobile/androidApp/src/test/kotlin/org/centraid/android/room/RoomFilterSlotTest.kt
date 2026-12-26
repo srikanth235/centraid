@@ -1,6 +1,7 @@
 package org.centraid.android.room
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -42,6 +43,14 @@ class RoomFilterSlotTest {
     private fun item(id: String, label: String, checked: Boolean = false, opens: Boolean = false) =
         RoomMenuItem(selector_id = id, label = label, enabled = true, checked = checked, opens_filters = opens)
 
+    private fun selectionMenu(id: String) = RoomMenu(
+        selector_id = id,
+        sections = listOf(
+            RoomMenuSection(items = listOf(item("filter/select", "Select"))),
+            RoomMenuSection(items = listOf(item("filter/open", "Filter", opens = true))),
+        ),
+    )
+
     @Test
     fun theMenuRowsAreKitRowsAndFilterOpensTheSheet() {
         val tapped = mutableListOf<String>()
@@ -67,28 +76,56 @@ class RoomFilterSlotTest {
 
     @Test
     fun aFunnelWithOnlyFiltersOpensTheSheetItself() {
-        val filter = RoomFilterMenu(menu = RoomMenu(selector_id = "photos-filter-menu"), filters = sheet)
+        val filter = RoomFilterMenu(menu = RoomMenu(selector_id = "filters-only"), filters = sheet)
         rule.setContent { CentraidTheme(dark = false) { RoomFilterSlot(filter, onTap = {}) } }
 
-        rule.onNodeWithTag("photos-filter-menu").performClick()
+        rule.onNodeWithTag("filters-only").performClick()
         rule.onNodeWithTag("filter/starred").assertExists()
     }
 
     @Test
-    fun theSheetsShowKeySaysTheCountAndClosesIt() {
+    fun photosOffersSelectionInTheFilterMenu() {
         val tapped = mutableListOf<String>()
         val filter = RoomFilterMenu(
-            menu = RoomMenu(selector_id = "money/filter"),
+            menu = RoomMenu(
+                selector_id = "photos-filter-menu",
+                sections = listOf(
+                    RoomMenuSection(items = listOf(item("filter/select", "Select"))),
+                    RoomMenuSection(
+                        heading = "Show",
+                        items = listOf(item("filter/all", "All photos", checked = true), item("filter/starred", "Starred")),
+                    ),
+                ),
+            ),
+        )
+        rule.setContent { CentraidTheme(dark = false) { RoomFilterSlot(filter, onTap = tapped::add) } }
+
+        rule.onNodeWithTag("photos-filter-menu").assertContentDescriptionEquals("Select, Filter").performClick()
+        rule.onNodeWithTag("filter/all").assertExists()
+        rule.onNodeWithTag("filter/starred").assertExists()
+        rule.onNodeWithTag("filter/select").assertHeightIsAtLeast(48.dp).performClick()
+        rule.runOnIdle { assertEquals(listOf("filter/select"), tapped) }
+    }
+
+    @Test
+    fun moneyOffersSelectionAndTheFilterSheetStillClosesWithShow() {
+        val tapped = mutableListOf<String>()
+        val filter = RoomFilterMenu(
+            menu = selectionMenu("money/filter"),
             filters = sheet,
             show_label = "Show 12",
         )
         rule.setContent { CentraidTheme(dark = false) { RoomFilterSlot(filter, onTap = { tapped += it }) } }
 
         rule.onNodeWithTag("money/filter").performClick()
+        rule.onNodeWithTag("filter/select").performClick()
+        rule.runOnIdle { assertEquals(listOf("filter/select"), tapped) }
+        rule.onNodeWithTag("money/filter").performClick()
+        rule.onNodeWithTag("filter/open").performClick()
         rule.onNodeWithContentDescription("Show 12").assertExists()
         rule.onNodeWithTag("filter-show").performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("filter/starred").assertDoesNotExist()
-        rule.runOnIdle { assertEquals(emptyList<String>(), tapped) }
+        rule.runOnIdle { assertEquals(listOf("filter/select"), tapped) }
     }
 }

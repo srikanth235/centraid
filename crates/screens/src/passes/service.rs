@@ -224,7 +224,7 @@ impl Service {
     fn handle(&mut self, event: E, ctx: &Ctx, out: &mut Vec<wire::Effect>) {
         self.conductor.set_rules(Rules::read(&self.secrets));
         let actions = match event {
-            E::Lifecycle(wire::AppLifecycle { foreground }) => {
+            E::Lifecycle(wire::AppLifecycle { foreground, .. }) => {
                 if self.foreground.replace(foreground) == Some(foreground) {
                     Vec::new()
                 } else if foreground {

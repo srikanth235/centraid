@@ -12,7 +12,7 @@ struct KitHeader: View {
 
     var body: some View {
         // AN EMPTY TITLE DRAWS ONLY THE SCOPE LINE (#1173, round 9): an app root's title is in the
-        // bar's top row (`kitRootTitle`); a room's pushed page draws it here, at the head of its content.
+        // bar's top row (`RootBarTitle`); a room's pushed page draws it here, at the head of its content.
         VStack(alignment: .leading, spacing: 2) {
             if !title.isEmpty {
                 Text(title.replacingOccurrences(of: " · ", with: "\u{00A0}· "))

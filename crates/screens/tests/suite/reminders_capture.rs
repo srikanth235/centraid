@@ -623,3 +623,90 @@ fn the_date_row_holds_a_day_and_a_time_and_all_day_takes_the_time_away() {
         "{page}"
     );
 }
+
+#[test]
+fn the_root_plus_resumes_the_inbox_draft_until_added_or_cleared() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "quick-resume");
+    let start = open(&handle, ROOM);
+    let words = typed(&handle, &start, 1, "Order paper");
+    let note = last(send(
+        &handle,
+        &words,
+        text_change("field/capture_notes", 1, "Size A4"),
+    ));
+    tapped(&handle, &note, "capture/key/star");
+    assert!(read(&handle, &reads::INBOX, &Args::new()).is_empty());
+    let resumed = open(&handle, ROOM);
+    let page = rendered(&resumed);
+    assert!(
+        page.contains("Order paper") && page.contains("Size A4"),
+        "{page}"
+    );
+    let saved = added(&handle, &resumed);
+    assert!(task(&handle, "Order paper").starred_at.is_some());
+    let page = rendered(&saved);
+    assert!(!page.contains("text #field/quick \"Order paper"));
+    let fresh = open(&handle, ROOM);
+    assert!(!rendered(&fresh).contains("text #field/capture_notes \"Size A4"));
+    typed(&handle, &fresh, 1, "Pencils");
+    let inbox = open(&handle, "reminders/inbox");
+    let again = tapped(&handle, &inbox, "key/add");
+    assert!(rendered(&again).contains("Pencils"));
+    typed(&handle, &again, 1, "");
+    assert!(!rendered(&open(&handle, ROOM)).contains("Pencils"));
+}
+
+#[test]
+fn back_asks_before_throwing_away_quick_words_and_discard_clears_both_routes() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "quick-discard");
+    let list = command(
+        &handle,
+        "container.create",
+        json!({"kind":"task_list","title":"Garden"}),
+        "garden",
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for route in [
+        ROOM,
+        "reminders/inbox",
+        "reminders/smart/today",
+        &format!("reminders/list/{list}"),
+    ] {
+        open(&handle, "reminders");
+        let page = push(&handle, route);
+        let entry = if route == ROOM {
+            page
+        } else {
+            tapped(&handle, &page, "key/add")
+        };
+        let note = last(send(
+            &handle,
+            &entry,
+            text_change("field/capture_notes", 1, "Only a note"),
+        ));
+        let question = last(send(
+            &handle,
+            &note,
+            wire::room_event::Kind::Dismissed(wire::RoomDismissed {}),
+        ));
+        assert!(rendered(&question).contains("Discard changes?"), "{route}");
+        let kept = tapped(&handle, &question, "confirm/no");
+        assert!(rendered(&kept).contains("Only a note"));
+        let row = typed(&handle, &kept, 1, "Peonies");
+        let question = tapped(&handle, &row, "back");
+        assert!(rendered(&question).contains("Discard changes?"), "{route}");
+        let gone = tapped(&handle, &question, "confirm/yes");
+        assert_eq!(gone.room.as_ref().unwrap().key, "reminders");
+        let fresh = push(&handle, ROOM);
+        assert!(!rendered(&fresh).contains("Peonies") && !rendered(&fresh).contains("Only a note"));
+        let left = tapped(&handle, &fresh, "back");
+        assert_eq!(left.room.as_ref().unwrap().key, "reminders");
+        let inbox = push(&handle, "reminders/inbox");
+        let fresh = rendered(&tapped(&handle, &inbox, "key/add"));
+        assert!(!fresh.contains("Peonies") && !fresh.contains("Only a note"));
+    }
+}

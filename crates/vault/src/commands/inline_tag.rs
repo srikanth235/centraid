@@ -20,7 +20,9 @@ pub struct Span {
 }
 
 fn is_tag_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '-' | '/')
+    c.is_alphanumeric()
+        || unicode_normalization::char::is_combining_mark(c)
+        || matches!(c, '_' | '-' | '/')
 }
 
 pub(crate) fn clean(raw: &str) -> String {
@@ -70,12 +72,13 @@ pub fn spans(body: &str) -> Vec<Span> {
                 }
                 let word: String = chars[i + 1..j].iter().map(|(_, c)| *c).collect();
                 let word = word.trim_end_matches(['/', '-']);
-                if !word.is_empty() {
+                let label = clean(word);
+                if !fold_label(&label).is_empty() {
                     let end = at + 1 + word.len();
                     out.push(Span {
                         start: line_base + at,
                         end: line_base + end,
-                        label: clean(word),
+                        label,
                     });
                 }
                 i = j;

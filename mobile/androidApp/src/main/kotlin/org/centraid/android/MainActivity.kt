@@ -45,6 +45,7 @@ import org.centraid.android.notify.Notify
 import org.centraid.android.notify.NotifyTaps
 import org.centraid.android.room.PhotoLibraryChrome
 import org.centraid.android.room.PhotoViewerChrome
+import org.centraid.android.room.LocalWindowGround
 import org.centraid.android.room.RoomClient
 import org.centraid.android.screens.RustRoot
 import org.centraid.android.screens.words.VaultDamagedScreen
@@ -210,7 +211,7 @@ public class MainActivity : FragmentActivity() {
                 val barsHidden = PhotoViewerChrome.hidden
                 val ground = if (barsHidden) Color.Black else rust.pageGround()
                 val underStatusBar = rust.underStatusBar()
-                val overPhotos = PhotoLibraryChrome.underHeader
+                val overPhotos = PhotoLibraryChrome.overPhotos
                 val view = LocalView.current
                 val darkScheme = centraidDark()
                 SideEffect {
@@ -221,7 +222,7 @@ public class MainActivity : FragmentActivity() {
                     }
                 }
                 val handoff = remember { LaunchHandoff(playing = stillOpening) }
-                CompositionLocalProvider(LocalLaunchHandoff provides handoff) {
+                CompositionLocalProvider(LocalLaunchHandoff provides handoff, LocalWindowGround provides ground) {
                 Box(Modifier.fillMaxSize()) {
                 Box(
                     Modifier

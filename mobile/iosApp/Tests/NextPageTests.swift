@@ -93,6 +93,20 @@ final class NextPageTests: XCTestCase {
         return block
     }
 
+    func testLongRowSectionsDeferWorkExceptForMixedOrReorderableContent() {
+        var section = Centraid_Core_V1_RoomSection()
+        section.blocks = [row("short")]
+        XCTAssertFalse(RoomSectionBlock.defersRows(in: section))
+
+        section.blocks = (0..<64).map { row("person/\($0)") }
+        section.rail = true
+        XCTAssertTrue(RoomSectionBlock.defersRows(in: section))
+        section.blocks[63].row.moveSelectorID = "move"
+        XCTAssertFalse(RoomSectionBlock.defersRows(in: section))
+        section.blocks[63].prose.text = "More"
+        XCTAssertFalse(RoomSectionBlock.defersRows(in: section))
+    }
+
     func testRowsAddedToAPageLeaveTheMemberWhereTheyWere() throws {
         let (window, host) = host(room(rows: 50, next: "paged/more"))
         defer { window.isHidden = true }

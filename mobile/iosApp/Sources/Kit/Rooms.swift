@@ -59,6 +59,7 @@ struct RootBarTitle: ToolbarContent {
     let title: String
     /// A selection's count shares its row with a menu and Done; the bar folds those away once the title grows.
     var steady = false
+    let roomScheme: ColorScheme
     @Environment(\.overMedia) private var overMedia
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -82,6 +83,7 @@ struct RootBarTitle: ToolbarContent {
         Text(title)
             .kitType(.title)
             .foregroundStyle(overMedia == nil ? Surface.ink : Color.white)
+            .environment(\.colorScheme, roomScheme)
             .lineLimit(1)
             .fixedSize()
             .dynamicTypeSize(steady ? min(typeSize, .large) : typeSize)
@@ -95,15 +97,6 @@ struct RootBarTitle: ToolbarContent {
 }
 
 extension View {
-    /// An app root's title in the bar's top row, large at the leading edge (see `RootBarTitle`).
-    func kitRootTitle(_ title: String) -> some View {
-        self
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(true)
-            .toolbar { RootBarTitle(title: title) }
-    }
-
     /// A pushed page's title inline in the bar, beside the back chevron.
     func kitInlineTitle(_ title: String) -> some View {
         self.navigationTitle(title).navigationBarTitleDisplayMode(.inline)

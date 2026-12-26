@@ -49,7 +49,7 @@ fn several_selected_photos_go_to_an_album_in_one_pick() {
         .to_owned();
 
     let library = open(&handle, "photos");
-    let selecting = last(send(&handle, &library, tap("header/select")));
+    let selecting = last(send(&handle, &library, tap("filter/select")));
     let picked = last(send(&handle, &selecting, tap(&format!("tile/{first}"))));
     let picked = last(send(&handle, &picked, tap(&format!("tile/{second}"))));
     let text = rendered(&picked);

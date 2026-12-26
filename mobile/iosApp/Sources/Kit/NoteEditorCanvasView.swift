@@ -906,6 +906,10 @@ struct NoteBodyTextEditor: UIViewRepresentable {
 }
 
 extension Centraid_Core_V1_RoomNoteEditor {
+    func showsSuggestions(bodyFocused: Bool) -> Bool {
+        bodyFocused && !readOnly && hasSuggest && (!suggest.candidates.isEmpty || !suggest.unavailable.isEmpty)
+    }
+
     func autosaveWordsInBar(reflowed: Bool) -> String? {
         guard hasAutosave, !readOnly, !reflowed, !autosave.refused, autosave.reloadLabel.isEmpty,
               !autosave.label.isEmpty else { return nil }
@@ -955,7 +959,7 @@ struct NoteEditorCanvasView: View {
     }
 
     private var mentionListOpen: Bool {
-        editor.hasSuggest && (!editor.suggest.candidates.isEmpty || !editor.suggest.unavailable.isEmpty)
+        editor.showsSuggestions(bodyFocused: bodyEditing)
     }
 
     private static let formattingBarHeight: CGFloat = 56

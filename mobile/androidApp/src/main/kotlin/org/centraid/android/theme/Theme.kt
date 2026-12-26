@@ -24,9 +24,11 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import org.centraid.android.kit.LocalHighTextContrast
 import org.centraid.android.kit.LocalReducedMotion
+import org.centraid.android.kit.LocalSchemeColors
 import org.centraid.android.kit.Money
 import org.centraid.android.kit.observeHighTextContrast
 import org.centraid.android.kit.observeReducedMotion
+import org.centraid.android.kit.rememberSchemeColors
 import org.centraid.android.R
 import org.centraid.design.CentraidTokens
 import org.centraid.design.NATIVE_TYPE_FACES
@@ -68,6 +70,7 @@ public fun CentraidTheme(
     // off turns every animation into a snap ([org.centraid.android.kit.motion]).
     CompositionLocalProvider(
         LocalCentraidTokens provides tokens,
+        LocalSchemeColors provides rememberSchemeColors(),
         LocalDensity provides density,
         LocalHighTextContrast provides observeHighTextContrast(),
         LocalReducedMotion provides observeReducedMotion(),

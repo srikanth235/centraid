@@ -2050,6 +2050,9 @@ message RoomPhotoGrid {
   // A few tiles inside a scrolling page, as tall as their rows, with what follows right under them.
   bool in_page = 9;
   string next_page_failed = 10;
+  optional uint32 newer_count = 11;
+  // When set, a long press sends a PhotoRun with just the pressed photo and picked=true.
+  string select_selector_id = 12;
 }
 
 // The scroll indicator at the trailing edge: `total` is every photo in the library, loaded or not,
@@ -2248,9 +2251,10 @@ message RoomPhotoPaged {
 }
 
 // The member dragged the scroll indicator: how many photos lie between the newest and the place it
-// stands for. The core loads through it.
+// stands for. Windowed clients can move in both directions around that position.
 message RoomPhotoScrubbed {
   uint32 position = 1;
+  bool windowed = 2;
 }
 
 // The member dragged across tiles in Select mode: these photos now are, or no longer are, picked.

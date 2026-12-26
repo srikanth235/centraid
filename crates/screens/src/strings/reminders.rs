@@ -12,6 +12,7 @@ catalog! {
     plain section_overdue = ("Overdue", "Overdue");
     counted days_ago = ("1 day ago", "{n} days ago");
     counted to_do = ("1 to do", "{n} to do");
+    counted more_to_do = ("1+ to do", "{n}+ to do");
     plain part_morning = ("Morning", "Morning");
     plain part_afternoon = ("Afternoon", "Afternoon");
     plain part_tonight = ("Tonight", "Tonight");
@@ -99,7 +100,7 @@ catalog! {
     plain action_unstar = ("Unstar", "Unstar");
     plain action_snooze = ("Snooze", "Snooze");
     plain task_shared = ("Ready to share", "Ready to share");
-    plain status_task_created = ("Reminder added", "Reminder added");
+    plain status_task_created = ("Added “{title}”", "Added “{title}”");
     plain status_completed = ("Completed", "Completed");
     plain status_reopened = ("Reopened", "Reopened");
     plain status_next_kept = ("Reopened. The next one stays, because you changed it.", "Reopened. The next one stays, because you changed it.");
@@ -114,6 +115,7 @@ catalog! {
     plain completed_on = ("Completed {day}", "Completed {day}");
     counted completed_count = ("1 completed", "{n} completed");
     counted done_count = ("1 done", "{n} done");
+    counted more_done = ("1+ done", "{n}+ done");
     counted subtask_count = ("1 subtask", "{n} subtasks");
     plain completed_clear = ("Clear completed", "Clear completed");
     plain menu_new_section = ("New section", "New section");

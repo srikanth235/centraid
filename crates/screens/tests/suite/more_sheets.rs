@@ -124,8 +124,11 @@ fn move_to_is_not_offered_to_a_record_that_has_nowhere_to_go() {
     assert!(workouts.contains("/menu/tag"), "{workouts}");
     assert!(!workouts.contains("/menu/move"), "{workouts}");
     let activity = promise_open(&handle, "money");
-    let selecting = last(send(&handle, &activity, tap_event("menu/select")));
-    let picked = last(send(&handle, &selecting, tap_event(&format!("row/{txn}"))));
+    let picked = last(send(
+        &handle,
+        &activity,
+        tap_event(&format!("row/{txn}/menu/select")),
+    ));
     let drawn = rendered(&picked);
     assert!(drawn.contains("#selection/organize"), "{drawn}");
     assert!(!drawn.contains("#selection/move"), "{drawn}");

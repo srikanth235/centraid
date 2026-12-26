@@ -1,8 +1,10 @@
 package org.centraid.android.room
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -18,7 +20,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -28,14 +29,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -64,7 +63,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -110,6 +108,7 @@ import org.centraid.android.kit.StageKey
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.LibraryThumbnails
 import org.centraid.android.kit.LibraryTile
+import org.centraid.android.kit.VaultTile
 import org.centraid.android.kit.TILE_IMAGE_MAX_DIMENSION
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.StateColor
@@ -117,7 +116,11 @@ import org.centraid.android.kit.bandGround
 import org.centraid.android.kit.kitCard
 import org.centraid.android.theme.centraidColor
 import org.centraid.design.CentraidScale
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val GRID_GAP = 2.dp
@@ -163,11 +166,12 @@ internal val LocalRoomPhotoContentResolver = staticCompositionLocalOf {
 /** The file a room's thumb names, resolved through the room's content door; null until it comes. */
 @Composable
 internal fun rememberResolvedPath(ref: String?): String? {
+    val wanted = ref?.takeIf(::shouldResolvePhotoReference) ?: return null
     val resolver = LocalRoomPhotoContentResolver.current
-    val wanted = ref?.takeIf(::shouldResolvePhotoReference)
+    if (resolver.scopeKey.isEmpty()) return null
     var path by remember(resolver.scopeKey, wanted) { mutableStateOf<String?>(null) }
     LaunchedEffect(resolver.scopeKey, wanted) {
-        if (resolver.scopeKey.isNotEmpty() && wanted != null) path = resolver.resolve(listOf(wanted))[wanted]
+        path = resolver.resolve(listOf(wanted))[wanted]
     }
     return path
 }
@@ -250,20 +254,22 @@ internal fun PhotoGridCanvas(
         }.distinct()
     }
     val coming = remember(grid.sections, viewer) { comingRefs(grid) }
-    var resolvedPaths by remember(resolver.scopeKey) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    val resolvedPaths = remember(resolver.scopeKey) { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     val answered = remember(resolver.scopeKey, resolver.thumbnails) { HashSet<String>() }
     var resolvedComing by remember(resolver.scopeKey) { mutableStateOf<Set<String>>(emptySet()) }
     var resolvedInViewer by remember(resolver.scopeKey) { mutableStateOf(viewer != null) }
     LaunchedEffect(resolver.scopeKey, refs, coming, viewer != null) {
         val wanted = refs.toHashSet()
+        answered.retainAll(wanted)
         // A tile's stand-in is the thumbnail and the viewer's the preview, so a stand-in resolved in one
         // is asked for again in the other.
         val landed = if (resolvedInViewer != (viewer != null)) resolvedComing else resolvedComing - coming
         resolvedInViewer = viewer != null
+        answered.removeAll(landed)
         resolvedPaths.filterKeys { it !in wanted || it in landed }.values.distinct().forEach { path ->
             clearContentImageCachePath(resolver.scopeKey, path)
         }
-        resolvedPaths = resolvedPaths.filterKeys { it in wanted && it !in landed }
+        resolvedPaths.keys.filter { it !in wanted || it in landed }.forEach { resolvedPaths.remove(it) }
         resolvedComing = coming
     }
 
@@ -275,13 +281,13 @@ internal fun PhotoGridCanvas(
                 if (asked.isNotEmpty()) {
                     val resolved = resolver.resolve(asked).filterKeys { it in asked }
                     answered.addAll(resolved.keys)
-                    resolvedPaths = resolvedPaths + resolved
+                    resolvedPaths.putAll(resolved)
                 }
             }
         }
         PhotoViewerCanvas(
             viewer = viewer,
-            resolvedPaths = resolvedPaths,
+            resolvedPaths = resolvedPaths.toMap(),
             onTap = onTap,
             onChange = onChange,
             onCanvas = onCanvas,
@@ -295,6 +301,12 @@ internal fun PhotoGridCanvas(
     val shelfColumns = remember(resolverScope) { if (grid.selecting) 4 else 3 }
     val columns = if (grid.library) photoGridColumns(grid.zoom) else shelfColumns
 
+    val vaultTiles = remember(resolver.scopeKey, grid.library) {
+        if (grid.library && resolver.scopeKey.isNotEmpty()) LibraryThumbnails() else null
+    }
+    androidx.compose.runtime.DisposableEffect(vaultTiles) {
+        onDispose { vaultTiles?.close() }
+    }
     val gutter = if (grid.in_page && !LocalBlockInSection.current) KitGeometry.GUTTER else 0.dp
     BoxWithConstraints(
         modifier.fillMaxWidth().padding(horizontal = gutter).testTag("canvas-photo-grid"),
@@ -339,61 +351,124 @@ internal fun PhotoGridCanvas(
             if (grid.library) perSection.asReversed().flatMap { it.asReversed() } else perSection.flatten()
         }
         val photoGrid: @Composable () -> Unit = {
-            val state = rememberRoomListState()
-            val scope = rememberCoroutineScope()
+            val state = rememberRoomListState(dense = grid.library)
+            val motion = remember(state) { PhotoMotion() }
+            LaunchedEffect(state, grid.library) { if (grid.library) motion.track(state) }
             val awayState = LocalPhotoScrollAway.current
             val dateState = LocalPhotoScrollDate.current
             val counts = remember(rows) { rows.map { (it as? PhotoGridLayoutItem.Tiles)?.row?.tiles?.size ?: 0 } }
-            val countPrefix = remember(counts) { PhotoIndicatorMath.countPrefix(counts) }
-            val loaded = countPrefix.last()
-            val total = grid.scrubber?.total ?: loaded
-            androidx.compose.runtime.LaunchedEffect(state) {
+            val total = grid.scrubber?.total ?: remember(counts) { counts.sum() }
+            val uniform = columns == photoGridColumns(RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL)
+            val window = remember(counts, grid.newer_count, total, columns) {
+                PhotoWindow(
+                    counts, grid.newer_count ?: 0, total,
+                    if (grid.newer_count != null && uniform) columns else 0,
+                )
+            }
+            val currentWindow by rememberUpdatedState(window)
+            val send by rememberUpdatedState(onCanvas)
+            fun centerOn(target: Int) {
+                send(RoomCanvasEvent(
+                    selector_id = "photo-grid-scrub",
+                    photo_scrub = RoomPhotoScrubbed(position = target + 1, windowed = true),
+                ))
+            }
+            LaunchedEffect(state, window.newer) {
                 androidx.compose.runtime.snapshotFlow {
-                    state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 80
+                    window.newer > 0 || state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 80
                 }.collect { awayState?.value = it }
             }
             androidx.compose.runtime.DisposableEffect(Unit) {
                 onDispose {
                     awayState?.value = false
                     PhotoLibraryChrome.underHeader = false
+                    PhotoLibraryChrome.dated = false
                     dateState?.value = ""
                 }
             }
             val currentRows by rememberUpdatedState(rows)
-            var pendingFromNewest by remember { mutableStateOf<Int?>(null) }
+            var pendingFromNewest by remember(grid.scrubber != null) { mutableStateOf<Int?>(null) }
+            var dragging by remember { mutableStateOf(false) }
+            var previous by remember(state) { mutableStateOf(window) }
+            var previousColumns by remember(state) { mutableStateOf(columns) }
+            SideEffect {
+                if (grid.library && pendingFromNewest == null &&
+                    (previousColumns != columns || (!uniform && previous.newer != window.newer))
+                ) {
+                    val anchor = previous.before(state.firstVisibleItemIndex)
+                    window.itemFor(anchor)?.let {
+                        state.requestScrollToItem(it, state.firstVisibleItemScrollOffset)
+                    }
+                }
+                previous = window
+                previousColumns = columns
+            }
             val headerInset = LocalPhotoHeaderInset.current
             val headerInsetPx = with(LocalDensity.current) { headerInset.toPx() }
             if (grid.library) {
+                SideEffect { PhotoLibraryChrome.dated = columns != photoGridColumns(RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL) }
                 LaunchedEffect(state, headerInsetPx) {
                     snapshotFlow { state.layoutInfo.reachesUnder(headerInsetPx) }
                         .collect { PhotoLibraryChrome.underHeader = it }
                 }
-                LaunchedEffect(state, rows) {
-                    snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-                        .distinctUntilChanged()
-                        .collect { last -> rows.getOrNull(last)?.date?.let { dateState?.value = it } }
+                LaunchedEffect(state, rows, window, headerInsetPx) {
+                    snapshotFlow {
+                        // The library is reversed. Skip rows whose bottom is behind the header.
+                        val info = state.layoutInfo
+                        val edge = info.viewportEndOffset - headerInsetPx
+                        val first = info.visibleItemsInfo.lastOrNull { it.offset < edge }
+                        first?.let { rows.getOrNull(it.index - window.firstRow)?.date }.orEmpty()
+                    }.collect { dateState?.value = it }
                 }
             }
             val nextPage = rememberNextPageAsk(grid.next_page_selector_id, grid.next_page_failed, onTap)
             val unread = grid.next_page_failed.isNotEmpty()
-            LaunchedEffect(state, rows, nextPage) {
-                snapshotFlow {
-                    val info = state.layoutInfo
-                    val last = info.visibleItemsInfo.lastOrNull()?.index
-                    last != null && info.totalItemsCount == rows.size && last >= rows.size - ROWS_AHEAD
-                }.collect { near -> if (near) nextPage.nearEnd() }
-            }
-            LaunchedEffect(rows, pendingFromNewest) {
-                val target = pendingFromNewest ?: return@LaunchedEffect
-                PhotoIndicatorMath.itemFor(target, counts)?.let {
-                    pendingFromNewest = null
-                    state.scrollToItem(it)
+            LaunchedEffect(state, window, nextPage, unread, grid.scrubber != null) {
+                if (grid.library && grid.scrubber != null && !unread) {
+                    if (grid.newer_count == null) {
+                        if (grid.next_page_selector_id.isNotEmpty()) centerOn(0)
+                    } else if (window.loaded < total) {
+                        val target = snapshotFlow {
+                            val info = state.layoutInfo
+                            val visible = info.visibleItemsInfo
+                            if (pendingFromNewest != null || dragging || visible.isEmpty() ||
+                                info.totalItemsCount != window.rowCount ||
+                                (!uniform && (state.isScrollInProgress || rows.getOrNull(visible.first().index)?.key != visible.first().key))
+                            ) null else window.request(
+                                visible.first().index, visible.last().index, state.isScrollInProgress,
+                            )
+                        }.filterNotNull().first()
+                        centerOn(target)
+                    }
+                } else {
+                    snapshotFlow {
+                        val info = state.layoutInfo
+                        val last = info.visibleItemsInfo.lastOrNull()?.index
+                        last != null && info.totalItemsCount == rows.size && last >= rows.size - ROWS_AHEAD
+                    }.collect { near -> if (near) nextPage.nearEnd() }
                 }
             }
-            LaunchedEffect(resolver.scopeKey, resolver.thumbnails, state, rows) {
+            LaunchedEffect(state, window) {
+                snapshotFlow { pendingFromNewest to dragging }.collectLatest { (pending, held) ->
+                    val target = pending?.coerceAtMost(total - 1) ?: return@collectLatest
+                    val at = window.itemFor(target)
+                    if (at != null) {
+                        state.scrollToItem(at)
+                        pendingFromNewest = null
+                    } else {
+                        if (held) delay(80)
+                        centerOn(target)
+                    }
+                }
+            }
+            LaunchedEffect(resolver.scopeKey, resolver.thumbnails, state, rows, window.firstRow) {
                 snapshotFlow {
                     val visible = state.layoutInfo.visibleItemsInfo
-                    thumbnailRows(visible.firstOrNull()?.index, visible.lastOrNull()?.index, rows.size)
+                    thumbnailRows(
+                        visible.firstOrNull()?.index?.minus(window.firstRow),
+                        visible.lastOrNull()?.index?.minus(window.firstRow),
+                        rows.size,
+                    )
                 }
                 .map { indices ->
                     indices.asSequence()
@@ -404,6 +479,7 @@ internal fun PhotoGridCanvas(
                         .toList()
                 }
                 .distinctUntilChanged()
+                .conflate()
                 .collect { visibleRefs ->
                     if (resolver.scopeKey.isEmpty()) return@collect
                     val asked = visibleRefs.filter { resolvedPaths[it].isNullOrEmpty() || it !in answered }
@@ -412,10 +488,8 @@ internal fun PhotoGridCanvas(
                         answered.addAll(asked)
                         if (grid.library && resolver.thumbnails != null) {
                             asked.forEach { resolver.thumbnails.reconcile(it, resolved[it]) }
-                            resolvedPaths = resolvedPaths + asked.associateWith { resolved[it].orEmpty() }
-                        } else {
-                            resolvedPaths = resolvedPaths - asked.toSet() + resolved.filterKeys { it in asked }
                         }
+                        resolvedPaths.putAll(asked.associateWith { resolved[it].orEmpty() })
                     }
                 }
             }
@@ -432,12 +506,27 @@ internal fun PhotoGridCanvas(
                 }.dp + GRID_GAP * (rows.size - 1).coerceAtLeast(0)
             }
             val viewportHeight = if (grid.library && maxHeight != Dp.Infinity) maxHeight else LocalConfiguration.current.screenHeightDp.dp
+            val library = grid.library
+            val selecting = grid.selecting
+            val selectId = grid.select_selector_id
+            val startSelection: ((String) -> Unit)? = if (!selecting && selectId.isNotBlank()) {
+                { ref ->
+                    send(
+                        RoomCanvasEvent(
+                            selector_id = selectId,
+                            photo_run = RoomPhotoRunPicked(photo_ids = listOf(ref), picked = true),
+                        ),
+                    )
+                }
+            } else null
+            val pageFailure = grid.next_page_failed
+            val nextSelector = grid.next_page_selector_id
             Box(Modifier.fillMaxWidth()) {
             LazyColumn(
             state = state,
             userScrollEnabled = !grid.in_page,
-            reverseLayout = grid.library,
-            contentPadding = if (grid.library) {
+            reverseLayout = library,
+            contentPadding = if (library) {
                 PaddingValues(top = headerInset, bottom = footerInset + 8.dp)
             } else {
                 PaddingValues(0.dp)
@@ -446,13 +535,13 @@ internal fun PhotoGridCanvas(
                 .fillMaxWidth()
                 .height(
                     when {
-                        grid.library -> viewportHeight
+                        library -> viewportHeight
                         grid.in_page -> inPageHeight
                         else -> estimatedContentHeight.coerceAtMost(viewportHeight)
                     },
                 )
-                .pointerInput(grid.zoom, grid.selecting) {
-                    if (grid.selecting) return@pointerInput
+                .pointerInput(grid.zoom, selecting) {
+                    if (selecting) return@pointerInput
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         var start = 0f
@@ -462,6 +551,7 @@ internal fun PhotoGridCanvas(
                             if (event.changes.none { it.pressed }) break
                             val touches = event.changes.filter { it.pressed }
                             if (touches.size >= 2) {
+                                touches.forEach { it.consume() }
                                 val span = (touches[0].position - touches[1].position).getDistance()
                                 if (start == 0f) start = span
                                 if (start > 0f) ratio = span / start
@@ -477,18 +567,19 @@ internal fun PhotoGridCanvas(
                         }
                     }
                 }
-                .pointerInput(grid.selecting) {
-                    if (!grid.selecting) return@pointerInput
+                .pointerInput(selecting) {
+                    if (!selecting) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         val rows = currentRows
-                        val flat = (if (grid.library) rows.asReversed() else rows)
+                        val rowOffset = currentWindow.firstRow
+                        val flat = (if (library) rows.asReversed() else rows)
                             .filterIsInstance<PhotoGridLayoutItem.Tiles>()
                             .flatMap { it.row.tiles }
                         val refs = flat.map { it.thumb?.ref.orEmpty() }
                         fun tileAt(point: androidx.compose.ui.geometry.Offset): Int? {
                             val item = state.layoutInfo.itemAt(point.y) ?: return null
-                            val row = (rows.getOrNull(item) as? PhotoGridLayoutItem.Tiles)?.row ?: return null
+                            val row = (rows.getOrNull(item - rowOffset) as? PhotoGridLayoutItem.Tiles)?.row ?: return null
                             val column = (point.x / (row.sideDp.dp + GRID_GAP).toPx()).toInt()
                             return row.tiles.getOrNull(column)?.let { refs.indexOf(it.thumb?.ref.orEmpty()) }
                         }
@@ -521,8 +612,13 @@ internal fun PhotoGridCanvas(
                 .testTag("photo-grid-lazy-list"),
             verticalArrangement = Arrangement.spacedBy(GRID_GAP),
             ) {
-            items(rows, key = PhotoGridLayoutItem::key, contentType = { it is PhotoGridLayoutItem.Heading }) { item ->
-                when (item) {
+            items(
+                count = window.rowCount,
+                key = { row -> rows.getOrNull(row - window.firstRow)?.key ?: "photo-gap-$row" },
+                contentType = { row -> rows.getOrNull(row - window.firstRow) is PhotoGridLayoutItem.Heading },
+            ) { row ->
+                when (val item = rows.getOrNull(row - window.firstRow)) {
+                    null -> Spacer(Modifier.height(((rows.firstOrNull() as? PhotoGridLayoutItem.Tiles)?.row?.sideDp ?: 1f).dp))
                     is PhotoGridLayoutItem.Heading -> KitText(
                         text = item.text,
                         rung = if (item.note) KitType.Meta else KitType.Section,
@@ -531,7 +627,7 @@ internal fun PhotoGridCanvas(
                         modifier = Modifier
                             .padding(start = KitGeometry.GUTTER, end = KitGeometry.GUTTER, top = if (item.note) 0.dp else HEADING_GAP)
                             .graphicsLayer {
-                                if (grid.library) {
+                                if (library) {
                                     val top = state.layoutInfo.topOf(item.key) ?: return@graphicsLayer
                                     alpha = PhotoIndicatorMath.headingAlpha(top + HEADING_GAP.toPx(), headerInsetPx, 12.dp.toPx())
                                 }
@@ -545,10 +641,13 @@ internal fun PhotoGridCanvas(
                         item.row.tiles.forEach { tile ->
                             PhotoTileCell(
                                 tile = tile,
-                                resolvedPath = resolvedPaths[tile.thumb?.ref.orEmpty()],
-                                thumbnails = resolver.thumbnails.takeIf { grid.library && !tile.original_coming },
+                                paths = resolvedPaths,
+                                motion = motion,
+                                thumbnails = resolver.thumbnails.takeIf { library && !tile.original_coming },
+                                vaultTiles = vaultTiles.takeUnless { tile.original_coming },
                                 onTap = onTap,
-                                selecting = grid.selecting,
+                                onSelect = startSelection,
+                                selecting = selecting,
                                 modifier = Modifier.size(item.row.sideDp.dp),
                             )
                         }
@@ -556,45 +655,24 @@ internal fun PhotoGridCanvas(
                 }
             }
             if (unread) {
-                item(key = "photo-unread") { NextPageFailed(grid.next_page_selector_id, grid.next_page_failed, onTap) }
+                item(key = "photo-unread") { NextPageFailed(nextSelector, pageFailure, onTap) }
             }
             }
             val scrubber = grid.scrubber
             if (grid.library && scrubber != null && !grid.selecting) {
-                val window by remember(state, counts, total) {
-                    derivedStateOf {
-                        val info = state.layoutInfo.visibleItemsInfo
-                        val last = info.lastOrNull()?.index ?: 0
-                        val fromNewestTop = countPrefix.getOrElse(last + 1) { countPrefix.last() }
-                        maxOf(total - fromNewestTop, 0) to info.sumOf { counts.getOrElse(it.index) { 0 } }
-                    }
-                }
                 Box(
                     Modifier.matchParentSize().padding(top = headerInset + 8.dp, bottom = 96.dp),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
-                    PhotoScrollIndicator(
-                        total = total,
-                        topFromOldest = window.first,
-                        visible = window.second,
-                        a11yLabel = scrubber.a11y_label,
-                        onDragging = { held -> if (held) awayState?.value = true },
-                        onPosition = { fromOldest ->
-                            val fromNewest = total - 1 - fromOldest
-                            val at = PhotoIndicatorMath.itemFor(fromNewest, counts)
-                            if (at != null) {
-                                pendingFromNewest = null
-                                scope.launch { state.scrollToItem(at) }
-                            } else {
-                                pendingFromNewest = fromNewest
-                                onCanvas(
-                                    RoomCanvasEvent(
-                                        selector_id = "photo-grid-scrub",
-                                        photo_scrub = RoomPhotoScrubbed(position = fromNewest + 1),
-                                    ),
-                                )
-                            }
+                    LibraryScrollIndicator(
+                        state = state,
+                        window = window,
+                        label = scrubber.a11y_label,
+                        onDragging = { held ->
+                            dragging = held
+                            if (held) awayState?.value = true
                         },
+                        onPosition = { fromOldest -> pendingFromNewest = total - 1 - fromOldest },
                     )
                 }
             }
@@ -608,6 +686,24 @@ internal fun PhotoGridCanvas(
     }
 }
 
+@Composable
+private fun LibraryScrollIndicator(
+    state: androidx.compose.foundation.lazy.LazyListState,
+    window: PhotoWindow,
+    label: String,
+    onDragging: (Boolean) -> Unit,
+    onPosition: (Int) -> Unit,
+) {
+    val shown by remember(state, window) {
+        derivedStateOf {
+            val info = state.layoutInfo.visibleItemsInfo
+            val end = window.before((info.lastOrNull()?.index ?: 0) + 1)
+            window.total - end to (end - window.before(info.firstOrNull()?.index ?: 0)).coerceAtLeast(0)
+        }
+    }
+    PhotoScrollIndicator(window.total, shown.first, shown.second, label, onDragging, onPosition)
+}
+
 internal val LocalPhotoScrollDate = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<String>?> { null }
 
 internal val LocalPhotoHeaderInset = androidx.compose.runtime.compositionLocalOf { PHOTO_HEADER_INSET }
@@ -616,6 +712,8 @@ internal val PHOTO_HEADER_INSET = 84.dp
 
 internal object PhotoLibraryChrome {
     var underHeader by mutableStateOf(false)
+    var dated by mutableStateOf(false)
+    val overPhotos: Boolean get() = underHeader && !dated
 }
 
 internal val LocalPhotoScrollAway = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<Boolean>?> { null }
@@ -687,28 +785,39 @@ internal fun pickMark(selecting: Boolean, selected: Boolean, existing: Boolean):
     else -> PickMark.Open
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PhotoTileCell(
     tile: RoomPhotoTile,
-    resolvedPath: String?,
+    paths: Map<String, String>,
+    motion: PhotoMotion,
     thumbnails: LibraryThumbnails?,
+    vaultTiles: LibraryThumbnails?,
     onTap: (String) -> Unit,
+    onSelect: ((String) -> Unit)?,
     modifier: Modifier = Modifier,
     selecting: Boolean = false,
 ) {
-    val accent = appAccent("photos")
     val ref = tile.thumb?.ref.orEmpty()
+    val resolvedPath = remember(paths, ref) { derivedStateOf { paths[ref] } }.value
     val imagePath = remember(ref, resolvedPath) {
         ref.takeIf { it.isNotEmpty() && java.io.File(it).isAbsolute } ?: resolvedPath
     }
-    val scrim = centraidColor("stage").copy(alpha = 0.72f)
     val spoken = tile.a11y_label.ifEmpty { tile.thumb?.alt.orEmpty() }
     val mark = pickMark(selecting, tile.selected, tile.existing)
+    val enabled = tile.selector_id.isNotEmpty() && !tile.existing
 
     Box(
         modifier
-            .background(Surface.fill)
-            .clickable(enabled = tile.selector_id.isNotEmpty() && !tile.existing) { onTap(tile.selector_id) }
+            .then(if (imagePath.isNullOrEmpty()) Modifier.background(Surface.fill) else Modifier)
+            .combinedClickable(
+                enabled = enabled,
+                onLongClickLabel = KitWords.SELECT,
+                onLongClick = if (enabled && onSelect != null && ref.isNotBlank()) {
+                    { onSelect(ref) }
+                } else null,
+                onClick = { onTap(tile.selector_id) },
+            )
             .testTag(tile.selector_id.ifEmpty { "photo-tile" })
             .semantics(mergeDescendants = true) {
                 role = Role.Button
@@ -724,7 +833,9 @@ private fun PhotoTileCell(
         }
         val fromLibrary = imagePath?.startsWith("content:") ?: (thumbnails?.peek(ref, LIBRARY_EDGE) != null)
         if (thumbnails != null && fromLibrary) {
-            LibraryTile(thumbnails, ref, imagePath, LIBRARY_EDGE, Modifier.testTag(tag))
+            LibraryTile(thumbnails, ref, imagePath, LIBRARY_EDGE, Modifier.testTag(tag), motion::beforeRead)
+        } else if (vaultTiles != null && resolvedPath?.startsWith("/") == true && shouldResolvePhotoReference(ref)) {
+            VaultTile(vaultTiles, ref, resolvedPath, Modifier.testTag(tag), motion::beforeRead)
         } else if (!imagePath.isNullOrEmpty()) {
             ContentImage(imagePath, Modifier.testTag(tag), maxDimension = TILE_IMAGE_MAX_DIMENSION)
         } else {
@@ -814,7 +925,7 @@ private fun PhotoTileCell(
             }
         }
         if (mark == PickMark.Chosen) {
-            Box(Modifier.matchParentSize().border(4.dp, accent.fill).testTag("${tile.selector_id}-frame"))
+            Box(Modifier.matchParentSize().border(4.dp, appAccent("photos").fill).testTag("${tile.selector_id}-frame"))
         }
         if (mark == PickMark.Open) {
             Box(
@@ -832,12 +943,12 @@ private fun PhotoTileCell(
                     .padding(6.dp)
                     .size(22.dp)
                     .clip(CircleShape)
-                    .background(accent.fill)
+                    .background(appAccent("photos").fill)
                     .border(1.5.dp, Color.White, CircleShape)
                     .testTag("${tile.selector_id}-selected"),
                 contentAlignment = Alignment.Center,
             ) {
-                CentraidIcon("Check", tint = accent.onFill, size = 13.dp)
+                CentraidIcon("Check", tint = appAccent("photos").onFill, size = 13.dp)
             }
         }
     }
@@ -1194,14 +1305,13 @@ private fun PhotoViewerCanvas(
 
         if (!viewer.slideshow && detailsOpen) {
             Box(Modifier.weight(1f)) {
-                CompositionLocalProvider(LocalCanvasFoot provides TOOLBAR_KEY + TOOLBAR_FADE) {
+                CompositionLocalProvider(LocalCanvasFoot provides TOOLBAR_KEY + TOOLBAR_GAP) {
                     Column(Modifier.fillMaxSize()) {
                         FillScroll { PhotoViewerInfoPanel(viewer, onTap, onChange, onCanvas) }
                     }
                 }
-                Column(Modifier.align(Alignment.BottomCenter)) {
-                    Box(Modifier.fillMaxWidth().height(TOOLBAR_FADE).background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground))))
-                    Box(Modifier.background(ground)) { PhotoViewerToolbar(viewer.toolbar, onTap) }
+                Box(Modifier.align(Alignment.BottomCenter).background(ground)) {
+                    PhotoViewerToolbar(viewer.toolbar, onTap)
                 }
             }
         } else if (!viewer.slideshow && !chromeHidden) {
@@ -1238,7 +1348,7 @@ private fun PhotoViewerToolbar(verbs: List<RoomPhotoVerb>, onTap: (String) -> Un
 }
 
 private val TOOLBAR_KEY = 52.dp
-private val TOOLBAR_FADE = 24.dp
+private val TOOLBAR_GAP = 24.dp
 
 @Composable
 private fun ToolbarKey(verb: RoomPhotoVerb, onTap: (String) -> Unit, modifier: Modifier = Modifier) {

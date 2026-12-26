@@ -88,6 +88,7 @@
           "title": "Welcome, Home, Backup and Chat",
           "boards": [
             {"name": "Welcome", "title": "1 · Welcome (onboarding)"},
+            {"name": "WelcomeShort", "title": "1 · Welcome on a short phone"},
             {"name": "HomeWidgets", "title": "2 · Home as widgets"},
             {"name": "HomeAdd", "title": "2 · Home, + tapped"},
             {"name": "HomeAddTyped", "title": "2 · Home, + with words typed"},
@@ -469,6 +470,7 @@
             {"name": "AndroidCalendar", "title": "2 · Calendar day on Android"},
             {"name": "AndroidDocs", "title": "3 · Docs on Android"},
             {"name": "AndroidMoney", "title": "4 · Money on Android"},
+            {"name": "AndroidReturn", "title": "Android · Picking up where you left off"},
             {"name": "AndroidNotes", "title": "5 · Notes on Android"},
             {"name": "AndroidPhotos", "title": "6 · Photos on Android"},
             {"name": "AndroidChat", "title": "7 · Chat on Android"},
@@ -702,6 +704,7 @@
             {"name": "PhotosOnThisDay", "title": "Photos, on this day (proposal)"},
             {"name": "PhotoViewerCamera", "title": "Photos viewer, camera and file details (proposal)"},
             {"name": "PhotosScrolling", "title": "Photos, scrolling shows the zoom switch"},
+            {"name": "PhotosMonths", "title": "Photos by month, scrolled"},
             {"name": "PhotosFew", "title": "Photos, a few photos under a plain bar"},
             {"name": "PhotoViewerChromeHidden", "title": "Photos viewer, chrome hidden"},
             {"name": "ConnectApps", "title": "1 · Connect your apps (onboarding)"},

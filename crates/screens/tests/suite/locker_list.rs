@@ -154,6 +154,46 @@ fn codes_lists_only_the_items_that_keep_one() {
 }
 
 #[test]
+fn shared_passwords_page_past_the_first_five_hundred_locker_items() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-shared-pages");
+    handle.locker_unlock().expect("unlock to seed");
+    for n in 0..500 {
+        command(
+            &handle,
+            "locker.add_item",
+            json!({
+                "item_id": format!("019a1111-1111-7111-8111-{n:012}"),
+                "type": "note",
+                "title": format!("A {n:03}"),
+                "fields": []
+            }),
+            &format!("note-{n}"),
+        );
+    }
+    let names: Vec<_> = (1..=52).map(|n| format!("Z {n:02}")).collect();
+    for n in 1..=52 {
+        add_login(
+            &handle,
+            &id(n),
+            &names[usize::from(n - 1)],
+            &field_id_of(&id(n), "password"),
+            "synthetic",
+        );
+    }
+    assert_eq!(
+        handle.locker_shared_password_items().expect("shared").len(),
+        names.len(),
+    );
+    let page = open(&handle, "locker/type/shared", true);
+    assert_eq!(sections(&page), [(String::new(), names[..50].to_vec())]);
+    let next = super::paging::next_page(&page).expect("two more");
+    let all = first(tap(&handle, page.instance, &next));
+    assert_eq!(sections(&all), [(String::new(), names)]);
+    assert!(super::paging::next_page(&all).is_none());
+}
+
+#[test]
 fn a_more_row_on_the_wall_unlocks_first_and_then_goes_there() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "locker-then-there");
@@ -178,5 +218,54 @@ fn a_more_row_on_the_wall_unlocks_first_and_then_goes_there() {
         let answer = owner_answer(&handle, wall.instance, prompt, passed());
         assert_eq!(opened(&answer), "locker", "a cancelled row is forgotten");
         handle.locker_lock().expect("lock");
+    }
+}
+
+#[test]
+fn a_starred_pick_beyond_the_first_page_stays_visible_and_is_not_counted_twice() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-star-selection");
+    handle.locker_unlock().expect("unlock");
+    for n in 1..=51 {
+        add(&handle, n, "note", &format!("Note {n:02}"));
+    }
+    for n in [1, 51] {
+        command(
+            &handle,
+            "flag.set",
+            json!({ "id":id(n), "flag":"starred" }),
+            &format!("star-{n}"),
+        );
+    }
+    let count = |page: &wire::RoomShown| {
+        page.room
+            .as_ref()
+            .and_then(|room| room.selection.as_ref())
+            .expect("selecting")
+            .count
+    };
+    for n in [51, 1] {
+        let root = open(&handle, "locker", true);
+        let pick = first(tap(
+            &handle,
+            root.instance,
+            &format!("starred/{}/menu/select", id(n)),
+        ));
+        assert_eq!(count(&pick), 1);
+        let occurrences = |page: &wire::RoomShown| {
+            sections(page)
+                .into_iter()
+                .flat_map(|(_, rows)| rows)
+                .filter(|title| title == &format!("Note {n:02}"))
+                .count()
+        };
+        assert_eq!(occurrences(&pick), 1);
+        let next = first(tap(&handle, root.instance, "section/items/next"));
+        assert_eq!(count(&next), 1);
+        assert_eq!(occurrences(&next), 1);
+        let unpick = first(tap(&handle, root.instance, &format!("row/{}", id(n))));
+        assert_eq!(count(&unpick), 0);
+        let all = first(tap(&handle, root.instance, "selection/all"));
+        assert_eq!(count(&all), 51);
     }
 }

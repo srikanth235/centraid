@@ -7,6 +7,7 @@
 catalog! {
     plain search_unavailable = ("Search isn’t working right now. Try again.", "Search isn’t working right now. Try again.");
     plain search_indexing = ("Still indexing. Some items may not show yet.", "Still indexing. Some items may not show yet.");
+    plain search_all_items = ("Searching without list filters", "Searching without list filters");
     plain search_searching = ("Searching…", "Searching…");
     plain search_top_hit = ("Top hit", "Top hit");
     plain search_see_all = ("See all", "See all");

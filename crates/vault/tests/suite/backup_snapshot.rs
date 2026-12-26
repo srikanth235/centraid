@@ -100,6 +100,18 @@ fn first_snapshot_streams_every_range_without_a_disk_spool() {
 }
 
 #[test]
+fn a_new_vault_groups_commit_metadata_in_one_backup_range() {
+    let rig = Rig::new("commit metadata");
+    let pin = centraid_vault::pagesource::PinnedPages::begin(rig.vault().path()).expect("pin");
+    let range = |table| {
+        let page = pin.root_page(table).expect("page lookup").expect("table");
+        (page - 1) * pin.page_size() / tree::RANGE_BYTES as u64
+    };
+    assert_eq!(range("vault"), range("search_owed"));
+    assert_eq!(range("vault"), range("sqlite_sequence"));
+}
+
+#[test]
 fn one_page_edit_reads_one_range_and_updates_the_accumulator() {
     let rig = Rig::new("one-page-v7");
     rig.grow(40, "ranges");

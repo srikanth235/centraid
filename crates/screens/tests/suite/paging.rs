@@ -77,22 +77,98 @@ fn a_page_is_handed_out_once_however_often_it_is_asked_for() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "paging-once");
     notes(&handle, 120);
-    let shown = open(&handle, "notes");
-    assert_eq!(count(&shown, "row #note/"), 50, "{}", rendered(&shown));
+    assert_three_pages_once(&handle, "notes", "row #note/");
+}
 
-    let asked = next_page(&shown).expect("more notes follow");
-    let second = last(send(&handle, &shown, tap(&asked)));
-    assert_eq!(count(&second, "row #note/"), 100);
-    let again = send_all(&handle, shown.instance, tap(&asked));
+#[test]
+fn a_workout_page_is_consumed_once_even_when_the_last_month_changes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "workouts-page-once");
+    for month in ["2026-10", "2026-11"] {
+        for minute in 0..60 {
+            let starts = format!("{month}-06T07:{minute:02}:00Z");
+            command(
+                &handle,
+                "workout.log",
+                json!({ "type": "run", "starts": starts, "moving_s": 30 }),
+                &starts,
+            );
+        }
+    }
+    assert_three_pages_once(&handle, "health/workouts", "row #row/");
+}
+
+pub fn assert_three_pages_once(handle: &Handle, key: &str, prefix: &str) {
+    let shown = open(handle, key);
+    assert_eq!(count(&shown, prefix), 50, "{}", rendered(&shown));
+
+    let asked = next_page(&shown).expect("more rows follow");
+    let second = last(send(handle, &shown, tap(&asked)));
+    assert_eq!(count(&second, prefix), 100);
+    let again = send_all(handle, shown.instance, tap(&asked));
     assert!(again.shown.is_empty(), "the same page is not read twice");
 
     let third = last(send(
-        &handle,
+        handle,
         &second,
         tap(&next_page(&second).expect("a last page")),
     ));
-    assert_eq!(count(&third, "row #note/"), 120);
+    assert_eq!(count(&third, prefix), 120);
     assert_eq!(next_page(&third), None);
+}
+
+#[test]
+fn search_pages_are_consumed_once_when_notebooks_give_way_to_notes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-search-kinds");
+    containers(&handle, "notebook", 10);
+    for index in 0..11 {
+        command(
+            &handle,
+            "note.create",
+            json!({ "title": format!("Walk {index}"), "body": "A quiet place" }),
+            &format!("walk-{index}"),
+        );
+    }
+    let results = |mut shown: wire::RoomShown, expected: usize| {
+        for _ in 0..200 {
+            if count(&shown, "row #search/hit/") == expected
+                && (expected == 11 || next_page(&shown).is_some())
+            {
+                return shown;
+            }
+            match handle.next_event(std::time::Duration::from_secs(10)) {
+                Ok(Some(wire::Event {
+                    kind: Some(wire::event::Kind::Room(next)),
+                })) if next.instance == shown.instance => shown = *next,
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => break,
+            }
+        }
+        panic!("missing search results: {}", rendered(&shown));
+    };
+    let root = open(&handle, "notes");
+    let field = last(send(&handle, &root, tap("band/search")));
+    let selector = &field
+        .room
+        .as_ref()
+        .and_then(|room| room.search.as_ref())
+        .expect("search field")
+        .selector_id;
+    let first = results(
+        last(send(&handle, &field, text_change(selector, 1, "place"))),
+        0,
+    );
+    let asked = next_page(&first).expect("notes follow the notebooks");
+    let second = results(last(send(&handle, &first, tap(&asked))), 10);
+    let stale = send_all(&handle, first.instance, tap(&asked));
+    assert!(
+        stale.shown.is_empty(),
+        "the old request reached another page"
+    );
+    let next = next_page(&second).expect("one note remains");
+    let last_page = results(last(send(&handle, &second, tap(&next))), 11);
+    assert_eq!(next_page(&last_page), None);
 }
 
 #[test]
@@ -326,4 +402,224 @@ fn every_tag_and_everything_tied_to_a_note_is_reached() {
         drawn.find("#link/add") > drawn.rfind("row #linked/"),
         "Link to… is the last row: {drawn}"
     );
+}
+
+#[test]
+fn notes_can_page_past_a_section_made_entirely_of_stars() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-stars");
+    let ids = notes(&handle, 120);
+    command(
+        &handle,
+        "flag.set",
+        json!({"ids": ids, "flag":"starred"}),
+        "star",
+    );
+    assert_three_pages_once(&handle, "notes", "row #starred/");
+}
+
+#[test]
+fn today_and_calendar_reach_the_last_reminder_through_filters_and_completion() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-today");
+    let ids: Vec<_> = (0..120)
+        .map(|i| {
+            let key = format!("Work {i:03}");
+            command(
+                &handle,
+                "task.add",
+                json!({"title":key, "due":"2026-11-26"}),
+                &key,
+            )["id"]
+                .as_str()
+                .expect("task")
+                .to_owned()
+        })
+        .collect();
+    let today = "reminders/smart/today";
+    let rows = "row #task/";
+    assert_three_pages_once(&handle, today, rows);
+    assert_three_pages_once(&handle, "calendar/reminders", rows);
+    let subtitle = |page: &wire::RoomShown| {
+        page.room
+            .as_ref()
+            .expect("room")
+            .header
+            .as_ref()
+            .expect("header")
+            .subtitle
+            .clone()
+    };
+    let page = open(&handle, today);
+    assert!(subtitle(&page).ends_with("50+ to do"));
+    let page = last(send(
+        &handle,
+        &page,
+        tap(&next_page(&page).expect("second page")),
+    ));
+    assert!(subtitle(&page).ends_with("100+ to do"));
+    let (full, _) = to_the_end(&handle, page.clone());
+    assert!(subtitle(&full).ends_with("120 to do"));
+    let text = rendered(&page);
+    let last_id = ids
+        .iter()
+        .find(|id| !text.contains(id.as_str()))
+        .expect("a final-page task")
+        .as_str();
+    command(
+        &handle,
+        "flag.set",
+        json!({"ids":[last_id],"flag":"starred"}),
+        "star-last",
+    );
+    let first = open(&handle, today);
+    let unfinished = last(send(
+        &handle,
+        &first,
+        tap("reminders-filter-show-completed"),
+    ));
+    let stars = last(send(
+        &handle,
+        &unfinished,
+        tap("reminders-filter-show-starred"),
+    ));
+    assert_eq!(count(&stars, rows), 0);
+    assert!(!subtitle(&stars).contains("to do"));
+    let sparse_calendar = open(&handle, "calendar/reminders");
+    let (calendar_end, asked) = to_the_end(&handle, sparse_calendar);
+    assert_eq!(asked, 2);
+    assert_eq!(count(&calendar_end, rows), 1);
+    assert!(subtitle(&calendar_end).ends_with("1 to do"));
+    assert!(rendered(&calendar_end).contains(last_id));
+    let stars = open(&handle, today);
+    let (last_page, asked) = to_the_end(&handle, stars);
+    assert_eq!(asked, 2);
+    assert_eq!(count(&last_page, rows), 1);
+    let done = last(send(
+        &handle,
+        &last_page,
+        tap(&format!("task/{last_id}/check")),
+    ));
+    assert_eq!(count(&done, rows), 0, "{}", rendered(&done));
+    assert_eq!(next_page(&done), None);
+    let plain = last(send(&handle, &done, tap("reminders-filter-show-starred")));
+    assert_eq!(count(&plain, rows), 119);
+    for id in ids.iter().filter(|id| id.as_str() != last_id) {
+        command(&handle, "task.complete", json!({"id": id}), id);
+    }
+    let first = open(&handle, today);
+    let completed = last(send(
+        &handle,
+        &first,
+        tap("reminders-filter-show-completed"),
+    ));
+    assert!(subtitle(&completed).ends_with("50+ done"));
+    let (end, _) = to_the_end(&handle, completed);
+    assert_eq!(count(&end, rows), 120);
+    assert!(subtitle(&end).ends_with("120 done"));
+    assert!(rendered(&end).contains(last_id));
+}
+
+#[test]
+fn today_stops_before_unrelated_future_dates_and_finds_planned_work_in_its_own_zone() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-planned");
+    let add = |input: serde_json::Value| {
+        let key = input["title"].as_str().expect("task").to_owned();
+        command(&handle, "task.add", input, &key)["id"]
+            .as_str()
+            .expect("id")
+            .to_owned()
+    };
+    let today = "reminders/smart/today";
+    for n in 0..65 {
+        add(json!({"title":format!("Tomorrow {n}"), "due":"2026-11-27T09:00"}));
+        add(json!({"title":format!("Someday {n}")}));
+    }
+    let empty = open(&handle, today);
+    assert_eq!(count(&empty, "row #task/"), 0);
+    assert_eq!(next_page(&empty), None);
+    let expected = [
+        add(json!({"title":"Overdue","due":"2026-10-01"})),
+        add(json!({"title":"All day","due":"2026-11-26","scheduled_on":"2026-11-26"})),
+        add(json!({"title":"Before midnight","due":"2026-11-26T23:59"})),
+        add(
+            json!({"title":"California","due":"2026-11-27T07:59:00Z","zone":"America/Los_Angeles"}),
+        ),
+        add(json!({"title":"Later deadline","due":"2028-01-15","scheduled_on":"2026-11-26"})),
+        add(json!({"title":"Planned","scheduled_on":"2026-11-26"})),
+        add(
+            json!({"title":"Planned in Tokyo","due":"2026-11-26T15:01:00Z","zone":"Asia/Tokyo","scheduled_on":"2026-11-26"}),
+        ),
+    ];
+    add(
+        json!({"title":"Midnight in California","due":"2026-11-27T08:00:00Z","zone":"America/Los_Angeles"}),
+    );
+    add(json!({"title":"Tomorrow in Tokyo","due":"2026-11-26T15:00:00Z","zone":"Asia/Tokyo"}));
+    add(json!({"title":"Later","due":"2026-11-27"}));
+    add(json!({"title":"Plan later","scheduled_on":"2026-11-27"}));
+    for place in [today, "calendar/reminders"] {
+        let page = open(&handle, place);
+        let text = rendered(&page);
+        assert_eq!(next_page(&page), None);
+        assert_eq!(count(&page, "row #task/"), expected.len(), "{text}");
+        for id in &expected {
+            assert!(text.contains(&format!("row #task/{id} ")), "{text}");
+        }
+    }
+}
+
+#[test]
+fn automatic_paging_never_inserts_a_batch_above_an_open_quick_entry() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "quick-rows");
+    let list = command(
+        &handle,
+        "container.create",
+        json!({"kind":"task_list","title":"Books"}),
+        "books",
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for i in 0..61 {
+        let title = format!("Borrow {i:03}");
+        command(
+            &handle,
+            "task.add",
+            json!({"title":title,"due":"2026-11-26"}),
+            &title,
+        );
+        command(
+            &handle,
+            "task.add",
+            json!({"title":title,"parent_id":list}),
+            &format!("list-{i}"),
+        );
+    }
+    for key in [
+        "reminders/inbox/new",
+        "reminders/inbox",
+        "reminders/smart/today",
+        &format!("reminders/list/{list}"),
+    ] {
+        let first = open(&handle, key);
+        let editing = if key == "reminders/inbox/new" {
+            first
+        } else {
+            assert!(next_page(&first).is_some(), "{key}");
+            last(send(&handle, &first, tap("key/add")))
+        };
+        assert!(rendered(&editing).contains("field/quick"), "{key}");
+        assert_eq!(
+            next_page(&editing),
+            None,
+            "{key}: automatic paging can move the focused form"
+        );
+        let done = last(send(&handle, &editing, tap("key/done")));
+        let next = next_page(&done).unwrap_or_else(|| panic!("{key} must page again after Done"));
+        let end = last(send(&handle, &done, tap(&next)));
+        assert!(rendered(&end).contains("Borrow 060"), "{key}");
+        assert!(next_page(&end).is_none(), "{key}");
+    }
 }

@@ -305,6 +305,53 @@ pub const TODAY_SCHEDULED: Read<Item> = read(
     Item::of,
 );
 
+pub const TODAY_OPEN_DUE: Read<TaskSummary> = read(
+    ReadDecl {
+        name: "reminders.today_open_due",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
+                t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.anchor, t.series_id, t.section_id, t.position, e.starred_at, t.due AS at \
+              FROM task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id = t.id \
+              WHERE t.status = 'open' AND t.due < :zone_limit AND e.deleted_at IS NULL \
+                AND (t.due_timing = 'zoned' OR t.due < :tomorrow) \
+                AND (t.due, t.id) > (:a, :b) \
+              ORDER BY t.due ASC, t.id ASC LIMIT :n",
+        params: &[
+            param("tomorrow", ParamTy::Day),
+            param("zone_limit", ParamTy::Day),
+        ],
+        reads: &["task"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("at", "a"), asc_id("id", "b")],
+    },
+    TaskSummary::of,
+);
+
+pub const TODAY_PLANNED: Read<TaskSummary> = read(
+    ReadDecl {
+        name: "reminders.today_planned",
+        shape: Shape::PagedList,
+        sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
+                t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.anchor, t.series_id, t.section_id, t.position, e.starred_at, ifnull(t.due, '') AS at \
+              FROM task t INDEXED BY task_by_scheduled CROSS JOIN entity e ON e.id = t.id \
+              WHERE t.status = 'open' AND t.scheduled_on = :day AND e.deleted_at IS NULL \
+                AND (t.due IS NULL OR t.due >= iif(t.due_timing = 'zoned', :zone_limit, :tomorrow)) \
+                AND t.id > :a \
+              ORDER BY t.id ASC LIMIT :n",
+        params: &[
+            param("day", ParamTy::Day),
+            param("tomorrow", ParamTy::Day),
+            param("zone_limit", ParamTy::Day),
+        ],
+        reads: &["task"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "a")],
+    },
+    TaskSummary::of,
+);
+
 pub const OPEN_BY_DUE: Read<TaskSummary> = read(
     ReadDecl {
         name: "reminders.open_by_due",
@@ -766,6 +813,8 @@ pub const READS: &[ReadDecl] = &[
     TRASH.decl,
     TODAY_DUE.decl,
     TODAY_SCHEDULED.decl,
+    TODAY_OPEN_DUE.decl,
+    TODAY_PLANNED.decl,
     OPEN_BY_DUE.decl,
     DONE_WINDOW.decl,
     OPEN_WINDOW.decl,

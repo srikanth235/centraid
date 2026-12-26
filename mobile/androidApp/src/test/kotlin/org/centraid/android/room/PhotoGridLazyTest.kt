@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -15,10 +16,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -26,16 +33,24 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import centraid.core.v1.Room
 import centraid.core.v1.RoomAction
+import centraid.core.v1.RoomBand
+import centraid.core.v1.RoomTab
+import centraid.core.v1.RoomPhotoZoom
 import centraid.core.v1.RoomBlock
+import centraid.core.v1.RoomCanvasEvent
+import centraid.core.v1.RoomHeader
 import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomMark
 import centraid.core.v1.RoomPhotoGrid
+import centraid.core.v1.RoomPhotoRunPicked
+import centraid.core.v1.RoomPhotoScrubber
 import centraid.core.v1.RoomPhotoSection
 import centraid.core.v1.RoomPhotoTile
 import centraid.core.v1.RoomPhotoTileKind
@@ -54,6 +69,7 @@ import org.centraid.android.theme.CentraidTheme
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.runner.RunWith
 import org.junit.rules.TemporaryFolder
 import org.robolectric.RobolectricTestRunner
@@ -284,6 +300,72 @@ class PhotoGridLazyTest {
     }
 
     @Test
+    fun showingZoomWhileScrollingDoesNotResizeTheLibraryFooter() {
+        val grid = RoomPhotoGrid(
+            library = true,
+            zoom = RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL,
+            sections = listOf(RoomPhotoSection(tiles = List(120) { RoomPhotoTile(selector_id = "photo/$it") })),
+        )
+        val room = Room(
+            key = "photos",
+            kind = RoomKind.ROOM_KIND_APP_PLACE,
+            band = RoomBand(
+                home_selector_id = "home",
+                tabs = listOf(RoomTab(selector_id = "tab/photos", label = "Library", icon = "Photos", selected = true)),
+            ),
+            ready = RoomReady(blocks = listOf(RoomBlock(photo_grid = grid))),
+        )
+        rule.setContent { CentraidTheme(dark = false) { RoomView(room = room, onTap = {}, onChange = {}) } }
+        val footer = rule.onNodeWithTag("room-glass-footer", useUnmergedTree = true)
+        val zoom = rule.onNodeWithTag("photo-zoom-bar", useUnmergedTree = true)
+        val before = footer.fetchSemanticsNode().boundsInRoot
+        zoom.assertIsNotDisplayed()
+        rule.onNodeWithTag("photo-grid-lazy-list").performTouchInput { swipeDown() }
+        zoom.assertIsDisplayed()
+        assertEquals(before, footer.fetchSemanticsNode().boundsInRoot)
+        org.junit.Assert.assertTrue(zoom.fetchSemanticsNode().boundsInRoot.bottom <= before.top)
+    }
+
+    @Test
+    fun libraryProgressKeepsTheScrolledDateAndRestoresTheLatestCountAtTheNewestRow() {
+        var total by mutableStateOf(120)
+        val tiles = List(120) { RoomPhotoTile(selector_id = "photo/$it") }
+        rule.setContent {
+            val grid = RoomPhotoGrid(
+                library = true,
+                zoom = RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL,
+                sections = listOf(RoomPhotoSection(date = "July", tiles = tiles)),
+                scrubber = RoomPhotoScrubber(total = total),
+            )
+            val room = Room(
+                key = "photos",
+                kind = RoomKind.ROOM_KIND_APP_PLACE,
+                header_ = RoomHeader(title = "Photos", subtitle = "$total photos"),
+                band = RoomBand(
+                    home_selector_id = "home",
+                    tabs = listOf(RoomTab(selector_id = "tab/photos", label = "Library", icon = "Photos", selected = true)),
+                ),
+                ready = RoomReady(blocks = listOf(RoomBlock(photo_grid = grid))),
+            )
+            CentraidTheme(dark = false) { RoomView(room = room, onTap = {}, onChange = {}) }
+        }
+        val list = rule.onNodeWithTag("photo-grid-lazy-list")
+        val zoom = rule.onNodeWithTag("photo-zoom-bar", useUnmergedTree = true)
+        rule.onNodeWithText("120 photos").assertIsDisplayed()
+        list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 600f) }
+        rule.onNodeWithText("July").assertIsDisplayed()
+        val anchor = rule.onNodeWithTag("photo/99")
+        val before = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        rule.runOnIdle { total = 135 }
+        assertEquals(before, anchor.fetchSemanticsNode().boundsInRoot)
+        rule.onNodeWithText("July").assertIsDisplayed()
+        zoom.assertIsDisplayed()
+        list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -100_000f) }
+        rule.onNodeWithText("135 photos").assertIsDisplayed()
+        zoom.assertIsNotDisplayed()
+    }
+
+    @Test
     fun newestLibraryRowClearsTheMeasuredFloatingBand() {
         val tiles = (0 until 120).map { RoomPhotoTile(selector_id = "photo/$it") }
         rule.setContent {
@@ -345,6 +427,190 @@ class PhotoGridLazyTest {
             scrollBy(0f, 100_000f)
         }
         rule.runOnIdle { assertEquals("the oldest of many", false, PhotoLibraryChrome.underHeader) }
+    }
+
+    @Test
+    fun theDateSkipsAMonthCompletelyHiddenBehindTheHeader() {
+        val date = mutableStateOf("")
+        val sections = listOf("July", "August").map { month ->
+            RoomPhotoSection(
+                heading = month,
+                date = month,
+                tiles = listOf(RoomPhotoTile(selector_id = "tile/$month")),
+            )
+        }
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(
+                    LocalPhotoScrollDate provides date,
+                    LocalPhotoHeaderInset provides 84.dp,
+                ) {
+                    PhotoGridCanvas(
+                        grid = RoomPhotoGrid(library = true, zoom = RoomPhotoZoom.ROOM_PHOTO_ZOOM_MONTHS, sections = sections),
+                        onTap = {},
+                        onChange = {},
+                        onCanvas = {},
+                        modifier = Modifier.height(200.dp),
+                    )
+                }
+            }
+        }
+        rule.runOnIdle { assertEquals("August", date.value) }
+        rule.onNodeWithTag("photo-grid-lazy-list").performSemanticsAction(SemanticsActions.ScrollBy) { scrollBy ->
+            scrollBy(0f, 100_000f)
+        }
+        rule.runOnIdle { assertEquals("July", date.value) }
+    }
+
+    @Test
+    fun theHeaderIsDarkOnlyOverPhotosThatFillThePage() {
+        var zoom by mutableStateOf(RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL)
+        val sections = (1..12).map { month ->
+            RoomPhotoSection(
+                heading = "Month $month",
+                date = "Month $month",
+                tiles = (0 until 12).map { RoomPhotoTile(selector_id = "tile/$month/$it", thumb = RoomThumb(ref = "$month/$it")) },
+            )
+        }
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                PhotoGridCanvas(
+                    grid = RoomPhotoGrid(library = true, zoom = zoom, sections = sections),
+                    onTap = {},
+                    onChange = {},
+                    onCanvas = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        for ((next, dark) in listOf(
+            RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL to true,
+            RoomPhotoZoom.ROOM_PHOTO_ZOOM_MONTHS to false,
+            RoomPhotoZoom.ROOM_PHOTO_ZOOM_YEARS to false,
+            RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL to true,
+        )) {
+            zoom = next
+            rule.waitForIdle()
+            assertEquals("$next has photos under its header", true, PhotoLibraryChrome.underHeader)
+            assertEquals("$next", dark, PhotoLibraryChrome.overPhotos)
+        }
+    }
+
+    @Test
+    fun holdingALibraryTileStartsSelectionOnceAndNeverOpensTheViewer() {
+        val taps = mutableListOf<String>()
+        val events = mutableListOf<RoomCanvasEvent>()
+        var selecting by mutableStateOf(false)
+        val tile = RoomPhotoTile(selector_id = "open/7", thumb = RoomThumb(ref = "photo-7"), a11y_label = "Lake")
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                PhotoGridCanvas(
+                    grid = RoomPhotoGrid(
+                        library = true,
+                        selecting = selecting,
+                        select_selector_id = "library/pick",
+                        sections = listOf(RoomPhotoSection(tiles = listOf(tile.copy(selected = selecting)))),
+                    ),
+                    onTap = taps::add,
+                    onChange = {},
+                    onCanvas = { events += it; selecting = true },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        val cell = rule.onNodeWithTag("open/7").assertIsDisplayed().assertContentDescriptionEquals("Lake")
+        cell.performTouchInput { click() }
+        rule.runOnIdle { assertEquals(listOf("open/7"), taps) }
+        cell.performTouchInput { longClick() }
+        cell.assertIsSelected()
+        assertFalse(SemanticsActions.OnLongClick in cell.fetchSemanticsNode().config)
+        rule.runOnIdle {
+            assertEquals(listOf("open/7"), taps)
+            assertEquals(
+                RoomCanvasEvent(
+                    selector_id = "library/pick",
+                    photo_run = RoomPhotoRunPicked(photo_ids = listOf("photo-7"), picked = true),
+                ),
+                events.single(),
+            )
+        }
+    }
+
+    @Test
+    fun inPageLongClickSelectsTheSpokenPhotoOnlyWhenTheGridOffersIt() {
+        val events = mutableListOf<RoomCanvasEvent>()
+        val taps = mutableListOf<String>()
+        val tile = RoomPhotoTile(selector_id = "open/video", thumb = RoomThumb(ref = "asset"), a11y_label = "Clip")
+        val tiles = listOf(
+            tile,
+            tile.copy(selector_id = "already", existing = true),
+            tile.copy(selector_id = "missing", thumb = null),
+            tile.copy(selector_id = "empty", thumb = RoomThumb(ref = "")),
+            tile.copy(selector_id = ""),
+        )
+        var selector by mutableStateOf("album/pick")
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                PhotoGridCanvas(
+                    grid = RoomPhotoGrid(
+                        in_page = true,
+                        select_selector_id = selector,
+                        sections = listOf(RoomPhotoSection(tiles = tiles)),
+                    ),
+                    onTap = taps::add,
+                    onChange = {},
+                    onCanvas = events::add,
+                )
+            }
+        }
+        for (id in listOf("already", "missing", "empty", "photo-tile")) {
+            assertFalse(SemanticsActions.OnLongClick in rule.onNodeWithTag(id).fetchSemanticsNode().config)
+        }
+        rule.onNodeWithTag("already").assertIsNotEnabled()
+        val cell = rule.onNodeWithTag("open/video").assertContentDescriptionEquals("Clip")
+        assertEquals("Select", cell.fetchSemanticsNode().config[SemanticsActions.OnLongClick].label)
+        cell.performSemanticsAction(SemanticsActions.OnLongClick)
+        rule.runOnIdle {
+            assertEquals("album/pick", events.single().selector_id)
+            assertEquals(RoomPhotoRunPicked(photo_ids = listOf("asset"), picked = true), events.single().photo_run)
+            assertEquals(emptyList<String>(), taps)
+            selector = ""
+        }
+        assertFalse(SemanticsActions.OnLongClick in cell.fetchSemanticsNode().config)
+        cell.performTouchInput { click() }
+        rule.runOnIdle {
+            assertEquals(listOf("open/video"), taps)
+            assertEquals(1, events.size)
+        }
+    }
+
+    @Test
+    fun pinchingAndScrollingDoNotOpenOrSelectTiles() {
+        val taps = mutableListOf<String>()
+        val events = mutableListOf<RoomCanvasEvent>()
+        val tiles = (0 until 72).map { RoomPhotoTile(selector_id = "tile/$it", thumb = RoomThumb(ref = "$it")) }
+        val grid = RoomPhotoGrid(
+            select_selector_id = "pick",
+            zoom = RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL,
+            sections = listOf(RoomPhotoSection(tiles = tiles)),
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                PhotoGridCanvas(grid, onTap = taps::add, onChange = {}, onCanvas = events::add)
+            }
+        }
+        rule.onNodeWithTag("tile/0").performTouchInput {
+            down(0, Offset(width * 0.2f, centerY))
+            down(1, Offset(width * 0.8f, centerY))
+            moveTo(1, center)
+            up(1)
+            up(0)
+        }
+        rule.onNodeWithTag("photo-grid-lazy-list").performTouchInput { swipeUp() }
+        rule.runOnIdle {
+            assertEquals(emptyList<String>(), taps)
+            assertEquals(RoomPhotoZoom.ROOM_PHOTO_ZOOM_MONTHS, events.single().photo_zoom?.zoom)
+        }
     }
 
     @Test

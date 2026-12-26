@@ -138,10 +138,12 @@ pub(super) fn tells_ago(said: &str, (_, reading, now): &Line) -> bool {
         .is_some_and(|at| said.contains(&line::ago(EN, at, *now)))
 }
 
-/// "21 of 156 photos" while photos still come in, the same count Home and Backup say.
-pub(super) fn photos_coming(door: &dyn super::door::Door) -> Option<String> {
-    let status = status_of(door).ok()?;
-    line::photos_coming(EN, &reading::Reading::from_wire(&status))
+/// Import progress or a read failure. Only a library with pending imports tracks ledger changes.
+pub(super) fn photos_coming(b: &mut Build<'_>) -> Option<String> {
+    let status = status_of(b.door).ok()?;
+    let sentence = line::photos_coming(EN, &reading::Reading::from_wire(&status))?;
+    b.watch(&BACKUP_TABLES);
+    Some(sentence)
 }
 
 pub(super) fn tone_of(tone: i32) -> wire::RoomTone {
@@ -681,7 +683,7 @@ mod tests {
     struct Phone {
         path: std::path::PathBuf,
         now: Cell<i64>,
-        acked: i64,
+        backup: wire::BackupStatusResponse,
         found: String,
         asked: RefCell<Vec<&'static str>>,
     }
@@ -694,7 +696,17 @@ mod tests {
             Self {
                 path,
                 now: Cell::new(now + 2 * MINUTE_MS),
-                acked: now,
+                backup: wire::BackupStatusResponse {
+                    acked_at_ms: Some(now),
+                    destinations: vec![wire::Destination {
+                        gateway_id: "study".to_owned(),
+                        label: "Study computer".to_owned(),
+                        last_seen_ms: now,
+                        last_ack_ms: now,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
                 found: String::new(),
                 asked: RefCell::default(),
             }
@@ -734,19 +746,7 @@ mod tests {
                 return Err(Refused("not asked here".to_owned()));
             };
             Ok(wire::Response {
-                kind: Some(wire::response::Kind::BackupStatus(
-                    wire::BackupStatusResponse {
-                        acked_at_ms: Some(self.acked),
-                        destinations: vec![wire::Destination {
-                            gateway_id: "study".to_owned(),
-                            label: "Study computer".to_owned(),
-                            last_seen_ms: self.acked,
-                            last_ack_ms: self.acked,
-                            ..Default::default()
-                        }],
-                        ..Default::default()
-                    },
-                )),
+                kind: Some(wire::response::Kind::BackupStatus(self.backup.clone())),
             })
         }
 
@@ -771,6 +771,38 @@ mod tests {
                 },
             )))
         }
+    }
+
+    #[test]
+    fn photos_refresh_the_import_count_until_the_ledger_catches_up() {
+        fn subtitle(room: &wire::Room) -> &str {
+            &room.header.as_ref().expect("library header").subtitle
+        }
+
+        let dir = tempfile::tempdir().expect("a directory");
+        let handle = vault(dir.path(), "photos-import");
+        let mut phone = Phone::new(&handle);
+        phone.backup = wire::BackupStatusResponse {
+            photos_total: 4,
+            discovery_pending: 2,
+            ..Default::default()
+        };
+        let mut rooms = Rooms::new(super::super::photos::registry());
+        let opened = rooms.open(&phone, "photos", "main", true).expect("library");
+        assert_eq!(subtitle(&opened.room), "2 of 4 photos");
+
+        phone.backup.photos_total = 3;
+        phone.backup.discovery_pending = 1;
+        let refreshed = rooms.changed(&phone, ["backup"]);
+        assert_eq!(refreshed.len(), 1);
+        assert_eq!(refreshed[0].instance, opened.instance);
+        assert_eq!(subtitle(&refreshed[0].room), "2 of 3 photos");
+
+        phone.backup.discovery_pending = 0;
+        let settled = rooms.changed(&phone, ["backup"]);
+        assert_eq!(settled.len(), 1);
+        assert!(subtitle(&settled[0].room).is_empty());
+        assert!(rooms.changed(&phone, ["backup"]).is_empty());
     }
 
     fn minute() -> wire::RoomEvent {

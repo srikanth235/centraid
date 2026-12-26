@@ -12,6 +12,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -71,6 +72,17 @@ class RoomTextStateTest {
             field.assertTextEquals("cofee")
         }
         assertEquals(6, heard.size)
+    }
+
+    @Test
+    fun returningToResultsKeepsTheKeyboardClosedAndTheCaretAfterTheQuery() {
+        val search = RoomSearch(open_ = true, selector_id = "search/input/1", term = "Lisbon", accepted_seq = 6)
+        rule.setContent { RoomSearchSlot(search, {}, ::hear) }
+        val field = rule.onNodeWithTag("search/input/1")
+        field.assertIsNotFocused()
+        field.performTextInput("X")
+        field.assertTextEquals("LisbonX")
+        assertEquals(7L to "LisbonX", heard.last())
     }
 
     @Test

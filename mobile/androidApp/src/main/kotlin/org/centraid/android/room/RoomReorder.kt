@@ -41,6 +41,12 @@ internal fun ReorderRows(
     rowSpacing: Dp = GROUP_GAP,
     row: @Composable (Int, RowLift?) -> Unit,
 ) {
+    if (rows.none { it.move_selector_id.isNotEmpty() }) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(rowSpacing)) {
+            rows.indices.forEach { row(it, null) }
+        }
+        return
+    }
     val heights = remember(rows.size) { mutableStateListOf<Int>().apply { repeat(rows.size) { add(0) } } }
     var lifted by remember { mutableIntStateOf(-1) }
     var dragged by remember { mutableFloatStateOf(0f) }

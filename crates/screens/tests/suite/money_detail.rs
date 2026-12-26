@@ -91,17 +91,42 @@ fn a_new_transaction_opens_on_the_amount_and_an_edit_does_not() {
 }
 
 #[test]
-fn the_filter_key_opens_the_filters_and_the_more_key_holds_select() {
+fn activity_offers_selection_and_filters_beside_add_and_keeps_row_selection() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let handle = phone(dir.path(), "money-select");
-    seeded_transaction(&handle);
-    let rendered = text(&open(&handle, "money", true));
-
-    for old in ["#filter/select", "#filter/open"] {
+    let txn = seeded_transaction(&handle);
+    let activity = open(&handle, "money", true);
+    let rendered = text(&activity);
+    let header = activity
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .expect("activity header");
+    assert!(header.filter.is_some(), "{rendered}");
+    assert_eq!(header.keys.len(), 1, "{rendered}");
+    assert_eq!(header.keys[0].selector_id, "key/add");
+    let menu = header
+        .filter
+        .as_ref()
+        .and_then(|f| f.menu.as_ref())
+        .expect("selection and filter menu");
+    let items: Vec<_> = menu
+        .sections
+        .iter()
+        .flat_map(|section| &section.items)
+        .map(|item| item.selector_id.as_str())
+        .collect();
+    assert_eq!(items, ["filter/select", "filter/open"]);
+    for old in ["#menu/select", "#key/menu"] {
         assert!(!rendered.contains(old), "{rendered}");
     }
     assert!(rendered.contains("show=\"Show 1\""), "{rendered}");
-    assert!(rendered.contains("#menu/select"), "{rendered}");
+    assert!(
+        rendered.contains(&format!("#row/{txn}/menu/select")),
+        "{rendered}"
+    );
+    let selecting = text(&first(tap(&handle, activity.instance, "filter/select")));
+    assert!(selecting.contains("#selection/categorize"), "{selecting}");
     for one_name in ["Uncategorized", "Need a category"] {
         assert!(!rendered.contains(one_name), "{rendered}");
     }
@@ -252,7 +277,13 @@ fn categorize_asks_first_and_files_the_whole_selection_with_one_undo() {
     };
 
     let list = open(&handle, "money", true).instance;
-    let selecting = text(&first(tap(&handle, list, "menu/select")));
+    let selected = text(&first(tap(
+        &handle,
+        list,
+        &format!("row/{first_txn}/menu/select"),
+    )));
+    assert!(selected.contains("1 selected"), "{selected}");
+    let selecting = text(&first(tap(&handle, list, &format!("row/{first_txn}"))));
     let key = selecting
         .lines()
         .find(|line| line.contains("#selection/categorize"))

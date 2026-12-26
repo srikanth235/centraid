@@ -4,6 +4,7 @@ import org.centraid.android.kit.appAccent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitDragOrCancellation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
@@ -23,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,13 +76,15 @@ internal object PhotoIndicatorMath {
     }
 
     /** The index of the layout item that holds the photo [fromNewest] places in from the newest, or null past what is loaded. */
-    fun itemFor(fromNewest: Int, counts: List<Int>): Int? {
-        var left = fromNewest
-        counts.forEachIndexed { index, count ->
-            if (count > 0 && left < count) return index
-            left -= count
+    fun itemFor(fromNewest: Int, counts: List<Int>, prefix: List<Int> = countPrefix(counts)): Int? {
+        if (fromNewest !in 0 until prefix.last()) return null
+        var low = 0
+        var high = counts.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (prefix[mid + 1] <= fromNewest) low = mid + 1 else high = mid
         }
-        return null
+        return low
     }
 }
 
@@ -153,7 +157,10 @@ internal fun PhotoScrollIndicator(
     modifier: Modifier = Modifier,
 ) {
     var heightPx by remember { mutableStateOf(0) }
-    var held by remember { mutableStateOf(false) }
+    var heldAt by remember(total) { mutableStateOf<Float?>(null) }
+    val reportPosition by rememberUpdatedState(onPosition)
+    val reportDrag by rememberUpdatedState(onDragging)
+    val shown by rememberUpdatedState(visible)
     val minThumb = with(LocalDensity.current) { 28.dp.toPx() }
     // A short thumb even in a small library, where its true share would be most of the rail.
     val maxThumb = with(LocalDensity.current) { 64.dp.toPx() }
@@ -166,29 +173,39 @@ internal fun PhotoScrollIndicator(
             .pointerInput(total) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    held = true
-                    onDragging(true)
+                    reportDrag(true)
                     fun reach(y: Float) {
-                        val (_, h) = PhotoIndicatorMath.thumb(topFromOldest, visible, total)
+                        val (_, h) = PhotoIndicatorMath.thumb(0, shown, total)
                         val thumbPx = (h * heightPx).coerceIn(minThumb, maxOf(minThumb, maxThumb))
                         val fraction = ((y - thumbPx / 2) / maxOf(heightPx - thumbPx, 1f)).coerceIn(0f, 1f)
-                        onPosition(PhotoIndicatorMath.libraryIndex(fraction, total))
+                        if (heldAt == fraction) return
+                        heldAt = fraction
+                        reportPosition(PhotoIndicatorMath.libraryIndex(fraction, total))
                     }
-                    reach(down.position.y)
-                    down.consume()
-                    drag(down.id) { change ->
-                        reach(change.position.y)
-                        change.consume()
+                    try {
+                        reach(down.position.y)
+                        down.consume()
+                        var pointer = down.id
+                        while (true) {
+                            val change = awaitDragOrCancellation(pointer) ?: break
+                            reach(change.position.y)
+                            change.consume()
+                            if (!change.pressed) break
+                            pointer = change.id
+                        }
+                    } finally {
+                        heldAt = null
+                        reportDrag(false)
                     }
-                    held = false
-                    onDragging(false)
                 }
             }
             .testTag("photo-scrubber"),
     ) {
         val (top, height) = PhotoIndicatorMath.thumb(topFromOldest, visible, total)
         val thumbPx = (height * heightPx).coerceIn(minThumb, maxOf(minThumb, maxThumb))
-        val y = minOf(top * heightPx, maxOf(heightPx - thumbPx, 0f)).roundToInt()
+        val travel = maxOf(heightPx - thumbPx, 0f)
+        val y = (heldAt?.let { it * travel } ?: minOf(top * heightPx, travel)).roundToInt()
+        val held = heldAt != null
         Box(
             Modifier
                 .align(Alignment.TopEnd)

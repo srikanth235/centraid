@@ -488,6 +488,21 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(words.substring(with: lists[1].line), "  - in\n")
     }
 
+    func testNoteSuggestionsFollowBodyFocusEvenWithoutAnOnscreenKeyboard() {
+        var editor = noteEditor("Garden", "#Ro", accepted: 1)
+        XCTAssertFalse(editor.showsSuggestions(bodyFocused: true))
+        editor.suggest.candidates = [.init()]
+        XCTAssertTrue(editor.showsSuggestions(bodyFocused: true))
+        XCTAssertFalse(editor.showsSuggestions(bodyFocused: false))
+        editor.suggest.candidates = []
+        XCTAssertFalse(editor.showsSuggestions(bodyFocused: true))
+        editor.suggest.unavailable = "No matches"
+        XCTAssertTrue(editor.showsSuggestions(bodyFocused: true))
+        XCTAssertFalse(editor.showsSuggestions(bodyFocused: false))
+        editor.readOnly = true
+        XCTAssertFalse(editor.showsSuggestions(bodyFocused: true))
+    }
+
     func testNoteSuggestionsAtTheCaret() throws {
         let cases = try NoteFormattingFixture.load().suggestions
         XCTAssertFalse(cases.isEmpty)

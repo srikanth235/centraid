@@ -14,6 +14,55 @@ fn setup() -> (tempfile::TempDir, Vault) {
     vault.found("Search", "Owner").expect("founded");
     (dir, vault)
 }
+
+#[test]
+fn replacing_a_word_does_not_walk_unrelated_search_terms() {
+    fn steps(unrelated: i64) -> (usize, usize) {
+        let (_dir, vault) = setup();
+        vault
+            .with_exclusive_connection(|c| {
+                c.execute(
+                    "WITH RECURSIVE words(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM words WHERE i<?1)
+                     INSERT INTO search_lexicon(term,kind_mask,docs) SELECT 'unrelated'||i,1,1 FROM words",
+                    [unrelated],
+                )?;
+                c.execute_batch(
+                    "INSERT INTO search_lexicon_kind(term,kind_mask,docs)
+                        SELECT term,kind_mask,docs FROM search_lexicon WHERE term LIKE 'unrelated%';
+                     INSERT INTO search_word(entity_n,term,kind_mask)
+                        SELECT -rowid,term,kind_mask FROM search_lexicon WHERE term LIKE 'unrelated%';
+                     INSERT INTO search_lexicon(term,kind_mask,docs) VALUES('harbour',1,1);
+                     INSERT INTO search_lexicon_kind(term,kind_mask,docs) VALUES('harbour',1,1);
+                     INSERT INTO search_word(entity_n,term,kind_mask) VALUES(999999,'harbour',1);",
+                )?;
+                let work = Arc::new(AtomicUsize::new(0));
+                let observed = Arc::clone(&work);
+                c.progress_handler(1, Some(move || {
+                    observed.fetch_add(1, Ordering::Relaxed);
+                    false
+                }))?;
+                super::projection::forget_words(c, 999999).expect("replace one indexed word");
+                let edited = work.swap(0, Ordering::Relaxed);
+                super::projection::forget_words(c, 999999).expect("no previous words");
+                let fresh = work.load(Ordering::Relaxed);
+                c.progress_handler(0, None::<fn() -> bool>)?;
+                let left: i64 = c.query_row(
+                    "SELECT count(*) FROM search_lexicon WHERE term='harbour' OR term LIKE 'unrelated%'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                assert_eq!(left, unrelated);
+                Ok((edited, fresh))
+            })
+            .expect("measure index work")
+    }
+
+    let small = steps(32);
+    let large = steps(4096);
+    assert!(large.0 < small.0 * 2, "edit: {small:?} to {large:?}");
+    assert!(large.1 < small.1 * 2, "new: {small:?} to {large:?}");
+}
+
 fn count_statements(vault: &Vault, prefixes: &'static [&'static str]) -> Arc<AtomicUsize> {
     let writes = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&writes);

@@ -27,6 +27,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -62,6 +64,8 @@ import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomMedia
 import centraid.core.v1.RoomNoteEdited
 import centraid.core.v1.RoomNoteEditor
+import centraid.core.v1.RoomNoteMentionCandidate
+import centraid.core.v1.RoomNoteMentionSuggest
 import centraid.core.v1.RoomPhotoGrid
 import centraid.core.v1.RoomPhotoInfo
 import centraid.core.v1.RoomPhotoViewer
@@ -144,6 +148,44 @@ class QaRegressionTest {
         rule.onNodeWithTag("missing/1", useUnmergedTree = true).assertHasClickAction().performClick()
         rule.onNodeWithText("Old plan", useUnmergedTree = true).assertHasNoClickAction()
         assertEquals(listOf("check/0", "link/doc", "missing/1"), taps)
+    }
+
+    @Test
+    fun reenteringPlainProseDoesNotRestoreSuggestionsForThePreviousCaret() {
+        val body = "Read #Juniper before dinner "
+        val editor = RoomNoteEditor(
+            selector_id = "editor", title = "Garden", body = body,
+            rich = listOf(RoomRichLine(spans = listOf(RoomRichSpan(text = body)))),
+        )
+        var shown by mutableStateOf(editor)
+        val queries = mutableListOf<String>()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                NoteEditorCanvas(shown, {}, {}, { event ->
+                    event.note_trigger?.let { trigger ->
+                        queries += trigger.trigger + trigger.query
+                        // Keep the last result visible to simulate a delayed reply to dismissal.
+                        if (trigger.trigger == "#") {
+                            shown = editor.copy(suggest = RoomNoteMentionSuggest(
+                                trigger = "#", query = trigger.query,
+                                candidates = listOf(RoomNoteMentionCandidate(selector_id = "pick/juniper", title = "#Juniper")),
+                            ))
+                        }
+                    }
+                })
+            }
+        }
+        rule.onNodeWithTag("editor-rendered").performClick()
+        val text = rule.onNodeWithTag("editor-body")
+        text.assertIsFocused().performTextInputSelection(TextRange(8))
+        rule.onNodeWithTag("note-suggest-list").assertIsDisplayed()
+        rule.onNodeWithTag("editor-title").performClick()
+        rule.onNodeWithTag("editor-rendered").performClick()
+        text.assertIsFocused()
+        rule.onNodeWithTag("note-suggest-list").assertDoesNotExist()
+        assertEquals(listOf("#Ju", ""), queries)
+        text.performTextInputSelection(TextRange(8))
+        rule.onNodeWithTag("note-suggest-list").assertIsDisplayed()
     }
 
     @Test
@@ -231,6 +273,52 @@ class QaRegressionTest {
         rule.onNodeWithTag("editor-body").assertIsFocused().performTextInput("Now ")
         assertEquals("Now Pack", edits.last().body)
     }
+
+    @Test
+    fun aLongInboxKeepsTheBlankCaptureRowVisibleWhenTheKeyboardShrinksThePage() {
+        var keyboard by mutableStateOf(0.dp)
+        val capture = RoomBlock(form = RoomForm(fields = listOf(
+            RoomField(
+                selector_id = "field/quick",
+                hint = "Add a reminder",
+                focused = true,
+                info_selector_id = "capture/info",
+                preview = RoomGlyph(icon = "CheckCircle"),
+                text = RoomText(submit_selector_id = "capture/return"),
+            ),
+            RoomField(selector_id = "field/capture_notes", hint = "Notes", text = RoomText()),
+        )))
+        val rows = (1..24).map { index ->
+            RoomBlock(row = RoomRow(selector_id = "inbox-task/$index", title = "Existing reminder $index"))
+        }
+        val inbox = Room(
+            key = "reminders/inbox",
+            kind = RoomKind.ROOM_KIND_PUSHED_PAGE,
+            hue_key = "reminders",
+            header_ = RoomHeader(title = "Inbox"),
+            band = RoomBand(home_selector_id = "band/home", more_selector_id = "band/more"),
+            ready = RoomReady(blocks = listOf(
+                RoomBlock(section = RoomSection(selector_id = "section/inbox", blocks = rows + capture)),
+            )),
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                Column(Modifier.height(732.dp)) {
+                    RoomView(room = inbox, onTap = {}, onChange = {}, modifier = Modifier.weight(1f))
+                    Box(Modifier.fillMaxWidth().height(keyboard).testTag("keyboard"))
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.runOnIdle { keyboard = 296.dp }
+        rule.waitForIdle()
+        val title = rule.onNodeWithTag("field/quick").fetchSemanticsNode().boundsInRoot
+        val notes = rule.onNodeWithTag("field/capture_notes").fetchSemanticsNode().boundsInRoot
+        val footer = rule.onNodeWithTag("room-glass-footer").fetchSemanticsNode().boundsInRoot
+        assertTrue("the empty title is visible before typing", title.height > 0f && title.bottom <= footer.top)
+        assertTrue("Notes stays above the footer", notes.height > 0f && notes.bottom <= footer.top)
+    }
+
 
     @Test
     fun focusedCaptureRevealsItsDuePreviewTogetherWithTheInput() {

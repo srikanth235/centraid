@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Picking up where you left off</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<style>
+body{margin:0}
+section{padding:18px;border-radius:20px;background:var(--surface-card);display:flex;gap:10px;flex-direction:column}
+b{font-size:19px;font-weight:600}
+small{font-size:14px;color:var(--text-meta)}
+button{font:inherit;border:none;border-radius:24px;min-height:48px;padding:10px 18px;background:var(--surface-fill);color:var(--text-ink)}
+strong{font-weight:600;color:var(--app-calendar)}
+</style>
+</helmet>
+<div style="width: 1160px; height: 830px; background: var(--surface-page); box-sizing: border-box; padding:32px; display:grid; gap:18px; grid-template-columns:repeat(3,1fr); font-size:16px; line-height:1.4; font-family: var(--font-sans); color:var(--text-ink)">
+<section><b>Welcome to Centraid</b><span style="flex:1">Your things stay on this phone.</span><button style="background:var(--accent);color:var(--on-accent)">Get started</button><button>Restore backup</button></section>
+<section><b>1 note</b>Trip plan<small>To get you started</small>Welcome to Notes<small>Trash</small>Shopping list</section>
+<section><b>People</b><button style="font-size:32px;max-width:186px">Open Settings</button></section>
+<section><b>Today</b><div style="display:flex;align-items:center;gap:16px"><strong>11:58</strong><div style="background:var(--app-calendar-tint);padding:12px;flex:1">Lease call</div></div><small>All day</small>Alert · On the day, 8:50 AM<small>This alert time has passed.</small></section>
+<section><b>New expense</b><span style="font-size:28px">₹12.3.4</span><span style="color:var(--app-health)">Enter a valid amount.</span><small>Cash flow</small>Inflow and outflow · 3 months</section>
+<section><b>Steps</b>+46% against the 30 days before<small>30 days recorded · 5 days before</small><b>Weight</b><div style="display:flex;justify-content:space-between"><small>9:09 AM</small><small>9:10 AM</small></div></section>
+<section><b>Chat isn’t available on this phone</b>This phone doesn’t have enough memory to run Chat. You can still read saved chats.<button>Open Chats</button></section>
+<section><b>2 selected</b><button>Unstar</button><small>Reminders</small><div>Added “Book room”　<strong>Undo</strong></div></section>
+<section><b>Search</b><div style="background:var(--surface-fill);padding:12px;border-radius:20px">Lisbon<span style="border-right:2px solid var(--text-ink)"></span></div><small>Notes</small>Trip plan</section>
+</div>
+</x-dc>
+</body>
+</html>

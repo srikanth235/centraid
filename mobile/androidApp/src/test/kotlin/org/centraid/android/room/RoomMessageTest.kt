@@ -16,7 +16,9 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.Room
+import centraid.core.v1.RoomActionBar
 import centraid.core.v1.RoomBand
+import centraid.core.v1.RoomBarKey
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomHeader
 import centraid.core.v1.RoomKind
@@ -58,6 +60,18 @@ class RoomMessageTest {
     private fun top(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot().top
 
     @Test
+    fun neitherTheFloatingBarNorTheActionBarFadesThePage() {
+        var room by mutableStateOf(page)
+        rule.setContent { CentraidTheme(dark = false) { RoomView(room = room, onTap = {}, onChange = {}) } }
+        rule.onNodeWithTag("room-glass-footer", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("room-foot-fade", useUnmergedTree = true).assertDoesNotExist()
+
+        room = page.copy(band = null, action_bar = RoomActionBar(keys = listOf(RoomBarKey(selector_id = "share", icon = "Share", label = "Share"))))
+        rule.waitForIdle()
+        rule.onNodeWithTag("room-foot-fade", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
     fun aMessageLiesOverThePageAboveTheBarAndMovesNeither() {
         var room by mutableStateOf(page)
         var notice by mutableStateOf<RoomStatusLine?>(null)
@@ -69,7 +83,7 @@ class RoomMessageTest {
         repeat(8) { rule.onNodeWithTag("room-scroll-content").performTouchInput { swipeUp() } }
         val row = top("note/29")
         val bar = top("room-glass-footer")
-        assertTrue("the last row rests clear of the fade", rule.onNodeWithTag("note/29", useUnmergedTree = true).getUnclippedBoundsInRoot().bottom <= top("room-foot-fade"))
+        assertTrue("the last row rests clear of the bar", rule.onNodeWithTag("note/29", useUnmergedTree = true).getUnclippedBoundsInRoot().bottom <= bar)
 
         room = page.copy(status_line = RoomStatusLine(sentence = "Note added", action_label = "Undo", action_selector_id = "undo"))
         rule.onNodeWithTag("room-status-line").assertIsDisplayed()
@@ -83,6 +97,24 @@ class RoomMessageTest {
         rule.onNodeWithTag("room-status-line").assertIsDisplayed()
         assertEquals(row, top("note/29"))
         assertEquals(bar, top("room-glass-footer"))
+    }
+
+    @Test
+    fun undoSitsEvenlyInAPillNoTallerThanItsRow() {
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                RoomView(
+                    room = page.copy(status_line = RoomStatusLine(sentence = "Reminder added", action_label = "Undo", action_selector_id = "undo")),
+                    onTap = {},
+                    onChange = {},
+                )
+            }
+        }
+        val pill = rule.onNodeWithTag("room-status-line").getUnclippedBoundsInRoot()
+        val verb = rule.onNodeWithTag("undo-pill", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals(44f, (pill.bottom - pill.top).value, 0.5f)
+        assertEquals(6f, (verb.top - pill.top).value, 0.5f)
+        assertEquals(6f, (pill.bottom - verb.bottom).value, 0.5f)
     }
 
     @Test

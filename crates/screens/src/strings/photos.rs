@@ -85,8 +85,8 @@ catalog! {
     plain starred_chip = ("Starred", "Starred");
     plain video_chip = ("Video", "Video");
     plain scan_chip = ("Scan", "Scan");
-    counted photos_count = ("1 photo", "{n} photos");
-    counted videos_count = ("1 video", "{n} videos");
+    counted photos_count = ("{count} photo", "{count} photos");
+    counted videos_count = ("{count} video", "{count} videos");
     plain add_photo = ("Add a photo", "Add a photo");
     plain add_take = ("Take a photo", "Take a photo");
     plain add_choose_file = ("Choose a file", "Choose a file");

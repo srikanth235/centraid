@@ -161,7 +161,7 @@ final class RoomStore: ObservableObject {
     var onOpenScreenRoute: ((Centraid_Core_V1_Route) -> Void)?
 
     private let core: any ScreenCore
-    let photoContentScope = UUID()
+    @Published private(set) var photoContentScope = UUID()
     private let shellEffectPerformer: ShellEffectPerformer?
     private let nativeFollowReader: NativeFollowReader?
     private var claimedEffectIDs: Set<UInt64> = []
@@ -237,6 +237,7 @@ final class RoomStore: ObservableObject {
         changeTask = Task { [weak self] in
             for await change in changes {
                 if Task.isCancelled { break }
+                if change.table == "vault" { self?.resetPhotoContent() }
                 if change.table == "appearance" || change.table == "shelf" { await self?.refreshAppearance() }
                 if change.table == "shelf" || change.table == "vault" {
                     await self?.observeStoreAccess()
@@ -319,6 +320,7 @@ final class RoomStore: ObservableObject {
     #endif
 
     func stop() {
+        resetPhotoContent()
         started = false
         starting = false
         pumpTask?.cancel()
@@ -419,6 +421,9 @@ final class RoomStore: ObservableObject {
             if !backgrounded {
                 secureEpochFloor &+= 1
                 backgrounded = true
+                #if canImport(UIKit)
+                ImageCache.shared.clear()
+                #endif
             }
             cancelOwnerCheck()
             roomFilesWalks.removeAll()
@@ -449,16 +454,21 @@ final class RoomStore: ObservableObject {
         .with { $0.kind = .lifecycle(.with { $0.phase = phase }) }
     }
 
-    var waitForLock: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    var waitForLock: @Sendable (ContinuousClock.Instant, Duration) async throws -> Void = {
+        try await Task.sleep(until: $0, tolerance: $1, clock: .continuous)
+    }
     private(set) var lockTimer: Task<Void, Never>?
 
     private func askWhenLockIsDue(inMs: UInt64) {
         lockTimer?.cancel()
         lockTimer = nil
         guard inMs > 0 else { return }
+        // The core supplies the time remaining. Queueing the task and coalescing
+        // its wake with other timers must not extend the unlocked interval.
+        let deadline = ContinuousClock().now.advanced(by: .milliseconds(Int64(clamping: inMs)))
         let wait = waitForLock
         lockTimer = Task { [weak self] in
-            guard (try? await wait(.milliseconds(Int64(clamping: inMs)))) != nil else { return }
+            guard (try? await wait(deadline, .zero)) != nil, !Task.isCancelled else { return }
             self?.lockTimer = nil
             await self?.sendRoomRequest(Self.lifecycleRequest(.idle), quiet: true)
         }
@@ -750,6 +760,15 @@ final class RoomStore: ObservableObject {
         HealthGlanceWriter.clear()
     }
 
+    private func resetPhotoContent() {
+        #if canImport(UIKit)
+        ImageCache.shared.clear()
+        #endif
+        photoContentScope = UUID()
+    }
+
+    nonisolated static let photoBatchSize = 100
+
     func photoContentPaths(
         _ references: [String],
         instance: UInt64,
@@ -757,14 +776,17 @@ final class RoomStore: ObservableObject {
         picture: Bool = true,
         tile: Bool = false
     ) async -> [String: PhotoContentLocation] {
-        let refs = Array(Set(references.filter(Self.isOpaquePhotoReference))).sorted()
-        guard !refs.isEmpty else { return [:] }
-        guard isActivePhotoRoom(instance) else { return [:] }
+        let scope = photoContentScope
+        func active() -> Bool {
+            !Task.isCancelled && photoContentScope == scope && isActivePhotoRoom(instance)
+        }
+        guard active() else { return [:] }
+        let refs = Set(references.filter(Self.isOpaquePhotoReference)).sorted()
 
         var locations: [String: PhotoContentLocation] = [:]
-        for start in stride(from: 0, to: refs.count, by: 100) {
-            guard !Task.isCancelled, isActivePhotoRoom(instance) else { return [:] }
-            let slice = Array(refs[start..<min(start + 100, refs.count)])
+        for start in stride(from: 0, to: refs.count, by: Self.photoBatchSize) {
+            guard active() else { return [:] }
+            let slice = refs[start..<min(start + Self.photoBatchSize, refs.count)]
             var request = Centraid_Core_V1_Request()
             request.contentUrls = .with {
                 $0.refs = slice.map { id in
@@ -781,9 +803,10 @@ final class RoomStore: ObservableObject {
                 let response = try? await core.call(request),
                 case .contentUrls(let answer)? = response.kind
             else { continue }
-            guard !Task.isCancelled, isActivePhotoRoom(instance) else { return [:] }
+            guard active() else { return [:] }
+            let requested = Set(slice)
             for url in answer.urls where url.embeddable && accepts(url.mediaType) {
-                guard slice.contains(url.contentID) else { continue }
+                guard requested.contains(url.contentID) else { continue }
                 if url.source == .store, url.hasPath, !url.path.isEmpty,
                    FileManager.default.fileExists(atPath: url.path) {
                     locations[url.contentID] = PhotoContentLocation(path: url.path, assetIdentifier: nil)
@@ -795,7 +818,7 @@ final class RoomStore: ObservableObject {
                 }
             }
         }
-        return Task.isCancelled || !isActivePhotoRoom(instance) ? [:] : locations
+        return active() ? locations : [:]
     }
 
     func photoVideoSource(_ reference: String, instance: UInt64) async -> PhotoContentLocation? {
@@ -837,11 +860,14 @@ final class RoomStore: ObservableObject {
     }
 
     nonisolated static func isOpaquePhotoReference(_ value: String) -> Bool {
-        guard !value.isEmpty else { return false }
-        if value.hasPrefix("/") || FileManager.default.fileExists(atPath: value) { return false }
-        if value.contains("://") { return false }
-        return !["file:", "http:", "https:", "content:", "ph:", "assets-library:"]
-            .contains { value.lowercased().hasPrefix($0) }
+        guard !value.isEmpty, !value.hasPrefix("/") else { return false }
+        if UUID(uuidString: value) != nil { return true }
+        if value.contains(":") {
+            let lower = value.lowercased()
+            if value.contains("://") || ["file:", "http:", "https:", "content:", "ph:", "assets-library:"]
+                .contains(where: lower.hasPrefix) { return false }
+        }
+        return !FileManager.default.fileExists(atPath: value)
     }
 
     @discardableResult

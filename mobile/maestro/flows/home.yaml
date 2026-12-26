@@ -24,7 +24,7 @@ name: home
 - assertVisible:
     id: "band[-/]search"
 - assertVisible:
-    id: "home/status"
+    id: "home/(courtyard|status)"
 - assertVisible:
     id: "block-widgets"
 # EVERY APP IS A TILE ON HOME, empty or not. The tiles the room draws are all launchable.

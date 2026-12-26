@@ -38,7 +38,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.semantics.semantics
@@ -93,7 +92,7 @@ public fun CentraidRow(
     pendingLabel: String = KitWords.PENDING,
     a11y: String = "",
     testTag: String = "kit-row",
-    onTap: (() -> Unit)? = null,
+    parentHandlesTap: Boolean = false,
     metaRuns: androidx.compose.ui.text.AnnotatedString? = null,
     titleRuns: androidx.compose.ui.text.AnnotatedString? = null,
     titleMono: Boolean = false,
@@ -176,19 +175,16 @@ public fun CentraidRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = KitGeometry.ROW_MIN)
-                .then(if (onTap != null) Modifier.clickable(onClick = onTap) else Modifier)
                 .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
-                .testTag(testTag)
+                .then(if (parentHandlesTap) Modifier else Modifier.testTag(testTag))
                 .then(
                     when {
                         accessory != null -> Modifier.semantics(mergeDescendants = false) { }
                         a11y.isNotEmpty() -> Modifier.clearAndSetSemantics {
                             contentDescription = a11y
-                            if (onTap != null) role = Role.Button
                             picked?.let { selected = it }
                         }
-                        else -> Modifier.semantics(mergeDescendants = true) {
-                            if (onTap != null) role = Role.Button
+                        else -> Modifier.semantics(mergeDescendants = !parentHandlesTap) {
                             picked?.let { selected = it }
                         }
                     },

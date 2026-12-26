@@ -16,12 +16,14 @@ pub const TRASHED: Read<Trashed> = read(
         name: "shared.trashed",
         shape: Shape::Aggregate,
         sql: concat!(
-            "SELECT t.id, t.kind, t.title, t.deleted_at, t.purge_at, t.n, ",
+            "SELECT t.id, t.kind, ",
+            super::trash_title_sql!(),
+            " AS title, t.deleted_at, t.purge_at, t.n, ",
             went_sql!(),
             " FROM entity t WHERE t.id = :id AND t.deleted_at IS NOT NULL"
         ),
         params: &[param("id", ParamTy::Id)],
-        reads: &["entity"],
+        reads: &["entity", "note"],
         across: &[],
         bound: 1,
         cursor: &[],

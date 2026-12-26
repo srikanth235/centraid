@@ -1262,6 +1262,14 @@ impl crate::rooms::RoomCtx for HandleState {
         self.locker_epoch.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    fn locker_activity(&self) {
+        if let Some(front) = self.foreground_if_shelved() {
+            crate::rooms::RoomCtx::locker_activity(&*front);
+            return;
+        }
+        self.locker_session_live(true);
+    }
+
     fn locker_locks_in_ms(&self) -> u64 {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::locker_locks_in_ms(&*front);

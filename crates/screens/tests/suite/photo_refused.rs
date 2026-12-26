@@ -70,7 +70,7 @@ fn the_grid_keeps_the_top_of_the_library_and_the_line_leaves_while_picking() {
     assert_eq!(kinds, [true, false]);
     let text = rendered(&shown);
     assert!(text.contains("Centraid can’t see your photos."), "{text}");
-    let picking = last(send(&handle, &shown, tap("header/select")));
+    let picking = last(send(&handle, &shown, tap("filter/select")));
     let text = rendered(&picking);
     assert!(!text.contains("Centraid can’t see your"), "{text}");
 }

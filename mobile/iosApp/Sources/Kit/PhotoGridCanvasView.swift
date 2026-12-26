@@ -1,4 +1,5 @@
 import AVFoundation
+import Observation
 import SwiftUI
 
 typealias PhotoSlideshowSleep = @MainActor (Duration) async throws -> Void
@@ -25,12 +26,17 @@ struct PhotoSectionLayout: Equatable, Sendable, Identifiable {
 /// Where the Library grid stands, for the chrome around it: whether it is scrolled away from the
 /// newest photo at the foot (the band folds to one key and the zoom switch shows), and the date at the
 /// scroll position, which the header's subtitle reads in place of the count.
-final class PhotoScrollState: ObservableObject {
-    @Published var away = false
-    @Published var date = ""
-    @Published var dragging = false
-    @Published var underBar = false
-    var switchHeight: CGFloat = 0
+@Observable
+final class PhotoScrollState {
+    var away = false
+    var date = ""
+    var dragging = false
+    var underBar = false
+    @ObservationIgnored var switchHeight: CGFloat = 0
+
+    func subtitle(fallback: String) -> String {
+        (away || dragging) && !date.isEmpty ? date : fallback
+    }
 }
 
 /// Where the thumb of the scroll indicator stands; read by the indicator alone, so a scroll redraws
@@ -39,10 +45,17 @@ final class PhotoIndicatorModel: ObservableObject {
     @Published var topIndex = 0
     @Published var visible = 0
     var foot: CGFloat?
+    var request = PhotoWindowRequest()
+    var anchor: PhotoGridWindow.Row?
+    var restoring = PhotoViewportRestore.initial
 }
 
 private struct PhotoScrollStateKey: EnvironmentKey {
     static var defaultValue: PhotoScrollState? { nil }
+}
+
+private struct PhotoLibraryFilteredKey: EnvironmentKey {
+    static let defaultValue = false
 }
 
 private struct PhotoHeaderInsetKey: EnvironmentKey {
@@ -58,6 +71,11 @@ private struct OverMediaKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    var photoLibraryFiltered: Bool {
+        get { self[PhotoLibraryFilteredKey.self] }
+        set { self[PhotoLibraryFilteredKey.self] = newValue }
+    }
+
     var photoHeaderInset: CGFloat {
         get { self[PhotoHeaderInsetKey.self] }
         set { self[PhotoHeaderInsetKey.self] = newValue }
@@ -90,14 +108,6 @@ struct PhotoSectionTopsKey: PreferenceKey {
     }
 }
 
-/// The grid's foot edge in the scroll's own space; absent while the foot is far off.
-struct PhotoFootKey: PreferenceKey {
-    static var defaultValue: CGFloat? { nil }
-    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
-        value = nextValue() ?? value
-    }
-}
-
 enum PickMark { case none, open, chosen, existing }
 
 enum PhotoGridMath {
@@ -124,7 +134,6 @@ enum PhotoGridMath {
     static let minZoomScale: CGFloat = 1
     static let maxZoomScale: CGFloat = 4
     static let doubleTapZoomScale: CGFloat = 2.5
-    static let foot = "photo-grid-foot"
     static let dismissPull: CGFloat = 120
     /// The room left for the subtitle line the grid scrolls under at its first row.
     static let headerInset: CGFloat = 30
@@ -268,9 +277,67 @@ enum PhotoGridMath {
     }
 
     static func unresolvedPhotoReferences(_ references: [String], resolved: Set<String>) -> [String] {
-        Set(references.filter(RoomStore.isOpaquePhotoReference))
-            .subtracting(resolved)
-            .sorted()
+        var seen = Set<String>()
+        return references.filter { ref in
+            !resolved.contains(ref) && seen.insert(ref).inserted && RoomStore.isOpaquePhotoReference(ref)
+        }
+    }
+}
+
+struct PhotoGridReferences: Equatable {
+    let scope: String
+    let inViewer: Bool
+    let ids: [String]
+    let coming: Set<String>
+
+    init(grid: Centraid_Core_V1_RoomPhotoGrid, scope: String) {
+        self.scope = scope
+        inViewer = grid.hasViewer
+        if grid.hasViewer {
+            let current = grid.viewer.current
+            ids = (current.hasThumb ? [current.thumb.ref] : []) + grid.viewer.strip.map(\.thumb.ref)
+            coming = !grid.viewer.originalNote.isEmpty && current.hasThumb ? [current.thumb.ref] : []
+        } else {
+            var refs = [String]()
+            var placeholders = Set<String>()
+            for section in grid.sections {
+                for tile in section.tiles where tile.hasThumb {
+                    refs.append(tile.thumb.ref)
+                    if tile.originalComing { placeholders.insert(tile.thumb.ref) }
+                }
+            }
+            ids = refs
+            coming = placeholders
+        }
+    }
+
+    func reusablePaths(
+        _ paths: [String: PhotoContentLocation],
+        from previous: Self?
+    ) -> [String: PhotoContentLocation] {
+        guard let previous, scope == previous.scope, inViewer == previous.inViewer, !paths.isEmpty else { return [:] }
+        let invalid = previous.coming.symmetricDifference(coming)
+        let keep = Set(ids).subtracting(invalid)
+        return paths.filter { keep.contains($0.key) }
+    }
+
+    @MainActor
+    func load(
+        resolved: Set<String>,
+        startingAt index: Int,
+        resolve: @MainActor ([String]) async -> [String: PhotoContentLocation],
+        publish: ([String: PhotoContentLocation]) -> Void
+    ) async {
+        let size = RoomStore.photoBatchSize
+        let start = max(0, min(index, ids.count - size))
+        let ordered = start == 0 ? ids : Array(ids[start...] + ids[..<start])
+        let missing = PhotoGridMath.unresolvedPhotoReferences(ordered, resolved: resolved)
+        for offset in stride(from: 0, to: missing.count, by: size) {
+            guard !Task.isCancelled else { return }
+            let loaded = await resolve(Array(missing[offset..<min(offset + size, missing.count)]))
+            guard !Task.isCancelled else { return }
+            if !loaded.isEmpty { publish(loaded) }
+        }
     }
 }
 
@@ -279,30 +346,32 @@ struct PhotoGridCanvasView: View {
     let grid: Centraid_Core_V1_RoomPhotoGrid
     let callbacks: RoomCallbacks
     let slideshowSleep: PhotoSlideshowSleep
+    private let contentLoadID: PhotoGridReferences
+    private let place: String
 
     init(
         grid: Centraid_Core_V1_RoomPhotoGrid,
         callbacks: RoomCallbacks,
+        place: String = "",
         slideshowSleep: @escaping PhotoSlideshowSleep = { duration in
             try await Task.sleep(for: duration)
         }
     ) {
         self.grid = grid
         self.callbacks = callbacks
+        self.place = place
         self.slideshowSleep = slideshowSleep
+        contentLoadID = PhotoGridReferences(grid: grid, scope: callbacks.photoScope)
     }
 
     @State private var containerWidth: CGFloat = 0
-    @State private var layoutZoom: Centraid_Core_V1_RoomPhotoZoom = .unspecified
-    @State private var sectionLayouts: [PhotoSectionLayout] = []
-    @State private var contentPaths: [String: PhotoContentLocation] = [:]
-    @State private var resolvedComing: Set<String> = []
-    @State private var resolvedInViewer = false
+    @State private var window = PhotoGridWindow()
+    @State private var loadedPaths: [String: PhotoContentLocation] = [:]
+    @State private var resolvedFor: PhotoGridReferences?
     @State private var pendingIndex: Int?
-    @State private var topSectionID = ""
     @State private var pagedFor = ""
     @State private var returning = false
-    @StateObject private var indicator = PhotoIndicatorModel()
+    @State private var indicator = PhotoIndicatorModel()
     @State private var places = PhotoTilePlaces()
     @State private var run: PhotoRunDrag?
     @State private var runDeclined = false
@@ -330,22 +399,15 @@ struct PhotoGridCanvasView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: grid.inPage ? nil : .infinity)
         .task(id: contentLoadID) {
-            let inViewer = grid.hasViewer
-            guard let resolve = inViewer ? callbacks.photoPaths : callbacks.photoTilePaths ?? callbacks.photoPaths
+            guard !Task.isCancelled,
+                  let resolve = grid.hasViewer ? callbacks.photoPaths : callbacks.photoTilePaths ?? callbacks.photoPaths
             else { return }
-            let refs = Set(photoReferences.filter(RoomStore.isOpaquePhotoReference))
-            let coming = comingReferences
-            // A tile's stand-in is the thumbnail and the viewer's the preview, so a stand-in resolved in one
-            // is asked for again in the other.
-            let landed = resolvedInViewer == inViewer ? resolvedComing.subtracting(coming) : resolvedComing
-            resolvedInViewer = inViewer
-            resolvedComing = coming
-            contentPaths = contentPaths.filter { refs.contains($0.key) && !landed.contains($0.key) }
-            let unresolved = PhotoGridMath.unresolvedPhotoReferences(Array(refs), resolved: Set(contentPaths.keys))
-            guard !unresolved.isEmpty else { return }
-            let loaded = await resolve(unresolved)
-            guard !Task.isCancelled else { return }
-            contentPaths.merge(loaded) { _, new in new }
+            loadedPaths = contentLoadID.reusablePaths(loadedPaths, from: resolvedFor)
+            resolvedFor = contentLoadID
+            await contentLoadID.load(resolved: Set(loadedPaths.keys), startingAt: firstReference, resolve: resolve) { batch in
+                guard resolvedFor == contentLoadID else { return }
+                loadedPaths.merge(batch) { _, new in new }
+            }
         }
     }
 
@@ -366,7 +428,8 @@ struct PhotoGridCanvasView: View {
                                 imageLocation: imageLocation(for: item.tile.thumb.ref),
                                 places: nil,
                                 selecting: grid.selecting,
-                                onTap: callbacks.tap
+                                onTap: callbacks.tap,
+                                onSelect: selectAction(for: item.tile)
                             )
                         }
                     }
@@ -380,27 +443,18 @@ struct PhotoGridCanvasView: View {
         .accessibilityIdentifier("photo-grid")
     }
 
-    private var photoReferences: [String] {
-        if grid.hasViewer {
-            let current = grid.viewer.current.hasThumb ? [grid.viewer.current.thumb.ref] : []
-            return current + grid.viewer.strip.map(\.thumb.ref)
-        }
-        return grid.sections.flatMap(\.tiles).compactMap { $0.hasThumb ? $0.thumb.ref : nil }
+    private var firstReference: Int {
+        guard grid.library, !grid.hasViewer else { return 0 }
+        let count = contentLoadID.ids.count
+        let older = max(0, Int(grid.scrubber.total) - Int(grid.newerCount) - count)
+        if let pendingIndex { return pendingIndex - older }
+        return grid.newerCount == 0 ? count : indicator.topIndex - older
     }
 
-    /// The refs whose original is still coming back, so the path drawn for them is the preview standing
-    /// in. A ref that leaves this set is resolved again, which is how the original replaces its preview.
-    private var comingReferences: Set<String> {
-        if grid.hasViewer {
-            let current = grid.viewer.current
-            return !grid.viewer.originalNote.isEmpty && current.hasThumb ? [current.thumb.ref] : []
-        }
-        return Set(grid.sections.flatMap(\.tiles).compactMap { $0.originalComing && $0.hasThumb ? $0.thumb.ref : nil })
-    }
-
-    private var contentLoadID: String {
-        let coming = comingReferences.sorted().joined(separator: "|")
-        return "\(callbacks.photoScope)|\(grid.hasViewer)|\(photoReferences.sorted().joined(separator: "|"))|\(coming)"
+    private var contentPaths: [String: PhotoContentLocation] {
+        guard let resolvedFor, resolvedFor.scope == contentLoadID.scope,
+              resolvedFor.inViewer == contentLoadID.inViewer else { return [:] }
+        return loadedPaths
     }
 
     private func imageLocation(for reference: String) -> PhotoContentLocation? {
@@ -410,6 +464,7 @@ struct PhotoGridCanvasView: View {
     }
 
     static func localFilePath(_ reference: String) -> String? {
+        guard !reference.isEmpty, UUID(uuidString: reference) == nil else { return nil }
         let url: URL
         if let candidate = URL(string: reference), candidate.isFileURL {
             url = candidate
@@ -431,161 +486,169 @@ struct PhotoGridCanvasView: View {
         emitZoom(order[next])
     }
 
-    private var loadedCount: Int {
-        sectionLayouts.reduce(0) { $0 + $1.rows.reduce(0) { $0 + $1.items.count } }
-    }
-
-    private var libraryTotal: Int {
-        grid.hasScrubber ? Int(grid.scrubber.total) : loadedCount
-    }
-
     @Environment(\.pagePlace) private var pagePlace
     @Environment(\.photoHeaderInset) private var measuredHeaderInset
     private var headerInset: CGFloat { grid.library ? measuredHeaderInset : 0 }
 
+    private func photoRow(_ row: PhotoGridWindow.Row) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !row.heading.isEmpty {
+                Text(row.heading)
+                    .kitType(row.note ? .meta : .section)
+                    .foregroundStyle(row.note ? Surface.meta : Surface.ink)
+                    .lineLimit(row.note ? 2 : 1)
+                    .minimumScaleFactor(row.note ? 1 : 0.5)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .visualEffect { [library = grid.library, headerInset] content, place in
+                        content.opacity(library
+                            ? PhotoGridMath.headingOpacity(top: place.frame(in: .named("photo-scroll")).minY, under: headerInset)
+                            : 1)
+                    }
+                    .padding(.top, row.note ? 0 : 24)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            HStack(spacing: PhotoGridMath.tileGap) {
+                ForEach(row.items) { item in
+                    PhotoTileView(
+                        item: item,
+                        imageLocation: imageLocation(for: item.tile.thumb.ref),
+                        places: grid.selecting ? places : nil,
+                        selecting: grid.selecting,
+                        onTap: callbacks.tap,
+                        onSelect: selectAction(for: item.tile)
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                if grid.library && !window.uniform {
+                    GeometryReader { marker in
+                        Color.clear.preference(
+                            key: PhotoSectionTopsKey.self,
+                            value: [row.id: marker.frame(in: .named("photo-scroll")).minY]
+                        )
+                    }
+                }
+            }
+        }
+        .padding(.top, row.heading.isEmpty ? PhotoGridMath.tileGap : 0)
+        .id(row.id)
+    }
+
+    @ViewBuilder private var gridRows: some View {
+        if grid.library, !grid.nextPageFailed.isEmpty {
+            NextPageFailed(selectorID: grid.nextPageSelectorID, failed: grid.nextPageFailed, onTap: callbacks.tap)
+        }
+        ForEach(window.rows) { row in
+            photoRow(row)
+        }
+        if !grid.library {
+            NextPageFoot(selectorID: grid.nextPageSelectorID, failed: grid.nextPageFailed, onTap: callbacks.tap)
+        }
+    }
+
+    private func scrollContent(height: CGFloat) -> some View {
+        Group {
+            if grid.library, window.zoom == .months || window.zoom == .years,
+               !window.windowed, grid.nextPageSelectorID.isEmpty, window.loaded.count <= 50 {
+                VStack(alignment: .leading, spacing: 0) { gridRows }
+            } else {
+                LazyVStack(alignment: .leading, spacing: 0) { gridRows }
+            }
+        }
+        .padding(.top, window.leadingHeight)
+        .padding(.bottom, grid.library ? window.trailingHeight : 72)
+        .keepsPlace(place, underBar: grid.library)
+        .onGeometryChange(for: CGFloat.self) { content in
+            content.frame(in: .named("photo-scroll")).maxY
+        } action: { foot in
+            guard grid.library else { return }
+            indicator.foot = foot
+            let away = PhotoGridMath.away(
+                foot: foot,
+                viewport: height,
+                switchHeight: scrollState?.away == true ? scrollState?.switchHeight ?? 0 : 0
+            )
+            if scrollState?.away != away { scrollState?.away = away }
+        }
+        .onGeometryChange(for: Bool.self) { [headerInset] content in
+            content.frame(in: .named("photo-scroll")).minY < headerInset - 1
+        } action: { under in
+            guard grid.library else { return }
+            scrollState?.underBar = under
+        }
+        .onGeometryChange(for: Range<Int>?.self) { [window, headerInset] content in
+            window.visibleRange(top: content.frame(in: .named("photo-scroll")).minY, inset: headerInset, height: height)
+        } action: { range in
+            if let range { followScroll(range) }
+        }
+    }
+
     private var gridContent: some View {
         GeometryReader { geo in
             ScrollViewReader { proxy in
-            ZStack(alignment: .bottom) {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        if grid.library, !grid.nextPageFailed.isEmpty {
-                            NextPageFailed(selectorID: grid.nextPageSelectorID, failed: grid.nextPageFailed, onTap: callbacks.tap)
-                        }
-                        ForEach(sectionLayouts) { section in
-                            VStack(alignment: .leading, spacing: 6) {
-                                if !section.heading.isEmpty {
-                                    Text(section.heading)
-                                        .kitType(section.note ? .meta : .section)
-                                        .foregroundStyle(section.note ? Surface.meta : Surface.ink)
-                                        .lineLimit(section.note ? 2 : 1)
-                                        .minimumScaleFactor(section.note ? 1 : 0.5)
-                                        .padding(.horizontal, CentraidGeometry.pageMargin)
-                                        .visualEffect { [library = grid.library, headerInset] content, place in
-                                            content.opacity(library
-                                                ? PhotoGridMath.headingOpacity(top: place.frame(in: .named("photo-scroll")).minY, under: headerInset)
-                                                : 1)
-                                        }
-                                        .padding(.top, section.note ? 0 : 24)
-                                        .accessibilityAddTraits(.isHeader)
-                                }
-                                VStack(alignment: .leading, spacing: PhotoGridMath.tileGap) {
-                                    ForEach(section.rows) { row in
-                                        HStack(spacing: PhotoGridMath.tileGap) {
-                                            ForEach(row.items) { item in
-                                                PhotoTileView(
-                                                    item: item,
-                                                    imageLocation: imageLocation(for: item.tile.thumb.ref),
-                                                    places: grid.selecting ? places : nil,
-                                                    selecting: grid.selecting,
-                                                    onTap: callbacks.tap
-                                                )
-                                            }
-                                        }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                }
-                            }
-                            .padding(.top, section.heading.isEmpty ? PhotoGridMath.tileGap : 0)
-                            .id(section.id)
-                            .background(GeometryReader { marker in
-                                Color.clear.preference(
-                                    key: PhotoSectionTopsKey.self,
-                                    value: grid.library ? [section.id: marker.frame(in: .named("photo-scroll")).minY] : [:]
-                                )
-                            })
-                        }
-                        if !grid.library {
-                            NextPageFoot(selectorID: grid.nextPageSelectorID, failed: grid.nextPageFailed, onTap: callbacks.tap)
-                        }
-                        Color.clear
-                            .frame(height: 0)
-                            .id(PhotoGridMath.foot)
-                            .background(GeometryReader { marker in
-                                Color.clear.preference(
-                                    key: PhotoFootKey.self,
-                                    value: marker.frame(in: .named("photo-scroll")).minY
-                                )
-                            })
+                ZStack(alignment: .bottom) {
+                    ScrollView {
+                        scrollContent(height: geo.size.height)
                     }
-                    .padding(.bottom, grid.library ? 0 : 72)
-                    .keepsPlace(underBar: grid.library)
-                    .onGeometryChange(for: Bool.self) { [headerInset] content in
-                        content.frame(in: .named("photo-scroll")).minY < headerInset - 1
-                    } action: { under in
-                        guard grid.library else { return }
-                        scrollState?.underBar = under
+                    .coordinateSpace(name: "photo-scroll")
+                    .scrollIndicators(grid.library && grid.hasScrubber && !grid.selecting ? .hidden : .automatic)
+                    .modifier(PhotoLibraryScroll(library: grid.library, inset: headerInset, fromFoot: !returning))
+                    .onPreferenceChange(PhotoSectionTopsKey.self) { tops in
+                        guard grid.library, !window.uniform,
+                              let range = window.visibleRange(tops: tops, inset: headerInset, height: geo.size.height)
+                        else { return }
+                        followScroll(range)
+                    }
+                    .onDisappear {
+                        scrollState?.away = false
+                        scrollState?.underBar = false
+                        scrollState?.date = ""
+                        scrollState?.dragging = false
+                        indicator.request = PhotoWindowRequest()
+                        indicator.anchor = nil
+                        indicator.restoring = .initial
+                        pendingIndex = nil
+                    }
+                    .simultaneousGesture(
+                        MagnifyGesture().onEnded { stepZoom(by: $0.magnification) }
+                    )
+                    .scrollDisabled(run != nil)
+                    .simultaneousGesture(runGesture, including: grid.selecting ? .all : .subviews)
+                    .background { if grid.selecting { PhotoPlaceView.Ground(places: places) } }
+                    .modifier(PhotoFootEdge(library: grid.library))
+
+                    if grid.library, grid.hasScrubber, !grid.selecting {
+                        PhotoScrollIndicator(
+                            model: indicator,
+                            total: window.total,
+                            a11yLabel: grid.scrubber.a11YLabel,
+                            onDragging: { scrollState?.dragging = $0 },
+                            onPosition: { index in scrub(to: index, proxy: proxy) }
+                        )
+                        .padding(.top, headerInset + 8)
+                        .padding(.bottom, 8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                     }
                 }
-                .coordinateSpace(name: "photo-scroll")
-                .scrollIndicators(grid.library && grid.hasScrubber && !grid.selecting ? .hidden : .automatic)
-                .modifier(PhotoLibraryScroll(library: grid.library, inset: headerInset, fromFoot: !returning))
-                .onPreferenceChange(PhotoFootKey.self) { foot in
-                    guard grid.library else { return }
-                    indicator.foot = foot
-                    let away = PhotoGridMath.away(
-                        foot: foot,
-                        viewport: geo.size.height,
-                        switchHeight: scrollState?.away == true ? scrollState?.switchHeight ?? 0 : 0
-                    )
-                    if scrollState?.away != away { scrollState?.away = away }
+                .onChange(of: geo.size.height) { old, _ in
+                    if grid.library, window.loaded.upperBound == window.total, let newest = window.rows.last,
+                       let foot = indicator.foot, foot <= old + 1 {
+                        proxy.scrollTo(newest.id, anchor: .bottom)
+                    }
                 }
-                .onPreferenceChange(PhotoSectionTopsKey.self) { tops in
-                    followScroll(tops: tops, viewport: geo.size.height)
+                .onChange(of: headerInset) { old, new in
+                    if grid.library, window.loaded.upperBound == window.total, let newest = window.rows.last,
+                       let foot = indicator.foot, foot <= geo.size.height + abs(new - old) + 1 {
+                        proxy.scrollTo(newest.id, anchor: .bottom)
+                    }
                 }
-                .onDisappear {
-                    scrollState?.away = false
-                    scrollState?.underBar = false
-                    scrollState?.date = ""
+                .onChange(of: window) { old, _ in
+                    windowChanged(from: old, proxy: proxy)
                 }
-                .simultaneousGesture(
-                    MagnifyGesture().onEnded { stepZoom(by: $0.magnification) }
-                )
-                .scrollDisabled(run != nil)
-                .simultaneousGesture(runGesture, including: grid.selecting ? .all : .subviews)
-                .background { if grid.selecting { PhotoPlaceView.Ground(places: places) } }
-                .modifier(PhotoFootEdge(library: grid.library))
-
-                if grid.library, grid.hasScrubber, !grid.selecting {
-                    PhotoScrollIndicator(
-                        model: indicator,
-                        total: libraryTotal,
-                        loaded: loadedCount,
-                        a11yLabel: grid.scrubber.a11YLabel,
-                        onDragging: { scrollState?.dragging = $0 },
-                        onPosition: { index in scrub(to: index, proxy: proxy) }
-                    )
-                    .padding(.top, headerInset + 8)
-                    .padding(.bottom, 8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                }
-
-            }
-            .onChange(of: geo.size.height) { old, _ in
-                if grid.library, let foot = indicator.foot, foot <= old + 1 {
-                    proxy.scrollTo(PhotoGridMath.foot, anchor: .bottom)
-                }
-            }
-            .onChange(of: headerInset) { old, new in
-                if grid.library, let foot = indicator.foot, foot <= geo.size.height + abs(new - old) + 1 {
-                    proxy.scrollTo(PhotoGridMath.foot, anchor: .bottom)
-                }
-            }
-            .onChange(of: sectionLayouts) { old, new in
-                if grid.library, old.isEmpty, !returning {
-                    Task { proxy.scrollTo(PhotoGridMath.foot, anchor: .bottom) }
-                }
-                if let target = pendingIndex, let id = sectionID(forLibraryIndex: target, in: new) {
-                    pendingIndex = nil
-                    proxy.scrollTo(id, anchor: .top)
-                } else if grid.library, let oldFirst = old.first?.id, let newFirst = new.first?.id,
-                          oldFirst != newFirst, !topSectionID.isEmpty {
-                    proxy.scrollTo(topSectionID, anchor: .top)
-                }
-            }
             }
             .onAppear {
-                returning = pagePlace?.kept("") != nil
+                returning = pagePlace?.kept(place) != nil
                 updateLayout(geo.size)
             }
             .onChange(of: geo.size) { _, size in
@@ -597,83 +660,110 @@ struct PhotoGridCanvasView: View {
         }
     }
 
-    private func followScroll(tops: [String: CGFloat], viewport: CGFloat) {
-        guard grid.library, !sectionLayouts.isEmpty else { return }
-        let counts = sectionLayouts.map { $0.rows.reduce(0) { $0 + $1.items.count } }
-        let heights = sectionLayouts.map { layout in
-            layout.rows.reduce(CGFloat(0)) { $0 + ($1.items.first?.side ?? 0) + PhotoGridMath.tileGap }
-                + (layout.heading.isEmpty ? 0 : 40)
-        }
-        let realized = sectionLayouts.indices.compactMap { index in
-            tops[sectionLayouts[index].id].map { (index: index, top: $0) }
-        }
-        let at = PhotoIndicatorMath.sectionAtTop(
-            tops: realized.map { ($0.index, $0.top) },
-            inset: headerInset
-        )
-        guard let at else { return }
-        let top = tops[sectionLayouts[at].id] ?? 0
-        let within = PhotoIndicatorMath.within(top: top, inset: headerInset, height: heights[at])
-        let index = counts.prefix(at).reduce(0, +) + Int(CGFloat(counts[at]) * within)
-        let side = sectionLayouts[at].rows.first?.items.first?.side ?? 1
-        let visible = PhotoGridMath.columns(for: activeZoom) * Int((viewport / max(side + PhotoGridMath.tileGap, 1)).rounded(.up))
+    private func followScroll(_ visible: Range<Int>) {
+        guard grid.library, !visible.isEmpty, indicator.anchor == nil else { return }
+        let tracking = indicator.restoring.trackingScroll
+        guard indicator.restoring.accepts(visible, loaded: window.loaded) else { return }
+        let index = visible.lowerBound
         if indicator.topIndex != index { indicator.topIndex = index }
-        if indicator.visible != visible { indicator.visible = visible }
-        let section = sectionLayouts[at]
-        if topSectionID != section.id { topSectionID = section.id }
-        if scrollState?.date != section.date { scrollState?.date = section.date }
-        if !grid.nextPageSelectorID.isEmpty, grid.nextPageFailed.isEmpty, at == 0, top > -viewport,
-           pagedFor != grid.nextPageSelectorID {
+        if indicator.visible != visible.count { indicator.visible = visible.count }
+        if let row = window.row(containing: index), scrollState?.date != row.date { scrollState?.date = row.date }
+        // The grouped stack measures its headings after the first layout of the target row.
+        if !tracking, window.windowed, !window.uniform { return }
+        guard pendingIndex == nil, run == nil, scrollState?.dragging != true, grid.nextPageFailed.isEmpty else { return }
+        indicator.request.observe(visible)
+        if let target = window.request(for: visible) {
+            requestWindow(at: target)
+        } else if !grid.hasScrubber, !grid.nextPageSelectorID.isEmpty,
+                  index == 0, pagedFor != grid.nextPageSelectorID {
             pagedFor = grid.nextPageSelectorID
             callbacks.tap(grid.nextPageSelectorID)
         }
     }
 
-    private func sectionID(forLibraryIndex target: Int, in layouts: [PhotoSectionLayout]) -> String? {
-        let counts = layouts.map { $0.rows.reduce(0) { $0 + $1.items.count } }
-        let unloaded = max(libraryTotal - counts.reduce(0, +), 0)
-        guard target >= unloaded else { return layouts.first?.id }
-        var local = target - unloaded
-        for (index, count) in counts.enumerated() {
-            if local < count { return layouts[index].id }
-            local -= count
+    private func windowChanged(from old: PhotoGridWindow, proxy: ScrollViewProxy) {
+        guard grid.library else { return }
+        let replay = indicator.request.finish(from: old, to: window)
+        let anchor = indicator.anchor
+        indicator.anchor = nil
+        if !grid.hasScrubber {
+            pendingIndex = nil
+            indicator.request = PhotoWindowRequest()
+        } else if !window.windowed, !grid.nextPageSelectorID.isEmpty, grid.nextPageFailed.isEmpty {
+            if pendingIndex == nil {
+                pendingIndex = window.total - 1
+                if let newest = window.rows.last { proxy.scrollTo(newest.id, anchor: .bottom) }
+            }
+            requestWindow(at: pendingIndex ?? 0)
+            return
         }
-        return layouts.last?.id
+        if let target = pendingIndex {
+            scrub(to: target, proxy: proxy)
+        } else if old.rows.isEmpty {
+            if !returning, let newest = window.rows.last { proxy.scrollTo(newest.id, anchor: .bottom) }
+        } else if let anchor, let row = window.restoring(anchor) {
+            indicator.restoring = .row(row.indices)
+            proxy.scrollTo(row.id, anchor: old.zoom == window.zoom ? .top : .center)
+        } else if let replay {
+            followScroll(replay)
+        } else if let row = window.row(containing: indicator.topIndex), scrollState?.date != row.date {
+            scrollState?.date = row.date
+        }
     }
 
     private func updateLayout(_ size: CGSize) {
         let width = size.width > 0 ? size.width : containerWidth
         guard width > 0 else { return }
         containerWidth = width
-        sectionLayouts = PhotoGridMath.buildSections(
+        let sections = PhotoGridMath.buildSections(
             grid.sections,
             containerWidth: width,
             zoom: activeZoom,
             library: grid.library,
             viewport: grid.nextPageSelectorID.isEmpty ? size.height - headerInset : 0
         )
-        layoutZoom = activeZoom
+        let next = PhotoGridWindow(
+            sections: sections,
+            total: grid.hasScrubber ? Int(grid.scrubber.total) : 0,
+            newer: grid.hasNewerCount ? Int(grid.newerCount) : nil,
+            zoom: activeZoom
+        )
+        if grid.library, indicator.anchor == nil,
+           next.zoom != window.zoom || (!next.uniform && next.rows.first?.id != window.rows.first?.id) {
+            let offset = next.zoom == window.zoom ? 0 : indicator.visible / 2
+            indicator.anchor = window.row(containing: indicator.topIndex + offset)
+                ?? window.row(containing: indicator.topIndex)
+        }
+        window = next
     }
 
     private func scrub(to index: Int, proxy: ScrollViewProxy) {
-        let target = min(max(index, 0), max(libraryTotal - 1, 0))
-        let unloaded = max(libraryTotal - loadedCount, 0)
-        if target >= unloaded, let id = sectionID(forLibraryIndex: target, in: sectionLayouts) {
-            pendingIndex = nil
-            proxy.scrollTo(id, anchor: .top)
+        guard window.total > 0 else { return }
+        let target = min(max(index, 0), window.total - 1)
+        guard !indicator.request.inFlight, let row = window.row(containing: target) else {
+            pendingIndex = target
+            requestWindow(at: target)
             return
         }
-        pendingIndex = target
-        var scrubbed = Centraid_Core_V1_RoomPhotoScrubbed()
-        scrubbed.position = UInt32(max(libraryTotal - target, 0))
+        pendingIndex = nil
+        indicator.restoring = window.uniform ? .initial : .row(row.indices)
+        if target == window.total - 1 {
+            proxy.scrollTo(row.id, anchor: .bottom)
+        } else {
+            proxy.scrollTo(row.id, anchor: target == 0 ? .top : .center)
+        }
+    }
+
+    private func requestWindow(at index: Int) {
+        guard grid.hasScrubber, indicator.request.begin() else { return }
         var event = Centraid_Core_V1_RoomCanvasEvent()
         event.selectorID = "photo-grid-scrub"
-        event.kind = .photoScrub(scrubbed)
+        event.kind = .photoScrub(window.scrub(to: index))
         callbacks.canvas(event)
     }
 
     private var flatTiles: [PhotoSquareItem] {
-        sectionLayouts.flatMap { $0.rows.flatMap(\.items) }
+        window.rows.flatMap(\.items)
     }
 
     private var runGesture: some Gesture {
@@ -710,12 +800,19 @@ struct PhotoGridCanvasView: View {
             }
     }
 
-    private func emitRun(_ ids: [String], picked: Bool) {
+    private func selectAction(for tile: Centraid_Core_V1_RoomPhotoTile) -> (() -> Void)? {
+        guard !grid.selecting, !grid.selectSelectorID.isEmpty,
+              !tile.existing, !tile.selectorID.isEmpty, !tile.thumb.ref.isEmpty
+        else { return nil }
+        return { emitRun([tile.thumb.ref], picked: true, selector: grid.selectSelectorID) }
+    }
+
+    private func emitRun(_ ids: [String], picked: Bool, selector: String = "photo-grid-run") {
         var picks = Centraid_Core_V1_RoomPhotoRunPicked()
         picks.photoIds = ids
         picks.picked = picked
         var event = Centraid_Core_V1_RoomCanvasEvent()
-        event.selectorID = "photo-grid-run"
+        event.selectorID = selector
         event.kind = .photoRun(picks)
         callbacks.canvas(event)
     }
@@ -736,6 +833,7 @@ private struct PhotoTileView: View {
     let places: PhotoTilePlaces?
     let selecting: Bool
     let onTap: (String) -> Void
+    let onSelect: (() -> Void)?
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
@@ -745,7 +843,14 @@ private struct PhotoTileView: View {
 
     private var mark: PickMark { PhotoGridMath.pickMark(selecting: selecting, selected: tile.selected, existing: tile.existing) }
 
+    private func activate() {
+        if !tile.selectorID.isEmpty, !tile.existing {
+            onTap(tile.selectorID)
+        }
+    }
+
     var body: some View {
+        let press = onSelect == nil ? nil : LongPressGesture().sequenced(before: DragGesture(minimumDistance: 0))
         ZStack {
             Surface.fill
             if let imageLocation {
@@ -825,17 +930,22 @@ private struct PhotoTileView: View {
         .contentShape(Rectangle())
         // Not a button: one also fires when a drag that began on it ends near it, which took the first
         // photo of a run out again.
-        .onTapGesture {
-            if !tile.selectorID.isEmpty, !tile.existing {
-                onTap(tile.selectorID)
+        .gesture(press.exclusively(before: TapGesture()).onEnded { gesture in
+            switch gesture {
+            case .first: onSelect?()
+            case .second: activate()
             }
-        }
+        })
         .background {
             if let places { PhotoPlaceView.Tile(ref: tile.thumb.ref, places: places) }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenLabel)
         .accessibilityAddTraits(tile.selected ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityAction(.default, activate)
+        .accessibilityActions {
+            if let onSelect { Button(KitWords.SELECT, action: onSelect) }
+        }
         .modifier(OptionalIdentifier(identifier: tile.selectorID))
     }
 

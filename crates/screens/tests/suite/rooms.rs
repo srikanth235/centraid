@@ -26,6 +26,7 @@ struct Recorder {
     refuse_undo: Mutex<bool>,
     no_op: Mutex<bool>,
     read_calls: AtomicUsize,
+    search_reply: Mutex<Option<centraid_search::runner::Status>>,
     locker_open: AtomicBool,
     undo_generation: AtomicU64,
     reader_path: Mutex<Option<PathBuf>>,
@@ -82,6 +83,13 @@ impl Door for Recorder {
 
     fn locker_unlocked(&self) -> bool {
         self.locker_open.load(Ordering::Relaxed)
+    }
+
+    fn search_latest(
+        &self,
+        _: &centraid_search::runner::Job,
+    ) -> Option<centraid_search::runner::Status> {
+        self.search_reply.lock().unwrap().clone()
     }
 
     fn reader(&self) -> Result<centraid_domain::read::Reader, Refused> {
@@ -473,6 +481,156 @@ fn a_read_failure_fails_closed_and_retry_rebuilds_instead_of_saving_empty_data()
     ));
     assert_eq!(door.read_calls.load(Ordering::Relaxed), 2);
     assert!(door.acts.lock().unwrap().is_empty());
+}
+
+#[test]
+fn people_groups_separated_names_under_one_rail_entry_per_letter() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = super::room_support::phone(dir.path(), "people-rail");
+    for (index, title) in ["123", "Alice", "Bob", "Álvaro", "李"].iter().enumerate() {
+        super::room_support::command(
+            &handle,
+            "person.add",
+            json!({ "title": title }),
+            &format!("person-{index}"),
+        );
+    }
+    let shown = super::room_support::open(&handle, "people", true);
+    let sections: Vec<_> = ready_blocks(shown.room.as_ref().expect("the roster"))
+        .iter()
+        .filter_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::Section(section)) if section.rail => {
+                Some((section.heading.as_str(), section.blocks.len()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sections, [("A", 2), ("B", 1), ("#", 2)]);
+}
+
+#[test]
+fn people_search_reads_no_roster_until_the_query_is_cleared() {
+    use centraid_search::runner::{Batch, Status};
+
+    let door = Recorder::default();
+    let mut page = centraid_screens::room::people::registry()
+        .make("people")
+        .expect("the People page");
+    let mut ui = centraid_screens::room::ui::Ui::default();
+    ui.set_term("Maya");
+    *door.search_reply.lock().unwrap() = Some(Status::Pending);
+    let pending = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(ready_blocks(&pending).is_empty());
+
+    *door.search_reply.lock().unwrap() = Some(Status::Ready(Ok(Batch {
+        page: centraid_search::Page {
+            rows: Vec::new(),
+            next: None,
+        },
+        corrected: String::new(),
+        indexing: false,
+        scope: String::new(),
+    })));
+    let empty = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(matches!(
+        ready_blocks(&empty)[0].kind,
+        Some(wire::room_block::Kind::Empty(_))
+    ));
+
+    ui.set_term("Ravi");
+    *door.search_reply.lock().unwrap() = Some(Status::Ready(Err("unavailable".to_owned())));
+    let failed = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(matches!(failed.state, Some(wire::room::State::Failed(_))));
+    assert_eq!(door.read_calls.load(Ordering::Relaxed), 0);
+
+    ui.set_term("  ");
+    let roster = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(matches!(roster.state, Some(wire::room::State::Failed(_))));
+    assert!(door.read_calls.load(Ordering::Relaxed) > 0);
+}
+
+#[test]
+fn locker_search_reads_and_selects_only_matching_items() {
+    use centraid_search::runner::{Batch, Status};
+
+    let door = Recorder::default();
+    door.locker_open.store(true, Ordering::Relaxed);
+    let mut page = centraid_screens::room::locker::registry()
+        .make("locker")
+        .expect("the Locker page");
+    let mut ui = centraid_screens::room::ui::Ui::default();
+    ui.set_term("Harbour");
+    *door.search_reply.lock().unwrap() = Some(Status::Pending);
+    let pending = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(pending.secure);
+    assert_eq!(door.read_calls.load(Ordering::Relaxed), 0);
+    assert!(ready_blocks(&pending).is_empty());
+
+    let item = "01900000-0000-7000-8000-000000000123";
+    *door.search_reply.lock().unwrap() = Some(Status::Ready(Ok(Batch {
+        page: centraid_search::Page {
+            rows: vec![centraid_search::Target {
+                entity: "locker_item".to_owned(),
+                id: item.to_owned(),
+                title: "Harbour".to_owned(),
+                ..Default::default()
+            }],
+            next: None,
+        },
+        corrected: String::new(),
+        indexing: false,
+        scope: "locker".to_owned(),
+    })));
+    ui.select_mode(true);
+    ui.pick("unrelated");
+    let found = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(found.secure);
+    assert_eq!(door.read_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(ui.picked_count(), 0);
+    assert!(!ui.pick_all());
+    assert_eq!(ui.picked().collect::<Vec<_>>(), [item]);
+
+    ui.set_term("  ");
+    let list = page.build(&mut Build::new(&mut ui, &door, 1));
+    assert!(list.secure);
+    assert!(matches!(list.state, Some(wire::room::State::Failed(_))));
+    assert_eq!(door.read_calls.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn a_search_does_not_load_the_pages_hidden_behind_its_results() {
+    use centraid_screens::room::{docs, notes, photos};
+    use centraid_search::runner::Status;
+
+    for (key, registry, metadata_reads) in [
+        ("photos", photos::registry(), 0),
+        ("notes", notes::registry(), 2), // Personal note count and export availability.
+        ("docs", docs::registry(), 2),   // Filter labels and library count.
+    ] {
+        let door = Recorder::default();
+        *door.search_reply.lock().unwrap() = Some(Status::Pending);
+        let mut page = registry.make(key).expect("an app page");
+        let mut ui = centraid_screens::room::ui::Ui::default();
+        ui.set_term("Harbour");
+        let pending = page.build(&mut Build::new(&mut ui, &door, 1));
+        assert!(
+            matches!(pending.state, Some(wire::room::State::Ready(_))),
+            "{key}"
+        );
+        // The recorder refuses each read, so the next attempted read opens a new reader.
+        assert_eq!(
+            door.read_calls.load(Ordering::Relaxed),
+            metadata_reads,
+            "{key}"
+        );
+
+        ui.set_term("");
+        let list = page.build(&mut Build::new(&mut ui, &door, 1));
+        assert!(
+            matches!(list.state, Some(wire::room::State::Failed(_))),
+            "{key}"
+        );
+    }
 }
 
 #[test]

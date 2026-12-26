@@ -255,11 +255,15 @@ internal fun NoteEditorCanvas(
     val scroll = rememberScrollState()
     val caretReveal = remember(selectorId) { BringIntoViewRequester() }
     var bodyLayout by remember(selectorId) { mutableStateOf<TextLayoutResult?>(null) }
-    val mentionListOpen = !editor.read_only && (editor.suggest?.let { it.candidates.isNotEmpty() || it.unavailable.isNotEmpty() } == true)
+    // A reply can still describe the old caret when the member resumes writing elsewhere.
+    val activeSuggestions = editor.suggest?.takeIf {
+        bodyHadFocus && !editor.read_only && it.trigger == lastTrigger?.trigger &&
+            it.query == lastTrigger?.query && suggestionListOpen(it)
+    }
     val caretRange = bodyValue.selection.min..bodyValue.selection.max
     val bodyMarkup = remember(bodyValue.text, caretRange) { NoteMarkup(bodyValue.text, caretRange) }
     val shownCaret = bodyMarkup.originalToTransformed(bodyValue.selection.min)
-    LaunchedEffect(selectorId, bodyLayout, shownCaret, mentionListOpen) {
+    LaunchedEffect(selectorId, bodyLayout, shownCaret, activeSuggestions != null) {
         val layout = bodyLayout ?: return@LaunchedEffect
         val caret = layout.getCursorRect(shownCaret.coerceIn(0, layout.layoutInput.text.length))
         caretReveal.bringIntoView(caret.inflate(24f))
@@ -274,18 +278,6 @@ internal fun NoteEditorCanvas(
             androidx.compose.runtime.withFrameNanos { }
             runCatching { bodyFocus.requestFocus() }
         }
-    }
-
-    fun write(at: Int) {
-        bodyValue = bodyValue.copy(selection = TextRange(at))
-        bodyEditing = true
-        bodyAsked++
-    }
-
-    fun writeAt(point: Offset?) {
-        val tap = point?.let { places.hit(it, editor.rich, bodyValue.text) }
-        places.tap = tap
-        write(tap?.offset ?: bodyValue.text.length)
     }
 
     fun emitEdit() {
@@ -308,6 +300,19 @@ internal fun NoteEditorCanvas(
                 ),
             )
         }
+    }
+
+    fun write(at: Int) {
+        bodyValue = bodyValue.copy(selection = TextRange(at))
+        checkTrigger(bodyValue, afterEdit = false)
+        bodyEditing = true
+        bodyAsked++
+    }
+
+    fun writeAt(point: Offset?) {
+        val tap = point?.let { places.hit(it, editor.rich, bodyValue.text) }
+        places.tap = tap
+        write(tap?.offset ?: bodyValue.text.length)
     }
 
     val writing = titleFocused || bodyHadFocus
@@ -466,12 +471,11 @@ internal fun NoteEditorCanvas(
                             if (bodyValue.text.isEmpty()) {
                                 KitText(KitWords.NOTE_EDITOR_BODY_HINT, KitType.Row, Surface.meta)
                             }
-                            val openSuggest = editor.suggest
-                            if (!editor.read_only && openSuggest != null && suggestionListOpen(openSuggest)) {
+                            if (activeSuggestions != null) {
                                 val cursor = bodyLayout?.let { layout ->
                                     layout.getCursorRect(shownCaret.coerceIn(0, layout.layoutInput.text.length))
                                 }
-                                NoteSuggestionAtCaret(openSuggest, cursor, onTap)
+                                NoteSuggestionAtCaret(activeSuggestions, cursor, onTap)
                             }
                             BasicTextField(
                                 value = bodyValue,
@@ -551,8 +555,7 @@ internal fun NoteEditorCanvas(
             }
         }
 
-        val mentionOpen = !editor.read_only && suggestionListOpen(editor.suggest)
-        if (noteMissingShown(editor, bodyValue.selection.min, mentionOpen)) {
+        if (noteMissingShown(editor, bodyValue.selection.min, activeSuggestions != null)) {
             Row(
                 Modifier.fillMaxWidth().background(Surface.card).padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp).testTag("$selectorId-missing"),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),

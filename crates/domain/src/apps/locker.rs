@@ -472,16 +472,17 @@ pub struct LockerTag {
 pub const ITEM_TAGS: Read<LockerTag> = read(
     ReadDecl {
         name: "locker.item_tags",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.id, e.title \
               FROM edge x JOIN grouping c ON c.id = x.to_id JOIN entity e ON e.id = c.id \
               WHERE x.from_id = :id AND x.rel = 'tagged' AND c.kind = 'tag' AND e.deleted_at IS NULL \
-              ORDER BY x.to_id ASC LIMIT 51",
+                AND x.to_id > :after_id \
+              ORDER BY x.to_id ASC LIMIT :n",
         params: &[param("id", ParamTy::Id)],
         reads: &["edge", "grouping", "entity"],
         across: &[],
-        bound: 50,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc_id("id", "after_id")],
     },
     |row| {
         Ok(LockerTag {

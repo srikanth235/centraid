@@ -374,7 +374,7 @@ pub(crate) fn sync_tags(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Resul
 }
 
 /// A tag taken off note `id` by hand goes from its text too, or the next save would put it back.
-pub(crate) fn strike_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str) -> Result<()> {
+pub(crate) fn strike_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str) -> Result<bool> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let body: Option<String> = ctx
         .connection()
@@ -382,11 +382,12 @@ pub(crate) fn strike_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str) -> Res
             row.get(0)
         })
         .optional()?;
-    let Some(body) = body else { return Ok(()) };
-    if set_body(ctx, id, &inline_tag::retag(&body, label, None))? {
+    let Some(body) = body else { return Ok(false) };
+    let changed = set_body(ctx, id, &inline_tag::retag(&body, label, None))?;
+    if changed {
         ctx.touch(id)?;
     }
-    Ok(())
+    Ok(changed)
 }
 
 /// Every note wearing tag `tag` has its `#label` written as `to` (or taken out when `to` is `None`):

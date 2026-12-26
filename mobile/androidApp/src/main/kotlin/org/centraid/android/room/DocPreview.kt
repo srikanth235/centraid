@@ -40,16 +40,15 @@ private const val PREVIEW_TEXT_BYTES = 1024
 /** The preview a [RoomThumb] names by `content_hash`, null while it loads or when it cannot be drawn (the glyph stays). */
 @Composable
 internal fun rememberDocPreview(thumb: RoomThumb?): DocPreview? {
+    if (thumb == null) return null
+    if (thumb.text.isNotEmpty()) return DocPreview.Lines(thumb.text)
+    val hash = thumb.content_hash.takeIf(String::isNotEmpty) ?: return null
+    val type = thumb.media_type
     val resolver = LocalRoomPhotoContentResolver.current
-    val cache = LocalContext.current.cacheDir
-    val hash = thumb?.content_hash.orEmpty()
-    val type = thumb?.media_type.orEmpty()
-    val lines = thumb?.text.orEmpty()
-    if (lines.isNotEmpty()) return DocPreview.Lines(lines)
+    val context = LocalContext.current
     var preview by remember(hash, type, resolver) { mutableStateOf<DocPreview?>(null) }
     LaunchedEffect(hash, type, resolver) {
-        if (hash.isEmpty()) return@LaunchedEffect
-        preview = loadDocPreview(hash, type, cache, resolver.documentFile)
+        preview = loadDocPreview(hash, type, { context.cacheDir }, resolver.documentFile)
     }
     return preview
 }
@@ -57,7 +56,7 @@ internal fun rememberDocPreview(thumb: RoomThumb?): DocPreview? {
 internal suspend fun loadDocPreview(
     hash: String,
     type: String,
-    cache: File,
+    cacheDir: () -> File,
     resolve: suspend (String) -> String?,
 ): DocPreview? {
     val result = effectAttempt {
@@ -65,7 +64,7 @@ internal suspend fun loadDocPreview(
         if (path == null) null else withContext(Dispatchers.IO) {
             when {
                 type.startsWith("image/") -> DocPreview.Picture(path)
-                type == "application/pdf" -> firstPdfPage(File(path), File(cache, "doc-preview-$hash.png"))?.let(DocPreview::Picture)
+                type == "application/pdf" -> firstPdfPage(File(path), File(cacheDir(), "doc-preview-$hash.png"))?.let(DocPreview::Picture)
                 type.startsWith("text/") -> File(path).inputStream().use { input ->
                     val buffer = ByteArray(PREVIEW_TEXT_BYTES)
                     val read = input.read(buffer).coerceAtLeast(0)

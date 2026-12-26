@@ -390,13 +390,11 @@ impl Frame {
         self
     }
 
-    /// The funnel with "Select" as its first item: an app root's primary key is its `+`, so a list
-    /// that is not Photos finds its selection mode here, not on another key.
     #[must_use]
     pub fn filter_select(
-        self,
+        mut self,
         sel: &mut Sel,
-        menu: wire::RoomMenu,
+        mut menu: wire::RoomMenu,
         filters: Vec<wire::RoomMenuSection>,
         ui: &Ui,
     ) -> Self {
@@ -406,6 +404,20 @@ impl Frame {
             &crate::strings::shared::menu_select(crate::strings::Locale::En),
             Handler::SelectMode(true),
         );
+        if !ui.search_term().trim().is_empty() {
+            // Search spans the app. Keep selection available and restore the list controls on close.
+            menu.sections = vec![super::blocks::menu_section("", vec![select])];
+            let header = self.header();
+            header.filter = Some(wire::RoomFilterMenu {
+                menu: Some(menu),
+                ..wire::RoomFilterMenu::default()
+            });
+            if ui.filtering() {
+                header.subtitle =
+                    crate::strings::shared::search_all_items(crate::strings::Locale::En);
+            }
+            return self;
+        }
         self.funnel(sel, menu, filters, ui, Some(select))
     }
 

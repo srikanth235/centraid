@@ -2,6 +2,7 @@ use super::mint_uuid_v7;
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, locker as reads};
 use centraid_domain::read::{Answer, Args};
+use centraid_vault::model::fold_label;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
@@ -576,6 +577,30 @@ fn items_section(
     section.into_block()
 }
 
+/// A starred row can be outside the first alphabetical page. Keep the picked row visible
+/// when selection replaces the Starred section, until the ordinary page includes it.
+fn keep_picked_stars(b: &mut Build<'_>, page: &mut Answer<reads::LockerItemSummary>) {
+    if b.ui.picked_count() == 0 {
+        return;
+    }
+    let mut missing: BTreeSet<String> = b.ui.picked().map(str::to_owned).collect();
+    for item in &page.rows {
+        missing.remove(&item.id);
+        if missing.is_empty() {
+            return;
+        }
+    }
+    if let Ok(stars) = b.reload(&reads::STARRED, &Args::new(), 50) {
+        page.rows.splice(
+            0..0,
+            stars
+                .rows
+                .into_iter()
+                .filter(|item| missing.contains(&item.id)),
+        );
+    }
+}
+
 /// The first page above its items: the tiles, the logins that share a password, and Starred.
 fn home_top(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
     let mut out = Vec::new();
@@ -657,11 +682,29 @@ impl LockerKindRoom {
         match self.code {
             "codes" => b.reload(&reads::ITEMS, &only("", true), self.loaded),
             "shared" => {
-                let shared = b.door.locker_shared_password_items()?;
-                let mut page = b.reload(&reads::ITEMS, &only("", false), 500)?;
-                page.rows.retain(|item| shared.contains(&item.id));
-                page.next = None;
-                Ok(page)
+                let mut shared: BTreeSet<_> =
+                    b.door.locker_shared_password_items()?.into_iter().collect();
+                b.read(&reads::ITEMS.decl);
+                let mut rows = Vec::new();
+                let mut next = None;
+                while !shared.is_empty() {
+                    let mut args = only("", false);
+                    if let Some(cursor) = &next {
+                        args = args.after(cursor);
+                    }
+                    let page = b.run(&reads::ITEMS, &args)?;
+                    for item in page.rows.into_iter().filter(|item| shared.remove(&item.id)) {
+                        if rows.len() == self.loaded {
+                            return Ok(Answer { rows, next });
+                        }
+                        rows.push(item);
+                    }
+                    next = page.next;
+                    if next.is_none() {
+                        break;
+                    }
+                }
+                Ok(Answer { rows, next: None })
             }
             item_type => b.reload(&reads::ITEMS, &only(item_type, false), self.loaded),
         }
@@ -865,35 +908,37 @@ impl RoomScreen for LockerItemsRoom {
                 .build();
         }
 
-        let page = b.reload(&reads::ITEMS, &only("", false), self.page_size());
-        let page = match page {
+        // Search only unlocked, indexed plaintext metadata. Never query the index from the wall.
+        let term = b.ui.search_term().trim().to_owned();
+        let searching = !term.is_empty();
+        let page = if searching {
+            super::search_view::load(b.ui, b.door, &["locker_item"], &term).map(|()| Answer {
+                rows: Vec::new(),
+                next: None,
+            })
+        } else {
+            b.reload(&reads::ITEMS, &only("", false), self.page_size())
+                .map_err(|refused| refused.0)
+        };
+        let mut page = match page {
             Ok(ans) => ans,
-            Err(refused) => {
+            Err(sentence) => {
                 return room(wire::RoomKind::AppPlace, LOCKER)
                     .title(&words::title(EN))
                     .secure()
                     .band(locker_band(&mut b.sel, LOCKER, true))
                     .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
             }
         };
 
-        // Search only unlocked, indexed plaintext metadata. Never query the index from the wall.
-        let term = b.ui.search_term().trim().to_owned();
-        if !term.is_empty()
-            && let Err(sentence) = super::search_view::load(b.ui, b.door, &["locker_item"], &term)
-        {
-            return room(wire::RoomKind::AppPlace, LOCKER)
-                .title(&words::title(EN))
-                .secure()
-                .band(locker_band(&mut b.sel, LOCKER, true))
-                .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-                .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
-                .build();
+        if searching {
+            b.ui.list(super::search_view::selectable_ids(b.ui));
+        } else {
+            keep_picked_stars(b, &mut page);
+            b.ui.list(page.rows.iter().map(|item| item.id.clone()));
         }
-        let searching = !term.is_empty();
-        b.ui.list(page.rows.iter().map(|item| item.id.clone()));
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let blocks_out = if searching {
@@ -934,7 +979,14 @@ impl RoomScreen for LockerItemsRoom {
         };
 
         let selected_count = words::selected_count(EN, picked.len() as u64);
-        let selection = selection_actions(&mut b.sel, &picked, false);
+        let unstar = !searching
+            && !picked.is_empty()
+            && page
+                .rows
+                .iter()
+                .filter(|item| b.ui.is_picked(&item.id))
+                .all(|item| item.starred_at.is_some());
+        let selection = selection_actions(&mut b.sel, &picked, unstar);
 
         room(wire::RoomKind::AppPlace, LOCKER)
             .title(&words::title(EN))
@@ -1396,8 +1448,7 @@ impl RoomScreen for LockerDetailRoom {
             })
             .collect();
         let mut tags = b
-            .run(&reads::ITEM_TAGS, &Args::new().text("id", &self.id))
-            .map(|answer| answer.rows)
+            .all(&reads::ITEM_TAGS, &Args::new().text("id", &self.id))
             .unwrap_or_default();
         tags.sort_by_key(|tag| tag.title.to_lowercase());
         let mut carried: Vec<wire::RoomFact> = Vec::new();
@@ -1712,6 +1763,7 @@ struct LockerItemForm {
     url_match_mode: Option<String>,
     was_url_match_mode: Option<String>,
     tags: Vec<String>,
+    tag_limit: usize,
     drawing: bool,
     gen_length: u32,
     gen_symbols: bool,
@@ -1927,6 +1979,7 @@ impl LockerItemForm {
             url_match_mode: None,
             was_url_match_mode: None,
             tags: Vec::new(),
+            tag_limit: MAX_TEXT,
             drawing: false,
             gen_length: crate::kit::password::DEFAULT_LENGTH,
             gen_symbols: true,
@@ -2006,7 +2059,7 @@ impl LockerItemForm {
             .ok()
             .and_then(|answer| answer.rows.first().map(|row| row.seq));
         let fields = b.run(&reads::FIELDS_OF_ITEM, &Args::new().text("item_id", id));
-        let tags = b.run(&reads::ITEM_TAGS, &Args::new().text("id", id));
+        let tags = b.all(&reads::ITEM_TAGS, &Args::new().text("id", id));
         let (Some(item), Some(head), Ok(fields), Ok(tags)) = (item, head, fields, tags) else {
             return;
         };
@@ -2058,9 +2111,20 @@ impl LockerItemForm {
                 self.plain.insert(own.key.to_owned(), value);
             }
         }
-        self.tags = tags.rows.into_iter().map(|tag| tag.title).collect();
+        self.tags = tags.into_iter().map(|tag| tag.title).collect();
         self.tags.sort_by_key(|tag| tag.to_lowercase());
-        b.ui.fields.reset("tags", self.tags.join(", "));
+        // Added spaces must not push a saved list past the field limit. The
+        // next edit would otherwise silently drop tags from the end.
+        let spaced = self.tags.join(", ");
+        let labels = if spaced.chars().count() <= MAX_TEXT {
+            spaced
+        } else {
+            self.tags.join(",")
+        };
+        // Legacy lists longer than today's limit can be edited in place,
+        // without allowing the list to grow beyond its saved compact length.
+        self.tag_limit = MAX_TEXT.max(labels.chars().count());
+        b.ui.fields.reset("tags", labels);
         self.loaded = true;
     }
 
@@ -2370,7 +2434,7 @@ impl LockerItemForm {
                     &words::item_tags(EN),
                     wire::RoomTextKind::Line,
                     "",
-                    MAX_TEXT,
+                    self.tag_limit,
                 )
                 .hint(&words::editor_tags_hint(EN))
                 .build(),
@@ -2563,14 +2627,15 @@ impl LockerItemForm {
 
     /// The tags the member typed: comma-separated, trimmed, each once.
     fn typed_tags(e: &Event<'_>) -> Vec<String> {
-        let mut tags: Vec<String> = Vec::new();
-        for tag in e.ui.fields.value("tags").unwrap_or_default().split(',') {
-            let tag = tag.trim();
-            if !tag.is_empty() && !tags.iter().any(|seen| seen.eq_ignore_ascii_case(tag)) {
-                tags.push(tag.to_owned());
-            }
-        }
-        tags
+        let mut seen = BTreeSet::new();
+        e.ui.fields
+            .value("tags")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty() && seen.insert(fold_label(tag)))
+            .map(str::to_owned)
+            .collect()
     }
 
     fn save(&mut self, e: &mut Event<'_>) -> Outcome {
@@ -2583,6 +2648,11 @@ impl LockerItemForm {
         if title.is_empty() {
             e.ui.fields.refuse("title", &words::item_title_required(EN));
             return Outcome::default();
+        }
+        // Never commit a clipped list as a request to remove trailing tags.
+        let tag_error = e.ui.fields.error("tags");
+        if !tag_error.is_empty() {
+            return Outcome::refuse(tag_error);
         }
         let item_id = self
             .id
@@ -2672,15 +2742,22 @@ impl LockerItemForm {
     }
 
     fn save_tags(&self, e: &mut Event<'_>, item_id: &str) -> Result<(), String> {
+        // An imported set can exceed the entry limit even without the spaces.
+        // An unrelated edit must leave its associations intact.
+        if e.ui.fields.get("tags").is_none_or(|field| field.seq() == 0) {
+            return Ok(());
+        }
         let typed = Self::typed_tags(e);
+        let was: BTreeSet<_> = self.tags.iter().map(|tag| fold_label(tag)).collect();
+        let now: BTreeSet<_> = typed.iter().map(|tag| fold_label(tag)).collect();
         let added = typed
             .iter()
-            .filter(|tag| !self.tags.iter().any(|had| had.eq_ignore_ascii_case(tag)))
+            .filter(|tag| !was.contains(&fold_label(tag)))
             .map(|tag| ("tag.add", tag));
         let removed = self
             .tags
             .iter()
-            .filter(|had| !typed.iter().any(|tag| tag.eq_ignore_ascii_case(had)))
+            .filter(|had| !now.contains(&fold_label(had)))
             .map(|tag| ("tag.remove", tag));
         for (verb, label) in added.chain(removed) {
             e.door

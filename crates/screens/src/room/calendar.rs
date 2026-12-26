@@ -3858,17 +3858,35 @@ fn when_line(
 /// An alert's lead as the member reads it. An all-day item has no moment: its alert counts back
 /// from the vault's day alert time, so "at time" is "On the day, 09:00".
 fn day_alert_label(door: &dyn Door, offset_min: i64, all_day: bool) -> String {
-    if all_day && offset_min == 0 {
-        fill(
-            &words::alert_on_the_day(EN),
-            &[(
-                "time",
-                &door.time_at(centraid_vault::alerts::DAY_ALERT_TIME),
-            )],
-        )
-    } else {
-        alert_label(offset_min)
+    if !all_day {
+        return alert_label(offset_min);
     }
+    let (days, time) = day_alert_time(offset_min);
+    let clock = door.time_at(&time);
+    if days == 0 {
+        fill(&words::alert_on_the_day(EN), &[("time", &clock)])
+    } else {
+        fill(
+            &words::alert_before_day(EN),
+            &[
+                ("when", &words::alert_days(EN, days.unsigned_abs())),
+                ("time", &clock),
+            ],
+        )
+    }
+}
+
+fn day_alert_time(offset_min: i64) -> (i64, String) {
+    let anchor = centraid_vault::alerts::DAY_ALERT_TIME;
+    let (hour, minute) = anchor.split_once(':').expect("day alert clock");
+    let minutes = (hour.parse::<i64>().expect("hour") * 60
+        + minute.parse::<i64>().expect("minute"))
+    .saturating_sub(offset_min);
+    let clock = minutes.rem_euclid(1440);
+    (
+        minutes.div_euclid(1440),
+        format!("{:02}:{:02}", clock / 60, clock % 60),
+    )
 }
 
 fn alert_label(offset_min: i64) -> String {
@@ -5784,14 +5802,17 @@ impl RoomScreen for EventForm {
             wire::RoomChoiceStyle::Menu,
             lead_options(b.door, &self.alert, REMINDER_LEADS, self.all_day),
         );
-        if self.all_day {
-            reminder = reminder.hint(&fill(
-                &words::all_day_alert_hint(EN),
-                &[(
-                    "time",
-                    &b.door.time_at(centraid_vault::alerts::DAY_ALERT_TIME),
-                )],
-            ));
+        if self.all_day
+            && let Some(day) =
+                b.ui.fields
+                    .value("starts")
+                    .and_then(|value| value.get(..10))
+            && self.reminder_leads().iter().any(|lead| {
+                let (days, clock) = day_alert_time(*lead);
+                format!("{}T{clock}", b.door.shift_day(day, days)) < b.door.now_local()
+            })
+        {
+            reminder = reminder.hint(&words::all_day_alert_past(EN));
         }
         if !self.reminder_leads().is_empty()
             && let Some((line, open)) = super::notify_words::alert_note(b)
@@ -7092,6 +7113,18 @@ mod day_alert_tests {
         assert_eq!(
             day_alert_label(&CycleDoor(H12), 0, true),
             "On the day, 9:00 AM"
+        );
+        assert_eq!(
+            day_alert_label(&CycleDoor(H24), 10, true),
+            "On the day, 08:50"
+        );
+        assert_eq!(
+            day_alert_label(&CycleDoor(H12), 1440, true),
+            "1 day before, 9:00 AM"
+        );
+        assert_eq!(
+            day_alert_label(&CycleDoor(H24), 600, true),
+            "1 day before, 23:00"
         );
         assert_eq!(day_alert_label(&CycleDoor(H24), 0, false), "At time");
         assert_eq!(EventForm::new_event(None).alert, "10");

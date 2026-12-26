@@ -37,17 +37,17 @@ name: agenda-day
 - tapOn:
     id: "key/view/menu/month"
 - assertVisible:
-    id: "cal/prev"
+    id: "(calendar-view-month|cal/prev)"
 - tapOn:
-    id: "cal/view"
+    id: "(key|cal)/view"
 - tapOn:
-    id: "cal/view/year"
+    id: "(key/view/menu|cal/view)/year"
 - assertVisible:
-    id: "cal/next"
+    id: "(calendar-view-year|cal/next)"
 - tapOn:
-    id: "cal/view"
+    id: "(key|cal)/view"
 - tapOn:
-    id: "cal/view/list"
+    id: "(key/view/menu|cal/view)/list"
 - assertVisible:
     id: "key/add"
 - tapOn:

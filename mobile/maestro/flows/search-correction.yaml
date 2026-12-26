@@ -20,7 +20,7 @@ name: search-correction
 # The slip finds the row, and the field says what was searched for.
 - extendedWaitUntil:
     visible:
-      id: "search-corrected"
+      text: "Including results for .*"
     timeout: 5000
 - assertVisible: "Including results for “yours”"
 - assertVisible: ".*This note is yours"
@@ -31,7 +31,7 @@ name: search-correction
     visible: ".*This note is yours"
     timeout: 5000
 - assertNotVisible:
-    id: "search-corrected"
+    text: "Including results for .*"
 # Nothing matches: the headline and the block.
 - eraseText: 5
 - inputText: "zzqxv"
@@ -41,6 +41,6 @@ name: search-correction
     timeout: 5000
 - assertVisible: "No matches"
 - assertNotVisible:
-    id: "search-corrected"
+    text: "Including results for .*"
 - tapOn:
     id: "search/close"

@@ -212,6 +212,59 @@ fn thirty_two_small_files_share_one_bundle() {
     finish(&mut pass);
     assert_eq!(bundles.get(), 1);
     assert_eq!(rig.state.blob_status().expect("status").tiers[1].held, 32);
+    drop(pass);
+    for row in rig.state.ledger_blob_set().expect("files") {
+        rig.state
+            .mark_blob_confirmed(&row.h, false)
+            .expect("forget receipts");
+    }
+    let resumed = rig.env(T0 + 1);
+    let mut pass = GatewayPass::new(&resumed, &watched).expect("resume");
+    finish(&mut pass);
+    assert_eq!(pass.stats.exists_calls, 1);
+    assert_eq!(pass.stats.there, 32);
+    assert_eq!(bundles.get(), 1);
+    assert_eq!(resumed.source_reads(), 0);
+    assert_eq!(rig.state.blob_status().expect("status").tiers[1].held, 32);
+}
+
+#[test]
+fn a_mixed_batch_reads_only_missing_files_and_checks_the_incarnation_before_crediting_hits() {
+    use centraid_media::sealed;
+
+    let _serial = pipeline_lock();
+    let rig = Rig::new("mixed batch");
+    let hashes = [b"one", b"two", b"six"].map(|contents| rig.add_original(contents));
+    let store = MemoryStore::new("desk");
+    store.set_clock_ms(T0);
+    rig.pair(&store);
+    rig.snapshot(T0);
+    let first = sealed::seal_blob_chunk(&rig.keys, b"one").expect("chunk");
+    store
+        .bundle(&[Outgoing::of(first.name, first.object)])
+        .expect("prior upload");
+    let env = rig.env(T0);
+    let mut pass = GatewayPass::new(&env, &store).expect("engine");
+    finish(&mut pass);
+    assert_eq!(env.source_reads(), 2);
+    assert_eq!(rig.state.blob_status().expect("status").tiers[1].held, 3);
+    drop(pass);
+
+    for hash in hashes {
+        rig.state
+            .mark_blob_confirmed(&hash, false)
+            .expect("forget receipts");
+    }
+    let env = rig.env(T0 + 1);
+    let mut pass = GatewayPass::new(&env, &store).expect("resume");
+    assert!(matches!(pass.step().expect("start"), Step::Worked));
+    store.roll_back(&store.checkpoint());
+    pass.step().expect("check existing chunk names");
+    assert_eq!(pass.stats.restarts, 1);
+    assert_eq!(rig.state.blob_status().expect("status").tiers[1].held, 0);
+    finish(&mut pass);
+    assert_eq!(rig.state.blob_status().expect("status").tiers[1].held, 3);
+    assert_eq!(env.source_reads(), 0);
 }
 
 #[test]
