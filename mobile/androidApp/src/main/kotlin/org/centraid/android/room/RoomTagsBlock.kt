@@ -169,7 +169,7 @@ private fun TagChipRow(tags: RoomTags, onTap: (String) -> Unit, onChange: (RoomC
                             style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
                         )
                     }
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = 8.dp)
                     .testTag(add.selector_id),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),

@@ -51,7 +51,7 @@ struct RoomTagsBlock: View {
                             .kitType(.meta)
                             .foregroundStyle(Surface.meta)
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 8)
                     .frame(minHeight: 32)
                     .overlay(
                         Capsule().strokeBorder(Surface.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
