@@ -403,3 +403,17 @@ fn every_tag_and_everything_tied_to_a_note_is_reached() {
         "Link to… is the last row: {drawn}"
     );
 }
+
+#[test]
+fn notes_can_page_past_a_section_made_entirely_of_stars() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-stars");
+    let ids = notes(&handle, 120);
+    command(
+        &handle,
+        "flag.set",
+        json!({"ids": ids, "flag":"starred"}),
+        "star",
+    );
+    assert_three_pages_once(&handle, "notes", "row #starred/");
+}

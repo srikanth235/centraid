@@ -1060,13 +1060,15 @@ impl RoomScreen for NotesList {
                         )
                     })
                     .collect();
-                content.push(
+                let mut section =
                     blocks::section(&mut b.sel, "section/starred", &words::section_starred(EN))
                         .icon("Star")
                         .icon_hue(NOTES)
-                        .blocks(blocks_starred)
-                        .into_block(),
-                );
+                        .blocks(blocks_starred);
+                if more && regular_rows.is_empty() {
+                    section = section.next_page(&mut b.sel, "section/starred/more");
+                }
+                content.push(section.into_block());
             }
 
             if !regular_rows.is_empty() {
