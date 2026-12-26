@@ -84,9 +84,14 @@ struct ContentImage: View {
 final class ImageCache: NSObject, PHPhotoLibraryChangeObserver {
     static let shared = ImageCache()
 
+    private enum PhotoKitStartup {
+        case idle, starting(PhotoImageRequest), started
+    }
+
     private let cache = NSCache<NSString, UIImage>()
     private let files = DispatchQueue(label: "org.centraid.image-files", qos: .userInitiated)
     private let assets = PhotoAssetLookup<PHAsset>.library()
+    @ObservationIgnored private var photoKit: PhotoKitStartup = .idle
     @ObservationIgnored private var observedAccess: PHAuthorizationStatus?
     @ObservationIgnored private var hasContents = false
     private(set) var generation = 0
@@ -133,6 +138,7 @@ final class ImageCache: NSObject, PHPhotoLibraryChangeObserver {
         }
         hasContents = false
         generation &+= 1
+        if case .starting(let first) = photoKit { first.cancel() }
         assets.clear()
         cache.removeAllObjects()
     }
@@ -154,50 +160,48 @@ final class ImageCache: NSObject, PHPhotoLibraryChangeObserver {
         }
         hasContents = true
         let started = generation
-        guard let asset = await assets.asset(identifier, access: access),
-              !Task.isCancelled, started == generation,
-              PHPhotoLibrary.authorizationStatus(for: .readWrite) == access else { return nil }
         let edge = min(max(1, Int(targetEdge.rounded(.up))), 2_048)
-        let version = Self.version(of: asset)
-        let key = "photo-library:\(identifier):\(version):\(edge)" as NSString
-        if let cached = cache.object(forKey: key) { return cached }
-        let options = PHImageRequestOptions()
-        options.deliveryMode = .highQualityFormat
-        options.resizeMode = .fast
-        options.isNetworkAccessAllowed = false
-        let manager = PHImageManager.default()
-        let request = PhotoImageRequest()
-        let image: UIImage? = await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                request.install(continuation)
-                let id = manager.requestImage(
-                    for: asset,
-                    targetSize: CGSize(width: edge, height: edge),
-                    contentMode: .aspectFit,
-                    options: options
-                ) { @Sendable image, info in
-                    guard info?[PHImageResultIsDegradedKey] as? Bool != true else { return }
-                    request.finish(image)
-                }
-                request.setRequestID(id) { requestID in
-                    Task { @MainActor in PHImageManager.default().cancelImageRequest(requestID) }
-                }
-            }
-        } onCancel: {
-            request.cancel()
+        let key: String
+        let image: UIImage?
+        if case .idle = photoKit {
+            // PhotoKit's first decode is expensive. Start it on the worker without
+            // waiting for the main actor to finish drawing the first screen.
+            let request = PhotoImageRequest()
+            photoKit = .starting(request)
+            defer { photoKit = .started }
+            guard let first = await Self.firstImage(identifier, edge: edge, access: access, request: request) else { return nil }
+            (key, image) = first
+        } else {
+            guard let asset = await assets.asset(identifier, access: access),
+                  !Task.isCancelled, started == generation else { return nil }
+            key = Self.key(identifier, asset: asset, edge: edge)
+            if let cached = cache.object(forKey: key as NSString) { return cached }
+            image = await PhotoImageRequest().image(for: asset, edge: edge)
         }
         guard let image, !Task.isCancelled, started == generation,
-              PHPhotoLibrary.authorizationStatus(for: .readWrite) == access,
               let current = await assets.asset(identifier, access: access, refresh: true),
               !Task.isCancelled, started == generation,
               PHPhotoLibrary.authorizationStatus(for: .readWrite) == access,
-              Self.version(of: current) == version else { return nil }
-        cache.setObject(image, forKey: key, cost: Self.cost(of: image))
+              Self.key(identifier, asset: current, edge: edge) == key else { return nil }
+        cache.setObject(image, forKey: key as NSString, cost: Self.cost(of: image))
         return image
     }
 
-    private static func version(of asset: PHAsset) -> String {
-        "\(asset.modificationDate?.timeIntervalSince1970 ?? 0):\(asset.pixelWidth)x\(asset.pixelHeight)"
+    nonisolated private static func firstImage(
+        _ id: String, edge: Int, access: PHAuthorizationStatus, request: PhotoImageRequest
+    ) async -> (String, UIImage)? {
+        guard request.pending, !Task.isCancelled,
+              let asset = await PhotoAssetLookup<PHAsset>.snapshots(for: [id])[id],
+              request.pending, !Task.isCancelled,
+              PHPhotoLibrary.authorizationStatus(for: .readWrite) == access else { return nil }
+        let key = key(id, asset: asset, edge: edge)
+        guard let image = await request.image(for: asset, edge: edge) else { return nil }
+        return (key, image)
+    }
+
+    nonisolated private static func key(_ id: String, asset: PHAsset, edge: Int) -> String {
+        let version = "\(asset.modificationDate?.timeIntervalSince1970 ?? 0):\(asset.pixelWidth)x\(asset.pixelHeight)"
+        return "photo-library:\(id):\(version):\(edge)"
     }
 
     private static func cost(of image: UIImage) -> Int {
@@ -239,6 +243,36 @@ final class PhotoImageRequest: @unchecked Sendable {
     private var completed = false
 
     var pending: Bool { lock.withLock { !completed } }
+
+    func image(
+        for asset: PHAsset, edge: Int, isolation: isolated (any Actor)? = #isolation
+    ) async -> UIImage? {
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = false
+        let manager = PHImageManager.default()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                self.install(continuation)
+                guard self.pending else { return }
+                let id = manager.requestImage(
+                    for: asset,
+                    targetSize: CGSize(width: edge, height: edge),
+                    contentMode: .aspectFit,
+                    options: options
+                ) { @Sendable image, info in
+                    guard info?[PHImageResultIsDegradedKey] as? Bool != true else { return }
+                    self.finish(image)
+                }
+                self.setRequestID(id) { requestID in
+                    Task { @MainActor in PHImageManager.default().cancelImageRequest(requestID) }
+                }
+            }
+        } onCancel: {
+            self.cancel()
+        }
+    }
 
     func install(_ continuation: CheckedContinuation<UIImage?, Never>) {
         lock.lock()
