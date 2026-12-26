@@ -45,6 +45,10 @@ pub fn searched(handle: &Handle, key: &str, term: &str) -> String {
 }
 
 pub fn searched_from(handle: &Handle, root: &wire::RoomShown, term: &str) -> String {
+    rendered(&results_from(handle, root, term))
+}
+
+fn results_from(handle: &Handle, root: &wire::RoomShown, term: &str) -> wire::RoomShown {
     let field = |shown: &wire::RoomShown| {
         shown
             .room
@@ -55,8 +59,12 @@ pub fn searched_from(handle: &Handle, root: &wire::RoomShown, term: &str) -> Str
             .clone()
     };
     let opened = last(send(handle, root, tap(&field(root))));
-    let input = field(&opened);
-    let mut shown = last(send(handle, &opened, text_change(&input, 1, term)));
+    let input = opened.room.as_ref().unwrap().search.as_ref().unwrap();
+    let mut shown = last(send(
+        handle,
+        &opened,
+        text_change(&input.selector_id, input.accepted_seq + 1, term),
+    ));
     for _ in 0..200 {
         let text = rendered(&shown);
         if text.contains("tile kind") || text.contains("row #search/hit") || text.contains("empty")
@@ -71,7 +79,7 @@ pub fn searched_from(handle: &Handle, root: &wire::RoomShown, term: &str) -> Str
             Ok(None) | Err(_) => break,
         }
     }
-    rendered(&shown)
+    shown
 }
 
 fn row_of<'a>(text: &'a str, title: &str) -> &'a str {
@@ -470,5 +478,87 @@ fn a_search_takes_the_filter_and_the_plus_away_in_every_app() {
             .filter(|line| line.trim_start().starts_with("key "))
             .collect();
         assert!(keys.is_empty(), "{key}: {keys:?}");
+    }
+}
+
+#[test]
+fn searching_an_app_sets_aside_list_filters_and_restores_them_on_close() {
+    for (app, create) in [
+        ("people", "person.add"),
+        ("notes", "note.create"),
+        ("docs", "document.create_text"),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = phone(dir.path(), "search-filters");
+        let ids = ["Quartz A", "Quartz B"].map(|title| {
+            let mut input = json!({"title": title});
+            if app == "notes" {
+                input["body"] = json!("Trip");
+            }
+            made(&handle, create, input)
+        });
+        command(
+            &handle,
+            "tag.add",
+            json!({"ids":ids,"label":"Skyloop"}),
+            "both",
+        );
+        let filter = if app == "docs" {
+            let tagged = command(
+                &handle,
+                "tag.add",
+                json!({"id":ids[0],"label":"Blue"}),
+                "one",
+            );
+            format!("label/{}", tagged["tag"].as_str().unwrap())
+        } else {
+            command(
+                &handle,
+                "flag.set",
+                json!({"ids":[ids[0]], "flag":"starred"}),
+                "one",
+            );
+            "filter/starred".to_owned()
+        };
+        let start = open(&handle, app);
+        let mut page = last(send(&handle, &start, tap(&filter)));
+        let menu = |page: &wire::RoomShown| {
+            page.room
+                .as_ref()
+                .unwrap()
+                .header
+                .as_ref()
+                .unwrap()
+                .filter
+                .clone()
+                .unwrap()
+        };
+        let original = menu(&page).chip.expect("the active list filter");
+        for query in ["Quartz", "#sky"] {
+            let results = results_from(&handle, &page, query);
+            let text = rendered(&results);
+            for id in &ids {
+                assert!(
+                    text.contains(&format!("search/hit/{id}")),
+                    "{app} {query}: {text}"
+                );
+            }
+            let active = menu(&results);
+            assert!(
+                !active.filtering && active.chip.is_none() && active.filters.is_none(),
+                "{app}: {text}"
+            );
+            assert!(
+                text.contains("Searching without list filters") && text.contains("#filter/select"),
+                "{text}"
+            );
+            page = last(send(&handle, &results, tap("search/close")));
+            assert_eq!(menu(&page).chip.as_ref(), Some(&original));
+            let text = rendered(&page);
+            assert!(
+                text.contains(&ids[0]) && !text.contains(&ids[1]),
+                "{app}: {text}"
+            );
+        }
     }
 }
