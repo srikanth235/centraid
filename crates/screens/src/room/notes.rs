@@ -952,15 +952,16 @@ impl RoomScreen for NotesList {
         let ids: Vec<String> = if term.is_empty() {
             rows.iter().map(|r| r.id.clone()).collect()
         } else {
-            b.ui.search_hits().iter().map(|r| r.id.clone()).collect()
+            search_view::selectable_ids(b.ui)
         };
+        let listed = ids.len();
         b.ui.list(ids);
 
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let filtered = only_starred || about_kind.is_some();
         let shown = if !term.is_empty() {
-            Some(b.ui.search_hits().len())
+            Some(listed)
         } else if let Some(kind) = about_kind {
             counted(b, &reads::ABOUT_KIND_COUNT, &Args::new().text("kind", kind))
         } else if only_starred {

@@ -866,7 +866,7 @@ impl RoomScreen for DocsList {
         let ids: Vec<String> = if term.is_empty() {
             rows.iter().map(|r| r.id.clone()).collect()
         } else {
-            b.ui.search_hits().iter().map(|r| r.id.clone()).collect()
+            search_view::selectable_ids(b.ui)
         };
         b.ui.list(ids);
 

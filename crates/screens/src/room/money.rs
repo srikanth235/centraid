@@ -1558,16 +1558,17 @@ impl RoomScreen for ActivityRoom {
                         .collect::<Vec<_>>()
                         .join(" · ")
                 };
+                let id = format!("section/activity/{day}");
                 let mut section = blocks::section(
                     &mut b.sel,
-                    &format!("section/activity/{day}"),
+                    &id,
                     &crate::kit::civil::heading(EN, &day, &today),
                 )
                 .style(wire::RoomSectionStyle::Day)
                 .count_label(&total)
                 .blocks(rows);
                 if index == last && answer.next.is_some() {
-                    section = section.next_page(&mut b.sel, "section/activity/next");
+                    section = section.next_page(&mut b.sel, &format!("{id}/next"));
                 }
                 sections.push(section.into_block());
             }

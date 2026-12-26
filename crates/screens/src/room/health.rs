@@ -2557,14 +2557,15 @@ impl RoomScreen for WorkoutsRoom {
                 .into_iter()
                 .enumerate()
                 .map(|(index, (month, rows))| {
+                    let id = format!("section/{month}");
                     let section = blocks::section(
                         &mut b.sel,
-                        &format!("section/{month}"),
+                        &id,
                         &crate::kit::civil::month_year(EN, &month),
                     )
                     .blocks(rows);
                     if index == last && page.next.is_some() {
-                        section.next_page(&mut b.sel, "section/workouts/next")
+                        section.next_page(&mut b.sel, &format!("{id}/next"))
                     } else {
                         section
                     }

@@ -77,22 +77,98 @@ fn a_page_is_handed_out_once_however_often_it_is_asked_for() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "paging-once");
     notes(&handle, 120);
-    let shown = open(&handle, "notes");
-    assert_eq!(count(&shown, "row #note/"), 50, "{}", rendered(&shown));
+    assert_three_pages_once(&handle, "notes", "row #note/");
+}
 
-    let asked = next_page(&shown).expect("more notes follow");
-    let second = last(send(&handle, &shown, tap(&asked)));
-    assert_eq!(count(&second, "row #note/"), 100);
-    let again = send_all(&handle, shown.instance, tap(&asked));
+#[test]
+fn a_workout_page_is_consumed_once_even_when_the_last_month_changes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "workouts-page-once");
+    for month in ["2026-10", "2026-11"] {
+        for minute in 0..60 {
+            let starts = format!("{month}-06T07:{minute:02}:00Z");
+            command(
+                &handle,
+                "workout.log",
+                json!({ "type": "run", "starts": starts, "moving_s": 30 }),
+                &starts,
+            );
+        }
+    }
+    assert_three_pages_once(&handle, "health/workouts", "row #row/");
+}
+
+pub fn assert_three_pages_once(handle: &Handle, key: &str, prefix: &str) {
+    let shown = open(handle, key);
+    assert_eq!(count(&shown, prefix), 50, "{}", rendered(&shown));
+
+    let asked = next_page(&shown).expect("more rows follow");
+    let second = last(send(handle, &shown, tap(&asked)));
+    assert_eq!(count(&second, prefix), 100);
+    let again = send_all(handle, shown.instance, tap(&asked));
     assert!(again.shown.is_empty(), "the same page is not read twice");
 
     let third = last(send(
-        &handle,
+        handle,
         &second,
         tap(&next_page(&second).expect("a last page")),
     ));
-    assert_eq!(count(&third, "row #note/"), 120);
+    assert_eq!(count(&third, prefix), 120);
     assert_eq!(next_page(&third), None);
+}
+
+#[test]
+fn search_pages_are_consumed_once_when_notebooks_give_way_to_notes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-search-kinds");
+    containers(&handle, "notebook", 10);
+    for index in 0..11 {
+        command(
+            &handle,
+            "note.create",
+            json!({ "title": format!("Walk {index}"), "body": "A quiet place" }),
+            &format!("walk-{index}"),
+        );
+    }
+    let results = |mut shown: wire::RoomShown, expected: usize| {
+        for _ in 0..200 {
+            if count(&shown, "row #search/hit/") == expected
+                && (expected == 11 || next_page(&shown).is_some())
+            {
+                return shown;
+            }
+            match handle.next_event(std::time::Duration::from_secs(10)) {
+                Ok(Some(wire::Event {
+                    kind: Some(wire::event::Kind::Room(next)),
+                })) if next.instance == shown.instance => shown = *next,
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => break,
+            }
+        }
+        panic!("missing search results: {}", rendered(&shown));
+    };
+    let root = open(&handle, "notes");
+    let field = last(send(&handle, &root, tap("band/search")));
+    let selector = &field
+        .room
+        .as_ref()
+        .and_then(|room| room.search.as_ref())
+        .expect("search field")
+        .selector_id;
+    let first = results(
+        last(send(&handle, &field, text_change(selector, 1, "place"))),
+        0,
+    );
+    let asked = next_page(&first).expect("notes follow the notebooks");
+    let second = results(last(send(&handle, &first, tap(&asked))), 10);
+    let stale = send_all(&handle, first.instance, tap(&asked));
+    assert!(
+        stale.shown.is_empty(),
+        "the old request reached another page"
+    );
+    let next = next_page(&second).expect("one note remains");
+    let last_page = results(last(send(&handle, &second, tap(&next))), 11);
+    assert_eq!(next_page(&last_page), None);
 }
 
 #[test]

@@ -230,6 +230,66 @@ fn searching_a_hash_tag_finds_the_notes_with_that_tag_and_a_heading_is_not_one()
 }
 
 #[test]
+fn select_all_in_search_only_selects_rows_with_a_selection_control() {
+    for (app, kind, create, input) in [
+        (
+            "people",
+            "list",
+            "person.add",
+            json!({ "title": "Harbour Ada" }),
+        ),
+        (
+            "notes",
+            "notebook",
+            "note.create",
+            json!({ "title": "Harbour walk", "body": "A quiet street" }),
+        ),
+        (
+            "docs",
+            "folder",
+            "document.create_text",
+            json!({ "title": "Harbour map.txt", "body_text": "Bayside", "media_type": "text/plain" }),
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = phone(dir.path(), "mixed-search-selection");
+        let container = made(
+            &handle,
+            "container.create",
+            json!({ "kind": kind, "title": "Harbour group" }),
+        );
+        let item = made(&handle, create, input);
+        let root = open(&handle, app);
+        let found = searched_from(&handle, &root, "harbour");
+        let row = format!("search/hit/{item}");
+        assert!(
+            found.contains(&format!("#search/container/{container}")),
+            "{found}"
+        );
+        assert!(
+            found.contains(&row) && found.contains("#filter/select"),
+            "{found}"
+        );
+
+        let selecting = last(send(&handle, &root, tap("filter/select")));
+        let controls = rendered(&selecting);
+        assert!(controls.contains("#selection/all"), "{controls}");
+        let selected = last(send(&handle, &selecting, tap("selection/all")));
+        let count = |shown: &wire::RoomShown| {
+            shown
+                .room
+                .as_ref()
+                .and_then(|room| room.selection.as_ref())
+                .expect("selection mode")
+                .count
+        };
+        assert_eq!(count(&selected), 1, "{app}: {}", rendered(&selected));
+        let cleared = last(send(&handle, &selected, tap(&row)));
+        assert_eq!(count(&cleared), 0, "{app}: {}", rendered(&cleared));
+    }
+}
+
+#[test]
 fn a_search_from_any_tab_of_an_app_finds_the_same_things_and_a_miss_says_so() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "tab-search");

@@ -227,13 +227,21 @@ pub fn page(
     Some(frame.ready(content).build())
 }
 
+// Containers have navigation links above the results and no selection controls.
+fn row_hits(ui: &Ui) -> impl Iterator<Item = &centraid_search::Target> {
+    ui.search_hits()
+        .iter()
+        .filter(|hit| !is_container(&hit.entity))
+}
+
+pub(super) fn selectable_ids(ui: &Ui) -> Vec<String> {
+    row_hits(ui).map(|hit| hit.id.clone()).collect()
+}
+
 /// An app's own results: each kind under its name, each row as the app's list draws it.
 pub fn rows(b: &mut Build<'_>, selecting: bool) -> Vec<wire::RoomBlock> {
     let mut by_kind = BTreeMap::new();
-    for target in b.ui.search_hits().iter().cloned() {
-        if is_container(&target.entity) {
-            continue;
-        }
+    for target in row_hits(b.ui).cloned() {
         by_kind
             .entry(target.entity.clone())
             .or_insert_with(Vec::new)
@@ -244,7 +252,7 @@ pub fn rows(b: &mut Build<'_>, selecting: bool) -> Vec<wire::RoomBlock> {
     if sections == 0 && more {
         return vec![
             blocks::section(&mut b.sel, "search/section/containers", "")
-                .next_page(&mut b.sel, "search/more")
+                .next_page(&mut b.sel, "search/section/containers/more")
                 .into_block(),
         ];
     }
@@ -289,10 +297,10 @@ pub fn rows(b: &mut Build<'_>, selecting: bool) -> Vec<wire::RoomBlock> {
                     blocks::block(wire::room_block::Kind::Row(Box::new(row)))
                 })
                 .collect::<Vec<_>>();
-            let section = blocks::section(&mut b.sel, &format!("search/section/{kind}"), &heading)
-                .blocks(rows);
+            let id = format!("search/section/{kind}");
+            let section = blocks::section(&mut b.sel, &id, &heading).blocks(rows);
             let section = if index + 1 == sections && more {
-                section.next_page(&mut b.sel, "search/more")
+                section.next_page(&mut b.sel, &format!("{id}/more"))
             } else {
                 section
             };

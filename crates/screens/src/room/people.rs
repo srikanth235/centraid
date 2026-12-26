@@ -1505,11 +1505,7 @@ impl RoomScreen for PeopleList {
                     .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
             }
-            let ids =
-                b.ui.search_hits()
-                    .iter()
-                    .map(|hit| hit.id.clone())
-                    .collect();
+            let ids = search_view::selectable_ids(b.ui);
             let frame = people_selection(b, frame, ids);
             let mut results = search_view::rows(b, b.ui.selecting());
             if results.is_empty()
