@@ -1425,7 +1425,7 @@ impl RoomScreen for LibraryPage {
         let count_line = if let Some(sentence) = restore_line.filter(|_| !selecting) {
             sentence
         } else if let Some(coming) = (!selecting && term.is_empty() && !only_starred)
-            .then(|| super::shell::photos_coming(b.door))
+            .then(|| super::shell::photos_coming(b))
             .flatten()
         {
             coming
