@@ -6,6 +6,7 @@ catalog! {
     plain tab_vitals = ("Vitals", "Vitals");
     plain tab_trends = ("Trends", "Trends");
     plain partial_read = ("{day} · Some {store} data may be missing.", "{day} · Some {store} data may be missing.");
+    plain saved_totals = ("Some saved totals may be out of date.", "Some saved totals may be out of date.");
     plain review_access = ("Review access", "Review access");
     plain review_apple = ("In Health, tap your profile, Apps and Services, then Centraid. Missing data can also mean nothing was recorded.", "In Health, tap your profile, Apps and Services, then Centraid. Missing data can also mean nothing was recorded.");
     plain review_connect = ("In Health Connect, open App permissions and choose Centraid to review what it can read.", "In Health Connect, open App permissions and choose Centraid to review what it can read.");

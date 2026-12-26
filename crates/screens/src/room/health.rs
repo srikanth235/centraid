@@ -552,13 +552,34 @@ impl RoomScreen for ExportChoiceRoom {
 struct SummaryRoom;
 
 fn review_access(b: &mut Build<'_>) -> wire::RoomBlock {
-    blocks::action_stack(vec![blocks::action(
+    blocks::action_stack(vec![review_action(b)])
+}
+
+fn review_action(b: &mut Build<'_>) -> wire::RoomAction {
+    blocks::action(
         &mut b.sel,
         "health/access",
         &words::review_access(EN),
         "",
         Handler::Open("follow/store/health".to_owned()),
-    )])
+    )
+}
+
+fn saved_totals_notice(b: &mut Build<'_>) -> Option<wire::RoomBlock> {
+    b.watch(&[super::follow::WATCH]);
+    let status = super::follow::status(b.door, "health").unwrap_or_default();
+    if status.enrolled && !status.limited && !super::follow::uncertain(&status) {
+        return None;
+    }
+    let can_review = status.enrolled
+        && matches!(
+            wire::FollowGrant::try_from(status.blocked),
+            Ok(wire::FollowGrant::Unspecified | wire::FollowGrant::Refused)
+        );
+    Some(blocks::line(
+        &words::saved_totals(EN),
+        can_review.then(|| review_action(b)),
+    ))
 }
 
 fn read_caption(status: &wire::FollowStatus, door: &dyn Door, day: &str) -> String {
@@ -642,7 +663,11 @@ impl RoomScreen for SummaryRoom {
         for metric in SUMMARY_METRICS {
             match metric_days(b, &owner, metric, &shift_day(&day, -60), &day) {
                 Ok(rows) => {
-                    series.insert(metric, rows);
+                    let days = rows
+                        .into_iter()
+                        .map(|row| (row.day, row.value, row.unit))
+                        .collect();
+                    series.insert(metric, days);
                 }
                 Err(refused) => return summary_failed(b, &refused.0),
             }
@@ -764,7 +789,7 @@ fn metric_days(
     metric: &str,
     from: &str,
     to: &str,
-) -> Result<Vec<(String, f64, String)>, super::door::Refused> {
+) -> Result<Vec<reads::DayTotalRow>, super::door::Refused> {
     let answer = b.run(
         &reads::METRIC_TREND,
         &Args::new()
@@ -773,11 +798,7 @@ fn metric_days(
             .day("from_day", from)
             .day("to_day", to),
     )?;
-    Ok(answer
-        .rows
-        .into_iter()
-        .map(|row| (row.day, row.value, row.unit))
-        .collect())
+    Ok(answer.rows)
 }
 
 /// The newest reading of each vital the person has any of, with the phone's day of it.
@@ -1384,7 +1405,7 @@ impl RoomScreen for TrendsRoom {
         let mut compared = false;
         for metric in SUMMARY_METRICS {
             let unit = match metric_days(b, &owner, metric, &shift_day(&today, -6), &today) {
-                Ok(rows) => rows.first().map(|(_, _, u)| u.clone()),
+                Ok(rows) => rows.first().map(|row| row.unit.clone()),
                 Err(_) => continue,
             };
             let last = last_finished(metric, &today);
@@ -1724,12 +1745,12 @@ impl RoomScreen for MetricRoom {
                     .build();
             }
         };
-        let unit = rows.first().map(|(_, _, u)| u.clone()).unwrap_or_default();
+        let unit = rows.first().map(|row| row.unit.clone()).unwrap_or_default();
         let typical = reads::typical_range(
             &today,
             &rows
                 .iter()
-                .map(|(d, v, _)| (d.clone(), *v))
+                .map(|row| (row.day.clone(), row.value))
                 .collect::<Vec<_>>(),
         );
         let range_choice = blocks::choice_block(blocks::choice(
@@ -1746,10 +1767,9 @@ impl RoomScreen for MetricRoom {
         ));
 
         let last = last_finished(&metric, &today);
-        let so_far = rows
-            .iter()
-            .find(|(day, _, _)| *day == today && last < today)
-            .map(|(_, value, _)| *value);
+        let current = rows.iter().find(|row| row.day == today && last < today);
+        let so_far = current.map(|row| row.value);
+        let mut includes_store = current.is_some_and(|row| row.from_store);
         let mut bars = Vec::new();
         let mut total = 0.0;
         let mut days = 0_i64;
@@ -1785,6 +1805,7 @@ impl RoomScreen for MetricRoom {
                     }
                 };
                 let value = if let Some(span) = span.filter(|span| span.days > 0) {
+                    includes_store |= span.includes_store;
                     total += span.total;
                     days += span.days;
                     span.total / span.days as f64
@@ -1822,11 +1843,11 @@ impl RoomScreen for MetricRoom {
                     })
                     .collect()
             };
-            for (day, value, row_unit) in
-                rows.iter().filter(|(d, _, _)| d.as_str() >= first.as_str())
-            {
+            for row in rows.iter().filter(|row| row.day >= first) {
+                includes_store |= row.from_store;
+                let day = &row.day;
                 if *day <= last {
-                    total += value;
+                    total += row.value;
                     days += 1;
                 }
                 bars.push(Bar {
@@ -1834,8 +1855,8 @@ impl RoomScreen for MetricRoom {
                     x: crate::kit::civil::epoch_day_of(day)
                         .zip(crate::kit::civil::epoch_day_of(&first))
                         .map_or(0.0, |(d, f)| (d - f) as f64),
-                    value: *value,
-                    unit: row_unit.clone(),
+                    value: row.value,
+                    unit: row.unit.clone(),
                     x_label: crate::kit::civil::weekday_short(EN, day),
                     when: crate::kit::civil::short(EN, day, &today),
                 });
@@ -1851,6 +1872,9 @@ impl RoomScreen for MetricRoom {
                 None,
             ));
             return frame.ready(content).build();
+        }
+        if includes_store {
+            content.extend(saved_totals_notice(b));
         }
         let average = (days > 0).then(|| total / days as f64);
         let shown_value = average.or(so_far).unwrap_or_default();

@@ -14,6 +14,8 @@ pub struct DayTotalRow {
     pub value: f64,
     pub origin_id: Option<String>,
     pub stated: Option<f64>,
+    /// True only when the displayed figure comes from the store, not a manual override.
+    pub from_store: bool,
     pub unit: String,
 }
 
@@ -25,6 +27,7 @@ impl DayTotalRow {
             value: row.get("value")?,
             origin_id: opt_id(row, "origin_id")?,
             stated: row.get("stated")?,
+            from_store: row.get("from_store")?,
             unit: row.get("unit")?,
         })
     }
@@ -267,7 +270,8 @@ pub const DAY_TOTALS: Read<DayTotalRow> = read(
     ReadDecl {
         name: "health.day_totals",
         shape: Shape::BoundedChild,
-        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value AS stated, hm.unit \
+        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value AS stated, hm.unit, \
+                     m.manual_value IS NULL AND m.stated_value IS NOT NULL AS from_store \
               FROM measurement m JOIN health_metric hm ON hm.code = m.metric \
               WHERE m.person_id = :person AND m.day = :day \
               ORDER BY m.metric ASC LIMIT 21",
@@ -284,7 +288,8 @@ pub const METRIC_TREND: Read<DayTotalRow> = read(
     ReadDecl {
         name: "health.metric_trend",
         shape: Shape::BoundedChild,
-        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value AS stated, hm.unit \
+        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value AS stated, hm.unit, \
+                     m.manual_value IS NULL AND m.stated_value IS NOT NULL AS from_store \
               FROM measurement m INDEXED BY measurement_by_metric \
               JOIN health_metric hm ON hm.code = m.metric \
               WHERE m.metric = :metric AND m.person_id = :person \
@@ -309,13 +314,16 @@ pub const METRIC_TREND: Read<DayTotalRow> = read(
 pub struct MetricSpan {
     pub total: f64,
     pub days: i64,
+    /// At least one day's figure depends on the store.
+    pub includes_store: bool,
 }
 
 pub const METRIC_SPAN: Read<MetricSpan> = read(
     ReadDecl {
         name: "health.metric_span",
         shape: Shape::Aggregate,
-        sql: "SELECT coalesce(sum(m.value), 0.0) AS total, count(*) AS days \
+        sql: "SELECT coalesce(sum(m.value), 0.0) AS total, count(*) AS days, \
+                     coalesce(max(m.manual_value IS NULL AND m.stated_value IS NOT NULL), 0) AS includes_store \
               FROM measurement m INDEXED BY measurement_by_metric \
               WHERE m.metric = :metric AND m.person_id = :person \
                 AND m.day >= :from_day AND m.day <= :to_day",
@@ -334,6 +342,7 @@ pub const METRIC_SPAN: Read<MetricSpan> = read(
         Ok(MetricSpan {
             total: row.get("total")?,
             days: row.get("days")?,
+            includes_store: row.get("includes_store")?,
         })
     },
 );

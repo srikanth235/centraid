@@ -456,3 +456,69 @@ fn a_new_reading_is_for_the_measurement_in_view_and_is_shown_after_it() {
         "{page}"
     );
 }
+
+#[test]
+fn only_visible_store_totals_carry_the_freshness_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "stored-figures");
+    let page = |period: &str| {
+        let shown = open(&handle, "health/metric/steps", true);
+        text(&first(change_option(
+            &handle,
+            shown.instance,
+            "range",
+            period,
+        )))
+    };
+    let notice = "Some saved totals may be out of date.";
+    assert!(!page("week").contains(notice));
+    command(
+        &handle,
+        "measurement.record",
+        json!({
+            "origin":{"system":"health","ref":"health:primary","device_id":"phone","cursor":"first"},
+            "days":[{"day":day_before(90),"metric":"steps","value":300}]
+        }),
+        "old",
+    );
+    figure(&handle, "steps", 0, 200.0);
+    for period in ["week", "month"] {
+        assert!(!page(period).contains(notice));
+    }
+    for period in ["six_months", "year"] {
+        let shown = page(period);
+        assert!(
+            shown.contains("500 steps") && shown.contains(notice),
+            "{shown}"
+        );
+        assert!(!shown.contains("#health/access"));
+    }
+    for value in [200, 600] {
+        command(
+            &handle,
+            "measurement.record",
+            json!({
+                "origin":{"system":"health","ref":"health:primary","device_id":"phone"},
+                "days":[{"day":TODAY,"metric":"steps","value":value}]
+            }),
+            &format!("source-{value}"),
+        );
+        let shown = page("week");
+        assert!(
+            shown.contains("200 steps") && !shown.contains(notice),
+            "{shown}"
+        );
+    }
+    command(
+        &handle,
+        "measurement.clear",
+        json!({"id":format!("{TODAY}:steps")}),
+        "manual-clear",
+    );
+    let shown = page("week");
+    assert!(
+        shown.contains("600 steps") && shown.contains(notice),
+        "{shown}"
+    );
+    assert!(!shown.contains("#health/access"));
+}

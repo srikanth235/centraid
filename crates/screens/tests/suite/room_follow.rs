@@ -1777,3 +1777,116 @@ fn a_refused_store_reads_access_off_on_the_connect_pages_too() {
         assert!(!drawn.contains("Connect Apple Health"), "{page}: {drawn}");
     }
 }
+
+#[test]
+fn an_empty_limited_health_pass_keeps_and_qualifies_stored_totals() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("health");
+    shell.tap("Connect Apple Health");
+    shell.tap_id("connect/primary");
+    let pass = |cursor: &str, days: serde_json::Value| {
+        json!({
+            "workouts":{"origin":{"ref":"healthkit","label":"Health","cursor":cursor},"records":[],"complete":false,"gone":[]},
+            "readings":{"origin":{"ref":"healthkit-readings","label":"Health"},"records":[],"complete":false},
+            "totals":{"origin":{"system":"health","ref":"healthkit","cursor":cursor},"days":days}
+        })
+    };
+    for (turn, value) in [Some(300), Some(200), None].into_iter().enumerate() {
+        if turn > 0 {
+            shell.verb(wire::FollowVerb::Trigger, "health");
+        }
+        let ask = shell.pump().remove(0);
+        let days = value.map_or_else(
+            || json!([]),
+            |n| {
+                json!([
+                    {"day":"2026-11-25","metric":"steps","value":n},
+                    {"day":"2026-11-26","metric":"steps","value":n}
+                ])
+            },
+        );
+        let reply = shell.answer(
+            &ask,
+            wire::FollowGrant::Limited,
+            pass(&format!("cursor-{turn}"), days),
+        );
+        assert!(!reply.declined);
+        shell.pump();
+        let total = if turn == 0 { 600 } else { 400 };
+        let shown = open_text(&handle, "health/metric/steps");
+        assert!(shown.contains(&format!("{total} steps")), "{shown}");
+    }
+    assert_eq!(shell.permission_asks, 1);
+    handle.close();
+    handle.close_file().unwrap();
+    drop(handle);
+    let handle = opened(dir.path());
+    let page = open_text(&handle, "health/metric/steps");
+    assert!(page.contains("400 steps"), "{page}");
+    assert!(
+        page.contains("Some saved totals may be out of date."),
+        "{page}"
+    );
+    assert!(page.contains("#health/access"));
+    let mut shell = Shell::new(&handle);
+    shell.open("health/metric/steps");
+    shell.tap_id("health/access");
+    assert!(shell.rendered().contains("follow/store/health"));
+    assert!(shell.pump().is_empty());
+    assert_eq!(shell.permission_asks, 0);
+}
+
+#[test]
+fn a_metric_follows_access_changes_without_asking_for_another_read() {
+    use wire::FollowGrant as Grant;
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("health");
+    shell.tap("Connect Apple Health");
+    shell.tap_id("connect/primary");
+    let ask = shell.pump().remove(0);
+    let snapshot = json!({
+        "totals": {
+            "origin": {"system": "health", "ref": "health:primary", "cursor":"first"},
+            "days": [{"day":"2026-11-26","metric":"steps","value":125}]
+        }
+    });
+    assert!(!shell.answer(&ask, Grant::Granted, snapshot).declined);
+    shell.pump();
+    shell.open("health/metric/steps");
+    let check = |shell: &Shell<'_>, notice: bool, review: bool| {
+        let text = shell.rendered();
+        assert!(text.contains("125 steps"), "{text}");
+        assert_eq!(
+            text.contains("Some saved totals may be out of date."),
+            notice,
+            "{text}"
+        );
+        assert_eq!(text.contains("#health/access"), review, "{text}");
+    };
+    check(&shell, false, false);
+    for (grant, notice, review) in [
+        (Grant::Limited, true, true),
+        (Grant::Granted, false, false),
+        (Grant::Refused, true, true),
+        (Grant::Restricted, true, false),
+    ] {
+        observe(&shell, "health", grant);
+        assert!(shell.pump().is_empty());
+        check(&shell, notice, review);
+    }
+    observe(&shell, "health", Grant::Granted);
+    let retry = shell.pump().remove(0);
+    assert!(!read_of(&retry).ask_permission);
+    shell.answer(&retry, Grant::Unavailable, serde_json::Value::Null);
+    shell.pump();
+    check(&shell, true, false);
+    shell.verb(wire::FollowVerb::Stop, "health");
+    shell.pump();
+    shell.open("health/metric/steps");
+    check(&shell, true, false);
+    assert_eq!(shell.permission_asks, 1);
+}
