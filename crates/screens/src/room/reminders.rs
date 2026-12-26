@@ -1202,7 +1202,7 @@ impl RoomScreen for SmartListPage {
                 let row = new_row(&mut b.sel, "today/new", CAPTURE_OPEN);
                 join(b, &mut content, row);
             }
-            if more {
+            if more && !self.capturing {
                 if let Some(wire::room_block::Kind::Section(section)) =
                     content.last_mut().and_then(|block| block.kind.as_mut())
                 {
@@ -1233,7 +1233,7 @@ impl RoomScreen for SmartListPage {
                 })
                 .collect();
             let mut section = blocks::section(&mut b.sel, "section/tasks", "").blocks(rows);
-            if tasks_more {
+            if tasks_more && !self.capturing {
                 section = section.next_page(&mut b.sel, "tasks/more");
             } else if self.landing().is_some() && !self.capturing {
                 section = section.block(new_row(&mut b.sel, "tasks/new", CAPTURE_OPEN));
@@ -1380,7 +1380,7 @@ impl RoomScreen for InboxList {
             ));
         } else if !rows.is_empty() {
             let mut section = blocks::section(&mut b.sel, "section/inbox", "").blocks(rows);
-            if answer.next.is_some() {
+            if answer.next.is_some() && !self.capturing {
                 section = section.next_page(&mut b.sel, "inbox/more");
             } else if !self.capturing {
                 section = section.block(new_row(&mut b.sel, "inbox/new", CAPTURE_OPEN));
@@ -1905,7 +1905,7 @@ impl RoomScreen for TaskListDetail {
         }
         if !loose.is_empty() || more_tasks {
             let mut section = blocks::section(&mut b.sel, "section/list-tasks", "").blocks(loose);
-            if more_tasks {
+            if more_tasks && !self.capturing {
                 section = section.next_page(&mut b.sel, "list-tasks/more");
             }
             content.push(section.into_block());

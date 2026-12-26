@@ -568,3 +568,58 @@ fn today_stops_before_unrelated_future_dates_and_finds_planned_work_in_its_own_z
         }
     }
 }
+
+#[test]
+fn automatic_paging_never_inserts_a_batch_above_an_open_quick_entry() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "quick-rows");
+    let list = command(
+        &handle,
+        "container.create",
+        json!({"kind":"task_list","title":"Books"}),
+        "books",
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for i in 0..61 {
+        let title = format!("Borrow {i:03}");
+        command(
+            &handle,
+            "task.add",
+            json!({"title":title,"due":"2026-11-26"}),
+            &title,
+        );
+        command(
+            &handle,
+            "task.add",
+            json!({"title":title,"parent_id":list}),
+            &format!("list-{i}"),
+        );
+    }
+    for key in [
+        "reminders/inbox/new",
+        "reminders/inbox",
+        "reminders/smart/today",
+        &format!("reminders/list/{list}"),
+    ] {
+        let first = open(&handle, key);
+        let editing = if key == "reminders/inbox/new" {
+            first
+        } else {
+            assert!(next_page(&first).is_some(), "{key}");
+            last(send(&handle, &first, tap("key/add")))
+        };
+        assert!(rendered(&editing).contains("field/quick"), "{key}");
+        assert_eq!(
+            next_page(&editing),
+            None,
+            "{key}: automatic paging can move the focused form"
+        );
+        let done = last(send(&handle, &editing, tap("key/done")));
+        let next = next_page(&done).unwrap_or_else(|| panic!("{key} must page again after Done"));
+        let end = last(send(&handle, &done, tap(&next)));
+        assert!(rendered(&end).contains("Borrow 060"), "{key}");
+        assert!(next_page(&end).is_none(), "{key}");
+    }
+}
