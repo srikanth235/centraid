@@ -748,6 +748,9 @@ fn listed(
     let photos = gallery.list(b, scope)?;
     let shown = &photos.ids[..photos.ids.len().min(loaded)];
     let tiles = gallery::tiles(b, shown)?;
+    if selecting {
+        b.ui.list(tiles.iter().map(|tile| tile.id.clone()));
+    }
     let next = if shown.len() < photos.ids.len() {
         b.sel.next_page("grid/more", "grid")
     } else {

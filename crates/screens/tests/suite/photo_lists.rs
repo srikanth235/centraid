@@ -145,6 +145,15 @@ fn turned_to(handle: &Handle, shown: &wire::RoomShown, index: u32) -> wire::Room
     ))
 }
 
+fn selection_count(shown: &wire::RoomShown) -> u32 {
+    shown
+        .room
+        .as_ref()
+        .and_then(|room| room.selection.as_ref())
+        .expect("select mode")
+        .count
+}
+
 #[test]
 fn library_drags_only_change_shown_tiles_and_keep_live_picks_across_windows() {
     use centraid_domain::apps::photos::{LIBRARY_WINDOW, TILES_AT_ONCE};
@@ -173,14 +182,6 @@ fn library_drags_only_change_shown_tiles_and_keep_live_picks_across_windows() {
         })
     };
     let run = |photo_ids, picked| PhotoRun(wire::RoomPhotoRunPicked { photo_ids, picked });
-    let count = |shown: &wire::RoomShown| {
-        shown
-            .room
-            .as_ref()
-            .and_then(|room| room.selection.as_ref())
-            .expect("select mode")
-            .count
-    };
     let library = open(&handle, "photos");
     let newest = event(&library, "photo-grid-scrub", scrub(1));
     let shown = tiles(&newest);
@@ -193,18 +194,18 @@ fn library_drags_only_change_shown_tiles_and_keep_live_picks_across_windows() {
     let selected = u32::try_from(picks.len()).expect("selection fits");
     let idle = event(&newest, "photo-grid-run", run(picks.clone(), true));
     let selecting = last(send(&handle, &idle, tap("header/select")));
-    assert_eq!(count(&selecting), 0);
+    assert_eq!(selection_count(&selecting), 0);
     let mut mixed = picks.clone();
     mixed.push(outside.clone());
     let picked = event(&selecting, "photo-grid-run", run(mixed, true));
-    assert_eq!(count(&picked), selected);
+    assert_eq!(selection_count(&picked), selected);
     let older = event(&picked, "photo-grid-scrub", scrub(u32::MAX));
     let visible = tiles(&older);
     assert!(visible.contains(outside));
     assert!(picks.iter().all(|id| !visible.contains(id)));
-    assert_eq!(count(&older), selected);
+    assert_eq!(selection_count(&older), selected);
     let stale = event(&older, "photo-grid-run", run(picks.clone(), false));
-    assert_eq!(count(&stale), selected);
+    assert_eq!(selection_count(&stale), selected);
     command(
         &handle,
         "flag.set",
@@ -218,11 +219,11 @@ fn library_drags_only_change_shown_tiles_and_keep_live_picks_across_windows() {
         "trash",
     );
     let updated = event(&stale, "photo-grid-scrub", scrub(u32::MAX));
-    assert_eq!(count(&updated), selected - 2);
+    assert_eq!(selection_count(&updated), selected - 2);
     let back = event(&updated, "photo-grid-scrub", scrub(1));
-    assert_eq!(count(&back), selected - 2);
+    assert_eq!(selection_count(&back), selected - 2);
     let unpicked = event(&back, "photo-grid-run", run(picks[2..].to_vec(), false));
-    assert_eq!(count(&unpicked), 0);
+    assert_eq!(selection_count(&unpicked), 0);
 }
 
 #[test]
@@ -707,4 +708,40 @@ fn an_empty_library_has_nothing_to_filter_or_select_and_one_way_to_add_a_photo()
     assert_eq!(said(&added), ("“Old map” added".to_owned(), true));
     assert_eq!(tiles(&added).len(), 1);
     assert!(rendered(&added).contains("header/select"));
+}
+
+#[test]
+fn select_all_in_an_album_uses_loaded_tiles_and_retains_picks_when_paging() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "album-select-all");
+    let album = made(
+        &handle,
+        "container.create",
+        json!({ "kind": "album", "title": "Walking" }),
+        "album",
+    );
+    photo(&handle, "Outside the album", TAKEN[0], json!({}));
+    for n in 0..51 {
+        let id = photo(&handle, &format!("Walk {n}"), TAKEN[0], json!({}));
+        command(
+            &handle,
+            "edge.add",
+            json!({ "from": album, "rel": "contains", "to": id }),
+            &format!("in-{id}"),
+        );
+    }
+    let page = open(&handle, &format!("photos/album/{album}"));
+    let selecting = last(send(&handle, &page, tap("header/select")));
+    let first = format!("tile/{}", tiles(&selecting)[0]);
+    let one = last(send(&handle, &selecting, tap(&first)));
+    assert_eq!(selection_count(&one), 1);
+    let all = last(send(&handle, &one, tap("selection/all")));
+    assert_eq!(selection_count(&all), 50);
+    let next = super::paging::next_page(&all).expect("one more photo");
+    let loaded = last(send(&handle, &all, tap(&next)));
+    assert_eq!(selection_count(&loaded), 50);
+    let all = last(send(&handle, &loaded, tap("selection/all")));
+    assert_eq!(selection_count(&all), 51);
+    let fewer = last(send(&handle, &all, tap(&first)));
+    assert_eq!(selection_count(&fewer), 50);
 }
