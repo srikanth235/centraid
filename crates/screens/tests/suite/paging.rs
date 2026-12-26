@@ -440,12 +440,26 @@ fn today_and_calendar_reach_the_last_reminder_through_filters_and_completion() {
     let rows = "row #task/";
     assert_three_pages_once(&handle, today, rows);
     assert_three_pages_once(&handle, "calendar/reminders", rows);
+    let subtitle = |page: &wire::RoomShown| {
+        page.room
+            .as_ref()
+            .expect("room")
+            .header
+            .as_ref()
+            .expect("header")
+            .subtitle
+            .clone()
+    };
     let page = open(&handle, today);
+    assert!(subtitle(&page).ends_with("50+ to do"));
     let page = last(send(
         &handle,
         &page,
         tap(&next_page(&page).expect("second page")),
     ));
+    assert!(subtitle(&page).ends_with("100+ to do"));
+    let (full, _) = to_the_end(&handle, page.clone());
+    assert!(subtitle(&full).ends_with("120 to do"));
     let text = rendered(&page);
     let last_id = ids
         .iter()
@@ -470,10 +484,12 @@ fn today_and_calendar_reach_the_last_reminder_through_filters_and_completion() {
         tap("reminders-filter-show-starred"),
     ));
     assert_eq!(count(&stars, rows), 0);
+    assert!(!subtitle(&stars).contains("to do"));
     let sparse_calendar = open(&handle, "calendar/reminders");
     let (calendar_end, asked) = to_the_end(&handle, sparse_calendar);
     assert_eq!(asked, 2);
     assert_eq!(count(&calendar_end, rows), 1);
+    assert!(subtitle(&calendar_end).ends_with("1 to do"));
     assert!(rendered(&calendar_end).contains(last_id));
     let stars = open(&handle, today);
     let (last_page, asked) = to_the_end(&handle, stars);
@@ -497,8 +513,10 @@ fn today_and_calendar_reach_the_last_reminder_through_filters_and_completion() {
         &first,
         tap("reminders-filter-show-completed"),
     ));
+    assert!(subtitle(&completed).ends_with("50+ done"));
     let (end, _) = to_the_end(&handle, completed);
     assert_eq!(count(&end, rows), 120);
+    assert!(subtitle(&end).ends_with("120 done"));
     assert!(rendered(&end).contains(last_id));
 }
 

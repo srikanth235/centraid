@@ -1097,11 +1097,16 @@ impl RoomScreen for SmartListPage {
                         .collect()
                 })
                 .unwrap_or_default();
+            let matches =
+                |task: &&reads::TaskSummary| !today_view.starred || task.starred_at.is_some();
+            filtered.retain(matches);
+            let open_count = filtered.len() as u64;
+            let done_count = done_today.iter().filter(matches).count() as u64;
+            let more = tasks_more || (today_view.completed && more_done);
             view::sort(&mut filtered, today_view.sort);
             if today_view.completed {
-                filtered.extend(done_today.iter());
+                filtered.extend(done_today.iter().filter(matches));
             }
-            filtered.retain(|task| !today_view.starred || task.starred_at.is_some());
             let marks = marks_of(b, &filtered);
             let mut groups: [Vec<wire::RoomBlock>; 5] = Default::default();
             for task in &filtered {
@@ -1142,20 +1147,25 @@ impl RoomScreen for SmartListPage {
                 );
                 groups[group].push(row);
             }
-            subtitle = format!(
-                "{} · {}",
-                crate::kit::civil::long(EN, &today, &today),
-                words::to_do(EN, tasks.len() as u64)
-            );
-            if !done_today.is_empty() {
-                subtitle = format!(
-                    "{subtitle} · {}",
-                    words::done_count(EN, done_today.len() as u64)
-                );
+            let mut parts = vec![civil::long(EN, &today, &today)];
+            if open_count > 0 || !more {
+                parts.push(if tasks_more {
+                    words::more_to_do(EN, open_count)
+                } else {
+                    words::to_do(EN, open_count)
+                });
             }
+            if done_count > 0 {
+                parts.push(if more_done {
+                    words::more_done(EN, done_count)
+                } else {
+                    words::done_count(EN, done_count)
+                });
+            }
+            subtitle = parts.join(" · ");
             let [head, morning, afternoon, tonight, overdue] = groups;
             if !overdue.is_empty() {
-                let count = overdue.len().to_string();
+                let count = super::link_picker::counted(overdue.len(), tasks_more);
                 let mut section =
                     blocks::section(&mut b.sel, "section/overdue", &words::section_overdue(EN))
                         .count_label(&count)
@@ -1176,7 +1186,7 @@ impl RoomScreen for SmartListPage {
                 if rows.is_empty() {
                     continue;
                 }
-                let count = rows.len().to_string();
+                let count = super::link_picker::counted(rows.len(), more);
                 content.push(
                     blocks::section(
                         &mut b.sel,
@@ -1192,7 +1202,7 @@ impl RoomScreen for SmartListPage {
                 let row = new_row(&mut b.sel, "today/new", CAPTURE_OPEN);
                 join(b, &mut content, row);
             }
-            if tasks_more || (today_view.completed && more_done) {
+            if more {
                 if let Some(wire::room_block::Kind::Section(section)) =
                     content.last_mut().and_then(|block| block.kind.as_mut())
                 {
