@@ -107,21 +107,26 @@ pub(super) fn smart_day(door: &dyn Door, today: &str) -> Args {
         .unwrap_or_default()
 }
 
-/// What was completed today, from the newest completions (one page): Today's "· N done".
-fn done_today(b: &mut Build<'_>, today: &str) -> Vec<reads::TaskSummary> {
-    let Ok(answer) = b.run(&reads::COMPLETED, &Args::new()) else {
-        return Vec::new();
-    };
-    answer
+fn done_today(
+    b: &mut Build<'_>,
+    today: &str,
+    loaded: usize,
+) -> Result<(Vec<reads::TaskSummary>, bool), super::door::Refused> {
+    let answer = b.reload(&reads::COMPLETED, &Args::new(), loaded)?;
+    let mut more = answer.next.is_some();
+    let rows = answer
         .rows
         .into_iter()
         .filter(|task| {
-            task.done_at
-                .as_deref()
-                .and_then(|at| b.door.wall_time(at))
-                .is_some_and(|wall| wall.get(..10) == Some(today))
+            let day = task.done_at.as_deref().and_then(|at| b.door.wall_time(at));
+            let day = day.as_deref().and_then(|wall| wall.get(..10));
+            if day.is_some_and(|date| date < today) {
+                more = false;
+            }
+            day == Some(today)
         })
-        .collect()
+        .collect();
+    Ok((rows, more))
 }
 
 /// The due's local clock time as `HH:MM`, empty for a date-only due. Always 24-hour: rows group and
@@ -1042,10 +1047,17 @@ impl RoomScreen for SmartListPage {
         let mut subtitle = String::new();
         let mut funnel = None;
         let mut today_shown = None;
-        let done_today = if smart == "today" {
-            done_today(b, &today)
+        let (done_today, more_done) = if smart == "today" {
+            match done_today(b, &today, self.loaded) {
+                Ok(done) => done,
+                Err(err) => {
+                    return page
+                        .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                        .build();
+                }
+            }
         } else {
-            Vec::new()
+            (Vec::new(), false)
         };
         if filtered.is_empty() && !tasks_more && done_today.is_empty() && !self.capturing {
             let body = match smart.as_str() {
@@ -1171,6 +1183,19 @@ impl RoomScreen for SmartListPage {
             if !self.capturing && !self.from_calendar {
                 let row = new_row(&mut b.sel, "today/new", CAPTURE_OPEN);
                 join(b, &mut content, row);
+            }
+            if tasks_more || (today_view.completed && more_done) {
+                if let Some(wire::room_block::Kind::Section(section)) =
+                    content.last_mut().and_then(|block| block.kind.as_mut())
+                {
+                    section.next_page_selector_id = b.sel.next_page("tasks/more", "section/tasks");
+                } else {
+                    content.push(
+                        blocks::section(&mut b.sel, "section/tasks", "")
+                            .next_page(&mut b.sel, "tasks/more")
+                            .into_block(),
+                    );
+                }
             }
             funnel = Some(view::funnel(&mut b.sel, today_view, TODAY_VIEW));
             today_shown = Some(today_view);

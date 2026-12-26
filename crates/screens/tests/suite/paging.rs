@@ -417,3 +417,87 @@ fn notes_can_page_past_a_section_made_entirely_of_stars() {
     );
     assert_three_pages_once(&handle, "notes", "row #starred/");
 }
+
+#[test]
+fn today_and_calendar_reach_the_last_reminder_through_filters_and_completion() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-today");
+    let ids: Vec<_> = (0..120)
+        .map(|i| {
+            let key = format!("Work {i:03}");
+            command(
+                &handle,
+                "task.add",
+                json!({"title":key, "due":"2026-11-26"}),
+                &key,
+            )["id"]
+                .as_str()
+                .expect("task")
+                .to_owned()
+        })
+        .collect();
+    let today = "reminders/smart/today";
+    let rows = "row #task/";
+    assert_three_pages_once(&handle, today, rows);
+    assert_three_pages_once(&handle, "calendar/reminders", rows);
+    let page = open(&handle, today);
+    let page = last(send(
+        &handle,
+        &page,
+        tap(&next_page(&page).expect("second page")),
+    ));
+    let text = rendered(&page);
+    let last_id = ids
+        .iter()
+        .find(|id| !text.contains(id.as_str()))
+        .expect("a final-page task")
+        .as_str();
+    command(
+        &handle,
+        "flag.set",
+        json!({"ids":[last_id],"flag":"starred"}),
+        "star-last",
+    );
+    let first = open(&handle, today);
+    let unfinished = last(send(
+        &handle,
+        &first,
+        tap("reminders-filter-show-completed"),
+    ));
+    let stars = last(send(
+        &handle,
+        &unfinished,
+        tap("reminders-filter-show-starred"),
+    ));
+    assert_eq!(count(&stars, rows), 0);
+    let sparse_calendar = open(&handle, "calendar/reminders");
+    let (calendar_end, asked) = to_the_end(&handle, sparse_calendar);
+    assert_eq!(asked, 2);
+    assert_eq!(count(&calendar_end, rows), 1);
+    assert!(rendered(&calendar_end).contains(last_id));
+    let stars = open(&handle, today);
+    let (last_page, asked) = to_the_end(&handle, stars);
+    assert_eq!(asked, 2);
+    assert_eq!(count(&last_page, rows), 1);
+    let done = last(send(
+        &handle,
+        &last_page,
+        tap(&format!("task/{last_id}/check")),
+    ));
+    assert_eq!(count(&done, rows), 0, "{}", rendered(&done));
+    assert_eq!(next_page(&done), None);
+    let plain = last(send(&handle, &done, tap("reminders-filter-show-starred")));
+    assert_eq!(count(&plain, rows), 119);
+    for id in ids.iter().filter(|id| id.as_str() != last_id) {
+        command(&handle, "task.complete", json!({"id": id}), id);
+    }
+    let first = open(&handle, today);
+    let completed = last(send(
+        &handle,
+        &first,
+        tap("reminders-filter-show-completed"),
+    ));
+    let (end, _) = to_the_end(&handle, completed);
+    assert_eq!(count(&end, rows), 120);
+    assert!(rendered(&end).contains(last_id));
+}
