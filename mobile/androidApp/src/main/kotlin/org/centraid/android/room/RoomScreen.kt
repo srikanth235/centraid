@@ -343,12 +343,13 @@ private fun RoomStandardLayout(
     }
     val readyBlocks = remember(items) { items.map { it.block } }
     val introPage = readyBlocks.singleOrNull()?.intro != null
-    val capturing = remember(blocks) {
-        blocks.any { top ->
-            top.section?.blocks?.any { it.form?.fields?.firstOrNull()?.info_selector_id == "capture/info" } == true ||
-                top.form?.fields?.firstOrNull()?.info_selector_id == "capture/info"
+    val captureItem = remember(readyBlocks) {
+        readyBlocks.indexOfFirst { top ->
+            val form = top.form ?: top.section?.blocks?.lastOrNull()?.form
+            form?.fields?.firstOrNull()?.info_selector_id == "capture/info"
         }
     }
+    val capturing = captureItem >= 0
     val hasWidgets = remember(readyBlocks) { readyBlocks.any { it.widgets != null } }
     val search = room.search?.takeIf { it.open_ }
     val recents = search?.recent.orEmpty()
@@ -398,6 +399,28 @@ private fun RoomStandardLayout(
         }
     }
 
+    if (capturing) {
+        val index = recents.size + containers.size + captureItem
+        LaunchedEffect(listState, index) {
+            androidx.compose.runtime.withFrameNanos { }
+            // The capture form ends its section. A focus scroll can be cancelled while the IME
+            // resizes the viewport, so align the section against the measured unobscured edge.
+            snapshotFlow {
+                val layout = listState.layoutInfo
+                layout.viewportEndOffset - layout.afterContentPadding
+            }.collect { bottom ->
+                if (bottom <= 0) return@collect
+                if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+                    listState.scrollToItem(index)
+                }
+                val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+                if (item != null && item.offset + item.size > bottom) {
+                    listState.scrollToItem(index, (item.size - bottom).coerceAtLeast(0))
+                }
+            }
+        }
+    }
+
     LaunchedEffect(listState, anchors) {
         snapshotFlow {
             if (listState.isScrollInProgress) return@snapshotFlow null
@@ -427,7 +450,6 @@ private fun RoomStandardLayout(
     val statusTop = WindowInsets.statusBars.getTop(density).toFloat()
     val wash = washTone.tint ?: washTone.wash(centraidDark())
     CompositionLocalProvider(
-        LocalCaptureHeight provides captureHeightPx,
         LocalPhotoScrollAway provides photoAway,
         LocalPhotoScrollDate provides photoDate,
         LocalHeaderGround provides when {
