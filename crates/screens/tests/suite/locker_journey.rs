@@ -582,3 +582,52 @@ fn a_status_read_that_notices_expiry_before_the_next_edit_also_retires_the_form(
     assert_eq!(late.shown.len(), 1);
     assert_eq!(late.shown[0].room.as_ref().expect("wall").key, "locker");
 }
+
+#[test]
+fn an_item_with_more_than_fifty_tags_can_still_be_read_and_edited_behind_the_lock() {
+    use super::room_support::change_text;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-tags");
+    handle.locker_unlock().expect("unlock to seed");
+    add_login(
+        &handle,
+        ITEM,
+        "Private item",
+        &field_id_of(ITEM, "password"),
+        SECRET,
+    );
+    let route = format!("locker/item/{ITEM}");
+    let edit = format!("{route}/edit");
+    open(&handle, "locker", true);
+    let form = open(&handle, &edit, false);
+    let mut tags: Vec<_> = (0..51).map(|n| n.to_string()).collect();
+    change_text(&handle, form.instance, "field/tags", &tags.join(","));
+    tap(&handle, form.instance, "form/save");
+    tags.sort();
+    let detail = open(&handle, &route, false);
+    assert!(detail.room.as_ref().expect("detail").secure);
+    assert!(
+        text(&detail).contains(&tags.join(" · ")),
+        "{}",
+        text(&detail)
+    );
+    assert!(!text(&detail).contains(SECRET));
+    let editor = open(&handle, &edit, false);
+    assert!(editor.room.as_ref().expect("editor").secure);
+    assert!(
+        text(&editor).contains(&tags.join(", ")),
+        "{}",
+        text(&editor)
+    );
+    assert!(!text(&editor).contains(SECRET));
+    change_text(&handle, editor.instance, "field/title", "Edited item");
+    tap(&handle, editor.instance, "form/save");
+    let updated = text(&open(&handle, &route, false));
+    assert!(updated.contains("Edited item") && updated.contains(&tags.join(" · ")));
+    handle.locker_lock().expect("lock");
+    let wall = open(&handle, &route, true);
+    assert!(text(&wall).contains("Locker is locked"));
+    assert!(!text(&wall).contains(&tags.join(" · ")));
+    assert!(!text(&wall).contains(SECRET));
+}

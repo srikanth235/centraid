@@ -1447,8 +1447,7 @@ impl RoomScreen for LockerDetailRoom {
             })
             .collect();
         let mut tags = b
-            .run(&reads::ITEM_TAGS, &Args::new().text("id", &self.id))
-            .map(|answer| answer.rows)
+            .all(&reads::ITEM_TAGS, &Args::new().text("id", &self.id))
             .unwrap_or_default();
         tags.sort_by_key(|tag| tag.title.to_lowercase());
         let mut carried: Vec<wire::RoomFact> = Vec::new();
@@ -2057,7 +2056,7 @@ impl LockerItemForm {
             .ok()
             .and_then(|answer| answer.rows.first().map(|row| row.seq));
         let fields = b.run(&reads::FIELDS_OF_ITEM, &Args::new().text("item_id", id));
-        let tags = b.run(&reads::ITEM_TAGS, &Args::new().text("id", id));
+        let tags = b.all(&reads::ITEM_TAGS, &Args::new().text("id", id));
         let (Some(item), Some(head), Ok(fields), Ok(tags)) = (item, head, fields, tags) else {
             return;
         };
@@ -2109,7 +2108,7 @@ impl LockerItemForm {
                 self.plain.insert(own.key.to_owned(), value);
             }
         }
-        self.tags = tags.rows.into_iter().map(|tag| tag.title).collect();
+        self.tags = tags.into_iter().map(|tag| tag.title).collect();
         self.tags.sort_by_key(|tag| tag.to_lowercase());
         b.ui.fields.reset("tags", self.tags.join(", "));
         self.loaded = true;
