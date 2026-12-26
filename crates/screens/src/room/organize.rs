@@ -1,6 +1,6 @@
 //! Shared kind-aware Move and Tag destinations for lists that select records.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{Held, cards, entity, notes};
@@ -160,30 +160,25 @@ pub fn tag_block(
     ids: &[String],
     always_open: bool,
 ) -> Result<wire::RoomBlock, String> {
-    let mut worn: Option<Vec<(String, String)>> = None;
-    let mut some: Vec<(String, String)> = Vec::new();
+    // Every selected id and each item's tag ids are unique. Count by id, keeping
+    // the first item's order for shared chips and first-seen order for the rest.
+    let mut counts = BTreeMap::new();
+    let mut tags = Vec::new();
     for id in ids {
         let rows = b
-            .run(&notes::NOTE_TAGS, &Args::new().text("id", id))
-            .map_err(|error| error.0)?
-            .rows;
-        let mine: Vec<(String, String)> = rows.into_iter().map(|tag| (tag.id, tag.title)).collect();
-        for tag in &mine {
-            if !some.contains(tag) {
-                some.push(tag.clone());
+            .all(&notes::NOTE_TAGS, &Args::new().text("id", id))
+            .map_err(|error| error.0)?;
+        for tag in rows {
+            let count = counts.entry(tag.id.clone()).or_insert(0);
+            *count += 1;
+            if *count == 1 {
+                tags.push((tag.id, tag.title));
             }
         }
-        worn = Some(match worn {
-            None => mine,
-            Some(kept) => kept
-                .into_iter()
-                .filter(|(tag, _)| mine.iter().any(|(other, _)| other == tag))
-                .collect(),
-        });
     }
-    let worn = worn.unwrap_or_default();
-    let partial: Vec<(String, String)> =
-        some.into_iter().filter(|tag| !worn.contains(tag)).collect();
+    let (worn, partial): (Vec<_>, Vec<_>) = tags
+        .into_iter()
+        .partition(|(tag, _)| counts.get(tag) == Some(&ids.len()));
     let mut chips: Vec<wire::RoomChip> = worn
         .iter()
         .map(|(tag, title)| {
@@ -263,10 +258,7 @@ pub fn tag_block(
 
 /// The tags an item wears, each opening its page, for a page that only reads; none when it has none.
 pub(super) fn worn_tags(b: &mut Build<'_>, id: &str) -> Option<wire::RoomBlock> {
-    let worn = b
-        .run(&notes::NOTE_TAGS, &Args::new().text("id", id))
-        .ok()?
-        .rows;
+    let worn = b.all(&notes::NOTE_TAGS, &Args::new().text("id", id)).ok()?;
     if worn.is_empty() {
         return None;
     }

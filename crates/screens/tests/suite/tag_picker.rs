@@ -668,3 +668,85 @@ fn people_workouts_and_transactions_show_worn_tags_that_open_the_shared_page() {
         );
     }
 }
+
+#[test]
+fn the_note_detail_and_picker_keep_all_tags_when_one_item_has_more_than_fifty() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "many-tags");
+    let note = command(
+        &handle,
+        "note.create",
+        json!({"title":"Trip", "body":"Packing", "format":"plain"}),
+        "note",
+    )["id"]
+        .as_str()
+        .expect("note")
+        .to_owned();
+    let person = command(&handle, "person.add", json!({"title":"Ana Lima"}), "person")["id"]
+        .as_str()
+        .expect("person")
+        .to_owned();
+    let mut ids = (0..101)
+        .map(|n| {
+            let label = format!("Route {n:03}");
+            command(
+                &handle,
+                "tag.add",
+                json!({"ids":[note,person],"label":label}),
+                &label,
+            )["tag"]
+                .as_str()
+                .expect("tag")
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    ids.sort();
+    let mut partial = String::new();
+    for n in 1..=9 {
+        let label = format!("Spare {n}");
+        partial = command(
+            &handle,
+            "tag.add",
+            json!({"ids":[person],"label":label}),
+            &label,
+        )["tag"]
+            .as_str()
+            .expect("partial tag")
+            .to_owned();
+    }
+    let route = format!("notes/note/{note}");
+    let editor = open(&handle, &route);
+    let note_body = rendered(&editor);
+    assert!(note_body.contains("Packing"), "{note_body}");
+    let suggestions = rendered(&last(send(&handle, &editor, tap("tag-field/open"))));
+    assert!(!suggestions.contains("candidate \"#Route"));
+    assert_eq!(suggestions.matches("candidate \"#Spare").count(), 8);
+    let detail = rendered(&open(&handle, &format!("person/{person}")));
+    let picker = open(&handle, &format!("organize/{note},{person}"));
+    let sheet = rendered(&picker);
+    for view in [&note_body, &detail, &sheet] {
+        let mut tail = view.as_str();
+        for id in &ids {
+            tail = tail
+                .split_once(id)
+                .expect("a chip for each tag in id order")
+                .1;
+        }
+    }
+    let give_to_all = format!("tag-field/{partial}/all");
+    let picker = last(send(&handle, &picker, tap(&give_to_all)));
+    assert!(rendered(&picker).contains(&format!("tag-field/{partial}/remove")));
+    let last_id = ids.pop().expect("one tag on page three");
+    let remove = format!("tag-field/{last_id}/remove");
+    let changed = last(send(&handle, &picker, tap(&remove)));
+    for shown in [
+        changed,
+        open(&handle, &route),
+        open(&handle, &format!("person/{person}")),
+    ] {
+        let text = rendered(&shown);
+        assert!(!text.contains(&last_id));
+        assert!(text.contains(&partial));
+        assert!(ids.iter().all(|id| text.contains(id)));
+    }
+}
