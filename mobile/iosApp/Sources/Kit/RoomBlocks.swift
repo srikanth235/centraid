@@ -900,6 +900,39 @@ struct RoomSectionBlock: View {
         .padding(.vertical, 6)
     }
 
+    static func defersRows(in section: Centraid_Core_V1_RoomSection) -> Bool {
+        section.blocks.count >= 32 && section.blocks.allSatisfy { block in
+            guard case .row(let row)? = block.kind else { return false }
+            return row.moveSelectorID.isEmpty
+        }
+    }
+
+    @ViewBuilder private var groupedRows: some View {
+        if Self.defersRows(in: section) {
+            LazyVStack(spacing: 0) {
+                ForEach(section.blocks.indices, id: \.self) { index in
+                    RoomRowBlock(row: section.blocks[index].row, onTap: callbacks.tap)
+                        .environment(\.rowInCard, index < section.blocks.count - 1 ? .middle : .last)
+                }
+            }
+        } else {
+            let rows = section.blocks.map(\.row)
+            VStack(spacing: 0) {
+                ForEach(section.blocks.indices, id: \.self) { index in
+                    let block = section.blocks[index]
+                    RoomBlockView(block: block, callbacks: callbacks)
+                        .environment(\.rowInCard, index < section.blocks.count - 1 ? .middle : .last)
+                        .overlay(alignment: .bottom) {
+                            if case .prose? = block.kind, index < section.blocks.count - 1 {
+                                KitHairline(inset: 14)
+                            }
+                        }
+                        .modifier(RoomRowDrag(rows: rows, index: index, callbacks: callbacks))
+                }
+            }
+        }
+    }
+
     private var plainBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !showsHeading, ["section/notes", "section/completed"].contains(section.selectorID) {
@@ -977,22 +1010,11 @@ struct RoomSectionBlock: View {
                 }
             }
             if allRows || section.grouped {
-                VStack(spacing: 0) {
-                    ForEach(Array(section.blocks.enumerated()), id: \.offset) { index, block in
-                        RoomBlockView(block: block, callbacks: callbacks)
-                            .environment(\.rowInCard, index < section.blocks.count - 1 ? .middle : .last)
-                            .overlay(alignment: .bottom) {
-                                if case .prose? = block.kind, index < section.blocks.count - 1 {
-                                    KitHairline(inset: 14)
-                                }
-                            }
-                            .modifier(RoomRowDrag(rows: section.blocks.map(\.row), index: index, callbacks: callbacks))
-                    }
-                }
-                .background(bareRows ? Color.clear : Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
-                .environment(\.rowUnboxed, bareRows)
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                groupedRows
+                    .background(bareRows ? Color.clear : Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+                    .environment(\.rowUnboxed, bareRows)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(section.blocks.enumerated()), id: \.offset) { _, block in
