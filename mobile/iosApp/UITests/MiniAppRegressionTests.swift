@@ -277,6 +277,44 @@ final class MiniAppRegressionTests: XCTestCase {
         capture("notes-autosave-after-relaunch")
     }
 
+    @MainActor func testWordsAboveAWrappedLinkEditTheNoteAndTheLinkStillOpens() throws {
+        launch()
+        open("notes")
+        add()
+        let title = app.textFields["editor-title"]
+        let body = app.textViews["editor-body"]
+        let destination = "Trip \(runID) and tickets"
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        title.tap()
+        title.typeText(destination)
+        body.tap()
+        body.typeText("A second page")
+        let status = app.staticTexts["note-autosave-status"]
+        XCTAssertTrue(waitFor { status.exists && status.label.hasPrefix("Saved") })
+        app.el("back").tap()
+        add()
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        title.tap()
+        title.typeText("Packing list \(runID)")
+        body.tap()
+        body.typeText("The untouched page. Before travel [[Trip \(runID)")
+        let match = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'suggest/' AND label CONTAINS %@", destination
+        )).firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 10))
+        match.tap()
+        app.el("note-format-hide").tap()
+        let link = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'link/'")).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        let above = link.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .withOffset(CGVector(dx: 34, dy: -link.frame.height))
+        above.tap()
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        app.el("note-format-hide").tap()
+        link.tap()
+        XCTAssertTrue(waitFor { title.value as? String == destination })
+    }
+
     @MainActor func testSavedNoteIncludesTheLastLineAfterRelaunch() {
         launch(); open("notes"); add()
         let title = "Last line \(runID)"

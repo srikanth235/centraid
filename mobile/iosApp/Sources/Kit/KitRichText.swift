@@ -56,6 +56,17 @@ final class ProsePlaces {
     }
 }
 
+private struct ProseEditKey: EnvironmentKey {
+    static var defaultValue: (@MainActor (CGPoint) -> Void)? { nil }
+}
+
+private extension EnvironmentValues {
+    var editProse: (@MainActor (CGPoint) -> Void)? {
+        get { self[ProseEditKey.self] }
+        set { self[ProseEditKey.self] = newValue }
+    }
+}
+
 struct KitEditProse: ViewModifier {
     let lines: [Centraid_Core_V1_RoomRichLine]
     let label: String
@@ -67,10 +78,12 @@ struct KitEditProse: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        let editAt: @MainActor (CGPoint) -> Void = { edit(places.hit($0, lines)) }
         let page = content
+            .environment(\.editProse, editAt)
             .coordinateSpace(.named(ProsePlaces.space))
             .contentShape(Rectangle())
-            .onTapGesture(coordinateSpace: .named(ProsePlaces.space)) { edit(places.hit($0, lines)) }
+            .onTapGesture(coordinateSpace: .named(ProsePlaces.space), perform: editAt)
         if holdsControls {
             page
                 .accessibilityElement(children: .contain)
@@ -388,6 +401,7 @@ private struct RichChipFlow: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.editProse) private var editProse
 
     private var lineHeight: CGFloat { Theme.resolve("kitRow", scheme, typeSize).lineHeight }
 
@@ -439,7 +453,12 @@ private struct RichChipFlow: View {
                     if item.chip {
                         chip(item.span, tail: item.tail)
                     } else {
-                        Text(KitRichText.attributed([item.span], strong: strong))
+                        let word = Text(KitRichText.attributed([item.span], strong: strong))
+                        if let editProse {
+                            word.onTapGesture(coordinateSpace: .named(ProsePlaces.space), perform: editProse)
+                        } else {
+                            word
+                        }
                     }
                 }
                 .layoutValue(key: FlowLead.self, value: item.lead)
