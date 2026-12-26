@@ -374,6 +374,22 @@ pub struct LlamaModel {
 }
 
 impl LlamaModel {
+    /// Warm-up already holds `loaded`. Use the mode returned by `apply_lora_mode` there
+    /// so that building the key never locks the model a second time.
+    fn key_for_effective_mode(&self, prefix: &str, mode: LoraMode) -> Option<KvCartridgeKey> {
+        self.cartridge.as_ref()?;
+        let adapter_sha256 = match mode {
+            LoraMode::On => Some(self.adapter_digest.clone()?),
+            LoraMode::Off => None,
+        };
+        Some(KvCartridgeKey {
+            base_sha256: self.base_digest.clone()?,
+            adapter_sha256,
+            protocol_hash: centraid_assist::manifest::PROTOCOL_HASH.to_owned(),
+            prefix_hash: blake3::hash(prefix.as_bytes()).to_hex().to_string(),
+        })
+    }
+
     #[must_use]
     pub fn parameters(&self) -> u64 {
         self.loaded
@@ -554,7 +570,7 @@ impl Model for LlamaModel {
                 LoraMode::Off => "chat",
             }))
         });
-        let key = self.cartridge_key(static_prefix, effective_lora);
+        let key = self.key_for_effective_mode(static_prefix, effective_lora);
         let _ = warm.context.clear_kv_cache_seq(Some(0), None, None);
         let context_size = warm.context.n_ctx();
         let mut image_cache = self
@@ -602,17 +618,12 @@ impl Model for LlamaModel {
 
     fn cartridge_key(&self, prefix: &str, mode: LoraMode) -> Option<KvCartridgeKey> {
         self.cartridge.as_ref()?;
-        let adapter_sha256 = if mode == LoraMode::On && self.has_adapter() {
-            Some(self.adapter_digest.clone()?)
+        let effective = if mode == LoraMode::On && self.has_adapter() {
+            LoraMode::On
         } else {
-            None
+            LoraMode::Off
         };
-        Some(KvCartridgeKey {
-            base_sha256: self.base_digest.clone()?,
-            adapter_sha256,
-            protocol_hash: centraid_assist::manifest::PROTOCOL_HASH.to_owned(),
-            prefix_hash: blake3::hash(prefix.as_bytes()).to_hex().to_string(),
-        })
+        self.key_for_effective_mode(prefix, effective)
     }
 
     fn generate_with_ids(
@@ -1188,4 +1199,40 @@ fn token_prob_and_denom(logits: &[f32], best_logit: f32) -> (f32, f64) {
         1.0
     };
     (prob, denom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warming_an_adapter_prefix_uses_the_active_mode_while_the_model_is_locked() {
+        let config = Config::default();
+        let model = LlamaModel {
+            backend: backend(&config).expect("test backend"),
+            loaded: Mutex::new(None),
+            image_cache: Mutex::new(ImageCache::default()),
+            stats: EngineCounters::new(),
+            cartridge: Some(CartridgeStore::new(std::env::temp_dir())),
+            base_digest: Some("base".to_owned()),
+            adapter_digest: Some("adapter".to_owned()),
+            config,
+        };
+        // An ordinary request without a loaded adapter uses the base model.
+        let base = model
+            .cartridge_key("prefix", LoraMode::On)
+            .expect("base key");
+        assert!(base.adapter_sha256.is_none());
+        // Warm-up has already selected the adapter under this guard. No new lookup is safe.
+        let _loaded = model.loaded.lock().expect("model lock");
+        let key = model
+            .key_for_effective_mode("prefix", LoraMode::On)
+            .expect("adapter key");
+        assert_eq!(key.adapter_sha256.as_deref(), Some("adapter"));
+        assert_eq!(key.prefix_hash, base.prefix_hash);
+        assert_eq!(
+            model.key_for_effective_mode("prefix", LoraMode::Off),
+            Some(base)
+        );
+    }
 }
