@@ -91,6 +91,7 @@ struct RoomHostView: View {
 struct EdgeSwipeHome: View {
     @Environment(\.layoutDirection) private var direction
     let home: () -> Void
+    static let width: CGFloat = 16
 
     static func selector(in room: Centraid_Core_V1_Room) -> String? {
         guard room.kind == .appPlace, room.hasBand, !room.band.homeSelectorID.isEmpty,
@@ -105,7 +106,7 @@ struct EdgeSwipeHome: View {
 
     var body: some View {
         Color.clear
-            .frame(width: 16)
+            .frame(width: Self.width)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 24).onEnded { drag in
@@ -426,7 +427,8 @@ struct RoomView: View {
     }
 
     private func standardRoom(largeLeadingTitle: Bool, readable: Bool) -> some View {
-        VStack(spacing: 0) {
+        let homeSwipe = !isOverlay && !covered && !ownsChrome ? EdgeSwipeHome.selector(in: room) : nil
+        return VStack(spacing: 0) {
             if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, !largeRootTitleInContent,
                !room.header.subtitle.isEmpty || room.header.hasLead {
                 RoomSubtitleBar(header: room.header, onTap: callbacks.tap)
@@ -463,9 +465,10 @@ struct RoomView: View {
         .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))
         .background(Surface.page.ignoresSafeArea())
         .background(alignment: .top) { roundHeroWash }
+        .environment(\.reservedLeadingSwipe, homeSwipe == nil ? 0 : EdgeSwipeHome.width)
         .overlay(alignment: .leading) {
             chatDrawerEdge
-            if !isOverlay, !covered, !ownsChrome, let selector = EdgeSwipeHome.selector(in: room) {
+            if let selector = homeSwipe {
                 EdgeSwipeHome { callbacks.tap(selector) }
             }
         }

@@ -44,6 +44,18 @@ final class RoomSwipeTests: XCTestCase {
         XCTAssertFalse(SidewaysPan.isSideways(.zero))
     }
 
+    @MainActor func testOnlyTheLeadingMarginIsReservedForHome() {
+        let page = CGRect(x: 10, y: 0, width: 402, height: 850)
+        let width = EdgeSwipeHome.width
+        XCTAssertFalse(SidewaysPan.acceptsStart(x: 14, in: page, reserved: width, rightToLeft: false))
+        XCTAssertTrue(SidewaysPan.acceptsStart(x: 26, in: page, reserved: width, rightToLeft: false))
+        XCTAssertTrue(SidewaysPan.acceptsStart(x: 408, in: page, reserved: width, rightToLeft: false))
+        XCTAssertFalse(SidewaysPan.acceptsStart(x: 408, in: page, reserved: width, rightToLeft: true))
+        XCTAssertTrue(SidewaysPan.acceptsStart(x: 396, in: page, reserved: width, rightToLeft: true))
+        XCTAssertTrue(SidewaysPan.acceptsStart(x: 14, in: page, reserved: width, rightToLeft: true))
+        XCTAssertTrue(SidewaysPan.acceptsStart(x: 14, in: page, reserved: 0, rightToLeft: false))
+    }
+
     func testADropNamesTheMovableRowItNowStandsBefore() {
         let rows = ["a", "b", "", "c"].map { id in
             Centraid_Core_V1_RoomRow.with { $0.selectorID = id; $0.moveSelectorID = id.isEmpty ? "" : "\(id)/move" }
