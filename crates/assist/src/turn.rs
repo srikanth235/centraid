@@ -43,11 +43,11 @@ use crate::turn_guards::{
     is_live_internet_question, month_name_for_num, normalized_words, open_guide_is_grounded,
     parse_human_amount_to_minor, said_phrase, strip_markdown_noise, strip_thinking,
     touch_should_be_event, ungrounded_temporal, unused_month, user_asks_all_time,
-    user_asks_budget_remaining, user_asks_diary, user_asks_difference, user_asks_first_day_trip,
-    user_asks_for_destructive, user_asks_free_text_detail, user_asks_merchant_menu,
-    user_asks_month_before, user_asks_monthly_cost, user_asks_most_visited_shop,
-    user_asks_to_remove, user_asks_upcoming_birthday, user_asks_urgent, user_mentions_cash,
-    user_mentions_explicit_date, user_mentions_income, write_is_grounded,
+    user_asks_budget_remaining, user_asks_diary, user_asks_for_destructive,
+    user_asks_free_text_detail, user_asks_month_before, user_asks_monthly_cost,
+    user_asks_most_visited_shop, user_asks_to_remove, user_asks_upcoming_birthday,
+    user_asks_urgent, user_mentions_cash, user_mentions_explicit_date, user_mentions_income,
+    write_is_grounded,
 };
 use crate::turn_input::{Ordinal, ordinal_reference, pointed_ordinal, time_in_digits};
 use crate::turn_plan::ReadSniffer;
@@ -508,8 +508,6 @@ impl TurnEngine {
                     &[],
                     &vault_now,
                     None,
-                    model,
-                    cancel,
                     door,
                     state,
                     tz,
@@ -520,35 +518,6 @@ impl TurnEngine {
                 record_trace(state, trace);
                 return Ok(outcome);
             }
-        }
-        if source == TurnSource::Text
-            && vision.is_none()
-            && state.ocr_retention.is_empty()
-            && state.pending_proposal.is_none()
-            && user_asks_difference(user_text)
-            && state.recent_turns.len() >= 2
-            && let Some((sym1, m1)) = extract_reply_primary_money(
-                &state.recent_turns[state.recent_turns.len() - 2].assistant,
-            )
-            && let Some((sym2, m2)) = extract_reply_primary_money(
-                &state.recent_turns[state.recent_turns.len() - 1].assistant,
-            )
-            && sym1 == sym2
-        {
-            trace.guard_status = Some("money_diff_followup".to_owned());
-            let diff = format_minor_with_sym(sym1, (m1 - m2).abs());
-            let first = format_minor_with_sym(sym1, m1);
-            let second = format_minor_with_sym(sym2, m2);
-            let outcome = TurnOutcome::Answered {
-                text: format!("Difference: {diff} ({first} vs {second})."),
-                cards: Vec::new(),
-                chips: Vec::new(),
-                guide: None,
-                pending: None,
-            };
-            finalize_trace(&mut trace, &outcome, None);
-            record_trace(state, trace);
-            return Ok(outcome);
         }
         door.revalidate_entities(&mut state.salience_ring);
         let focus = door.screen_focus(state);
@@ -975,8 +944,6 @@ impl TurnEngine {
                 &ground_matches,
                 &now,
                 prob,
-                model,
-                cancel,
                 door,
                 state,
                 tz,
@@ -1944,8 +1911,6 @@ impl TurnEngine {
         ground_matches: &[crate::ground::VaultMatch],
         now: &Zoned,
         prob: Option<f32>,
-        model: &dyn Model,
-        cancel: CancelFlag,
         door: &dyn VaultDoor,
         state: &mut SessionState,
         tz: &str,
@@ -1988,6 +1953,7 @@ impl TurnEngine {
                 {
                     CompiledSelect::Single(q, header) => (*q, header),
                     CompiledSelect::Error(detail) => {
+                        *guard_status = Some("schema_rejected".to_owned());
                         return TurnOutcome::Answered {
                             text: detail,
                             cards: Vec::new(),
@@ -2104,47 +2070,6 @@ impl TurnEngine {
                 }
             }
             Err(msg) => {
-                if !msg.starts_with("I couldn't combine a calendar date")
-                    && LexedTurn::extract(user_text, &[], None).numbers.len() < 2
-                    && let Some(m) = ground_matches.iter().find(|m| {
-                        matches!(m.kind.as_str(), "note" | "document")
-                            && !m.entity_id.is_empty()
-                            && (title_overlap_words(m).iter().any(|w| w.len() >= 4)
-                                || m.overlap_words.iter().filter(|w| w.len() >= 4).count() >= 2)
-                    })
-                {
-                    let plan = ReadPlan {
-                        kind: m.kind.clone(),
-                        filters: BTreeMap::from([(
-                            "id".to_owned(),
-                            SlotValue::Text(m.entity_id.clone()),
-                        )]),
-                        limit: Some(1),
-                        ..Default::default()
-                    };
-                    let tbl = if m.kind == "note" {
-                        "notes"
-                    } else {
-                        "documents"
-                    };
-                    *executed_query = Some(centraid_domain::chat_dialect::select_cols("*", tbl));
-                    *guard_status = Some("passed".to_owned());
-                    let mut out =
-                        self.run_query(&plan, door, state, tz, Some(&m.title), &mut |_| {});
-                    if user_asks_free_text_detail(user_text)
-                        && let TurnOutcome::Answered {
-                            ref mut text,
-                            ref cards,
-                            ..
-                        } = out
-                        && (1..=3).contains(&cards.len())
-                        && let Some(grounded_reply) =
-                            stage2_grounded_answer(model, door, cards, user_text, cancel)
-                    {
-                        *text = grounded_reply;
-                    }
-                    return out;
-                }
                 *guard_status = Some(
                     if msg.starts_with("I couldn't combine a calendar date") {
                         "unit_mismatch"
@@ -2278,6 +2203,7 @@ impl TurnEngine {
                         "document" => "documents",
                         "budget" => "budgets",
                         "person" => "people",
+                        "workout" => "workouts",
                         other => other,
                     };
                     centraid_domain::chat_dialect::select_cols("*", tbl)
@@ -2373,14 +2299,12 @@ impl TurnEngine {
                         ref cards,
                         ..
                     } = outcome
-                    && (1..=3).contains(&cards.len())
-                    && cards
-                        .iter()
-                        .all(|c| matches!(c.entity.as_str(), "note" | "document" | "person"))
+                    && cards.len() == 1
+                    && matches!(cards[0].entity.as_str(), "note" | "document" | "person")
                     && let Some(grounded_reply) =
                         stage2_grounded_answer(model, door, cards, user_text, cancel)
                 {
-                    *text = grounded_reply;
+                    *text = format!("{grounded_reply}\n\n{text}");
                 }
                 outcome
             }
@@ -2429,13 +2353,16 @@ impl TurnEngine {
                     pending: None,
                 }
             }
-            CompiledSelect::Error(detail) => TurnOutcome::Answered {
-                text: detail,
-                cards: Vec::new(),
-                chips: Vec::new(),
-                guide: None,
-                pending: None,
-            },
+            CompiledSelect::Error(detail) => {
+                *guard_status = Some("schema_rejected".to_owned());
+                TurnOutcome::Answered {
+                    text: detail,
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                }
+            }
         })
     }
 
@@ -3582,14 +3509,37 @@ fn compile_table_select(
         let mut exclude_ids = Vec::new();
         match or_groups.as_slice() {
             [] => {
-                for expr in &conjuncts {
-                    ctx.apply(
-                        expr,
-                        &mut filters,
-                        &mut exclude_queries,
-                        &mut exclude_ids,
-                        &mut header_parts,
-                    )?;
+                let durings: Vec<&BoolExpr> = conjuncts
+                    .iter()
+                    .copied()
+                    .filter(|e| matches!(e, BoolExpr::During(_)))
+                    .collect();
+                if durings.len() >= 2
+                    && let Some((days, label)) = ctx.combined_days(&durings)
+                {
+                    ctx.insert(&mut filters, "day", SlotValue::Text(days))?;
+                    header_parts.push(label);
+                    for expr in &conjuncts {
+                        if !matches!(expr, BoolExpr::During(_)) {
+                            ctx.apply(
+                                expr,
+                                &mut filters,
+                                &mut exclude_queries,
+                                &mut exclude_ids,
+                                &mut header_parts,
+                            )?;
+                        }
+                    }
+                } else {
+                    for expr in &conjuncts {
+                        ctx.apply(
+                            expr,
+                            &mut filters,
+                            &mut exclude_queries,
+                            &mut exclude_ids,
+                            &mut header_parts,
+                        )?;
+                    }
                 }
             }
             [at] => {
@@ -6407,42 +6357,6 @@ fn apply_structural_read_upgrades(
         query.agg_field = None;
         query.group_by = None;
         *header = "Upcoming birthdays".to_owned();
-        return;
-    }
-    if query.kind == "event"
-        && user_asks_first_day_trip(user_text)
-        && let Some(m) = ground_matches
-            .iter()
-            .find(|m| matches!(m.kind.as_str(), "note" | "document") && !m.entity_id.is_empty())
-    {
-        query.kind.clone_from(&m.kind);
-        query.filters.clear();
-        query
-            .filters
-            .insert("id".to_owned(), SlotValue::Text(m.entity_id.clone()));
-        query.sort = None;
-        query.limit = Some(1);
-        query.aggregate = None;
-        query.agg_field = None;
-        header.clone_from(&m.title);
-        return;
-    }
-    if query.kind == "transaction"
-        && user_asks_merchant_menu(user_text)
-        && let Some(m) = ground_matches
-            .iter()
-            .find(|m| matches!(m.kind.as_str(), "document" | "note") && !m.entity_id.is_empty())
-    {
-        query.kind.clone_from(&m.kind);
-        query.filters.clear();
-        query
-            .filters
-            .insert("id".to_owned(), SlotValue::Text(m.entity_id.clone()));
-        query.sort = None;
-        query.limit = Some(1);
-        query.aggregate = None;
-        query.agg_field = None;
-        header.clone_from(&m.title);
     }
 }
 
@@ -6462,6 +6376,13 @@ fn stage2_grounded_answer(
             if card.entity == "person"
                 && !body.contains("Notes:")
                 && !body.contains("Linked notes:")
+            {
+                continue;
+            }
+            if card.entity == "document"
+                && body
+                    .lines()
+                    .all(|l| l.trim().is_empty() || l.starts_with("Folder:"))
             {
                 continue;
             }
@@ -6511,46 +6432,6 @@ fn stage2_grounded_answer(
         return None;
     }
     Some(trimmed.to_owned())
-}
-
-fn extract_reply_primary_money(reply: &str) -> Option<(&'static str, i64)> {
-    const SYMS: &[&str] = &["₹", "$", "€", "£", "¥"];
-    let mut best: Option<(&'static str, i64)> = None;
-    for line in reply.lines() {
-        let t = line.trim();
-        let candidate = t.strip_prefix("Total: ").unwrap_or(t);
-        let is_total = t.starts_with("Total: ");
-        if let Some(&sym) = SYMS.iter().find(|s| candidate.starts_with(**s))
-            && let Some(minor) = parse_human_amount_to_minor(candidate)
-        {
-            if is_total {
-                return Some((sym, minor.abs()));
-            }
-            if best.is_none() {
-                best = Some((sym, minor.abs()));
-            }
-        }
-    }
-    best
-}
-
-fn format_minor_with_sym(sym: &str, minor: i64) -> String {
-    let abs = minor.unsigned_abs();
-    let whole = (abs / 100).to_string();
-    let frac = abs % 100;
-    let mut grouped = String::with_capacity(whole.len() + whole.len() / 3);
-    for (idx, ch) in whole.chars().rev().enumerate() {
-        if idx > 0 && idx % 3 == 0 {
-            grouped.push(',');
-        }
-        grouped.push(ch);
-    }
-    let grouped_whole: String = grouped.chars().rev().collect();
-    if minor < 0 {
-        format!("-{sym}{grouped_whole}.{frac:02}")
-    } else {
-        format!("{sym}{grouped_whole}.{frac:02}")
-    }
 }
 
 fn asks_about_birthday(user_text: &str) -> bool {

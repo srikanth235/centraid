@@ -6654,49 +6654,6 @@ fn wave1_round21_fixes() {
         other => panic!("{other:?}"),
     }
 
-    let mut st_diff = SessionState {
-        recent_turns: vec![
-            RecentTurn {
-                user: "groceries so far this month?".to_owned(),
-                assistant: "Groceries · This month\n\nTotal: ₹6,470.00\nFound 2 transactions."
-                    .to_owned(),
-            },
-            RecentTurn {
-                user: "and the month before?".to_owned(),
-                assistant: "Groceries · Last month\n\n₹12,860.00".to_owned(),
-            },
-        ],
-        ..Default::default()
-    };
-    let out_diff = engine
-        .run_turn(
-            &ScriptedModel::stmt("CLARIFY()"),
-            &door,
-            &mut st_diff,
-            "what's the difference?",
-            &[],
-            None,
-            "UTC",
-            CancelFlag::new(),
-            &mut |_| {},
-        )
-        .unwrap();
-    match out_diff {
-        TurnOutcome::Answered { text, .. } => {
-            assert!(text.contains("6,390.00"), "{text}");
-            assert!(text.contains("6,470.00"), "{text}");
-            assert!(text.contains("12,860.00"), "{text}");
-        }
-        other => panic!("{other:?}"),
-    }
-    assert_eq!(
-        st_diff
-            .last_trace
-            .as_ref()
-            .and_then(|t| t.guard_status.as_deref()),
-        Some("money_diff_followup")
-    );
-
     let eq_door = Round5Door::new();
     let mut st_eq = SessionState::default();
     let out_eq = engine
@@ -6843,61 +6800,6 @@ fn wave1_round21_fixes() {
         }
     }
 
-    let math_doc_door = CustomQaDoor {
-        inner: Round5Door::new(),
-        matches: vec![VaultMatch {
-            handle: "@m1".to_owned(),
-            kind: "document".to_owned(),
-            entity_id: "doc_lease".to_owned(),
-            title: "Rent renewal".to_owned(),
-            detail: String::new(),
-            overlap_words: vec!["rent".to_owned()],
-        }],
-        cards: vec![Card {
-            app: "documents".to_owned(),
-            entity: "document".to_owned(),
-            id: "doc_lease".to_owned(),
-            qualifier: String::new(),
-            title: "Rent renewal".to_owned(),
-            subtitle: "Annual rent revision is 5%.".to_owned(),
-            meta: String::new(),
-            said: "in Home · 1 page".to_owned(),
-        }],
-        record_text: Some("Annual rent revision is 5%.".to_owned()),
-        accts: Vec::new(),
-    };
-    let mut st_math = SessionState::default();
-    let out_math = engine
-        .run_turn(
-            &ScriptedModel::stmt("EVAL 100 / (100 - 100)"),
-            &math_doc_door,
-            &mut st_math,
-            "what percentage is ana putting the rent up by",
-            &[],
-            None,
-            "UTC",
-            CancelFlag::new(),
-            &mut |_| {},
-        )
-        .unwrap();
-    match out_math {
-        TurnOutcome::Answered { text, cards, .. } => {
-            assert_eq!(cards.len(), 1);
-            assert!(
-                text.contains("in Home") || text.contains("I don't have internet access."),
-                "{text}"
-            );
-        }
-        other => panic!("{other:?}"),
-    }
-    assert_eq!(
-        st_math
-            .last_trace
-            .as_ref()
-            .and_then(|t| t.guard_status.as_deref()),
-        Some("passed")
-    );
-
     let event_stage2_door = CustomQaDoor {
         inner: Round5Door::new(),
         matches: Vec::new(),
@@ -6996,7 +6898,10 @@ fn wave1_round21_fixes() {
         .unwrap();
     match out_person_notes {
         TurnOutcome::Answered { text, .. } => {
-            assert_eq!(text, "I don't have internet access.");
+            assert!(
+                text.starts_with("I don't have internet access.\n\n"),
+                "{text}"
+            );
         }
         other => panic!("{other:?}"),
     }
@@ -7123,4 +7028,37 @@ fn wave1_round21_fixes() {
         }
         other => panic!("{other:?}"),
     }
+
+    let multiday_door = Round5Door::new();
+    let mut st_multi = SessionState::default();
+    let out_multi = engine
+        .run_turn(
+            &ScriptedModel::stmt(select_where(
+                "day, value",
+                "daily_figures",
+                "metric = 'steps' AND during('today') AND during('yesterday')",
+            )),
+            &multiday_door,
+            &mut st_multi,
+            "did i walk more today than yesterday",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(matches!(out_multi, TurnOutcome::Answered { .. }));
+    let multi_q = multiday_door
+        .queries
+        .lock()
+        .unwrap()
+        .first()
+        .unwrap()
+        .clone();
+    assert_eq!(multi_q.kind, "daily_figure");
+    assert_eq!(
+        multi_q.filters.get("day"),
+        Some(&SlotValue::Text("2026-12-17,2026-12-16".to_owned()))
+    );
 }

@@ -2188,61 +2188,65 @@ pub(crate) fn user_asks_monthly_cost(text: &str) -> bool {
 }
 
 pub(crate) fn user_asks_free_text_detail(text: &str) -> bool {
-    let w = normalize_spaced_words(text);
-    let cues = [
-        " allergic ",
-        " allergy ",
-        " spare key ",
-        " price ",
-        " menu ",
-        " do they serve ",
-        " do they have ",
-        " do they do ",
-        " first day ",
-        " itinerary ",
-        " plan for ",
-        " percentage ",
-        " percent ",
-        " how much is it going up ",
-        " what book ",
-        " reading ",
-        " argue about ",
-        " what did it say ",
-        " what does it say ",
-    ];
-    cues.iter().any(|c| w.contains(c))
-}
-
-pub(crate) fn user_asks_difference(text: &str) -> bool {
-    if text.chars().any(|c| c.is_ascii_digit()) {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
         return false;
     }
-    let w = normalize_spaced_words(text);
-    w.split_whitespace().count() <= 7
-        && (w.contains(" difference ")
-            || w.contains(" how much more or less ")
-            || w.contains(" gap between "))
-}
-
-pub(crate) fn user_asks_first_day_trip(text: &str) -> bool {
-    let w = normalize_spaced_words(text);
-    (w.contains(" first day ") || w.contains(" day 1 ") || w.contains(" day one "))
-        && (w.contains(" plan ")
-            || w.contains(" itinerary ")
-            || w.contains(" schedule ")
-            || w.contains(" doing "))
-}
-
-pub(crate) fn user_asks_merchant_menu(text: &str) -> bool {
-    let w = normalize_spaced_words(text);
-    w.contains(" menu ")
-        || w.contains(" price ")
-        || ((w.starts_with(" does ") || w.starts_with(" do "))
-            && (w.contains(" have ")
-                || w.contains(" serve ")
-                || w.contains(" offer ")
-                || w.contains(" sell ")
-                || w.contains(" do ")))
+    let w = normalize_spaced_words(trimmed);
+    if w.contains(" how many ")
+        || w.starts_with(" count ")
+        || w.contains(" which folder ")
+        || w.contains(" what folder ")
+        || w.contains(" what notes ")
+        || w.contains(" which notes ")
+        || w.contains(" what documents ")
+        || w.contains(" which documents ")
+        || w.contains(" what files ")
+        || w.contains(" which files ")
+        || w.contains(" list ")
+        || w.contains(" email ")
+        || w.contains(" phone ")
+        || w.contains(" number ")
+        || w.contains(" birthday ")
+        || w.contains(" spoke ")
+        || w.contains(" last talk ")
+        || w.contains(" last contact ")
+    {
+        return false;
+    }
+    let first = w.split_whitespace().next().unwrap_or("");
+    if matches!(
+        first,
+        "show" | "find" | "list" | "open" | "get" | "pull" | "search" | "display"
+    ) {
+        return false;
+    }
+    trimmed.contains('?')
+        || matches!(
+            first,
+            "what"
+                | "whats"
+                | "which"
+                | "where"
+                | "wheres"
+                | "when"
+                | "whens"
+                | "who"
+                | "whos"
+                | "whose"
+                | "how"
+                | "why"
+                | "does"
+                | "do"
+                | "did"
+                | "is"
+                | "are"
+                | "was"
+                | "were"
+                | "can"
+                | "could"
+                | "should"
+        )
 }
 
 #[cfg(test)]
