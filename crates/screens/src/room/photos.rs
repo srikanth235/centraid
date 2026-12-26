@@ -1436,7 +1436,7 @@ impl RoomScreen for LibraryPage {
             && !only_starred
             && first::refused(b.door, "photos")
         {
-            words::photos_count(EN, 0)
+            gallery::photo_count(0)
         } else {
             String::new()
         };
@@ -3307,7 +3307,7 @@ impl RoomScreen for PlacesList {
                     );
                     card.count_label = found.map_or_else(
                         || words::count_empty(EN),
-                        |tally| words::photos_count(EN, tally.count as u64),
+                        |tally| gallery::photo_count(tally.count as u64),
                     );
                     if place.title.trim().is_empty() {
                         card.action = Some(blocks::action(
@@ -3841,7 +3841,7 @@ fn keep_section(b: &mut Build<'_>, loaded: usize) -> Result<Vec<wire::RoomBlock>
             let meta = if count == 0 {
                 words::count_empty(EN)
             } else {
-                words::photos_count(EN, count as u64)
+                gallery::photo_count(count as u64)
             };
             blocks::row(
                 &mut b.sel,
@@ -3975,7 +3975,7 @@ impl RoomScreen for FreeSpaceReview {
                 page,
             )
         } else {
-            let count = words::photos_count(EN, photo_count as u64);
+            let count = gallery::photo_count(photo_count as u64);
             let size_label = format_bytes(size);
             let summary = fill(
                 &words::free_up_space_batch(EN),
