@@ -334,3 +334,29 @@ fn an_event_across_midnight_is_as_close_as_the_hours_it_spans() {
         rendered(&shown)
     );
 }
+
+#[test]
+fn one_more_request_in_linked_photos_reaches_the_first_photo_beyond_a_full_page() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "linked-photos-more");
+    let here = event(&handle, "Here", "10:00", "10:30");
+    let ids: Vec<_> = (0..101).map(|i| photo(&handle, i, "10:05")).collect();
+    command(
+        &handle,
+        "link.add",
+        json!({"a":here,"b":ids[0],"more":&ids[1..]}),
+        "link-photos",
+    );
+    let group = page(&handle, &here);
+    let grid = last(send(&handle, &group, tap("linked/photos")));
+    let initial = rendered(&grid);
+    assert_eq!(initial.matches("tile/").count(), 100);
+    assert!(initial.contains("linked/more"));
+    let more = last(send(&handle, &grid, tap("linked/more")));
+    let all = rendered(&more);
+    assert_eq!(all.matches("tile/").count(), 101);
+    assert!(!all.contains("linked/more"));
+    for id in &ids {
+        assert!(all.contains(id));
+    }
+}
