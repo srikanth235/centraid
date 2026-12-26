@@ -631,3 +631,100 @@ fn an_item_with_more_than_fifty_tags_can_still_be_read_and_edited_behind_the_loc
     assert!(!text(&wall).contains(&tags.join(" · ")));
     assert!(!text(&wall).contains(SECRET));
 }
+
+#[test]
+fn editing_the_first_locker_tag_never_truncates_untouched_labels() {
+    use super::room_support::change_text;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-tag-spacing");
+    handle.locker_unlock().expect("unlock to seed");
+    add_login(
+        &handle,
+        ITEM,
+        "Private item",
+        &field_id_of(ITEM, "password"),
+        SECRET,
+    );
+    open(&handle, "locker", true);
+    let route = format!("locker/item/{ITEM}");
+    let edit = format!("{route}/edit");
+    let form = open(&handle, &edit, false);
+    let mut tags: Vec<_> = (0..50).map(|n| format!("{n:03}")).collect();
+    let typed = tags.join(",");
+    assert_eq!(typed.len(), 199);
+    change_text(&handle, form.instance, "field/tags", &typed);
+    tap(&handle, form.instance, "form/save");
+
+    let editor = open(&handle, &edit, false);
+    assert!(text(&editor).contains(&typed));
+    let cut = first(change_text(
+        &handle,
+        editor.instance,
+        "field/tags",
+        &format!("XX{typed}"),
+    ));
+    assert!(text(&cut).contains("Cut to 200 characters"));
+    super::room_support::change_text_seq(
+        &handle,
+        editor.instance,
+        "field/tags",
+        2,
+        &typed.replacen("000", "AAA", 1),
+    );
+    tap(&handle, editor.instance, "form/save");
+    tags[0] = "AAA".to_owned();
+    tags.sort();
+    let updated = text(&open(&handle, &route, false));
+    assert!(updated.contains(&tags.join(" · ")), "{updated}");
+}
+
+#[test]
+fn editing_the_title_or_a_single_tag_keeps_an_oversized_existing_locker_tag_set() {
+    use super::room_support::change_text;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-extra-tags");
+    handle.locker_unlock().expect("unlock to seed");
+    add_login(
+        &handle,
+        ITEM,
+        "Private item",
+        &field_id_of(ITEM, "password"),
+        SECRET,
+    );
+    let mut tags: Vec<_> = (0..51).map(|n| format!("Legacy {n:02}")).collect();
+    assert!(tags.join(",").len() > 200);
+    for tag in &tags {
+        command(&handle, "tag.add", json!({"ids":[ITEM],"label":tag}), tag);
+    }
+    open(&handle, "locker", true);
+    let route = format!("locker/item/{ITEM}");
+    let editor = open(&handle, &format!("{route}/edit"), false);
+    change_text(&handle, editor.instance, "field/title", "New title");
+    tap(&handle, editor.instance, "form/save");
+    let after = text(&open(&handle, &route, false));
+    assert!(after.contains("New title"));
+    assert!(after.contains(&tags.join(" · ")));
+    assert!(!after.contains(SECRET));
+
+    let editor = open(&handle, &format!("{route}/edit"), false);
+    tags[0] = "Legacy 0A".to_owned();
+    change_text(&handle, editor.instance, "field/tags", &tags.join(","));
+    tap(&handle, editor.instance, "form/save");
+    tags.sort();
+    let edited = text(&open(&handle, &route, false));
+    assert!(edited.contains(&tags.join(" · ")), "{edited}");
+
+    let editor = open(&handle, &format!("{route}/edit"), false);
+    let longer = format!("X{}", tags.join(","));
+    let cut = first(change_text(&handle, editor.instance, "field/tags", &longer));
+    assert!(
+        text(&cut).contains("Cut to 509 characters"),
+        "{}",
+        text(&cut)
+    );
+    tap(&handle, editor.instance, "form/save");
+    let after = text(&open(&handle, &route, false));
+    assert!(after.contains(&tags.join(" · ")));
+}

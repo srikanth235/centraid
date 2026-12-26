@@ -1762,6 +1762,7 @@ struct LockerItemForm {
     url_match_mode: Option<String>,
     was_url_match_mode: Option<String>,
     tags: Vec<String>,
+    tag_limit: usize,
     drawing: bool,
     gen_length: u32,
     gen_symbols: bool,
@@ -1977,6 +1978,7 @@ impl LockerItemForm {
             url_match_mode: None,
             was_url_match_mode: None,
             tags: Vec::new(),
+            tag_limit: MAX_TEXT,
             drawing: false,
             gen_length: crate::kit::password::DEFAULT_LENGTH,
             gen_symbols: true,
@@ -2110,7 +2112,18 @@ impl LockerItemForm {
         }
         self.tags = tags.into_iter().map(|tag| tag.title).collect();
         self.tags.sort_by_key(|tag| tag.to_lowercase());
-        b.ui.fields.reset("tags", self.tags.join(", "));
+        // Added spaces must not push a saved list past the field limit. The
+        // next edit would otherwise silently drop tags from the end.
+        let spaced = self.tags.join(", ");
+        let labels = if spaced.chars().count() <= MAX_TEXT {
+            spaced
+        } else {
+            self.tags.join(",")
+        };
+        // Legacy lists longer than today's limit can be edited in place,
+        // without allowing the list to grow beyond its saved compact length.
+        self.tag_limit = MAX_TEXT.max(labels.chars().count());
+        b.ui.fields.reset("tags", labels);
         self.loaded = true;
     }
 
@@ -2420,7 +2433,7 @@ impl LockerItemForm {
                     &words::item_tags(EN),
                     wire::RoomTextKind::Line,
                     "",
-                    MAX_TEXT,
+                    self.tag_limit,
                 )
                 .hint(&words::editor_tags_hint(EN))
                 .build(),
@@ -2613,14 +2626,15 @@ impl LockerItemForm {
 
     /// The tags the member typed: comma-separated, trimmed, each once.
     fn typed_tags(e: &Event<'_>) -> Vec<String> {
-        let mut tags: Vec<String> = Vec::new();
-        for tag in e.ui.fields.value("tags").unwrap_or_default().split(',') {
-            let tag = tag.trim();
-            if !tag.is_empty() && !tags.iter().any(|seen| seen.eq_ignore_ascii_case(tag)) {
-                tags.push(tag.to_owned());
-            }
-        }
-        tags
+        let mut seen = BTreeSet::new();
+        e.ui.fields
+            .value("tags")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty() && seen.insert(tag.to_ascii_lowercase()))
+            .map(str::to_owned)
+            .collect()
     }
 
     fn save(&mut self, e: &mut Event<'_>) -> Outcome {
@@ -2633,6 +2647,11 @@ impl LockerItemForm {
         if title.is_empty() {
             e.ui.fields.refuse("title", &words::item_title_required(EN));
             return Outcome::default();
+        }
+        // Never commit a clipped list as a request to remove trailing tags.
+        let tag_error = e.ui.fields.error("tags");
+        if !tag_error.is_empty() {
+            return Outcome::refuse(tag_error);
         }
         let item_id = self
             .id
@@ -2722,15 +2741,26 @@ impl LockerItemForm {
     }
 
     fn save_tags(&self, e: &mut Event<'_>, item_id: &str) -> Result<(), String> {
+        // An imported set can exceed the entry limit even without the spaces.
+        // An unrelated edit must leave its associations intact.
+        if e.ui.fields.get("tags").is_none_or(|field| field.seq() == 0) {
+            return Ok(());
+        }
         let typed = Self::typed_tags(e);
+        let was: BTreeSet<_> = self
+            .tags
+            .iter()
+            .map(|tag| tag.to_ascii_lowercase())
+            .collect();
+        let now: BTreeSet<_> = typed.iter().map(|tag| tag.to_ascii_lowercase()).collect();
         let added = typed
             .iter()
-            .filter(|tag| !self.tags.iter().any(|had| had.eq_ignore_ascii_case(tag)))
+            .filter(|tag| !was.contains(&tag.to_ascii_lowercase()))
             .map(|tag| ("tag.add", tag));
         let removed = self
             .tags
             .iter()
-            .filter(|had| !typed.iter().any(|tag| tag.eq_ignore_ascii_case(had)))
+            .filter(|had| !now.contains(&had.to_ascii_lowercase()))
             .map(|tag| ("tag.remove", tag));
         for (verb, label) in added.chain(removed) {
             e.door
