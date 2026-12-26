@@ -208,6 +208,57 @@ fn a_chat_search_lists_the_chats_as_the_list_does_and_a_miss_says_so() {
 }
 
 #[test]
+fn tag_prefixes_find_manually_tagged_notes_even_when_ordinary_titles_fill_the_page() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "tag-prefix");
+    let mut ids = Vec::new();
+    for title in ["Packing", "Tickets"] {
+        ids.push(made(
+            &handle,
+            "note.create",
+            json!({"title":title,"body":"Weekend"}),
+        ));
+    }
+    command(
+        &handle,
+        "tag.add",
+        json!({"ids":ids,"label":"Travel"}),
+        "manual",
+    );
+    command(
+        &handle,
+        "tag.add",
+        json!({"ids":[ids[0]],"label":"Trail"}),
+        "overlap",
+    );
+    for i in 0..24 {
+        command(
+            &handle,
+            "note.create",
+            json!({"title":format!("Train {i}"),"body":"Trail travel"}),
+            &format!("other-{i}"),
+        );
+    }
+    for key in ["notes", "home"] {
+        let mut terms = vec!["#tr", "#Tra", "#travel", "#t"];
+        if key == "home" {
+            terms.extend(["notes #tr", "#tr notes"]);
+        }
+        for term in terms {
+            let shown = searched(&handle, key, term);
+            for title in ["Packing", "Tickets"] {
+                assert_eq!(
+                    shown.matches(&format!("\"{title}\"")).count(),
+                    1,
+                    "{key} {term}: {shown}"
+                );
+            }
+            assert!(!shown.contains("Train "), "{shown}");
+        }
+    }
+}
+
+#[test]
 fn searching_a_hash_tag_finds_the_notes_with_that_tag_and_a_heading_is_not_one() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "note-tag-search");

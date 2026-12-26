@@ -73,6 +73,14 @@ pub fn one_letter(query: &str) -> Option<String> {
     }
 }
 
+pub(crate) fn tag_prefix(query: &str) -> Option<String> {
+    query
+        .trim()
+        .strip_prefix('#')
+        .map(centraid_vault::model::fold_label)
+        .filter(|prefix| !prefix.is_empty())
+}
+
 pub fn match_expression(query: &str) -> Result<String, SearchError> {
     let expression = compile(query, false)?;
     Ok(match phone_digits(query) {

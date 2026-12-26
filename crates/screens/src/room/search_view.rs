@@ -73,7 +73,6 @@ fn load_inner(
                 if kinds == ["locker_item"] {
                     batch.scope = "locker".to_owned();
                 }
-                keep_tagged(&mut batch.page.rows, term);
                 if kinds.contains(&"person") {
                     let best = usize::from(ui.search_after().is_none());
                     in_name_order(&mut batch.page.rows, best);
@@ -88,35 +87,6 @@ fn load_inner(
         }
     }
     Ok(())
-}
-
-/// "#lisbon" finds what wears a tag that starts so, not every text with the word.
-fn keep_tagged(rows: &mut Vec<centraid_search::Target>, term: &str) {
-    let Some(wanted) = term
-        .trim()
-        .strip_prefix('#')
-        .map(centraid_vault::model::fold_label)
-        .filter(|wanted| !wanted.is_empty())
-    else {
-        return;
-    };
-    let length = u32::try_from(wanted.encode_utf16().count()).unwrap_or_default();
-    rows.retain_mut(|hit| {
-        let summary: serde_json::Value = serde_json::from_str(&hit.summary).unwrap_or_default();
-        let tag = summary["tags"].as_array().and_then(|tags| {
-            tags.iter()
-                .filter_map(serde_json::Value::as_str)
-                .find(|tag| centraid_vault::model::fold_label(tag).starts_with(&wanted))
-        });
-        let Some(tag) = tag else {
-            return false;
-        };
-        hit.snippet = tag.to_owned();
-        hit.snippet_highlights = vec![centraid_search::Highlight { start: 0, length }];
-        hit.matched_in = centraid_search::MatchedIn::Tag;
-        hit.title_highlights.clear();
-        true
-    });
 }
 
 /// The best names stay first; the rest read as a list of names does.
