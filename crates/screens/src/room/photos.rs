@@ -4674,6 +4674,7 @@ mod restoring_tests {
 
     fn originals(back: u64) -> Option<wire::RestoreProgress> {
         Some(wire::RestoreProgress {
+            needs_space: false,
             previews_total: 1_282,
             previews_back: 1_282,
             originals_total: 1_282,

@@ -454,7 +454,10 @@ pub(crate) fn bring_originals(
             .map_err(plane_error)
     };
     let page = batch(u32::try_from(limit).unwrap_or(500))?;
-    if page.is_empty() {
+    let Some(next) = page.first() else {
+        return Ok(false);
+    };
+    if super::status::needs_space(plane, bytes, next) {
         return Ok(false);
     }
     let Some(gateway) = state.paired_gateway().map_err(plane_error)? else {

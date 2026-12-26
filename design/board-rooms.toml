@@ -174,6 +174,9 @@ reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell
 [BackupBehindFull]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
+[BackupRestoreSpace]
+reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
+
 [BackupDamaged]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 

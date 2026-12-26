@@ -2387,6 +2387,7 @@ fn a_restore_says_how_far_previews_then_originals_are_back_in_counts_only() {
     let restoring = |previews: (u64, u64), originals: (u64, u64)| {
         let status = wire::BackupStatusResponse {
             restoring: Some(wire::RestoreProgress {
+                needs_space: false,
                 previews_back: previews.0,
                 previews_total: previews.1,
                 originals_back: originals.0,
@@ -2403,7 +2404,7 @@ fn a_restore_says_how_far_previews_then_originals_are_back_in_counts_only() {
     assert_eq!(previews.tone, Tone::Quiet as i32);
     // THEN THE ORIGINALS, once every preview is here.
     let originals = restoring((1_240, 1_240), (410, 1_282));
-    assert_eq!(originals.status, "Restoring photos. 410 of 1,282 back");
+    assert_eq!(originals.status, "Restoring files. 410 of 1,282 back");
     // BOTH BACK: the line is the backup's own again, and no restore is said.
     let done = restoring((1_240, 1_240), (1_282, 1_282));
     assert_eq!(done.sentence, "Backed up 2 minutes ago.");
@@ -4112,9 +4113,37 @@ mod what_a_member_reads {
     }
 
     #[test]
+    fn a_full_phone_during_restore_warns_and_offers_a_retry() {
+        let mut page = Page::open(one(|r| {
+            r.restoring = Some(wire::RestoreProgress {
+                previews_back: 96,
+                previews_total: 96,
+                originals_back: 3,
+                originals_total: 86,
+                needs_space: true,
+            });
+        }));
+        let card = page.card();
+        assert_eq!(card.title, "Restore paused");
+        assert_eq!(
+            card.sentence,
+            "Free up space on this phone to continue restoring files."
+        );
+        assert_eq!(card.action_label, "Try again");
+        assert_eq!(card.tone(), wire::BackupMarkTone::Attention);
+        assert_eq!(page.line().tone(), Tone::Attention);
+        assert_eq!(page.line().sentence, card.sentence);
+        page.say(wire::backup_home_event::Kind::BackUpNow(
+            wire::backup_home_event::BackUpNow {},
+        ));
+        assert!(page.card().action_label.is_empty());
+    }
+
+    #[test]
     fn restoring_sets_backup_condition_to_catching_up() {
         let restoring = one(|r| {
             r.restoring = Some(wire::RestoreProgress {
+                needs_space: false,
                 previews_back: 10,
                 previews_total: 10,
                 originals_back: 3,
@@ -4123,7 +4152,7 @@ mod what_a_member_reads {
         });
         let card = Page::open(restoring).card();
         assert_eq!(card.title, "Restoring");
-        assert_eq!(card.sentence, "Restoring photos. 3 of 10 back.");
+        assert_eq!(card.sentence, "Restoring files. 3 of 10 back.");
     }
 }
 

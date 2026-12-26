@@ -243,15 +243,17 @@ pub fn line(
     }
     // A RESTORE IS BRINGING THE PHOTOS BACK (#1209, R3): the vault is open, and the line says how
     // far, previews first, then the originals. Counts only, never a time.
-    if let Some(sentence) = reading
-        .restoring
-        .as_ref()
-        .and_then(|r| restore_sentence(locale, r))
+    if let Some(progress) = &reading.restoring
+        && let Some(sentence) = restore_sentence(locale, progress)
     {
         return finish(wire::BackupLine {
             status: sentence.clone(),
             sentence,
-            tone: Tone::Quiet as i32,
+            tone: if progress.needs_space {
+                Tone::Attention
+            } else {
+                Tone::Quiet
+            } as i32,
             ..Default::default()
         });
     }
@@ -465,10 +467,13 @@ fn last_backup(locale: Locale, acked: Option<i64>, now_ms: i64) -> String {
     })
 }
 
-/// "Restoring previews. 312 of 1,240 back." while previews are missing, then "Restoring photos. 410
-/// of 1,282 back."; `None` when both are back.
+/// Report previews first, then every remaining original file. A vault can
+/// include documents and videos in addition to the photos shown in its grid.
 #[must_use]
 pub fn restore_sentence(locale: Locale, restoring: &wire::RestoreProgress) -> Option<String> {
+    if restoring.needs_space {
+        return Some(words::restore_needs_space(locale));
+    }
     let (template, back, total) = if restoring.previews_back < restoring.previews_total {
         (
             words::backup_restoring_previews(locale),

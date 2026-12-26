@@ -1991,8 +1991,10 @@ impl HandleState {
         let unread = |state: &DeviceState| self.photo_library_unread(state);
         let mut status =
             crate::phone::backup_status(&self.plane, vault, self.keys.as_ref(), &unread)?;
-        if vault.is_some() && self.bytes().is_some() {
-            status.restoring = crate::phone::restore_progress(&self.plane, &unread)?;
+        if vault.is_some()
+            && let Some(bytes) = self.bytes()
+        {
+            status.restoring = crate::phone::restore_progress(&self.plane, bytes.store(), &unread)?;
         }
         status.checking = Some(self.check_progress.read()).filter(|check| check.running);
         Ok(status)
@@ -2469,6 +2471,9 @@ impl HandleState {
             K::RestoreState(request) => Ok(response(wire::response::Kind::RestoreState(
                 crate::phone::restore_state(
                     &self.plane,
+                    self.bytes()
+                        .as_ref()
+                        .map(centraid_blobs::ContentBytes::store),
                     &|state| self.photo_library_unread(state),
                     request,
                 )?,

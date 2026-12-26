@@ -112,6 +112,16 @@ impl ByteStore {
         &self.root
     }
 
+    #[must_use]
+    pub fn recovery_size(&self, hash: ContentHash) -> Option<u64> {
+        let path = self.root.join("recovery").join(hash.to_hex());
+        match fs::metadata(path) {
+            Ok(info) if info.is_file() => Some(info.len()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Some(0),
+            _ => None,
+        }
+    }
+
     pub fn recovery_path(&self, hash: ContentHash) -> Result<PathBuf> {
         let dir = self.root.join("recovery");
         fs::create_dir_all(&dir).map_err(io_at(&dir))?;

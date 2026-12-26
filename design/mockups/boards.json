@@ -102,6 +102,7 @@
             {"name": "VaultSettingUpLong", "title": "0d · Setting up, taking longer"},
             {"name": "TrashPhotosConfirm", "title": "Photos trash, delete a photo that is not backed up (#1209)"},
             {"name": "BackupBehindFull", "title": "4 · The backup device is full (#1188)"},
+            {"name": "BackupRestoreSpace", "title": "4 · This phone needs space to restore"},
             {"name": "BackupDamaged", "title": "4 · The newest backup is damaged"},
             {"name": "TrashPhotosConfirmMany", "title": "Photos trash, delete several photos, some not backed up (#1209)"}
           ]

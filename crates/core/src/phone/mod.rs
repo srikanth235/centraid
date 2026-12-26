@@ -444,23 +444,21 @@ impl Plane {
     /// which reads as full.
     #[must_use]
     pub fn free_bytes(&self) -> u64 {
-        let dir = self
-            .vault_file
-            .parent()
-            .unwrap_or(Path::new("."))
-            .to_path_buf();
-        // `statvfs` is POSIX, which covers both phones; on any other target the volume is read
-        // as full, which gives staging nothing (C-D23) rather than a budget the target cannot
-        // vouch for.
-        #[cfg(unix)]
-        let free =
-            rustix::fs::statvfs(&dir).map_or(0, |stat| stat.f_bavail.saturating_mul(stat.f_frsize));
-        #[cfg(not(unix))]
-        let free = {
-            let _ = &dir;
-            0_u64
-        };
-        free.min(self.pretend_free.load(std::sync::atomic::Ordering::SeqCst))
+        self.available_bytes(self.vault_file.parent().unwrap_or(Path::new(".")))
+            .unwrap_or(0)
+    }
+
+    #[cfg(unix)]
+    fn available_bytes(&self, dir: &Path) -> Option<u64> {
+        let stat = rustix::fs::statvfs(dir).ok()?;
+        let available = stat.f_bavail.saturating_mul(stat.f_frsize);
+        let cap = self.pretend_free.load(std::sync::atomic::Ordering::SeqCst);
+        (stat.f_frsize != 0).then_some(available.min(cap))
+    }
+
+    #[cfg(not(unix))]
+    fn available_bytes(&self, _dir: &Path) -> Option<u64> {
+        None
     }
 }
 

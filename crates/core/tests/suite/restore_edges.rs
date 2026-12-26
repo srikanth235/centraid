@@ -1122,6 +1122,61 @@ fn restore_state(phone: &centraid_core::Handle, hash: &str) -> wire::RestoreStat
     state
 }
 
+#[cfg(unix)]
+#[test]
+fn restore_space_counts_only_the_missing_bytes_and_retries_after_space_returns() {
+    use centraid_media::sealed::CHUNK_BYTES;
+    use centraid_vault::bytes::BlobStore;
+
+    let home = gateway();
+    let old_dir = tempfile::tempdir().expect("old phone");
+    let old = phone(old_dir.path());
+    pair(&old, &home);
+    let video = bytes_of("large restored file", CHUNK_BYTES + 64_000);
+    let staged = stage(&old, owned("video/mp4", &video), &video);
+    add_asset(&old, &staged, "video");
+    drain(&old, at_home());
+
+    let fresh = tempfile::tempdir().expect("replacement phone");
+    let path = PathBuf::from(&restore(fresh.path(), &home).vaults[0].path);
+    let restored = reopen(&path);
+    let hash = &staged.content_hash;
+    let partial = path.with_extension("bytes").join("recovery").join(hash);
+    let space = || {
+        let progress = status(&restored).restoring.expect("restore is pending");
+        assert_eq!(progress.originals_back, 0);
+        assert_eq!(restore_state(&restored, hash).progress, Some(progress));
+        progress.needs_space
+    };
+    restored.pretend_free_bytes(Some(64_000));
+    assert!(space());
+    let pass = drain(&restored, at_home());
+    assert!(pass.restore_waiting && !pass.restore_more);
+    assert!(!partial.exists());
+    std::fs::create_dir_all(partial.parent().expect("recovery directory")).expect("directory");
+    std::fs::write(&partial, &video[..CHUNK_BYTES]).expect("interrupted first chunk");
+    assert!(!space());
+    restored.pretend_free_bytes(Some(63_999));
+    assert!(space());
+    assert!(drain(&restored, at_home()).restore_waiting);
+    assert_eq!(
+        std::fs::read(&partial).expect("resume retained"),
+        &video[..CHUNK_BYTES]
+    );
+
+    restored.pretend_free_bytes(None);
+    assert!(!space());
+    drain(&restored, at_home());
+    assert!(status(&restored).restoring.is_none());
+    let landed = restored
+        .bytes()
+        .expect("content")
+        .path_of(hash)
+        .expect("lookup")
+        .expect("restored");
+    assert_eq!(std::fs::read(landed).expect("restored original"), video);
+}
+
 #[test]
 fn an_original_that_no_copy_exists_of_does_not_keep_a_backup_unfinished_until_it_turns_up() {
     let gateway = gateway();
