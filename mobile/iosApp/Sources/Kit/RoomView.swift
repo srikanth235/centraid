@@ -204,13 +204,10 @@ struct RoomView: View {
         if let message { RoomStatusLineView(status: message, onTap: callbacks.tap) }
     }
 
-    private var pageBar: PageBar {
-        let selecting = room.hasSelection && room.selection.on
-        let floats = selecting || (room.hasSearch && room.search.open)
+    private var pageHasBar: Bool {
+        (room.hasSelection && room.selection.on) || (room.hasSearch && room.search.open)
+            || room.hasActionBar || room.hasFoot
             || ChatBand.shown(hasBand: room.hasBand, isChat: room.kind == .chat, keyboardUp: keyboardUp)
-        guard floats || room.hasActionBar || room.hasFoot else { return .none }
-        let pinned = room.ready.blocks.contains { if case .section(let section)? = $0.kind { section.pinned } else { false } }
-        return pinned || (!selecting && (room.hasActionBar || room.hasFoot)) ? .solid : .glass
     }
 
     private var chatStatus: Centraid_Core_V1_RoomStatusLine? {
@@ -460,7 +457,7 @@ struct RoomView: View {
         }
         .onPreferenceChange(PageToolbarHeight.self) { toolbarHeight = $0 }
         .overlay(alignment: .bottom) { if chatStatus == nil { messageLine.readableColumn().padding(.bottom, toolbarHeight) } }
-        .environment(\.pageBar, pageBar)
+        .environment(\.pageHasBar, pageHasBar)
         .environment(\.proseCard, room.kind == .home)
         .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))
         .background(Surface.page.ignoresSafeArea())

@@ -11,10 +11,18 @@ final class BandTransparencyTests: XCTestCase {
         XCTAssertFalse(BandMetrics.usesLiquidGlass(reduceTransparency: true, contrast: .standard))
     }
 
-    func testAPageScrollsUnderGlassWithoutAFadeAndFadesIntoASolidBar() {
-        XCTAssertFalse(PageBar.glass.fadesPage(isGlass: true))
-        XCTAssertTrue(PageBar.glass.fadesPage(isGlass: false))
-        XCTAssertTrue(PageBar.solid.fadesPage(isGlass: true))
-        XCTAssertFalse(PageBar.none.fadesPage(isGlass: false))
+    @MainActor
+    func testASolidFootLeavesTheLastLineAboveItUntouched() throws {
+        let page = Color.red.frame(width: 48, height: 40)
+        let foot = Color.clear.frame(width: 48, height: 44)
+        let actual = ImageRenderer(content: VStack(spacing: 0) {
+            page
+            foot.pageFoot()
+        })
+        let expected = ImageRenderer(content: VStack(spacing: 0) {
+            page
+            foot.background(Surface.page)
+        })
+        XCTAssertEqual(try XCTUnwrap(actual.uiImage?.pngData()), try XCTUnwrap(expected.uiImage?.pngData()))
     }
 }

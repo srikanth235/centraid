@@ -61,14 +61,14 @@ class RoomMessageTest {
     private fun top(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot().top
 
     @Test
-    fun thePageFadesBehindAFloatingBarAndAboveASolidOne() {
+    fun thePageFadesOnlyBehindAFloatingBar() {
         var room by mutableStateOf(page)
         rule.setContent { CentraidTheme(dark = false) { RoomView(room = room, onTap = {}, onChange = {}) } }
         assertEquals(top("room-glass-footer") + BandPolicy.BAND_TOP_GAP.dp, top("room-foot-fade"))
 
         room = page.copy(band = null, action_bar = RoomActionBar(keys = listOf(RoomBarKey(selector_id = "share", icon = "Share", label = "Share"))))
         rule.waitForIdle()
-        assertTrue(top("room-foot-fade") < top("room-glass-footer"))
+        rule.onNodeWithTag("room-foot-fade", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

@@ -291,11 +291,12 @@ public fun AppPlace(
                     // A SCRIM under the floating pills when the content runs under them: a day's heading or the
                     // next row's edge would otherwise show in the gaps between the pills as a stray digit or strip.
                     val scrim = if (contentUnderBand) {
+                        val top = with(LocalDensity.current) { BandPolicy.BAND_TOP_GAP.dp.toPx() }
                         Modifier.background(
                             Brush.verticalGradient(
-                                0f to androidx.compose.ui.graphics.Color.Transparent,
-                                0.4f to Surface.page.copy(alpha = 0.92f),
-                                1f to Surface.page,
+                                colors = listOf(Surface.page.copy(alpha = 0f), Surface.page),
+                                startY = top,
+                                endY = top + with(LocalDensity.current) { 16.dp.toPx() },
                             ),
                         )
                     } else {

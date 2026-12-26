@@ -325,7 +325,7 @@ private fun RoomStandardLayout(
     val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null ||
         pinned.any { !it.ruled }
     val solidFoot = room.action_bar != null || pinned.any { it.ruled }
-    val floats = room.foot == null && room.action_bar == null && pinned.isEmpty() && !rememberHighTextContrast()
+    val floats = room.foot == null && !solidFoot && !rememberHighTextContrast()
     val walled = room.ready?.blocks?.firstOrNull()?.wall != null
     val listState = key(walled) { rememberRoomListState(dense = room.key == "notes") }
     val photoAway = remember(room.key) { mutableStateOf(false) }
@@ -538,7 +538,7 @@ private fun RoomStandardLayout(
                             top = if (photoLibrary) 0.dp else 6.dp,
                             bottom = when {
                                 photoLibrary || introPage || canvasFoot > 0.dp -> 0.dp
-                                capturing -> with(density) { (footerHeightPx + messageHeightPx).toDp() } + FOOT_FADE
+                                capturing -> with(density) { (footerHeightPx + messageHeightPx).toDp() } + CAPTURE_CLEARANCE
                                 hasBar -> with(density) { footerHeightPx.toDp() } + FOOT_REST
                                 else -> with(density) { footerHeightPx.toDp() } + PAGE_REST
                             },
@@ -626,7 +626,7 @@ private fun RoomStandardLayout(
                                         Modifier.padding(bottom = 8.dp)
                                     },
                                     onCanvas = onCanvas,
-                                    bringIntoViewBottomInset = with(density) { (footerHeightPx + if (capturing) messageHeightPx else 0).toDp() } + if (capturing) FOOT_FADE else 0.dp,
+                                    bringIntoViewBottomInset = with(density) { (footerHeightPx + if (capturing) messageHeightPx else 0).toDp() } + if (capturing) CAPTURE_CLEARANCE else 0.dp,
                                 )
                             }
                         }
@@ -662,16 +662,16 @@ private fun RoomStandardLayout(
                         .testTag("room-header-fade"),
                 )
             }
-            if (!photoLibrary && hasBar && footerHeightPx > 0) {
+            if (!photoLibrary && hasBar && floats && footerHeightPx > 0) {
                 val ground = roomGround()
                 val footer = with(density) { footerHeightPx.toDp() }
                 Box(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(if (floats) footer - BandPolicy.BAND_TOP_GAP.dp else footer + FOOT_FADE)
+                        .height((footer - BandPolicy.BAND_TOP_GAP.dp).coerceAtLeast(0.dp))
                         .then(LocalBandHazeState.current?.let { Modifier.hazeSource(it, zIndex = 1f) } ?: Modifier)
-                        .background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground), endY = with(density) { (if (floats) BAND_FADE else FOOT_FADE).toPx() }))
+                        .background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground), endY = with(density) { BAND_FADE.toPx() }))
                         .testTag("room-foot-fade"),
                 )
             }
@@ -1002,7 +1002,7 @@ private val RoomBlock.looseRow: RoomRow?
     get() = row?.takeIf { it.box_hue.isEmpty() }
 
 private val FOOT_REST = 40.dp
-private val FOOT_FADE = 32.dp
+private val CAPTURE_CLEARANCE = 32.dp
 private val BAND_FADE = 16.dp
 
 private val PAGE_REST = 24.dp
