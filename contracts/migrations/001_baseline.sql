@@ -119,6 +119,20 @@ CREATE TABLE vault (
   FOREIGN KEY (self_id, self_kind) REFERENCES entity(id, kind) ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 
+-- A15: the queue of what the index file owes, written in the SAME commit as the change. WAL gives no
+-- atomic transaction across two files, so there is no boolean "stale" stamp; this is the catch-up
+-- (the idle pass drains it and a rebuild empties it).
+--   n      the owed entity's `entity.n`. No foreign key on purpose: a purged entity's rows must still be
+--          removed from the index, and A18 means the number is never given to another item.
+--   after  NULL: re-index (or remove) the entity itself. Not NULL: a label whose title is part of its
+--          members' text; its members are owed in id order after this id (a label of thousands would
+--          hold the vault for seconds, so a commit writes the first piece and leaves the rest here, #1146).
+-- Keep the queue beside the write counter and entity sequence so one backup range covers all three.
+CREATE TABLE search_owed (
+  n     INTEGER PRIMARY KEY,
+  after BLOB CHECK (after IS NULL OR length(after) = 16)
+) STRICT;
+
 CREATE TABLE entity (
   -- A18: AUTOINCREMENT, so a row number is never reused. Both search indexes (a separate file, A15)
   -- and the spatial index use it as their row id; a reused number would show a purged item's words
@@ -575,19 +589,6 @@ CREATE TABLE action_key (
   at    INTEGER NOT NULL CHECK (at >= 0)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX action_key_by_at ON action_key(at);
-
--- A15: the queue of what the index file owes, written in the SAME commit as the change. WAL gives no
--- atomic transaction across two files, so there is no boolean "stale" stamp; this is the catch-up
--- (the idle pass drains it and a rebuild empties it).
---   n      the owed entity's `entity.n`. No foreign key on purpose: a purged entity's rows must still be
---          removed from the index, and A18 means the number is never given to another item.
---   after  NULL: re-index (or remove) the entity itself. Not NULL: a label whose title is part of its
---          members' text; its members are owed in id order after this id (a label of thousands would
---          hold the vault for seconds, so a commit writes the first piece and leaves the rest here, #1146).
-CREATE TABLE search_owed (
-  n     INTEGER PRIMARY KEY,
-  after BLOB CHECK (after IS NULL OR length(after) = 16)
-) STRICT;
 
 CREATE TABLE person (
   id           BLOB PRIMARY KEY CHECK (length(id) = 16),
