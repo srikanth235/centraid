@@ -55,7 +55,10 @@ pub(super) fn today_tasks(
     today: &str,
     loaded: usize,
 ) -> Result<(Vec<reads::TaskSummary>, bool), super::door::Refused> {
-    let due = b.reload(&reads::OPEN_BY_DUE, &Args::new(), loaded)?;
+    let window = Args::new()
+        .day("tomorrow", b.door.shift_day(today, 1))
+        .day("zone_limit", b.door.shift_day(today, 2));
+    let due = b.reload(&reads::TODAY_OPEN_DUE, &window, loaded)?;
     let more_due = due.next.is_some();
     let mut rows: Vec<reads::TaskSummary> = due
         .rows
@@ -67,13 +70,18 @@ pub(super) fn today_tasks(
                 || t.scheduled_on.as_deref() == Some(today)
         })
         .collect();
-    let undated = b.reload(&reads::OPEN_UNDATED, &Args::new(), loaded)?;
-    for t in undated.rows {
-        if t.scheduled_on.as_deref() == Some(today) && !rows.iter().any(|row| row.id == t.id) {
-            rows.push(t);
-        }
+    let planned = b.reload(&reads::TODAY_PLANNED, &window.day("day", today), loaded)?;
+    let has_later_due = planned.rows.iter().any(|t| t.due.is_some());
+    rows.extend(planned.rows);
+    if has_later_due {
+        rows.sort_by(|a, b| {
+            a.due
+                .is_none()
+                .cmp(&b.due.is_none())
+                .then_with(|| a.due.cmp(&b.due))
+        });
     }
-    Ok((rows, more_due || undated.next.is_some()))
+    Ok((rows, more_due || planned.next.is_some()))
 }
 
 /// The first open reminder by date, with its day in words, for a Home card on a day that owes nothing.

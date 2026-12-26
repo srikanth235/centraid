@@ -501,3 +501,52 @@ fn today_and_calendar_reach_the_last_reminder_through_filters_and_completion() {
     assert_eq!(count(&end, rows), 120);
     assert!(rendered(&end).contains(last_id));
 }
+
+#[test]
+fn today_stops_before_unrelated_future_dates_and_finds_planned_work_in_its_own_zone() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "paging-planned");
+    let add = |input: serde_json::Value| {
+        let key = input["title"].as_str().expect("task").to_owned();
+        command(&handle, "task.add", input, &key)["id"]
+            .as_str()
+            .expect("id")
+            .to_owned()
+    };
+    let today = "reminders/smart/today";
+    for n in 0..65 {
+        add(json!({"title":format!("Tomorrow {n}"), "due":"2026-11-27T09:00"}));
+        add(json!({"title":format!("Someday {n}")}));
+    }
+    let empty = open(&handle, today);
+    assert_eq!(count(&empty, "row #task/"), 0);
+    assert_eq!(next_page(&empty), None);
+    let expected = [
+        add(json!({"title":"Overdue","due":"2026-10-01"})),
+        add(json!({"title":"All day","due":"2026-11-26","scheduled_on":"2026-11-26"})),
+        add(json!({"title":"Before midnight","due":"2026-11-26T23:59"})),
+        add(
+            json!({"title":"California","due":"2026-11-27T07:59:00Z","zone":"America/Los_Angeles"}),
+        ),
+        add(json!({"title":"Later deadline","due":"2028-01-15","scheduled_on":"2026-11-26"})),
+        add(json!({"title":"Planned","scheduled_on":"2026-11-26"})),
+        add(
+            json!({"title":"Planned in Tokyo","due":"2026-11-26T15:01:00Z","zone":"Asia/Tokyo","scheduled_on":"2026-11-26"}),
+        ),
+    ];
+    add(
+        json!({"title":"Midnight in California","due":"2026-11-27T08:00:00Z","zone":"America/Los_Angeles"}),
+    );
+    add(json!({"title":"Tomorrow in Tokyo","due":"2026-11-26T15:00:00Z","zone":"Asia/Tokyo"}));
+    add(json!({"title":"Later","due":"2026-11-27"}));
+    add(json!({"title":"Plan later","scheduled_on":"2026-11-27"}));
+    for place in [today, "calendar/reminders"] {
+        let page = open(&handle, place);
+        let text = rendered(&page);
+        assert_eq!(next_page(&page), None);
+        assert_eq!(count(&page, "row #task/"), expected.len(), "{text}");
+        for id in &expected {
+            assert!(text.contains(&format!("row #task/{id} ")), "{text}");
+        }
+    }
+}
