@@ -1280,6 +1280,14 @@ impl RoomScreen for SmartListPage {
             .build()
     }
 
+    fn unsaved(&self, ui: &super::ui::Ui) -> bool {
+        self.capturing && staged::has_words(ui)
+    }
+
+    fn discarded(&mut self, door: &dyn Door) {
+        staged::discard(door);
+    }
+
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if self.smart == "today" && store_view(e.door, TODAY_VIEW, true, tag) {
             return Outcome::default();
@@ -1388,6 +1396,10 @@ impl RoomScreen for InboxList {
             content.push(section.into_block());
         }
         if self.capturing {
+            // The root + opens this row directly, without a capture:open event.
+            if self.opened_capturing && b.ui.fields.get(QUICK).is_none() {
+                staged::restore(b.door, b.ui);
+            }
             let [row, keys] = capture_row(b, "");
             place_capture(b, &mut content, row);
             content.push(keys);
@@ -1406,6 +1418,14 @@ impl RoomScreen for InboxList {
         page.selection(&mut b.sel, b.ui, &selected_count, selection)
             .ready(content)
             .build()
+    }
+
+    fn unsaved(&self, ui: &super::ui::Ui) -> bool {
+        self.capturing && staged::has_words(ui)
+    }
+
+    fn discarded(&mut self, door: &dyn Door) {
+        staged::discard(door);
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
@@ -1590,7 +1610,7 @@ fn capture_on(
     landing: Landing<'_>,
 ) -> Option<Outcome> {
     if tag == CAPTURE_OPEN {
-        staged::restore(e);
+        staged::restore(e.door, e.ui);
     }
     let answered = capture_answer(open, e, tag, input, landing);
     if answered.is_some() || staged::writes(tag) {
@@ -1997,6 +2017,14 @@ impl RoomScreen for TaskListDetail {
         page.selection(&mut b.sel, b.ui, &selected_count, selection)
             .ready(content)
             .build()
+    }
+
+    fn unsaved(&self, ui: &super::ui::Ui) -> bool {
+        self.capturing && staged::has_words(ui)
+    }
+
+    fn discarded(&mut self, door: &dyn Door) {
+        staged::discard(door);
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
