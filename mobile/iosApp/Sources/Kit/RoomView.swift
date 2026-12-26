@@ -1852,6 +1852,9 @@ private extension Centraid_Core_V1_RoomSection {
 private extension Centraid_Core_V1_RoomField {
     var keepsItsHeight: Bool {
         guard case .text(let text)? = input else { return false }
+        // A search changes the number of rows as the member types. Switching sheet
+        // layouts would replace the focused field when the list shrinks or empties.
+        if text.kind == .search { return false }
         return text.kind != .paragraph || text.lines > 0
     }
 }
