@@ -1962,6 +1962,7 @@ impl RoomScreen for PersonDetail {
         log.primary = true;
         actions.push(log);
         blocks_out.push(blocks::round_actions(actions));
+        blocks_out.extend(super::organize::worn_tags(b, &self.id));
 
         if !sorted.is_empty() {
             let facts: Vec<wire::RoomFact> = sorted

@@ -620,3 +620,51 @@ fn a_hash_word_becomes_a_chip_only_once_it_is_finished() {
     let reopened = open(&handle, &format!("notes/note/{note}"));
     assert!(rendered(&reopened).contains("\"#trip\""));
 }
+
+#[test]
+fn people_workouts_and_transactions_show_worn_tags_that_open_the_shared_page() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "detail-tags");
+    let make = |name: &str, input| {
+        command(&handle, name, input, name)["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned()
+    };
+    let person = make("person.add", json!({"title": "Ana Lima"}));
+    let workout = make(
+        "workout.log",
+        json!({"type":"run", "title":"Morning run", "starts":"2026-11-26T10:00:00.000Z"}),
+    );
+    let account = make(
+        "account.add",
+        json!({"title":"Budget","type":"checking","currency":"USD"}),
+    );
+    let payment = make(
+        "txn.add",
+        json!({"account_id":account,"title":"Steps","amount_minor":-500,"posted_on":"2026-11-26"}),
+    );
+    let tag = command(
+        &handle,
+        "tag.add",
+        json!({"ids":[person, workout, payment], "label":"Training day"}),
+        "manual",
+    );
+    let chip = format!("tag-field/{}", tag["tag"].as_str().expect("tag"));
+    for route in [
+        format!("person/{person}"),
+        format!("health/workout/{workout}"),
+        format!("money/txn/{payment}"),
+    ] {
+        let detail = open(&handle, &route);
+        let shown = rendered(&detail);
+        assert!(shown.contains("#Training day"), "{route}: {shown}");
+        assert!(!shown.contains("tag-field/open"), "{shown}");
+        let opened = last(send(&handle, &detail, tap(&chip)));
+        assert!(
+            rendered(&opened).contains("3 items in 3 apps"),
+            "{route}: {}",
+            rendered(&opened)
+        );
+    }
+}

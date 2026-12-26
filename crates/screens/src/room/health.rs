@@ -2913,6 +2913,7 @@ impl RoomScreen for WorkoutDetailRoom {
                 .line(&when)
                 .block(),
         ];
+        blocks_out.extend(super::organize::worn_tags(b, &self.id));
 
         if let Ok(diffs) = b.run(
             &entity_reads::PHONE_DIFFERENCES,

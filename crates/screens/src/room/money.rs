@@ -2858,6 +2858,7 @@ impl RoomScreen for TxnDetailRoom {
             ));
         }
         blocks_out.push(blocks::inline_facts(facts));
+        blocks_out.extend(super::organize::worn_tags(b, &self.id));
         if splits.len() <= 1 {
             let category = splits.first().map_or_else(
                 || words::no_category_chip(EN),
