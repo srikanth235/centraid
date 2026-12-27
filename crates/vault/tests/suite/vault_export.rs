@@ -241,6 +241,7 @@ fn every_app_has_its_folder_the_text_is_each_apps_own_export_and_the_originals_a
         names,
         vec![
             "Calendar/calendar.ics",
+            "Connections.json",
             "Docs/Taxes/Receipt.pdf",
             "Health/Daily totals.csv",
             "Health/Readings.csv",
@@ -258,7 +259,7 @@ fn every_app_has_its_folder_the_text_is_each_apps_own_export_and_the_originals_a
         ]
     );
     assert_eq!(
-        out["count"], 13,
+        out["count"], 14,
         "every file but the README and the left-out note"
     );
 
@@ -751,4 +752,96 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
         ),
         "{rem}"
     );
+}
+
+#[test]
+fn a_note_whose_file_name_was_taken_keeps_its_title_on_reimport() {
+    use centraid_vault::commands::note_portable::{SourceFile, parse};
+    let w = World::new();
+    w.id("note.create", json!({"title":"Today","body":"first"}));
+    w.id("note.create", json!({"title":"Today","body":"second"}));
+    let (_, entries) = w.all();
+    let second = parse(&SourceFile {
+        path: "Today 2.md".to_owned(),
+        text: String::from_utf8(find(&entries, "Notes/Today 2.md").to_vec()).expect("text"),
+        blob: None,
+        media_type: None,
+    })
+    .expect("parsed");
+    assert_eq!(second.title, "Today");
+    assert_eq!(second.body, "second");
+}
+
+#[test]
+fn damaged_originals_are_left_out_of_every_archive() {
+    let w = World::new();
+    let original = vec![b'x'; 170_000];
+    let (_, hash) = w.note_with_asset("Boat", "picture.png", &original);
+    w.ok(
+        "document.add",
+        json!({"title":"Copy.png","blob":hash,"media_type":"image/png"}),
+    );
+    w.ok("photo.add", json!({"blob":hash,"media_type":"image/png","taken_at":"2026-06-01T12:00:00.000Z","offset_min":0}));
+    let path = w
+        .scratch
+        .vault
+        .blobs()
+        .expect("store")
+        .path_of(&hash)
+        .expect("ok")
+        .expect("path");
+    std::fs::write(path, vec![b'y'; original.len()]).expect("damaged file");
+    for (command, expected) in [
+        ("vault.export_all", 3),
+        ("document.export_zip", 1),
+        ("photo.export_zip", 1),
+    ] {
+        let out = w.ok(command, json!({}));
+        assert_eq!(out["missing"], expected, "{command}");
+        let bytes = std::fs::read(out["path"].as_str().expect("path")).expect("zip");
+        let entries = stored_entries(&bytes).expect("valid zip");
+        assert!(has_bytes(find(&entries, "Left out.txt"), b".png"));
+        assert!(!has_bytes(&bytes, &[b'y'; 128]));
+    }
+}
+
+#[test]
+fn a_manual_connection_survives_export_but_never_exports_locker_or_trash() {
+    let w = World::new();
+    let note = w.id("note.create", json!({"title":"Map","body":"Local"}));
+    let other = w.id("note.create", json!({"title":"Map","body":"Elsewhere"}));
+    let person = w.id("person.add", json!({"title":"Maya"}));
+    let gone = w.id("person.add", json!({"title":"Former"}));
+    let locked = locker::item_id(w.world());
+    locker::add(
+        w.world(),
+        &locked,
+        "login",
+        "Private",
+        vec![locker::plain("username", "Secret")],
+    );
+    w.ok("link.add", json!({"a":&other,"b":&person}));
+    w.ok("link.add", json!({"a":&note,"b":&gone}));
+    w.ok("link.add", json!({"a":&locked,"b":&person}));
+    w.ok("entity.trash", json!({"id":&gone}));
+    let (_, entries) = w.all();
+    let connections = find(&entries, "Connections.json");
+    let map: Value = serde_json::from_slice(connections).expect("valid links");
+    let links = map["links"].as_array().expect("links");
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0]["relation"], "linked");
+    let mut ends = [
+        links[0]["from"].as_str().expect("from"),
+        links[0]["to"].as_str().expect("to"),
+    ];
+    ends.sort_unstable();
+    let mut expected = [other.as_str(), person.as_str()];
+    expected.sort_unstable();
+    assert_eq!(ends, expected);
+    assert_eq!(map["items"][&other]["file"], "Notes/Map 2.md");
+    assert_eq!(map["items"][&person]["title"], "Maya");
+    assert_eq!(map["items"].as_object().expect("items").len(), 2);
+    assert!(!has_bytes(connections, gone.as_bytes()));
+    assert!(!has_bytes(connections, locked.as_bytes()));
+    assert!(!has_bytes(connections, b"Private"));
 }

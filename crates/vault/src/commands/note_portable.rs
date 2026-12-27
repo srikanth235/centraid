@@ -572,10 +572,30 @@ pub fn markdown_of_with_properties(
     mood: Option<&str>,
     properties: Option<&serde_json::Value>,
 ) -> String {
+    markdown_for_stem(
+        &file_stem(title),
+        title,
+        body,
+        tags,
+        journal_on,
+        mood,
+        properties,
+    )
+}
+
+pub(super) fn markdown_for_stem(
+    stem: &str,
+    title: &str,
+    body: &str,
+    tags: &[String],
+    journal_on: Option<&str>,
+    mood: Option<&str>,
+    properties: Option<&serde_json::Value>,
+) -> String {
     let mut out = String::new();
     // The title is the file's name, and a name loses what a file system refuses and is cut short:
     // when it would not read back as the title, the file says the title itself.
-    let named = file_stem(title) != title.trim();
+    let named = stem != title.trim();
     // A body beginning with a BOM is normalized by the importer before it checks
     // for front matter. An empty header keeps the body from being reinterpreted.
     let body_needs_front_matter =

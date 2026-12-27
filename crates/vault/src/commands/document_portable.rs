@@ -309,7 +309,7 @@ fn write_archive(
     let mut zip = ZipWriter::new(BufWriter::new(File::create(target)?));
     let (added, left) = add_documents(&mut zip, blobs, folders, scope, documents, "")?;
     add_left_out(&mut zip, &left)?;
-    zip.finish()?;
+    zip.finish_file()?;
     Ok((added, left))
 }
 
@@ -404,19 +404,27 @@ fn add_documents_inner<W: Write + Seek>(
         }
         names.push(doc_name);
         let name = unique_among(&mut used, &dirs, format!("{prefix}{}", names.join("/")));
-        if let Some(cancelled) = cancelled {
-            zip.add(
+        let included = if let Some(cancelled) = cancelled {
+            zip.add_verified_file(
                 &name,
                 size,
+                &blob,
                 CancelReader {
                     inner: file,
                     cancelled,
                 },
-            )?;
+            )?
         } else {
-            zip.add(&name, size, file)?;
+            zip.add_verified_file(&name, size, &blob, file)?
+        };
+        if included {
+            added += 1;
+        } else {
+            left.push(LeftOut {
+                name,
+                why: UNREADABLE,
+            });
         }
-        added += 1;
     }
     Ok((added, left))
 }
@@ -532,7 +540,10 @@ mod tests {
             .map(|(title, blob, folder)| {
                 (
                     (*title).to_owned(),
-                    (*blob).to_owned(),
+                    match *blob {
+                        "a" | "ok" => crate::blob::content_digest(b"original"),
+                        _ => (*blob).to_owned(),
+                    },
                     folder.map(str::to_owned),
                     String::new(),
                 )

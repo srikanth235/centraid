@@ -241,7 +241,7 @@ fn write_archive(
     let mut zip = ZipWriter::new(BufWriter::new(File::create(target)?));
     let (added, left) = add_photos(&mut zip, blobs, items, "")?;
     add_left_out(&mut zip, &left)?;
-    zip.finish()?;
+    zip.finish_file()?;
     Ok((added, left))
 }
 
@@ -267,54 +267,33 @@ pub fn add_photos<W: Write + Seek>(
                 item.blob.chars().take(12).collect::<String>()
             ),
         };
-        let located = blobs.locate(&item.blob);
-        match located {
-            Ok(crate::bytes::Located::Store(path)) => {
-                let Some((file, size)) = File::open(path).ok().and_then(|file| {
-                    let size = file.metadata().ok()?.len();
-                    Some((file, size))
-                }) else {
-                    left.push(LeftOut {
-                        name: format!("{prefix}{name}"),
-                        why: UNREADABLE,
-                    });
-                    continue;
-                };
-                let name = unique(&mut used, format!("{prefix}{name}"));
-                zip.add(&name, size, file)?;
-                added += 1;
-            }
+        let name = unique(&mut used, format!("{prefix}{name}"));
+        let mut why = UNREADABLE;
+        let included = match blobs.locate(&item.blob) {
+            Ok(crate::bytes::Located::Store(path)) => match File::open(path) {
+                Ok(file) => zip.add_verified_file(&name, item.size, &item.blob, file)?,
+                Err(_) => false,
+            },
             Ok(crate::bytes::Located::OsLibrary(os_ref)) => {
-                if let Some((file, size)) = File::open(&os_ref).ok().and_then(|file| {
-                    let size = file.metadata().ok()?.len();
-                    Some((file, size))
-                }) {
-                    let name = unique(&mut used, format!("{prefix}{name}"));
-                    zip.add(&name, size, file)?;
-                    added += 1;
+                if let Ok(file) = File::open(os_ref) {
+                    zip.add_verified_file(&name, item.size, &item.blob, file)?
                 } else if let Ok(bytes) = blobs.get(&item.blob) {
-                    let name = unique(&mut used, format!("{prefix}{name}"));
-                    zip.add(&name, bytes.len() as u64, bytes.as_slice())?;
-                    added += 1;
+                    zip.add_verified_file(&name, item.size, &item.blob, bytes.as_slice())?
                 } else {
-                    left.push(LeftOut {
-                        name: format!("{prefix}{name}"),
-                        why: "stored in the phone's photo library",
-                    });
+                    why = "stored in the phone's photo library";
+                    false
                 }
             }
             Ok(crate::bytes::Located::Nowhere) => {
-                left.push(LeftOut {
-                    name: format!("{prefix}{name}"),
-                    why: NOT_HERE,
-                });
+                why = NOT_HERE;
+                false
             }
-            Err(_) => {
-                left.push(LeftOut {
-                    name: format!("{prefix}{name}"),
-                    why: UNREADABLE,
-                });
-            }
+            Err(_) => false,
+        };
+        if included {
+            added += 1;
+        } else {
+            left.push(LeftOut { name, why });
         }
     }
     Ok((added, left))

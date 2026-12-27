@@ -1166,7 +1166,7 @@ struct ExportNoteInput {
 fn export(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: ExportNoteInput = ctx.parse_input()?;
     let mut archive = markdown_entries(ctx.connection(), input.notebook_id.as_deref())?;
-    let count = archive.notes;
+    let count = archive.note_ids.len();
     let mut weight = 0_i64;
     let mut missing_assets = 0_usize;
     for asset in std::mem::take(&mut archive.assets) {
@@ -1209,7 +1209,7 @@ pub(crate) struct Archive {
     pub name: String,
     /// The Markdown text only.
     pub entries: Vec<Entry>,
-    pub notes: usize,
+    pub note_ids: Vec<String>,
     /// Each asset, in note order, at the path its note's Markdown links to.
     pub assets: Vec<AssetRef>,
 }
@@ -1290,7 +1290,7 @@ pub(crate) fn markdown_entries(
     let mut used: BTreeSet<String> = BTreeSet::new();
     let mut entries: Vec<Entry> = Vec::new();
     let mut refs: Vec<AssetRef> = Vec::new();
-    let notes = rows.len();
+    let mut note_ids = Vec::with_capacity(rows.len());
     for (id_bytes, title, body, day, parent_id, mood, props_json) in rows {
         let labels = tags
             .query_map(
@@ -1330,9 +1330,11 @@ pub(crate) fn markdown_entries(
             again += 1;
             stem_used = format!("{stem} {again}");
         }
+        note_ids.push(crate::id::format_id_bytes(&id_bytes)?);
         entries.push(Entry {
             path: place(&format!("{stem_used}.md")),
-            bytes: portable::markdown_of_with_properties(
+            bytes: portable::markdown_for_stem(
+                &stem_used,
                 &title,
                 &body,
                 &labels,
@@ -1369,7 +1371,7 @@ pub(crate) fn markdown_entries(
     Ok(Archive {
         name: archive_name,
         entries,
-        notes,
+        note_ids,
         assets: refs,
     })
 }
