@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,6 +102,7 @@ import centraid.core.v1.RoomChoice
 import centraid.core.v1.RoomChoiceStyle
 import centraid.core.v1.RoomConfirm
 import centraid.core.v1.RoomEmpty
+import centraid.core.v1.RoomFact
 import centraid.core.v1.RoomFactKind
 import centraid.core.v1.RoomFacts
 import centraid.core.v1.RoomFigure
@@ -198,7 +200,7 @@ internal fun RoomBlockView(
             bringIntoViewBottomInset,
         )
         block.row != null -> RoomRowBlock(block.row!!, onTap, modifier = modifier)
-        block.facts != null -> RoomFactsBlock(block.facts!!, onTap, modifier)
+        block.facts != null -> RoomFactsBlock(block.facts!!, onTap, modifier, onChange)
         block.form != null -> RoomFormBlock(block.form!!, onTap, onChange, modifier, bringIntoViewBottomInset)
         block.choice != null -> CompositionLocalProvider(
             LocalFlatFields provides (LocalFlatFields.current || LocalBlockInCard.current),
@@ -516,6 +518,9 @@ private fun RoomSection.headingInk(ordinary: Color): Color =
 
 /** A section drew the card: a figure inside it keeps off its own card and margins. */
 internal val LocalBlockInCard = compositionLocalOf { false }
+
+/** A sheet of mutually exclusive options, including the unchecked rows. */
+internal val LocalChoiceSheet = compositionLocalOf { false }
 
 /** A block inside a section already stands at the section's gutter. */
 internal val LocalBlockInSection = compositionLocalOf { false }
@@ -939,9 +944,16 @@ internal fun RoomRowBlock(
                 .fillMaxWidth()
                 .background(if (row.picking && row.selected) Surface.fill else Color.Transparent)
                 .then(
-                    if (rowTap == null) Modifier else Modifier
-                        .clickable(role = Role.Button, onClick = rowTap)
-                        .testTag(row.selector_id),
+                    when {
+                        rowTap == null -> Modifier
+                        LocalChoiceSheet.current -> Modifier
+                            .heightIn(min = 48.dp)
+                            .selectable(selected = row.selected, role = Role.RadioButton, onClick = rowTap)
+                            .testTag(row.selector_id)
+                        else -> Modifier
+                            .clickable(role = Role.Button, onClick = rowTap)
+                            .testTag(row.selector_id)
+                    },
                 )
                 .padding(start = if (row.indent) 28.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1308,12 +1320,35 @@ internal fun RoomActionsBlock(
     }
 }
 
+/** Each opening owns its revision, even if the row refreshes or opens again before dismissal. */
+internal class FactDayPickerState {
+    class Request(val fact: RoomFact)
+
+    var active by mutableStateOf<Request?>(null)
+        private set
+    private var seq = 0L
+
+    fun open(fact: RoomFact) {
+        if (active == null) active = Request(fact)
+    }
+
+    fun finish(request: Request, day: String? = null): RoomChange? {
+        if (request !== active) return null
+        active = null
+        val fact = request.fact
+        if (day == null || day == fact.moment?.value_?.substringBefore('T')) return null
+        return RoomChange(selector_id = fact.open_selector_id, seq = ++seq, moment = day)
+    }
+}
+
 @Composable
 internal fun RoomFactsBlock(
     facts: RoomFacts,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onChange: (RoomChange) -> Unit = {},
 ) {
+    val picker = remember { FactDayPickerState() }
     val inset = KitGeometry.CARD_INSET
     Column(
         modifier
@@ -1329,7 +1364,7 @@ internal fun RoomFactsBlock(
     ) {
         facts.facts.forEachIndexed { index, fact ->
             val mono = fact.kind == RoomFactKind.ROOM_FACT_KIND_SECRET || fact.kind == RoomFactKind.ROOM_FACT_KIND_MONO
-            if (fact.value_.isEmpty() && fact.open_selector_id.isNotEmpty()) {
+            if (fact.value_.isEmpty() && fact.open_selector_id.isNotEmpty() && fact.moment == null) {
                 KitLink(
                     label = fact.label,
                     onClick = { onTap(fact.open_selector_id) },
@@ -1347,10 +1382,12 @@ internal fun RoomFactsBlock(
                 Modifier
                     .fillMaxWidth()
                     .background(tint)
-                    .heightIn(min = KitGeometry.ROW_MIN)
+                    .heightIn(min = if (opens) 48.dp else KitGeometry.ROW_MIN)
                     .then(
                         if (opens) {
-                            Modifier.clickable(role = Role.Button) { onTap(fact.open_selector_id) }
+                            Modifier.clickable(role = Role.Button) {
+                                if (fact.moment != null) picker.open(fact) else onTap(fact.open_selector_id)
+                            }
                                 .testTag(fact.open_selector_id)
                         } else {
                             Modifier
@@ -1378,6 +1415,7 @@ internal fun RoomFactsBlock(
                         ),
                         color = when {
                             fact.tone != RoomTone.ROOM_TONE_UNSPECIFIED -> roomToneColor(fact.tone)
+                            opens -> Surface.ink
                             beside -> Surface.meta
                             else -> Surface.ink
                         },
@@ -1434,6 +1472,16 @@ internal fun RoomFactsBlock(
             if (index < facts.facts.lastIndex && !nextIsAction) {
                 RoomHairline(startIndent = inset)
             }
+        }
+    }
+    picker.active?.let { request ->
+        key(request) {
+            RoomFactDayPicker(
+                label = request.fact.label,
+                moment = request.fact.moment!!,
+                onDismiss = { picker.finish(request) },
+                onPick = { day -> picker.finish(request, day)?.let(onChange) },
+            )
         }
     }
 }

@@ -11,6 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DatePickerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.TimePicker
@@ -45,6 +48,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +67,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.Lifecycle
@@ -359,9 +364,9 @@ private fun RoomFieldBody(
             field = field,
             moment = field.moment!!,
             onChange = onChange,
-            modifier = modifier,
+            modifier = modifier.revealRequestedPicker(field),
         )
-        field.choice != null -> Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        field.choice != null -> Column(modifier.revealRequestedPicker(field), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             RoomChoiceBlock(choice = field.choice!!, onChange = onChange, inForm = true)
             if (field.hint.isNotEmpty()) KitText(field.hint, KitType.Meta, Surface.meta)
         }
@@ -469,6 +474,74 @@ private fun RoomMoneyField(
         }
         if (field.error.isNotEmpty()) {
             KitText(field.error, KitType.Meta, StateColor.Red.text)
+        }
+    }
+}
+
+@Composable
+private fun Modifier.revealRequestedPicker(field: RoomField): Modifier {
+    if (!field.focused) return this
+    val reveal = remember(field.selector_id) { BringIntoViewRequester() }
+    val focus = remember(field.selector_id) { FocusRequester() }
+    LaunchedEffect(reveal) {
+        androidx.compose.runtime.withFrameNanos { }
+        focus.requestFocus()
+        reveal.bringIntoView()
+    }
+    return bringIntoViewRequester(reveal).focusRequester(focus)
+}
+
+/** A fact moves just the day. The core preserves a timed reminder's wall clock and zone. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun RoomFactDayPicker(label: String, moment: RoomMoment, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val day = moment.value_.substringBefore('T').takeIf { it.isNotEmpty() }
+    val calendar = rememberDatePickerState(initialSelectedDateMillis = day?.let { dayFormat().parse(it)?.time })
+    val pick by rememberUpdatedState(onPick)
+    // Intercept the user's day press, including a second press on the selected day.
+    // Observing changes instead would miss a same-day tap and could submit restored state.
+    val picker = remember(calendar) {
+        object : DatePickerState by calendar {
+            override var selectedDateMillis: Long?
+                get() = calendar.selectedDateMillis
+                set(value) {
+                    if (value != null) pick(dayFormat().format(Date(value)))
+                }
+        }
+    }
+    AccentPickers {
+        DatePickerDialog(
+            onDismissRequest = onDismiss,
+            confirmButton = {
+                if (moment.clearable && day != null) {
+                    KitLink(
+                        KitWords.REMOVE_DATE,
+                        onClick = { pick("") },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("remove-date"),
+                    )
+                }
+            },
+        ) {
+            val header = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = KitGeometry.CARD_INSET, vertical = 12.dp)
+                .semantics(mergeDescendants = true) { heading() }
+            if (rememberLargestText()) {
+                Column(header) {
+                    KitText(label, KitType.Key, Surface.ink)
+                    KitText(moment.display, KitType.Row, Surface.meta)
+                }
+            } else {
+                Row(
+                    header,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    KitText(label, KitType.Key, Surface.ink)
+                    KitText(moment.display, KitType.Row, Surface.meta, Modifier.weight(1f), textAlign = TextAlign.End)
+                }
+            }
+            DatePicker(state = picker, title = null, headline = null, showModeToggle = false)
         }
     }
 }

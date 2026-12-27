@@ -593,7 +593,7 @@ private fun RoomStandardLayout(
                                 Column(Modifier.padding(horizontal = KitGeometry.GUTTER).padding(bottom = 8.dp).kitCard()) {
                                     CompositionLocalProvider(LocalBlockInCard provides true) {
                                         RoomHeroBlock(block.hero!!, onTap)
-                                        after?.let { RoomFactsBlock(it, onTap) }
+                                        after?.let { RoomFactsBlock(it, onTap, onChange = onChange) }
                                     }
                                 }
                             } else if (row != null && block.looseRow == null) {
@@ -949,7 +949,11 @@ internal fun RoomSheetBody(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (room.ready == null) RoomPlaceholder(room, onTap)
+            val options = blocks.singleOrNull()?.section?.blocks ?: blocks
+            val choiceSheet = options.all { it.row != null && !it.row!!.picking } &&
+                options.count { it.row?.selected == true } == 1
             CompositionLocalProvider(
+                LocalChoiceSheet provides choiceSheet,
                 LocalSaveInHeader provides (sheetSave != null),
                 LocalPhotoHeaderInset provides 0.dp,
             ) {
@@ -962,7 +966,7 @@ internal fun RoomSheetBody(
                         Column(Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()) {
                             CompositionLocalProvider(LocalBlockInCard provides true) {
                                 RoomHeroBlock(block.hero!!, onTap)
-                                after?.let { RoomFactsBlock(it, onTap) }
+                                after?.let { RoomFactsBlock(it, onTap, onChange = onChange) }
                             }
                         }
                     } else if (block.looseRow != null) {
