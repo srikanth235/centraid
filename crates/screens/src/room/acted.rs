@@ -166,9 +166,9 @@ pub(super) fn sentence(
         && let Some(n) = output.get("purged").and_then(Value::as_u64)
     {
         return if n == 0 {
-            words::trash_none_deleted(EN)
+            crate::strings::shared::trash_none_deleted(EN)
         } else {
-            words::trash_deleted(EN, n)
+            crate::strings::shared::trash_deleted(EN, n)
         };
     }
     if output.get("kept_next") == Some(&Value::Bool(true)) {
