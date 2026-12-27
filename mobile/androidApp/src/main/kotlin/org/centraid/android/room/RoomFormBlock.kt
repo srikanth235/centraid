@@ -522,26 +522,34 @@ internal fun RoomFactDayPicker(label: String, moment: RoomMoment, onDismiss: () 
                 }
             },
         ) {
-            val header = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = KitGeometry.CARD_INSET, vertical = 12.dp)
-                .semantics(mergeDescendants = true) { heading() }
-            if (rememberLargestText()) {
-                Column(header) {
-                    KitText(label, KitType.Key, Surface.ink)
-                    KitText(moment.display, KitType.Row, Surface.meta)
+            Column {
+                val header = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = KitGeometry.CARD_INSET, vertical = 12.dp)
+                    .semantics(mergeDescendants = true) { heading() }
+                if (rememberLargestText()) {
+                    Column(header) {
+                        KitText(label, KitType.Key, Surface.ink)
+                        KitText(moment.display, KitType.Row, Surface.meta)
+                    }
+                } else {
+                    Row(
+                        header,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        KitText(label, KitType.Key, Surface.ink)
+                        KitText(moment.display, KitType.Row, Surface.meta, Modifier.weight(1f), textAlign = TextAlign.End)
+                    }
                 }
-            } else {
-                Row(
-                    header,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    KitText(label, KitType.Key, Surface.ink)
-                    KitText(moment.display, KitType.Row, Surface.meta, Modifier.weight(1f), textAlign = TextAlign.End)
-                }
+                DatePicker(
+                    state = picker,
+                    modifier = Modifier.testTag("fact-calendar"),
+                    title = null,
+                    headline = null,
+                    showModeToggle = false,
+                )
             }
-            DatePicker(state = picker, title = null, headline = null, showModeToggle = false)
         }
     }
 }
