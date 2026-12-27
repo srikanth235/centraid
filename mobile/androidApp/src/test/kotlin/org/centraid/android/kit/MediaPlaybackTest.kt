@@ -108,6 +108,29 @@ class MediaPlaybackTest {
     }
 
     @Test
+    fun playingAfterAPausedSeekToTheEndRewindsOnceButANearbySeekWins() {
+        val media = rule.runOnUiThread { MediaPlayback(ExoPlayer.Builder(rule.activity).build()) }
+        try {
+            rule.runOnUiThread {
+                media.durationMs = 20_000L
+                media.seekTo(1f)
+                assertFalse(media.player.playWhenReady)
+                media.toggle()
+                assertTrue(media.player.playWhenReady)
+                assertEquals(0L, media.player.currentPosition)
+                media.toggle()
+                media.seekTo(1f)
+                media.seekTo(.999f)
+                media.toggle()
+                assertTrue(media.player.playWhenReady)
+                assertEquals(19_980L, media.player.currentPosition)
+            }
+        } finally {
+            rule.runOnUiThread { media.player.release() }
+        }
+    }
+
+    @Test
     fun playbackIsOptInStopsWhenLeavingAndIsReleasedOnDismissal() {
         val open = mutableStateOf(true)
         lateinit var media: MediaPlayback

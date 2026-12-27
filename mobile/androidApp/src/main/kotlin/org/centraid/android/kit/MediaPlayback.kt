@@ -59,13 +59,19 @@ internal class MediaPlayback(val player: ExoPlayer) {
         private set
     var positionMs by mutableLongStateOf(0L)
     var durationMs by mutableLongStateOf(0L)
+    private var soughtToEnd = false
 
     fun toggle() {
         if (failed) return
-        if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) {
+        val replay = soughtToEnd || player.playbackState == Player.STATE_ENDED
+        if (player.playWhenReady && !replay) {
             player.pause()
         } else {
-            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+            if (replay) {
+                soughtToEnd = false
+                player.seekTo(0)
+                positionMs = 0L
+            }
             player.play()
         }
     }
@@ -73,6 +79,7 @@ internal class MediaPlayback(val player: ExoPlayer) {
     fun seekTo(fraction: Float) {
         if (durationMs <= 0L) return
         val target = (durationMs * fraction.coerceIn(0f, 1f)).toLong()
+        soughtToEnd = fraction >= 1f
         player.seekTo(target)
         positionMs = target
     }
