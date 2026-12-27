@@ -16,6 +16,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +28,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -108,6 +111,7 @@ internal fun RoomInlineEditor(
     val editing = LocalInlineEditing.current ?: remember { InlineEditing() }
     val current = editing.active?.takeIf { it.fieldId == field.selector_id }
     val dispatch by rememberUpdatedState(onTap)
+    var statusHeight by remember(current) { mutableIntStateOf(0) }
     val inline = inCard && label.isNotEmpty() && !rememberLargestText()
     val words = if (edit.autosave?.notSaved() == true || field.error.isNotEmpty()) text.value_ else display
     val empty = words.isEmpty()
@@ -165,6 +169,10 @@ internal fun RoomInlineEditor(
                                 current.edit = change.seq
                                 onChange(change)
                             },
+                            // Keep feedback and Try again above the IME along with the active text.
+                            bringIntoViewBottomInset = if (statusHeight == 0) 0.dp else {
+                                with(LocalDensity.current) { statusHeight.toDp() } + if (inCard) 12.dp else 4.dp
+                            },
                             editingSession = current,
                             finish = { editing.finish(current) },
                         )
@@ -177,7 +185,9 @@ internal fun RoomInlineEditor(
             RoomAutosaveBar(
                 autosave = status,
                 onTap = onTap,
-                modifier = if (inCard) Modifier.padding(horizontal = KitGeometry.CARD_INSET) else Modifier,
+                modifier = Modifier
+                    .then(if (inCard) Modifier.padding(horizontal = KitGeometry.CARD_INSET) else Modifier)
+                    .onSizeChanged { statusHeight = it.height },
             )
         }
     }

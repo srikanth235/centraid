@@ -1,12 +1,20 @@
 package org.centraid.android.room
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -183,6 +191,33 @@ class RoomInlineEditorTest {
         rule.mainClock.advanceTimeBy(520)
         assertEquals(listOf("notes/finish", "priority"), taps)
         assertEquals("Keep this", changes.single().text)
+    }
+
+    @Test
+    fun savingAtTheBottomOfAViewportRevealsTheStatusWithoutLosingFocus() {
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                Column(Modifier.height(220.dp).testTag("viewport").verticalScroll(rememberScrollState())) {
+                    Spacer(Modifier.height(164.dp))
+                    RoomInlineEditor(notes.value, "Packing", KitType.Row, taps::add, changes::add, inCard = true)
+                    Spacer(Modifier.height(140.dp))
+                }
+            }
+        }
+        rule.onNodeWithTag("notes").performClick()
+        val input = rule.onNodeWithTag("notes-input")
+        input.performTextReplacement("Packing list")
+        rule.runOnIdle {
+            notes.value = edit("notes", "Packing list", prose = true, seq = 1).copy(
+                autosave = RoomAutosave(label = "Saved"),
+            )
+        }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(900)
+        input.assertIsFocused()
+        val bottom = rule.onNodeWithTag("viewport").getUnclippedBoundsInRoot().bottom
+        val status = rule.onNodeWithTag("form-autosave").getUnclippedBoundsInRoot()
+        assertTrue("Save feedback ends at ${status.bottom} in a viewport ending at $bottom", status.bottom <= bottom)
     }
 
     @Test
