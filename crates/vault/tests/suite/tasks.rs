@@ -1692,3 +1692,22 @@ fn reminders_added_within_one_second_each_have_a_place_a_drag_can_go_between() {
     let (first, second) = (place("Milk"), place("Bread"));
     assert!(first < second, "{first} {second}");
 }
+
+#[test]
+fn a_reminder_with_a_trashed_subtask_refuses_to_nest_without_losing_the_child() {
+    let w = World::new("task_trashed_child");
+    let parent = task(&w, json!({"title": "Pack"}));
+    let child = task(&w, json!({"title": "Shoes", "parent_id": parent}));
+    let other = task(&w, json!({"title": "Trip"}));
+    w.ok("entity.trash", json!({"id": child}));
+    assert!(
+        w.refused("entity.move", json!({"id":parent,"parent":other}))
+            .contains("subtask")
+    );
+    w.ok("entity.restore", json!({"id":child}));
+    assert_eq!(parent_of(&w, &child), Some(parent.clone()));
+    w.ok("entity.trash", json!({"id":child}));
+    w.ok("entity.purge", json!({"id":child}));
+    w.ok("entity.move", json!({"id":parent,"parent":other}));
+    assert_eq!(parent_of(&w, &parent), Some(other));
+}

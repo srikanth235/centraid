@@ -3120,3 +3120,70 @@ fn deleting_a_category_leaves_its_transactions_whole_and_takes_its_budgets_and_r
     let refused = w.refused("category.delete", json!({ "id": "category:fun" }));
     assert_eq!(refused, "Delete the categories in this group first.");
 }
+
+#[test]
+fn a_restored_payment_survives_its_accounts_permanent_deletion_attempts() {
+    let w = world("restored_line");
+    let id = account(&w, "Day to day");
+    let kept = hand(&w, &id, "2026-03-05", -145, "Pear");
+    let other = hand(&w, &id, "2026-03-05", -250, "Rice");
+    w.ok("entity.trash", json!({"id": kept}));
+    w.ok("entity.trash", json!({"id": id}));
+    w.ok("entity.restore", json!({"id": kept}));
+    let live = || {
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM entity WHERE id = ?1 AND deleted_at IS NULL",
+            &[&kept],
+        )
+    };
+    assert_eq!(live(), 1);
+    assert!(
+        w.refused("entity.purge", json!({"id": id}))
+            .contains("Restore")
+    );
+    let emptied = w.ok("entity.empty_trash", json!({}));
+    assert_eq!(emptied["purged"], 1);
+    assert_eq!(live(), 1);
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM entity WHERE id = ?1", &[&other]),
+        0
+    );
+    w.ok("entity.restore", json!({"id": id}));
+    assert_eq!(live(), 1);
+}
+
+#[test]
+fn automatic_cleanup_keeps_live_and_newly_retrashed_payments() {
+    for retrash in [false, true] {
+        let w = world("retrashing");
+        let id = account(&w, "Day to day");
+        let kept = hand(&w, &id, "2026-03-05", -145, "Pear");
+        w.ok("entity.trash", json!({"id": id}));
+        w.scratch.clock.advance_days(29);
+        w.ok("entity.restore", json!({"id": kept}));
+        if retrash {
+            w.ok("entity.trash", json!({"id": kept}));
+        }
+        w.scratch.clock.advance_days(2);
+        let emptied = w.ok("entity.empty_trash", json!({"due_only":true,"limit":1}));
+        assert_eq!(emptied["more"], false, "no automatic retry loop");
+        assert_eq!(
+            w.ok("entity.empty_trash", json!({"due_only":true}))["purged"],
+            0
+        );
+        assert_eq!(
+            w.one::<i64>("SELECT COUNT(*) FROM entity WHERE id = ?1", &[&kept]),
+            1
+        );
+        w.ok("entity.restore", json!({"id": id}));
+        if retrash {
+            w.ok("entity.restore", json!({"id": kept}));
+        }
+        w.ok("entity.trash", json!({"id": id}));
+        w.ok("entity.purge", json!({"id": id}));
+        assert_eq!(
+            w.one::<i64>("SELECT COUNT(*) FROM entity WHERE id = ?1", &[&kept]),
+            0
+        );
+    }
+}

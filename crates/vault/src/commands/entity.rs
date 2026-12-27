@@ -448,7 +448,7 @@ pub(crate) fn home_refusal(
             let has_nested: bool = connection.query_row(
                 "SELECT EXISTS (SELECT 1 FROM entity c JOIN home_shape h
                                   ON h.kind = c.kind AND h.home_kind = c.parent_kind AND h.shallow = 1
-                                 WHERE c.parent_id = ?1 AND c.deleted_at IS NULL)",
+                                 WHERE c.parent_id = ?1)",
                 [id_bytes],
                 |row| row.get(0),
             )?;
@@ -651,9 +651,33 @@ fn category_purge_scope(connection: &Connection, root: &str) -> Result<Vec<Strin
 }
 
 /// A sentence when this kind of entity cannot be purged as it stands.
-fn purge_refusal(connection: &Connection, found: &Found) -> Result<Option<String>> {
+fn purge_refusal(
+    connection: &Connection,
+    found: &Found,
+    due_by: Option<i64>,
+    remaining: Option<usize>,
+) -> Result<Option<String>> {
     if let Some(sentence) = protected(connection, found)? {
         return Ok(Some(sentence));
+    }
+    if found.kind == Kind::Account {
+        let account = crate::id::parse_id_bytes(&found.id)?;
+        let limit = remaining.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1);
+        let protected: bool = connection.query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM (SELECT id FROM txn WHERE account_id = ?1 LIMIT ?2) t
+                JOIN entity e ON e.id = t.id
+                WHERE e.deleted_at IS NULL OR e.purge_at > ?3
+            )",
+            rusqlite::params![account, limit, due_by],
+            |row| row.get(0),
+        )?;
+        if protected {
+            return Ok(Some(format!(
+                "This account has a restored transaction. Restore “{}” before deleting it.",
+                found.title
+            )));
+        }
     }
     if found.kind == Kind::Category {
         let found_bytes = crate::id::parse_id_bytes(&found.id)?;
@@ -1402,7 +1426,7 @@ fn pre_purge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if found.kind.has_trash() && found.deleted_at.is_none() {
         return Ok(Some(format!("Move “{}” to Trash first.", found.title)));
     }
-    purge_refusal(ctx.connection(), &found)
+    purge_refusal(ctx.connection(), &found, None, None)
 }
 
 fn purge(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
@@ -1674,15 +1698,22 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 break 'pass;
             }
             page_cursor = Some((*order_at, *n, deferred));
-            if purge_refusal(ctx.connection(), &found)?.is_some() {
+            let remaining = limit.map(|n| n.saturating_sub(purged.len()));
+            if purge_refusal(
+                ctx.connection(),
+                &found,
+                due_only.then_some(ctx.now_ms),
+                remaining,
+            )?
+            .is_some()
+            {
                 continue;
             }
             // A limited pass stops closure traversal after the remaining row budget. Oversized
             // ancestors stay in the trash while the keyset scan advances through their due
             // descendants, each of which can later fit on its own. This bounds both rows and
             // candidate visits per call without losing progress on deep trees.
-            if let Some(limit) = limit {
-                let remaining = limit.saturating_sub(purged.len());
+            if let Some(remaining) = remaining {
                 if !purge_closure_fits(ctx.connection(), id, remaining)? {
                     deferred = true;
                     page_cursor = Some((*order_at, *n, true));
