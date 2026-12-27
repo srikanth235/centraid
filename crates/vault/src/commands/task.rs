@@ -728,8 +728,53 @@ fn pre_organize(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 // ---------------------------------------------------------------------------
 
 #[derive(serde::Deserialize)]
+struct Capture {
+    #[serde(default)]
+    starred: bool,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    links: Vec<String>,
+    photo: Option<Json>,
+}
+
+impl Capture {
+    fn apply(&self, ctx: &CommandCtx<'_, '_>, id: &str, output: &mut Json) -> Result<()> {
+        if self.starred {
+            (ctx.apply)("flag.set", json!({ "flag": "starred", "ids": [id] }))?;
+        }
+        for label in &self.tags {
+            (ctx.apply)("tag.add", json!({ "id": id, "label": label }))?;
+        }
+        if let Some((first, more)) = self.links.split_first() {
+            (ctx.apply)("link.add", json!({ "a": id, "b": first, "more": more }))?;
+        }
+        if let Some(photo) = &self.photo {
+            let added = (ctx.apply)(
+                "photo.add",
+                json!({
+                    "arrived_label": photo["name"],
+                    "arrived_via": "picker",
+                    "blob": photo["blob"],
+                    "media_type": photo["media_type"],
+                    "size": photo["size"],
+                    "home": id,
+                    "title": photo["name"],
+                }),
+            )?;
+            // Undo guards each child against edits and refuses an unreported child.
+            if added["deduped"] == false {
+                output["created_ids"] = json!([id, added["id"]]);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(serde::Deserialize)]
 struct AddTaskInput {
     id: Option<String>,
+    capture: Option<Capture>,
     title: String,
     due: Option<String>,
     zone: Option<String>,
@@ -790,7 +835,11 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         [crate::id::parse_id_bytes(&id)?],
         |row| crate::id::get_opt_id(row, 0),
     )?;
-    Ok(json!({ "id": id, "series_id": series_id }))
+    let mut output = json!({ "id": id, "series_id": series_id });
+    if let Some(capture) = input.capture {
+        capture.apply(ctx, &id, &mut output)?;
+    }
+    Ok(output)
 }
 
 #[derive(serde::Deserialize)]
@@ -1384,6 +1433,18 @@ const ADD_SCHEMA: &str = concat!(
   "properties": {
     "id": { "type": "string", "minLength": 1 },
     "title": { "type": "string", "maxLength": 1000 },
+    "capture": { "type": "object", "additionalProperties": false, "properties": {
+      "starred": { "type": "boolean" },
+      "tags": { "type": "array", "maxItems": 500, "items": { "type": "string", "maxLength": 200 } },
+      "links": { "type": "array", "maxItems": 500, "items": { "type": "string", "minLength": 1 } },
+      "photo": { "type": "object", "additionalProperties": false, "required": ["blob", "media_type", "size", "name"],
+        "properties": {
+          "blob": { "type": "string" },
+          "media_type": { "type": "string" },
+          "size": { "type": "integer", "minimum": 0 },
+          "name": { "type": "string" }
+        } }
+    } },
     "description": { "type": ["string", "null"] },
                 "#,
     crate::commands::mention::pins_property!(),

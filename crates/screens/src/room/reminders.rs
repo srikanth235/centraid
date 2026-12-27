@@ -1641,7 +1641,7 @@ fn capture_add(
     if let Landing::Under(parent) | Landing::Section(parent, _) = landing {
         input["parent_id"] = json!(parent);
     }
-    staged::into_add(e, &mut input);
+    staged::into_add(e, &mut input, &tags, matches!(landing, Landing::Starred));
     if let Landing::Section(parent, section) = landing
         && input["parent_id"] == json!(parent)
     {
@@ -1650,9 +1650,7 @@ fn capture_add(
     if matches!(landing, Landing::Today) && input.get("due").is_none() {
         input["due"] = json!(today);
     }
-    if input.get("due").is_some() {
-        e.door.want_alerts();
-    }
+    let has_due = input.get("due").is_some();
     let title = input["title"].as_str().unwrap_or(&typed).to_owned();
     let done = e.door.act(&Act::new("task.add", input)).map_err(|r| r.0)?;
     let id = done
@@ -1661,25 +1659,11 @@ fn capture_add(
         .and_then(|out| out["id"].as_str())
         .unwrap_or_default()
         .to_owned();
-    let mut undo = done.undo;
-    if matches!(landing, Landing::Starred) && !id.is_empty() {
-        let starred = e
-            .door
-            .act(&Act::new(
-                "flag.set/starred",
-                json!({ "flag": "starred", "ids": [id] }),
-            ))
-            .map_err(|r| r.0)?;
-        undo = starred.undo;
+    staged::clear(e);
+    if has_due {
+        e.door.want_alerts();
     }
-    if !id.is_empty() {
-        staged::after_add(e, &id, &tags)?;
-    }
-    if let Some(field) = e.ui.fields.get_mut(QUICK) {
-        field.set("");
-    }
-    e.ui.fields.clear_pins(QUICK);
-    Ok(Some((id, title, undo)))
+    Ok(Some((id, title, done.undo)))
 }
 
 impl RoomScreen for TaskListDetail {

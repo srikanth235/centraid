@@ -348,6 +348,98 @@ fn an_at_typed_in_the_title_opens_the_mention_list_in_the_add_row() {
 }
 
 #[test]
+fn an_inline_pick_survives_a_card_and_restart_only_while_its_marker_remains() {
+    for remove in [false, true] {
+        let dir = tempfile::tempdir().expect("dir");
+        let handle = phone(dir.path(), "capture-inline");
+        let [alpha, beta] = ["Alpha", "Beta"].map(|name| {
+            command(
+                &handle,
+                "note.create",
+                json!({"title":name, "body":""}),
+                name,
+            )["id"]
+                .as_str()
+                .expect("a note")
+                .to_owned()
+        });
+        let shown = typed(&handle, &open(&handle, ROOM), 1, "Review @Al");
+        let shown = tapped(&handle, &shown, &format!("mention:quick/{alpha}"));
+        assert!(rendered(&shown).contains("Review [[Alpha]]"));
+        let shown = tapped(&handle, &shown, "capture/key/link");
+        let shown = tapped(&handle, &shown, &format!("mention:quick/{beta}"));
+        assert!(rendered(&shown).contains("Link · Note"));
+        drop(handle);
+
+        let handle = crate::promise_support::bare_phone(dir.path(), "capture-inline-again");
+        centraid_screens::attach(&handle);
+        let mut shown = open(&handle, ROOM);
+        if remove {
+            shown = typed(&handle, &shown, 1, "Review");
+        }
+        let _ = added(&handle, &shown);
+        let row = task(&handle, if remove { "Review" } else { "Review Alpha" });
+        let linked = read(&handle, &LINKED, &Args::new().text("id", &row.id));
+        assert!(linked.contains(&beta));
+        assert_eq!(linked.contains(&alpha), !remove);
+    }
+}
+
+#[test]
+fn distinct_notes_with_the_same_title_can_be_removed_independently_after_restart() {
+    for remove in ["neither", "inline", "card", "replace"] {
+        let dir = tempfile::tempdir().expect("dir");
+        let handle = phone(dir.path(), "same-title");
+        let [first, second] = ["first", "second"].map(|body| {
+            command(
+                &handle,
+                "note.create",
+                json!({"title":"Alpha", "body":body}),
+                body,
+            )["id"]
+                .as_str()
+                .expect("a note")
+                .to_owned()
+        });
+        let shown = typed(&handle, &open(&handle, ROOM), 1, "Review @Al");
+        let shown = tapped(&handle, &shown, &format!("mention:quick/{first}"));
+        let text = if remove == "replace" {
+            "Review @Al"
+        } else {
+            "Review [[Alpha]] @Al"
+        };
+        let shown = typed(&handle, &shown, 2, text);
+        let shown = tapped(&handle, &shown, &format!("mention:quick/{second}"));
+        assert!(rendered(&shown).contains("Review [[Alpha]]"));
+        assert_eq!(
+            rendered(&shown).contains("Link · Note"),
+            remove != "replace"
+        );
+        drop(handle);
+
+        let handle = crate::promise_support::bare_phone(dir.path(), "same-title-reopen");
+        centraid_screens::attach(&handle);
+        let shown = open(&handle, ROOM);
+        let shown = match remove {
+            "inline" => typed(&handle, &shown, 1, "Review"),
+            "card" => tapped(&handle, &shown, &format!("capture/link/{second}/remove")),
+            _ => shown,
+        };
+        let saved = added(&handle, &shown);
+        let rows = read(&handle, &reads::INBOX, &Args::new());
+        assert_eq!(rows.len(), 1);
+        let linked = read(&handle, &LINKED, &Args::new().text("id", &rows[0].id));
+        assert_eq!(
+            linked.contains(&first),
+            matches!(remove, "neither" | "card")
+        );
+        assert_eq!(linked.contains(&second), remove != "card");
+        let _ = tapped(&handle, &saved, "status/undo");
+        assert!(read(&handle, &reads::INBOX, &Args::new()).is_empty());
+    }
+}
+
+#[test]
 fn a_link_picked_from_the_link_key_is_a_card_and_is_linked_when_the_reminder_is_added() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "capture-link");
@@ -447,7 +539,7 @@ fn a_photo_picked_from_the_photo_key_is_a_card_and_is_attached_when_the_reminder
 }
 
 #[test]
-fn a_photo_and_a_link_staged_together_are_both_attached_after_return() {
+fn a_single_undo_after_return_takes_back_the_whole_capture() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "capture-both");
     let note = command(
@@ -460,7 +552,12 @@ fn a_photo_and_a_link_staged_together_are_both_attached_after_return() {
         .expect("an id")
         .to_owned();
     let shown = open(&handle, ROOM);
-    let shown = typed(&handle, &shown, 1, "Plan the trip");
+    let shown = typed(&handle, &shown, 1, "Plan the trip #travel");
+    let shown = tapped(&handle, &shown, "capture/key/date");
+    let shown = tapped(&handle, &shown, "capture/key/due:tomorrow");
+    let shown = tapped(&handle, &shown, "capture/key/remind");
+    let shown = tapped(&handle, &shown, "capture/key/remind:09:00");
+    let shown = tapped(&handle, &shown, "capture/key/star");
     let shown = tapped(&handle, &shown, "capture/key/link");
     let shown = tapped(&handle, &shown, &format!("mention:quick/{note}"));
     let asked = send_all(&handle, shown.instance, tap("capture/key/photo"));
@@ -495,13 +592,100 @@ fn a_photo_and_a_link_staged_together_are_both_attached_after_return() {
         page.contains("Link · Note") && page.contains("1 photo"),
         "{page}"
     );
-    let _ = added(&handle, &shown);
+    let saved = added(&handle, &shown);
     let row = task(&handle, "Plan the trip");
-    let linked = read(&handle, &LINKED, &Args::new().text("id", &row.id));
-    assert_eq!(linked, [note]);
-    let held = read(&handle, &ATTACHMENTS, &Args::new().text("id", &row.id));
+    let alerts = || {
+        handle
+            .with_vault(|vault| {
+                Ok(vault
+                    .read(|conn| centraid_vault::alerts::next(conn, "0000", "0000", 5))?
+                    .len())
+            })
+            .expect("the alert index")
+    };
+    assert_eq!(alerts(), 1);
+    let item = Args::new().text("id", &row.id);
+    assert!(row.starred_at.is_some());
+    assert_eq!(read(&handle, &NOTE_TAGS, &item)[0].title, "travel");
+    assert_eq!(read(&handle, &LINKED, &item), std::slice::from_ref(&note));
+    let held = read(&handle, &ATTACHMENTS, &item);
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].kind, "photo");
+    let undone = tapped(&handle, &saved, "status/undo");
+    assert!(crate::room_support::status_of(&undone).is_some_and(|line| !line.refused));
+    assert_eq!(alerts(), 0);
+    assert!(read(&handle, &reads::INBOX, &Args::new()).is_empty());
+    assert!(read(&handle, &ATTACHMENTS, &item).is_empty());
+    assert!(read(&handle, &LINKED, &Args::new().text("id", &note)).is_empty());
+}
+
+#[test]
+fn a_stale_link_names_the_note_and_keeps_the_whole_draft_until_one_corrected_save() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "capture-refusal");
+    let note = command(
+        &handle,
+        "note.create",
+        json!({ "title": "", "body": "Lisbon trip\nPrivate second line" }),
+        "lisbon",
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let shown = typed(&handle, &open(&handle, ROOM), 1, "Book flights #travel");
+    let shown = last(send(
+        &handle,
+        &shown,
+        text_change("field/capture_notes", 1, "Book two seats"),
+    ));
+    let shown = tapped(&handle, &shown, "capture/key/star");
+    let shown = tapped(&handle, &shown, "capture/key/link");
+    let shown = tapped(&handle, &shown, &format!("mention:quick/{note}"));
+    assert!(rendered(&shown).contains("Link · Note"));
+    command(&handle, "entity.trash", json!({"ids": [note]}), "trash");
+    drop(handle);
+
+    let handle = crate::promise_support::bare_phone(dir.path(), "capture-reopened");
+    centraid_screens::attach(&handle);
+    let mut shown = open(&handle, ROOM);
+    for save in ["key/done", "capture/return"] {
+        shown = tapped(&handle, &shown, save);
+        let line = crate::room_support::status_of(&shown).expect("a refusal");
+        assert!(line.refused);
+        assert_eq!(line.sentence, "Restore “Lisbon trip” from Trash first.");
+        let page = rendered(&shown);
+        for kept in [
+            "Book flights #travel",
+            "Book two seats",
+            "Starred",
+            "Link · Note",
+        ] {
+            assert!(page.contains(kept), "{page}");
+        }
+        assert!(read(&handle, &reads::INBOX, &Args::new()).is_empty());
+        assert!(read(&handle, &centraid_domain::apps::notes::TAGS, &Args::new()).is_empty());
+    }
+    let shown = open(&handle, ROOM);
+    let fixed = tapped(&handle, &shown, &format!("capture/link/{note}/remove"));
+    let _ = added(&handle, &fixed);
+    drop(handle);
+
+    let handle = crate::promise_support::bare_phone(dir.path(), "capture-corrected");
+    centraid_screens::attach(&handle);
+    let rows = read(&handle, &reads::INBOX, &Args::new());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].title, "Book flights");
+    assert!(rows[0].starred_at.is_some());
+    let item = Args::new().text("id", &rows[0].id);
+    assert_eq!(read(&handle, &NOTE_TAGS, &item)[0].title, "travel");
+    assert_eq!(
+        read(&handle, &reads::BY_ID, &item)[0]
+            .description
+            .as_deref(),
+        Some("Book two seats")
+    );
+    assert!(read(&handle, &LINKED, &item).is_empty());
+    assert!(!rendered(&open(&handle, ROOM)).contains("Book two seats"));
 }
 
 #[test]

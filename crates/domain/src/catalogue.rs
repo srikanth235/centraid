@@ -1154,6 +1154,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "task.add",
         &[
             opt("anchor", Ty::OneOf(&lookups::RecurrenceAnchor::CODES)),
+            opt("capture", Ty::Object),
             opt("description", Ty::NullableText),
             opt("done_at", Ty::NullableText),
             opt("due", Ty::NullableText),

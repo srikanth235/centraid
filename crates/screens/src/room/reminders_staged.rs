@@ -14,7 +14,7 @@ use super::door::Door;
 use super::form;
 use super::reminders::QUICK;
 use super::screen::{Build, Event, Input, Outcome};
-use super::selector::{Act, Handler};
+use super::selector::Handler;
 use crate::kit::civil;
 use crate::strings::{Locale, fill, reminders as words, shared};
 
@@ -41,6 +41,7 @@ struct Staged {
     star: bool,
     linking: bool,
     links: Vec<Link>,
+    inline: std::collections::BTreeMap<String, String>,
     photo: Option<Photo>,
 }
 
@@ -50,6 +51,7 @@ struct Link {
     kind: String,
 }
 
+#[derive(serde::Serialize)]
 struct Photo {
     blob: String,
     media_type: String,
@@ -68,6 +70,7 @@ fn load(fields: &mut super::field::Fields) -> Staged {
         list_name: text(&held["list_name"]),
         star: held["star"].as_bool().unwrap_or(false),
         linking: held["linking"].as_bool().unwrap_or(false),
+        inline: serde_json::from_value(held["inline"].clone()).unwrap_or_default(),
         links: held["links"]
             .as_array()
             .into_iter()
@@ -93,13 +96,10 @@ fn save(fields: &mut super::field::Fields, staged: &Staged) {
         .iter()
         .map(|link| json!({ "id": link.id, "title": link.title, "kind": link.kind }))
         .collect();
-    let photo = staged.photo.as_ref().map(|photo| {
-        json!({ "blob": photo.blob, "media_type": photo.media_type, "size": photo.size,
-                "name": photo.name })
-    });
     let held = json!({ "panel": staged.panel, "due": staged.due, "remind": staged.remind,
                        "list": staged.list, "list_name": staged.list_name, "star": staged.star,
-                       "linking": staged.linking, "links": links, "photo": photo });
+                       "linking": staged.linking, "links": links, "inline": staged.inline,
+                       "photo": staged.photo });
     fields.reset(STATE, held.to_string());
 }
 
@@ -654,34 +654,46 @@ pub(super) fn photo_picked(e: &mut Event<'_>, tag: &str, input: &Input) -> Optio
 /// A link picked from the sheet the Link key opened: its `[[title]]` leaves the title and it
 /// stands as a card instead. A link picked from an `@` the member typed stays in the words.
 pub(super) fn link_picked(e: &mut Event<'_>, tag: &str) {
-    let mut staged = load(&mut e.ui.fields);
-    if !staged.linking {
-        return;
-    }
-    staged.linking = false;
-    let rest = tag
+    let Some((id, title)) = tag
         .strip_prefix("mention:")
         .and_then(|rest| rest.strip_prefix(QUICK))
-        .and_then(|rest| rest.strip_prefix(':'));
-    if let Some((id, title)) = rest.and_then(|rest| rest.split_once(':')) {
-        let kind = kind_of(e, id);
+        .and_then(|rest| rest.strip_prefix(':'))
+        .and_then(|rest| rest.split_once(':'))
+    else {
+        return;
+    };
+    let mut staged = load(&mut e.ui.fields);
+    let Some(before) =
+        e.ui.fields
+            .value(QUICK)
+            .and_then(|typed| typed.strip_suffix(&format!("[[{title}]]")))
+    else {
+        return;
+    };
+    // The picker just appended this marker. Only earlier markers can still own earlier picks.
+    staged
+        .inline
+        .retain(|_, name| before.contains(&format!("[[{name}]]")));
+    // Two identical markers cannot say which one was deleted. Give the other item a remove key.
+    let same_title = staged
+        .inline
+        .iter()
+        .any(|(other, name)| other != id && name == title);
+    if staged.linking || same_title {
+        staged.linking = false;
         if !staged.links.iter().any(|link| link.id == id) {
             staged.links.push(Link {
                 id: id.to_owned(),
                 title: title.to_owned(),
-                kind,
+                kind: kind_of(e, id),
             });
         }
-        let typed = e.ui.fields.value(QUICK).unwrap_or("").to_owned();
-        let kept = typed
-            .replacen(&format!("[[{title}]]"), "", 1)
-            .trim_end()
-            .to_owned();
-        if let Some(field) = e.ui.fields.get_mut(QUICK) {
-            field.set(kept);
-        }
-        e.ui.fields.clear_pins(QUICK);
+        e.ui.fields.reset(QUICK, before.trim_end().to_owned());
+    } else {
+        // Keep the chosen ID with the draft. A later card pick clears the field's pins.
+        staged.inline.insert(id.to_owned(), title.to_owned());
     }
+    e.ui.fields.clear_pins(QUICK);
     save(&mut e.ui.fields, &staged);
 }
 
@@ -716,7 +728,7 @@ pub(super) fn pick_hash(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
 }
 
 /// The staged day and time as `task.add` takes them; a date typed into the title wins.
-pub(super) fn into_add(e: &mut Event<'_>, add: &mut Value) {
+pub(super) fn into_add(e: &mut Event<'_>, add: &mut Value, tags: &[String], starred: bool) {
     let staged = load(&mut e.ui.fields);
     let today = e.door.today();
     let day = (!staged.due.is_empty()).then(|| staged.due.clone());
@@ -746,51 +758,24 @@ pub(super) fn into_add(e: &mut Event<'_>, add: &mut Value) {
     if !notes.is_empty() {
         add["description"] = json!(notes);
     }
-}
-
-/// The star, the title's `#tags` and the `@` links, put on the reminder just added; then the bar
-/// is empty again.
-pub(super) fn after_add(e: &mut Event<'_>, id: &str, tags: &[String]) -> Result<(), String> {
-    let staged = load(&mut e.ui.fields);
-    let mut acts = Vec::new();
-    if staged.star {
-        acts.push(Act::new(
-            "flag.set/starred",
-            json!({ "flag": "starred", "ids": [id] }),
-        ));
-    }
-    for label in tags {
-        acts.push(Act::new("tag.add", json!({ "ids": [id], "label": label })));
-    }
-    for link in &staged.links {
-        acts.push(Act::new("link.add", json!({ "a": id, "b": link.id })));
-    }
-    if let Some(photo) = &staged.photo {
-        acts.push(Act::new(
-            "photo.add",
-            json!({
-                "arrived_label": photo.name,
-                "arrived_via": "picker",
-                "blob": photo.blob,
-                "media_type": photo.media_type,
-                "size": photo.size,
-                "home": id,
-                "title": photo.name,
-            }),
-        ));
-    }
-    if let Some(pins) = e.ui.fields.pins(QUICK).as_array() {
-        for pin in pins {
-            if let Some(linked) = pin["id"].as_str() {
-                acts.push(Act::new("link.add", json!({ "a": id, "b": linked })));
-            }
+    let typed = e.ui.fields.value(QUICK).unwrap_or_default();
+    let mut links: Vec<&str> = staged.links.iter().map(|link| link.id.as_str()).collect();
+    for (id, title) in &staged.inline {
+        if typed.contains(&format!("[[{title}]]")) && !links.contains(&id.as_str()) {
+            links.push(id);
         }
     }
-    for name in [STATE, NOTES] {
+    if starred || staged.star || !tags.is_empty() || !links.is_empty() || staged.photo.is_some() {
+        add["capture"] = json!({ "starred": starred || staged.star, "tags": tags, "links": links });
+        if let Some(photo) = staged.photo {
+            add["capture"]["photo"] = json!(photo);
+        }
+    }
+}
+
+/// A refused save keeps the entire row available for correction and retry.
+pub(super) fn clear(e: &mut Event<'_>) {
+    for name in [QUICK, STATE, NOTES] {
         e.ui.fields.reset(name, "");
     }
-    for act in acts {
-        e.door.act(&act).map_err(|refused| refused.0)?;
-    }
-    Ok(())
 }

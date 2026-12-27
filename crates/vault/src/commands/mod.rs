@@ -177,6 +177,9 @@ impl Risk {
 /// What a handler is handed.
 pub struct CommandCtx<'tx, 'conn> {
     tx: &'tx CommitTx<'conn>,
+    /// Run a constituent verb through the same gates, inside this commit. A refusal
+    /// rolls back the enclosing command, including any earlier constituents.
+    apply: &'tx dyn Fn(&'static str, serde_json::Value) -> Result<serde_json::Value>,
     /// The command being run, so a handler's own error can name itself.
     pub command: &'static str,
     pub input: serde_json::Value,
@@ -383,6 +386,7 @@ impl<'conn> CommandCtx<'_, 'conn> {
         }
         CommandCtx {
             tx: self.tx,
+            apply: self.apply,
             command: self.command,
             input,
             principal: self.principal.clone(),
@@ -875,8 +879,19 @@ impl Vault {
             }
 
             let now_ms = crate::clock::parse_iso_ms(&at).unwrap_or_else(|| self.clock().now_ms());
+            let apply = |name: &'static str, input| {
+                let mut part = Command::new(name, input).as_actor(command.actor.clone());
+                part.quiet = command.quiet;
+                let outcome = self.execute(registry, principal, &part)?;
+                tx.set_producer(&command.name);
+                if let Some(sentence) = outcome.reason {
+                    return Err(VaultError::Refused { sentence });
+                }
+                Ok(outcome.output)
+            };
             let ctx = CommandCtx {
                 tx,
+                apply: &apply,
                 command: definition.name,
                 input: command.input.clone(),
                 principal: principal.clone(),
