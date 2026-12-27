@@ -41,20 +41,20 @@ fn to_rusqlite(error: ReadError) -> rusqlite::Error {
 
 fn visible_events(
     connection: &Connection,
-    read: &Read<apps::Item>,
+    read: &Read<calendar::TodayEvent>,
     args: &Args,
     hidden: &BTreeSet<String>,
 ) -> rusqlite::Result<Vec<apps::Item>> {
-    let with_calendar = crate::read::read(read.decl, |row| {
-        Ok((apps::Item::of(row)?, apps::opt_id(row, "calendar_id")?))
-    });
-    Ok(
-        collect_limited(connection, &with_calendar, args, MAX_GLANCE_ROWS)?
-            .into_iter()
-            .filter(|(_, calendar)| calendar.as_ref().is_none_or(|id| !hidden.contains(id)))
-            .map(|(item, _)| item)
-            .collect(),
-    )
+    Ok(collect_limited(connection, read, args, MAX_GLANCE_ROWS)?
+        .into_iter()
+        .filter(|event| {
+            event
+                .calendar_id
+                .as_ref()
+                .is_none_or(|id| !hidden.contains(id))
+        })
+        .map(|event| event.item)
+        .collect())
 }
 
 const MAX_RECURRING_SERIES: usize = 500;

@@ -108,13 +108,15 @@ fn next_event(
     .rows;
     let (at_ms, item) = rows
         .into_iter()
-        .filter(|item| item.at.len() > 10)
-        .filter(|item| {
-            item.calendar_id
+        .filter(|event| event.item.at.len() > 10)
+        .filter(|event| {
+            event
+                .calendar_id
                 .as_ref()
                 .is_none_or(|id| !hidden_calendars.contains(id))
         })
-        .filter_map(|item| {
+        .filter_map(|event| {
+            let item = event.item;
             let at = centraid_domain::glance::instant_ms(&item.at, zone).ok()?;
             (at >= now_ms && at < to).then_some((at, item))
         })

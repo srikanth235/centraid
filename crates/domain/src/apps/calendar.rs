@@ -326,7 +326,22 @@ pub const EVENT_START: Read<String> = read(
     |row| row.get("starts"),
 );
 
-pub const TODAY_SHORT: Read<Item> = read(
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TodayEvent {
+    pub item: Item,
+    pub calendar_id: Option<String>,
+}
+
+impl TodayEvent {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            item: Item::of(row)?,
+            calendar_id: opt_id(row, "calendar_id")?,
+        })
+    }
+}
+
+pub const TODAY_SHORT: Read<TodayEvent> = read(
     ReadDecl {
         name: "calendar.today_short",
         shape: Shape::PagedList,
@@ -353,10 +368,10 @@ pub const TODAY_SHORT: Read<Item> = read(
         bound: DEFAULT_PAGE,
         cursor: &[asc("at", "a"), asc_id("id", "b")],
     },
-    Item::of,
+    TodayEvent::of,
 );
 
-pub const TODAY_LONG: Read<Item> = read(
+pub const TODAY_LONG: Read<TodayEvent> = read(
     ReadDecl {
         name: "calendar.today_long",
         shape: Shape::PagedList,
@@ -379,7 +394,7 @@ pub const TODAY_LONG: Read<Item> = read(
         bound: DEFAULT_PAGE,
         cursor: &[asc("at", "a"), asc_id("id", "b")],
     },
-    Item::of,
+    TodayEvent::of,
 );
 
 pub const RANGE_SHORT: Read<EventSummary> = read(
