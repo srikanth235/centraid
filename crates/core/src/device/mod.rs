@@ -12,6 +12,19 @@ pub struct CalendarVisibility {
     pub hidden: std::collections::BTreeSet<String>,
 }
 
+impl CalendarVisibility {
+    pub(crate) fn read(store: &Checked<DirStore>) -> crate::error::Result<Self> {
+        let Some(text) = store.get(HIDDEN_CALENDARS_KEY)? else {
+            return Ok(Self {
+                hidden: Default::default(),
+            });
+        };
+        serde_json::from_str(&text).map_err(|_| crate::error::CoreError::Invariant {
+            context: "invalid calendar visibility".to_owned(),
+        })
+    }
+}
+
 pub mod inbox;
 pub mod open_url;
 pub mod registry;

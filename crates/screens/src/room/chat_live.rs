@@ -124,6 +124,7 @@ pub(super) struct AssistChatState {
     pub(super) picked: Vec<wire::AssistAttachment>,
     pub(super) saved_attachments: Vec<wire::AssistAttachment>,
     starters: Option<Vec<Starter>>,
+    starter_calendars: Option<String>,
     snippets: Vec<String>,
     /// Which version of a group of versions shows, by the group's first question; the newest
     /// when absent. Sending anything returns every group to its newest.
@@ -623,7 +624,10 @@ impl AssistChatState {
 
     /// The questions an empty chat opens with, as the core reads them from the vault today.
     fn starters(&mut self, door: &dyn Door) -> &[Starter] {
-        if self.starters.is_none() {
+        // Hiding a calendar writes device state and leaves the vault unchanged.
+        let visibility = door.device_get(centraid_core::device::HIDDEN_CALENDARS_KEY);
+        if self.starters.is_none() || self.starter_calendars != visibility {
+            self.starter_calendars = visibility;
             let starters = match assist_call(
                 door,
                 wire::assist_request::Kind::Suggest(wire::AssistSuggestRequest {

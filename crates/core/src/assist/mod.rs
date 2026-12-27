@@ -591,6 +591,8 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 } else {
                     asked.zone.as_str()
                 };
+                let visibility =
+                    crate::device::CalendarVisibility::read(handle.device()?.as_ref())?;
                 handle
                     .with_vault(|vault| {
                         let now = vault.clock().now_ms();
@@ -600,6 +602,7 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                                 now,
                                 zone,
                                 handle.hour_cycle_12(),
+                                &visibility.hidden,
                             ))
                         })?)
                     })

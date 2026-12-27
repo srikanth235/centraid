@@ -140,7 +140,13 @@ fn statements_run(handle: &centraid_core::Handle) -> usize {
             }
         }),
     );
-    let _ = centraid_core::assist::starters::starters(&connection, NOW, "UTC", false);
+    let _ = centraid_core::assist::starters::starters(
+        &connection,
+        NOW,
+        "UTC",
+        false,
+        &std::collections::BTreeSet::new(),
+    );
     let _ = connection.trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>);
     seen.load(Ordering::Relaxed)
 }
@@ -159,6 +165,35 @@ fn an_empty_vault_opens_chat_with_four_general_questions_and_never_locker() {
         statements_run(&handle) <= 6,
         "bounded statements, however full the vault"
     );
+}
+
+#[test]
+fn hidden_calendars_do_not_surface_in_chat_starters() {
+    let (_dir, handle, day) = clocked_phone();
+    common::command(
+        &handle,
+        "event.propose",
+        &serde_json::json!({"title":"Lunch with Ana","starts":format!("{day}T15:30:00.000Z"),"timing":"zoned","zone":"UTC"}),
+        "lunch",
+    );
+    let visible = || {
+        starters(&handle)
+            .iter()
+            .any(|row| row.title == "Lunch with Ana")
+    };
+    let hide = |ids: &[&str]| {
+        centraid_core::rooms::RoomCtx::device_core_write(
+            &*handle,
+            "view.calendar.hidden",
+            Some(&serde_json::json!({"v":1, "hidden":ids}).to_string()),
+        )
+        .unwrap();
+    };
+    assert!(visible());
+    hide(&[centraid_vault::model::DEFAULT_CALENDAR_ID]);
+    assert!(!visible());
+    hide(&[]);
+    assert!(visible());
 }
 
 #[test]

@@ -546,16 +546,7 @@ pub fn refresh(
     twelve: bool,
 ) -> Result<bool> {
     let snapshot = (|| {
-        let hidden = match store.get(super::HIDDEN_CALENDARS_KEY)? {
-            Some(text) => {
-                serde_json::from_str::<super::CalendarVisibility>(&text)
-                    .map_err(|_| CoreError::Invariant {
-                        context: "invalid calendar visibility".to_owned(),
-                    })?
-                    .hidden
-            }
-            None => BTreeSet::new(),
-        };
+        let hidden = super::CalendarVisibility::read(store)?.hidden;
         today(
             connection,
             now_ms,

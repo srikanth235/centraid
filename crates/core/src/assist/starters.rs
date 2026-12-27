@@ -10,7 +10,7 @@ use centraid_domain::chat_query::{Filter, Predicate, matched};
 use centraid_domain::read::{Args, door::run_on};
 use centraid_vault::rusqlite::{Connection, params_from_iter};
 use centraid_vault::time::zone::FireZone;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::words;
 
@@ -87,6 +87,7 @@ fn next_event(
     (from, to): (i64, i64),
     now_ms: i64,
     twelve: bool,
+    hidden_calendars: &BTreeSet<String>,
 ) -> Option<Starter> {
     let from_text = centraid_vault::clock::format_iso_ms(from);
     let to_text = centraid_vault::clock::format_iso_ms(to);
@@ -108,6 +109,11 @@ fn next_event(
     let (at_ms, item) = rows
         .into_iter()
         .filter(|item| item.at.len() > 10)
+        .filter(|item| {
+            item.calendar_id
+                .as_ref()
+                .is_none_or(|id| !hidden_calendars.contains(id))
+        })
         .filter_map(|item| {
             let at = centraid_domain::glance::instant_ms(&item.at, zone).ok()?;
             (at >= now_ms && at < to).then_some((at, item))
@@ -198,6 +204,7 @@ pub fn starters(
     now_ms: i64,
     zone_name: &str,
     twelve: bool,
+    hidden_calendars: &BTreeSet<String>,
 ) -> Vec<Starter> {
     let mut out = Vec::new();
     if let Ok(zone) = FireZone::named(zone_name).or_else(|_| FireZone::named("UTC")) {
@@ -210,6 +217,7 @@ pub fn starters(
             (from, to),
             now_ms,
             twelve,
+            hidden_calendars,
         ));
         out.extend(slept(connection, &day));
         out.extend(spent(connection, &day));

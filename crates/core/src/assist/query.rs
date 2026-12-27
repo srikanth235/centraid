@@ -1247,8 +1247,15 @@ mod tests {
         assert_eq!(titles, days[..7]);
         let starters = handle
             .with_vault(|vault| {
-                Ok(vault
-                    .read(|conn| Ok(crate::assist::starters::starters(conn, NOW, "UTC", false)))?)
+                Ok(vault.read(|conn| {
+                    Ok(crate::assist::starters::starters(
+                        conn,
+                        NOW,
+                        "UTC",
+                        false,
+                        &std::collections::BTreeSet::new(),
+                    ))
+                })?)
             })
             .unwrap();
         assert_eq!(starters[0].meta, format!("{total} reminders"));
