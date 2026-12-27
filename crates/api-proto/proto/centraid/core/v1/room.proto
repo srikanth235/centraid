@@ -1014,6 +1014,19 @@ message RoomHero {
   bool carded = 9;
   // A star drawn after the title, spoken as this label ("Starred"); empty when the item is not starred.
   string starred = 10;
+  // On a saved page only. The title replaces its label while editing. A body follows the title.
+  RoomInlineText title_edit = 11;
+  RoomInlineText body_edit = 12;
+}
+
+// Tap the value itself to type. Send the field's text and sequence as usual.
+// Flush on Done or leaving the field. Prose also saves after a pause, without losing focus.
+message RoomInlineText {
+  RoomField field = 1;
+  string finish_selector_id = 2;
+  // Absent on a single value. A refused write keeps the draft and exposes a retry action.
+  RoomAutosave autosave = 3;
+  string autosave_selector_id = 4;
 }
 
 enum RoomFactKind {
@@ -1047,6 +1060,8 @@ message RoomFact {
   // When present, open the native picker for this value. A chosen or cleared
   // value sends RoomChange.moment to open_selector_id. Dismissal sends nothing.
   RoomMoment moment = 11;
+  // An empty text value with an editor draws its Add hint, never an external link.
+  RoomInlineText edit = 12;
 }
 
 message RoomFacts {

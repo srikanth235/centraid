@@ -33,6 +33,56 @@ fn roundtrip<M: Message + Default + PartialEq + std::fmt::Debug>(message: &M) {
 }
 
 #[test]
+fn an_empty_editable_value_and_a_refused_draft_stay_distinct_from_links() {
+    let title = core::RoomInlineText {
+        field: Some(core::RoomField {
+            selector_id: "field/inline/title/4".into(),
+            label: "Title".into(),
+            input: Some(core::room_field::Input::Text(core::RoomText {
+                value: "Lunch".into(),
+                accepted_seq: 1,
+                ..Default::default()
+            })),
+            ..Default::default()
+        }),
+        finish_selector_id: "inline/finish/title/4".into(),
+        ..Default::default()
+    };
+    let mut words = core::RoomInlineText {
+        field: Some(core::RoomField {
+            selector_id: "field/inline/notes/4".into(),
+            hint: "Add notes".into(),
+            input: Some(core::room_field::Input::Text(core::RoomText::default())),
+            ..Default::default()
+        }),
+        finish_selector_id: "inline/finish/notes/4".into(),
+        autosave_selector_id: "inline/autosave/notes/4".into(),
+        autosave: Some(core::RoomAutosave::default()),
+    };
+    roundtrip(&core::RoomFact {
+        label: "Add notes".into(),
+        edit: Some(words.clone()),
+        ..Default::default()
+    });
+    words.autosave = Some(core::RoomAutosave {
+        phase: core::RoomAutosavePhase::Refused.into(),
+        refused: true,
+        reload_label: "Try again".into(),
+        reload_selector_id: "inline/retry/notes/4".into(),
+        ..Default::default()
+    });
+    words.field.as_mut().unwrap().input = Some(core::room_field::Input::Text(core::RoomText {
+        value: "Meet at 1".into(),
+        ..Default::default()
+    }));
+    roundtrip(&core::RoomHero {
+        title_edit: Some(title),
+        body_edit: Some(words),
+        ..Default::default()
+    });
+}
+
+#[test]
 fn a_fact_without_a_picker_differs_from_an_empty_date_and_an_explicit_clear() {
     let plain = core::RoomFact {
         label: "Due".into(),
