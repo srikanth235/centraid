@@ -1541,7 +1541,7 @@ fn a_combined_task_edit_has_one_revision_and_undo_restores_the_original_alerts()
 
 #[test]
 fn a_newer_edit_or_star_change_refuses_the_entire_reminder_undo() {
-    for change in ["star", "title"] {
+    for change in ["star", "star_again", "title"] {
         let w = World::new("task_undo_changed");
         let id = task(&w, json!({"title":"Rent"}));
         let saved = w.ok(
@@ -1549,22 +1549,30 @@ fn a_newer_edit_or_star_change_refuses_the_entire_reminder_undo() {
             json!({"id":id,"title":"Deposit","starred":true,"expected_rev":0}),
         );
         let undo = json!({"items":[{"id":id,"seq":1,"expected_rev":1}],"task_star":saved["task_star_undo"]});
-        if change == "star" {
-            w.ok("flag.clear", json!({"id":id,"flag":"starred"}));
-        } else {
+        if change == "title" {
             w.ok("task.edit", json!({"id":id,"title":"Later"}));
+        } else {
+            w.ok("flag.clear", json!({"id":id,"flag":"starred"}));
+            if change == "star_again" {
+                w.scratch.clock.advance_ms(60_000);
+                w.ok("flag.set", json!({"id":id,"flag":"starred"}));
+            }
         }
         w.refused("history.restore_many", undo);
         assert_eq!(
             w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&id]),
-            if change == "star" { "Deposit" } else { "Later" }
+            if change == "title" {
+                "Later"
+            } else {
+                "Deposit"
+            }
         );
         assert_eq!(
             w.one::<bool>(
                 "SELECT starred_at IS NOT NULL FROM entity WHERE id = ?1",
                 &[&id]
             ),
-            change == "title"
+            change != "star"
         );
     }
 }

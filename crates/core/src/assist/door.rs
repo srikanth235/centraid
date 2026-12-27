@@ -1111,7 +1111,12 @@ fn resolve_slots(
     for (key, value) in slots {
         // A saved proposal can bypass the current grammar. Chat moves and stars
         // through their own actions, whose receipts describe what to undo.
-        if command == "task.edit" && matches!(key.as_str(), "parent_id" | "starred") {
+        if command == "task.edit"
+            && matches!(
+                key.as_str(),
+                "parent_id" | "starred" | "expected_starred_at"
+            )
+        {
             return Err(centraid_vault::error::COULD_NOT_SAVE.to_owned());
         }
         let resolved = match value {
@@ -1351,6 +1356,18 @@ mod tests {
             .command("task.add", &serde_json::json!({"title": "Milk"}), "milk")
             .expect("add task");
         let id = task.output["id"].as_str().expect("task id");
+        let starred = handle
+            .command(
+                "task.edit",
+                &serde_json::json!({"id":id, "starred":true}),
+                "star",
+            )
+            .expect("star");
+        let at = centraid_vault::clock::format_iso_ms(
+            starred.output["task_star_undo"]["expected_starred_at"]
+                .as_i64()
+                .expect("timestamp"),
+        );
         let edit = ActCall {
             op: "task.edit".into(),
             slots: BTreeMap::from([
@@ -1366,6 +1383,7 @@ mod tests {
             .expect("ordinary edit");
         for (op, key, value) in [
             ("task.edit", "starred", SlotValue::Bool(true)),
+            ("task.edit", "expected_starred_at", SlotValue::Text(at)),
             (
                 "task.edit/reschedule",
                 "parent_id",

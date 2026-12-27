@@ -252,3 +252,128 @@ fn unticking_a_repeating_reminder_leaves_one_and_says_when_a_changed_next_one_st
     );
     assert_eq!(open_tasks().len(), 2);
 }
+
+#[test]
+fn undo_waits_for_the_original_reminder_list_and_section_before_reverting_any_field() {
+    use crate::promise_support::open;
+    use crate::room_support::{change_flag, change_option, change_text, status_of};
+    use centraid_domain::apps::entity::REVISION_HEAD;
+
+    for (with_section, remove_section, change_star) in [
+        (false, false, false),
+        (true, false, true),
+        (true, true, false),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let h = phone(dir.path(), "undo-list");
+        let list = |name| {
+            command(
+                &h,
+                "container.create",
+                json!({"kind":"task_list","title":name}),
+                name,
+            )["id"]
+                .as_str()
+                .expect("list")
+                .to_owned()
+        };
+        let home = list("Home");
+        let work = list("Work");
+        let section = with_section.then(|| {
+            command(
+                &h,
+                "task_list.section_add",
+                json!({"id":home,"title":"Walls"}),
+                "walls",
+            )["section_id"]
+                .clone()
+        });
+        let id = command(
+            &h,
+            "task.add",
+            json!({"title":"Paint","parent_id":home,"section_id":section,"due":"2027-02-01T09:00"}),
+            "add",
+        )["id"]
+            .as_str()
+            .expect("task")
+            .to_owned();
+        let task = || read(&h, &OPEN_BY_DUE, &Args::new()).remove(0);
+        let history = || read(&h, &REVISION_HEAD, &Args::new().text("id", &id)).remove(0);
+        let before = task();
+        let detail = open(&h, &format!("reminders/task/{id}"));
+        let editor = last(send(&h, &detail, tap("key/edit")));
+        change_text(&h, editor.instance, "field/title", "Primer");
+        change_option(&h, editor.instance, "field/parent_id/choice", &work);
+        if change_star {
+            change_flag(&h, editor.instance, "field/star", true);
+        }
+        let saved = last(send(&h, &editor, tap("form/save")));
+        let after = task();
+        assert_eq!(after.title, "Primer");
+        assert_eq!(after.parent_id, Some(work));
+        assert_eq!(after.starred_at.is_some(), change_star);
+        assert_eq!(history().count, 1);
+        if remove_section {
+            command(
+                &h,
+                "task_list.section_remove",
+                json!({"id":home,"section_id":section}),
+                "remove",
+            );
+        } else {
+            command(&h, "entity.trash", json!({"ids":[home]}), "trash");
+        }
+        let refused = last(send(&h, &saved, tap("status/undo")));
+        let line = status_of(&refused).expect("a refusal");
+        assert!(line.refused, "{}", line.sentence);
+        assert_eq!(line.action_selector_id, "status/undo");
+        assert_eq!(task(), after);
+        assert_eq!(history().count, 1);
+        if !remove_section {
+            command(&h, "entity.restore", json!({"id":home}), "restore");
+            let retried = last(send(&h, &refused, tap("status/undo")));
+            assert!(!status_of(&retried).expect("a retry").refused);
+            assert_eq!(task(), before);
+            assert_eq!(history().count, 0);
+        }
+    }
+}
+
+#[test]
+fn an_open_editor_cannot_clear_a_newer_star_or_commit_the_rest_of_a_stale_save() {
+    use crate::promise_support::open;
+    use crate::room_support::{change_flag, change_text, status_of};
+    use centraid_domain::apps::entity::REVISION_HEAD;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let clock = clock();
+    let h = phone_at(dir.path(), "stale-unstar", clock.clone());
+    let id = command(
+        &h,
+        "task.add",
+        json!({"title":"Paint","due":"2027-02-01T09:00"}),
+        "add",
+    )["id"]
+        .as_str()
+        .expect("task")
+        .to_owned();
+    let task = || read(&h, &OPEN_BY_DUE, &Args::new()).remove(0);
+    command(&h, "flag.set", json!({"id":id,"flag":"starred"}), "initial");
+    let before = task();
+    let detail = open(&h, &format!("reminders/task/{id}"));
+    let editor = last(send(&h, &detail, tap("key/edit")));
+    change_text(&h, editor.instance, "field/title", "Primer");
+    change_flag(&h, editor.instance, "field/star", false);
+    command(&h, "flag.clear", json!({"id":id,"flag":"starred"}), "clear");
+    clock.advance_ms(60_000);
+    command(&h, "flag.set", json!({"id":id,"flag":"starred"}), "again");
+    let latest = task();
+    assert_ne!(before.starred_at, latest.starred_at);
+    let refused = last(send(&h, &editor, tap("form/save")));
+    assert!(status_of(&refused).expect("a refusal").refused);
+    assert_eq!(task(), latest);
+    assert_eq!(
+        read(&h, &REVISION_HEAD, &Args::new().text("id", &id))[0].count,
+        0
+    );
+}

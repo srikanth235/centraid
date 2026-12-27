@@ -31,6 +31,7 @@ enum UndoRecord {
     Restore {
         pairs: Vec<(String, i64, i64)>,
         task_star: Option<serde_json::Value>,
+        require_task_home: bool,
     },
     /// Several steps the member took as one, in the order they were taken.
     Many(Vec<UndoRecord>),
@@ -425,7 +426,11 @@ impl CtxDoor<'_> {
     fn take_back(&self, record: &UndoRecord) -> std::result::Result<(), Refused> {
         match record {
             UndoRecord::Pair { command, input, .. } => self.run_command(command, input).map(|_| ()),
-            UndoRecord::Restore { pairs, task_star } => {
+            UndoRecord::Restore {
+                pairs,
+                task_star,
+                require_task_home,
+            } => {
                 let mut input = serde_json::json!({
                     "items": pairs.iter().rev().map(|(id, seq, version)| {
                         serde_json::json!({ "id": id, "seq": seq, "expected_rev": version })
@@ -433,6 +438,9 @@ impl CtxDoor<'_> {
                 });
                 if let Some(star) = task_star {
                     input["task_star"] = star.clone();
+                }
+                if *require_task_home {
+                    input["require_task_home"] = serde_json::Value::Bool(true);
                 }
                 self.run_command("history.restore_many", &input).map(|_| ())
             }
@@ -1062,8 +1070,12 @@ impl Door for CtxDoor<'_> {
                         })
                         .collect::<Vec<_>>();
                     let task_star = output.get("task_star_undo").cloned();
-                    (!pairs.is_empty() || task_star.is_some())
-                        .then_some(UndoRecord::Restore { pairs, task_star })
+                    (!pairs.is_empty() || task_star.is_some()).then_some(UndoRecord::Restore {
+                        pairs,
+                        task_star,
+                        require_task_home: decl.command == "task.edit"
+                            && act.input.get("parent_id").is_some(),
+                    })
                 }
             }
             Inverse::None => None,

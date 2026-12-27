@@ -608,8 +608,12 @@ fn location_refusal(ctx: &CommandCtx<'_, '_>, held: Option<&Held>) -> Option<Str
 
 /// A sentence when a stated section is not one of the list the task sits in directly: `home` is
 /// the task's home as it will be.
-fn section_refusal(ctx: &CommandCtx<'_, '_>, home: Option<&str>) -> Result<Option<String>> {
-    let Some(section) = ctx.input.get("section_id").and_then(Json::as_str) else {
+pub(super) fn section_refusal(
+    ctx: &CommandCtx<'_, '_>,
+    home: Option<&str>,
+    section: Option<&str>,
+) -> Result<Option<String>> {
+    let Some(section) = section else {
         return Ok(None);
     };
     let Ok(section_bytes) = crate::id::parse_id_bytes(section) else {
@@ -682,7 +686,11 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     )? {
         return Ok(Some(sentence));
     }
-    if let Some(sentence) = section_refusal(ctx, ctx.optional_str("parent_id"))? {
+    if let Some(sentence) = section_refusal(
+        ctx,
+        ctx.optional_str("parent_id"),
+        ctx.optional_str("section_id"),
+    )? {
         return Ok(Some(sentence));
     }
     model_refusal(ctx, None)
@@ -699,16 +707,24 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(sentence));
     }
     let id = ctx.required_str("id")?;
-    let home: Option<String> = ctx.connection().query_row(
-        "SELECT parent_id FROM entity WHERE id = ?1",
+    let (home, starred_at): (Option<String>, Option<i64>) = ctx.connection().query_row(
+        "SELECT parent_id, starred_at FROM entity WHERE id = ?1",
         [crate::id::parse_id_bytes(id)?],
-        |row| crate::id::get_opt_id(row, 0),
+        |row| Ok((crate::id::get_opt_id(row, 0)?, row.get(1)?)),
     )?;
+    // An editor may only remove the star it saw. A newer star has no revision.
+    if let Some(expected) = ctx.optional_str("expected_starred_at")
+        && starred_at.map(crate::clock::format_iso_ms).as_deref() != Some(expected)
+    {
+        return Ok(Some(
+            "It changed somewhere else since you opened it".to_owned(),
+        ));
+    }
     let destination = match ctx.input.get("parent_id") {
         Some(parent) => parent.as_str(),
         None => home.as_deref(),
     };
-    if let Some(sentence) = section_refusal(ctx, destination)? {
+    if let Some(sentence) = section_refusal(ctx, destination, ctx.optional_str("section_id"))? {
         return Ok(Some(sentence));
     }
     let held = held(ctx.connection(), id)?;
@@ -1036,7 +1052,8 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 None => crate::history::edit_version_after(connection, &input.id)?,
             };
             output["task_star_undo"] = json!({
-                "id": input.id, "expected_rev": rev, "starred": !starred
+                "id": input.id, "expected_rev": rev, "starred": !starred,
+                "expected_starred_at": starred.then_some(ctx.now_ms)
             });
         }
     }
@@ -1508,6 +1525,7 @@ const EDIT_SCHEMA: &str = concat!(
     "id": { "type": "string", "minLength": 1 },
     "parent_id": { "type": ["string", "null"], "description": "Move to this home. Null returns to Inbox." },
     "starred": { "type": "boolean" },
+    "expected_starred_at": { "type": "string" },
     "title": { "type": "string", "maxLength": 1000 },
     "description": { "type": ["string", "null"] },
                 "#,

@@ -3667,7 +3667,7 @@ struct TaskForm {
     loaded: bool,
     priority: String,
     starred: bool,
-    loaded_starred: bool,
+    loaded_starred_at: Option<String>,
     stale_rev: bool,
     capturing: bool,
     date_chip: Option<(String, String)>,
@@ -3703,7 +3703,7 @@ impl TaskForm {
             loaded: false,
             priority: "0".to_owned(),
             starred: false,
-            loaded_starred: false,
+            loaded_starred_at: None,
             stale_rev: false,
             capturing: false,
             date_chip: None,
@@ -3893,7 +3893,7 @@ impl TaskForm {
             .get_or("notes", task.description.as_deref().unwrap_or(""));
         self.priority = task.priority.to_string();
         self.starred = task.starred_at.is_some();
-        self.loaded_starred = self.starred;
+        self.loaded_starred_at.clone_from(&task.starred_at);
         self.repeat = repeat_choice(task.rule.as_deref());
         self.loaded_rule.clone_from(&task.rule);
         let mut leads = alerts.iter().map(|alert| alert.offset_min.to_string());
@@ -4701,8 +4701,11 @@ impl TaskForm {
                 if !self.is_subtask && self.parent_id != self.loaded_parent {
                     payload.insert("parent_id".to_owned(), json!(self.parent_id));
                 }
-                if self.starred != self.loaded_starred {
+                if self.starred != self.loaded_starred_at.is_some() {
                     payload.insert("starred".to_owned(), json!(self.starred));
+                    if let Some(at) = &self.loaded_starred_at {
+                        payload.insert("expected_starred_at".to_owned(), json!(at));
+                    }
                 }
                 match e.door.act(&Act::new("task.edit", Value::Object(payload))) {
                     Ok(done) => Outcome {

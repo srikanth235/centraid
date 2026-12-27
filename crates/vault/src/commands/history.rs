@@ -61,10 +61,16 @@ fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx,
         ctx.required_str("id")?,
         ctx.input["seq"].as_i64().unwrap_or_default(),
+        false,
     )
 }
 
-fn pre_restore_pair(ctx: &CommandCtx<'_, '_>, id: &str, seq: i64) -> Result<Option<String>> {
+fn pre_restore_pair(
+    ctx: &CommandCtx<'_, '_>,
+    id: &str,
+    seq: i64,
+    require_task_home: bool,
+) -> Result<Option<String>> {
     if let Some(sentence) = lookup_live(ctx.connection(), id)?.err() {
         return Ok(Some(sentence));
     }
@@ -84,6 +90,21 @@ fn pre_restore_pair(ctx: &CommandCtx<'_, '_>, id: &str, seq: i64) -> Result<Opti
     ) else {
         return Ok(None);
     };
+    // Earlier versions may keep a missing home. The editor's Undo promises the whole
+    // move, including the section, or none of the save can be taken back.
+    if require_task_home && let Some(task) = wanted.get("task") {
+        let parent = wanted["entity"]["parent_id"].as_str();
+        if let Some(sentence) =
+            super::entity::home_refusal(connection, crate::model::Kind::Task, Some(id), parent)?
+        {
+            return Ok(Some(sentence));
+        }
+        if let Some(sentence) =
+            super::task::section_refusal(ctx, parent, task["section_id"].as_str())?
+        {
+            return Ok(Some(sentence));
+        }
+    }
     let fixed = STATEMENT_FIXED.iter().any(|column| {
         wanted["txn"].get(column) != now["txn"].get(column) && now["txn"].get(column).is_some()
     });
@@ -201,11 +222,14 @@ struct TaskStarUndo {
     id: String,
     expected_rev: i64,
     starred: bool,
+    expected_starred_at: Option<i64>,
 }
 
 #[derive(serde::Deserialize)]
 struct RestoreManyInput {
     task_star: Option<TaskStarUndo>,
+    #[serde(default)]
+    require_task_home: bool,
     #[serde(default)]
     items: Vec<RestoreManyItem>,
     #[serde(default)]
@@ -402,18 +426,21 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         )));
     }
     if let Some(star) = &input.task_star {
-        // A later star change has no revision. Check the flag as well as the task
-        // version before restoring either part of the edit.
-        let current: Option<bool> = ctx
+        // Stars have no revision. Check the instant as well, so clearing and
+        // starring again doesn't let an old Undo remove the newer star.
+        let current: Option<Option<i64>> = ctx
             .connection()
             .query_row(
-                "SELECT starred_at IS NOT NULL FROM entity
+                "SELECT starred_at FROM entity
                  WHERE id = ?1 AND kind = 'task' AND deleted_at IS NULL",
                 [crate::id::parse_id_bytes(&star.id)?],
                 |row| row.get(0),
             )
             .optional()?;
-        if current != Some(!star.starred) || revision_head(ctx, &star.id)? != star.expected_rev {
+        if star.starred == star.expected_starred_at.is_some()
+            || current != Some(star.expected_starred_at)
+            || revision_head(ctx, &star.id)? != star.expected_rev
+        {
             return Ok(Some(CHANGED_SINCE.to_owned()));
         }
     }
@@ -515,7 +542,9 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             if !seen.insert(item.id.as_str()) {
                 return Ok(Some("Couldn’t undo that in one step.".to_owned()));
             }
-            if let Some(sentence) = pre_restore_pair(ctx, &item.id, item.seq)? {
+            if let Some(sentence) =
+                pre_restore_pair(ctx, &item.id, item.seq, input.require_task_home)?
+            {
                 return Ok(Some(sentence));
             }
             if history::edit_version(ctx.connection(), &item.id)? != item.expected_rev {
@@ -1047,13 +1076,15 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 }
               },
               "properties": {
+                "require_task_home": { "type": "boolean" },
                 "task_star": {
-                  "type": "object", "required": ["id", "expected_rev", "starred"],
+                  "type": "object", "required": ["id", "expected_rev", "starred", "expected_starred_at"],
                   "additionalProperties": false,
                   "properties": {
                     "id": { "type": "string", "minLength": 1 },
                     "expected_rev": { "type": "integer", "minimum": 0 },
-                    "starred": { "type": "boolean" }
+                    "starred": { "type": "boolean" },
+                    "expected_starred_at": { "type": ["integer", "null"] }
                   }
                 },
                 "items": {
