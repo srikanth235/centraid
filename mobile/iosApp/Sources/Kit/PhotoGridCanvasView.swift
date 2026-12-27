@@ -987,7 +987,7 @@ private struct PhotoViewerView: View {
     @State private var dragStartOffset: CGSize = .zero
     @State private var dismissDrag: CGFloat = 0
     @State private var chromeHidden = false
-    @State private var video: PhotoVideoModel?
+    @State private var video: MediaPlayback?
     @State private var videoPlaying = false
 
     @State private var slideshowPaused = false
@@ -1080,17 +1080,16 @@ private struct PhotoViewerView: View {
                       let resolve = callbacks.videoSource
                 else { return }
                 let location = await resolve(currentRef)
-                let item = if let location { await PhotoVideoModel.playerItem(for: location) } else { nil as AVPlayerItem? }
+                let item = if let location { await MediaPlayback.playerItem(for: location) } else { nil as AVPlayerItem? }
                 guard !Task.isCancelled else { return }
                 guard let item else {
                     callbacks.tap("viewer/original-unavailable")
                     return
                 }
-                video = PhotoVideoModel(item: item)
+                video = MediaPlayback(item: item)
             }
             .onDisappear { releaseVideo() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-                video?.pause()
                 slideshowPaused = true
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
@@ -1112,7 +1111,7 @@ private struct PhotoViewerView: View {
     @ViewBuilder
     private var videoTransport: some View {
         if let video, showsTransport {
-            PhotoVideoTransport(video: video)
+            MediaTransport(playback: video, identifier: "photo-video")
                 .padding(.vertical, 4)
         }
     }
@@ -1140,7 +1139,7 @@ private struct PhotoViewerView: View {
             ZStack {
                 if isVideo { Color.black } else { Surface.fill }
                 if let video {
-                    PhotoVideoSurface(player: video.player)
+                    MediaVideoSurface(player: video.player)
                         // Refresh the central Play key on state changes without tracking every playback tick.
                         .onReceive(video.$playing) { videoPlaying = $0 }
                 } else if let imageLocation {
@@ -1239,22 +1238,11 @@ private struct PhotoViewerView: View {
                     }
             )
             if let video, !videoPlaying {
-                playKey("photo-video-play") { video.toggle() }
+                MediaPlayKey(identifier: "photo-video-play") { video.toggle() }
             } else if viewer.slideshow, slideshowHeld {
-                playKey("photo-slideshow-play") { slideshowHeld = false }
+                MediaPlayKey(identifier: "photo-slideshow-play") { slideshowHeld = false }
             }
         }
-    }
-
-    private func playKey(_ identifier: String, _ play: @escaping () -> Void) -> some View {
-        Button(action: play) {
-            CentraidIconView(iconKey: "Play", tint: .white, size: 28)
-                .frame(width: 64, height: 64)
-                .background(Theme.color("stage", scheme).opacity(0.5), in: Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(KitWords.PLAY)
-        .accessibilityIdentifier(identifier)
     }
 
     /// The toolbar in three groups, as iOS Photos draws it: the first verb alone in a circle at the

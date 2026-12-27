@@ -19,6 +19,7 @@ final class DocumentPreview: ObservableObject {
         let url: URL
         let name: String
         let mediaType: String
+        let kind: Centraid_Core_V1_ShellPreviewKind
     }
 
     @Published var showing: Showing?
@@ -40,7 +41,7 @@ final class DocumentPreview: ObservableObject {
             return
         }
         folder = named.deletingLastPathComponent()
-        showing = Showing(instance: instance, url: named, name: file.name, mediaType: file.mediaType)
+        showing = Showing(instance: instance, url: named, name: file.name, mediaType: file.mediaType, kind: file.kind)
         done(.done(Centraid_Core_V1_EffectDone()))
     }
 
@@ -56,6 +57,11 @@ final class DocumentPreview: ObservableObject {
                 }
             }
         )
+    }
+
+    func dismissPlayback() {
+        guard let showing, showing.kind == .audio || showing.kind == .video else { return }
+        binding(for: showing.instance).wrappedValue = nil
     }
 
     /// The bytes at `path` under their own name, in a folder of their own that the caller removes.
@@ -90,6 +96,7 @@ struct DocumentViewer: View {
         case loading
         case pages(PDFDocument)
         case picture(UIImage)
+        case media(MediaPlayback)
         case written(String, cut: Bool)
         case quickLook(URL)
         case message(String)
@@ -103,11 +110,6 @@ struct DocumentViewer: View {
     @State private var page = 1
     @State private var pages = 0
     @State private var content = Content.loading
-
-    private var bare: String {
-        (showing.mediaType.split(separator: ";").first.map(String.init) ?? showing.mediaType)
-            .trimmingCharacters(in: .whitespaces).lowercased()
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -142,6 +144,14 @@ struct DocumentViewer: View {
                     DocumentPDFView(document: document, page: $page)
                 case .picture(let image):
                     ZoomableImage(image: image)
+                case .media(let playback):
+                    AttachmentPlayer(playback: playback)
+                        .onReceive(playback.$failed) { failed in
+                            if failed {
+                                playback.teardown()
+                                content = .message(KitWords.VIEWER_UNREADABLE)
+                            }
+                        }
                 case .written(let text, let cut):
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
@@ -175,29 +185,40 @@ struct DocumentViewer: View {
         .background(Surface.page.ignoresSafeArea())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("doc-preview")
-        .task { await load() }
+        .task(id: showing.id) { await load() }
+        .onDisappear {
+            if case .media(let playback) = content { playback.teardown() }
+        }
     }
 
     private func load() async {
         let url = showing.url
-        let kind = bare
-        if kind == "application/pdf" {
+        switch showing.kind {
+        case .pdf:
             if let document = PDFDocument(url: url), !document.isLocked, document.pageCount > 0 {
                 pages = document.pageCount
                 content = .pages(document)
             } else {
                 content = .message(KitWords.VIEWER_UNREADABLE)
             }
-        } else if kind.hasPrefix("image/") {
+        case .image:
             let side = await MainActor.run { Int(UIScreen.main.bounds.size.height * UIScreen.main.scale * 2) }
             let image = await Task.detached(priority: .userInitiated) { Self.downsampled(url, side: side) }.value
             content = image.map(Content.picture) ?? .message(KitWords.VIEWER_UNREADABLE)
-        } else if kind.hasPrefix("text/") {
+        case .text:
             let text = await Task.detached(priority: .userInitiated) { Self.written(url) }.value
             content = text.map { .written($0.text, cut: $0.cut) } ?? .message(KitWords.VIEWER_UNREADABLE)
-        } else if QLPreviewController.canPreview(url as QLPreviewItem) {
-            content = .quickLook(url)
-        } else {
+        case .audio, .video:
+            let playback = await MediaPlayback.attachment(at: url, mediaType: showing.mediaType)
+            guard !Task.isCancelled else {
+                playback?.teardown()
+                return
+            }
+            content = playback.map(Content.media) ?? .message(KitWords.VIEWER_UNREADABLE)
+        case .unspecified:
+            content = QLPreviewController.canPreview(url as QLPreviewItem)
+                ? .quickLook(url) : .message(KitWords.VIEWER_CANT_DRAW)
+        case .unsupported, .UNRECOGNIZED:
             content = .message(KitWords.VIEWER_CANT_DRAW)
         }
     }
@@ -254,6 +275,30 @@ private struct ZoomableImage: View {
                     .onChanged { if zoom > 1 { pan = CGSize(width: panned.width + $0.translation.width, height: panned.height + $0.translation.height) } }
                     .onEnded { _ in panned = pan }
             )
+    }
+}
+
+private struct AttachmentPlayer: View {
+    let playback: MediaPlayback
+    @State private var playing = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if playback.showsVideo {
+                ZStack {
+                    Color.black
+                    MediaVideoSurface(player: playback.player)
+                        .accessibilityIdentifier("doc-preview-video")
+                    if !playing {
+                        MediaPlayKey(identifier: "doc-preview-play") { playback.toggle() }
+                    }
+                }
+                .onReceive(playback.$playing) { playing = $0 }
+            }
+            MediaTransport(playback: playback, identifier: "doc-preview")
+                .padding(.vertical, 4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 

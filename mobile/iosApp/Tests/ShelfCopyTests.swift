@@ -174,12 +174,18 @@ final class ShelfCopyTests: XCTestCase {
     }
 
     @MainActor private static func assertPlayable(_ location: PhotoContentLocation) async throws {
-        let resolved = await PhotoVideoModel.playerItem(for: location)
+        let resolved = await MediaPlayback.playerItem(for: location)
         let item = try XCTUnwrap(resolved)
         let duration = try await item.asset.load(.duration)
         let playable = try await item.asset.load(.isPlayable)
         XCTAssertTrue(playable)
         XCTAssertGreaterThan(duration.seconds, 0)
+        let url = URL(fileURLWithPath: try XCTUnwrap(location.path))
+        let opened = await MediaPlayback.attachment(at: url, mediaType: "video/quicktime")
+        let playback = try XCTUnwrap(opened)
+        defer { playback.teardown() }
+        XCTAssertTrue(playback.showsVideo)
+        XCTAssertEqual(playback.player.rate, 0)
     }
 
     func testAVideoLosesItsPlace() async throws {

@@ -1,15 +1,62 @@
+import AVFoundation
 import UIKit
 import XCTest
 @testable import CentraidApp
 
 final class DocumentPreviewTests: XCTestCase {
     @MainActor
+    func testRemoteAndBrokenFilesCannotStartPlayback() async throws {
+        let remote = try XCTUnwrap(URL(string: "https://example.invalid/video.mp4"))
+        let rejected = await MediaPlayback.attachment(at: remote, mediaType: "video/mp4")
+        XCTAssertNil(rejected)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("unreadable".utf8).write(to: file)
+        let broken = await MediaPlayback.attachment(at: file, mediaType: "audio/mp4")
+        XCTAssertNil(broken)
+    }
+
+    @MainActor
+    func testAudioAttachmentUsesOneLocalLinkAndReleasesItsItemOnDismissal() async throws {
+        let original = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: original) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
+        do {
+            let file = try AVAudioFile(forWriting: original, settings: format.settings)
+            let silence = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8000))
+            silence.frameLength = 8000
+            try file.write(from: silence)
+        }
+        let preview = DocumentPreview()
+        preview.show(.with {
+            $0.kind = .audio
+            $0.name = "Speech.wav"
+            $0.mediaType = "audio/wav"
+            $0.path = original.path
+        }, in: 5) { _ in }
+        XCTAssertEqual(preview.showing?.kind, .audio)
+        let link = try XCTUnwrap(preview.showing?.url)
+        let opened = await MediaPlayback.attachment(at: link, mediaType: "audio/wav")
+        let playback = try XCTUnwrap(opened)
+        XCTAssertFalse(playback.showsVideo)
+        XCTAssertEqual(playback.player.rate, 0)
+        XCTAssertEqual(playback.player.currentItem?.asset.referenceRestrictions, .forbidAll)
+        playback.scrubbing = 0.7
+        XCTAssertEqual(playback.progress, 0.7)
+        playback.teardown()
+        XCTAssertNil(playback.player.currentItem)
+        preview.binding(for: 5).wrappedValue = nil
+        XCTAssertFalse(FileManager.default.fileExists(atPath: link.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: original.path))
+    }
+
+    @MainActor
     func testOnlyTheRoomRequestingThePreviewCanPresentOrDismissIt() {
         let preview = DocumentPreview()
         let editor = preview.binding(for: 1)
         let sheet = preview.binding(for: 2)
         let file = DocumentPreview.Showing(
-            instance: 2, url: URL(fileURLWithPath: "/example.txt"), name: "example.txt", mediaType: "text/plain"
+            instance: 2, url: URL(fileURLWithPath: "/example.txt"), name: "example.txt", mediaType: "text/plain", kind: .text
         )
         preview.showing = file
         XCTAssertNil(editor.wrappedValue)

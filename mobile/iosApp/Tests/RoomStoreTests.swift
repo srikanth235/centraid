@@ -1627,9 +1627,13 @@ final class RoomStoreTests: XCTestCase {
 
         XCTAssertNotNil(store.sheet)
         XCTAssertNotNil(store.stage)
+        DocumentPreview.shared.showing = .init(
+            instance: 7, url: URL(fileURLWithPath: "/clip.mp4"), name: "clip.mp4", mediaType: "video/mp4", kind: .video
+        )
         store.lifecycle(foreground: false)
         XCTAssertNil(store.sheet)
         XCTAssertNil(store.stage)
+        XCTAssertNil(DocumentPreview.shared.showing)
     }
 
     func testLatePreBackgroundSecureRoomCannotResurrectAfterForeground() {
@@ -1816,6 +1820,10 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertFalse(RoomStore.allowsInactiveSecureOriginEffect(sealedCopy))
         XCTAssertTrue(RoomStore.allowsInactiveSecureOriginEffect(clearOwned))
         XCTAssertFalse(RoomStore.allowsInactiveSecureOriginEffect(share))
+        let preview = Centraid_Core_V1_ShellEffect.with { $0.kind = .previewFile(.init()) }
+        XCTAssertFalse(RoomStore.allowsInactiveSecureOriginEffect(preview))
+        XCTAssertFalse(RoomStore.allows(effect: preview, responseEpoch: 4, secureEpochFloor: 5))
+        XCTAssertTrue(RoomStore.allows(effect: preview, responseEpoch: 5, secureEpochFloor: 5))
         XCTAssertTrue(RoomStore.allowsInactiveSecureOriginEffect(unrelated))
     }
 

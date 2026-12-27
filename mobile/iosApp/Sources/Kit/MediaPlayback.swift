@@ -5,8 +5,10 @@ import SwiftUI
 import UIKit
 
 @MainActor
-final class PhotoVideoModel: ObservableObject {
+final class MediaPlayback: ObservableObject {
     let player: AVPlayer
+    let showsVideo: Bool
+    @Published private(set) var failed = false
     @Published private(set) var playing = false
     @Published private(set) var position: Double = 0
     @Published private(set) var duration: Double = 0
@@ -15,13 +17,12 @@ final class PhotoVideoModel: ObservableObject {
     private var observer: Any?
     private var bag: Set<AnyCancellable> = []
     private var ended = false
+    private var ownsSession = false
 
     nonisolated static func playerItem(for location: PhotoContentLocation) async -> AVPlayerItem? {
         if let path = location.path, !path.isEmpty {
-            // A retained original is named by its hash, so AVFoundation cannot infer its container.
             let file = URL(fileURLWithPath: path)
-            let options = location.videoMediaType.map { [AVURLAssetOverrideMIMETypeKey: $0] }
-            return AVPlayerItem(asset: AVURLAsset(url: file, options: options))
+            return AVPlayerItem(asset: localAsset(file, mediaType: location.videoMediaType))
         }
         guard let identifier = location.assetIdentifier,
               let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject
@@ -34,7 +35,28 @@ final class PhotoVideoModel: ObservableObject {
         }
     }
 
-    init(item: AVPlayerItem) {
+    private nonisolated static func localAsset(_ file: URL, mediaType: String?) -> AVURLAsset {
+        var options: [String: Any] = [
+            AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
+        ]
+        if let mediaType, !mediaType.isEmpty {
+            options[AVURLAssetOverrideMIMETypeKey] = mediaType
+        }
+        return AVURLAsset(url: file, options: options)
+    }
+
+    static func attachment(at file: URL, mediaType: String) async -> MediaPlayback? {
+        guard file.isFileURL, file.host?.isEmpty != false else { return nil }
+        let asset = localAsset(file, mediaType: file.pathExtension.isEmpty ? mediaType : nil)
+        guard let (playable, tracks) = try? await asset.load(.isPlayable, .tracks),
+              playable, !Task.isCancelled else { return nil }
+        let video = tracks.contains { $0.mediaType == .video }
+        guard video || tracks.contains(where: { $0.mediaType == .audio }) else { return nil }
+        return MediaPlayback(item: AVPlayerItem(asset: asset), showsVideo: video)
+    }
+
+    init(item: AVPlayerItem, showsVideo: Bool = true) {
+        self.showsVideo = showsVideo
         player = AVPlayer(playerItem: item)
         observer = player.addPeriodicTimeObserver(
             forInterval: CMTime(value: 1, timescale: 4),
@@ -47,6 +69,15 @@ final class PhotoVideoModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] status in self?.playing = status != .paused }
             .store(in: &bag)
+        item.publisher(for: \.status)
+            .filter { $0 == .failed }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.failed = true }
+            .store(in: &bag)
+        NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime, object: item)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.failed = true }
+            .store(in: &bag)
         item.publisher(for: \.duration)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] time in
@@ -56,11 +87,17 @@ final class PhotoVideoModel: ObservableObject {
             .store(in: &bag)
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.ended = true }
+            .sink { [weak self] _ in
+                self?.ended = true
+                self?.pause()
+            }
+            .store(in: &bag)
+        NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
+            .sink { [weak self] _ in self?.pause() }
             .store(in: &bag)
     }
 
-    var progress: Double { PhotoVideoMath.progress(position: scrubbing ?? position, duration: duration) }
+    var progress: Double { scrubbing ?? MediaPlaybackMath.progress(position: position, duration: duration) }
 
     var clock: String {
         let shown = scrubbing.map { $0 * duration } ?? position
@@ -68,12 +105,14 @@ final class PhotoVideoModel: ObservableObject {
     }
 
     func toggle() {
-        if playing {
-            player.pause()
+        guard player.currentItem != nil, !failed else { return }
+        if player.timeControlStatus != .paused {
+            pause()
             return
         }
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: showsVideo ? .moviePlayback : .default)
+        ownsSession = (try? session.setActive(true)) != nil
         if ended {
             ended = false
             player.seek(to: .zero)
@@ -83,10 +122,14 @@ final class PhotoVideoModel: ObservableObject {
 
     func pause() {
         player.pause()
+        if ownsSession {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            ownsSession = false
+        }
     }
 
     func seek(toFraction fraction: Double) {
-        guard duration > 0 else { return }
+        guard duration > 0, fraction.isFinite else { return }
         let target = duration * min(max(fraction, 0), 1)
         ended = false
         position = target
@@ -94,23 +137,22 @@ final class PhotoVideoModel: ObservableObject {
     }
 
     func teardown() {
-        player.pause()
+        pause()
         if let observer { player.removeTimeObserver(observer) }
         observer = nil
         bag.removeAll()
         player.replaceCurrentItem(with: nil)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }
 
-enum PhotoVideoMath {
+enum MediaPlaybackMath {
     static func progress(position: Double, duration: Double) -> Double {
         guard duration > 0, position.isFinite else { return 0 }
         return min(max(position / duration, 0), 1)
     }
 }
 
-struct PhotoVideoSurface: UIViewRepresentable {
+struct MediaVideoSurface: UIViewRepresentable {
     let player: AVPlayer
 
     func makeUIView(context: Context) -> PlayerLayerView {
@@ -134,35 +176,52 @@ struct PhotoVideoSurface: UIViewRepresentable {
     }
 }
 
-/// The foot of a video: the play or pause key, the scrubber and "0:25 / 1:00".
-struct PhotoVideoTransport: View {
-    @ObservedObject var video: PhotoVideoModel
+struct MediaPlayKey: View {
+    let identifier: String
+    let play: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(action: play) {
+            CentraidIconView(iconKey: "Play", tint: .white, size: 28)
+                .frame(width: 64, height: 64)
+                .background(Theme.color("stage", scheme).opacity(0.5), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(KitWords.PLAY)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+struct MediaTransport: View {
+    @ObservedObject var playback: MediaPlayback
+    let identifier: String
 
     var body: some View {
         HStack(spacing: 8) {
-            Button { video.toggle() } label: {
-                CentraidIconView(iconKey: video.playing ? "Pause" : "Play", tint: Surface.ink, size: 20)
+            Button { playback.toggle() } label: {
+                CentraidIconView(iconKey: playback.playing ? "Pause" : "Play", tint: Surface.ink, size: 20)
                     .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(video.playing ? KitWords.PAUSE : KitWords.PLAY)
-            .accessibilityIdentifier("photo-video-toggle")
+            .accessibilityLabel(playback.playing ? KitWords.PAUSE : KitWords.PLAY)
+            .accessibilityIdentifier("\(identifier)-toggle")
 
-            PhotoVideoScrubber(
-                progress: video.progress,
-                enabled: video.duration > 0,
-                onScrub: { video.scrubbing = $0 },
+            MediaScrubber(
+                progress: playback.progress,
+                enabled: playback.duration > 0,
+                onScrub: { playback.scrubbing = $0 },
                 onCommit: {
-                    if let target = video.scrubbing { video.seek(toFraction: target) }
-                    video.scrubbing = nil
+                    if let target = playback.scrubbing { playback.seek(toFraction: target) }
+                    playback.scrubbing = nil
                 }
             )
-            .accessibilityLabel(KitWords.VIDEO_POSITION)
-            .accessibilityValue(video.clock)
-            .accessibilityIdentifier("photo-video-scrubber")
+            .accessibilityLabel(playback.showsVideo ? KitWords.VIDEO_POSITION : KitWords.AUDIO_POSITION)
+            .accessibilityValue(playback.clock)
+            .accessibilityIdentifier("\(identifier)-scrubber")
 
-            Text(video.clock)
+            Text(playback.clock)
                 .kitType(.meta)
                 .foregroundStyle(Surface.meta)
                 .monospacedDigit()
@@ -170,11 +229,11 @@ struct PhotoVideoTransport: View {
                 .fixedSize()
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
-        .accessibilityIdentifier("photo-video-transport")
+        .accessibilityIdentifier("\(identifier)-transport")
     }
 }
 
-private struct PhotoVideoScrubber: View {
+private struct MediaScrubber: View {
     let progress: Double
     let enabled: Bool
     let onScrub: (Double) -> Void
@@ -184,7 +243,7 @@ private struct PhotoVideoScrubber: View {
         GeometryReader { geo in
             let width = max(geo.size.width, 1)
             ZStack(alignment: .leading) {
-                Capsule().fill(Surface.border).frame(height: 2)
+                Capsule().fill(Surface.meta).frame(height: 2)
                 Capsule().fill(Surface.ink).frame(width: width * progress, height: 2)
                 Circle().fill(Surface.ink).frame(width: 12, height: 12)
                     .offset(x: width * progress - 6)

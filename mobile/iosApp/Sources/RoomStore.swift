@@ -444,6 +444,7 @@ final class RoomStore: ObservableObject {
             withTransaction(transaction) {
                 sheet = nil
                 stage = nil
+                DocumentPreview.shared.dismissPlayback()
             }
             activeShareController?.dismiss(animated: false)
             activeShareController = nil
@@ -3046,6 +3047,10 @@ final class RoomStore: ObservableObject {
         case .storeRead?:
             answer(effect, instance: instance, failed: EffectReason.unavailable)
         case .previewFile(let file)?:
+            guard !backgrounded else {
+                answer(effect, instance: instance, failed: EffectReason.cancelled)
+                return
+            }
             DocumentPreview.shared.show(file, in: instance) { [weak self] outcome in
                 self?.answer(effect, instance: instance, outcome: outcome)
             }
@@ -4248,7 +4253,7 @@ final class RoomStore: ObservableObject {
         switch effect.kind {
         case .ownerCheck(let check)?: return check.cancel
         case .clipboardCopy(let copy)?: return !copy.sealed || copy.clearOwned_p
-        case .share?: return false
+        case .share?, .previewFile?: return false
         default: return true
         }
     }
@@ -4261,7 +4266,7 @@ final class RoomStore: ObservableObject {
         guard responseEpoch < secureEpochFloor else { return true }
         if isLifecycleControl(effect) { return true }
         switch effect.kind {
-        case .ownerCheck?, .clipboardCopy?, .share?: return false
+        case .ownerCheck?, .clipboardCopy?, .share?, .previewFile?: return false
         default: return true
         }
     }
