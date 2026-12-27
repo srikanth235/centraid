@@ -21,6 +21,50 @@ const ITEM: &str = "019a1111-1111-7111-8111-111111111111";
 const SECRET: &str = "never-render-this-secret";
 
 #[test]
+fn the_minute_delay_preserves_the_session_but_never_reuses_a_covered_room() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let clock = Arc::new(FixedClock::at(NOW));
+    let handle = phone_at(dir.path(), "locker-return", clock.clone());
+    let settings = open(&handle, "settings", true);
+    super::room_support::change_option(&handle, settings.instance, "choice/locker-lock", "minute");
+    handle.locker_unlock().expect("unlock to seed");
+    let field = field_id_of(ITEM, "password");
+    add_login(&handle, ITEM, "Ticket", &field, SECRET);
+    open(&handle, "locker", true);
+    let detail = open(&handle, &format!("locker/item/{ITEM}"), false);
+    let mut shown = first(tap(
+        &handle,
+        detail.instance,
+        &format!("field/{field}/reveal"),
+    ));
+    assert!(text(&shown).contains(SECRET));
+    for elapsed in [2_000, 59_999] {
+        let away = background(&handle);
+        assert!(away.secure_epoch > shown.secure_epoch);
+        assert!(!format!("{away:?}").contains(SECRET));
+        clock.advance_ms(elapsed);
+        let returned = first(foreground(&handle));
+        assert!(handle.locker_unlocked());
+        assert!(returned.secure_epoch >= away.secure_epoch);
+        assert!(returned.revision > shown.revision);
+        assert_eq!(returned.instance, detail.instance);
+        assert!(text(&returned).contains("Ticket"));
+        assert!(!text(&returned).contains(SECRET));
+        shown = returned;
+    }
+    background(&handle);
+    clock.advance_ms(59_000);
+    let away = background(&handle);
+    clock.advance_ms(1_000);
+    let wall = first(foreground(&handle));
+    assert!(!handle.locker_unlocked());
+    assert!(wall.secure_epoch > away.secure_epoch);
+    assert_eq!(wall.room.as_ref().expect("wall").key, "locker");
+    assert!(!text(&wall).contains("Ticket"));
+    assert!(!text(&wall).contains(SECRET));
+}
+
+#[test]
 fn editing_a_title_restarts_locker_idle_but_replayed_input_and_clock_ticks_do_not() {
     use super::room_support::change_text;
     use wire::room_lifecycle::Phase;

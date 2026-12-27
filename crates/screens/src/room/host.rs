@@ -1386,7 +1386,11 @@ impl RoomHost for RoomRuntime {
                 match wire::room_lifecycle::Phase::try_from(lifecycle.phase).ok() {
                     Some(wire::room_lifecycle::Phase::Background) => {
                         ctx.locker_import_forget();
-                        rooms.background(&door, || ctx.locker_lock())
+                        let shown = rooms.background(&door, || ctx.locker_lock());
+                        if ctx.locker_epoch() == epoch {
+                            ctx.locker_cancel_check();
+                        }
+                        shown
                     }
                     Some(wire::room_lifecycle::Phase::Foreground) => {
                         rooms.returned(&door, || ctx.locker_lock())

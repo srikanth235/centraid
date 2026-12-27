@@ -179,8 +179,8 @@ pub trait RoomCtx {
 
     fn locker_locks_in_ms(&self) -> u64;
 
-    /// Advance the secure response epoch after a pending owner check is cancelled by navigation.
-    /// This does not relock an already-open session.
+    /// Invalidate queued secure responses on background or owner-check cancellation
+    /// without ending the session during the member's lock delay.
     fn locker_cancel_check(&self);
 
     fn locker_unlock(&self) -> Result<(u32, Option<String>)>;

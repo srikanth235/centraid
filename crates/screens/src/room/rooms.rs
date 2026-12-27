@@ -1550,7 +1550,7 @@ impl Rooms {
             self.locker_left_ms = None;
             return self.background_lock_locker(door, lock);
         }
-        self.locker_left_ms = Some(door.now_ms());
+        self.locker_left_ms.get_or_insert_with(|| door.now_ms());
         self.clear_chat_ephemeral(door);
         self.clear_locker_ephemeral(door);
         Vec::new()
