@@ -90,13 +90,6 @@ fn collect_limited<R>(
     }
 }
 
-fn week_before(day: &str) -> String {
-    let iso = format!("{day}T00:00:00.000Z");
-    centraid_vault::time::recurrence::parse_instant_ms(&iso)
-        .map(|ms| centraid_vault::clock::format_iso_ms(ms - 7 * 86_400_000)[..10].to_owned())
-        .unwrap_or_else(|| day.to_owned())
-}
-
 fn merge_sorted(a: Vec<apps::Item>, b: Vec<apps::Item>) -> Vec<Item> {
     let mut by_id: BTreeMap<String, (String, String)> = BTreeMap::new();
     for item in a.into_iter().chain(b) {
@@ -509,8 +502,7 @@ pub fn entity_held(connection: &Connection, id: &str) -> rusqlite::Result<bool> 
 }
 
 pub fn today(connection: &Connection, day: &Day<'_>) -> rusqlite::Result<Today> {
-    let week_back = week_before(day.day);
-    let event_low = week_back.as_str().min(day.from);
+    let event_low = crate::civil::shift_day(day.day, -8).unwrap_or_else(|| day.day.to_owned());
     let event_high = day.to.max(day.floating_to);
     let short_events = visible_events(
         connection,
@@ -528,7 +520,10 @@ pub fn today(connection: &Connection, day: &Day<'_>) -> rusqlite::Result<Today> 
     let long_events = visible_events(
         connection,
         &calendar::TODAY_LONG,
-        &Args::new().day("day", day.day),
+        &Args::new()
+            .day("day", day.day)
+            .text("from", day.from)
+            .text("floating_from", day.floating_from),
         day.hidden_calendars,
     )?;
     let task_low = day.day.min(day.from);

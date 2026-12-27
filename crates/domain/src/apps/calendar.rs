@@ -335,8 +335,8 @@ pub const TODAY_SHORT: Read<Item> = read(
               WHERE n.deleted_at IS NULL AND e.status <> 'cancelled' AND e.rule IS NULL \
                 AND e.starts >= :low AND e.starts <= :high \
                 AND (e.starts, e.id) > (:a, :b) \
-                AND ((e.timing = 'zoned' AND e.starts >= :from AND e.starts < :to) \
-                  OR (e.timing = 'floating' AND e.starts >= :floating_from AND e.starts <= :floating_to) \
+                AND ((e.timing = 'zoned' AND e.starts < :to AND (e.starts >= :from OR e.ends > :from)) \
+                  OR (e.timing = 'floating' AND e.starts <= :floating_to AND (e.starts >= :floating_from OR e.ends > :floating_from)) \
                   OR (e.timing = 'all-day' AND e.starts <= :day AND ifnull(e.ends, e.starts) >= :day)) \
               ORDER BY e.starts ASC, e.id ASC LIMIT :n",
         params: &[
@@ -363,10 +363,17 @@ pub const TODAY_LONG: Read<Item> = read(
         sql: "SELECT e.id, n.title, e.starts AS at, n.parent_id AS calendar_id \
               FROM event e INDEXED BY event_long CROSS JOIN entity n ON n.id = e.id \
               WHERE e.long = 1 AND n.deleted_at IS NULL AND e.status <> 'cancelled' AND e.rule IS NULL \
-                AND e.starts <= :day AND ifnull(e.ends, e.starts) >= :day \
+                AND e.starts <= :day \
+                AND ((e.timing = 'zoned' AND e.ends > :from) \
+                  OR (e.timing = 'floating' AND e.ends > :floating_from) \
+                  OR (e.timing = 'all-day' AND e.ends >= :day)) \
                 AND (e.starts, e.id) > (:a, :b) \
               ORDER BY e.starts ASC, e.id ASC LIMIT :n",
-        params: &[param("day", ParamTy::Day)],
+        params: &[
+            param("day", ParamTy::Day),
+            param("from", ParamTy::Text),
+            param("floating_from", ParamTy::Text),
+        ],
         reads: &["event"],
         across: &["entity"],
         bound: DEFAULT_PAGE,

@@ -1796,6 +1796,56 @@ fn glance_reads_run_through_the_registered_reads() {
 }
 
 #[test]
+fn the_device_glance_includes_only_overnight_events_still_underway_at_local_midnight() {
+    let world = World::new("glance-overnight");
+    for (title, starts, ends) in [
+        ("Late shift", "2026-06-14T23:30", "2026-06-15T00:30"),
+        ("Done at midnight", "2026-06-14T23:30", "2026-06-15T00:00"),
+        ("Flight", "2026-06-14T18:00:00Z", "2026-06-14T18:45:00Z"),
+        ("Landed", "2026-06-14T18:00:00Z", "2026-06-14T18:30:00Z"),
+        ("Week away", "2026-06-07T22:00:00Z", "2026-06-14T19:00:00Z"),
+        ("Long stay", "2026-05-31T18:00:00Z", "2026-06-14T20:00:00Z"),
+        ("Long visit", "2026-06-01T12:00", "2026-06-15T00:00"),
+        ("Day trip", "2026-06-14", "2026-06-15"),
+    ] {
+        let mut input = serde_json::json!({"title":title,"starts":starts,"ends":ends});
+        if starts.ends_with('Z') {
+            input["zone"] = serde_json::json!("Asia/Kolkata");
+        }
+        world.made("event.propose", input);
+    }
+    let zone = centraid_vault::time::FireZone::named("Asia/Kolkata").unwrap();
+    let read = |hidden_calendars: &BTreeSet<String>| {
+        world
+            .vault
+            .read(|conn| {
+                Ok(centraid_domain::glance::today(
+                    conn,
+                    &centraid_domain::glance::Day {
+                        day: "2026-06-15",
+                        from: "2026-06-14T18:30:00.000Z",
+                        to: "2026-06-15T18:30:00.000Z",
+                        floating_from: "2026-06-15T00:00",
+                        floating_to: "2026-06-15T23:59",
+                        zone: &zone,
+                        hidden_calendars,
+                    },
+                )?)
+            })
+            .expect("today")
+    };
+    let today = read(&BTreeSet::new());
+    let mut titles: Vec<_> = today.events.iter().map(|e| e.title.as_str()).collect();
+    titles.sort_unstable();
+    assert_eq!(
+        titles,
+        ["Day trip", "Flight", "Late shift", "Long stay", "Week away"]
+    );
+    let hidden = BTreeSet::from([centraid_vault::model::DEFAULT_CALENDAR_ID.to_owned()]);
+    assert!(read(&hidden).events.is_empty());
+}
+
+#[test]
 fn first_ascending_text_page_includes_low_lexical_titles() {
     let world = World::new("cursor-text-floor");
     let mut expected = BTreeSet::new();
