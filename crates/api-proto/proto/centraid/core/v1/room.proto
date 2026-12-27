@@ -2506,13 +2506,23 @@ message ShellModelDownloadPause {
   string models_dir = 2;
 }
 
-// Show the document at `path`, a file the vault holds, full screen in the phone's own viewer (Quick
-// Look on iOS; on Android the shell's own page viewer, which never hands the original to another
-// app). `name` titles it and `media_type` says what it is. Answered with `ShellDone` when it closes.
+// The original vault file stays local. Keep its MIME type for Share even if the
+// preview kind was inferred from its name.
 message ShellPreviewFile {
   string path = 1;
   string name = 2;
   string media_type = 3;
+  ShellPreviewKind kind = 4;
+}
+
+enum ShellPreviewKind {
+  SHELL_PREVIEW_KIND_UNSPECIFIED = 0;
+  SHELL_PREVIEW_KIND_PDF = 1;
+  SHELL_PREVIEW_KIND_IMAGE = 2;
+  SHELL_PREVIEW_KIND_TEXT = 3;
+  SHELL_PREVIEW_KIND_AUDIO = 4;
+  SHELL_PREVIEW_KIND_VIDEO = 5;
+  SHELL_PREVIEW_KIND_UNSUPPORTED = 6;
 }
 
 // Open an address in the phone's own app (browser, Mail, Calendar). The shell opens only `https`,

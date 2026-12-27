@@ -1,5 +1,6 @@
 //! Every row under "Linked" and "Around this" opens the item it names.
 
+use centraid_api_proto::core_v1 as wire;
 use centraid_core::Handle;
 use centraid_vault::model::Kind;
 use serde_json::{Value, json};
@@ -225,6 +226,110 @@ fn a_mention_opens_the_item_whose_words_hold_it() {
             key,
             "{}",
             rendered(&page)
+        );
+    }
+}
+
+#[test]
+fn a_persons_attached_files_open_their_own_document_or_photo() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "person-media");
+    let person = made(&handle, "person.add", json!({"title":"Ada"}));
+    for (command, media, title, target) in [
+        ("document.add", "audio/wav", "Meeting.wav", "docs/doc"),
+        ("photo.add", "video/mp4", "Walk.mp4", "photos/photo"),
+    ] {
+        let staged = stage_bytes(&handle, media, title.as_bytes());
+        let mut fields = json!({
+            "home":person, "title":title, "media_type":media,
+            "blob":staged.content_hash, "size":staged.byte_size,
+        });
+        if command == "photo.add" {
+            fields["form"] = json!("video");
+        }
+        let id = made(&handle, command, fields);
+        let contact = open(&handle, &format!("person/{person}"));
+        let selector = format!("att/{id}");
+        assert!(rendered(&contact).contains(&selector));
+        let detail = last(send(&handle, &contact, tap(&selector)));
+        assert_eq!(
+            detail.room.as_ref().expect("attachment detail").key,
+            format!("{target}/{id}")
+        );
+    }
+}
+
+#[test]
+fn docs_linked_files_and_both_note_rows_preview_the_saved_media() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "media-files");
+    let note = made(
+        &handle,
+        "note.create",
+        json!({"title":"Walk","body":"Morning"}),
+    );
+    let event = made(
+        &handle,
+        "event.propose",
+        json!({
+            "title":"Meet", "starts":format!("{DAY}T12:00"), "ends":format!("{DAY}T13:00"),
+            "timing":"floating",
+        }),
+    );
+    for (name, media) in [("Meeting.wav", "audio/wav"), ("Walk.mp4", "video/mp4")] {
+        let bytes = name.as_bytes();
+        let staged = stage_bytes(&handle, media, bytes);
+        let doc = made(
+            &handle,
+            "document.add",
+            json!({"title":name,"media_type":media,"blob":staged.content_hash,"size":staged.byte_size}),
+        );
+        command(
+            &handle,
+            "link.add",
+            json!({"a":event,"b":doc}),
+            &format!("link-{doc}"),
+        );
+        let added = command(
+            &handle,
+            "note.asset_add",
+            json!({"id":note,"name":name,"media_type":media,"blob":staged.content_hash}),
+            name,
+        );
+        let asset = added["asset_id"].as_str().expect("asset");
+        let check = |page: wire::RoomShown, selector: &str| {
+            let reply = send(&handle, &page, tap(selector));
+            let [effect] = reply.effects.as_slice() else {
+                panic!("one effect for {selector}")
+            };
+            let Some(wire::shell_effect::Kind::PreviewFile(preview)) = &effect.kind else {
+                panic!("a preview for {selector}")
+            };
+            assert_eq!(preview.name, name);
+            assert_eq!(preview.media_type, media);
+            assert_eq!(
+                preview.kind(),
+                if media == "audio/wav" {
+                    wire::ShellPreviewKind::Audio
+                } else {
+                    wire::ShellPreviewKind::Video
+                }
+            );
+            assert_eq!(std::fs::read(&preview.path).expect("local bytes"), bytes);
+        };
+        check(open(&handle, &format!("docs/doc/{doc}")), "doc/open");
+        let page = open(&handle, &format!("calendar/event/{event}"));
+        check(
+            last(send(&handle, &page, tap(&format!("linked/{doc}")))),
+            "doc/open",
+        );
+        check(
+            open(&handle, &format!("notes/note/{note}")),
+            &format!("asset/{asset}"),
+        );
+        check(
+            open(&handle, &format!("notes/note/{note}/attachments")),
+            &format!("att/{asset}"),
         );
     }
 }

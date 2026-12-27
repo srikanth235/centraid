@@ -17,6 +17,50 @@ const PREFIX: &str = "attachment:pick:";
 
 pub(super) const PREVIEWED: &str = "previewed";
 
+fn preview_kind(media_type: &str, name: &str) -> wire::ShellPreviewKind {
+    use super::doc_kind::{self, Kind};
+    use wire::ShellPreviewKind as Preview;
+
+    let bare = media_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let extension = name
+        .trim()
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase());
+    if matches!(
+        extension.as_deref(),
+        Some("m3u" | "m3u8" | "mpd" | "pls" | "xspf" | "asx")
+    ) || matches!(
+        bare.as_str(),
+        "application/dash+xml" | "application/xspf+xml" | "audio/x-scpls" | "video/x-ms-asf-plugin"
+    ) || bare.ends_with("mpegurl")
+    {
+        return Preview::Unsupported;
+    }
+
+    match bare.as_str() {
+        "application/pdf" => Preview::Pdf,
+        "application/ogg" => Preview::Audio,
+        "application/mp4" => Preview::Video,
+        t if t.starts_with("image/") => Preview::Image,
+        t if t.starts_with("text/") => Preview::Text,
+        "" | "application/octet-stream" | "binary/octet-stream" => {
+            match doc_kind::kind_of("", name.trim()) {
+                Kind::Audio => Preview::Audio,
+                Kind::Video => Preview::Video,
+                _ => Preview::Unspecified,
+            }
+        }
+        t if t.starts_with("audio/") => Preview::Audio,
+        t if t.starts_with("video/") => Preview::Video,
+        _ => Preview::Unspecified,
+    }
+}
+
 /// Ask the shell to open only the original bytes held by this vault.
 pub(super) fn preview_file(
     e: &Event<'_>,
@@ -45,6 +89,7 @@ pub(super) fn preview_file(
     Outcome::effect(
         PREVIEWED,
         wire::shell_effect::Kind::PreviewFile(wire::ShellPreviewFile {
+            kind: preview_kind(&media_type, &name) as i32,
             path,
             name,
             media_type,
@@ -333,6 +378,41 @@ mod tests {
 
     use super::super::selector::{Handler, Sel};
     use super::{add_choices, ask, content_route, display_name, item, valid_hash};
+
+    #[test]
+    fn preview_kind_respects_the_declared_type_and_infers_media_for_binary_files() {
+        use wire::ShellPreviewKind::*;
+        for (mime, name, expected) in [
+            ("application/pdf", "a.mp4", Pdf),
+            (" Application/PDF; charset=binary", "a", Pdf),
+            ("image/jpeg", "a.wav", Image),
+            ("text/plain; charset=utf-8", "a.avi", Text),
+            (
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "a",
+                Unspecified,
+            ),
+            ("", "a", Unspecified),
+            ("audio/mpeg", "a.mp4", Audio),
+            (" Video/Quicktime ; codecs=abc", "a", Video),
+            ("application/ogg", "a", Audio),
+            ("application/mp4", "a", Video),
+            ("application/octet-stream", "a.m4A", Audio),
+            ("application/octet-stream", "a.WEBM", Video),
+            ("", "a.OGG", Audio),
+            ("", "a.mov ", Video),
+            ("application/octet-stream", "a.mp4.exe", Unspecified),
+            ("application/zip", "a.mp4", Unspecified),
+            ("audio/x-mpegURL", "a", Unsupported),
+            ("audio/x-scpls", "a.mp3", Unsupported),
+            ("video/mp4", "a.M3u8", Unsupported),
+            ("application/vnd.apple.mpegurl", "a", Unsupported),
+            ("audio/mpeg", "a.pls", Unsupported),
+            ("application/dash+xml", "a", Unsupported),
+        ] {
+            assert_eq!(super::preview_kind(mime, name), expected, "{mime} {name}");
+        }
+    }
 
     fn attached(kind: &str, media_type: &str, size: Option<i64>) -> AttachmentRow {
         AttachmentRow {
