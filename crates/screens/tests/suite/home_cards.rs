@@ -268,6 +268,52 @@ fn a_document_in_a_folder_is_on_the_docs_card() {
 }
 
 #[test]
+fn home_previews_only_the_documents_and_photos_in_their_libraries() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = super::promise_support::phone(dir.path(), "cards-libraries");
+    let note = made(
+        &handle,
+        "note.create",
+        json!({ "title": "Travel", "body": "Tickets" }),
+        "note",
+    );
+    let (visible, _) = super::search_rows::add_photo(&handle, "Visible", 1);
+    let (archived, _) = super::search_rows::add_photo(&handle, "Archived", 2);
+    command(
+        &handle,
+        "flag.set",
+        json!({ "flag": "archived", "id": archived }),
+        "archive",
+    );
+    let attachment = super::promise_support::stage_bytes(&handle, "text/plain", b"boarding");
+    made(
+        &handle,
+        "document.add",
+        json!({ "title": "Ticket", "home": note, "blob": attachment.content_hash,
+            "size": attachment.byte_size, "media_type": "text/plain" }),
+        "ticket",
+    );
+    let shown = home(&handle);
+    let photos = card(&shown, "photos");
+    assert_eq!(photos.count_label, "1");
+    let Some(wire::room_widget::Face::Mosaic(mosaic)) = &photos.face else {
+        panic!("{photos:?}");
+    };
+    assert_eq!(mosaic.thumbs.len(), 1);
+    assert_eq!(mosaic.thumbs[0].r#ref, visible);
+    let docs = card(&shown, "docs");
+    assert!(docs.face.is_none() && docs.holds, "{docs:?}");
+    command(
+        &handle,
+        "flag.set",
+        json!({ "flag": "archived", "id": visible }),
+        "hide-last",
+    );
+    let empty = card(&home(&handle), "photos");
+    assert!(empty.face.is_none() && empty.holds, "{empty:?}");
+}
+
+#[test]
 fn an_app_whose_items_are_all_in_trash_is_empty_and_not_new() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "cards-trash");

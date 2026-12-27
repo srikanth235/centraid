@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{
-    entity as entity_reads, health as health_reads, notes as note_reads, photos as photo_reads,
-    reminders as task_reads,
+    docs as doc_reads, entity as entity_reads, health as health_reads, notes as note_reads,
+    photos as photo_reads, reminders as task_reads,
 };
 use centraid_domain::read::Args;
 
@@ -147,13 +147,13 @@ impl Home {
         let board = vec![
             self.calendar_widget(b, has("event")),
             self.reminders_widget(b, has("task")),
-            self.photos_widget(b, has("photo"), live_counts),
+            self.photos_widget(b, live_counts),
             self.money_widget(b, has("txn") || has("account")),
             self.health_widget(b, has("workout") || has("reading")),
             self.people_widget(b, has("person"), live_counts),
             self.locker_widget(b, has("locker_item")),
             self.notes_widget(b, has("note")),
-            self.docs_widget(b, has("document"), live_counts),
+            self.docs_widget(b, live_counts),
         ];
         out.push(blocks::widgets(widgets::fold(board)));
         out
@@ -454,8 +454,7 @@ impl Home {
     fn photos_widget(
         &self,
         b: &mut Build<'_>,
-        has: bool,
-        live_counts: Option<&BTreeMap<String, usize>>,
+        counts: Option<&BTreeMap<String, usize>>,
     ) -> wire::RoomWidget {
         let handler = Handler::Open(PHOTOS.to_owned());
         let widget = self.widget(
@@ -466,7 +465,10 @@ impl Home {
             "Image",
             handler,
         );
-        if !has {
+        let Some(total) = library_count(b, counts, "photo") else {
+            return self.unknown(widget);
+        };
+        if !first::holds_count(counts, "photo") {
             return Self::empty(
                 b,
                 widget,
@@ -479,9 +481,10 @@ impl Home {
                 },
             );
         }
-        // THE NEWEST FIVE: a thumb's ref is the photo's id; the shell draws grey for a photograph whose
-        // bytes are not on this phone yet.
-        let Ok(newest) = b.run(&photo_reads::LIBRARY, &Args::new()) else {
+        if total == 0 {
+            return Self::quiet(widget, home_words::tile_none_photos(EN));
+        }
+        let Ok(newest) = b.run(&photo_reads::LIBRARY_GRID, &Args::new()) else {
             return self.unknown(widget);
         };
         let (ids, caption) = match self.on_this_day(b) {
@@ -509,10 +512,6 @@ impl Home {
                 ..Default::default()
             })
             .collect();
-        let total = live_counts
-            .and_then(|counts| counts.get("photo"))
-            .copied()
-            .unwrap_or_default();
         let noun = counted_noun(
             total,
             home_words::tile_photos_count_one(EN),
@@ -834,8 +833,7 @@ impl Home {
     fn docs_widget(
         &self,
         b: &mut Build<'_>,
-        has: bool,
-        live_counts: Option<&BTreeMap<String, usize>>,
+        counts: Option<&BTreeMap<String, usize>>,
     ) -> wire::RoomWidget {
         let widget = self.widget(
             b,
@@ -845,7 +843,10 @@ impl Home {
             "FileText",
             Handler::Open(DOCS.to_owned()),
         );
-        if !has {
+        let Some(total) = library_count(b, counts, "document") else {
+            return self.unknown(widget);
+        };
+        if !first::holds_count(counts, "document") {
             let teach = home_words::tile_empty_docs(EN);
             return Self::empty(
                 b,
@@ -859,19 +860,18 @@ impl Home {
                 },
             );
         }
+        if total == 0 {
+            return Self::quiet(widget, home_words::tile_none_docs(EN));
+        }
         let Ok(newest) = b.run(
-            &entity_reads::BY_KIND_RECENT,
-            &Args::new().text("kind", "document"),
+            &doc_reads::LIBRARY,
+            &Args::new().int("since", 0).text("mt", "").text("label", ""),
         ) else {
             return self.unknown(widget);
         };
-        let Some(first) = newest.rows.into_iter().next() else {
+        let Some(first) = newest.rows.first() else {
             return self.unknown(widget);
         };
-        let total = live_counts
-            .and_then(|counts| counts.get("document"))
-            .copied()
-            .unwrap_or_default();
         let noun = counted_noun(
             total,
             home_words::tile_docs_count_one(EN),
@@ -890,6 +890,27 @@ impl Home {
             }),
         )
     }
+}
+
+fn library_count(
+    b: &mut Build<'_>,
+    counts: Option<&BTreeMap<String, usize>>,
+    kind: &str,
+) -> Option<usize> {
+    let total = counts?.get(kind).copied().unwrap_or_default();
+    if total == 0 {
+        return Some(0);
+    }
+    let hidden = b
+        .run(
+            &entity_reads::OUTSIDE_LIBRARY,
+            &Args::new().text("kind", kind),
+        )
+        .ok()?
+        .rows
+        .into_iter()
+        .next()?;
+    total.checked_sub(usize::try_from(hidden).ok()?)
 }
 
 /// Where the vault stands, said under its name: the words, their tone and the one verb.

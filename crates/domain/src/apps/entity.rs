@@ -1109,11 +1109,31 @@ pub const CALENDAR_SOURCE_IDS: Read<FollowedExternalId> = read(
     FollowedExternalId::of,
 );
 
+pub const OUTSIDE_LIBRARY: Read<i64> = read(
+    ReadDecl {
+        name: "entity.outside_library",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) + (SELECT count(*) FROM entity INDEXED BY entity_archived \
+                                  WHERE :kind = 'photo' AND kind = 'photo' AND archived_at IS NOT NULL \
+                                    AND deleted_at IS NULL AND parent_id IS NULL) \
+              FROM entity INDEXED BY entity_live_kind \
+              WHERE kind = :kind AND deleted_at IS NULL AND parent_id IS NOT NULL \
+                AND (:kind = 'photo' OR parent_kind <> 'folder')",
+        params: &[param("kind", ParamTy::Text)],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
 pub const READS: &[ReadDecl] = &[
     STARRED.decl,
     IN_HOME.decl,
     HELD_COUNTS.decl,
     LIVE_COUNTS_BY_KIND.decl,
+    OUTSIDE_LIBRARY.decl,
     LIVE_OF_KIND.decl,
     HAS_LIVE_MEMBER_ITEM.decl,
     HAS_TRASHED.decl,
