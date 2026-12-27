@@ -1,36 +1,19 @@
 package org.centraid.android.kit
 
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.indication
-import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.compose.BackHandler
-import kotlinx.coroutines.delay
-import org.centraid.design.CentraidGeometry
-import centraid.core.v1.StatusKind
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.AnimatedVisibility
-import android.view.accessibility.AccessibilityManager
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -39,24 +22,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CornerSize
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -64,30 +49,26 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.SubcomposeLayout
-import org.centraid.design.CentraidScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import centraid.core.v1.StatusLine as StatusLineMessage
 import org.centraid.android.theme.centraidColor
 import org.centraid.android.theme.centraidDark
 import org.centraid.android.theme.centraidType
+import org.centraid.design.CentraidGeometry
 
 /**
  * THE ROOMS (design/behaviour.md § Rooms; K5, #1029).
@@ -688,240 +669,6 @@ internal fun RoomTitle(title: String, modifier: Modifier = Modifier, rung: KitTy
         modifier = modifier.semantics { heading() },
         maxLines = 2,
     )
-}
-
-/** THE STATUS HOST: one quiet line, drawn only when there is something to say. */
-@Composable
-public fun StatusLine(status: String, modifier: Modifier = Modifier) {
-    if (status.isEmpty()) return
-    Box(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
-            .kitStatusPill(acts = false)
-            .testTag("room-status"),
-    ) {
-        KitText(status, KitType.Row, Surface.ink)
-    }
-}
-
-private val StatusSentenceInset = 10.dp
-private val StatusVerbInset = 6.dp
-
-/** A solid capsule sized to its words, or a card for a refusal, over the page and above its bar. */
-@Composable
-public fun Modifier.kitStatusPill(
-    acts: Boolean = true,
-    refused: Boolean = false,
-    card: Boolean = false,
-    vertical: Dp = StatusSentenceInset,
-): Modifier {
-    // At the largest text a fully round shape would clip the first and last letters of a wrapped sentence.
-    val largest = rememberLargestText()
-    val shape = when {
-        refused -> RoundedCornerShape(12.dp)
-        largest || card -> RoundedCornerShape(CentraidScale.cardRadius.dp)
-        else -> RoundedCornerShape(50)
-    }
-    return padding(vertical = 8.dp)
-        .heightIn(min = KitGeometry.ROW_MIN)
-        .shadow(6.dp, shape)
-        .background(Surface.card, shape)
-        .border(CentraidGeometry.HAIRLINE.dp, Surface.border, shape)
-        .padding(start = 16.dp, end = if (largest || !acts) 16.dp else StatusVerbInset, top = vertical, bottom = vertical)
-}
-
-/**
- * WHEN A DONE-LINE GOES (ruling R4): Rust says which lines are done-lines ([StatusKind]); only
- * those fade, after `CentraidGeometry.STATUS_FADE_SECONDS`, and not while a screen reader is on,
- * since TalkBack's focus on the line cannot be read from Compose. A refusal, a failure and
- * progress never fade.
- */
-public fun statusLineFades(kind: StatusKind, screenReaderOn: Boolean): Boolean =
-    kind == StatusKind.STATUS_KIND_DONE && !screenReaderOn
-
-/**
- * THE MESSAGE THAT WENT, by itself or by a swipe. Kept while a page covers this one, so it does not
- * come back with the page.
- */
-@Composable
-private fun rememberGoneMessage(message: String, kind: StatusKind): MutableState<String?> {
-    val context = LocalContext.current
-    val screenReaderOn = remember(context) {
-        (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager)?.isTouchExplorationEnabled == true
-    }
-    val gone = rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(message, kind, screenReaderOn) {
-        if (gone.value == message) return@LaunchedEffect
-        gone.value = null
-        if (statusLineFades(kind, screenReaderOn)) {
-            delay(CentraidGeometry.STATUS_FADE_SECONDS * 1000L)
-            gone.value = message
-        }
-    }
-    return gone
-}
-
-/** Any status line goes on a swipe down or sideways, and for a screen reader on a "Dismiss" action. */
-@Composable
-internal fun Modifier.statusDismissible(key: Any?, onDismiss: () -> Unit): Modifier {
-    val density = LocalDensity.current
-    return pointerInput(key) {
-        var dx = 0f
-        var dy = 0f
-        detectDragGestures(
-            onDragStart = { dx = 0f; dy = 0f },
-            onDragEnd = { if (statusLineSwipeDismisses(dx / density.density, dy / density.density)) onDismiss() },
-        ) { change, amount ->
-            change.consume()
-            dx += amount.x
-            dy += amount.y
-        }
-    }.semantics { customActions = listOf(CustomAccessibilityAction(KitWords.DISMISS) { onDismiss(); true }) }
-}
-
-/** The swipe that dismisses a status line, in dp: down or sideways; an upward drag or a nudge does not. */
-public fun statusLineSwipeDismisses(dxDp: Float, dyDp: Float): Boolean =
-    dyDp >= 28f || kotlin.math.abs(dxDp) >= 56f
-
-@Composable
-public fun StatusLine(
-    line: StatusLineMessage?,
-    modifier: Modifier = Modifier,
-    actTag: String = "room-status-act",
-    offerDismiss: Boolean = false,
-    onAct: (() -> Unit)? = null,
-) {
-    if (line == null || line.sentence.isEmpty()) return
-    val message = "${line.seq} ${line.kind} ${line.sentence} ${line.action_label}"
-    var gone by rememberGoneMessage(message, line.kind)
-    AnimatedVisibility(visible = gone != message, modifier = modifier, exit = fadeOut()) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
-    val dismiss = offerDismiss && line.action_label.isEmpty() && onAct == null
-    val below = statusVerbStandsBelow(line.action_label) && onAct != null
-    val beside = dismiss || (line.action_label.isNotEmpty() && onAct != null && !below)
-    val pill = Modifier
-        .kitStatusPill(acts = beside, refused = line.refused, card = below, vertical = if (beside) 0.dp else StatusSentenceInset)
-        .testTag("room-status-line")
-        .statusDismissible(message) { gone = message }
-    if (below && onAct != null) {
-        Column(pill) {
-            KitText(line.sentence, KitType.Row, Surface.ink)
-            UndoPill(line.action_label, onAct, actTag, below = true)
-        }
-        return@Box
-    }
-    Row(pill, verticalAlignment = Alignment.CenterVertically) {
-        KitText(
-            line.sentence,
-            KitType.Row,
-            Surface.ink,
-            Modifier.weight(1f, fill = false).padding(vertical = if (beside) StatusSentenceInset else 0.dp),
-        )
-        if (dismiss) {
-            UndoPill(KitWords.DISMISS, { gone = message }, "room-status-dismiss")
-        } else if (beside && onAct != null) {
-            UndoPill(line.action_label, onAct, actTag)
-        }
-    }
-    }
-    }
-}
-
-/** A key of a few words has no room beside the sentence. */
-internal fun statusVerbStandsBelow(label: String): Boolean = label.length > 14
-
-/** UNDO, a small filled ink pill at the capsule's trailing end. */
-@Composable
-internal fun UndoPill(label: String, onClick: () -> Unit, tag: String, below: Boolean = false) {
-    // Keep the larger touch area but draw feedback inside the visible pill.
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        Modifier
-            .heightIn(min = KitGeometry.ROW_MIN)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(start = if (below) 0.dp else 12.dp, top = StatusVerbInset, bottom = StatusVerbInset)
-            .testTag(tag)
-            .semantics { role = Role.Button },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .testTag("$tag-pill")
-                .clip(RoundedCornerShape(if (below) CornerSize(16.dp) else CornerSize(50)))
-                .background(Surface.ink)
-                .indication(interaction, filledHighlight())
-                .heightIn(min = 32.dp)
-                .padding(horizontal = 14.dp, vertical = 4.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                label,
-                style = kitTextStyle(KitType.Action),
-                color = centraidColor("onAccent"),
-                maxLines = if (below) Int.MAX_VALUE else 1,
-                softWrap = below,
-            )
-        }
-    }
-}
-
-/**
- * THE STATUS LINE WITH A BAR: one clause, a DETERMINATE bar under it while
- * work with a known size runs ([permille], null for none — never a spinner),
- * and at most one text verb ([actionLabel]). A swipe ([onDismiss]) hides it. A refusal is `net` ink. Every word is the caller's
- * state's; drawn only when there is a sentence.
- */
-@Composable
-public fun ProgressStatusLine(
-    sentence: String,
-    modifier: Modifier = Modifier,
-    permille: Int? = null,
-    refused: Boolean = false,
-    actionLabel: String = "",
-    onAct: () -> Unit = {},
-    onDismiss: () -> Unit = {},
-    testTag: String = "room-progress-line",
-    leadingIcon: String = "",
-) {
-    if (sentence.isEmpty()) return
-    Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).kitStatusPill().statusDismissible(sentence, onDismiss).testTag(testTag)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // A mark before the sentence (FirstImports draws a green check once the work is done).
-            if (leadingIcon.isNotEmpty()) {
-                CentraidIcon(iconKey = leadingIcon, tint = StateColor.Green.text, size = 18.dp)
-                Spacer(Modifier.width(10.dp))
-            }
-            KitText(
-                sentence,
-                KitType.Row,
-                if (refused) StateColor.Red.text else Surface.ink,
-                maxLines = 2,
-                modifier = Modifier.weight(1f),
-            )
-            if (actionLabel.isNotEmpty()) {
-                Text(
-                    actionLabel,
-                    style = kitTextStyle(KitType.Key),
-                    color = Surface.ink,
-                    modifier = Modifier
-                        .heightIn(min = KitGeometry.ROW_MIN)
-                        .clickable(onClick = onAct)
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .testTag("$testTag-act")
-                        .semantics { role = Role.Button },
-                )
-            }
-        }
-        if (permille != null) {
-            KitProgressBar(
-                label = sentence,
-                fraction = permille.coerceIn(0, 1000) / 1000f,
-                ink = "textSoft",
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
-    }
 }
 
 /**
