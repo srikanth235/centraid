@@ -374,6 +374,12 @@ final class RoomStoreTests: XCTestCase {
         let items = await store.drainShareInbox(inboxURL: inbox)
         XCTAssertTrue(items.isEmpty)
         XCTAssertEqual(store.notice?.sentence, KitWords.CORE_REQUEST_FAILED)
+        let notice = try XCTUnwrap(store.notice)
+        XCTAssertEqual(notice.actionLabel, KitWords.DISMISS)
+        store.dismissNotice(notice.seq + 1)
+        XCTAssertEqual(store.notice, notice)
+        store.dismissNotice(notice.seq)
+        XCTAssertNil(store.notice)
     }
 
     func testShareInWaitsUntilHomeHasAnOpenVault() async throws {
@@ -1161,6 +1167,43 @@ final class RoomStoreTests: XCTestCase {
         let badPath = await ChatModelDownloader.shared.startAndWait(unsafePath)
         XCTAssertEqual(badURL, .failed)
         XCTAssertEqual(badPath, .failed)
+    }
+
+    func testRetainedSharesReportOncePerItemWhileRemainingAvailableToRetry() throws {
+        let inbox = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: inbox) }
+        let writer = ShareInboxWriter(inboxDirectory: inbox)
+        func rejected(_ name: String) throws -> Centraid_Core_V1_ShareInItem {
+            let item = try writer.writeText(name)
+            return .with {
+                $0.uuid = item.uuid
+                $0.fate = .kept
+                $0.detail = "unsupported type"
+            }
+        }
+        let first = try rejected("One")
+        let second = try rejected("Two")
+        let item = inbox.appendingPathComponent(first.uuid)
+        let manifest = item.appendingPathComponent(ShareInboxWriter.manifestFileName)
+        let original = try Data(contentsOf: manifest)
+        XCTAssertEqual(RoomStore.shareInNotice([first, second], inbox: inbox), first.detail)
+        XCTAssertNil(RoomStore.shareInNotice([first, second], inbox: inbox))
+        XCTAssertTrue(ShareInboxWriter.hasPendingItems(in: inbox))
+        XCTAssertEqual(try Data(contentsOf: manifest), original)
+        XCTAssertEqual(try Data(contentsOf: item.appendingPathComponent(ShareInboxWriter.payloadFileName)), Data("One".utf8))
+        let fresh = try rejected("Three")
+        var ignored = fresh
+        ignored.detail = "  "
+        var filed = fresh
+        filed.fate = .filed
+        XCTAssertNil(RoomStore.shareInNotice([ignored, filed], inbox: inbox))
+        XCTAssertEqual(RoomStore.shareInNotice([first, fresh], inbox: inbox), fresh.detail)
+        XCTAssertNil(RoomStore.shareInNotice([fresh], inbox: inbox))
+        var bad = first
+        bad.uuid = "../" + inbox.lastPathComponent + "/" + first.uuid
+        XCTAssertEqual(RoomStore.shareInNotice([bad], inbox: inbox), bad.detail)
+        bad.uuid = UUID().uuidString
+        XCTAssertEqual(RoomStore.shareInNotice([bad], inbox: inbox), bad.detail)
     }
 
     func testShareInNoticeKeepsEveryKeptDetail() {

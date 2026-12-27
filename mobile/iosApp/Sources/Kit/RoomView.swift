@@ -192,7 +192,6 @@ struct RoomView: View {
     @State private var barWidth: CGFloat = .infinity
 
     private var message: Centraid_Core_V1_RoomStatusLine? {
-        if let notice = store.notice, isFront { return notice }
         return room.hasStatusLine && !room.statusLine.sentence.isEmpty ? room.statusLine : nil
     }
 
@@ -202,7 +201,21 @@ struct RoomView: View {
 
     @ViewBuilder
     private var messageLine: some View {
-        if let message { RoomStatusLineView(status: message, onTap: callbacks.tap) }
+        if let notice = store.notice, isFront {
+            let dismiss = { store.dismissNotice(notice.seq) }
+            StatusLineView(
+                status: .with {
+                    $0.sentence = notice.sentence
+                    $0.seq = notice.seq
+                    $0.actionLabel = notice.actionLabel
+                },
+                identifier: "status-dismiss",
+                onDismiss: dismiss,
+                onAct: dismiss
+            )
+        } else if let message {
+            RoomStatusLineView(status: message, onTap: callbacks.tap)
+        }
     }
 
     private var pageHasBar: Bool {
@@ -212,7 +225,7 @@ struct RoomView: View {
     }
 
     private var chatStatus: Centraid_Core_V1_RoomStatusLine? {
-        guard room.kind == .chat, let message,
+        guard room.kind == .chat, store.notice == nil, let message,
               room.ready.blocks.contains(where: { if case .chatThread? = $0.kind { true } else { false } }) else { return nil }
         return message
     }
@@ -429,6 +442,8 @@ struct RoomView: View {
     }
 
     private func standardRoom(largeLeadingTitle: Bool, readable: Bool) -> some View {
+        // A persistent notice gets its own row so every Home tile can still scroll into reach.
+        let homeNotice = room.kind == .home && isFront && store.notice != nil
         let homeSwipe = !isOverlay && !covered && !ownsChrome ? EdgeSwipeHome.selector(in: room) : nil
         return VStack(spacing: 0) {
             if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, !largeRootTitleInContent,
@@ -441,6 +456,7 @@ struct RoomView: View {
                     .readableColumn(readable, alignment: .leading)
             }
             roomBodyContent(readable: readable, search: searchResults)
+            if homeNotice { messageLine.readableColumn() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
@@ -461,7 +477,9 @@ struct RoomView: View {
             }
         }
         .onPreferenceChange(PageToolbarHeight.self) { toolbarHeight = $0 }
-        .overlay(alignment: .bottom) { if chatStatus == nil { messageLine.readableColumn().padding(.bottom, toolbarHeight) } }
+        .overlay(alignment: .bottom) {
+            if chatStatus == nil, !homeNotice { messageLine.readableColumn().padding(.bottom, toolbarHeight) }
+        }
         .environment(\.pageHasBar, pageHasBar)
         .environment(\.proseCard, room.kind == .home)
         .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))

@@ -16,6 +16,7 @@ enum StatusLineDismiss {
 struct StatusLineView: View {
     let status: Centraid_Core_V1_StatusLine
     var identifier: String = "status-action"
+    var onDismiss: (() -> Void)? = nil
     var onAct: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -72,6 +73,7 @@ struct StatusLineView: View {
     }
 
     private func dismiss() {
+        onDismiss?()
         if reduceMotion {
             gone = message
         } else {
