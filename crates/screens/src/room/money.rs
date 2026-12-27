@@ -3549,6 +3549,10 @@ struct TxnForm {
 }
 
 impl TxnForm {
+    fn has_changes(&self) -> bool {
+        self.dirty || (self.editing_id.is_none() && self.is_income)
+    }
+
     fn amounts_valid(&self) -> bool {
         self.edit.valid() && self.splits.values().all(|split| split.edit.valid())
     }
@@ -4152,7 +4156,7 @@ impl RoomScreen for TxnForm {
                     && !self.account_id.is_empty()
                     && self.amounts_valid()
                     && self.parts_match(),
-                dirty: self.dirty,
+                dirty: self.has_changes(),
                 drafted: self.drafted,
             },
         ));
@@ -4300,11 +4304,16 @@ impl RoomScreen for TxnForm {
                     let is_income = opt == "income";
                     if self.raw_amount_minor.is_some() && is_income != self.is_income {
                         self.edit = AmountEdit::TooLarge(String::new());
-                    } else {
+                    } else if is_income != self.is_income {
                         self.is_income = is_income;
                         self.splits_edited |= !self.splits.is_empty();
-                        self.dirty = true;
-                        self.persist_draft(e.door);
+                        if self.editing_id.is_some() {
+                            self.dirty = true;
+                        } else if self.has_changes() {
+                            self.persist_draft(e.door);
+                        } else if self.drafted {
+                            self.clear_draft(e.door);
+                        }
                     }
                 }
                 Outcome::default()

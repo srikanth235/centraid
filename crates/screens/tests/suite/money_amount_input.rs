@@ -401,3 +401,45 @@ fn the_first_account_returns_to_the_account_field_and_leaves_the_category_alone(
         );
     }
 }
+
+#[test]
+fn new_transaction_direction_round_trip_leaves_no_discard_prompt_or_draft() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-direction");
+    open(&handle, "money", true);
+    let form = open(&handle, "money/new", false).instance;
+    let direction = "field/direction/choice";
+    assert!(text(&first(change_option(&handle, form, direction, "income"))).contains("dirty"));
+    change_option(&handle, form, direction, "expense");
+    let picker = first(tap(&handle, form, "field/category"));
+    let returned =
+        super::room_support::shown_at(&tap(&handle, picker.instance, "back"), "money/new");
+    assert!(!text(&returned).contains("dirty"), "{}", text(&returned));
+    super::room_support::shown_at(&tap(&handle, form, "form/cancel"), "money");
+    drop(handle);
+    let handle = super::room_support::restarted(dir.path(), "money-direction-restart");
+    let reopened = open(&handle, "money/new", false);
+    assert!(!text(&reopened).contains("dirty"));
+}
+
+#[test]
+fn new_transaction_direction_round_trip_protects_an_unresolved_amount() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-direction-invalid");
+    let form = open(&handle, "money/new", false).instance;
+    let direction = "field/direction/choice";
+    change_option(&handle, form, direction, "income");
+    change_text(&handle, form, "field/amount", "12.3.4");
+    change_option(&handle, form, direction, "expense");
+    let cancel = tap(&handle, form, "form/cancel");
+    assert!(
+        cancel
+            .shown
+            .iter()
+            .any(|s| text(s).contains("Discard changes?"))
+    );
+    drop(handle);
+    let handle = super::room_support::restarted(dir.path(), "money-invalid-restart");
+    let reopened = open(&handle, "money/new", false);
+    assert!(text(&reopened).contains("Check the commas and decimal point"));
+}
