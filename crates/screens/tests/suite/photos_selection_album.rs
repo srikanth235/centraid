@@ -135,7 +135,20 @@ fn edit_copy(
     let id = photo(handle, "original");
     let grid = open(handle, "photos");
     let original = last(send(handle, &grid, tap(&format!("tile/{id}"))));
-    let editor = last(send(handle, &original, tap("viewer/verb/edit")));
+    let copy = save_the_same_crop(handle, &original);
+    assert_ne!(
+        viewer(&copy).tile_selector_id,
+        viewer(&original).tile_selector_id
+    );
+    assert_eq!(viewer(&copy).count, 2);
+    (grid, original, copy)
+}
+
+fn save_the_same_crop(
+    handle: &centraid_core::Handle,
+    original: &wire::RoomShown,
+) -> wire::RoomShown {
+    let editor = last(send(handle, original, tap("viewer/verb/edit")));
     let ratio = wire::room_event::Kind::Change(wire::RoomChange {
         selector_id: "edit/ratio".into(),
         seq: 1,
@@ -168,17 +181,52 @@ fn edit_copy(
             },
         )),
     };
-    let copy = last(send(
+    last(send(
         handle,
         &editor,
         wire::room_event::Kind::EffectResult(result),
-    ));
-    assert_ne!(
-        viewer(&copy).tile_selector_id,
-        viewer(&original).tile_selector_id
-    );
-    assert_eq!(viewer(&copy).count, 2);
-    (grid, original, copy)
+    ))
+}
+
+#[test]
+fn repeating_a_crop_keeps_the_editor_when_the_copy_is_live_or_in_trash() {
+    use centraid_screens::strings::{Locale, photos};
+    for undone in [true, false] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = phone(dir.path(), "repeat-edit");
+        let (_, original, copy) = edit_copy(&handle);
+        let (back, expected, count) = if undone {
+            ("status/undo", photos::already_trashed(Locale::En), 1)
+        } else {
+            (
+                viewer(&copy).close_selector_id.as_str(),
+                photos::already_saved(Locale::En),
+                2,
+            )
+        };
+        let returned = last(send(&handle, &copy, tap(back)));
+        assert_eq!(returned.instance, original.instance);
+        let repeated = save_the_same_crop(&handle, &returned);
+        let room = repeated.room.as_ref().expect("repeat result");
+        let status = room.status_line.as_ref().expect("actual duplicate result");
+        assert_eq!(status.sentence, expected);
+        assert!(status.action_selector_id.is_empty());
+        assert_eq!(room.kind(), wire::RoomKind::Editor);
+        assert!(
+            room.header
+                .as_ref()
+                .expect("editor header")
+                .keys
+                .iter()
+                .any(|key| key.selector_id == "header/save" && key.enabled)
+        );
+        assert_eq!(
+            rendered(&open(&handle, "photos"))
+                .matches("tile kind")
+                .count(),
+            count
+        );
+    }
 }
 
 #[test]

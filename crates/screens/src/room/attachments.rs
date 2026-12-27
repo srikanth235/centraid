@@ -199,6 +199,16 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
             let act = Act::new(command, input);
             Some(match e.door.act(&act) {
                 Ok(done) => {
+                    // Identical edits can resolve to an existing photo, even one in Trash
+                    // after Undo. Keep the editor and the vault's explanation in that case.
+                    if kind == "edited"
+                        && done
+                            .output
+                            .as_ref()
+                            .is_some_and(|out| out["deduped"] == true)
+                    {
+                        return Some(Outcome::refuse(&done.sentence));
+                    }
                     let made = done.output.as_ref().and_then(|out| out["id"].as_str());
                     let mut out = Outcome::done(&done.sentence, done.undo);
                     if kind == "edited"
