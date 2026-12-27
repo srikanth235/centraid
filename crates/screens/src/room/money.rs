@@ -2853,7 +2853,9 @@ impl RoomScreen for TxnDetailRoom {
             ));
         }
         blocks_out.push(blocks::inline_facts(facts));
-        blocks_out.extend(super::organize::worn_tags(b, &self.id));
+        if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
+            blocks_out.push(block);
+        }
         if splits.len() <= 1 {
             let category = splits.first().map_or_else(
                 || words::no_category_chip(EN),
@@ -3065,6 +3067,9 @@ impl RoomScreen for TxnDetailRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&self.id), tag) {
+            return outcome;
+        }
         if let Some(outcome) = super::person_links::refuse_with(&mut self.not_them, tag) {
             return outcome;
         }

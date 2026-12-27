@@ -2947,7 +2947,9 @@ impl RoomScreen for WorkoutDetailRoom {
                 .line(&when)
                 .block(),
         ];
-        blocks_out.extend(super::organize::worn_tags(b, &self.id));
+        if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
+            blocks_out.push(block);
+        }
 
         if let Ok(diffs) = b.run(
             &entity_reads::PHONE_DIFFERENCES,
@@ -3059,6 +3061,9 @@ impl RoomScreen for WorkoutDetailRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&self.id), tag) {
+            return outcome;
+        }
         if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }

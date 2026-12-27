@@ -1,6 +1,7 @@
 //! The inline tag field: the add chip opens it in the item's own row, existing tags are suggested,
-//! Return or a pick adds and keeps it open, and `#` in a note's text suggests the same tags.
+//! Return keeps it open, a pick closes it, and `#` in a note's text suggests the same tags.
 
+use centraid_api_proto::core_v1 as wire;
 use serde_json::json;
 
 use super::promise_support::{command, last, open, phone, push, rendered, send, tap, text_change};
@@ -60,7 +61,8 @@ fn the_add_chip_opens_an_inline_field_whose_return_keeps_it_open_and_a_pick_clos
         "{text}"
     );
 
-    let shown = last(send(&handle, &shown, tap("tag-field:add:work")));
+    let picked = pick_tag(&handle, "work");
+    let shown = last(send(&handle, &shown, tap(&picked)));
     let text = rendered(&shown);
     assert!(
         text.contains("Tag added") && !text.contains("candidate"),
@@ -274,6 +276,14 @@ fn body_of(handle: &centraid_core::Handle, note: &str) -> String {
     )
     .remove(0)
     .body
+}
+
+fn pick_tag(handle: &centraid_core::Handle, label: &str) -> String {
+    let (id, _) = tag_ids(handle)
+        .into_iter()
+        .find(|(_, title)| title == label)
+        .expect("existing tag");
+    format!("tag-field:pick:{id}:{label}")
 }
 
 fn tag_ids(handle: &centraid_core::Handle) -> Vec<(String, String)> {
@@ -621,12 +631,9 @@ fn a_hash_word_becomes_a_chip_only_once_it_is_finished() {
     assert!(rendered(&reopened).contains("\"#trip\""));
 }
 
-#[test]
-fn people_workouts_and_transactions_show_worn_tags_that_open_the_shared_page() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let handle = phone(dir.path(), "detail-tags");
+fn detail_targets(handle: &centraid_core::Handle) -> [(String, String); 4] {
     let make = |name: &str, input| {
-        command(&handle, name, input, name)["id"]
+        command(handle, name, input, name)["id"]
             .as_str()
             .expect("an id")
             .to_owned()
@@ -644,28 +651,213 @@ fn people_workouts_and_transactions_show_worn_tags_that_open_the_shared_page() {
         "txn.add",
         json!({"account_id":account,"title":"Steps","amount_minor":-500,"posted_on":"2026-11-26"}),
     );
-    let tag = command(
+    let reminder = make(
+        "task.add",
+        json!({"title":"Pack shoes","due":"2026-11-27T09:00","reminders":[15]}),
+    );
+    [
+        (format!("person/{person}"), person),
+        (format!("health/workout/{workout}"), workout),
+        (format!("money/txn/{payment}"), payment),
+        (format!("reminders/task/{reminder}"), reminder),
+    ]
+}
+
+fn detail_tags(shown: &wire::RoomShown) -> &wire::RoomTags {
+    let Some(wire::room::State::Ready(ready)) = &shown.room.as_ref().expect("detail").state else {
+        panic!("expected a detail page")
+    };
+    ready
+        .blocks
+        .iter()
+        .find_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::Tags(tags)) => Some(tags),
+            _ => None,
+        })
+        .expect("the shared tag control")
+}
+
+fn labels(handle: &centraid_core::Handle, id: &str) -> Vec<String> {
+    super::promise_support::read(
+        handle,
+        &centraid_domain::apps::notes::NOTE_TAGS,
+        &centraid_domain::read::Args::new().text("id", id),
+    )
+    .into_iter()
+    .map(|tag| tag.title)
+    .collect()
+}
+
+fn undo_tag(handle: &centraid_core::Handle, shown: &wire::RoomShown) -> wire::RoomShown {
+    let line = super::room_support::status_of(shown).expect("tag status");
+    assert!(!line.refused);
+    assert_eq!(line.action_selector_id, "status/undo");
+    let undone = last(send(handle, shown, tap(&line.action_selector_id)));
+    assert!(super::room_support::status_of(&undone).is_some_and(|status| !status.refused));
+    assert_eq!(undone.instance, shown.instance);
+    undone
+}
+
+#[test]
+fn a_detail_chip_opens_its_page_and_removing_it_only_changes_the_current_item_until_undo() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "detail-tags");
+    let targets = detail_targets(&handle);
+    let ids: Vec<_> = targets.iter().map(|(_, id)| id).collect();
+    let added = command(
         &handle,
         "tag.add",
-        json!({"ids":[person, workout, payment], "label":"Training day"}),
+        json!({"ids":ids, "label":"Training day"}),
         "manual",
     );
-    let chip = format!("tag-field/{}", tag["tag"].as_str().expect("tag"));
-    for route in [
-        format!("person/{person}"),
-        format!("health/workout/{workout}"),
-        format!("money/txn/{payment}"),
-    ] {
-        let detail = open(&handle, &route);
-        let shown = rendered(&detail);
-        assert!(shown.contains("#Training day"), "{route}: {shown}");
-        assert!(!shown.contains("tag-field/open"), "{shown}");
-        let opened = last(send(&handle, &detail, tap(&chip)));
-        assert!(
-            rendered(&opened).contains("3 items in 3 apps"),
-            "{route}: {}",
-            rendered(&opened)
+    let tag = added["tag"].as_str().expect("tag");
+    for (route, id) in &targets {
+        let detail = open(&handle, route);
+        let tags = detail_tags(&detail);
+        let [chip] = tags.chips.as_slice() else {
+            panic!("one tag on {route}")
+        };
+        assert_eq!(chip.label, "#Training day");
+        assert_eq!(chip.selector_id, format!("tag-field/{tag}"));
+        assert!(!chip.remove_selector_id.is_empty());
+        let opened = last(send(&handle, &detail, tap(&chip.selector_id)));
+        assert_eq!(
+            super::room_support::key_of(&opened),
+            format!("notes/tag/{tag}")
         );
+        assert!(rendered(&opened).contains("4 items in 4 apps"));
+        let back = last(send(&handle, &opened, tap("back")));
+        assert_eq!(back.instance, detail.instance);
+        let removed = last(send(&handle, &back, tap(&chip.remove_selector_id)));
+        assert!(detail_tags(&removed).chips.is_empty());
+        assert!(labels(&handle, id).is_empty());
+        assert!(
+            send(&handle, &removed, tap(&chip.remove_selector_id))
+                .shown
+                .is_empty()
+        );
+        for peer in ids.iter().filter(|other| **other != id) {
+            assert_eq!(labels(&handle, peer), ["Training day"]);
+        }
+        let restored = undo_tag(&handle, &removed);
+        assert_eq!(labels(&handle, id), ["Training day"]);
+        assert_eq!(detail_tags(&restored).chips, tags.chips);
+        let menu = last(send(&handle, &restored, tap("menu/tag")));
+        assert_eq!(super::room_support::key_of(&menu), format!("organize/{id}"));
+        assert!(detail_tags(&menu).input.is_some());
+    }
+}
+
+#[test]
+fn the_detail_tag_field_picks_existing_words_creates_and_closes_without_duplicating() {
+    use centraid_domain::apps::entity::REVISION_HEAD;
+    use centraid_domain::read::Args;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let h = phone(dir.path(), "detail-tag-add");
+    command(
+        &h,
+        "note.create",
+        json!({"title":"Routes","body":"#travel","format":"plain"}),
+        "note",
+    );
+    for (route, id) in detail_targets(&h) {
+        let revision = || {
+            super::promise_support::read(&h, &REVISION_HEAD, &Args::new().text("id", &id)).remove(0)
+        };
+        let unchanged = revision();
+        let detail = open(&h, &route);
+        let tags = detail_tags(&detail);
+        assert!(tags.chips.is_empty());
+        let add = &tags.add.as_ref().expect("add chip").selector_id;
+        let field = last(send(&h, &detail, tap(add)));
+        let input = detail_tags(&field).input.as_ref().expect("tag input");
+        assert!(input.focused);
+        assert!(rendered(&field).contains("candidate \"#travel\""));
+        let typed = last(send(
+            &h,
+            &field,
+            text_change(&input.selector_id, 1, " ＃ tr"),
+        ));
+        let choice = pick_tag(&h, "travel");
+        let picked = last(send(&h, &typed, tap(&choice)));
+        assert_eq!(picked.instance, detail.instance);
+        assert!(detail_tags(&picked).input.is_none());
+        assert_eq!(labels(&h, &id), ["travel"]);
+        assert!(send(&h, &picked, tap(&choice)).shown.is_empty());
+        let empty = undo_tag(&h, &picked);
+        assert!(labels(&h, &id).is_empty());
+        let field = last(send(&h, &empty, tap(add)));
+        let typed = last(send(
+            &h,
+            &field,
+            text_change(&input.selector_id, 2, "  ＃  Road  trip "),
+        ));
+        assert!(rendered(&typed).contains("Create “Road trip”"));
+        assert!(send(&h, &typed, tap(&choice)).shown.is_empty());
+        let created = last(send(&h, &typed, tap("tag-field/return")));
+        assert_eq!(labels(&h, &id), ["Road trip"]);
+        assert!(detail_tags(&created).input.is_some());
+        let empty = undo_tag(&h, &created);
+        let typed = last(send(
+            &h,
+            &empty,
+            text_change(&input.selector_id, 3, "#TRAVEL"),
+        ));
+        let closed = last(send(
+            &h,
+            &typed,
+            tap(&detail_tags(&typed).close_selector_id),
+        ));
+        assert!(detail_tags(&closed).input.is_none());
+        assert_eq!(labels(&h, &id), ["travel"]);
+        let fresh = open(&h, &route);
+        assert_eq!(detail_tags(&fresh).chips, detail_tags(&closed).chips);
+        let field = last(send(&h, &fresh, tap(add)));
+        assert!(!rendered(&field).contains("candidate \"#travel\""));
+        let typed = last(send(
+            &h,
+            &field,
+            text_change(&input.selector_id, 1, "#Travel"),
+        ));
+        let duplicate = last(send(&h, &typed, tap("tag-field/return")));
+        assert!(super::room_support::status_of(&duplicate).is_none());
+        assert_eq!(labels(&h, &id), ["travel"]);
+        assert_eq!(revision(), unchanged);
+    }
+}
+
+#[test]
+fn a_detail_tag_field_does_not_write_through_trash() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let h = phone(dir.path(), "detail-tag-trash");
+    for (route, id) in detail_targets(&h) {
+        let detail = open(&h, &route);
+        let field = last(send(&h, &detail, tap("tag-field/open")));
+        let typed = last(send(
+            &h,
+            &field,
+            text_change("field/tag-field", 1, "Outside"),
+        ));
+        command(
+            &h,
+            "entity.trash",
+            json!({"ids":[id]}),
+            &format!("trash-{id}"),
+        );
+        let failed = last(send(&h, &typed, tap("tag-field/return")));
+        assert!(
+            super::room_support::status_of(&failed)
+                .is_some_and(|line| line.refused && line.action_selector_id.is_empty())
+        );
+        assert!(!rendered(&failed).contains("tag-field/open"));
+        command(
+            &h,
+            "entity.restore",
+            json!({"id":id}),
+            &format!("restore-{id}"),
+        );
+        assert!(labels(&h, &id).is_empty());
     }
 }
 
@@ -748,5 +940,147 @@ fn the_note_detail_and_picker_keep_all_tags_when_one_item_has_more_than_fifty() 
         assert!(!text.contains(&last_id));
         assert!(text.contains(&partial));
         assert!(ids.iter().all(|id| text.contains(id)));
+    }
+}
+
+#[test]
+fn a_stale_tag_chip_cannot_remove_a_replacement_or_claim_a_change_that_never_happened() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "tag-changed");
+    for (case, (route, id)) in detail_targets(&h).into_iter().enumerate() {
+        let input = json!({"ids":[id],"label":"Map: Trail"});
+        let old = command(&h, "tag.add", input.clone(), &format!("old-{case}"));
+        let shown = open(&h, &route);
+        let remove = detail_tags(&shown).chips[0].remove_selector_id.clone();
+        command(&h, "tag.remove", input.clone(), &format!("remove-{case}"));
+        if case % 2 == 0 {
+            let new = command(&h, "tag.add", input.clone(), &format!("replace-{case}"));
+            assert_ne!(old["tag"], new["tag"]);
+        }
+        let failed = last(send(&h, &shown, tap(&remove)));
+        assert!(
+            super::room_support::status_of(&failed)
+                .is_some_and(|line| line.refused && line.action_selector_id.is_empty())
+        );
+        if case % 2 == 0 {
+            assert_eq!(labels(&h, &id), ["Map: Trail"]);
+            command(&h, "tag.remove", input, &format!("clear-{case}"));
+        } else {
+            assert!(labels(&h, &id).is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_stale_tag_pick_cannot_recreate_a_deleted_tag_or_pick_its_replacement() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "tag-pick-changed");
+    let [(route, id), (_, other), ..] = detail_targets(&h);
+    let input = json!({"ids":[other],"label":"Map: Trail"});
+    command(&h, "tag.add", input.clone(), "old");
+    let shown = open(&h, &route);
+    let field = last(send(&h, &shown, tap("tag-field/open")));
+    let choice = pick_tag(&h, "Map: Trail");
+    command(&h, "tag.remove", input.clone(), "remove");
+    let failed = last(send(&h, &field, tap(&choice)));
+    assert!(
+        super::room_support::status_of(&failed)
+            .is_some_and(|line| line.refused && line.action_selector_id.is_empty())
+    );
+    assert!(tag_ids(&h).is_empty());
+    command(&h, "tag.add", input, "replace");
+    let typed = last(send(
+        &h,
+        &failed,
+        text_change("field/tag-field", 1, "Trail"),
+    ));
+    assert!(rendered(&typed).contains("candidate \"#Map: Trail\""));
+    assert!(send(&h, &typed, tap(&choice)).shown.is_empty());
+    assert!(labels(&h, &id).is_empty());
+    let applied = last(send(&h, &typed, tap(&pick_tag(&h, "Map: Trail"))));
+    assert_eq!(labels(&h, &id), ["Map: Trail"]);
+    undo_tag(&h, &applied);
+    assert!(labels(&h, &id).is_empty());
+}
+
+#[test]
+fn a_tag_removed_elsewhere_while_still_on_a_peer_cannot_report_success() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "tag-unworn");
+    let [(route, id), (_, other), ..] = detail_targets(&h);
+    command(
+        &h,
+        "tag.add",
+        json!({"ids":[id,other],"label":"Trail"}),
+        "both",
+    );
+    let shown = open(&h, &route);
+    let remove = detail_tags(&shown).chips[0].remove_selector_id.clone();
+    command(
+        &h,
+        "tag.remove",
+        json!({"id":id, "label":"Trail"}),
+        "remove",
+    );
+    let result = send(&h, &shown, tap(&remove));
+    assert!(
+        result
+            .shown
+            .last()
+            .and_then(super::room_support::status_of)
+            .is_none_or(|line| line.refused)
+    );
+    assert!(labels(&h, &id).is_empty());
+    assert_eq!(labels(&h, &other), ["Trail"]);
+}
+
+#[test]
+fn removing_the_last_tag_can_be_undone_unless_the_label_was_reused() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "tag-last");
+    let [(route, id), (_, other), ..] = detail_targets(&h);
+    command(&h, "tag.add", json!({"id":id,"label":"Trail"}), "add");
+    let shown = open(&h, &route);
+    let removed = last(send(
+        &h,
+        &shown,
+        tap(&detail_tags(&shown).chips[0].remove_selector_id),
+    ));
+    assert!(tag_ids(&h).is_empty());
+    let restored = undo_tag(&h, &removed);
+    assert_eq!(labels(&h, &id), ["Trail"]);
+    let removed = last(send(
+        &h,
+        &restored,
+        tap(&detail_tags(&restored).chips[0].remove_selector_id),
+    ));
+    command(
+        &h,
+        "tag.add",
+        json!({"id":other,"label":"Trail"}),
+        "replacement",
+    );
+    let failed = last(send(&h, &removed, tap("status/undo")));
+    assert!(super::room_support::status_of(&failed).is_some_and(|line| line.refused));
+    assert!(labels(&h, &id).is_empty());
+    assert_eq!(labels(&h, &other), ["Trail"]);
+}
+
+#[test]
+fn a_mixed_tag_sheet_can_add_to_all_then_undo() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "mixed-add");
+    let targets = detail_targets(&h);
+    let ids: Vec<_> = targets.iter().map(|(_, id)| id.as_str()).collect();
+    open(&h, &targets[0].0);
+    let sheet = push(&h, &format!("organize/{}", ids.join(",")));
+    let typed = last(send(&h, &sheet, text_change("field/tag-field", 1, "Trail")));
+    let changed = last(send(&h, &typed, tap("form/save")));
+    for id in &ids {
+        assert_eq!(labels(&h, id), ["Trail"]);
+    }
+    undo_tag(&h, &changed);
+    for id in &ids {
+        assert!(labels(&h, id).is_empty());
     }
 }

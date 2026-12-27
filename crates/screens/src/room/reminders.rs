@@ -3046,7 +3046,9 @@ impl RoomScreen for TaskDetailRoom {
         }
         facts.extend(add_notes);
         content.push(blocks::inline_facts(facts));
-        content.extend(super::organize::worn_tags(b, &self.id));
+        if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
+            content.push(block);
+        }
 
         if !is_subtask && !subtasks.is_empty() {
             let rows: Vec<wire::RoomBlock> = subtasks
@@ -3252,8 +3254,7 @@ impl RoomScreen for TaskDetailRoom {
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
             return outcome;
         }
-        let id = self.id.clone();
-        if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&id), tag) {
+        if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&self.id), tag) {
             return outcome;
         }
         if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {

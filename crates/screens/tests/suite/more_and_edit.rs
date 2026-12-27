@@ -90,7 +90,7 @@ fn an_editor_is_named_for_what_it_does_not_for_the_record() {
 }
 
 #[test]
-fn a_transaction_sets_its_category_on_the_page_and_tags_from_more() {
+fn a_transaction_sets_its_category_and_tags_on_the_page_and_keeps_tag_in_more() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "more-and-edit-txn");
     let account = id_of(&command(
@@ -110,6 +110,7 @@ fn a_transaction_sets_its_category_on_the_page_and_tags_from_more() {
         "#menu/share",
         "#menu/star",
         "#menu/tag",
+        "#tag-field/open",
         "#menu/trash",
         "#category/set",
         "No category",

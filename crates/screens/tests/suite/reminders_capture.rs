@@ -681,7 +681,7 @@ fn a_stale_link_names_the_note_and_keeps_the_whole_draft_until_one_corrected_sav
 }
 
 #[test]
-fn the_editors_more_details_holds_the_tag_field_and_details_only_reads() {
+fn a_reminders_tag_field_opens_on_its_page_and_under_more_details_in_edit() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "details-tag");
     let id = command(&handle, "task.add", json!({ "title": "Pay rent" }), "rent")["id"]
@@ -690,7 +690,9 @@ fn the_editors_more_details_holds_the_tag_field_and_details_only_reads() {
         .to_owned();
     let shown = open(&handle, &format!("reminders/task/{id}"));
     let page = rendered(&shown);
-    assert!(!page.contains("Add a tag"), "{page}");
+    assert!(page.contains("Add a tag"), "{page}");
+    let field = tapped(&handle, &shown, "tag-field/open");
+    assert!(rendered(&field).contains("Find or create a tag"));
     assert!(page.contains("#key/edit"), "{page}");
     let shown = open(&handle, &format!("reminders/task/{id}/edit"));
     let shown = expanded(&handle, &shown);

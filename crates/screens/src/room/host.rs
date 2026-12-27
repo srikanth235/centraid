@@ -245,6 +245,15 @@ fn inverse_input(
             result.insert(field.name.to_owned(), value);
         }
     }
+    // Undo targets the same tag. Removing its last edge frees the name until Undo.
+    let guard = match inverse.command {
+        "tag.remove" => output.get("tag"),
+        "tag.add" => output.get("tag_after"),
+        _ => None,
+    };
+    if let Some(tag) = guard {
+        result.insert("expected_tag".to_owned(), tag.clone());
+    }
     serde_json::Value::Object(result)
 }
 

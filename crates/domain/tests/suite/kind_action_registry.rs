@@ -533,8 +533,10 @@ fn every_actions_input_is_its_commands_own_input_type() {
             properties
                 .keys()
                 .map(String::as_str)
-                // `mentions` is the `@` sheet's pins: a screen's input, never the assistant's.
-                .filter(|name| *name != "mentions")
+                // Mention pins and the tag chip’s identity guard belong to the screen only.
+                .filter(|name| *name != "mentions"
+                    && !(*name == "expected_tag"
+                        && matches!(action.command, "tag.add" | "tag.remove")))
                 .collect::<BTreeSet<_>>(),
             "{}: its input has the command's fields",
             action.name()

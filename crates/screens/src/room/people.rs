@@ -1964,7 +1964,9 @@ impl RoomScreen for PersonDetail {
         log.primary = true;
         actions.push(log);
         blocks_out.push(blocks::round_actions(actions));
-        blocks_out.extend(super::organize::worn_tags(b, &self.id));
+        if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
+            blocks_out.push(block);
+        }
 
         if !sorted.is_empty() {
             let facts: Vec<wire::RoomFact> = sorted
@@ -2455,6 +2457,9 @@ impl RoomScreen for PersonDetail {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&self.id), tag) {
+            return outcome;
+        }
         if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
             return outcome;
         }

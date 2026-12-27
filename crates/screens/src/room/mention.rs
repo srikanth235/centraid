@@ -100,24 +100,30 @@ pub fn tag_sheet(
             continue;
         }
         if folded.starts_with(&wanted) {
-            starts.push(tag.title);
+            starts.push(tag);
         } else if folded.contains(&wanted) {
-            contains.push(tag.title);
+            contains.push(tag);
         }
     }
     starts.extend(contains);
     starts.truncate(8);
     let mut candidates: Vec<wire::RoomNoteMentionCandidate> = starts
         .into_iter()
-        .map(|title| wire::RoomNoteMentionCandidate {
-            selector_id: b.sel.on(
-                format!("{pick}{title}"),
-                Handler::Tag(format!("{pick}{title}")),
-            ),
-            noun: String::new(),
-            icon: "Tag".to_owned(),
-            app_key: "graphite".to_owned(),
-            title: format!("#{title}"),
+        .map(|tag| {
+            let title = tag.title;
+            // A tag chip binds to the selected identity. In a note the pick simply types a word.
+            let action = if pick == super::organize::TAG_PICK {
+                format!("tag-field:pick:{}:{title}", tag.id)
+            } else {
+                format!("{pick}{title}")
+            };
+            wire::RoomNoteMentionCandidate {
+                selector_id: b.sel.on(action.clone(), Handler::Tag(action)),
+                noun: String::new(),
+                icon: "Tag".to_owned(),
+                app_key: "graphite".to_owned(),
+                title: format!("#{title}"),
+            }
         })
         .collect();
     if !wanted.is_empty() && !exact {

@@ -94,6 +94,14 @@ pub(crate) fn tag_refusal(connection: &Connection, kind: Kind) -> Result<Option<
 /// A sentence when this entity cannot carry a tag: it is missing, in the trash, or is of a kind
 /// that takes none.
 pub(crate) fn pre_taggable(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    // A chip names a particular tag. Its label alone can now name a different one.
+    // Undo of the last removal expects the label to be free. Typed words omit this guard.
+    if let Some(expected) = ctx.input.get("expected_tag")
+        && find_concept(ctx.connection(), Kind::Tag, ctx.required_str("label")?)?.as_deref()
+            != expected.as_str()
+    {
+        return Ok(Some("That tag changed. Choose it again.".to_owned()));
+    }
     ctx.check_each(|one| {
         let found = match lookup_live(one.connection(), one.required_str("id")?)? {
             Ok(found) => found,
@@ -210,6 +218,10 @@ fn remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     }
     prune_unworn(ctx, &tag)?;
     let mut output = serde_json::json!({ "tag": tag, "removed": !removed_ids.is_empty(), "changed_ids": removed_ids });
+    if ctx.input.get("expected_tag").is_some() {
+        output["tag_after"] =
+            serde_json::json!(find_concept(ctx.connection(), Kind::Tag, &input.label)?);
+    }
     if !manual_ids.is_empty() {
         output["manual_tag_ids"] = serde_json::json!(manual_ids);
     }
@@ -231,7 +243,8 @@ const SCHEMA: &str = r#"{
     "id": { "type": "string", "minLength": 1 },
     "ids": { "type": "array", "minItems": 1, "maxItems": 500,
              "items": { "type": "string", "minLength": 1 } },
-    "label": { "type": "string", "maxLength": 200 }
+    "label": { "type": "string", "maxLength": 200 },
+    "expected_tag": { "type": ["string", "null"], "minLength": 1 }
   }
 }"#;
 
