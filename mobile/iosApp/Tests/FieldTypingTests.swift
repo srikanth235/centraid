@@ -199,12 +199,13 @@ final class FieldTypingTests: XCTestCase {
 
     func testInlineSaveStatusRevealsOnceWithoutTakingFocusFromTheEditor() throws {
         let core = Core()
+        let reveal = RoomReveal { core.heard.append($0) }
         var edit = inline("Prep", words: true)
         edit.autosave.phase = .clean
         func view() -> AnyView {
             let hero = Centraid_Core_V1_RoomHero.with { $0.title = "Plan"; $0.bodyEdit = edit }
             return AnyView(RoomHeroBlock(hero: hero, onTap: { _ in }) { _, _, _ in }
-                .environment(\.roomReveal, RoomReveal { core.heard.append($0) }))
+                .environment(\.roomReveal, reveal))
         }
         let window = try host(view())
         defer { window.isHidden = true }
