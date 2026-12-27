@@ -9,6 +9,7 @@ import UIKit
 struct PhotoContentLocation: Equatable, Sendable {
     var path: String?
     var assetIdentifier: String?
+    var videoMediaType: String? = nil
 }
 
 struct ContentImage: View {

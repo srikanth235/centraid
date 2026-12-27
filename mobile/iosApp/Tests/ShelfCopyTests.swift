@@ -142,6 +142,19 @@ final class ShelfCopyTests: XCTestCase {
         }
     }
 
+    func testRetainedVideoCanPlayFromAnExtensionlessBlob() async throws {
+        let source = try await clip(located: false)
+        let blob = folder.appendingPathComponent(String(repeating: "a", count: 64))
+        try FileManager.default.moveItem(at: source, to: blob)
+        let location = PhotoContentLocation(path: blob.path, assetIdentifier: nil, videoMediaType: "video/quicktime")
+        let resolved = await PhotoVideoModel.playerItem(for: location)
+        let item = try XCTUnwrap(resolved)
+        let duration = try await item.asset.load(.duration)
+        let playable = try await item.asset.load(.isPlayable)
+        XCTAssertTrue(playable)
+        XCTAssertGreaterThan(duration.seconds, 0)
+    }
+
     func testAVideoLosesItsPlace() async throws {
         let source = try await clip(located: true)
         let before = await ShelfCopyExport.videoHasLocation(source, mediaType: "video/quicktime")

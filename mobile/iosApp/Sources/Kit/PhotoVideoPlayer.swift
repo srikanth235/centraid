@@ -18,7 +18,10 @@ final class PhotoVideoModel: ObservableObject {
 
     nonisolated static func playerItem(for location: PhotoContentLocation) async -> AVPlayerItem? {
         if let path = location.path, !path.isEmpty {
-            return AVPlayerItem(url: URL(fileURLWithPath: path))
+            // A retained original is named by its hash, so AVFoundation cannot infer its container.
+            let file = URL(fileURLWithPath: path)
+            let options = location.videoMediaType.map { [AVURLAssetOverrideMIMETypeKey: $0] }
+            return AVPlayerItem(asset: AVURLAsset(url: file, options: options))
         }
         guard let identifier = location.assetIdentifier,
               let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject

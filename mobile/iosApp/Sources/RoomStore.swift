@@ -809,13 +809,17 @@ final class RoomStore: ObservableObject {
             let requested = Set(slice)
             for url in answer.urls where url.embeddable && accepts(url.mediaType) {
                 guard requested.contains(url.contentID) else { continue }
+                let videoMediaType = url.mediaType.hasPrefix("video/") ? url.mediaType : nil
                 if url.source == .store, url.hasPath, !url.path.isEmpty,
                    FileManager.default.fileExists(atPath: url.path) {
-                    locations[url.contentID] = PhotoContentLocation(path: url.path, assetIdentifier: nil)
+                    locations[url.contentID] = PhotoContentLocation(
+                        path: url.path, assetIdentifier: nil, videoMediaType: videoMediaType
+                    )
                 } else if url.source == .osLibrary, !url.osRef.isEmpty {
                     locations[url.contentID] = PhotoContentLocation(
                         path: url.hasKeptPath ? url.keptPath : nil,
-                        assetIdentifier: LibraryRefs.identifier(of: url.osRef)
+                        assetIdentifier: LibraryRefs.identifier(of: url.osRef),
+                        videoMediaType: videoMediaType
                     )
                 }
             }

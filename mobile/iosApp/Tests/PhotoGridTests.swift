@@ -314,6 +314,10 @@ final class PhotoGridTests: XCTestCase {
             PhotoContentLocation(path: image.path, assetIdentifier: "photo-library-id")
         )
 
+        let keptMovie = await keptStore.photoVideoSource("photo:seeded-front", instance: 46)
+        XCTAssertEqual(keptMovie?.videoMediaType, "video/mp4")
+        XCTAssertEqual(keptMovie?.path, image.path)
+
         let delayedCore = PhotoContentPathTestCore(path: image.path, delayed: true)
         let delayedStore = RoomStore(core: delayedCore)
         delayedStore.apply(photoRoom(instance: 51))
@@ -488,7 +492,7 @@ private actor PhotoContentPathTestCore: ScreenCore {
             url.path = path
             url.osRef = osRef
             if let keptPath { url.keptPath = keptPath }
-            url.mediaType = "image/png"
+            url.mediaType = ref.picture ? "image/png" : "video/mp4"
             url.embeddable = embeddable
             url.source = source
             return url
