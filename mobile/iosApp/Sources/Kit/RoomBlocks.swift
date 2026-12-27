@@ -589,6 +589,8 @@ struct RoomActionsBlock: View {
         .padding(.vertical, 8)
     }
 
+    @ScaledMetric(relativeTo: .footnote) private var roundColumnWidth: CGFloat = 84
+
     /// ROUND GLYPH KEYS WITH THE LABEL BENEATH (Person): the primary one filled.
     private var roundBody: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -606,7 +608,7 @@ struct RoomActionsBlock: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     }
-                    .frame(maxWidth: .infinity)
+                    .frame(minWidth: 52, maxWidth: min(125, max(84, roundColumnWidth)))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -615,6 +617,7 @@ struct RoomActionsBlock: View {
                 .accessibilityIdentifier(action.selectorID)
             }
         }
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
     }
