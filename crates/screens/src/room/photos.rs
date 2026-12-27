@@ -401,7 +401,21 @@ fn releasable_batch(door: &dyn Door) -> Result<Vec<wire::Releasable>, String> {
     }
 }
 
-fn acknowledge_released(door: &dyn Door, items: &[wire::Releasable]) -> Result<u32, String> {
+/// Each distinct library ref occupies space on the phone, even when two refs share a backup hash.
+/// The core acknowledges one exact (hash, ref) pair for each confirmed deletion.
+fn release_totals<'a>(items: impl IntoIterator<Item = &'a wire::Releasable>) -> Option<(u32, i64)> {
+    let mut refs = BTreeSet::new();
+    let mut bytes = 0_i64;
+    for item in items {
+        if item.content_hash.len() != 32 || item.os_ref.is_empty() || !refs.insert(&item.os_ref) {
+            return None;
+        }
+        bytes = bytes.checked_add(i64::try_from(item.size).ok()?)?;
+    }
+    Some((u32::try_from(refs.len()).ok()?, bytes))
+}
+
+fn acknowledge_released(door: &dyn Door, items: &[&wire::Releasable]) -> Result<u32, String> {
     let locators = items
         .iter()
         .map(|item| wire::ReleasedLocator {
@@ -3919,39 +3933,7 @@ impl RoomScreen for FreeSpaceReview {
                     .build();
             }
         };
-        if items
-            .iter()
-            .any(|item| item.content_hash.len() != 32 || item.os_ref.is_empty())
-        {
-            return room(wire::RoomKind::PushedPage, FREE_SPACE)
-                .title(&words::free_up_space_title(EN))
-                .back(&mut b.sel, &words::title(EN))
-                .failed(
-                    &mut b.sel,
-                    &words::free_up_space_failed(EN),
-                    &shared::kit_retry(EN),
-                )
-                .build();
-        }
-        let unique: BTreeMap<Vec<u8>, u64> = items
-            .iter()
-            .map(|item| (item.content_hash.clone(), item.size))
-            .collect();
-        let Some(bytes) = unique
-            .values()
-            .try_fold(0_u64, |total, size| total.checked_add(*size))
-        else {
-            return room(wire::RoomKind::PushedPage, FREE_SPACE)
-                .title(&words::free_up_space_title(EN))
-                .back(&mut b.sel, &words::title(EN))
-                .failed(
-                    &mut b.sel,
-                    &words::free_up_space_failed(EN),
-                    &shared::kit_retry(EN),
-                )
-                .build();
-        };
-        let Ok(size) = i64::try_from(bytes) else {
+        let Some((_, size)) = release_totals(&items) else {
             return room(wire::RoomKind::PushedPage, FREE_SPACE)
                 .title(&words::free_up_space_title(EN))
                 .back(&mut b.sel, &words::title(EN))
@@ -4056,26 +4038,10 @@ impl RoomScreen for FreeSpaceReview {
                     let Some(confirmed) = confirmed_deleted_items(&items, &deleted.os_refs) else {
                         return Outcome::refuse(&words::free_up_space_failed(EN));
                     };
-                    let unique: BTreeMap<Vec<u8>, u64> = confirmed
-                        .iter()
-                        .map(|item| (item.content_hash.clone(), item.size))
-                        .collect();
-                    let Ok(expected) = u32::try_from(unique.len()) else {
+                    let Some((expected, size)) = release_totals(confirmed.iter().copied()) else {
                         return Outcome::refuse(&words::free_up_space_failed(EN));
                     };
-                    let Some(bytes) = unique
-                        .values()
-                        .try_fold(0_u64, |total, size| total.checked_add(*size))
-                    else {
-                        return Outcome::refuse(&words::free_up_space_failed(EN));
-                    };
-                    let Ok(size) = i64::try_from(bytes) else {
-                        return Outcome::refuse(&words::free_up_space_failed(EN));
-                    };
-                    match acknowledge_released(
-                        e.door,
-                        &confirmed.into_iter().cloned().collect::<Vec<_>>(),
-                    ) {
+                    match acknowledge_released(e.door, &confirmed) {
                         Ok(recorded) if recorded == expected => {
                             let size_label = format_bytes(size);
                             let sentence =
@@ -4099,10 +4065,7 @@ impl RoomScreen for FreeSpaceReview {
         if items.is_empty() {
             return Outcome::say(&words::free_up_space_empty(EN));
         }
-        if items
-            .iter()
-            .any(|item| item.content_hash.len() != 32 || item.os_ref.is_empty())
-        {
+        if release_totals(&items).is_none() {
             return Outcome::refuse(&words::free_up_space_failed(EN));
         }
         let requests = items
@@ -4581,6 +4544,24 @@ mod free_space_tests {
             size: 20,
             media_type: "image/jpeg".to_owned(),
         }
+    }
+
+    #[test]
+    fn free_space_counts_library_copies_even_when_their_bytes_match() {
+        let items = [
+            part("plain#still", 1),
+            part("live#still", 1),
+            part("live#motion", 2),
+        ];
+        assert_eq!(release_totals(&items), Some((3, 60)));
+        let confirmed =
+            confirmed_deleted_items(&items, &["plain#still".to_owned(), "live#still".to_owned()])
+                .expect("both library copies were deleted");
+        assert_eq!(release_totals(confirmed), Some((2, 40)));
+        assert_eq!(release_totals([&items[0], &items[0]]), None);
+        let mut too_big = part("large", 3);
+        too_big.size = i64::MAX as u64;
+        assert_eq!(release_totals([&items[0], &too_big]), None);
     }
 
     #[test]
