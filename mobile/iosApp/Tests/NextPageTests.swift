@@ -34,6 +34,21 @@ final class NextPageTests: XCTestCase {
         (view as? UIScrollView) ?? view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first
     }
 
+    func testAStandaloneConfirmScrollsOnlyInsideItsOwnSheet() throws {
+        var block = Centraid_Core_V1_RoomBlock()
+        block.confirm.title = "Discard changes?"
+        block.confirm.body = "Your latest changes will be lost."
+        block.confirm.confirmLabel = "Discard"
+        block.confirm.cancelLabel = "Keep editing"
+        for size in [DynamicTypeSize.large, .accessibility3] {
+            let (window, host) = host(page([block]).dynamicTypeSize(size))
+            defer { window.isHidden = true }
+            settle()
+            let sheet = try XCTUnwrap(scrollView(in: host.view))
+            XCTAssertFalse(sheet.subviews.contains { scrollView(in: $0) != nil })
+        }
+    }
+
     func testALongListAsksNearItsEndAndOnceForEachPage() throws {
         let (window, host) = host(list(rows: 50, next: "a/more"))
         defer { window.isHidden = true }

@@ -967,6 +967,10 @@ struct RoomReadyContent: View {
         if blocks.count == 1, case .intro(let intro)? = blocks.first?.kind {
             RoomIntroBlock(intro: intro, onTap: callbacks.tap)
                 .readableColumn(readable)
+        } else if blocks.count == 1, case .confirm(let confirm)? = blocks.first?.kind {
+            // ConfirmSheet already scrolls to fit. An outer page scroll can move its title
+            // under the grabber when the keyboard closes over a long list.
+            RoomConfirmBlock(confirm: confirm, onTap: callbacks.tap)
         } else if let idx = canvasIndex {
             if shouldScrollCanvas(idx) {
                 scrollingCanvasLayout(index: idx)
