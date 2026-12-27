@@ -506,9 +506,10 @@ fn keep_android_contact_keys(
     // bounds for this row prefix so SQLite can reuse the same query plan
     // for every contact in a full address book scan.
     let mut keys = connection.prepare_cached(
-        "SELECT external_id FROM source WHERE origin_id = ?1
-           AND external_id >= ?2 AND external_id < ?3
-           AND ifnull(device_id, '') = ?4 LIMIT 2",
+        "SELECT coalesce(max(external_id) FILTER (WHERE gone_at IS NULL), max(external_id))
+           FROM source WHERE origin_id = ?1 AND external_id >= ?2 AND external_id < ?3
+            AND ifnull(device_id, '') = ?4
+          HAVING count(*) = 1 OR count(*) FILTER (WHERE gone_at IS NULL) = 1",
     )?;
     for (row, index) in unique {
         let Some(index) = index else { continue };
@@ -516,17 +517,19 @@ fn keep_android_contact_keys(
         let Some(device) = record.device_id.as_deref().filter(|id| !id.is_empty()) else {
             continue;
         };
-        let mut matching = keys.query(rusqlite::params![
-            origin,
-            format!("lookup:0r{row}-"),
-            format!("lookup:0r{row}."),
-            device
-        ])?;
-        if let Some(first) = matching.next()? {
-            let key: String = first.get(0)?;
-            if android_local_row(&key).is_some() && matching.next()?.is_none() {
-                record.external_id = key;
-            }
+        let key: Option<String> = keys
+            .query_row(
+                rusqlite::params![
+                    origin,
+                    format!("lookup:0r{row}-"),
+                    format!("lookup:0r{row}."),
+                    device
+                ],
+                |found| found.get(0),
+            )
+            .optional()?;
+        if let Some(key) = key.filter(|key| android_local_row(key).is_some()) {
+            record.external_id = key;
         }
     }
     Ok(())

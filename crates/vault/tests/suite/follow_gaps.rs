@@ -497,6 +497,49 @@ fn an_android_local_rename_preserves_the_same_person_and_their_edits() {
 }
 
 #[test]
+fn an_android_rename_keeps_the_only_current_mapping_after_an_earlier_name_was_trashed() {
+    let f = Follow::new("contacts_legacy_rename");
+    let origin = contacts_origin("android:contacts", "phone-1");
+    let earlier = ("lookup:0r12-AA", json!({"title":"Original"}));
+    let current = (
+        "lookup:0r12-BB",
+        json!({"title":"Renamed","family":"Hayes"}),
+    );
+    f.pass(CONTACTS, origin.clone(), &[earlier, current.clone()], true);
+    let stale = f.by_title("person", "Original");
+    let id = f.by_title("person", "Renamed");
+    f.pass(CONTACTS, origin.clone(), &[current], true);
+    assert!(f.trashed(&stale));
+    f.ok(
+        "entity.retitle",
+        json!({"id":id,"title":"My name for them"}),
+    );
+    for key in ["lookup:0r12-CC", "lookup:0r12-AA"] {
+        let answer = f.pass(
+            CONTACTS,
+            origin.clone(),
+            &[(key, json!({"title":"New name","family":"Grove"}))],
+            true,
+        );
+        assert_eq!(answer["added"], 0);
+        assert_eq!(answer["restored"], 0);
+        assert_eq!(f.by_title("person", "My name for them"), id);
+        assert!(f.trashed(&stale));
+        assert_eq!(
+            f.one::<String>("SELECT family FROM person WHERE id=?1", &[&id]),
+            "Grove"
+        );
+        assert_eq!(
+            f.count(
+                "SELECT count(*) FROM source WHERE entity_id=?1 AND gone_at IS NULL",
+                &[&id]
+            ),
+            1
+        );
+    }
+}
+
+#[test]
 fn an_ambiguous_android_row_is_never_assumed_to_be_a_rename() {
     let f = Follow::new("contacts_ambiguous_local");
     let origin = contacts_origin("android:contacts", "phone-1");
