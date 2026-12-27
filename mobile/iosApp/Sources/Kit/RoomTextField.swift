@@ -121,11 +121,15 @@ struct RoomInlineEditor<Label: View>: View {
 
     @State private var editing = false
     @State private var pending: UInt64?
+    @State private var statusHeight: CGFloat = 0
     @Environment(\.scenePhase) private var phase
     @Environment(\.roomReveal) private var reveal
+    @Environment(\.roomPageHeight) private var pageHeight
 
     var body: some View {
         let field = edit.field
+        let statusID = "\(field.selectorID)-autosave"
+        let showsStatus = editing && !edit.autosave.label.isEmpty
         VStack(alignment: .leading, spacing: 4) {
             if editing {
                 RoomTextField(
@@ -156,13 +160,17 @@ struct RoomInlineEditor<Label: View>: View {
                 }
             }
             if edit.hasAutosave {
-                let statusID = "\(field.selectorID)-autosave"
                 RoomAutosaveRow(autosave: edit.autosave, onTap: onTap, inset: inset)
                     .id(statusID)
-                    .onChange(of: edit.autosave.label.isEmpty, initial: true) { _, empty in
-                        if editing, !empty { reveal?.show(statusID) }
-                    }
             }
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            showsStatus ? proxy.size.height.rounded(.up) : 0
+        } action: { height in
+            defer { statusHeight = height }
+            // Once the editor exceeds the viewport, let the text control follow the caret.
+            guard height > statusHeight, pageHeight == 0 || height <= pageHeight else { return }
+            reveal?.show(statusID)
         }
         .background {
             if editing {

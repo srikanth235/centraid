@@ -7,8 +7,20 @@ import XCTest
 final class FieldTypingTests: XCTestCase {
     private final class Core: ObservableObject {
         @Published var text = Centraid_Core_V1_RoomText.with { $0.kind = .line }
+        @Published var editor = Centraid_Core_V1_RoomInlineText()
         var heard: [String] = []
         var sent: [UInt64] = []
+    }
+
+    private struct StatusEditor: View {
+        @ObservedObject var core: Core
+        let reveal: RoomReveal
+
+        var body: some View {
+            let hero = Centraid_Core_V1_RoomHero.with { $0.title = "Plan"; $0.bodyEdit = core.editor }
+            RoomHeroBlock(hero: hero, onTap: { _ in }) { _, _, _ in }
+                .environment(\.roomReveal, reveal)
+        }
     }
 
     private struct Field: View {
@@ -137,7 +149,7 @@ final class FieldTypingTests: XCTestCase {
         input.insertText("!")
         outside.onClose()
         XCTAssertTrue(taps.isEmpty)
-        turn()
+        _ = try drawn { taps.first }
         XCTAssertEqual(taps, [edit.finishSelectorID])
     }
 
@@ -202,27 +214,53 @@ final class FieldTypingTests: XCTestCase {
         let reveal = RoomReveal { core.heard.append($0) }
         var edit = inline("Prep", words: true)
         edit.autosave.phase = .clean
-        func view() -> AnyView {
-            let hero = Centraid_Core_V1_RoomHero.with { $0.title = "Plan"; $0.bodyEdit = edit }
-            return AnyView(RoomHeroBlock(hero: hero, onTap: { _ in }) { _, _, _ in }
-                .environment(\.roomReveal, reveal))
-        }
-        let window = try host(view())
+        core.editor = edit
+        let window = try host(StatusEditor(core: core, reveal: reveal))
         defer { window.isHidden = true }
         try tap(edit.field.selectorID, in: window)
         let input = try drawn { find(UITextView.self, in: window) }
-        let controller = try XCTUnwrap(window.rootViewController as? UIHostingController<AnyView>)
         turn()
         core.heard.removeAll()
         edit.autosave.phase = .dirty
         edit.autosave.label = "Edited"
-        controller.rootView = view()
-        turn()
+        core.editor = edit
+        _ = try drawn { core.heard.first }
+        XCTAssertEqual(core.heard, [edit.field.selectorID + "-autosave"])
         edit.autosave.phase = .saved
         edit.autosave.label = "Saved"
-        controller.rootView = view()
+        core.editor = edit
         turn()
         XCTAssertEqual(core.heard, [edit.field.selectorID + "-autosave"])
+        XCTAssertTrue(input.isFirstResponder)
+    }
+
+    func testInlineSaveStatusRevealsOnLineGrowthButNotOrdinaryEdits() throws {
+        let core = Core()
+        let reveal = RoomReveal { core.heard.append($0) }
+        var edit = inline("Prep", words: true)
+        edit.autosave.phase = .clean
+        core.editor = edit
+        let window = try host(StatusEditor(core: core, reveal: reveal))
+        defer { window.isHidden = true }
+        try tap(edit.field.selectorID, in: window)
+        let input = try drawn { find(UITextView.self, in: window) }
+        turn()
+        core.heard.removeAll()
+        edit.autosave.phase = .dirty
+        edit.autosave.label = "Edited"
+        core.editor = edit
+        let statusID = edit.field.selectorID + "-autosave"
+        _ = try drawn { core.heard.first }
+        XCTAssertEqual(core.heard, [statusID])
+        let firstHeight = input.bounds.height
+        input.insertText("!")
+        turn(0.15)
+        XCTAssertEqual(core.heard, [statusID])
+        input.insertText(String(repeating: " garden path", count: 18))
+        _ = try drawn { core.heard.count >= 2 ? core.heard.last : nil }
+        turn()
+        XCTAssertGreaterThan(input.bounds.height, firstHeight)
+        XCTAssertEqual(core.heard, [statusID, statusID])
         XCTAssertTrue(input.isFirstResponder)
     }
 
@@ -548,7 +586,7 @@ final class FieldTypingTests: XCTestCase {
                 .environment(\.roomReveal, RoomReveal { core.heard.append($0) })
             let window = try host(view)
             defer { window.isHidden = true }
-            turn()
+            _ = try drawn { core.heard.last == field.selectorID ? core.heard.last : nil }
             XCTAssertNil(window.rootViewController?.presentedViewController)
         }
         XCTAssertEqual(core.heard, ["field/due", "field/repeat"])
