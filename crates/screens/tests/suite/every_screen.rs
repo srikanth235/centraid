@@ -1454,6 +1454,7 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
             };
             let mut room = at.room.clone();
             let fields = nodes(&at.room);
+            let mut drafted_inline = false;
             for (field, control, _) in controls(&at.room) {
                 if control == Control::Text
                     && !field.starts_with("search")
@@ -1464,6 +1465,7 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
                     // Switching inline fields commits the first one. Keep a single draft
                     // until the refused tap, so preparing this case never changes the fixture.
                     if inline_editor(&fields, &field).is_some() {
+                        drafted_inline = true;
                         break;
                     }
                 }
@@ -1471,6 +1473,9 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
             let before = typed(&room);
             phone.faults.save.store(true, Ordering::SeqCst);
             let answer = phone.tap(at.instance, &id);
+            if drafted_inline {
+                discard_inline(phone, report, key, &at, &id);
+            }
             phone.faults.save.store(false, Ordering::SeqCst);
             let answer = match answer {
                 Ok(answer) => answer,
@@ -1507,6 +1512,23 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
                 report.add(key, "save-silent", format!("#{id}: refused without a word"));
             }
         }
+    }
+}
+
+// Opening the next case retries an unfinished write. Leave through Back and Discard
+// while the fault is still active, so that later cases see the original revision.
+fn discard_inline(phone: &Phone, report: &mut Report, key: &str, at: &Shown, id: &str) {
+    let leave = phone.tap(at.instance, "back").and_then(|mut reply| {
+        let question = reply.shown.pop().ok_or("no discard question")?;
+        if question.room.key != format!("{}/discard", at.room.key) {
+            return Err(format!("expected discard, got {}", question.room.key));
+        }
+        phone.tap(question.instance, "confirm/yes")
+    });
+    match leave {
+        Ok(answer) if answer.shown.iter().any(|s| s.instance != at.instance) => {}
+        Ok(_) => report.add(key, "inline-discard", format!("#{id} stayed on the draft")),
+        Err(error) => report.add(key, "inline-discard", format!("#{id}: {error}")),
     }
 }
 
@@ -1557,6 +1579,9 @@ fn refused_autosave(phone: &Phone, report: &mut Report, key: &str, way: (&str, &
                     Some(action) => phone.tap(at.instance, action),
                     None => Ok(changed),
                 });
+            if let Some(action) = commit {
+                discard_inline(phone, report, key, &at, action);
+            }
             phone.faults.save.store(false, Ordering::SeqCst);
             match answer.map(|a| a.shown.into_iter().last()) {
                 Ok(Some(next)) => {
