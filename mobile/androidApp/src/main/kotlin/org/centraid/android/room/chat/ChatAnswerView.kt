@@ -3,7 +3,6 @@ package org.centraid.android.room.chat
 import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -61,6 +60,8 @@ import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.StatusChipView
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
+import org.centraid.android.kit.kitCard
+import org.centraid.android.kit.kitBorderedCard
 import org.centraid.android.room.RoomFactsBlock
 import org.centraid.android.room.RoomRichText
 
@@ -227,7 +228,7 @@ private fun ChatSourceMark(item: RoomChatItem) {
             contentAlignment = Alignment.Center,
         ) { Text(initials, color = accent.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
     } else if (item.app_key.isEmpty()) {
-        Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(Surface.card))
+        Box(Modifier.size(32.dp).kitCard(RoundedCornerShape(9.dp)))
     } else {
         AppMark(item.app_key, size = 32.dp)
     }
@@ -282,9 +283,7 @@ private fun ChatTable(part: RoomChatPart) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(Surface.card)
-            .border(1.dp, Surface.line, shape)
+            .kitBorderedCard(shape, Surface.line)
             .then(if (wide) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
     ) {
         part.rows.forEachIndexed { index, row ->

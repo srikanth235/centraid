@@ -546,9 +546,7 @@ internal fun WordsEntryScreen(
                         Box(
                             Modifier
                                 .heightIn(min = CentraidGeometry.TARGET_MIN_FINE.dp)
-                                .clip(CircleShape)
-                                .background(Surface.card)
-                                .border(KitGeometry.HAIRLINE, Surface.border, CircleShape)
+                                .kitBorderedCard(CircleShape)
                                 .clickable {
                                     onEvent(WordsEnterEvent(picked = WordsSuggestionPicked(position = suggesting.position, word = word)))
                                     moveTo(suggesting.position + 1)
@@ -803,9 +801,7 @@ internal fun WordsPage(
                 Modifier
                     .padding(start = CentraidGeometry.PAGE_ANDROID_MARGIN.dp, top = 8.dp)
                     .size(KitGeometry.ROW_MIN)
-                    .clip(CircleShape)
-                    .background(Surface.card)
-                    .border(KitGeometry.HAIRLINE, Surface.border, CircleShape)
+                    .kitBorderedCard(CircleShape)
                     .clickable(onClick = onClose)
                     .then(
                         if (closeSpoken) {
@@ -932,9 +928,7 @@ internal fun WordsOutlineButton(
         Modifier
             .fillMaxWidth()
             .heightIn(min = KitGeometry.ROW_MIN)
-            .clip(CircleShape)
-            .background(Surface.card)
-            .border(1.dp, Surface.border, CircleShape)
+            .kitBorderedCard(CircleShape)
             .clickable(enabled = enabled, onClick = onPress)
             .testTag(testTag)
             .semantics {

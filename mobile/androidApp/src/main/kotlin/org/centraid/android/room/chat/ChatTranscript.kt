@@ -1,7 +1,6 @@
 package org.centraid.android.room.chat
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,6 +55,7 @@ import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.rememberLargestText
 import org.centraid.android.kit.rememberReducedMotion
+import org.centraid.android.kit.kitBorderedCard
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -153,7 +152,7 @@ internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modi
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape).background(Surface.card).border(1.dp, Surface.border, CircleShape),
+                    Modifier.size(40.dp).kitBorderedCard(CircleShape),
                     contentAlignment = Alignment.Center,
                 ) { CentraidIcon(iconKey = "ArrowDown", tint = Surface.ink, size = 18.dp) }
             }
@@ -225,9 +224,7 @@ private fun ChatStarterCard(starter: RoomChatStarter, onTap: (String) -> Unit, m
     Column(
         modifier
             .alpha(if (live) 1f else 0.45f)
-            .clip(RoundedCornerShape(16.dp))
-            .border(1.dp, Surface.line, RoundedCornerShape(16.dp))
-            .background(Surface.card)
+            .kitBorderedCard(borderColor = Surface.line)
             .heightIn(min = CHAT_TARGET)
             .then(if (live) Modifier.clickable(role = Role.Button) { onTap(starter.selector_id) }.testTag(starter.selector_id) else Modifier)
             .padding(12.dp),

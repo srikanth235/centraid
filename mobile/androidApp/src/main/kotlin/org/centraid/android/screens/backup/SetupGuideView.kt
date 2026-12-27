@@ -11,14 +11,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.SetupGuide
@@ -26,6 +24,7 @@ import org.centraid.android.kit.InkButton
 import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.PushedPage
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.kitCard
 import org.centraid.android.theme.centraidType
 import org.centraid.design.CentraidGeometry
 
@@ -46,7 +45,7 @@ internal fun SetupGuideView(
                 .padding(horizontal = CentraidGeometry.PAGE_ANDROID_MARGIN.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card)) {
+            Column(Modifier.fillMaxWidth().kitCard()) {
                 guide.steps.forEachIndexed { index, step ->
                     if (index > 0) HorizontalDivider(Modifier.padding(start = 48.dp), KitGeometry.HAIRLINE, Surface.border)
                     Row(

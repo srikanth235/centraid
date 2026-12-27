@@ -37,6 +37,7 @@ import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
+import org.centraid.android.kit.kitBorderedCard
 
 internal fun setupShowsProgressActions(phase: RoomChatPhase): Boolean =
     phase == RoomChatPhase.ROOM_CHAT_PHASE_DOWNLOADING ||
@@ -61,9 +62,7 @@ internal fun ChatSetupCard(setup: RoomChatSetup, onTap: (String) -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(Surface.card)
-            .border(1.dp, Surface.border, RoundedCornerShape(22.dp))
+            .kitBorderedCard(RoundedCornerShape(22.dp))
             .padding(16.dp)
             .testTag("chat-setup"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -157,9 +156,7 @@ internal fun ChatBannerCard(banner: RoomChatBanner, onTap: (String) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Surface.card)
-            .border(1.dp, Surface.border, RoundedCornerShape(16.dp))
+            .kitBorderedCard()
             .padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 8.dp)
             .testTag("chat-banner"),
         verticalAlignment = Alignment.CenterVertically,

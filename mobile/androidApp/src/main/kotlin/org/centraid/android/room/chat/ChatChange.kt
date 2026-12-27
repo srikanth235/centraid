@@ -39,6 +39,7 @@ import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.rememberLargestText
+import org.centraid.android.kit.kitBorderedCard
 
 @Composable
 internal fun ChatChangeView(change: RoomChatChange, onTap: (String) -> Unit) {
@@ -57,8 +58,7 @@ internal fun ChatChangeView(change: RoomChatChange, onTap: (String) -> Unit) {
     }
     if (steps.size > 1) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Surface.card)
-                .border(1.dp, Surface.border, RoundedCornerShape(18.dp)).padding(14.dp),
+            Modifier.fillMaxWidth().kitBorderedCard(RoundedCornerShape(18.dp)).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (change.heading.isNotEmpty()) Text(change.heading, color = Surface.meta, fontSize = 13.sp)
@@ -118,8 +118,7 @@ private fun ChatReceipt(step: RoomChatChangeStep, state: RoomChatChangeState, on
 @Composable
 private fun ChatProposal(change: RoomChatChange, onTap: (String) -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Surface.card)
-            .border(1.dp, Surface.border, RoundedCornerShape(18.dp)).padding(14.dp).testTag("chat-proposal"),
+        Modifier.fillMaxWidth().kitBorderedCard(RoundedCornerShape(18.dp)).padding(14.dp).testTag("chat-proposal"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (change.heading.isNotEmpty()) Text(change.heading, color = Surface.meta, fontSize = 13.sp, lineHeight = 18.sp)
