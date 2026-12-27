@@ -485,6 +485,22 @@ pub const NAMEABLE: Read<Nameable> = read(
     Nameable::of,
 );
 
+pub const ACTION_SUBJECT: Read<(String, String)> = read(
+    ReadDecl {
+        name: "entity.action_subject",
+        shape: Shape::ByKey,
+        sql: "SELECT CASE WHEN p.form = 'video' THEN 'video' ELSE e.kind END AS kind, e.title \
+              FROM entity e LEFT JOIN photo p ON p.id = e.id \
+              WHERE e.id = :id AND e.deleted_at IS NULL",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["entity", "photo"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| Ok((row.get("kind")?, row.get("title")?)),
+);
+
 pub const META_BY_ID: Read<EntityMeta> = read(
     ReadDecl {
         name: "entity.meta_by_id",
@@ -1146,6 +1162,7 @@ pub const READS: &[ReadDecl] = &[
     MARKS.decl,
     NAMEABLE.decl,
     SOURCE_ENTITY.decl,
+    ACTION_SUBJECT.decl,
     META_BY_ID.decl,
     SAME_NAME.decl,
     ATTACHMENTS.decl,

@@ -68,8 +68,8 @@ impl Subject {
         let Ok(reader) = door.reader() else {
             return subject;
         };
-        let metas = subject.ids.iter().map_while(|id| {
-            let found = reader.run(&entity::META_BY_ID, &Args::new().text("id", id));
+        let subjects = subject.ids.iter().map_while(|id| {
+            let found = reader.run(&entity::ACTION_SUBJECT, &Args::new().text("id", id));
             found.ok()?.rows.into_iter().next()
         });
         let mut kinds = Vec::new();
@@ -78,14 +78,18 @@ impl Subject {
             && let Some(gone) = found.rows.into_iter().next()
         {
             subject.title = gone.title;
-            kinds.push(gone.kind);
+            kinds.push(if gone.is_video {
+                "video".to_owned()
+            } else {
+                gone.kind
+            });
         }
-        for meta in metas {
+        for (kind, title) in subjects {
             if kinds.is_empty() {
-                subject.title = meta.title;
+                subject.title = title;
             }
-            if !kinds.contains(&meta.kind) {
-                kinds.push(meta.kind);
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
             }
             if kinds.len() > 1 {
                 break;

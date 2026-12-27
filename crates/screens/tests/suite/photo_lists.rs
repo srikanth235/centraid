@@ -446,6 +446,28 @@ fn a_search_is_one_grid_that_keeps_the_filter_and_a_swipe_goes_through_what_was_
 }
 
 #[test]
+fn trash_receipts_distinguish_an_untitled_video_from_a_still() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "trash-media-receipts");
+    for (form, media_type, noun) in [
+        ("video", "video/mp4", "Video"),
+        ("photo", "image/png", "Photo"),
+    ] {
+        let input = json!({ "title": "", "form": form, "media_type": media_type });
+        let id = photo(&handle, noun, TAKEN[0], input);
+        open(&handle, "photos");
+        let viewer = push(&handle, &format!("photos/photo/{id}"));
+        let moved = last(send(&handle, &viewer, tap("viewer/verb/trash")));
+        assert_eq!(said(&moved), (format!("{noun} moved to trash"), true));
+
+        let trash = open(&handle, "photos/trash");
+        let opened = last(send(&handle, &trash, tap(&format!("trash/{id}"))));
+        let restored = last(send(&handle, &opened, tap("trash/restore")));
+        assert_eq!(said(&restored).0, format!("{noun} restored"));
+    }
+}
+
+#[test]
 fn trash_keeps_video_identity_in_the_grid_preview_and_delete_question() {
     use wire::{RoomMediaKind as Media, RoomPhotoTileKind as Tile};
 
@@ -618,8 +640,16 @@ fn an_album_is_renamed_from_its_menu() {
 fn a_photo_deleted_forever_leads_back_to_trash_and_is_named() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "photo-purge");
-    for (title, said_so) in [("Sunset", "“Sunset” deleted"), ("", "Photo deleted")] {
-        let id = photo(&handle, title, "2026-03-01T10:00:00.000Z", json!({}));
+    for (key, input, said_so) in [
+        ("Sunset", json!({}), "“Sunset” deleted"),
+        ("", json!({}), "Photo deleted"),
+        (
+            "clip",
+            json!({ "title": "", "form": "video", "media_type": "video/mp4" }),
+            "Video deleted",
+        ),
+    ] {
+        let id = photo(&handle, key, TAKEN[0], input);
         command(&handle, "entity.trash", json!({ "ids": [id] }), said_so);
         let trash = open(&handle, "photos/trash");
         let opened = last(send(&handle, &trash, tap(&format!("trash/{id}"))));
