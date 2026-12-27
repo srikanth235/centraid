@@ -387,3 +387,69 @@ fn a_document_and_a_person_show_every_person_beyond_the_first_fifty() {
         }
     }
 }
+
+#[test]
+fn a_document_can_pick_one_of_two_notes_with_the_same_name_by_its_words() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "note-link-preview");
+    handle
+        .open_own_bytes(dir.path().join("vault.bytes"))
+        .expect("open store");
+    command(
+        &handle,
+        "document.create_text",
+        json!({"id": DOC, "title":"Ruby Document","body_text":"DeepQuartz", "media_type":"text/plain"}),
+        "doc",
+    );
+    let make = |key: &str, body: &str| {
+        command(
+            &handle,
+            "note.create",
+            json!({"title":"Ruby Journal", "body":body}),
+            key,
+        )["id"]
+            .as_str()
+            .expect("note")
+            .to_owned()
+    };
+    let first_note = make("one", "# Ruby Journal\n- [ ] DeepQuartz plan");
+    let second_note = make("two", "River walk");
+    let trashed = make("trash", "DeepQuartz old draft");
+    command(&handle, "entity.trash", json!({"ids":[trashed]}), "remove");
+    let picker = open(&handle, &format!("person-link/linked/{DOC}"), false);
+    let check_pair = |drawn: String| {
+        assert!(
+            drawn.contains("snippet=\"DeepQuartz plan\"")
+                && drawn.contains("snippet=\"River walk\""),
+            "{drawn}"
+        );
+        assert!(
+            !drawn.contains("old draft") && !drawn.contains(&format!("#pick/{DOC}")),
+            "{drawn}"
+        );
+    };
+    check_pair(text(&picker));
+    check_pair(text(&first(change_text(
+        &handle,
+        picker.instance,
+        "field/picker_query",
+        "Ruby",
+    ))));
+    let narrowed = first(change_text(
+        &handle,
+        picker.instance,
+        "field/picker_query",
+        "DeepQuart",
+    ));
+    let drawn = text(&narrowed);
+    assert!(drawn.contains(&format!("#pick/{first_note}")), "{drawn}");
+    assert!(
+        !drawn.contains(&format!("#pick/{second_note}")) && !drawn.contains("old draft"),
+        "{drawn}"
+    );
+    tap(&handle, narrowed.instance, &format!("pick/{first_note}"));
+    let linked = reader(&handle)
+        .run(&entity_reads::LINKED, &Args::new().text("id", DOC))
+        .expect("links");
+    assert_eq!(linked.rows, [first_note]);
+}

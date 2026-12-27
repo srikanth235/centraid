@@ -1117,3 +1117,34 @@ fn background_worker_reads_a_protected_vault_and_its_index() {
     };
     assert!(result.unwrap().page.rows.iter().any(|t| t.id == id));
 }
+
+#[test]
+fn only_the_link_picker_searches_live_note_text() {
+    let f = Fixture::new();
+    let id = f.note("Ruby Journal", "DeepQuartz");
+    let other = f.note("Ruby Journal", "Café");
+    let links = |query: &str| f.search(&SearchRequest::link_picker(query, 20));
+    for query in ["R", "Ruby Jour", "Jour"] {
+        assert_eq!(links(query).len(), 2);
+    }
+    for query in ["DeepQuartz", "deepqu", "Ruby DeepQuartz", "quartz"] {
+        let found = links(query);
+        assert_eq!(found.len(), 1, "{query}");
+        assert_eq!(found[0].id, id);
+        assert!(f.search(&SearchRequest::mentions(query, 8)).is_empty());
+    }
+    assert_eq!(links("cafe")[0].id, other);
+    f.edit(&id, "Turquoise");
+    assert!(links("DeepQuartz").is_empty());
+    assert_eq!(links("turq")[0].id, id);
+    Connection::open(f.vault.path())
+        .expect("writer")
+        .execute(
+            "INSERT INTO search_owed(n) SELECT n FROM entity WHERE id=?1",
+            [centraid_vault::id::parse_id_bytes(&id).expect("note id")],
+        )
+        .expect("pending");
+    for query in ["", "R", "Ruby", "turq"] {
+        assert!(links(query).iter().all(|row| row.id != id));
+    }
+}

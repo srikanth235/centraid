@@ -541,7 +541,7 @@ fn link_span(body: &str, title: &str) -> Option<(u32, u32)> {
 
 /// The first line of the body that is not the title, as plain words: list, checklist, quote
 /// and heading marks dropped, a `[[link]]` as its words.
-fn snippet_of(head: &str, title: &str, markdown: bool) -> String {
+pub(super) fn snippet_of(head: &str, title: &str, markdown: bool) -> String {
     head.lines()
         .map(|line| {
             let mut line = line.trim();

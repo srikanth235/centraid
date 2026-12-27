@@ -955,6 +955,15 @@ impl<'a> SqliteDoor<'a> {
     }
 
     pub fn mentions(&self, query: &str, limit: usize) -> Result<Vec<Target>, SearchError> {
+        self.picker(query, limit, false)
+    }
+
+    fn picker(&self, query: &str, limit: usize, links: bool) -> Result<Vec<Target>, SearchError> {
+        let live = if links {
+            "AND EXISTS (SELECT 1 FROM main.entity x WHERE x.n=e.rowid AND x.deleted_at IS NULL AND x.archived_at IS NULL)"
+        } else {
+            ""
+        };
         let kinds: Vec<_> = SEARCHABLE
             .iter()
             .filter(|k| matches!(k, Kind::Person | Kind::Note | Kind::Event))
@@ -969,13 +978,15 @@ impl<'a> SqliteDoor<'a> {
             let (predicate, order) = if initial {
                 parameters.push(format!("{}*", tokens[0]).into());
                 ("AND folded_title GLOB ?2", "folded_title, kind, rowid")
+            } else if links {
+                ("", "touched_at DESC, rowid DESC")
             } else {
                 ("", "(kind = 'person') DESC, touched_at DESC, rowid DESC")
             };
             let sql = format!(
-                "SELECT id,kind,display_title,summary_json FROM search_entry
-                WHERE flags & 32 != 0 AND kind!='locker_item' {predicate}
-                  AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=search_entry.rowid)
+                "SELECT id,kind,display_title,summary_json FROM search_entry e
+                WHERE flags & 32 != 0 AND kind!='locker_item' {predicate} {live}
+                  AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid)
                 ORDER BY {order} LIMIT ?1"
             );
             let mut statement = self.connection.prepare_cached(&sql).map_err(sqlite)?;
@@ -999,11 +1010,25 @@ impl<'a> SqliteDoor<'a> {
                 .map_err(sqlite);
         }
         let request = SearchRequest::across(kinds, query, limit);
-        let expr = format!(
-            "{{scope}}:s_mentionable AND {{title facets}}:({})",
-            match_expression(query)?
+        let words = match_expression(query)?;
+        let fields = if links {
+            format!(
+                "({{title facets}}:({words}) OR ({{scope}}:k_note AND {{title facets body}}:({words})))"
+            )
+        } else {
+            format!("{{title facets}}:({words})")
+        };
+        let expr = format!("{{scope}}:s_mentionable AND {fields}");
+        let body = if links { "''" } else { "e.body_text" };
+        let sql = format!(
+            "SELECT e.rowid,e.id,e.kind,e.display_title,e.facets,{body},e.context_text,
+                    e.summary_json,e.sort_at,e.flags,search.rank
+             FROM search JOIN search_entry e ON e.rowid=search.rowid
+             WHERE search MATCH ?1 {live}
+               AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid)
+             ORDER BY rank LIMIT ?2"
         );
-        let mut s=self.connection.prepare_cached("SELECT e.rowid,e.id,e.kind,e.display_title,e.facets,e.body_text,e.context_text,e.summary_json,e.sort_at,e.flags,search.rank FROM search JOIN search_entry e ON e.rowid=search.rowid WHERE search MATCH ?1 AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid) ORDER BY rank LIMIT ?2").map_err(sqlite)?;
+        let mut s = self.connection.prepare_cached(&sql).map_err(sqlite)?;
         let rows = s
             .query_map(params![expr, IDENTITY_ROWS as i64], |r| {
                 Ok(Candidate {
@@ -1040,10 +1065,17 @@ impl Search for SqliteDoor<'_> {
         request: &SearchRequest,
     ) -> Result<Answer, SearchError> {
         self.stats.set(QueryStats::default());
-        if request.mode == crate::SearchMode::Mention {
+        if matches!(
+            request.mode,
+            crate::SearchMode::Mention | crate::SearchMode::LinkPicker
+        ) {
             return Ok(Answer::Data {
                 page: Page {
-                    rows: self.mentions(&request.query, request.page.limit)?,
+                    rows: self.picker(
+                        &request.query,
+                        request.page.limit,
+                        request.mode == crate::SearchMode::LinkPicker,
+                    )?,
                     next: None,
                 },
                 window: request.page.limit.min(8),
