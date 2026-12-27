@@ -90,13 +90,22 @@ struct RoomHostView: View {
 
 struct EdgeSwipeHome: View {
     @Environment(\.layoutDirection) private var direction
-    let home: () -> Void
+    let navigate: () -> Void
     static let width: CGFloat = 16
 
     static func selector(in room: Centraid_Core_V1_Room) -> String? {
         guard room.kind == .appPlace, room.hasBand, !room.band.homeSelectorID.isEmpty,
               !room.header.hasBack, !room.search.open, !room.selection.on else { return nil }
         return room.band.homeSelectorID
+    }
+
+    /// RoomStore changes the top room in place. UIKit's pop gesture only
+    /// handles destinations on the separate NavigationStack.
+    static func navigationSelector(in room: Centraid_Core_V1_Room, active: Bool) -> String? {
+        guard active, !room.header.hasLockup, !room.search.open, !room.selection.on else { return nil }
+        guard room.kind == .pushedPage else { return selector(in: room) }
+        guard case .ready? = room.state, room.header.hasBack, !room.header.back.selectorID.isEmpty else { return nil }
+        return room.header.back.selectorID
     }
 
     static func accepts(_ drag: CGSize, rightToLeft: Bool) -> Bool {
@@ -110,10 +119,9 @@ struct EdgeSwipeHome: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 24).onEnded { drag in
-                    if Self.accepts(drag.translation, rightToLeft: direction == .rightToLeft) { home() }
+                    if Self.accepts(drag.translation, rightToLeft: direction == .rightToLeft) { navigate() }
                 }
             )
-            .accessibilityLabel(KitWords.BAND_HOME)
             .accessibilityHidden(true)
     }
 }
@@ -434,7 +442,9 @@ struct RoomView: View {
     private func standardRoom(largeLeadingTitle: Bool, readable: Bool) -> some View {
         // A persistent notice gets its own row so every Home tile can still scroll into reach.
         let homeNotice = room.kind == .home && isFront && store.notice != nil
-        let homeSwipe = !isOverlay && !covered && !ownsChrome ? EdgeSwipeHome.selector(in: room) : nil
+        let edgeSwipe = EdgeSwipeHome.navigationSelector(
+            in: room, active: isFront && !isOverlay && !covered && !ownsChrome && !moreMenuPresented
+        )
         return VStack(spacing: 0) {
             if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, !largeRootTitleInContent,
                !room.header.subtitle.isEmpty || room.header.hasLead {
@@ -475,10 +485,10 @@ struct RoomView: View {
         .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))
         .background(Surface.page.ignoresSafeArea())
         .background(alignment: .top) { roundHeroWash }
-        .environment(\.reservedLeadingSwipe, homeSwipe == nil ? 0 : EdgeSwipeHome.width)
+        .environment(\.reservedLeadingSwipe, edgeSwipe == nil ? 0 : EdgeSwipeHome.width)
         .overlay(alignment: .leading) {
             chatDrawerEdge
-            if let selector = homeSwipe {
+            if let selector = edgeSwipe {
                 EdgeSwipeHome { callbacks.tap(selector) }
             }
         }
