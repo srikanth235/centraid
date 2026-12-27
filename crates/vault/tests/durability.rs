@@ -266,6 +266,34 @@ fn page_count(vault: &Vault) -> i64 {
 }
 
 #[test]
+fn a_note_save_preserves_disk_full_when_sqlite_already_rolled_back() {
+    let scratch = common::Scratch::durable_founded("note-full").expect("founded vault");
+    let vault = &scratch.vault;
+    let registry = Registry::with_system_commands().expect("commands");
+    let owner = Principal::owner("phone");
+    let title = "Trip planning";
+    let save = VaultCommand::new(
+        "note.create",
+        json!({ "title": title, "body": "Travel plans. ".repeat(4096) }),
+    );
+    let copies = || {
+        vault
+            .read(|db| Ok(centraid_vault::testdoor::live_entities_titled(db, title)))
+            .expect("count notes")
+    };
+    cap_pages(vault, page_count(vault));
+    let error = vault
+        .execute(&registry, &owner, &save)
+        .expect_err("the note needs more pages");
+    assert!(error.is_disk_full(), "{error}");
+    assert_eq!(copies(), 0);
+    cap_pages(vault, 1_073_741_823);
+    let saved = vault.execute(&registry, &owner, &save).expect("retry");
+    assert_eq!(saved.status, CommandStatus::Executed);
+    assert_eq!(copies(), 1);
+}
+
+#[test]
 fn a_full_disk_at_the_log_insert_rolls_the_whole_commit_back() {
     let scratch = common::Scratch::durable_founded("diskfull").expect("a vault is founded");
     cap_pages(&scratch.vault, page_count(&scratch.vault) + 1);

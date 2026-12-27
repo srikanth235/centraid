@@ -662,7 +662,11 @@ impl Vault {
                 })
             }
             Err(error) => {
-                let rollback = self.connection().execute_batch("ROLLBACK");
+                let rollback = if self.connection().is_autocommit() {
+                    Ok(())
+                } else {
+                    self.connection().execute_batch("ROLLBACK")
+                };
                 // A ROLLBACK REPORTS NOTHING. The hook fired for every row the
                 // body wrote and none of those rows exists any more, so the
                 // census is dropped rather than returned.
