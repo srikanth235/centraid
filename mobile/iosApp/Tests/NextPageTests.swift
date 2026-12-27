@@ -34,6 +34,23 @@ final class NextPageTests: XCTestCase {
         (view as? UIScrollView) ?? view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first
     }
 
+    func testTextResizingRevealsTheInlineReminderDraft() {
+        var form = Centraid_Core_V1_RoomForm()
+        var field = Centraid_Core_V1_RoomField()
+        field.infoSelectorID = "capture/details"
+        field.text = Centraid_Core_V1_RoomText()
+        form.fields = [field]
+        let content = RoomFormBlock(form: form, callbacks: callbacks)
+            .environment(\.roomReveal, RoomReveal { [weak self] in self?.asked.append($0) })
+        let (window, _) = host(content)
+        defer { window.isHidden = true }
+        settle()
+        asked.removeAll()
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        settle()
+        XCTAssertTrue(asked.contains("capture-row"))
+    }
+
     func testAStandaloneConfirmScrollsOnlyInsideItsOwnSheet() throws {
         var block = Centraid_Core_V1_RoomBlock()
         block.confirm.title = "Discard changes?"

@@ -24,6 +24,7 @@ struct RoomFormBlock: View {
                 ForEach(Array(form.fields.enumerated()), id: \.offset) { index, _ in line(index) }
             }
             .id("capture-row")
+            .onChange(of: dynamicTypeSize) { _, _ in reveal?.show("capture-row") }
             .onChange(of: pageHeight) { was, now in
                 if now < was { reveal?.show("capture-row") }
             }

@@ -1368,7 +1368,8 @@ private struct PhotoViewerView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
-            .bandGround(Capsule(), solid: "bgElev")
+            // The corner stays shallow enough for the top line when the date wraps.
+            .bandGround(RoundedRectangle(cornerRadius: 24, style: .continuous), solid: "bgElev")
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("photo-viewer-date")
             Spacer(minLength: 0)
