@@ -113,11 +113,11 @@ pub trait Filer {
     /// The command's refusal in words.
     fn command(&self, name: &str, input: &Value, invoke_key: &str) -> Result<Value, String>;
 
-    /// Stage `path`'s bytes and answer their content hash.
+    /// Stage `path`'s bytes and answer their content hash and measured size.
     ///
     /// # Errors
     /// The stage door's refusal in words.
-    fn stage(&self, path: &Path, media_type: &str) -> Result<String, String>;
+    fn stage(&self, path: &Path, media_type: &str) -> Result<(String, u64), String>;
 
     /// Whether an entity with `id` exists, trashed or not.
     ///
@@ -347,20 +347,19 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
             let raw = read_text_payload(&payload)?;
             let body = raw.trim();
             let title = title_of(body, crate::words::share_in_title_shared());
-            let text = if body.starts_with('#') || manifest.kind == Type::Url {
-                body.to_owned()
-            } else {
-                format!("# {title}\n\n{body}")
-            };
-            filer.command(
+            let text = format!("---\ntitle: {}\n---\n{body}", json!(title));
+            let result = filer.command(
                 "note.import",
                 &json!({
-                    "files": [{ "path": format!("{title}.md"), "text": text }],
+                    "files": [{ "path": format!("share-{}.md", item.uuid), "text": text }],
                     "arrived_via": "share",
                     "arrived_label": if manifest.from_app.is_empty() { named } else { manifest.from_app.clone() },
                 }),
                 &key,
             )?;
+            if result["ignored"].as_u64().is_some_and(|n| n > 0) {
+                return Err(crate::words::share_in_kept().to_owned());
+            }
         }
         Route::Photo | Route::Document => {
             let media = media_type(manifest);
@@ -370,9 +369,10 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
             {
                 return Ok(());
             }
-            let blob = filer.stage(&payload, &media)?;
+            let (blob, size) = filer.stage(&payload, &media)?;
             let mut input = json!({
                 "blob": blob,
+                "size": size,
                 "media_type": media,
                 "arrived_via": "share",
                 "arrived_label": named,
@@ -834,13 +834,17 @@ pub struct CoreFiler<'a> {
 
 impl Filer for CoreFiler<'_> {
     fn command(&self, name: &str, input: &Value, invoke_key: &str) -> Result<Value, String> {
-        self.handle
+        let outcome = self
+            .handle
             .command(name, input, invoke_key)
-            .map(|outcome| outcome.output)
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        if outcome.status != centraid_vault::CommandStatus::Executed {
+            return Err(crate::words::share_in_kept().to_owned());
+        }
+        Ok(outcome.output)
     }
 
-    fn stage(&self, path: &Path, media_type: &str) -> Result<String, String> {
+    fn stage(&self, path: &Path, media_type: &str) -> Result<(String, u64), String> {
         use centraid_api_proto::core_v1 as wire;
         use std::io::Read as _;
         let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
@@ -893,7 +897,9 @@ impl Filer for CoreFiler<'_> {
                 staging_id: begun.staging_id.clone(),
             }))?)?;
             match ended.kind {
-                Some(wire::stage_response::Kind::Handle(handle)) => Ok(handle.content_hash),
+                Some(wire::stage_response::Kind::Handle(handle)) => {
+                    Ok((handle.content_hash, handle.byte_size))
+                }
                 _ => Err("the stage door did not end".to_owned()),
             }
         };

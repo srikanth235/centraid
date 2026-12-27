@@ -1,6 +1,5 @@
 //! The device store (app-plane §10): the key registry, drafts, the deep link and the share-in
-//! inbox. The inbox drains against a recording filer, so its mapping and idempotence are the
-//! drain's own and no vault is needed.
+//! inbox. Exercise the route mapping and the actual writes to a newly founded vault.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -314,11 +313,11 @@ impl Filer for Recorder {
         Ok(json!({}))
     }
 
-    fn stage(&self, path: &Path, media_type: &str) -> Result<String, String> {
+    fn stage(&self, path: &Path, media_type: &str) -> Result<(String, u64), String> {
         self.staged.lock().unwrap().push(media_type.to_owned());
-        Ok(format!(
-            "hash-of-{}",
-            path.file_name().unwrap().to_string_lossy()
+        Ok((
+            format!("hash-of-{}", path.file_name().unwrap().to_string_lossy()),
+            path.metadata().unwrap().len(),
         ))
     }
 
@@ -477,12 +476,12 @@ fn each_inbox_item_is_filed_through_the_mapping_with_its_arrival() {
     assert_eq!(commands[5].1["events"].as_array().unwrap().len(), 1);
     assert_eq!(commands[5].1["events"][0]["uid"], "party-1");
     assert_eq!(commands[5].1["events"][0]["sequence"], "2");
-    assert!(
-        commands[0].1["files"][0]["text"]
-            .as_str()
-            .unwrap()
-            .starts_with("# Buy flour")
+    assert_eq!(
+        commands[0].1["files"][0]["text"],
+        "---\ntitle: \"Buy flour\"\n---\nBuy flour\nand eggs"
     );
+    assert_eq!(commands[1].1["size"], 9);
+    assert_eq!(commands[2].1["size"], 4);
     drop(commands);
 
     assert!(!inbox.join(U1).exists() && !inbox.join(U2).exists());
@@ -598,4 +597,121 @@ fn drained_ledger_writes_v1_and_preserves_unreadable_ledgers_and_pending_shares(
     }
     std::fs::write(inbox.join("drained.json"), ledger.to_string()).unwrap();
     assert_eq!(drain(inbox, &filer).filed(), 1);
+}
+
+#[test]
+fn a_real_inbox_drains_to_the_right_apps_once() {
+    use centraid_api_proto::core_v1 as wire;
+    let temp = tempfile::tempdir().expect("temporary phone");
+    let phone = crate::common::phone(&temp.path().join("data"));
+    let dir = temp.path().join("inbox");
+    let inbox = &dir;
+    let drain = || {
+        let response = crate::common::ask(
+            &phone,
+            wire::request::Kind::ShareIn(wire::ShareInRequest {
+                inbox_dir: inbox.display().to_string(),
+            }),
+        );
+        let wire::response::Kind::ShareIn(report) = response else {
+            panic!("share report")
+        };
+        report.items
+    };
+    share(inbox, U1, "text", "text/plain", "", 1, b"Pie for Friday");
+    share(
+        inbox,
+        U2,
+        "file",
+        "image/png",
+        "lake.png",
+        2,
+        include_bytes!("../../../../assets/assist/bundle-health/blue.png"),
+    );
+    share(
+        inbox,
+        U3,
+        "file",
+        "application/pdf",
+        "Read me.pdf",
+        3,
+        b"%PDF-1.4\n%%EOF",
+    );
+    share(
+        inbox,
+        "0192f0a0-0000-7000-8000-000000000004",
+        "url",
+        "text/plain",
+        "",
+        4,
+        b"https://example.invalid/a/path?one=two",
+    );
+    share(
+        inbox,
+        "0192f0a0-0000-7000-8000-000000000005",
+        "text",
+        "text/plain",
+        "",
+        5,
+        b"Pie for Friday\nDifferent filling",
+    );
+    share(
+        inbox,
+        "0192f0a0-0000-7000-8000-000000000006",
+        "text",
+        "text/plain",
+        "",
+        6,
+        &vec![b'a'; 70 * 1024],
+    );
+    share(
+        inbox,
+        "0192f0a0-0000-7000-8000-000000000007",
+        "file",
+        "audio/wav",
+        "bad.png",
+        7,
+        b"wrong media",
+    );
+    let items = drain();
+    let counts: (i64, i64, i64, i64, i64, i64) = phone
+        .with_vault(|vault| {
+            Ok(vault.read(|c| {
+                Ok(c.query_row(
+                    "SELECT (SELECT count(*) FROM note),
+                            (SELECT count(*) FROM photo),
+                            (SELECT count(*) FROM document),
+                            (SELECT count(*) FROM entity WHERE kind = 'notebook'),
+                            (SELECT count(*) FROM entity WHERE title = 'Pie for Friday'),
+                            (SELECT count(*) FROM entity WHERE title = 'https://example.invalid/a/path?one=two')",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                            row.get(5)?,
+                        ))
+                    },
+                )?)
+            })?)
+        })
+        .expect("filed counts");
+    assert_eq!(counts, (3, 1, 1, 0, 2, 1), "{items:?}");
+    assert_eq!(items.len(), 7);
+    assert!(
+        items[..5]
+            .iter()
+            .all(|i| i.fate == wire::ShareInFate::Filed as i32),
+        "{items:?}"
+    );
+    for retry in [&items[5..], drain().as_slice()] {
+        assert_eq!(retry.len(), 2);
+        for item in retry {
+            assert_eq!(item.fate, wire::ShareInFate::Kept as i32);
+            assert!(inbox.join(&item.uuid).join("payload").exists());
+        }
+    }
 }
