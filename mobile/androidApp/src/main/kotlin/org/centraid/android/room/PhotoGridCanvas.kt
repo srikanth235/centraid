@@ -1216,6 +1216,7 @@ private fun PhotoViewerCanvas(
                         }
                     }
                 }
+                .messageAnchor()
                 .testTag("photo-viewer-stage"),
             contentAlignment = Alignment.Center,
         ) {

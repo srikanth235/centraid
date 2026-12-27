@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -89,6 +90,7 @@ import org.centraid.android.kit.rememberReducedMotion
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
@@ -367,6 +369,9 @@ private fun RoomStandardLayout(
     var captureHeightPx by remember(room.key) { mutableIntStateOf(0) }
     var messageHeightPx by remember(room.key) { mutableIntStateOf(0) }
     val toolbarHeight = remember(room.key) { mutableIntStateOf(0) }
+    val preview = readyBlocks.firstOrNull()
+    val hasPreview = preview?.photo_grid?.viewer != null || preview?.photo_crop?.slider_only == false
+    val messageAnchor = if (hasPreview) remember(room.key) { CanvasMessageAnchor() } else null
     val density = LocalDensity.current
     val canvasFoot = if (hasBar && readyBlocks.any { it.calendar_grid != null && fillsPage(it) }) {
         with(density) { footerHeightPx.toDp() } + FOOT_REST
@@ -449,6 +454,7 @@ private fun RoomStandardLayout(
     val statusTop = WindowInsets.statusBars.getTop(density).toFloat()
     val wash = washTone.tint ?: washTone.wash(centraidDark())
     CompositionLocalProvider(
+        LocalMessageAnchor provides messageAnchor,
         LocalPhotoScrollAway provides photoAway,
         LocalPhotoScrollDate provides photoDate,
         LocalHeaderGround provides when {
@@ -517,6 +523,7 @@ private fun RoomStandardLayout(
                 .weight(1f)
                 .fillMaxWidth()
                 .nestedScroll(pull)
+                .then(if (messageAnchor == null) Modifier else Modifier.onGloballyPositioned(messageAnchor::placePage))
                 .then(if (fullWidthCanvas) Modifier else Modifier.readableColumn()),
         ) {
             when {
@@ -720,6 +727,7 @@ private fun RoomStandardLayout(
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
+                    .then(if (messageAnchor == null) Modifier else Modifier.offset { messageAnchor.offset(footerHeightPx, messageHeightPx) })
                     .padding(bottom = with(density) { (footerHeightPx + toolbarHeight.intValue).toDp() } + overToolbar)
                     .onSizeChanged { messageHeightPx = it.height },
             ) { RoomMessage(room, onTap) }

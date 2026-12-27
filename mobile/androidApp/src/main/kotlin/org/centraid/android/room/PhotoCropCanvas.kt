@@ -200,6 +200,7 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
                         contentDescription = crop.photo?.alt.orEmpty()
                         stateDescription = crop.hint
                     }
+                    .messageAnchor()
                     .testTag(crop.selector_id),
             ) {
                 CropPhoto(crop, aspect, straighten, path, frame, density.density)
