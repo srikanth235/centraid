@@ -276,6 +276,26 @@ fn a_refused_autosave_keeps_the_draft_on_retry_back_and_dismiss() {
 }
 
 #[test]
+fn a_discarded_draft_on_a_directly_opened_reminder_leaves_for_reminders() {
+    let p = Page::new();
+    let shown = open(&p.h, &format!("reminders/task/{}", p.id));
+    let typed = p.type_in(&shown, notes(&shown), 1, "Local draft");
+    command(
+        &p.h,
+        "task.edit",
+        json!({"id":p.id,"description":"Newer words"}),
+        "outside",
+    );
+    let refused = p.send(&typed, tap(&notes(&typed).autosave_selector_id));
+    assert!(status_of(&refused).expect("refusal").refused);
+    let question = p.send(&refused, tap("back"));
+    let list = p.send(&question, tap("confirm/yes"));
+    assert_eq!(key_of(&list), "reminders");
+    assert_eq!(p.task().description.as_deref(), Some("Newer words"));
+    assert_eq!(p.revision(), 1);
+}
+
+#[test]
 fn picking_a_mention_in_saved_reminder_notes_keeps_the_actual_note_link() {
     let p = Page::new();
     let id = command(

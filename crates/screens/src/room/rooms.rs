@@ -1220,7 +1220,8 @@ impl Rooms {
                 entry.last.as_ref().is_some_and(|room| {
                     room.kind() == wire::RoomKind::PushedPage
                         || (room.kind() == wire::RoomKind::Sheet
-                            && entry.screen.leaves_for_app_page())
+                            // A confirmed discard leaves the question as the last frame.
+                            && (entry.screen.leaves_for_app_page() || entry.ui.inline.refused()))
                 })
             })
             .and_then(|entry| app_first_page(&entry.screen.key()))
