@@ -962,8 +962,11 @@ final class RoomStore: ObservableObject {
     }
 
     static func shareInNotice(_ items: [Centraid_Core_V1_ShareInItem]) -> String? {
-        let kept = items.filter { $0.fate == .kept }
-        let details = kept.map(\.detail).filter { !$0.isEmpty }
+        var seen = Set<String>()
+        let details = items.compactMap { item -> String? in
+            guard item.fate == .kept, !item.detail.isEmpty, seen.insert(item.detail).inserted else { return nil }
+            return item.detail
+        }
         return details.isEmpty ? nil : details.joined(separator: "\n")
     }
 

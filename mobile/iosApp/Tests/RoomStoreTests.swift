@@ -1167,7 +1167,9 @@ final class RoomStoreTests: XCTestCase {
         let filed = Centraid_Core_V1_ShareInItem.with { $0.fate = .filed; $0.detail = "note" }
         let kept = Centraid_Core_V1_ShareInItem.with { $0.fate = .kept; $0.detail = "unsupported type" }
         let emptyKept = Centraid_Core_V1_ShareInItem.with { $0.fate = .kept }
+        let badFile = Centraid_Core_V1_ShareInItem.with { $0.fate = .kept; $0.detail = "unreadable file" }
         XCTAssertEqual(RoomStore.shareInNotice([filed, kept, emptyKept]), "unsupported type")
+        XCTAssertEqual(RoomStore.shareInNotice([kept, kept, badFile, kept]), "unsupported type\nunreadable file")
         XCTAssertNil(RoomStore.shareInNotice([filed, emptyKept]))
         XCTAssertNil(RoomStore.shareInNotice([filed]))
     }
