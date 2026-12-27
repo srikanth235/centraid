@@ -431,7 +431,7 @@ fn a_reading_is_added_edited_trashed_restored_and_deleted_forever() {
     w.ok("entity.trash", json!({"id": id}));
     assert!(
         w.refused("reading.edit", json!({"id": id, "value": 1}))
-            .contains("Restore “” from Trash first.")
+            .contains("Restore this reading from Trash first.")
     );
     w.ok("entity.restore", json!({"id": id}));
     w.ok("entity.trash", json!({"id": id}));

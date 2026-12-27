@@ -96,12 +96,23 @@ pub(crate) fn lookup_live(
     connection: &Connection,
     id: &str,
 ) -> Result<std::result::Result<Found, String>> {
-    Ok(lookup(connection, id)?.and_then(|found| {
-        if found.deleted_at.is_some() {
-            Err(format!("Restore “{}” from Trash first.", found.title))
-        } else {
-            Ok(found)
-        }
+    let found = match lookup(connection, id)? {
+        Ok(found) if found.deleted_at.is_some() => found,
+        other => return Ok(other),
+    };
+    let title = if found.kind == Kind::Note && found.title.trim().is_empty() {
+        connection.query_row(
+            "SELECT sort_title FROM note WHERE id = ?1",
+            [crate::id::parse_id_bytes(id)?],
+            |row| row.get(0),
+        )?
+    } else {
+        found.title
+    };
+    Ok(Err(if title.trim().is_empty() {
+        format!("Restore this {} from Trash first.", found.kind.noun())
+    } else {
+        format!("Restore “{title}” from Trash first.")
     }))
 }
 
@@ -1579,6 +1590,25 @@ fn empty_trash_cursor(at: i64, n: i64, deferred: bool) -> String {
     format!("{at}\u{1f}{n}\u{1f}{}", u8::from(deferred))
 }
 
+// A capture trashed with its owner belongs to that owner's Trash. An independently
+// trashed file can also go with its owner, because a purge removes everything still homed there.
+macro_rules! in_trash_scope {
+    ($kinds:literal) => {
+        concat!(
+            "((e.kind IN (", $kinds, ") AND (e.trashed_by IS NULL OR e.kind NOT IN ('document', 'photo') OR e.parent_kind = 'folder')) \
+              OR (e.kind IN ('document', 'photo') AND e.parent_kind IN (", $kinds, ") \
+                  AND EXISTS (SELECT 1 FROM entity h WHERE h.id = e.parent_id AND h.deleted_at IS NOT NULL)))"
+        )
+    };
+}
+
+pub const TRASH_COUNT_SQL: &str = concat!(
+    "SELECT coalesce(sum(1 + CASE WHEN e.kind = 'person' THEN \
+         (SELECT count(*) FROM reading r WHERE r.person_id = e.id) ELSE 0 END), 0) AS count \
+     FROM entity e INDEXED BY entity_trashed WHERE e.deleted_at IS NOT NULL AND ",
+    in_trash_scope!(":first, :second, :third")
+);
+
 fn trash_candidates(
     connection: &Connection,
     due_by: Option<i64>,
@@ -1599,10 +1629,12 @@ fn trash_candidates(
     };
     let mut select = format!("SELECT e.id, {time}, e.n FROM entity e WHERE {eligible}");
     if !kinds.is_empty() {
-        let marks = std::iter::repeat_n("?", kinds.len())
+        let marks = (1..=kinds.len())
+            .map(|i| format!("?{}", binds.len() + i))
             .collect::<Vec<_>>()
             .join(",");
-        select.push_str(&format!(" AND e.kind IN ({marks})"));
+        select.push_str(" AND ");
+        select.push_str(&format!(in_trash_scope!("{marks}"), marks = marks));
         binds.extend(kinds.iter().cloned().map(Value::Text));
     }
     let read = |seek: &str, cursor: &[i64], take: i64| -> Result<Vec<_>> {

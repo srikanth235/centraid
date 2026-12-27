@@ -345,7 +345,7 @@ fn a_note_is_refused_in_what_is_not_a_notebook_and_a_bad_edit_is_refused_in_a_se
     w.ok("entity.trash", json!({ "id": a_note }));
     assert!(
         w.refused("note.edit", json!({ "id": a_note, "body": "y" }))
-            .contains("Restore “” from Trash first.")
+            .contains("Restore “x” from Trash first.")
     );
     assert_eq!(
         w.one::<String>("SELECT body FROM note WHERE id = ?1", &[&a_note]),

@@ -40,16 +40,14 @@ pub const TRASH_COUNT: Read<i64> = read(
     ReadDecl {
         name: "shared.trash_count",
         shape: Shape::Aggregate,
-        sql: "SELECT count(*) AS count FROM entity INDEXED BY entity_trashed \
-              WHERE deleted_at IS NOT NULL \
-                AND kind IN (:first, :second, :third)",
+        sql: centraid_vault::commands::entity::TRASH_COUNT_SQL,
         params: &[
             param("first", ParamTy::Text),
             param("second", ParamTy::Text),
             param("third", ParamTy::Text),
         ],
         reads: &["entity"],
-        across: &[],
+        across: &["reading"],
         bound: 1,
         cursor: &[],
     },

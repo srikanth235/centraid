@@ -129,6 +129,55 @@ fn the_same_bytes_in_the_library_and_in_an_item_are_two_photographs() {
 }
 
 #[test]
+fn emptying_photos_preserves_a_notes_capture_even_when_both_use_the_same_bytes() {
+    let w = world("homed_empty_library");
+    let note = w.note("Lunch");
+    let filed = receipt(&w, "same", &note);
+    let hash = bytes(&w, "same");
+    let library = w.ok(
+        "photo.add",
+        json!({ "blob": hash, "media_type": "image/jpeg" }),
+    );
+    let store = w.vault().blobs().expect("a content store");
+    w.ok("entity.trash", json!({ "ids": [note, library["id"]] }));
+    let emptied = w.ok("entity.empty_trash", json!({ "kind": "photo" }));
+    assert_eq!(emptied["purged"], 1);
+    assert!(store.has(&hash).expect("the note still names the bytes"));
+    w.ok("entity.restore", json!({ "id": note }));
+    assert_eq!(parent_of(&w, &filed).as_deref(), Some(note.as_str()));
+    assert_eq!(
+        w.one::<Option<String>>("SELECT deleted_at FROM entity WHERE id = ?1", &[&filed]),
+        None
+    );
+
+    w.ok("entity.trash", json!({ "id": note }));
+    let emptied = w.ok("entity.empty_trash", json!({ "kind": "note" }));
+    assert_eq!(emptied["purged"], 2);
+    assert!(!store.has(&hash).expect("the last reference is gone"));
+}
+
+#[test]
+fn a_limited_expiry_pass_reaches_a_capture_only_in_its_owners_scope() {
+    let w = world("homed_empty_bounded");
+    let note = w.note("Lunch");
+    receipt(&w, "bill", &note);
+    w.ok("entity.trash", json!({ "id": note }));
+    w.scratch.clock.advance_days(29);
+    w.note("Later");
+    w.scratch.clock.advance_days(2);
+    let mut request = json!({ "kind": "photo", "limit": 1, "due_only": true });
+    assert_eq!(w.ok("entity.empty_trash", request.clone())["purged"], 0);
+    request["kind"] = json!("note");
+    let first = w.ok("entity.empty_trash", request.clone());
+    assert_eq!(first["purged"], 1);
+    assert_eq!(first["more"], true);
+    request["after"] = first["next"].clone();
+    let last = w.ok("entity.empty_trash", request);
+    assert_eq!(last["purged"], 1);
+    assert_eq!(last["more"], false);
+}
+
+#[test]
 fn a_capture_is_never_filed_in_a_locker_item_a_reading_or_a_folder_and_an_item_at_once() {
     let w = world("homed_refused");
     let locker = w.bare(Kind::LockerItem, "Passport", None);

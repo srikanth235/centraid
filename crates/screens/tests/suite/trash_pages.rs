@@ -506,6 +506,61 @@ fn a_holder_says_what_it_is_and_what_went_with_it() {
 }
 
 #[test]
+fn empty_trash_counts_a_contacts_file_with_the_person_and_leaves_it_out_of_docs() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let h = phone(dir.path(), "trash-contact-file");
+    let person = seeded(&h, "person.add", json!({"title":"Ada"}), "contact");
+    let file = stage_bytes(&h, "application/pdf", b"attached");
+    seeded(
+        &h,
+        "document.add",
+        json!({"title":"Attached","media_type":"application/pdf","blob":file.content_hash,
+               "size":file.byte_size,"home":person}),
+        "attached",
+    );
+    let other = seeded(&h, "document.create_text", json!({"title":"Solo"}), "solo");
+    trashed(&h, &person);
+    trashed(&h, &other);
+
+    for (app, warning, receipt) in [
+        ("docs", "1 item is deleted.", "1 item deleted"),
+        ("people", "2 items are deleted.", "2 items deleted"),
+    ] {
+        let page = open(&h, &format!("{app}/trash"), true);
+        let prompt = last(send(&h, &page, tap("trash/empty")));
+        let drawn = rendered(&prompt);
+        assert!(drawn.contains(warning), "{drawn}");
+        let after = last(send(&h, &prompt, tap("confirm/yes")));
+        let room = after.room.expect("the list");
+        assert_eq!(room.status_line.expect("receipt").sentence, receipt);
+    }
+}
+
+#[test]
+fn empty_people_trash_counts_readings_deleted_with_the_person() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let h = phone(dir.path(), "trash-contact-reading");
+    let person = seeded(&h, "person.add", json!({"title":"Ada"}), "contact");
+    command(
+        &h,
+        "reading.add",
+        json!({"person_id":person,"metric":"weight_kg","at":"2026-11-26T08:00:00.000Z","value":61.0}),
+        "reading",
+    );
+    trashed(&h, &person);
+    let page = open(&h, "people/trash", true);
+    let prompt = last(send(&h, &page, tap("trash/empty")));
+    let drawn = rendered(&prompt);
+    assert!(drawn.contains("2 items are deleted."), "{drawn}");
+    let after = last(send(&h, &prompt, tap("confirm/yes")));
+    let room = after.room.expect("the list");
+    assert_eq!(
+        room.status_line.expect("receipt").sentence,
+        "2 items deleted"
+    );
+}
+
+#[test]
 fn money_trash_never_promises_to_erase_an_account_with_a_restored_payment() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "trash-restored-payment");
