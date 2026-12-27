@@ -1044,21 +1044,24 @@ private struct PhotoViewerView: View {
                         mediaStage(in: geo.size)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .offset(y: dismissDrag)
-
-                        videoTransport
-
-                        if PhotoGridMath.showsStrip(chromeHidden: chromeHidden, detailsOpen: detailsOpen, slideshow: viewer.slideshow, neighbours: viewer.strip.count) {
-                            PhotoStrip(
-                                items: viewer.strip,
-                                contentPaths: contentPaths,
-                                onPage: emitPage
-                            )
-                            .padding(.bottom, 8)
+                    }
+                    VStack(spacing: 0) {
+                        if !detailsOpen {
+                            videoTransport
+                            if PhotoGridMath.showsStrip(chromeHidden: chromeHidden, detailsOpen: detailsOpen, slideshow: viewer.slideshow, neighbours: viewer.strip.count) {
+                                PhotoStrip(
+                                    items: viewer.strip,
+                                    contentPaths: contentPaths,
+                                    onPage: emitPage
+                                )
+                                .padding(.bottom, 8)
+                            }
+                        }
+                        if !viewer.slideshow, !chromeHidden {
+                            viewerFooter
                         }
                     }
-                    if !viewer.slideshow, !chromeHidden {
-                        viewerFooter
-                    }
+                    .pageToolbar()
                 }
                 .opacity(1 - min(dismissDrag / 600, 0.4))
             }

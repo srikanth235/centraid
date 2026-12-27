@@ -1039,7 +1039,7 @@ struct NoteEditorCanvasView: View {
                     formattingBar
                 }
                 .readableColumn()
-                .background { GeometryReader { Color.clear.preference(key: PageToolbarHeight.self, value: $0.size.height) } }
+                .pageToolbar()
             }
         }
         .overlay(alignment: .topLeading) { suggestionOverlay }

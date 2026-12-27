@@ -788,6 +788,15 @@ struct PageToolbarHeight: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
+extension View {
+    /// Tell the page how much room to keep clear below a status message.
+    func pageToolbar() -> some View {
+        background {
+            GeometryReader { Color.clear.preference(key: PageToolbarHeight.self, value: $0.size.height) }
+        }
+    }
+}
+
 /// One key of the keyboard toolbar: a 17 pt glyph in a 44 pt target.
 struct KitKeyboardKey: View {
     let iconKey: String

@@ -44,6 +44,24 @@ final class NextPageTests: XCTestCase {
         var body: some View { content.dynamicTypeSize(size.value) }
     }
 
+    func testPhotoStatusClearsTheToolbarAndTheStripWhenShown() {
+        for hasStrip in [false, true] {
+            var grid = Centraid_Core_V1_RoomPhotoGrid()
+            grid.viewer.ownsChrome = true
+            grid.viewer.toolbar = [.with { $0.selectorID = "viewer/verb/info" }]
+            if hasStrip {
+                grid.viewer.strip = [.with { $0.current = true }, .with { $0.index = 1 }]
+            }
+            var height: CGFloat = 0
+            let view = PhotoGridCanvasView(grid: grid, callbacks: callbacks)
+                .onPreferenceChange(PageToolbarHeight.self) { height = $0 }
+            let (window, _) = host(view)
+            defer { window.isHidden = true }
+            settle()
+            XCTAssertGreaterThanOrEqual(height, hasStrip ? 116 : 64)
+        }
+    }
+
     func testTextResizingRevealsTheInlineReminderDraft() {
         var form = Centraid_Core_V1_RoomForm()
         var field = Centraid_Core_V1_RoomField()
