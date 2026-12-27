@@ -158,6 +158,9 @@ struct RoomInlineEditor<Label: View>: View {
                 RoomAutosaveRow(autosave: edit.autosave, onTap: onTap, inset: inset)
             }
         }
+        .background {
+            if editing { DismissOnTapOutside(armed: true, onClose: finish) }
+        }
         .task(id: pending) {
             guard let seq = pending else { return }
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
@@ -344,7 +347,7 @@ struct RoomTextField: View {
                 .kitType(rung)
                 .foregroundStyle(quiet ? Surface.meta : Surface.ink)
                 .padding(.horizontal, hasUnit ? 8 : inCard || bare ? 0 : 12)
-                .padding(.vertical, text.row ? 4 : inCard || bare ? 2 : 10)
+                .padding(.vertical, inlineType != nil ? 0 : text.row ? 4 : inCard || bare ? 2 : 10)
                 .frame(minHeight: text.row ? CentraidGeometry.targetMinCoarse : hasUnit ? 36 : inCard || quiet || !infoSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
                 .background {
                     if hasUnit {
@@ -414,7 +417,6 @@ struct RoomTextField: View {
         }
     }
 
-    /// Return adds what was typed and keeps the keyboard up for the next one.
     private func submit() {
         if let onFinish, text.kind != .paragraph {
             isFocused = false
@@ -451,7 +453,7 @@ struct RoomTextField: View {
         switch text.kind {
         case .paragraph:
             TextField("", text: entry, prompt: accessiblePrompt, axis: .vertical)
-                .lineLimit(text.lines > 0 ? Int(text.lines)...Int(text.lines) : text.row || quiet || text.compact ? 1...Int.max : 3...Int.max)
+                .lineLimit(text.lines > 0 ? Int(text.lines)...Int(text.lines) : text.row || quiet || text.compact || inlineType != nil ? 1...Int.max : 3...Int.max)
         case .source:
             TextField("", text: entry, prompt: accessiblePrompt, axis: .vertical)
                 .lineLimit(6...)

@@ -202,12 +202,13 @@ final class FieldTypingTests: XCTestCase {
 
     func testMissingInlineValueDisplaysItsFallbackButStartsTypingEmpty() throws {
         let edit = inline("")
+        var taps = [String]()
         let facts = Centraid_Core_V1_RoomFacts.with {
             $0.inline = true
             $0.facts = [.with { $0.label = "Nickname"; $0.value = "Not set"; $0.edit = edit }]
         }
         var text = ""
-        let window = try host(RoomFactsBlock(facts: facts, onTap: { _ in }) { _, _, value in
+        let window = try host(RoomFactsBlock(facts: facts, onTap: { taps.append($0) }) { _, _, value in
             guard case .text(let next) = value else { return XCTFail("Expected text") }
             text = next
         })
@@ -221,6 +222,12 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertTrue(input.text?.isEmpty == true)
         input.insertText("Jun")
         XCTAssertEqual(text, "Jun")
+        let outside = try drawn { find(DismissOnTapOutside.Host.self, in: window) }
+        XCTAssertFalse(outside.recognizer.cancelsTouchesInView)
+        outside.onClose()
+        input.resignFirstResponder()
+        turn()
+        XCTAssertEqual(taps, [edit.finishSelectorID])
     }
 
     func testInlineFactFlushesBeforeDebounceOnBackgroundOnlyOnce() throws {
