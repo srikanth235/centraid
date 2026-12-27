@@ -1713,18 +1713,18 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             // ancestors stay in the trash while the keyset scan advances through their due
             // descendants, each of which can later fit on its own. This bounds both rows and
             // candidate visits per call without losing progress on deep trees.
-            if let Some(remaining) = remaining {
-                if !purge_closure_fits(ctx.connection(), id, remaining)? {
-                    deferred = true;
-                    page_cursor = Some((*order_at, *n, true));
-                    if found.kind == Kind::Person && remaining > 0 {
-                        // A due Person authorizes purging all of its reading rows. Remove only
-                        // the bounded FK-index prefix now; the Person remains due for a later
-                        // pass, which starts at the new first child.
-                        purge_person_reading_prefix(ctx, id, remaining, &mut purged)?;
-                    }
-                    continue;
+            if let Some(remaining) = remaining
+                && !purge_closure_fits(ctx.connection(), id, remaining)?
+            {
+                deferred = true;
+                page_cursor = Some((*order_at, *n, true));
+                if found.kind == Kind::Person && remaining > 0 {
+                    // A due Person authorizes purging all of its reading rows. Remove only
+                    // the bounded FK-index prefix now; the Person remains due for a later
+                    // pass, which starts at the new first child.
+                    purge_person_reading_prefix(ctx, id, remaining, &mut purged)?;
                 }
+                continue;
             }
             purge_one(ctx, id, &mut purged)?;
         }
