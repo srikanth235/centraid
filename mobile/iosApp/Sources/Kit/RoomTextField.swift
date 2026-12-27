@@ -159,7 +159,12 @@ struct RoomInlineEditor<Label: View>: View {
             }
         }
         .background {
-            if editing { DismissOnTapOutside(armed: true, onClose: finish) }
+            if editing {
+                DismissOnTapOutside(armed: true) {
+                    // Let a tapped Back button commit the field and carry its Undo to the list.
+                    DispatchQueue.main.async { finish() }
+                }
+            }
         }
         .onChange(of: field.text.rev) { _, _ in
             // Picking a mention changes the text in the core without another keystroke.

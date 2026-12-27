@@ -535,6 +535,7 @@ struct RoomHeroBlock: View {
                     RoomInlineEditor(edit: hero.titleEdit, type: titleType, onTap: onTap, onChange: onChange) {
                         heading(hero.titleEdit.field.text.value)
                     }
+                    .alignmentGuide(.firstLineCenter) { $0[explicit: .firstLineCenter] ?? $0[VerticalAlignment.center] }
                 } else {
                     heading(hero.title)
                 }

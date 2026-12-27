@@ -91,6 +91,9 @@ final class FieldTypingTests: XCTestCase {
         let hero = Centraid_Core_V1_RoomHero.with {
             $0.title = edit.field.text.value
             $0.titleEdit = edit
+            $0.mark.check.selectorID = "task/done"
+            $0.bodyEdit = inline("Collect stamps first", words: true)
+            $0.bodyEdit.field.selectorID = "field/inline/body/7"
             $0.starred = "Star"
             $0.leading = true
         }
@@ -105,9 +108,13 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertTrue(key.accessibilityTraits.contains(.button))
         XCTAssertEqual(key.accessibilityLabel, "Post letter, Star")
         XCTAssertGreaterThanOrEqual(key.accessibilityFrame.height, 43.9)
+        let check = try drawn { AccessibilityTree.element("task/done", in: window) }
+        XCTAssertEqual(check.accessibilityFrame.midY, key.accessibilityFrame.midY, accuracy: 1)
         XCTAssertTrue(key.accessibilityActivate())
         let input = try drawn { find(UITextField.self, in: window) }
         turn()
+        let editingCheck = try drawn { AccessibilityTree.element("task/done", in: window) }
+        XCTAssertEqual(editingCheck.accessibilityFrame.midY, input.convert(input.bounds, to: window).midY, accuracy: 1)
         XCTAssertTrue(input.isFirstResponder)
         XCTAssertEqual(input.returnKeyType, .done)
         input.selectedTextRange = input.textRange(from: input.endOfDocument, to: input.endOfDocument)
@@ -115,6 +122,23 @@ final class FieldTypingTests: XCTestCase {
         input.insertText("\n")
         turn(0.55)
         XCTAssertEqual(sent, ["field/inline/value/7 13 Post letter!", edit.finishSelectorID])
+    }
+
+    func testInlineOutsideTapLetsNavigationHandleTheEditFirst() throws {
+        let edit = inline("Post letter")
+        let hero = Centraid_Core_V1_RoomHero.with { $0.title = edit.field.text.value; $0.titleEdit = edit }
+        var taps = [String]()
+        let window = try host(RoomHeroBlock(hero: hero, onTap: { taps.append($0) }) { _, _, _ in })
+        defer { window.isHidden = true }
+        try tap(edit.field.selectorID, in: window)
+        let input = try drawn { find(UITextField.self, in: window) }
+        let outside = try drawn { find(DismissOnTapOutside.Host.self, in: window) }
+        turn()
+        input.insertText("!")
+        outside.onClose()
+        XCTAssertTrue(taps.isEmpty)
+        turn()
+        XCTAssertEqual(taps, [edit.finishSelectorID])
     }
 
     func testInlineWordsDebounceWithoutReplacingTheSelectionAndFlushOnBlur() throws {
