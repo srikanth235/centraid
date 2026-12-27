@@ -234,6 +234,7 @@ fn get<'a>(node: &'a Node, field: &str) -> &'a str {
 enum Control {
     Tap,
     HoldPhoto(String),
+    PickDay(String),
     Text,
     Option(String),
     Flag,
@@ -279,6 +280,19 @@ fn controls(room: &wire::Room) -> Vec<(String, Control, String)> {
             let mut push = |control| out.push((id.clone(), control, label.clone()));
             if field == "text_selector_id" || node.name == "RoomSearch" && field == "selector_id" {
                 push(Control::Text);
+            } else if node.name == "RoomFact"
+                && field == "open_selector_id"
+                && let Some(moment) = all
+                    .iter()
+                    .find(|n| n.parent == Some(at) && n.name == "RoomMoment")
+            {
+                // The calendar lives on the phone. Only the selected day reaches the core.
+                let day = if get(moment, "value").starts_with("2027-01-15") {
+                    "2027-01-16"
+                } else {
+                    "2027-01-15"
+                };
+                push(Control::PickDay(day.to_owned()));
             } else if node.name == "RoomPhotoGrid" && field == "select_selector_id" {
                 // The grid sends a canvas event with a visible tile, never a bare tap.
                 if let Some(wire::room::State::Ready(ready)) = &room.state
@@ -606,6 +620,7 @@ impl Phone {
                     }),
                 );
             }
+            Control::PickDay(day) => V::Moment(day.clone()),
             Control::Text => V::Text(text.to_owned()),
             Control::Option(option) => V::Option(option.clone()),
             Control::Flag => V::Flag(true),
@@ -751,6 +766,22 @@ fn walk(phone: &Phone, seeds: &[String]) -> Report {
                     continue;
                 }
             };
+            if let Control::PickDay(day) = &control {
+                let answered =
+                    answer.shown.last().is_some_and(|shown| {
+                        shown.instance == at.instance
+                            && shown.room.status_line.as_ref().is_some_and(|line| {
+                                line.refused || !line.action_selector_id.is_empty()
+                            })
+                    });
+                if !answered {
+                    report.add(
+                        &here,
+                        "pick day",
+                        format!("#{id} {day} needs Undo or a refusal"),
+                    );
+                }
+            }
             if let Control::HoldPhoto(photo) = &control {
                 let selected = answer.shown.last().is_some_and(|shown| {
                     let Some(wire::room::State::Ready(ready)) = &shown.room.state else {
