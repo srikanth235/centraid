@@ -84,6 +84,21 @@ class RoomFilterSlotTest {
     }
 
     @Test
+    fun aSelectionOnlyMenuAnnouncesJustItsAction() {
+        val filter = RoomFilterMenu(
+            menu = RoomMenu(
+                selector_id = "reminders-filter-menu",
+                sections = listOf(RoomMenuSection(items = listOf(item("filter/select", "Select")))),
+            ),
+        )
+        val tapped = mutableListOf<String>()
+        rule.setContent { CentraidTheme(dark = false) { RoomFilterSlot(filter, onTap = tapped::add) } }
+        rule.onNodeWithTag("reminders-filter-menu").assertContentDescriptionEquals("Select").performClick()
+        rule.onNodeWithTag("filter/select").performClick()
+        rule.runOnIdle { assertEquals(listOf("filter/select"), tapped) }
+    }
+
+    @Test
     fun photosOffersSelectionInTheFilterMenu() {
         val tapped = mutableListOf<String>()
         val filter = RoomFilterMenu(

@@ -97,6 +97,7 @@ final class RoomHeaderControlsTests: XCTestCase {
         ]
         XCTAssertEqual(RoomFilterButton(filter: filter, onTap: { _ in }).filterAccessibilityLabel, "Select, Show")
         filter.menu.sections.removeLast()
+        XCTAssertEqual(RoomFilterButton(filter: filter, onTap: { _ in }).filterAccessibilityLabel, "Select")
         filter.filters.title = "Filter"
         XCTAssertEqual(RoomFilterButton(filter: filter, onTap: { _ in }).filterAccessibilityLabel, "Select, Filter")
     }

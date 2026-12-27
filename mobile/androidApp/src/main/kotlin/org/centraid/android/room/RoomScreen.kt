@@ -1328,12 +1328,18 @@ internal fun RoomFilterSlot(
             }
         }
     }
-    val select = filter.menu?.sections?.firstOrNull()?.items?.firstOrNull()
+    val sections = filter.menu?.sections.orEmpty()
+    val select = sections.firstOrNull()?.items?.firstOrNull()
         ?.takeIf { it.selector_id == "filter/select" }
+    val label = when {
+        select == null -> KitWords.FILTER
+        filter.filters == null && sections.singleOrNull()?.items?.size == 1 -> select.label
+        else -> "${select.label}, ${KitWords.FILTER}"
+    }
     Box(modifier) {
         HeaderKey(
             iconKey = "SortFilter",
-            label = if (select == null) KitWords.FILTER else "${select.label}, ${KitWords.FILTER}",
+            label = label,
             testTag = filter.menu?.selector_id?.ifEmpty { "room-filter" } ?: "room-filter",
             active = filter.filtering,
             state = if (filter.filtering) filter.chip?.label.orEmpty() else "",

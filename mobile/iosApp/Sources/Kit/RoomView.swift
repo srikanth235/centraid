@@ -1462,6 +1462,9 @@ struct RoomFilterButton: View {
         let named = headings.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let label = named.isEmpty ? KitWords.FILTER : named.joined(separator: ", ")
         guard let first = filter.menu.sections.first?.items.first, first.selectorID == "filter/select" else { return label }
+        if !filter.hasFilters, filter.menu.sections.count == 1, filter.menu.sections[0].items.count == 1 {
+            return first.label
+        }
         return "\(first.label), \(label)"
     }
 }
