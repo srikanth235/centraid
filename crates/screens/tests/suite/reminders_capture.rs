@@ -263,15 +263,7 @@ fn a_set_key_is_tapped_again_to_clear_it() {
 fn the_list_key_files_the_reminder_in_the_chosen_list() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "capture-list");
-    let list = command(
-        &handle,
-        "container.create",
-        json!({ "kind": "task_list", "title": "Errands" }),
-        "l",
-    )["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
+    let list = new_list(&handle, "Errands");
     let shown = open(&handle, ROOM);
     let shown = typed(&handle, &shown, 1, "Buy stamps");
     let shown = tapped(&handle, &shown, "capture/key/list");
@@ -893,4 +885,259 @@ fn back_asks_before_throwing_away_quick_words_and_discard_clears_both_routes() {
         let fresh = rendered(&tapped(&handle, &inbox, "key/add"));
         assert!(!fresh.contains("Peonies") && !fresh.contains("Only a note"));
     }
+}
+
+fn detail_fact<'a>(shown: &'a wire::RoomShown, label: &str) -> Option<&'a wire::RoomFact> {
+    blocks(shown).iter().find_map(|block| match &block.kind {
+        Some(wire::room_block::Kind::Facts(card)) => {
+            card.facts.iter().find(|fact| fact.label == label)
+        }
+        _ => None,
+    })
+}
+
+fn picker(
+    handle: &centraid_core::Handle,
+    detail: &wire::RoomShown,
+    label: &str,
+) -> wire::RoomShown {
+    let fact = detail_fact(detail, label).expect("a reminder fact");
+    let sheet = tapped(handle, detail, &fact.open_selector_id);
+    let room = sheet.room.as_ref().expect("a picker");
+    assert_eq!(room.kind(), wire::RoomKind::Sheet);
+    assert_eq!(room.header.as_ref().expect("a title").title, label);
+    assert!(!rendered(&sheet).contains("#form/"));
+    sheet
+}
+
+fn choices(shown: &wire::RoomShown) -> Vec<&wire::RoomRow> {
+    blocks(shown)
+        .iter()
+        .filter_map(section)
+        .flat_map(|group| &group.blocks)
+        .filter_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::Row(row)) => Some(row.as_ref()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn new_list(handle: &centraid_core::Handle, title: &str) -> String {
+    command(
+        handle,
+        "container.create",
+        json!({"kind":"task_list","title":title}),
+        title,
+    )["id"]
+        .as_str()
+        .expect("a list id")
+        .to_owned()
+}
+
+#[test]
+fn a_detail_choice_changes_only_that_value_with_one_undo_and_no_write_on_dismissal() {
+    use crate::room_support::status_of;
+    use centraid_domain::apps::entity::REVISION_HEAD;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "detail-choice");
+    let home = new_list(&h, "Home");
+    let work = new_list(&h, "Work");
+    let section = command(
+        &h,
+        "task_list.section_add",
+        json!({"id":home,"title":"Bills"}),
+        "section",
+    );
+    let created = command(
+        &h,
+        "task.add",
+        json!({
+            "title":"Pay rent","description":"Standing order","priority":2,"parent_id":home,
+            "section_id":section["section_id"],"rule":"FREQ=MONTHLY","due":"2027-02-01T09:00",
+            "reminders":[60,1440],"url":"https://example.org/rent"
+        }),
+        "rent",
+    );
+    let id = created["id"].as_str().expect("a reminder");
+    command(&h, "flag.set", json!({"id":id,"flag":"starred"}), "star");
+    let item = Args::new().text("id", id);
+    let task = || read(&h, &reads::BY_ID, &item).remove(0);
+    let revision = || read(&h, &REVISION_HEAD, &item).remove(0);
+    let alerts = || {
+        read(&h, &reads::REMINDERS, &Args::new().text("task_id", id))
+            .into_iter()
+            .map(|alert| alert.offset_min)
+            .collect::<Vec<_>>()
+    };
+    let before = task();
+    let leads = alerts();
+    let mut detail = open(&h, &format!("reminders/task/{id}"));
+    assert_eq!(leads.len(), 2);
+    for (label, current, next, displayed) in [
+        ("List", home.as_str(), work.as_str(), "Work"),
+        ("List", home.as_str(), "inbox", "Inbox"),
+        ("Priority", "1", "7", "Low"),
+        ("Priority", "1", "5", "Medium"),
+        ("Priority", "1", "0", "None"),
+    ] {
+        let unchanged = revision();
+        let original = detail_fact(&detail, label)
+            .expect("the value")
+            .value
+            .clone();
+        for event in [
+            tap("back"),
+            wire::room_event::Kind::Dismissed(wire::RoomDismissed {}),
+            tap(&format!("pick/{current}")),
+        ] {
+            let sheet = picker(&h, &detail, label);
+            let selected: Vec<_> = choices(&sheet)
+                .into_iter()
+                .filter(|row| row.selected)
+                .map(|row| &row.selector_id)
+                .collect();
+            assert_eq!(selected, [&format!("pick/{current}")]);
+            let closed = last(send(&h, &sheet, event));
+            assert_eq!(closed.instance, detail.instance);
+            assert!(status_of(&closed).is_none());
+            assert_eq!(task(), before);
+            assert_eq!(revision(), unchanged);
+            detail = closed;
+        }
+        let sheet = picker(&h, &detail, label);
+        let pick = format!("pick/{next}");
+        let updated = tapped(&h, &sheet, &pick);
+        assert_eq!(updated.instance, detail.instance);
+        assert_eq!(
+            status_of(&updated).expect("the Undo").action_selector_id,
+            "status/undo"
+        );
+        assert_eq!(
+            detail_fact(&updated, label).expect("the change").value,
+            displayed
+        );
+        assert!(send(&h, &sheet, tap(&pick)).shown.is_empty());
+        let mut after = before.clone();
+        if label == "List" {
+            after.parent_id = (next != "inbox").then(|| next.to_owned());
+            after.section_id = None;
+        } else {
+            after.priority = next.parse().expect("a priority");
+        }
+        assert_eq!(task(), after);
+        assert_eq!(alerts(), leads);
+        assert_eq!(revision().count, unchanged.count + 1);
+        detail = tapped(&h, &updated, "status/undo");
+        assert_eq!(
+            detail_fact(&detail, label).expect("the original").value,
+            original
+        );
+        assert_eq!(task(), before);
+        assert_eq!(alerts(), leads);
+        assert_eq!(revision().count, unchanged.count);
+    }
+}
+
+#[test]
+fn a_choice_opened_before_an_outside_edit_refuses_the_stale_pick() {
+    use crate::room_support::status_of;
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "detail-stale");
+    let work = new_list(&h, "Work");
+    let created = command(&h, "task.add", json!({"title":"Pack"}), "pack");
+    let id = created["id"].as_str().expect("a reminder");
+    let task = || read(&h, &reads::BY_ID, &Args::new().text("id", id)).remove(0);
+    let mut detail = open(&h, &format!("reminders/task/{id}"));
+    assert_eq!(detail_fact(&detail, "List").expect("a list").value, "Inbox");
+    for (label, next) in [("List", work.as_str()), ("Priority", "1")] {
+        let sheet = picker(&h, &detail, label);
+        command(&h, "task.edit", json!({"id":id,"description":label}), label);
+        let changed = task();
+        let refused = tapped(&h, &sheet, &format!("pick/{next}"));
+        let status = status_of(&refused).expect("a refusal");
+        assert!(status.refused && status.action_selector_id.is_empty());
+        assert_eq!(task(), changed);
+        detail = tapped(&h, &refused, "back");
+    }
+    let sheet = picker(&h, &detail, "List");
+    command(&h, "entity.trash", json!({"ids":[work]}), "remove");
+    let refused = tapped(&h, &sheet, &format!("pick/{work}"));
+    assert!(status_of(&refused).is_some_and(|status| status.refused));
+    assert_eq!(task().parent_id, None);
+}
+
+#[test]
+fn a_subtask_keeps_its_parent_and_a_trashed_task_cannot_be_picked() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "detail-subtask");
+    let parent = command(&h, "task.add", json!({"title":"Pack"}), "pack");
+    let created = command(
+        &h,
+        "task.add",
+        json!({"title":"Passport","parent_id":parent["id"]}),
+        "passport",
+    );
+    let id = created["id"].as_str().expect("a reminder");
+    let key = format!("reminders/task/{id}");
+    let detail = open(&h, &key);
+    assert!(detail_fact(&detail, "List").is_none());
+    let sheet = picker(&h, &detail, "Priority");
+    let updated = tapped(&h, &sheet, "pick/1");
+    let child = read(&h, &reads::BY_ID, &Args::new().text("id", id)).remove(0);
+    assert_eq!(child.parent_id.as_deref(), parent["id"].as_str());
+    assert_eq!(child.priority, 1);
+    assert!(detail_fact(&updated, "List").is_none());
+    let sheet = picker(&h, &updated, "Priority");
+    command(&h, "entity.trash", json!({"ids":[id]}), "trash");
+    let refused = tapped(&h, &sheet, "pick/0");
+    assert!(crate::room_support::status_of(&refused).is_some_and(|status| status.refused));
+    assert!(read(&h, &reads::BY_ID, &Args::new().text("id", id)).is_empty());
+    let deleted = open(&h, &key);
+    assert!(matches!(
+        deleted.room.expect("a page").state,
+        Some(wire::room::State::Failed(_))
+    ));
+}
+
+#[test]
+fn the_list_picker_keeps_the_current_destination_checked_once_across_pages() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "detail-paged");
+    let mut lists: Vec<_> = (0..reads::LISTS.decl.bound + 2)
+        .map(|n| new_list(&h, &format!("List {n}")))
+        .collect();
+    lists.sort_unstable();
+    let current = lists.last().expect("the last list");
+    let next = &lists[lists.len() - 2];
+    let created = command(
+        &h,
+        "task.add",
+        json!({"title":"Buy milk","parent_id":current}),
+        "milk",
+    );
+    let id = created["id"].as_str().expect("a reminder");
+    let detail = open(&h, &format!("reminders/task/{id}"));
+    let sheet = picker(&h, &detail, "List");
+    let first = choices(&sheet);
+    assert_eq!(first.iter().filter(|row| row.selected).count(), 1);
+    assert!(
+        first
+            .iter()
+            .any(|row| row.selected && row.selector_id == format!("pick/{current}"))
+    );
+    assert!(
+        !first
+            .iter()
+            .any(|row| row.selector_id == format!("pick/{next}"))
+    );
+    let more = blocks(&sheet).iter().find_map(section).expect("choices");
+    let page = tapped(&h, &sheet, &more.next_page_selector_id);
+    let all = choices(&page);
+    assert_eq!(all.len(), lists.len() + 1);
+    assert_eq!(all.iter().filter(|row| row.selected).count(), 1);
+    let updated = tapped(&h, &page, &format!("pick/{next}"));
+    assert_eq!(updated.instance, detail.instance);
+    let task = read(&h, &reads::BY_ID, &Args::new().text("id", id)).remove(0);
+    assert_eq!(task.parent_id.as_ref(), Some(next));
 }

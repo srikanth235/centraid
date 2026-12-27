@@ -174,6 +174,9 @@ pub fn registry() -> Registry {
                         }));
                     }
                 }
+                if let Some(sheet) = TaskChoiceSheet::resolve(rest) {
+                    return Some(Box::new(sheet));
+                }
                 return Some(Box::new(TaskDetailRoom {
                     id: rest.to_owned(),
                     due: None,
@@ -2967,15 +2970,20 @@ impl RoomScreen for TaskDetailRoom {
                 .join(", ");
             facts.push(blocks::fact(&words::field_alert_second(EN), &rest, text));
         }
-        if let Some(pm) = &parent_meta
-            && pm.kind == "task_list"
-        {
-            facts.push(blocks::fact(&words::field_list(EN), &pm.title, text));
+        let revision = rev_head.as_ref().map(|head| head.seq);
+        let list = match (&task.parent_id, &parent_meta) {
+            (None, _) => Some(words::inbox_title(EN)),
+            (_, Some(parent)) if parent.kind == "task_list" => Some(parent.title.clone()),
+            _ => None,
+        };
+        if let Some(title) = list {
+            facts.push(TaskChoice::List.fact(&mut b.sel, &self.id, revision, &title));
         }
-        facts.push(blocks::fact(
-            &words::field_priority(EN),
+        facts.push(TaskChoice::Priority.fact(
+            &mut b.sel,
+            &self.id,
+            revision,
             &priority_label(task.priority),
-            text,
         ));
         if let Some(sched) = &task.scheduled_on {
             facts.push(blocks::fact(
@@ -3241,6 +3249,197 @@ pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
 fn valid_due(value: &str) -> bool {
     civil::epoch_day_of(value).is_some()
         || (value.len() == 16 && centraid_vault::time::zone::parse_wall_iso(value).is_some())
+}
+
+#[derive(Clone, Copy)]
+enum TaskChoice {
+    List,
+    Priority,
+}
+
+impl TaskChoice {
+    fn name(self) -> &'static str {
+        match self {
+            Self::List => "list",
+            Self::Priority => "priority",
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::List => words::field_list(EN),
+            Self::Priority => words::field_priority(EN),
+        }
+    }
+
+    fn route(self, id: &str, rev: i64) -> String {
+        format!("reminders/task/{id}/{}/{rev}", self.name())
+    }
+
+    fn fact(self, sel: &mut Sel, id: &str, revision: Option<i64>, value: &str) -> wire::RoomFact {
+        let mut fact = blocks::fact(&self.label(), value, wire::RoomFactKind::Text);
+        if let Some(rev) = revision {
+            fact.open_selector_id = sel.on(
+                format!("fact/{}/{rev}", self.name()),
+                Handler::Open(self.route(id, rev)),
+            );
+        }
+        fact
+    }
+}
+
+struct TaskChoiceSheet {
+    id: String,
+    choice: TaskChoice,
+    expected_rev: i64,
+    loaded: usize,
+}
+
+impl TaskChoiceSheet {
+    fn resolve(rest: &str) -> Option<Self> {
+        let (id, tail) = rest.split_once('/')?;
+        let (field, revision) = tail.split_once('/')?;
+        let choice = match field {
+            "list" => TaskChoice::List,
+            "priority" => TaskChoice::Priority,
+            _ => return None,
+        };
+        Some(Self {
+            id: id.to_owned(),
+            choice,
+            expected_rev: revision.parse().ok()?,
+            loaded: reads::LISTS.decl.bound,
+        })
+    }
+
+    fn row(
+        &self,
+        sel: &mut Sel,
+        key: &str,
+        label: &str,
+        selected: bool,
+        value: Value,
+    ) -> blocks::Row {
+        let handler = if selected {
+            Handler::Back
+        } else {
+            let field = match self.choice {
+                TaskChoice::List => "parent_id",
+                TaskChoice::Priority => "priority",
+            };
+            let edit = json!({"id": self.id, "expected_rev": self.expected_rev, (field): value});
+            Handler::Act(Act::new("task.edit", edit).then_back())
+        };
+        blocks::row(sel, &format!("pick/{key}"), label, handler).selected(selected)
+    }
+
+    fn options(&self, b: &mut Build<'_>) -> Result<wire::RoomBlock, super::door::Refused> {
+        let missing = || super::door::Refused(words::error_not_found(EN));
+        let task = b
+            .run(&reads::BY_ID, &Args::new().text("id", &self.id))?
+            .rows
+            .pop()
+            .ok_or_else(missing)?;
+        let mut section = blocks::section(&mut b.sel, "section/choices", "");
+        match self.choice {
+            TaskChoice::Priority => {
+                for (value, selected) in priority_choices(task.priority) {
+                    section = section.block(
+                        self.row(
+                            &mut b.sel,
+                            &value.to_string(),
+                            &priority_label(value),
+                            selected,
+                            json!(value),
+                        )
+                        .into_block(),
+                    );
+                }
+            }
+            TaskChoice::List => {
+                let current = match task.parent_id.as_deref() {
+                    Some(id) => Some(
+                        b.run(&reads::LIST_BY_ID, &Args::new().text("id", id))?
+                            .rows
+                            .pop()
+                            .ok_or_else(missing)?,
+                    ),
+                    None => None,
+                };
+                let lists = b.reload(&reads::LISTS, &Args::new(), self.loaded)?;
+                section = section.block(
+                    self.row(
+                        &mut b.sel,
+                        "inbox",
+                        &words::inbox_title(EN),
+                        current.is_none(),
+                        Value::Null,
+                    )
+                    .mark(blocks::glyph_mark("Inbox", "graphite"))
+                    .into_block(),
+                );
+                let selected =
+                    |list: &reads::TaskListRow| task.parent_id.as_ref() == Some(&list.id);
+                for list in current
+                    .iter()
+                    .chain(lists.rows.iter().filter(|list| !selected(list)))
+                {
+                    section = section.block(
+                        self.row(
+                            &mut b.sel,
+                            &list.id,
+                            &list.title,
+                            selected(list),
+                            json!(list.id),
+                        )
+                        .mark(blocks::glyph_mark(
+                            list.icon.as_deref().unwrap_or("List"),
+                            centraid_design::list_color_key(&list.id, list.color.as_deref()),
+                        ))
+                        .into_block(),
+                    );
+                }
+                if lists.next.is_some() {
+                    section = section.next_page(&mut b.sel, "lists/more");
+                }
+            }
+        }
+        Ok(section.into_block())
+    }
+}
+
+impl RoomScreen for TaskChoiceSheet {
+    fn key(&self) -> String {
+        self.choice.route(&self.id, self.expected_rev)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let page = room(wire::RoomKind::Sheet, &self.key())
+            .title(&self.choice.label())
+            .back_from(b, &words::app_title(EN));
+        match self.options(b) {
+            Ok(choices) => page.ready(vec![choices]).build(),
+            Err(err) => page
+                .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                .build(),
+        }
+    }
+
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag == "next:section/choices" {
+            self.loaded = self.loaded.saturating_add(reads::LISTS.decl.bound);
+        }
+        Outcome::default()
+    }
+}
+
+fn priority_choices(current: i64) -> [(i64, bool); 4] {
+    [
+        (0, current == 0),
+        (7, (7..=9).contains(&current)),
+        (5, (4..=6).contains(&current)),
+        (1, (1..=3).contains(&current)),
+    ]
 }
 
 pub(super) fn priority_label(p: i64) -> String {
@@ -4308,12 +4507,12 @@ impl TaskForm {
             "priority",
             &words::field_priority(EN),
             wire::RoomChoiceStyle::Menu,
-            vec![
-                blocks::option("0", &words::priority_none(EN), self.priority == "0"),
-                blocks::option("7", &words::priority_low(EN), self.priority == "7"),
-                blocks::option("5", &words::priority_medium(EN), self.priority == "5"),
-                blocks::option("1", &words::priority_high(EN), self.priority == "1"),
-            ],
+            priority_choices(self.priority.parse().unwrap_or(0))
+                .into_iter()
+                .map(|(value, selected)| {
+                    blocks::option(&value.to_string(), &priority_label(value), selected)
+                })
+                .collect(),
         )
         .build()
     }
