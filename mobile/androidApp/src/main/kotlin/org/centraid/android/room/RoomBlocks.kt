@@ -1137,15 +1137,19 @@ internal fun RoomActionsBlock(
         .padding(horizontal = gutter, vertical = 8.dp)
         .testTag("block-actions")
     if (pills.round && pills.actions.isNotEmpty()) {
-        // ROUND GLYPH KEYS WITH THE LABEL BENEATH (Person): the primary one filled.
-        Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Keep a short group together. Equal weights still let four keys shrink on a narrow phone.
+        val density = LocalDensity.current
+        val labelDensity = Density(density.density, minOf(density.fontScale, 1.3f))
+        val keyWidth = 84.dp * maxOf(labelDensity.fontScale, 1f)
+        Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
             pills.actions.forEach { action ->
                 val filled = action.primary && action.enabled
                 val tonal = action.tonal && action.enabled && !filled
                 val appTone = appAccent()
                 Column(
                     Modifier
-                        .weight(1f)
+                        .weight(1f, fill = false)
+                        .width(keyWidth)
                         .clickable(enabled = action.enabled) { onTap(action.selector_id) }
                         .semantics {
                             role = Role.Button
@@ -1165,8 +1169,7 @@ internal fun RoomActionsBlock(
                     ) {
                         CentraidIcon(iconKey = action.icon, tint = if (filled) appAccent("").onFill else if (tonal) appTone.text else Surface.ink, size = 20.dp)
                     }
-                    val density = LocalDensity.current
-                    CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, 1.3f))) {
+                    CompositionLocalProvider(LocalDensity provides labelDensity) {
                         Text(action.label, style = kitTextStyle(KitType.Meta), color = Surface.body, textAlign = TextAlign.Center)
                     }
                 }
