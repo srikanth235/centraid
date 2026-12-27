@@ -3684,7 +3684,7 @@ struct TaskForm {
     loaded_rule: Option<String>,
     alert: String,
     alert2: String,
-    loaded_alerts: Vec<String>,
+    loaded_alerts: Vec<i64>,
     more: bool,
     location_proximity: String,
     loaded_location: (String, String, String, String, String),
@@ -3838,11 +3838,16 @@ impl TaskForm {
         self.values(fields) != self.loaded_values
     }
 
-    /// The leads the two alert menus name, each once, smallest first.
+    /// The menus show only the first two leads. Preserve the rest unless the
+    /// member explicitly turns alerts off. A new choice can duplicate a later lead.
     fn chosen_alerts(&self) -> Vec<i64> {
+        if self.alert == "none" {
+            return Vec::new();
+        }
         let mut leads: Vec<i64> = [&self.alert, &self.alert2]
             .iter()
             .filter_map(|code| code.parse::<i64>().ok())
+            .chain(self.loaded_alerts.iter().skip(2).copied())
             .collect();
         leads.sort_unstable();
         leads.dedup();
@@ -3894,7 +3899,7 @@ impl TaskForm {
         let mut leads = alerts.iter().map(|alert| alert.offset_min.to_string());
         self.alert = leads.next().unwrap_or_else(|| "none".to_owned());
         self.alert2 = leads.next().unwrap_or_else(|| "none".to_owned());
-        self.loaded_alerts = alerts.iter().map(|a| a.offset_min.to_string()).collect();
+        self.loaded_alerts = alerts.iter().map(|a| a.offset_min).collect();
         let loc_name = task.location_name.as_deref().unwrap_or("");
         let loc_lat = task.location_lat.map(|v| v.to_string()).unwrap_or_default();
         let loc_lon = task.location_lon.map(|v| v.to_string()).unwrap_or_default();
@@ -4063,12 +4068,7 @@ impl TaskForm {
         // alerts with it, so alerts are stated only beside a due.
         if !due.is_empty() {
             let leads = self.chosen_alerts();
-            let loaded: Vec<i64> = self
-                .loaded_alerts
-                .iter()
-                .filter_map(|lead| lead.parse().ok())
-                .collect();
-            if leads != loaded {
+            if leads != self.loaded_alerts {
                 payload.insert("reminders".to_owned(), json!(leads));
             }
         }

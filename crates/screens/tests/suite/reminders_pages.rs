@@ -721,10 +721,74 @@ fn edit_choice(
     ))
 }
 
+fn alert_minutes(handle: &centraid_core::Handle, id: &str) -> Vec<i64> {
+    use centraid_domain::apps::reminders::REMINDERS;
+    read(handle, &REMINDERS, &Args::new().text("task_id", id))
+        .into_iter()
+        .map(|alert| alert.offset_min)
+        .collect()
+}
+
+#[test]
+fn editing_a_date_or_one_alert_preserves_the_leads_beyond_the_two_menus() {
+    use centraid_domain::apps::reminders::BY_ID;
+    use wire::room_change::Value::{Moment, Option as Pick};
+    let leads = [0, 60, 1440, 2880];
+    for (field, value, expected) in [
+        (
+            "field/due",
+            Moment("2027-03-01T10:30".into()),
+            leads.to_vec(),
+        ),
+        (
+            "field/alert2/choice",
+            Pick("30".into()),
+            vec![0, 30, 1440, 2880],
+        ),
+        (
+            "field/alert2/choice",
+            Pick("none".into()),
+            vec![0, 1440, 2880],
+        ),
+        (
+            "field/alert2/choice",
+            Pick("1440".into()),
+            vec![0, 1440, 2880],
+        ),
+        ("field/alert/choice", Pick("none".into()), vec![]),
+        ("field/due", Moment(String::new()), vec![]),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let h = phone(dir.path(), "edit-alerts");
+        let id = add(
+            &h,
+            json!({"title":"Paint","due":"2027-02-01T09:00","reminders":leads}),
+        );
+        let task = || read(&h, &BY_ID, &Args::new().text("id", &id)).remove(0);
+        let before = task();
+        let expected_due = match &value {
+            Moment(date) => (!date.is_empty()).then(|| date.clone()),
+            _ => before.due.clone(),
+        };
+        let detail = open(&h, &format!("reminders/task/{id}"));
+        let editor = last(send(&h, &detail, tap("key/edit")));
+        let editor = edit_choice(&h, &editor, field, 1, value);
+        let saved = last(send(&h, &editor, tap("form/save")));
+        assert_eq!(status(&saved).action_selector_id, "status/undo", "{field}");
+        assert_eq!(task().due, expected_due, "{field}");
+        assert_eq!(alert_minutes(&h, &id), expected, "{field}");
+        let undone = last(send(&h, &saved, tap("status/undo")));
+        assert!(!status(&undone).refused);
+        assert_eq!(task(), before);
+        assert_eq!(alert_minutes(&h, &id), leads);
+    }
+}
+
 #[test]
 fn one_undo_restores_the_whole_reminder_edit_including_the_list_section_and_star() {
     use centraid_domain::apps::entity::REVISION_HEAD;
     use wire::room_change::Value::{Flag, Option as Pick};
+    let leads: Vec<i64> = (0..20).map(|hour| hour * 60).collect();
     for (rename, move_to_list, star) in [
         (true, true, true),
         (true, true, false),
@@ -746,7 +810,8 @@ fn one_undo_restores_the_whole_reminder_edit_including_the_list_section_and_star
         );
         let id = add(
             &h,
-            json!({"title":"Buy paint","parent_id":home,"section_id":section["section_id"],"due":"2027-02-01T09:00"}),
+            json!({"title":"Buy paint","parent_id":home,"section_id":section["section_id"],
+                   "due":"2027-02-01T09:00","reminders":leads}),
         );
         let task = || read(&h, &OPEN_BY_DUE, &Args::new()).remove(0);
         let history = || read(&h, &REVISION_HEAD, &Args::new().text("id", &id)).remove(0);
@@ -779,11 +844,13 @@ fn one_undo_restores_the_whole_reminder_edit_including_the_list_section_and_star
         );
         assert_eq!(changed.section_id.is_none(), move_to_list);
         assert_eq!(changed.starred_at.is_some(), star);
+        assert_eq!(alert_minutes(&h, &id), leads);
         let revision = i64::from(rename || move_to_list);
         assert_eq!((history().seq, history().count), (revision, revision));
         let undone = last(send(&h, &saved, tap("status/undo")));
         assert!(!status(&undone).refused);
         assert_eq!(task(), before);
+        assert_eq!(alert_minutes(&h, &id), leads);
         assert_eq!(history().count, 0);
     }
 }
