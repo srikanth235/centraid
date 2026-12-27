@@ -7,6 +7,9 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -23,6 +26,65 @@ import org.robolectric.Shadows.shadowOf
 @Config(sdk = [28])
 class ShareInboxWriterTest {
     private fun tempInbox(): File = Files.createTempDirectory("centraid-share-inbox-test").toFile()
+
+    @Test
+    fun overlappingStartsDoNotDoubleFileTheSameShare() = runTest {
+        val inbox = tempInbox()
+        try {
+            val item = ShareInboxWriter.writeTextOrUrl(inbox, "One item")
+            val entered = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val first = launch {
+                ShareInboxWriter.drainPending(inbox) {
+                    entered.complete(Unit)
+                    finish.await()
+                    assertTrue(item.deleteRecursively())
+                }
+            }
+            entered.await()
+            val again = launch {
+                ShareInboxWriter.drainPending(inbox) { error("second drain claimed an item already in flight") }
+            }
+            finish.complete(Unit)
+            first.join()
+            again.join()
+        } finally {
+            inbox.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aShareDeliveredDuringAnActiveDrainIsNotLost() = runTest {
+        val inbox = tempInbox()
+        try {
+            val first = ShareInboxWriter.writeTextOrUrl(inbox, "One item")
+            val entered = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val opening = launch {
+                ShareInboxWriter.drainPending(inbox) {
+                    entered.complete(Unit)
+                    finish.await()
+                    assertTrue(first.deleteRecursively())
+                }
+            }
+            entered.await()
+            val second = ShareInboxWriter.writeTextOrUrl(inbox, "Another item")
+            var drained = false
+            val arriving = launch {
+                ShareInboxWriter.drainPending(inbox) {
+                    assertFalse(first.exists())
+                    assertTrue(second.isDirectory)
+                    drained = true
+                }
+            }
+            finish.complete(Unit)
+            opening.join()
+            arriving.join()
+            assertTrue(drained)
+        } finally {
+            inbox.deleteRecursively()
+        }
+    }
 
     @Test
     fun writesTextItemWithManifestV1Schema() {

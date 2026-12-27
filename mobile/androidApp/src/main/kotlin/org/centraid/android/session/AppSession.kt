@@ -140,6 +140,12 @@ internal object AppSession {
 
         suspend fun environment() = AppSession.environment(context, screens)
 
+        suspend fun drainShareInbox() {
+            ShareInboxWriter.drainPending(ShareInboxWriter.inboxDir(context)) { inbox ->
+                rooms.drainShareIn(inbox.absolutePath)
+            }
+        }
+
         suspend fun refreshWidgets(refreshNotifications: Boolean) {
             val owner = if (refreshNotifications) {
                 val launched = Notify.launched(context, core) { effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS) }
@@ -202,7 +208,7 @@ internal object AppSession {
             effects.observeStoreAccess()
             if (withRooms) rooms.foreground()
             AppSession.environment(context, screens)
-            AppSession.drainShareInbox(context, rooms)
+            drainShareInbox()
             refreshWidgets(refreshNotifications = true)
             screens.lifecycle(foreground = true)
         }
@@ -498,17 +504,10 @@ internal object AppSession {
             rooms.loadAppearance()
             rooms.open(RoomClient.DEFAULT_TAB, tab = RoomClient.DEFAULT_TAB, root = true)
             devRoom?.let { key -> launch { launchDevRoom(rooms, key) } }
-            drainShareInbox(context, rooms)
+            open.drainShareInbox()
             Notify.replayPresses(context, core)
             open.refreshWidgets(refreshNotifications = true)
         }
         return open
-    }
-
-    private suspend fun drainShareInbox(context: Context, rooms: RoomClient) {
-        val inbox = ShareInboxWriter.inboxDir(context)
-        if (ShareInboxWriter.hasPendingItems(inbox)) {
-            rooms.drainShareIn(inbox.absolutePath)
-        }
     }
 }

@@ -47,6 +47,7 @@ import org.centraid.android.room.PhotoLibraryChrome
 import org.centraid.android.room.PhotoViewerChrome
 import org.centraid.android.room.LocalWindowGround
 import org.centraid.android.room.RoomClient
+import org.centraid.android.share.ShareInReceiverActivity
 import org.centraid.android.screens.RustRoot
 import org.centraid.android.screens.words.VaultDamagedScreen
 import org.centraid.android.kit.navigationFootPadding
@@ -121,6 +122,7 @@ public class MainActivity : FragmentActivity() {
         NotifyTaps.note(intent)
         val open = AppSession.current.value ?: return
         open.scope.launch {
+            if (intent.action == ShareInReceiverActivity.SHARE_READY) open.drainShareInbox()
             deliverShareFailure(open)
             NotifyTaps.flush(open.rooms, open.screens, open.awaitCurrentVaultOwnerId())
         }
@@ -303,10 +305,10 @@ public class MainActivity : FragmentActivity() {
 
     private fun deliverShareFailure(open: AppSession.Open) {
         val incoming = intent ?: return
-        val failed = incoming.getIntExtra(org.centraid.android.share.ShareInReceiverActivity.EXTRA_FAILED_ITEMS, 0)
+        val failed = incoming.getIntExtra(ShareInReceiverActivity.EXTRA_FAILED_ITEMS, 0)
         if (failed > 0) {
             open.rooms.tell(KitWords.shareInFailed(failed))
-            incoming.removeExtra(org.centraid.android.share.ShareInReceiverActivity.EXTRA_FAILED_ITEMS)
+            incoming.removeExtra(ShareInReceiverActivity.EXTRA_FAILED_ITEMS)
             setIntent(incoming)
         }
     }

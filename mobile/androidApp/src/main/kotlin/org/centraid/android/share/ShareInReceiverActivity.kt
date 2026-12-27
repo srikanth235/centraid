@@ -25,6 +25,7 @@ public class ShareInReceiverActivity : Activity() {
             runOnUiThread {
                 if ((result.written > 0 || result.failed > 0) && !isFinishing) {
                     val launch = Intent(this, MainActivity::class.java)
+                        .setAction(SHARE_READY)
                         .addFlags(
                             Intent.FLAG_ACTIVITY_NEW_TASK or
                                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -39,6 +40,7 @@ public class ShareInReceiverActivity : Activity() {
     }
 
     internal companion object {
+        const val SHARE_READY: String = "org.centraid.SHARE_READY"
         const val EXTRA_FAILED_ITEMS: String = "org.centraid.SHARE_IN_FAILED_ITEMS"
         private val ioExecutor = Executors.newSingleThreadExecutor { task ->
             Thread(task, "centraid-share-in").apply { isDaemon = true }
