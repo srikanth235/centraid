@@ -44,22 +44,23 @@ final class NextPageTests: XCTestCase {
         var body: some View { content.dynamicTypeSize(size.value) }
     }
 
+    private func pairPage(_ state: Centraid_Core_V1_PairLaptopState) -> AnyView {
+        AnyView(PairLaptopPageView(state: state, send: { _ in }, onDone: { [weak self] in self?.asked.append("close") }))
+    }
+
     func testPairingCancelClosesTheGuideAsWellAsThePairingForm() {
         for guide in [true, false] {
             var state = Centraid_Core_V1_PairLaptopState()
             if guide { state.guide = .init() }
-            var dismissals = 0
-            func page() -> AnyView {
-                AnyView(PairLaptopPageView(state: state, send: { _ in }, onDone: { dismissals += 1 }))
-            }
-            let (window, controller) = host(page())
+            asked.removeAll()
+            let (window, controller) = host(pairPage(state))
             defer { window.isHidden = true }
             settle()
-            XCTAssertEqual(dismissals, 0)
+            XCTAssertTrue(asked.isEmpty)
             state.finished = true
-            controller.rootView = page()
+            controller.rootView = pairPage(state)
             settle()
-            XCTAssertEqual(dismissals, 1)
+            XCTAssertEqual(asked, ["close"])
         }
     }
 
