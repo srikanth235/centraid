@@ -147,6 +147,10 @@ final class ShelfCopyTests: XCTestCase {
         let blob = folder.appendingPathComponent(String(repeating: "a", count: 64))
         try FileManager.default.moveItem(at: source, to: blob)
         let location = PhotoContentLocation(path: blob.path, assetIdentifier: nil, videoMediaType: "video/quicktime")
+        try await Self.assertPlayable(location)
+    }
+
+    @MainActor private static func assertPlayable(_ location: PhotoContentLocation) async throws {
         let resolved = await PhotoVideoModel.playerItem(for: location)
         let item = try XCTUnwrap(resolved)
         let duration = try await item.asset.load(.duration)
