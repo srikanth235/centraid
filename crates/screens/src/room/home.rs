@@ -45,7 +45,7 @@ const BACKUP_TABLES: [&str; 1] = ["backup"];
 
 #[must_use]
 pub fn registry() -> Registry {
-    Registry::new().exact(HOME, || Box::new(Home))
+    Registry::new().exact(HOME, || Box::<Home>::default())
 }
 
 pub(super) fn route_for_entity(kind: &str, id: &str) -> String {
@@ -122,7 +122,10 @@ pub(super) fn kind_label(kind: &str) -> String {
     }
 }
 
-struct Home;
+#[derive(Default)]
+struct Home {
+    library_videos: Option<(photo_reads::Stamp, usize)>,
+}
 
 /// What an empty card says: `quiet` once the app was used, `teach` before, `refused` when the phone
 /// keeps its store from Centraid. `kinds` are the app's items, looked for in Trash.
@@ -451,8 +454,29 @@ impl Home {
         )
     }
 
+    /// A larger library's video shelf already excludes archived, trashed and attached items.
+    /// Keep its indexed count across redraws of the same vault revision.
+    fn video_count(&mut self, b: &mut Build<'_>) -> Option<usize> {
+        b.read(&photo_reads::SHELF_COUNTS.decl);
+        let stamp = b.run(&photo_reads::STAMP, &Args::new()).ok()?.rows.pop();
+        if let Some((prior, count)) = &self.library_videos
+            && stamp.as_ref() == Some(prior)
+        {
+            return Some(*count);
+        }
+        let shelf = b
+            .run(&photo_reads::SHELF_COUNTS, &Args::new())
+            .ok()?
+            .rows
+            .into_iter()
+            .find(|row| row.kind == "video")?;
+        let count = usize::try_from(shelf.count).ok()?;
+        self.library_videos = stamp.map(|stamp| (stamp, count));
+        Some(count)
+    }
+
     fn photos_widget(
-        &self,
+        &mut self,
         b: &mut Build<'_>,
         counts: Option<&BTreeMap<String, usize>>,
     ) -> wire::RoomWidget {
@@ -487,6 +511,17 @@ impl Home {
         let Ok(newest) = b.run(&photo_reads::LIBRARY_GRID, &Args::new()) else {
             return self.unknown(widget);
         };
+        let videos = if newest.next.is_none() {
+            newest
+                .rows
+                .iter()
+                .filter(|tile| tile.form == "video")
+                .count()
+        } else if let Some(count) = self.video_count(b) {
+            count
+        } else {
+            return self.unknown(widget);
+        };
         let (ids, caption) = match self.on_this_day(b) {
             Some((year, ids)) => (
                 ids,
@@ -512,15 +547,10 @@ impl Home {
                 ..Default::default()
             })
             .collect();
-        let noun = counted_noun(
-            total,
-            home_words::tile_photos_count_one(EN),
-            home_words::tile_photos_count_many(EN),
-        );
         Self::content(
             widget,
             total.to_string(),
-            &format!("{total} {noun}"),
+            &super::photos::gallery::counted(total, videos),
             wire::room_widget::Face::Mosaic(wire::RoomWidgetMosaic {
                 thumbs,
                 caption,

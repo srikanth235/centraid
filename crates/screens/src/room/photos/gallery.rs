@@ -439,7 +439,7 @@ pub(super) fn photo_count(photos: u64) -> String {
     )
 }
 
-pub(super) fn counted(total: usize, videos: usize) -> String {
+pub(in crate::room) fn counted(total: usize, videos: usize) -> String {
     let photos = total.saturating_sub(videos) as u64;
     let videos = videos as u64;
     if videos == 0 {

@@ -150,8 +150,6 @@ catalog! {
     plain tile_reminders_count = ("{n} today", "{n} today");
     plain tile_notes_edited_on = ("Edited {day}", "Edited {day}");
     plain tile_photos_this_day = ("On this day, {year}", "On this day, {year}");
-    plain tile_photos_count_one = ("photo", "photo");
-    plain tile_photos_count_many = ("photos", "photos");
 
     // ---- first open and refused ----
     plain first_open_calendar = ("Your events and invitations, day by day.", "Your events and invitations, day by day.");

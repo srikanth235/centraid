@@ -382,3 +382,47 @@ fn an_empty_app_wears_the_icon_of_its_home_card() {
         assert_eq!(inside, on_home, "{app}");
     }
 }
+
+#[test]
+fn home_speaks_the_photos_and_videos_in_the_library_including_older_pages() {
+    use super::room_support::{foreground, shown_at};
+
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = super::promise_support::phone(dir.path(), "cards-media");
+    let movie = super::promise_support::stage_bytes(&handle, "video/mp4", b"short clip");
+    let video = made(
+        &handle,
+        "photo.add",
+        json!({
+            "form":"video", "media_type":"video/mp4", "blob":movie.content_hash,
+            "size":movie.byte_size, "taken_at":"2001-03-01T10:00:00.000Z",
+            "duration_s":4, "title":"Older movie"
+        }),
+        "movie",
+    );
+    let opened = home(&handle);
+    let expect = |count: &str, label: &str| {
+        let shown = shown_at(&foreground(&handle), "home");
+        assert_eq!(shown.instance, opened.instance);
+        let widget = card(&shown, "photos");
+        assert_eq!(widget.count_label, count);
+        assert_eq!(widget.a11y_label, label);
+    };
+    expect("1", "Open Photos, 1 video");
+    super::search_rows::add_photo(&handle, "Today", 1);
+    expect("2", "Open Photos, 1 photo, 1 video");
+    for i in 2..=51 {
+        super::search_rows::add_photo(&handle, &format!("Photo {i}"), i);
+    }
+    expect("52", "Open Photos, 51 photos, 1 video");
+    expect("52", "Open Photos, 51 photos, 1 video");
+    command(
+        &handle,
+        "flag.set",
+        json!({"flag":"archived","id":video}),
+        "hide-clip",
+    );
+    expect("51", "Open Photos, 51 photos");
+    command(&handle, "entity.trash", json!({"id":video}), "trash-clip");
+    expect("51", "Open Photos, 51 photos");
+}
