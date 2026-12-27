@@ -258,6 +258,8 @@ struct Entry {
     restore: Option<Place>,
     status: Option<Status>,
     status_undo_generation: Option<u64>,
+    /// Only an exact repeat of a picker result that just committed can reuse its receipt.
+    committed_moment: Option<Box<(u64, wire::RoomChange)>>,
     /// Only Undo of the creation that opened this entry can close it. A later star, tag or
     /// other edit has its own generation, even when its receipt appears in the same viewer.
     pop_on_undo_generation: Option<u64>,
@@ -472,6 +474,7 @@ impl Rooms {
             restore: None,
             status: None,
             status_undo_generation: None,
+            committed_moment: None,
             pop_on_undo_generation: None,
             offer: None,
             preserve_status_on_read_failure: false,
@@ -720,6 +723,15 @@ impl Rooms {
         let undo_generation = door.undo_generation();
         let (prior_status, prior_status_generation, undo_tap) = {
             let entry = &self.stacks[&tab][at];
+            if let Some(E::Change(change)) = &event.kind
+                && let Some((generation, saved)) = entry.committed_moment.as_deref()
+                && *generation == undo_generation
+                && entry.status_undo_generation == Some(undo_generation)
+                && entry.status.as_ref().is_some_and(|status| status.undo)
+                && saved == change
+            {
+                return Ok(None);
+            }
             let undo_tap = matches!(
                 event.kind.as_ref(),
                 Some(E::Tap(tap))
@@ -748,6 +760,15 @@ impl Rooms {
                 .as_ref()
                 .is_some_and(|status| status.undo)
                 .then_some(next_undo_generation);
+            entry.committed_moment = match &event.kind {
+                Some(E::Change(change))
+                    if entry.status_undo_generation.is_some()
+                        && matches!(change.value, Some(wire::room_change::Value::Moment(_))) =>
+                {
+                    Some(Box::new((next_undo_generation, change.clone())))
+                }
+                _ => None,
+            };
         } else if !undo_tap {
             let prior_undo_is_current = prior_status.as_ref().is_some_and(|status| status.undo)
                 && prior_status_generation == Some(undo_generation);

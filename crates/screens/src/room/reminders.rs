@@ -2712,6 +2712,7 @@ struct DueEdit {
     revision: i64,
     wall: String,
     zone: Option<String>,
+    original: Option<String>,
 }
 
 impl DueEdit {
@@ -2747,11 +2748,15 @@ impl DueEdit {
         if wall.is_empty() {
             payload["due"] = Value::Null;
         } else if let Some(zone) = &self.zone {
-            let Some(instant) = civil::editor_instant(&wall, Some(zone), door.time_zone()) else {
+            let Some(instant) = civil::edited_instant(
+                &wall,
+                Some(zone),
+                door.time_zone(),
+                self.original.as_deref(),
+            ) else {
                 return Outcome::refuse(&words::date_invalid(EN));
             };
             payload["due"] = json!(instant);
-            payload["zone"] = json!(zone);
         } else {
             payload["due"] = json!(wall);
         }
@@ -2925,13 +2930,24 @@ impl RoomScreen for TaskDetailRoom {
                 revision: head.seq,
                 wall,
                 zone: task.zone.clone(),
+                original: task.due.clone(),
             };
+            let mut moment = edit.moment(b.door);
+            if let Some(zone) = edit.zone.as_deref()
+                && b.door.time_zone().is_none_or(|phone| phone.name() != zone)
+                && let Some(day) = edit.wall.get(..10)
+            {
+                // "Yesterday" on the phone can still be in the future in the reminder's zone.
+                moment.day_label = civil::short(EN, day, "");
+                moment.display = format!("{} · {} · {zone}", moment.day_label, moment.time_label);
+                due.value.clone_from(&moment.display);
+            }
             if task.rule.is_none() {
                 due.open_selector_id = b.sel.on(
                     format!("fact/due/{}", head.seq),
                     Handler::Tag("fact:due".to_owned()),
                 );
-                due.moment = Some(edit.moment(b.door));
+                due.moment = Some(moment);
             }
             self.due = Some(edit);
         }
@@ -3997,6 +4013,7 @@ struct TaskForm {
     date_needs_review: bool,
     preview_confirm: bool,
     original_due: Option<String>,
+    original_instant: Option<String>,
     due_timing: Option<String>,
     due_zone: Option<String>,
     all_day: bool,
@@ -4034,6 +4051,7 @@ impl TaskForm {
             date_needs_review: false,
             preview_confirm: false,
             original_due: None,
+            original_instant: None,
             due_timing: None,
             due_zone: None,
             all_day: false,
@@ -4200,6 +4218,7 @@ impl TaskForm {
         let due = due_wall(&task, b.door).unwrap_or_default();
         self.all_day = !matches!(task.due_timing.as_deref(), Some("zoned" | "floating"));
         self.original_due = Some(due.clone());
+        self.original_instant.clone_from(&task.due);
         self.due_timing.clone_from(&task.due_timing);
         self.due_zone.clone_from(&task.zone);
         b.ui.fields.get_or("due", &due);
@@ -4363,9 +4382,12 @@ impl TaskForm {
                     .due_zone
                     .clone()
                     .or_else(|| e.door.time_zone().map(|zone| zone.name().to_owned()));
-                let Some(instant) =
-                    civil::editor_instant(&due, zone.as_deref(), e.door.time_zone())
-                else {
+                let Some(instant) = civil::edited_instant(
+                    &due,
+                    zone.as_deref(),
+                    e.door.time_zone(),
+                    self.original_instant.as_deref(),
+                ) else {
                     self.date_error = Some(words::date_invalid(EN));
                     return None;
                 };

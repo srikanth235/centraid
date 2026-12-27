@@ -1169,3 +1169,174 @@ fn a_skipped_hour_refuses_the_move_and_a_valid_minute_saves_once() {
     assert!(!status(&undone).refused);
     assert_eq!(task(), before);
 }
+
+#[test]
+fn moving_a_zoned_date_preserves_seconds_and_milliseconds_through_dst() {
+    use centraid_domain::apps::reminders::BY_ID;
+    for (from, pick, expected, repeating) in [
+        (
+            "2027-03-13T14:15:37.625Z",
+            "2027-03-15",
+            "2027-03-15T13:15:37.625Z",
+            false,
+        ),
+        (
+            "2027-03-13T14:15:37.625Z",
+            "2027-03-15T09:15",
+            "2027-03-15T13:15:37.625Z",
+            true,
+        ),
+        (
+            "2027-03-13T14:15:37.625Z",
+            "2027-03-15T09:45",
+            "2027-03-15T13:45:00.000Z",
+            true,
+        ),
+        (
+            "2027-11-06T05:30:42.000Z",
+            "2027-11-07",
+            "2027-11-07T05:30:42.000Z",
+            false,
+        ),
+        (
+            "2027-11-07T06:30:00.125Z",
+            "2027-11-08",
+            "2027-11-08T06:30:00.125Z",
+            false,
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let h = phone(dir.path(), "precise-day");
+        let id = add(
+            &h,
+            json!({"title":"Call","due":from,"zone":"America/New_York","reminders":[0,15], "rule":repeating.then_some("FREQ=WEEKLY")}),
+        );
+        let task = || read(&h, &BY_ID, &Args::new().text("id", &id)).remove(0);
+        let fires = || {
+            h.with_vault(|vault| {
+                Ok(vault.read(|conn| centraid_vault::alerts::next(conn, "0000", "0000", 3))?)
+            })
+            .expect("scheduled alerts")
+            .into_iter()
+            .map(|alert| alert.fire_key)
+            .collect::<Vec<_>>()
+        };
+        let original_fires = fires();
+        let before = task();
+        assert_eq!(before.due.as_deref(), Some(from));
+        let detail = open(&h, &format!("reminders/task/{id}"));
+        let saved = if repeating {
+            let selector = &task_fact(&detail, "Due").open_selector_id;
+            let form = last(send(&h, &detail, tap(selector)));
+            let edited = edit_choice(
+                &h,
+                &form,
+                "field/due",
+                1,
+                wire::room_change::Value::Moment(pick.into()),
+            );
+            last(send(&h, &edited, tap("form/save")))
+        } else {
+            choose_due(&h, &detail, 1, pick)
+        };
+        assert_eq!(status(&saved).action_selector_id, "status/undo");
+        let mut after = before.clone();
+        after.due = Some(expected.to_owned());
+        assert_eq!(task().due, after.due, "{from} → {pick}");
+        assert_eq!(task(), after);
+        assert_eq!(alert_minutes(&h, &id), [0, 15]);
+        let early = centraid_vault::time::recurrence::shift_temporal(expected, -15 * 60_000);
+        assert_eq!(fires(), [early.as_str(), expected]);
+        let undone = last(send(&h, &saved, tap("status/undo")));
+        assert!(!status(&undone).refused);
+        assert_eq!(task(), before);
+        assert_eq!(fires(), original_fires);
+    }
+}
+
+#[test]
+fn replayed_date_delivery_does_not_displace_an_immediately_available_undo() {
+    use centraid_domain::apps::reminders::BY_ID;
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "replayed-due");
+    let id = add(&h, json!({"title":"Read","due":"2027-01-03T09:45"}));
+    let detail = open(&h, &format!("reminders/task/{id}"));
+    let task = || read(&h, &BY_ID, &Args::new().text("id", &id)).remove(0);
+    let before = task();
+    let saved = choose_due(&h, &detail, 1, "2027-01-04");
+    assert_eq!(status(&saved).action_selector_id, "status/undo");
+    let duplicate = crate::room_support::change_moment(
+        &h,
+        saved.instance,
+        &task_fact(&detail, "Due").open_selector_id,
+        "2027-01-04",
+    );
+    let drawn = duplicate.shown.last().unwrap_or(&saved);
+    assert_eq!(task().due.as_deref(), Some("2027-01-04T09:45"));
+    assert_eq!(status(drawn).action_selector_id, "status/undo");
+    let undone = last(send(&h, drawn, tap("status/undo")));
+    assert_eq!(task(), before);
+    let stale = last(crate::room_support::change_moment(
+        &h,
+        undone.instance,
+        &task_fact(&detail, "Due").open_selector_id,
+        "2027-01-04",
+    ));
+    assert!(status(&stale).refused);
+    assert_eq!(task(), before);
+}
+
+#[test]
+fn the_due_fact_and_picker_use_the_same_day_when_travelling() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "cross-day");
+    let id = add(
+        &h,
+        json!({"title":"Call", "due":"2027-01-03T04:30:12.125Z", "zone":"America/New_York"}),
+    );
+    let detail = last(crate::room_support::room_call(
+        &h,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: format!("reminders/task/{id}"),
+            tab: "home".to_owned(),
+            root: true,
+            time_zone: "Asia/Kolkata".to_owned(),
+            ..Default::default()
+        }),
+    ));
+    let fact = task_fact(&detail, "Due");
+    let moment = fact.moment.as_ref().expect("day picker");
+    assert_eq!(moment.value, "2027-01-02T23:30");
+    assert_eq!(fact.value, "2 Jan 2027 · 23:30 · America/New_York");
+    assert_eq!(moment.display, fact.value);
+    let saved = choose_due(&h, &detail, 1, "2027-01-03");
+    assert_eq!(
+        task_fact(&saved, "Due").value,
+        "3 Jan 2027 · 23:30 · America/New_York"
+    );
+    let undone = last(send(&h, &saved, tap("status/undo")));
+    assert_eq!(task_fact(&undone, "Due").value, fact.value);
+}
+
+#[test]
+fn a_cross_zone_due_later_today_is_not_labeled_yesterday() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "near-zone");
+    let id = add(
+        &h,
+        json!({"title":"Call", "due":"2026-11-27T04:30:12.125Z", "zone":"America/New_York"}),
+    );
+    let detail = last(crate::room_support::room_call(
+        &h,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: format!("reminders/task/{id}"),
+            tab: "home".to_owned(),
+            root: true,
+            time_zone: "Pacific/Kiritimati".to_owned(),
+            ..Default::default()
+        }),
+    ));
+    let fact = task_fact(&detail, "Due");
+    assert_eq!(fact.value, "26 Nov 2026 · 23:30 · America/New_York");
+    assert_ne!(fact.tone, wire::RoomTone::Alert as i32);
+}

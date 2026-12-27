@@ -411,12 +411,30 @@ pub fn editor_instant(
     zone_name: Option<&str>,
     phone: Option<centraid_vault::time::FireZone>,
 ) -> Option<String> {
+    edited_instant(wall, zone_name, phone, None)
+}
+
+/// A date-only edit keeps the part of an imported timestamp the minute picker cannot show.
+/// When the member changes the clock, the newly selected minute starts at zero seconds.
+pub(crate) fn edited_instant(
+    wall: &str,
+    zone_name: Option<&str>,
+    phone: Option<centraid_vault::time::FireZone>,
+    original: Option<&str>,
+) -> Option<String> {
     if centraid_vault::time::has_zone_designator(wall) {
         return None;
     }
-    let wall = centraid_vault::time::zone::parse_wall_iso(wall)?;
-    editor_zone(zone_name, phone)?
-        .resolve_wall_time(wall)
+    let zone = editor_zone(zone_name, phone)?;
+    let mut wall = centraid_vault::time::zone::parse_wall_iso(wall)?;
+    if let Some(instant) = original {
+        let prior = zone.zoned_parts(centraid_vault::time::recurrence::parse_instant_ms(instant)?);
+        if (wall.hour, wall.minute) == (prior.hour, prior.minute) {
+            wall.second = prior.second;
+            wall.millisecond = prior.millisecond;
+        }
+    }
+    zone.resolve_wall_time(wall)
         .map(|resolved| resolved.instant)
 }
 
