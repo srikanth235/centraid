@@ -804,8 +804,32 @@ private fun CalendarYearView(
     grid: RoomCalendarGrid,
     onPickDay: (String) -> Unit,
 ) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val badge = kitTextStyle(KitType.Badge).copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Bold)
+        val measurer = rememberTextMeasurer()
+        // Each card needs seven whole two-digit dates, including the bold current day.
+        val dateWidth = with(LocalDensity.current) {
+            (measurer.measure("28", badge, maxLines = 1).size.width + 1).toDp()
+        }
+        val card = 16.dp + dateWidth * 7
+        val available = maxWidth - KitGeometry.GUTTER * 2
+        val monthsPerRow = when {
+            rememberLargestText() -> 1
+            available >= card * 3 + 16.dp -> 3
+            available >= card * 2 + 8.dp -> 2
+            else -> 1
+        }
+        CalendarYearCards(grid, monthsPerRow, onPickDay)
+    }
+}
+
+@Composable
+private fun CalendarYearCards(
+    grid: RoomCalendarGrid,
+    monthsPerRow: Int,
+    onPickDay: (String) -> Unit,
+) {
     val steps = LocalStepActions.current
-    val monthsPerRow = if (rememberLargestText()) 1 else 3
     val rows = remember(grid.days, monthsPerRow) { calendarYearMonths(grid.days).chunked(monthsPerRow) }
 
     HoldGridText {

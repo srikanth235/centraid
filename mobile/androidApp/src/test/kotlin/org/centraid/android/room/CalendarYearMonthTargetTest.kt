@@ -3,6 +3,7 @@ package org.centraid.android.room
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -22,6 +23,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomCalendarDay
 import centraid.core.v1.RoomCalendarGrid
 import centraid.core.v1.RoomCalendarItem
@@ -164,6 +166,26 @@ class CalendarYearMonthTargetTest {
 
         assertEquals("cal/grid", emitted.single().selector_id)
         assertEquals("2026-11-01", emitted.single().calendar_day?.day)
+    }
+
+    @Test
+    fun narrowYearUsesTwoCardsPerRowSoTwoDigitDatesFit() {
+        val days = yearDays()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                Column(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
+                    CalendarGridCanvas(
+                        grid = RoomCalendarGrid(view = RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR, days = days),
+                        onTap = {},
+                        onCanvas = {},
+                    )
+                }
+            }
+        }
+        fun monthTop(month: String) = rule.onNodeWithTag("calendar-month-2026-$month-01")
+            .fetchSemanticsNode().boundsInRoot.top
+        assertEquals(monthTop("01"), monthTop("02"))
+        assertTrue(monthTop("03") > monthTop("01"))
     }
 
     @Test
