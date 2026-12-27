@@ -135,6 +135,7 @@ struct RoomTextField: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.roomTyping) private var typing
     @Environment(\.roomReveal) private var reveal
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     private var wrapsLine: Bool {
         guard dynamicTypeSize >= Theme.reflowSize else { return false }
@@ -164,6 +165,27 @@ struct RoomTextField: View {
     }
 
     var body: some View {
+        if prominent && inCard && !bare {
+            // The caption and padding belong to the title. Keep the native field's
+            // selection gestures, VoiceOver actions and any separate controls intact.
+            let plainTitle = infoSelectorID.isEmpty && text.chips.isEmpty && !text.hasSuggest
+            fieldBody
+                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                .id(selectorID)
+                .contentShape(Rectangle())
+                .simultaneousGesture(
+                    TapGesture().onEnded { if !isFocused { isFocused = true } },
+                    including: plainTitle && !voiceOver ? .all : .subviews
+                )
+                .onChange(of: error) { _, message in
+                    if !message.isEmpty { reveal?.show(selectorID) }
+                }
+        } else {
+            fieldBody
+        }
+    }
+
+    private var fieldBody: some View {
         VStack(alignment: .leading, spacing: inCard || !infoSelectorID.isEmpty ? 2 : 6) {
             if !label.isEmpty, !text.row, !unitOnOneLine, !labelHidden, !(inCard && preview != nil && infoSelectorID.isEmpty) {
                 Text(label)

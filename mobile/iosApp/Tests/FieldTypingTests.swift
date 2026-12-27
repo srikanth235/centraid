@@ -60,6 +60,41 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertTrue(key.accessibilityActivate(), identifier)
     }
 
+    func testCardTitleKeepsItsTargetAtSmallTextEvenWithoutTheCaption() {
+        for hidden in [false, true] {
+            let title = RoomTextField(
+                selectorID: "title", label: "Title", hint: "", error: "", focusedOnAppear: false,
+                text: .with { $0.kind = .line }, onEdit: { _, _ in }, prominent: true,
+                onTap: { _ in }, onSend: { _ in }
+            )
+            .environment(\.roomCardField, true)
+            .environment(\.roomLabelHidden, hidden)
+            .dynamicTypeSize(.xSmall)
+            let host = UIHostingController(rootView: title)
+            let size = host.sizeThatFits(in: CGSize(width: 300, height: 300))
+            XCTAssertGreaterThanOrEqual(size.height, 44)
+        }
+    }
+
+    func testCardTitleLeavesItsChipAndInfoButtonIndependentlyAccessible() throws {
+        var actions = [String]()
+        let title = RoomTextField(
+            selectorID: "title", label: "Title", hint: "", infoSelectorID: "info", infoLabel: "Details",
+            error: "", focusedOnAppear: false, text: .with { text in
+                text.kind = .line
+                text.chips = [.with { $0.selectorID = "date"; $0.label = "Tomorrow" }]
+            }, onEdit: { _, _ in }, prominent: true, onTap: { actions.append($0) }, onSend: { _ in }
+        )
+        .environment(\.roomCardField, true)
+        let window = try host(title)
+        defer { window.isHidden = true }
+        let input = try drawn { find(UITextField.self, in: window) }
+        try tap("date", in: window)
+        try tap("info", in: window)
+        XCTAssertEqual(actions, ["date", "info"])
+        XCTAssertFalse(input.isFirstResponder)
+    }
+
     func testEveryLetterTypedReachesTheCoreAtOnce() throws {
         let core = Core()
         let window = try host(Field(core: core))

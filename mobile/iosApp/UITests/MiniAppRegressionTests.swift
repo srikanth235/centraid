@@ -248,6 +248,33 @@ final class MiniAppRegressionTests: XCTestCase {
         capture("\(name)-saved")
     }
 
+    @MainActor func testSavedReminderTitleAcceptsCaptionTapAndRevealsInvalidSave() {
+        launch(size: UIContentSizeCategory.extraSmall.rawValue)
+        open("reminders")
+        app.el("list/inbox").tap()
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "inbox-task/")).firstMatch
+        guard row.waitForExistence(timeout: 10) else { return XCTFail("Expected a saved Inbox reminder") }
+        row.tap()
+        app.el("key/edit").tap()
+        guard let title = formField("reminders", "field/title") else { return }
+        XCTAssertGreaterThanOrEqual(title.frame.height, 43.9)
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.12)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.76)).tap()
+        let count = (title.value as? String)?.count ?? 0
+        title.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
+        app.swipeUp()
+        let save = app.el("form/save")
+        save.tap()
+        let error = app.staticTexts["Enter a title."].firstMatch
+        XCTAssertTrue(waitFor {
+            error.exists && error.frame.minY > save.frame.maxY && error.frame.maxY < self.app.keyboards.firstMatch.frame.minY
+        })
+        self.capture("reminder-title-error")
+        app.el("form/cancel").tap()
+        app.el("confirm/yes").tap()
+    }
+
     @MainActor func testReminderInlineAndNoteAutosave() {
         launch(); open("reminders"); add()
         let reminder = app.textFields.matching(identifier: "field/quick").firstMatch
