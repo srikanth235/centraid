@@ -186,8 +186,10 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- Keep NEW_TASK senders from reusing MainActivity and dropping the next share. -->
         <activity
             android:name="org.centraid.android.share.ShareInReceiverActivity"
+            android:taskAffinity=""
             android:excludeFromRecents="true"
             android:exported="true"
             android:noHistory="true"

@@ -1,5 +1,6 @@
 package org.centraid.android.share
 
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import java.io.ByteArrayInputStream
@@ -25,6 +26,14 @@ import org.robolectric.Shadows.shadowOf
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class ShareInboxWriterTest {
+    @Test
+    fun theInboxDoesNotBecomeTheLaunchedTask() {
+        val app = RuntimeEnvironment.getApplication()
+        val component = ComponentName(app, ShareInReceiverActivity::class.java)
+        val receiver = app.packageManager.getActivityInfo(component, 0)
+        assertTrue(receiver.taskAffinity.isNullOrEmpty())
+    }
+
     private fun tempInbox(): File = Files.createTempDirectory("centraid-share-inbox-test").toFile()
 
     @Test
