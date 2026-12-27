@@ -799,6 +799,22 @@ impl HandleState {
         self.tidy_all(Tidy::Trash)
     }
 
+    /// A room can read the system clock without waiting for the vault writer.
+    /// An injected clock still belongs to the mounted vault.
+    pub(crate) fn room_now_ms(&self) -> i64 {
+        if let Some(front) = self.foreground_if_shelved() {
+            return front.room_now_ms();
+        }
+        let system_now = || centraid_vault::Clock::now_ms(&centraid_vault::SystemClock);
+        if self.stamp.is_some() {
+            return crate::screens::ScreenCtx::now_ms(self).unwrap_or_else(system_now);
+        }
+        if self.check_open().is_ok() {
+            self.mark_used();
+        }
+        system_now()
+    }
+
     fn mark_used(&self) {
         let ms = u64::try_from(
             std::time::SystemTime::now()
@@ -4495,6 +4511,52 @@ mod tests {
                 .expect("it founds");
             Self { dir, handle }
         }
+    }
+
+    #[test]
+    fn room_system_clock_does_not_need_the_writer() {
+        let scratch = Scratch::founded();
+        let handle = scratch.handle.clone();
+        let (send, receive) = std::sync::mpsc::channel();
+        let writer = scratch.handle.vault.lock().expect("the writer is held");
+        scratch.handle.last_used.store(u64::MAX, Ordering::Relaxed);
+        let reader = std::thread::spawn(move || {
+            let _ = send.send(crate::rooms::RoomCtx::now_ms(&*handle));
+        });
+        // Only the order matters. Release the guard even if the reader wrongly waits for it.
+        let tick = receive.recv_timeout(Duration::from_secs(5));
+        drop(writer);
+        tick.expect("the room clock answers while the writer is held");
+        reader.join().expect("the reader finished");
+        assert_ne!(scratch.handle.last_used.load(Ordering::Relaxed), u64::MAX);
+    }
+
+    #[test]
+    fn room_clock_respects_the_mounted_vault_and_handle_state() {
+        use centraid_vault::clock::{FixedClock, SeededIds};
+        let dir = tempfile::tempdir().expect("a directory");
+        let clock = Arc::new(FixedClock::at(1234));
+        let config = || {
+            CoreConfig::new(dir.path().join("vault.db"))
+                .with_clock(clock.clone(), Arc::new(SeededIds::new("room-clock")))
+        };
+        let empty = Core::open(config().without_vault()).expect("unmounted");
+        assert_eq!(crate::screens::ScreenCtx::now_ms(&*empty), None);
+        assert_ne!(crate::rooms::RoomCtx::now_ms(&*empty), 1234);
+        let handle = Core::open(config()).expect("mounted");
+        assert_eq!(crate::rooms::RoomCtx::now_ms(&*handle), 1234);
+        clock.advance_ms(20);
+        assert_eq!(crate::rooms::RoomCtx::now_ms(&*handle), 1254);
+        handle.close();
+        assert_eq!(crate::screens::ScreenCtx::now_ms(&*handle), None);
+        assert_ne!(crate::rooms::RoomCtx::now_ms(&*handle), 1254);
+
+        let scratch = Scratch::founded();
+        let _ = scratch.handle.poison("clock");
+        scratch.handle.last_used.store(u64::MAX, Ordering::Relaxed);
+        assert_eq!(crate::screens::ScreenCtx::now_ms(&*scratch.handle), None);
+        let _ = crate::rooms::RoomCtx::now_ms(&*scratch.handle);
+        assert_eq!(scratch.handle.last_used.load(Ordering::Relaxed), u64::MAX);
     }
 
     #[test]
