@@ -487,6 +487,7 @@ internal class RoomClient internal constructor(
                     .filter { it.fate == centraid.core.v1.ShareInFate.SHARE_IN_FATE_KEPT }
                     .map { it.detail }
                     .filter(String::isNotBlank)
+                    .distinct()
                 if (kept.isNotEmpty()) tell(kept.joinToString("\n"))
                 CoreOutcome.Answered(response)
             }

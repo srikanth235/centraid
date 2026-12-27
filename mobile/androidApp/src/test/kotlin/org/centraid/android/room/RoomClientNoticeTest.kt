@@ -10,6 +10,8 @@ import centraid.core.v1.RoomLoading
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomResponse
 import centraid.core.v1.RoomShown
+import centraid.core.v1.ShareInFate
+import centraid.core.v1.ShareInItem
 import centraid.core.v1.ShareInResponse
 import java.nio.file.Files
 import org.centraid.android.share.ShareInboxWriter
@@ -69,6 +71,41 @@ class RoomClientNoticeTest {
             client.open("home")
             runCurrent()
             assertEquals(1, calls)
+        } finally {
+            inbox.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun oneShareReportsEachReasonOnceInTheOrderReceived() = runTest {
+        val inbox = Files.createTempDirectory("share-errors").toFile()
+        try {
+            ShareInboxWriter.writeTextOrUrl(inbox, "One batch")
+            val broken = ShareInItem(fate = ShareInFate.SHARE_IN_FATE_KEPT, detail = "Unreadable")
+            val batch = ShareInResponse(
+                items = listOf(
+                    broken,
+                    broken.copy(detail = " "),
+                    broken,
+                    broken.copy(fate = ShareInFate.SHARE_IN_FATE_FILED, detail = "document"),
+                    broken.copy(detail = "Missing calendar"),
+                    broken,
+                ),
+            )
+            val home = Room(kind = RoomKind.ROOM_KIND_HOME, ready = RoomReady())
+            val shown = RoomShown(tab = "home", instance = 1, revision = 1, room = home)
+            val client = RoomClient({ envelope ->
+                val response = if (envelope.request?.share_in != null) {
+                    Response(share_in = batch)
+                } else {
+                    Response(room = RoomResponse(shown = listOf(shown)))
+                }
+                CoreOutcome.Answered(Envelope(response = response))
+            }, this)
+            client.open("home")
+            client.requestShareInboxDrain(inbox)
+            runCurrent()
+            assertEquals("Unreadable\nMissing calendar", client.notice.value?.sentence)
         } finally {
             inbox.deleteRecursively()
         }
