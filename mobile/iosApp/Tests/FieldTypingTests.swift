@@ -197,6 +197,34 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertEqual(sent, [edit.autosaveSelectorID, edit.finishSelectorID])
     }
 
+    func testInlineSaveStatusRevealsOnceWithoutTakingFocusFromTheEditor() throws {
+        let core = Core()
+        var edit = inline("Prep", words: true)
+        edit.autosave.phase = .clean
+        func view() -> AnyView {
+            let hero = Centraid_Core_V1_RoomHero.with { $0.title = "Plan"; $0.bodyEdit = edit }
+            return AnyView(RoomHeroBlock(hero: hero, onTap: { _ in }) { _, _, _ in }
+                .environment(\.roomReveal, RoomReveal { core.heard.append($0) }))
+        }
+        let window = try host(view())
+        defer { window.isHidden = true }
+        try tap(edit.field.selectorID, in: window)
+        let input = try drawn { find(UITextView.self, in: window) }
+        let controller = try XCTUnwrap(window.rootViewController as? UIHostingController<AnyView>)
+        turn()
+        core.heard.removeAll()
+        edit.autosave.phase = .dirty
+        edit.autosave.label = "Edited"
+        controller.rootView = view()
+        turn()
+        edit.autosave.phase = .saved
+        edit.autosave.label = "Saved"
+        controller.rootView = view()
+        turn()
+        XCTAssertEqual(core.heard, [edit.field.selectorID + "-autosave"])
+        XCTAssertTrue(input.isFirstResponder)
+    }
+
     func testInlineMentionPickedAfterAQuietSaveRestartsTheTimer() throws {
         var edit = inline("See @Blue", words: true)
         edit.autosave.phase = .saved

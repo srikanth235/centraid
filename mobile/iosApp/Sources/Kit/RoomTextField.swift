@@ -122,6 +122,7 @@ struct RoomInlineEditor<Label: View>: View {
     @State private var editing = false
     @State private var pending: UInt64?
     @Environment(\.scenePhase) private var phase
+    @Environment(\.roomReveal) private var reveal
 
     var body: some View {
         let field = edit.field
@@ -155,7 +156,12 @@ struct RoomInlineEditor<Label: View>: View {
                 }
             }
             if edit.hasAutosave {
+                let statusID = "\(field.selectorID)-autosave"
                 RoomAutosaveRow(autosave: edit.autosave, onTap: onTap, inset: inset)
+                    .id(statusID)
+                    .onChange(of: edit.autosave.label.isEmpty, initial: true) { _, empty in
+                        if editing, !empty { reveal?.show(statusID) }
+                    }
             }
         }
         .background {
