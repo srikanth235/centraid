@@ -103,7 +103,6 @@ import centraid.core.v1.RoomEmpty
 import centraid.core.v1.RoomFactKind
 import centraid.core.v1.RoomFacts
 import centraid.core.v1.RoomFigure
-import centraid.core.v1.RoomGlyph
 import centraid.core.v1.RoomHero
 import centraid.core.v1.RoomMark
 import centraid.core.v1.RoomMedia
@@ -165,9 +164,10 @@ import org.centraid.android.kit.KitSwitch
 import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.menuOrdered
 import org.centraid.android.kit.menuTestIds
+import org.centraid.android.kit.KitMenuOption
+import org.centraid.android.kit.KitEmptyCard
 import org.centraid.android.theme.centraidColor
 import org.centraid.android.theme.centraidDark
-import org.centraid.android.theme.centraidType
 import org.centraid.design.CentraidScale
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -269,6 +269,9 @@ internal fun roomToneColor(tone: RoomTone): Color = when (tone) {
 
 // RoomTone and RoomChip are passed directly to kit/Rows.kt.
 
+/** Room glyphs, category tiles and square initials share the same corner proportion. */
+internal fun roomMarkShape(side: Dp): RoundedCornerShape = RoundedCornerShape(side * 0.28f)
+
 @Composable
 internal fun RoomMarkView(
     mark: RoomMark,
@@ -287,22 +290,15 @@ internal fun RoomMarkView(
             val accent = appAccent()
             val hue = glyph.hue_key.takeIf { it.isNotEmpty() }?.let { hueColor(it) }
             val solid = !glyph.tinted
-            Box(
-                modifier
-                    .size(side)
-                    .clip(RoundedCornerShape((side.value * 0.28f).dp))
-                    .background(
-                        if (solid) (hue ?: accent.fill) else hue?.copy(alpha = 0.14f) ?: accent.wash(centraidDark()),
-                    )
-                    .clearAndSetSemantics { },
-                contentAlignment = Alignment.Center,
-            ) {
-                CentraidIcon(
-                    iconKey = glyph.icon.ifEmpty { "CheckCircle" },
-                    tint = if (solid) Color.White else hue ?: accent.text,
-                    size = (side.value * 0.52f).dp,
-                )
-            }
+            KitTile(
+                iconKey = glyph.icon.ifEmpty { "CheckCircle" },
+                modifier = modifier,
+                size = side,
+                fill = if (solid) (hue ?: accent.fill) else hue?.copy(alpha = 0.14f) ?: accent.wash(centraidDark()),
+                tint = if (solid) Color.White else hue ?: accent.text,
+                shape = roomMarkShape(side),
+                iconSize = side * 0.52f,
+            )
         }
         mark.thumb != null -> {
             val thumb = mark.thumb!!
@@ -337,7 +333,7 @@ internal fun RoomMarkView(
             val ground = if (state != null) state.fill else hue?.copy(alpha = 0.16f) ?: Surface.fill
             val appInk = if (initials.hue_key.removePrefix("app.") in APP_IDS) org.centraid.android.kit.appAccent(initials.hue_key.removePrefix("app.")).text else null
             val letter = if (solid) Color.White else appInk ?: hue ?: Surface.body
-            val shape = if (initials.round) CircleShape else RoundedCornerShape((side.value * 0.28f).dp)
+            val shape = if (initials.round) CircleShape else roomMarkShape(side)
             Box(
                 modifier
                     .size(side)
@@ -1187,8 +1183,7 @@ internal fun RoomActionsBlock(
             Row(
                 keyModifier
                     .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(CentraidScale.cardRadius.dp))
-                    .background(Surface.card)
+                    .kitCard()
                     .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
                     .padding(horizontal = 8.dp, vertical = 12.dp)
                     .testTag(action.selector_id.ifEmpty { "key" }),
@@ -1646,23 +1641,14 @@ internal fun RoomChoiceBlock(
                         containerColor = Surface.card,
                     ) {
                         choice.options.forEach { option ->
-                            KitMenuItem(
-                                text = { Text(option.label, color = Surface.ink) },
-                                leadingIcon = {
-                                    if (option.selected) {
-                                        CentraidIcon("Check", tint = Surface.ink, size = 16.dp)
-                                    } else {
-                                        Spacer(Modifier.size(16.dp))
-                                    }
-                                },
-                                onClick = {
-                                    expanded = false
-                                    pick(option.id)
-                                },
-                                modifier = Modifier
-                                    .testTag("${choice.selector_id}-${option.id}")
-                                    .semantics { selected = option.selected },
-                            )
+                            KitMenuOption(
+                                option.label,
+                                option.selected,
+                                Modifier.testTag("${choice.selector_id}-${option.id}"),
+                            ) {
+                                expanded = false
+                                pick(option.id)
+                            }
                         }
                     }
                 }
@@ -1720,23 +1706,14 @@ internal fun RoomChoiceBlock(
                         }
                         KitChoiceMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                             choice.options.forEach { option ->
-                                KitMenuItem(
-                                    text = { Text(option.label, color = Surface.ink) },
-                                    leadingIcon = {
-                                        if (option.selected) {
-                                            CentraidIcon("Check", tint = Surface.ink, size = 16.dp)
-                                        } else {
-                                            Spacer(Modifier.size(16.dp))
-                                        }
-                                    },
-                                    onClick = {
-                                        if (!choice.multiple) expanded = false
-                                        pick(option.id)
-                                    },
-                                    modifier = Modifier
-                                        .testTag("${choice.selector_id}-${option.id}")
-                                        .semantics { selected = option.selected },
-                                )
+                                KitMenuOption(
+                                    option.label,
+                                    option.selected,
+                                    Modifier.testTag("${choice.selector_id}-${option.id}"),
+                                ) {
+                                    if (!choice.multiple) expanded = false
+                                    pick(option.id)
+                                }
                             }
                         }
                     }
@@ -2078,8 +2055,7 @@ internal fun RoomProseBlock(
             modifier
                 .fillMaxWidth()
                 .padding(horizontal = gutter, vertical = 4.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Surface.card)
+                .kitCard()
                 .padding(14.dp)
                 .testTag(tag),
             verticalAlignment = Alignment.CenterVertically,
@@ -2349,38 +2325,16 @@ internal fun RoomEmptyBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val acts = empty.action != null
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = blockMargin(), vertical = 8.dp)
-            .kitCard()
-            .padding(horizontal = 20.dp, vertical = 24.dp)
-            .testTag("block-empty"),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    val glyph = empty.glyph?.takeIf { it.icon.isNotEmpty() }
+    KitEmptyCard(
+        title = empty.title.takeIf { it.isNotEmpty() },
+        body = empty.body,
+        iconKey = glyph?.icon,
+        mark = glyph?.mark,
+        hasAction = empty.action != null,
+        testTag = "block-empty",
+        modifier = modifier.fillMaxWidth().padding(horizontal = blockMargin(), vertical = 8.dp),
     ) {
-        empty.glyph?.takeIf { it.icon.isNotEmpty() }?.let {
-            RoomGlyphWash(it)
-            Spacer(Modifier.height(12.dp))
-        }
-        if (empty.title.isNotEmpty()) {
-            Text(
-                empty.title,
-                style = centraidType("emptyHeading"),
-                color = Surface.ink,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.semantics { heading() },
-            )
-        }
-        if (empty.body.isNotEmpty()) {
-            Text(
-                empty.body,
-                style = kitTextStyle(if (acts) KitType.Row else KitType.Meta),
-                color = if (acts) Surface.body else Surface.meta,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
         empty.action?.let { action ->
             if (action.quiet) {
                 OutlineButton(
@@ -2405,27 +2359,6 @@ internal fun RoomEmptyBlock(
                 onClick = { onTap(also.selector_id) },
                 modifier = Modifier.padding(top = 4.dp).testTag(also.selector_id),
             )
-        }
-    }
-}
-
-@Composable
-private fun RoomGlyphWash(glyph: RoomGlyph) {
-    val accent = appAccent()
-    val neutral = glyph.icon == "Trash"
-    Box(
-        Modifier
-            .size(52.dp)
-            .clip(CircleShape)
-            .background(if (neutral) Surface.fill else accent.wash(centraidDark()))
-            .clearAndSetSemantics { },
-        contentAlignment = Alignment.Center,
-    ) {
-        val mark = glyph.mark
-        if (mark != null) {
-            CourtyardMarkView(mark, size = 30.dp)
-        } else {
-            CentraidIcon(iconKey = glyph.icon.ifEmpty { "CheckCircle" }, tint = if (neutral) Surface.meta else accent.text, size = 24.dp)
         }
     }
 }

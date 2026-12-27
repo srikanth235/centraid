@@ -101,6 +101,7 @@ import org.centraid.android.kit.Surface
 import org.centraid.android.kit.kitCard
 import org.centraid.android.kit.KitSwitch
 import org.centraid.android.kit.kitTextStyle
+import org.centraid.android.kit.kitBorderedCard
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -308,9 +309,7 @@ internal fun RoomFieldView(
                 androidx.compose.foundation.layout.Box(
                     Modifier
                         .heightIn(min = KitGeometry.ROW_MIN)
-                        .clip(CircleShape)
-                        .background(Surface.card)
-                        .border(1.dp, Surface.border, CircleShape)
+                        .kitBorderedCard(CircleShape)
                         .clickable { onTap(accessory.selector_id) }
                         .padding(horizontal = 14.dp)
                         .testTag(accessory.selector_id),
@@ -438,9 +437,7 @@ private fun RoomMoneyField(
                 .then(
                     if (LocalFlatFields.current) Modifier
                     else Modifier
-                        .clip(shape)
-                        .background(Surface.card)
-                        .border(KitGeometry.HAIRLINE, if (field.error.isNotEmpty()) StateColor.Red.text else Surface.border, shape)
+                        .kitBorderedCard(shape, if (field.error.isNotEmpty()) StateColor.Red.text else Surface.border)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 ),
             verticalAlignment = Alignment.CenterVertically,
@@ -805,9 +802,7 @@ private fun RoomSecretField(
     val shape = RoundedCornerShape(KitGeometry.RADIUS)
     val stacked = rememberLargestText()
     val boxed = Modifier
-        .clip(shape)
-        .background(Surface.card)
-        .border(KitGeometry.HAIRLINE, Surface.border, shape)
+        .kitBorderedCard(shape)
         .padding(horizontal = 12.dp, vertical = 8.dp)
     val value: @Composable (Modifier) -> Unit = { room ->
         Column(room, verticalArrangement = Arrangement.spacedBy(4.dp)) {

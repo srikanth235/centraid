@@ -96,10 +96,10 @@ import org.centraid.android.kit.KitType
 import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
-import org.centraid.android.kit.kitCard
 import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.listColor
 import org.centraid.android.kit.rememberLargestText
+import org.centraid.android.kit.kitBorderedCard
 import org.centraid.design.KitWords
 import java.text.DateFormatSymbols
 import java.time.LocalDate
@@ -856,9 +856,7 @@ private fun CalendarYearCards(
                         Column(
                             Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Surface.card)
-                                .border(KitGeometry.HAIRLINE, Surface.border, RoundedCornerShape(14.dp))
+                                .kitBorderedCard(RoundedCornerShape(14.dp))
                                 .heightIn(min = KitGeometry.ROW_MIN)
                                 .clickable { onPickDay(firstDay.day) }
                                 .testTag("calendar-month-${firstDay.day}")

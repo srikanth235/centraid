@@ -1,7 +1,6 @@
 package org.centraid.android.room
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,11 +27,11 @@ import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomNoteMentionCandidate
 import centraid.core.v1.RoomNoteMentionSuggest
 import org.centraid.android.kit.CentraidIcon
-import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.KitText
 import org.centraid.android.kit.KitType
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
+import org.centraid.android.kit.kitBorderedCard
 import org.centraid.android.theme.centraidDark
 
 internal val SuggestionRowHeight = 48.dp
@@ -55,9 +54,7 @@ internal fun KitSuggestionList(
         modifier
             .fillMaxWidth()
             .shadow(12.dp, shape)
-            .clip(shape)
-            .background(Surface.card)
-            .border(KitGeometry.HAIRLINE, Surface.border, shape)
+            .kitBorderedCard(shape)
             .testTag("$tagPrefix-list"),
     ) {
         Column(

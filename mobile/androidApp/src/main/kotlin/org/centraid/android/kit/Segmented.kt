@@ -142,15 +142,10 @@ public fun KitChoice(
         }
         KitChoiceMenu(expanded = open, onDismissRequest = { open = false }) {
             segments.forEach { segment ->
-                KitMenuItem(
-                    text = { KitText(segment.label, KitType.Row, Surface.ink) },
-                    onClick = {
-                        open = false
-                        onPick(segment.id)
-                    },
-                    leadingIcon = { KitMenuCheck(segment.selected) },
-                    modifier = Modifier.testTag("$testTag-${segment.id}"),
-                )
+                KitMenuOption(segment.label, segment.selected, Modifier.testTag("$testTag-${segment.id}")) {
+                    open = false
+                    onPick(segment.id)
+                }
             }
         }
     }

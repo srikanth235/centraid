@@ -30,6 +30,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -216,17 +217,17 @@ internal data class OneLineIfClose(val full: TextUnit, val least: Float = 0.92f)
     }
 }
 
-/** A white card on a card page: the card radius, no shadow, no border. */
+/** Clip the content and its press feedback together. Callers keep their own padding and actions. */
 @Composable
-public fun Modifier.kitCard(): Modifier =
-    clip(RoundedCornerShape(CentraidScale.cardRadius.dp)).background(Surface.card)
+public fun Modifier.kitCard(shape: Shape = RoundedCornerShape(CentraidScale.cardRadius.dp)): Modifier =
+    clip(shape).background(Surface.card)
 
-/** A card on a plain list page, where its white needs an edge to be read. */
+/** Plain pages use a hairline. Form fields can supply the current validation colour. */
 @Composable
-public fun Modifier.kitBorderedCard(): Modifier {
-    val shape = RoundedCornerShape(CentraidScale.cardRadius.dp)
-    return clip(shape).background(Surface.card).border(1.dp, Surface.border, shape)
-}
+public fun Modifier.kitBorderedCard(
+    shape: Shape = RoundedCornerShape(CentraidScale.cardRadius.dp),
+    borderColor: Color = Surface.border,
+): Modifier = kitCard(shape).border(KitGeometry.HAIRLINE, borderColor, shape)
 
 /**
  * ONE BADGE SHAPE (#1173): 11pt capitals on a pale tint, in the state's colour. The same
@@ -249,18 +250,23 @@ public fun KitBadge(label: String, state: StateColor, modifier: Modifier = Modif
 /** The badge corner, shared by the state badges and the plain chip. */
 internal val KitBadgeRadius = 6.dp
 
-/**
- * A SMALL GLYPH TILE: a white glyph on a solid fill, the radius a ratio of the side so every size
- * keeps one shape. The default fill is the app's; a destructive row passes the state's.
- */
+/** A decorative tile. Sheets use the app's solid fill, rows can supply their own hue and glyph. */
 @Composable
-public fun KitTile(iconKey: String, modifier: Modifier = Modifier, size: Dp = 32.dp, fill: Color? = null) {
-    val shape = RoundedCornerShape((size.value * CentraidGeometry.ICON_CHIP_RADIUS_RATIO).dp)
+public fun KitTile(
+    iconKey: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 32.dp,
+    fill: Color? = null,
+    tint: Color? = null,
+    shape: Shape = RoundedCornerShape((size.value * CentraidGeometry.ICON_CHIP_RADIUS_RATIO).dp),
+    iconSize: Dp = size / 2,
+) {
     Box(
         modifier.size(size).clip(shape).background(fill ?: appAccent().fill).clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
-        CentraidIcon(iconKey = iconKey, tint = if (fill == null) appAccent().onFill else Color.White, size = (size.value * 0.5f).dp)
+        val ink = tint ?: if (fill == null) appAccent().onFill else Color.White
+        CentraidIcon(iconKey = iconKey, tint = ink, size = iconSize)
     }
 }
 

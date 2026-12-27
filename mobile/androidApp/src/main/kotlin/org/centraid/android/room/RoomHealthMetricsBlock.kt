@@ -18,7 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -37,6 +36,7 @@ import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.rememberLargestText
+import org.centraid.android.kit.kitCard
 
 /** Health's metric cards (`PartHealthMetrics`): wide cards, then small tiles two to a row. */
 @Composable
@@ -71,8 +71,7 @@ private fun HealthMetricCard(metric: RoomHealthMetric, onTap: (String) -> Unit, 
     val accent = appAccent("health")
     Column(
         modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Surface.card)
+            .kitCard()
             .clickable(enabled = metric.selector_id.isNotEmpty()) { onTap(metric.selector_id) }
             .semantics { contentDescription = metric.a11y_label }
             .testTag(metric.selector_id.ifEmpty { "health-metric" })

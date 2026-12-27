@@ -56,6 +56,7 @@ import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.rememberLargestText
 import org.centraid.android.kit.tokenSp
+import org.centraid.android.kit.kitCard
 import org.centraid.android.theme.LocalCentraidTokens
 import org.centraid.android.theme.centraidType
 import org.centraid.design.CentraidGeometry
@@ -203,8 +204,7 @@ private fun WidgetCard(widget: RoomWidget, onTap: (String) -> Unit) {
     val content = widget.state == RoomWidgetState.ROOM_WIDGET_STATE_CONTENT
     Box(
         Modifier
-            .clip(shape)
-            .background(Surface.card)
+            .kitCard(shape)
             .clickable(enabled = widget.selector_id.isNotEmpty()) { onTap(widget.selector_id) }
             .testTag(widget.selector_id.ifEmpty { "tile/${widget.widget_key}" })
             .semantics { contentDescription = widget.a11y_label; role = Role.Button },

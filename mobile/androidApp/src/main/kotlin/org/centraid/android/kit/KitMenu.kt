@@ -32,6 +32,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -134,6 +136,22 @@ internal fun KitMenuItem(
 @Composable
 internal fun KitMenuCheck(checked: Boolean) {
     if (checked) CentraidIcon("Check", tint = Surface.ink, size = 16.dp) else Spacer(Modifier.size(KIT_MENU_LEAD))
+}
+
+/** A selectable option always reserves its check column. The popup owns when to dismiss. */
+@Composable
+internal fun KitMenuOption(
+    label: String,
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    KitMenuItem(
+        text = { KitText(label, KitType.Row, Surface.ink) },
+        leadingIcon = { KitMenuCheck(checked) },
+        modifier = modifier.semantics { selected = checked },
+        onClick = onClick,
+    )
 }
 
 /** One thing to do, its glyph before its name; what destroys is red. */

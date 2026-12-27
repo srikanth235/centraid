@@ -2,7 +2,6 @@ package org.centraid.android.room
 
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -63,8 +62,8 @@ import org.centraid.android.kit.KitType
 import org.centraid.android.kit.KitWords
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
-import org.centraid.android.kit.kitCard
 import org.centraid.android.kit.kitTextStyle
+import org.centraid.android.kit.kitBorderedCard
 import org.centraid.design.CentraidGeometry
 
 /** An item's tags as chips, then a dashed "Add a tag" chip, wrapping onto as many lines as they need. */
@@ -188,14 +187,7 @@ internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit, onCard: Boolean = 
     Row(
         Modifier
             .heightIn(min = 32.dp)
-            .clip(shape)
-            .then(
-                if (onCard) {
-                    Modifier.background(Surface.fill)
-                } else {
-                    Modifier.background(Surface.card).border(KitGeometry.HAIRLINE, Surface.border, shape)
-                },
-            ),
+            .then(if (onCard) Modifier.clip(shape).background(Surface.fill) else Modifier.kitBorderedCard(shape)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -245,9 +237,7 @@ internal fun RoomNoticeBlock(notice: RoomNotice, modifier: Modifier = Modifier) 
         modifier
             .fillMaxWidth()
             .padding(horizontal = blockMargin(), vertical = 6.dp)
-            .clip(shape)
-            .background(Surface.card)
-            .border(1.dp, Surface.border, shape)
+            .kitBorderedCard(shape)
             .padding(horizontal = KitGeometry.CARD_INSET, vertical = 14.dp)
             .semantics(mergeDescendants = true) {}
             .testTag(notice.selector_id.ifEmpty { "block-notice" }),

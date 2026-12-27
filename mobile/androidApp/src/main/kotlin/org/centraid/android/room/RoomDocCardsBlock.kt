@@ -2,7 +2,6 @@ package org.centraid.android.room
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,12 +33,13 @@ import centraid.core.v1.RoomDocCard
 import centraid.core.v1.RoomDocCards
 import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.ContentImage
-import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.KitType
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.rememberLargestText
+import org.centraid.android.kit.kitCard
+import org.centraid.android.kit.kitBorderedCard
 
 internal const val DOC_COLUMNS = 3
 private val TILE_RADIUS = 20.dp
@@ -90,8 +90,7 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
     val menu = card.menu
     Column(
         modifier
-            .clip(RoundedCornerShape(TILE_RADIUS))
-            .background(Surface.card)
+            .kitCard(RoundedCornerShape(TILE_RADIUS))
             .combinedClickable(
                 onClick = { onTap(card.selector_id) },
                 onLongClick = if (menu != null) ({ menuOpen = true }) else null,
@@ -105,9 +104,7 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(0.94f)
-                .clip(shape)
-                .background(Surface.card)
-                .border(KitGeometry.HAIRLINE, Surface.border, shape),
+                .kitBorderedCard(shape),
             contentAlignment = Alignment.Center,
         ) {
             if (docPreview is DocPreview.Lines && card.badge.isNotEmpty()) {

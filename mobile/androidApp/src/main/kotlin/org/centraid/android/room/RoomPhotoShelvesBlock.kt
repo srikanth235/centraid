@@ -45,6 +45,7 @@ import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.rememberLargestText
+import org.centraid.android.kit.kitCard
 
 private val SHELF_SIDE = 150.dp
 
@@ -111,7 +112,7 @@ private fun ShelfCard(shelf: RoomPhotoShelf, resolved: Map<String, String>, onTa
     val stacked = rememberLargestText()
     Column(
         (if (stacked || fill) Modifier.fillMaxWidth() else Modifier.width(SHELF_SIDE))
-            .then(if (fill) Modifier.clip(RoundedCornerShape(20.dp)).background(Surface.card) else Modifier)
+            .then(if (fill) Modifier.kitCard(RoundedCornerShape(20.dp)) else Modifier)
             .clickable { onTap(shelf.selector_id) }
             .semantics { contentDescription = shelf.a11y_label }
             .testTag(shelf.selector_id),

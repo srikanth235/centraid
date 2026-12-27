@@ -1,9 +1,6 @@
 package org.centraid.android.room
 
-import androidx.compose.foundation.background
 import org.centraid.android.kit.Surface
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,14 +9,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -30,7 +24,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomCategoryTile
 import centraid.core.v1.RoomCategoryGrid
-import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.KitText
 import org.centraid.android.kit.KitType
@@ -38,6 +31,7 @@ import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.kitCard
 import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.rememberLargestText
+import org.centraid.android.kit.KitTile
 
 /**
  * A grid of category tiles (`PartCategoryGrid.dc.html`): white card tiles two to a row, or for choices
@@ -100,13 +94,12 @@ private fun Modifier.smartTarget(list: RoomCategoryTile, onTap: (String) -> Unit
 
 @Composable
 private fun TileMark(list: RoomCategoryTile, side: Dp = 30.dp) {
-    Box(
-        Modifier.size(side).clip(RoundedCornerShape(side * 0.28f))
-            .background(resolveCanvasHueColor(list.glyph?.hue_key.orEmpty(), appAccent("reminders").fill)),
-        contentAlignment = Alignment.Center,
-    ) {
-        CentraidIcon(list.glyph?.icon.orEmpty(), tint = Color.White, size = side / 2)
-    }
+    KitTile(
+        iconKey = list.glyph?.icon.orEmpty(),
+        size = side,
+        fill = resolveCanvasHueColor(list.glyph?.hue_key.orEmpty(), appAccent("reminders").fill),
+        shape = roomMarkShape(side),
+    )
 }
 
 @Composable

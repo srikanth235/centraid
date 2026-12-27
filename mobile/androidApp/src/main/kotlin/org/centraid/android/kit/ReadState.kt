@@ -43,11 +43,13 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.Denied
+import centraid.core.v1.CourtyardMark
 import centraid.core.v1.EmptyState
 import centraid.core.v1.PageNote
 import centraid.core.v1.PageState
@@ -268,21 +270,44 @@ public fun EmptyStateView(
     actionSlot: (@Composable () -> Unit)? = null,
     actionTag: String = "kit-empty-action",
 ) {
-    // THE EMPTY STATE PATTERN (#1173): a card on the page with the app's glyph on a wash of its
-    // colour, the one sentence, the reason, and at most one action as the app's pill.
     val accent = appAccent()
-    val glyph = empty.icon_key.ifEmpty { CentraidCatalog.byId[accent.appId]?.iconKey }
+    KitEmptyCard(
+        title = empty.headline,
+        body = empty.body,
+        iconKey = empty.icon_key.ifEmpty { CentraidCatalog.byId[accent.appId]?.iconKey },
+        hasAction = actionSlot != null || (empty.action_label.isNotEmpty() && onAction != null),
+        testTag = "kit-empty",
+        modifier = modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 12.dp),
+        titleStyle = centraidType("emptyHeading").copy(lineBreak = LineBreak.Heading),
+    ) {
+        if (actionSlot != null) {
+            Box(Modifier.padding(top = 16.dp)) { actionSlot() }
+        } else if (empty.action_label.isNotEmpty() && onAction != null) {
+            KitPillButton(empty.action_label, onAction, testTag = actionTag, modifier = Modifier.padding(top = 16.dp))
+        }
+    }
+}
+
+/** Shared empty state. The caller supplies the outer gutters, import or add action and optional link. */
+@Composable
+internal fun KitEmptyCard(
+    title: String?,
+    body: String,
+    iconKey: String?,
+    hasAction: Boolean,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    mark: CourtyardMark? = null,
+    titleStyle: TextStyle = centraidType("emptyHeading"),
+    actions: @Composable () -> Unit,
+) {
     Column(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 12.dp)
-            .kitCard()
-            .padding(horizontal = 20.dp, vertical = 24.dp)
-            .testTag("kit-empty"),
+        modifier.kitCard().padding(horizontal = 20.dp, vertical = 24.dp).testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        val neutral = glyph == "Trash"
-        if (glyph != null) {
+        if (iconKey != null) {
+            val accent = appAccent()
+            val neutral = iconKey == "Trash"
             Box(
                 Modifier
                     .size(52.dp)
@@ -290,33 +315,31 @@ public fun EmptyStateView(
                     .background(if (neutral) Surface.fill else accent.wash(centraidDark()))
                     .clearAndSetSemantics { },
                 contentAlignment = Alignment.Center,
-            ) { CentraidIcon(iconKey = glyph, tint = if (neutral) Surface.meta else accent.text, size = 24.dp) }
+            ) {
+                if (mark != null) CourtyardMarkView(mark, size = 30.dp)
+                else CentraidIcon(iconKey, tint = if (neutral) Surface.meta else accent.text, size = 24.dp)
+            }
             Spacer(Modifier.height(12.dp))
         }
-        // CENTRED AND BALANCED, as the boards draw it: a headline that wraps shares its words
-        // between its lines, so no last word stands alone on a line of its own.
-        Text(
-            empty.headline,
-            style = centraidType("emptyHeading").copy(lineBreak = LineBreak.Heading),
-            color = Surface.ink,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.semantics { heading() },
-        )
-        if (empty.body.isNotEmpty()) {
-            val acts = actionSlot != null || (empty.action_label.isNotEmpty() && onAction != null)
+        if (title != null) {
             Text(
-                empty.body,
-                style = kitTextStyle(if (acts) KitType.Row else KitType.Meta),
-                color = if (acts) Surface.body else Surface.meta,
+                title,
+                style = titleStyle,
+                color = Surface.ink,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() },
+            )
+        }
+        if (body.isNotEmpty()) {
+            Text(
+                body,
+                style = kitTextStyle(if (hasAction) KitType.Row else KitType.Meta),
+                color = if (hasAction) Surface.body else Surface.meta,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
-        if (actionSlot != null) {
-            Box(Modifier.padding(top = 16.dp)) { actionSlot() }
-        } else if (empty.action_label.isNotEmpty() && onAction != null) {
-            KitPillButton(empty.action_label, onAction, testTag = actionTag, modifier = Modifier.padding(top = 16.dp))
-        }
+        actions()
     }
 }
 

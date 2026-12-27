@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +36,7 @@ import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.KitWords
 import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.kitCard
 import kotlinx.coroutines.delay
 
 /**
@@ -63,8 +63,7 @@ internal fun RoomLockerCodeBlock(
         modifier
             .padding(horizontal = KitGeometry.GUTTER)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Surface.card)
+            .kitCard()
             .padding(horizontal = KitGeometry.CARD_INSET, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
