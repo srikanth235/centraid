@@ -376,6 +376,30 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(store.notice?.sentence, KitWords.CORE_REQUEST_FAILED)
     }
 
+    func testShareInWaitsUntilHomeHasAnOpenVault() async throws {
+        let inbox = FileManager.default.temporaryDirectory
+            .appendingPathComponent("centraid-room-share-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: inbox) }
+        try ShareInboxWriter(inboxDirectory: inbox).writeText("A cold launch", uuid: "01930000-0000-7000-8000-000000000013")
+        let core = RoomEffectTestCore()
+        let store = RoomStore(core: core)
+        store.requestShareInboxDrain(inboxURL: inbox)
+        var home = shown(instance: 1, depth: 1, key: "home", secure: false, transition: .replace)
+        home.room.kind = .home
+        home.room.state = .loading(.init())
+        store.apply(home)
+        store.requestShareInboxDrain(inboxURL: inbox)
+        let before = await core.shareInRequestCount()
+        XCTAssertEqual(before, 0)
+        home.transition = .reload
+        home.room.state = .ready(.init())
+        store.apply(home)
+        await core.waitForShareInRequest()
+        store.apply(home)
+        let after = await core.shareInRequestCount()
+        XCTAssertEqual(after, 1)
+    }
+
     func testShareInDrainRunsOnlyOneCoreRequestAtATime() async throws {
         let inbox = FileManager.default.temporaryDirectory
             .appendingPathComponent("centraid-room-share-\(UUID().uuidString)", isDirectory: true)

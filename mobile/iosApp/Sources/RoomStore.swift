@@ -196,6 +196,8 @@ final class RoomStore: ObservableObject {
     /// What PhotoKit said was deleted since the last pass that carried it (full access only).
     private var cameraRollRemoved: Set<String> = []
     private var shareInDrainInFlight = false
+    private var shareInboxReady = false
+    private var pendingShareInbox: URL?
 
     init(core: any ScreenCore, shellEffectPerformer: ShellEffectPerformer? = nil, nativeFollowReader: NativeFollowReader? = nil) {
         self.core = core
@@ -266,7 +268,7 @@ final class RoomStore: ObservableObject {
             Task { await launchDevRoom(key: key, events: events) }
         }
         #endif
-        await drainShareInbox()
+        requestShareInboxDrain()
     }
 
     #if DEBUG
@@ -908,6 +910,17 @@ final class RoomStore: ObservableObject {
         request.kind = .device(device)
         guard let response = try? await core.call(request), case .device(let answer)? = response.kind else { return }
         onAppearanceChanged?(answer.found ? Self.parseAppearance(answer.value) : nil)
+    }
+
+    func requestShareInboxDrain(inboxURL: URL? = ShareInboxWriter.inboxDirectoryURL()) {
+        guard let inboxURL else { return }
+        guard shareInboxReady else {
+            pendingShareInbox = inboxURL
+            return
+        }
+        Task { [weak self] in
+            await self?.drainShareInbox(inboxURL: inboxURL)
+        }
     }
 
     @discardableResult
@@ -4137,6 +4150,19 @@ final class RoomStore: ObservableObject {
             drawer = nil
             closedInstances.formUnion((stacks[tab] ?? []).map(\.instance).filter { $0 != shown.instance })
             stacks[tab] = [shown]
+        }
+        if shown.room.key == "welcome" {
+            shareInboxReady = false
+        } else if shown.room.kind == .home {
+            guard case .ready? = shown.room.state else {
+                shareInboxReady = false
+                return
+            }
+            shareInboxReady = true
+            if let inbox = pendingShareInbox {
+                pendingShareInbox = nil
+                requestShareInboxDrain(inboxURL: inbox)
+            }
         }
     }
 
