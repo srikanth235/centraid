@@ -126,6 +126,8 @@ import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.CentraidRow
 import org.centraid.android.kit.ConfirmSheet
 import org.centraid.android.kit.ContentImage
+import org.centraid.android.kit.PosterImage
+import org.centraid.android.kit.rememberStoredPoster
 import org.centraid.android.kit.CourtyardLoader
 import org.centraid.android.kit.CourtyardMarkView
 import org.centraid.android.kit.IconKey
@@ -2232,6 +2234,8 @@ internal fun RoomMediaBlock(
     // produce a preview (for example, a locked PDF), keep the tappable file glyph.
     val path = rememberResolvedPath(media.thumb?.ref?.takeUnless { media.kind == RoomMediaKind.ROOM_MEDIA_KIND_FILE })
     val docPreview = rememberDocPreview(media.thumb)
+    val movie = path?.takeIf { it.startsWith("file://") }
+    val poster = movie?.let { rememberStoredPoster(it) }
     val icon = when (media.kind) {
         RoomMediaKind.ROOM_MEDIA_KIND_VIDEO -> "Play"
         RoomMediaKind.ROOM_MEDIA_KIND_SCAN, RoomMediaKind.ROOM_MEDIA_KIND_FILE -> "FileText"
@@ -2258,7 +2262,12 @@ internal fun RoomMediaBlock(
             Box(Modifier.fillMaxWidth().heightIn(max = 520.dp).then(tap), contentAlignment = Alignment.Center) {
                 DocPreviewFill(docPreview, fit = true)
             }
-        } else if (path != null) {
+        } else if (poster != null) {
+            Box(Modifier.fillMaxWidth().heightIn(max = 520.dp).then(tap), contentAlignment = Alignment.Center) {
+                val aspect = poster.bitmap.width.toFloat() / poster.bitmap.height
+                PosterImage(poster, Modifier.aspectRatio(aspect).testTag("media-video-poster"))
+            }
+        } else if (path != null && movie == null) {
             Box(Modifier.fillMaxWidth().heightIn(max = 520.dp).then(tap), contentAlignment = Alignment.Center) {
                 ContentImage(path = path, fit = true)
             }

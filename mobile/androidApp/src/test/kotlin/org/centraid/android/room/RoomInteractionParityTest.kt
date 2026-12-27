@@ -1,11 +1,13 @@
 package org.centraid.android.room
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -57,6 +59,8 @@ import centraid.core.v1.RoomSection
 import centraid.core.v1.RoomStatusLine
 import org.centraid.android.R
 import org.centraid.android.kit.KitWords
+import org.centraid.android.kit.LocalContentImageCacheScope
+import org.centraid.android.kit.contentImageCache
 import org.centraid.android.kit.centraidResource
 import org.centraid.android.kit.hueColor
 import org.centraid.android.theme.CentraidTheme
@@ -265,6 +269,41 @@ class RoomInteractionParityTest {
         val amount = rule.onNodeWithText("23.50", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertTrue(meta.right <= chip.left && chip.right < amount.left)
         assertEquals(meta.center.y, chip.center.y, 2f)
+    }
+
+    @Test
+    fun aTrashedVideoUsesTheCachedPosterWithoutRequestingPlayback() {
+        val scope = "trash-video"
+        val uri = "file:///clips/trash.mp4"
+        val poster = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888).asImageBitmap()
+        val resolver = RoomPhotoContentResolver(
+            scopeKey = scope,
+            resolveVideo = { error("a read-only poster never asks for playback") },
+            resolve = { refs -> refs.associateWith { uri } },
+        )
+        val media = RoomMedia(
+            selector_id = "trash/photo",
+            kind = RoomMediaKind.ROOM_MEDIA_KIND_VIDEO,
+            thumb = RoomThumb(ref = "clip", alt = "Video"),
+        )
+        contentImageCache.put("$scope\u0000poster\u0000$uri", poster, "0:03")
+        try {
+            rule.setContent {
+                CentraidTheme(dark = false) {
+                    CompositionLocalProvider(
+                        LocalRoomPhotoContentResolver provides resolver,
+                        LocalContentImageCacheScope provides scope,
+                    ) {
+                        RoomMediaBlock(media, {})
+                    }
+                }
+            }
+            val bounds = rule.onNodeWithTag("media-video-poster", useUnmergedTree = true)
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertEquals(16f / 9f, bounds.width / bounds.height, 0.01f)
+        } finally {
+            contentImageCache.clearScope(scope)
+        }
     }
 
     @Test
