@@ -77,6 +77,7 @@ public object KitWords {
     public const val RETRY: String = "Try again"
     public const val REMINDERS_LABEL: String = "Reminders"
     public const val REMINDERS_QUICK_ADD: String = "New reminder"
+    public const val REMOVE_DATE: String = "Remove date"
     public const val SAVE: String = "Save"
     public const val SEARCH: String = "Search"
     public const val SELECT: String = "Select"

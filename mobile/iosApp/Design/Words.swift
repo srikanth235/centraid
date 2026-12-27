@@ -77,6 +77,7 @@ public enum KitWords {
     public static let RETRY = "Try again"
     public static let REMINDERS_LABEL = "Reminders"
     public static let REMINDERS_QUICK_ADD = "New reminder"
+    public static let REMOVE_DATE = "Remove date"
     public static let SAVE = "Save"
     public static let SEARCH = "Search"
     public static let SELECT = "Select"

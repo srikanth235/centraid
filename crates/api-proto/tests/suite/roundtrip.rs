@@ -32,6 +32,28 @@ fn roundtrip<M: Message + Default + PartialEq + std::fmt::Debug>(message: &M) {
     assert_eq!(&decoded, message);
 }
 
+#[test]
+fn a_fact_without_a_picker_differs_from_an_empty_date_and_an_explicit_clear() {
+    let plain = core::RoomFact {
+        label: "Due".into(),
+        value: "None".into(),
+        open_selector_id: "fact/due/5".into(),
+        ..Default::default()
+    };
+    roundtrip(&plain);
+    let picker = core::RoomFact {
+        moment: Some(core::RoomMoment::default()),
+        ..plain.clone()
+    };
+    roundtrip(&picker);
+    assert_ne!(plain.encode_to_vec(), picker.encode_to_vec());
+    roundtrip(&core::RoomChange {
+        selector_id: picker.open_selector_id,
+        seq: 1,
+        value: Some(core::room_change::Value::Moment(String::new())),
+    });
+}
+
 /// An i64 beyond ±2^53−1 needs no escape. v0 had to send it as
 /// `{i: "<decimal>"}` because JSON numbers are doubles, and census seam 2 is
 /// the warning that a Rust port must not emit that escape for every integer.

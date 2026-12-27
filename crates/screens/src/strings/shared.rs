@@ -76,6 +76,7 @@ catalog! {
     plain field_full = ("Up to {n} letters fit here.", "Up to {n} letters fit here.");
     plain kit_clear_filters = ("Clear filters", "Clear filters");
     plain kit_clear_search = ("Clear search", "Clear search");
+    plain kit_remove_date = ("Remove date", "Remove date");
     plain kit_close_search = ("Close search", "Close search");
     plain kit_delete = ("Delete", "Delete");
     plain kit_details = ("Details", "Details");

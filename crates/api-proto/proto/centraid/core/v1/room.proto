@@ -1044,6 +1044,9 @@ message RoomFact {
   RoomTone tone = 9;
   // Differs from the live record: the row is tinted and `note` says what it is now.
   bool changed = 10;
+  // When present, open the native picker for this value. A chosen or cleared
+  // value sends RoomChange.moment to open_selector_id. Dismissal sends nothing.
+  RoomMoment moment = 11;
 }
 
 message RoomFacts {
