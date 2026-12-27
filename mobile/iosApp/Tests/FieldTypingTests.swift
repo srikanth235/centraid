@@ -173,6 +173,37 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertEqual(sent, [edit.autosaveSelectorID, edit.finishSelectorID])
     }
 
+    func testInlineMentionPickedAfterAQuietSaveRestartsTheTimer() throws {
+        var edit = inline("See @Blue", words: true)
+        edit.autosave.phase = .saved
+        var sent = [String]()
+        func view(_ edit: Centraid_Core_V1_RoomInlineText) -> RoomHeroBlock {
+            let hero = Centraid_Core_V1_RoomHero.with { $0.title = "Plan"; $0.bodyEdit = edit }
+            return RoomHeroBlock(hero: hero, onTap: { sent.append($0) }) { _, _, _ in }
+        }
+        let window = try host(view(edit))
+        defer { window.isHidden = true }
+        try tap(edit.field.selectorID, in: window)
+        let input = try drawn { find(UITextView.self, in: window) }
+        let controller = try XCTUnwrap(window.rootViewController as? UIHostingController<RoomHeroBlock>)
+        turn()
+        edit.field.text.value = "See [[Bluehaze]]"
+        edit.field.text.rev += 1
+        edit.autosave.phase = .dirty
+        controller.rootView = view(edit)
+        turn(0.65)
+        XCTAssertEqual(input.text, edit.field.text.value)
+        XCTAssertTrue(input.isFirstResponder)
+        XCTAssertEqual(sent, [edit.autosaveSelectorID])
+        edit.field.text.value = "See [[Bluehaze]] and [[Ticket]]"
+        edit.field.text.rev += 1
+        controller.rootView = view(edit)
+        turn()
+        input.resignFirstResponder()
+        turn(0.6)
+        XCTAssertEqual(sent, [edit.autosaveSelectorID, edit.finishSelectorID])
+    }
+
     func testInlineRefusalShowsTheDraftAndActivatesRetryOnlyWhenSupplied() throws {
         var edit = inline("Unsaved lines", words: true)
         edit.autosave.phase = .refused

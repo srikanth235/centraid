@@ -161,6 +161,12 @@ struct RoomInlineEditor<Label: View>: View {
         .background {
             if editing { DismissOnTapOutside(armed: true, onClose: finish) }
         }
+        .onChange(of: field.text.rev) { _, _ in
+            // Picking a mention changes the text in the core without another keystroke.
+            if editing, pending == nil, edit.autosave.phase == .dirty, !edit.autosaveSelectorID.isEmpty {
+                pending = field.text.acceptedSeq
+            }
+        }
         .task(id: pending) {
             guard let seq = pending else { return }
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
