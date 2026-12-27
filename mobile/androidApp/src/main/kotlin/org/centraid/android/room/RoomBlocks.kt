@@ -62,6 +62,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -160,6 +161,7 @@ import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.kitCard
+import org.centraid.android.kit.navigationChevron
 import org.centraid.android.kit.KitSwitch
 import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.menuOrdered
@@ -1012,7 +1014,7 @@ internal fun RoomRowBlock(
             }
             if ((chevron || row.chevron) && tap != null && !row.selected && row.mark?.check == null) {
                 CentraidIcon(
-                    "ChevronRight",
+                    LocalLayoutDirection.current.navigationChevron(back = false),
                     tint = Surface.meta,
                     size = 14.dp,
                     modifier = Modifier.padding(end = 12.dp),

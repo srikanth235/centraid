@@ -164,6 +164,7 @@ struct KitBackItem: ToolbarContent {
     var face: some View {
         HStack(spacing: 4) {
             CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: words.isEmpty ? 18 : 16)
+                .flipsForRightToLeftLayoutDirection(true)
             if !words.isEmpty {
                 Text(words).kitType(.row).foregroundStyle(Surface.ink).lineLimit(1)
             }

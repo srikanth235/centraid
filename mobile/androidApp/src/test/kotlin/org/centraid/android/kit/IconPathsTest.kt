@@ -1,6 +1,7 @@
 package org.centraid.android.kit
 
 import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.unit.LayoutDirection
 import org.centraid.design.CentraidCatalog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -15,6 +16,14 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34])
 class IconPathsTest {
+    @Test
+    fun navigationChevronsPointBackOrForwardInTheLayoutDirection() {
+        assertEquals("ChevronLeft", LayoutDirection.Ltr.navigationChevron(back = true))
+        assertEquals("ChevronRight", LayoutDirection.Ltr.navigationChevron(back = false))
+        assertEquals("ChevronRight", LayoutDirection.Rtl.navigationChevron(back = true))
+        assertEquals("ChevronLeft", LayoutDirection.Rtl.navigationChevron(back = false))
+    }
+
     @Test
     fun catalogPathsAreReusedWithTheirOriginalFillRules() {
         for ((key, entries) in CentraidCatalog.icons) {

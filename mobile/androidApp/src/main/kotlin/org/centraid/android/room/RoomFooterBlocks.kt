@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -36,6 +37,7 @@ import org.centraid.android.kit.KitType
 import org.centraid.android.kit.KitWords
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.kitCard
+import org.centraid.android.kit.navigationChevron
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -151,7 +153,7 @@ internal fun RoomEarlierVersionsBlock(
             KitText(block.count.toString(), KitType.Meta, Surface.meta)
         }
         if (clickable) {
-            CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp)
+            CentraidIcon(LocalLayoutDirection.current.navigationChevron(back = false), tint = Surface.meta, size = 16.dp)
         }
     }
 }

@@ -38,6 +38,16 @@ final class RoomHeaderControlsTests: XCTestCase {
         }
     }
 
+    func testChevronOnlyBackControlMirrorsWithTheLayout() throws {
+        let back = KitBackItem(words: "", parent: "Docs", roomScheme: .light, identifier: "back", action: {})
+        func render(_ direction: LayoutDirection) throws -> Data {
+            let face = back.face.environment(\.layoutDirection, direction)
+            assertTarget(size(face), "Back")
+            return try XCTUnwrap(ImageRenderer(content: face).uiImage?.pngData())
+        }
+        XCTAssertNotEqual(try render(.leftToRight), try render(.rightToLeft))
+    }
+
     func testBackInkAndPlateFollowTheRoomWhenScrollingChangesTheToolbarScheme() throws {
         for words in ["Docs", ""] {
             func render(room: ColorScheme, bar: ColorScheme) throws -> Data {

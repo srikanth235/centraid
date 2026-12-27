@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.centraid.design.CentraidCatalog
 import org.centraid.design.CentraidGeometry
@@ -75,6 +76,11 @@ public fun CentraidIcon(
             }
         }
     }
+}
+
+internal fun LayoutDirection.navigationChevron(back: Boolean): String = when (this) {
+    LayoutDirection.Ltr -> if (back) "ChevronLeft" else "ChevronRight"
+    LayoutDirection.Rtl -> if (back) "ChevronRight" else "ChevronLeft"
 }
 
 private val silhouettes = ConcurrentHashMap<String, List<Pair<Path, Boolean>>>()

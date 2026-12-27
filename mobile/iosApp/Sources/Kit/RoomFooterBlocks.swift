@@ -99,6 +99,7 @@ struct RoomEarlierVersionsBlock: View {
                         .foregroundStyle(Surface.meta)
                 }
                 CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
+                    .flipsForRightToLeftLayoutDirection(true)
             }
             .padding(.horizontal, 14)
             .frame(minHeight: CentraidGeometry.targetMinCoarse)

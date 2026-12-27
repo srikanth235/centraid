@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -841,7 +842,7 @@ public fun BackKey(label: String, testTag: String, modifier: Modifier = Modifier
             },
         contentAlignment = Alignment.Center,
     ) {
-        CentraidIcon(iconKey = "ChevronLeft", tint = Surface.ink, size = 22.dp)
+        CentraidIcon(LocalLayoutDirection.current.navigationChevron(back = true), tint = Surface.ink, size = 22.dp)
     }
 }
 
