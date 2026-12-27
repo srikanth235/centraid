@@ -29,6 +29,21 @@ struct CalendarMonthGroup: Sendable, Identifiable {
 }
 
 enum CalendarGridMath {
+    static let yearSpacing: CGFloat = 10
+
+    /// A two-digit date, including bold Today, must fit seven times inside each month.
+    /// Keep at least one point between dates even before the large-text layout takes over.
+    static func yearMonthColumns(width: CGFloat, digitSize: CGFloat, size: DynamicTypeSize) -> Int {
+        guard size < Theme.reflowSize else { return 1 }
+        let font = UIFont.centraid(digitSize, weight: .bold)
+        let cellWidth = ("88" as NSString).size(withAttributes: [.font: font]).width + 1
+        let cardWidth = 2 * yearSpacing + 7 * cellWidth
+        let available = width - 2 * CentraidGeometry.pageMargin
+        if available >= 3 * cardWidth + 2 * yearSpacing { return 3 }
+        if available >= 2 * cardWidth + yearSpacing { return 2 }
+        return 1
+    }
+
     /// A Month cell names its events while their lines fit, and falls back to one dot at the largest
     /// text sizes, where seven columns leave no room for a word (owner, 2026-12-04).
     static func monthCellNamesEvents(_ size: DynamicTypeSize) -> Bool {
@@ -1014,12 +1029,19 @@ struct CalendarGridCanvasView: View {
     /// Twelve month cards on the board's rhythm: the month in sentence case, a weekday row, then
     /// six weeks of numbers in fixed cells, so every card is the same height and no two numbers touch.
     private var yearView: some View {
-        let monthColumnCount = dynamicTypeSize >= Theme.reflowSize ? 1 : 3
-        let monthColumns = Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: monthColumnCount)
+        GeometryReader { bounds in
+            yearBoard(width: bounds.size.width)
+        }
+    }
+
+    private func yearBoard(width: CGFloat) -> some View {
+        let spacing = CalendarGridMath.yearSpacing
+        let count = CalendarGridMath.yearMonthColumns(width: width, digitSize: yearDigitSize, size: dynamicTypeSize)
+        let monthColumns = Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: count)
         let miniColumns = Array(repeating: GridItem(.flexible(minimum: 8), spacing: 0), count: 7)
 
         return ScrollView {
-            LazyVGrid(columns: monthColumns, alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: monthColumns, alignment: .leading, spacing: spacing) {
                 ForEach(monthGroups) { group in
                     Button {
                         if let firstDay = CalendarGridMath.monthTargetDay(group) { emitPickDay(firstDay) }
@@ -1050,7 +1072,7 @@ struct CalendarGridCanvasView: View {
                                 }
                             }
                         }
-                        .padding(10)
+                        .padding(spacing)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                     }

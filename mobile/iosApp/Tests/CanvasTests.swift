@@ -4,6 +4,13 @@ import XCTest
 @testable import CentraidApp
 
 final class CanvasTests: XCTestCase {
+    func testYearBoardKeepsTwoDigitDatesReadableAsTextGrows() {
+        XCTAssertEqual(CalendarGridMath.yearMonthColumns(width: 402, digitSize: 9, size: .large), 3)
+        XCTAssertEqual(CalendarGridMath.yearMonthColumns(width: 375, digitSize: 14, size: .xxLarge), 2)
+        XCTAssertEqual(CalendarGridMath.yearMonthColumns(width: 260, digitSize: 14, size: .xxLarge), 1)
+        XCTAssertEqual(CalendarGridMath.yearMonthColumns(width: 820, digitSize: 14, size: .xxxLarge), 1)
+    }
+
     func testAMonthCellNamesItsEventsUntilTheLargestTextSizes() {
         XCTAssertTrue(CalendarGridMath.monthCellNamesEvents(.large))
         XCTAssertTrue(CalendarGridMath.monthCellNamesEvents(.xxLarge))
