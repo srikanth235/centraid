@@ -112,6 +112,27 @@ internal val LocalChoiceInline = compositionLocalOf<(@Composable () -> Unit)?> {
 internal val LocalFlatFields = compositionLocalOf { false }
 private val LocalRowsCard = compositionLocalOf { false }
 
+private typealias FieldFrame = @Composable (Modifier, @Composable () -> Unit) -> Unit
+private val LocalFieldFrame = compositionLocalOf<FieldFrame?> { null }
+
+// A single target owns its row's insets and glyph. The menu still anchors to the inset content.
+@Composable
+internal fun FieldTarget(tap: Modifier, content: @Composable (Modifier) -> Unit) {
+    val frame = LocalFieldFrame.current
+    if (frame == null) content(tap) else frame(tap) { content(Modifier) }
+}
+
+private fun RoomField.hasSingleTarget(): Boolean {
+    if (accessory != null || info_selector_id.isNotEmpty() || inline_with_previous) return false
+    return when {
+        choice != null -> choice!!.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU && hint.isEmpty()
+        toggle != null -> toggle!!.disclosure
+        item != null -> item!!.clear_selector_id.isEmpty()
+        file_ != null -> file_!!.clear_selector_id.isEmpty()
+        else -> false
+    }
+}
+
 /** The row's label is spoken, not drawn: a repeated phone or email wears its kind and its value only. */
 internal val LocalLabelHidden = compositionLocalOf { false }
 
@@ -173,6 +194,13 @@ internal fun RoomFormBlock(
                 )
             }
         }
+        val framed: @Composable (Int, FieldFrame) -> Unit = { index, frame ->
+            if (form.fields[index].hasSingleTarget() && form.fields.getOrNull(index + 1)?.inline_with_previous != true) {
+                CompositionLocalProvider(LocalFieldFrame provides frame) { shown(index) }
+            } else {
+                frame(Modifier) { shown(index) }
+            }
+        }
         val lead = if (form.lead == 0) form.fields.size else minOf(form.lead, form.fields.size)
         val lines = form.fields.indices.filterNot { it > 0 && form.fields[it].inline_with_previous }
         val split = rememberLargestText()
@@ -182,7 +210,9 @@ internal fun RoomFormBlock(
                     CompositionLocalProvider(LocalRowsCard provides true) {
                         Column(Modifier.fillMaxWidth().kitCard()) {
                             run.indices.forEachIndexed { at, index ->
-                                Box(Modifier.padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp)) { shown(index) }
+                                framed(index) { tap, body ->
+                                    Box(tap.padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp)) { body() }
+                                }
                                 if (at < run.indices.lastIndex) RoomHairline(startIndent = KitGeometry.CARD_INSET)
                             }
                         }
@@ -201,15 +231,17 @@ internal fun RoomFormBlock(
                     card.forEachIndexed { at, index ->
                         val field = form.fields[index]
                         val inset = if ((field.text != null && !field.text!!.row) || field.moment != null) 10.dp else 2.dp
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = inset),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = if (field.text?.kind == RoomTextKind.ROOM_TEXT_KIND_PARAGRAPH) Alignment.Top else Alignment.CenterVertically,
-                        ) {
-                            field.icon?.let {
-                                RoomMarkView(RoomMark(glyph = it), onTap, size = 32.dp)
+                        framed(index) { tap, body ->
+                            Row(
+                                tap.fillMaxWidth().padding(horizontal = 12.dp, vertical = inset),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = if (field.text?.kind == RoomTextKind.ROOM_TEXT_KIND_PARAGRAPH) Alignment.Top else Alignment.CenterVertically,
+                            ) {
+                                field.icon?.let {
+                                    RoomMarkView(RoomMark(glyph = it), onTap, size = 32.dp)
+                                }
+                                Box(Modifier.weight(1f)) { body() }
                             }
-                            Box(Modifier.weight(1f)) { shown(index) }
                         }
                         if (at < card.lastIndex) RoomHairline(startIndent = if (form.fields[card[at + 1]].icon != null) 56.dp else 12.dp)
                     }
@@ -626,19 +658,21 @@ private fun RoomDisclosureField(
     modifier: Modifier = Modifier,
 ) {
     var seq by remember(field.selector_id) { mutableLongStateOf(0L) }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = KitGeometry.ROW_MIN)
-            .clickable(role = Role.Button) {
-                seq += 1L
-                onChange(RoomChange(selector_id = field.selector_id, seq = seq, flag = !toggle.on))
-            }
-            .testTag(field.selector_id),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        KitText(field.label, KitType.Row, Surface.ink, Modifier.weight(1f))
-        CentraidIcon(if (toggle.on) "ChevronUp" else "ChevronDown", tint = Surface.meta, size = 16.dp)
+    val tap = Modifier.clickable(role = Role.Button) {
+        seq += 1L
+        onChange(RoomChange(selector_id = field.selector_id, seq = seq, flag = !toggle.on))
+    }.testTag(field.selector_id)
+    FieldTarget(tap) { press ->
+        Row(
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = KitGeometry.ROW_MIN)
+                .then(press),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KitText(field.label, KitType.Row, Surface.ink, Modifier.weight(1f))
+            CentraidIcon(if (toggle.on) "ChevronUp" else "ChevronDown", tint = Surface.meta, size = 16.dp)
+        }
     }
 }
 
@@ -704,24 +738,26 @@ private fun RoomPickField(
         return
     }
     val flat = LocalFlatFields.current
-    Row(
-        modifier
-            .fillMaxWidth()
-            .then(if (flat) Modifier else Modifier.kitCard())
-            .heightIn(min = LABELLED_FIELD_MIN)
-            .clickable(role = Role.Button) { onTap(field.selector_id) }
-            .then(if (flat) Modifier else Modifier.padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp))
-            .testTag(field.selector_id),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (field.label.isNotEmpty()) KitText(field.label, KitType.Meta, Surface.meta)
-            KitText(display.ifEmpty { waiting }, KitType.Row, if (display.isEmpty()) Surface.meta else Surface.ink)
-        }
-        if (clearSelector.isNotEmpty() && display.isNotEmpty()) {
-            IconKey("X", KitWords.DISMISS, clearSelector, bordered = false) { onTap(clearSelector) }
-        } else {
-            CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp)
+    val tap = Modifier.clickable(role = Role.Button) { onTap(field.selector_id) }.testTag(field.selector_id)
+    FieldTarget(tap) { press ->
+        Row(
+            modifier
+                .fillMaxWidth()
+                .then(if (flat) Modifier else Modifier.kitCard())
+                .heightIn(min = LABELLED_FIELD_MIN)
+                .then(press)
+                .then(if (flat) Modifier else Modifier.padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (field.label.isNotEmpty()) KitText(field.label, KitType.Meta, Surface.meta)
+                KitText(display.ifEmpty { waiting }, KitType.Row, if (display.isEmpty()) Surface.meta else Surface.ink)
+            }
+            if (clearSelector.isNotEmpty() && display.isNotEmpty()) {
+                IconKey("X", KitWords.DISMISS, clearSelector, bordered = false) { onTap(clearSelector) }
+            } else {
+                CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp)
+            }
         }
     }
 }

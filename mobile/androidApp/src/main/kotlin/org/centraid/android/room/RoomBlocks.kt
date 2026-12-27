@@ -1668,74 +1668,74 @@ internal fun RoomChoiceBlock(
             RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU -> {
                 var expanded by remember { mutableStateOf(false) }
                 val current = choice.options.filter { it.selected }.joinToString(", ") { it.label }
-                BoxWithConstraints {
-                    val textMeasurer = rememberTextMeasurer()
-                    val density = LocalDensity.current
-                    val labelWidth = textMeasurer.measure(choice.label, kitTextStyle(KitType.Row)).size.width
-                    val valueWidth = textMeasurer.measure(current, kitTextStyle(KitType.Row)).size.width
-                    val requiredWidth = with(density) { (labelWidth + valueWidth).toDp() } + 50.dp
-                    val stackValue = LocalStackedFields.current || requiredWidth > maxWidth || with(density) { valueWidth.toDp() } > (maxWidth - 50.dp) / 2
-                    if (stackValue) {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
-                                .heightIn(min = LABELLED_FIELD_MIN)
-                                .clickable { expanded = true }
-                                .padding(horizontal = if (LocalFlatFields.current) 0.dp else KitGeometry.CARD_INSET, vertical = if (LocalFlatFields.current) 0.dp else 10.dp)
-                                .semantics { role = Role.Button },
-                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
-                        ) {
-                            KitText(choice.label, KitType.Meta, Surface.meta)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                KitText(
-                                    current,
-                                    KitType.Row,
-                                    Surface.ink,
-                                    Modifier.weight(1f).testTag("${choice.selector_id}-current"),
-                                )
+                FieldTarget(Modifier.clickable(role = Role.Button) { expanded = true }) { press ->
+                    BoxWithConstraints {
+                        val textMeasurer = rememberTextMeasurer()
+                        val density = LocalDensity.current
+                        val labelWidth = textMeasurer.measure(choice.label, kitTextStyle(KitType.Row)).size.width
+                        val valueWidth = textMeasurer.measure(current, kitTextStyle(KitType.Row)).size.width
+                        val requiredWidth = with(density) { (labelWidth + valueWidth).toDp() } + 50.dp
+                        val stackValue = LocalStackedFields.current || requiredWidth > maxWidth || with(density) { valueWidth.toDp() } > (maxWidth - 50.dp) / 2
+                        if (stackValue) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
+                                    .heightIn(min = LABELLED_FIELD_MIN)
+                                    .then(press)
+                                    .padding(horizontal = if (LocalFlatFields.current) 0.dp else KitGeometry.CARD_INSET, vertical = if (LocalFlatFields.current) 0.dp else 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                            ) {
+                                KitText(choice.label, KitType.Meta, Surface.meta)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    KitText(
+                                        current,
+                                        KitType.Row,
+                                        Surface.ink,
+                                        Modifier.weight(1f).testTag("${choice.selector_id}-current"),
+                                    )
+                                    CentraidIcon("ChevronsUpDown", tint = Surface.meta, size = 14.dp)
+                                }
+                            }
+                        } else {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
+                                    .heightIn(min = KitGeometry.ROW_MIN)
+                                    .then(press)
+                                    .padding(horizontal = if (LocalFlatFields.current) 0.dp else KitGeometry.CARD_INSET, vertical = if (choice.mark == null) 10.dp else 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                choice.mark?.let {
+                                    RoomMarkView(it, onTap = {}, size = 32.dp, modifier = Modifier.offset(x = 12.dp - KitGeometry.CARD_INSET))
+                                    Spacer(Modifier.width(12.dp))
+                                }
+                                KitText(choice.label, KitType.Row, Surface.ink, Modifier.weight(1f))
+                                KitText(current, KitType.Row, Surface.meta, Modifier.padding(end = 6.dp).testTag("${choice.selector_id}-current"))
                                 CentraidIcon("ChevronsUpDown", tint = Surface.meta, size = 14.dp)
                             }
                         }
-                    } else {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
-                                .heightIn(min = KitGeometry.ROW_MIN)
-                                .clickable { expanded = true }
-                                .padding(horizontal = if (LocalFlatFields.current) 0.dp else KitGeometry.CARD_INSET, vertical = if (choice.mark == null) 10.dp else 6.dp)
-                                .semantics { role = Role.Button },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            choice.mark?.let {
-                                RoomMarkView(it, onTap = {}, size = 32.dp, modifier = Modifier.offset(x = 12.dp - KitGeometry.CARD_INSET))
-                                Spacer(Modifier.width(12.dp))
+                        KitChoiceMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            choice.options.forEach { option ->
+                                KitMenuItem(
+                                    text = { Text(option.label, color = Surface.ink) },
+                                    leadingIcon = {
+                                        if (option.selected) {
+                                            CentraidIcon("Check", tint = Surface.ink, size = 16.dp)
+                                        } else {
+                                            Spacer(Modifier.size(16.dp))
+                                        }
+                                    },
+                                    onClick = {
+                                        if (!choice.multiple) expanded = false
+                                        pick(option.id)
+                                    },
+                                    modifier = Modifier
+                                        .testTag("${choice.selector_id}-${option.id}")
+                                        .semantics { selected = option.selected },
+                                )
                             }
-                            KitText(choice.label, KitType.Row, Surface.ink, Modifier.weight(1f))
-                            KitText(current, KitType.Row, Surface.meta, Modifier.padding(end = 6.dp).testTag("${choice.selector_id}-current"))
-                            CentraidIcon("ChevronsUpDown", tint = Surface.meta, size = 14.dp)
-                        }
-                    }
-                    KitChoiceMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        choice.options.forEach { option ->
-                            KitMenuItem(
-                                text = { Text(option.label, color = Surface.ink) },
-                                leadingIcon = {
-                                    if (option.selected) {
-                                        CentraidIcon("Check", tint = Surface.ink, size = 16.dp)
-                                    } else {
-                                        Spacer(Modifier.size(16.dp))
-                                    }
-                                },
-                                onClick = {
-                                    if (!choice.multiple) expanded = false
-                                    pick(option.id)
-                                },
-                                modifier = Modifier
-                                    .testTag("${choice.selector_id}-${option.id}")
-                                    .semantics { selected = option.selected },
-                            )
                         }
                     }
                 }
