@@ -346,10 +346,21 @@ fn a_trashed_photo_stays_trashed_after_a_rescan_and_a_purged_one_is_never_added_
         f.count("SELECT COUNT(*) FROM entity WHERE kind = 'photo'", &[]),
         3
     );
+    assert_eq!(f.count("SELECT COUNT(*) FROM source", &[]), 1);
     assert_eq!(
-        f.count("SELECT COUNT(*) FROM source", &[]),
-        0,
-        "every link and tombstone is gone"
+        f.count(
+            "SELECT COUNT(*) FROM source WHERE external_id='p2' AND entity_id=?1",
+            &[&trashed]
+        ),
+        1
+    );
+    let returned = roll(&f, &[("p2", 'b')], true);
+    assert_eq!(returned["added"], 0);
+    assert_eq!(returned["restored"], 0);
+    assert!(f.trashed(&trashed));
+    assert_eq!(
+        f.count("SELECT COUNT(*) FROM entity WHERE kind='photo'", &[]),
+        3
     );
 }
 
