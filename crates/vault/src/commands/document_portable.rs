@@ -161,6 +161,46 @@ pub fn live_folders(connection: &Connection) -> Result<BTreeMap<String, Folder>>
     Ok(folders)
 }
 
+pub(crate) fn vault_folders(connection: &Connection) -> Result<BTreeMap<String, Folder>> {
+    const ATTACHMENTS: &str = "Attachments";
+    let mut folders = live_folders(connection)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT p.id, p.kind, p.title FROM entity p
+          WHERE p.deleted_at IS NULL AND p.kind <> 'locker_item'
+            AND p.id IN (SELECT d.parent_id FROM entity d
+                          WHERE d.kind = 'document' AND d.deleted_at IS NULL
+                            AND d.parent_kind <> 'folder')",
+    )?;
+    let mut owners = statement.query([])?;
+    while let Some(row) = owners.next()? {
+        let kind = match row.get::<_, String>(1)?.as_str() {
+            "person" => "Person",
+            "note" => "Note",
+            "task" => "Reminder",
+            "event" => "Event",
+            "txn" => "Transaction",
+            "workout" => "Workout",
+            _ => continue,
+        };
+        let title = row.get::<_, String>(2)?;
+        folders.insert(
+            crate::id::get_id(row, 0)?,
+            Folder {
+                name: format!("{kind} - {title}"),
+                parent: Some(ATTACHMENTS.to_owned()),
+            },
+        );
+    }
+    folders.insert(
+        ATTACHMENTS.to_owned(),
+        Folder {
+            name: ATTACHMENTS.to_owned(),
+            parent: None,
+        },
+    );
+    Ok(folders)
+}
+
 /// Every live document: its title, its blob, its folder and its media type, in the order it was made.
 pub fn live_documents(connection: &Connection) -> Result<Vec<DocumentRow>> {
     let mut statement = connection.prepare_cached(

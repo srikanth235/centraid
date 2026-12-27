@@ -1031,3 +1031,96 @@ fn document_directories_and_missing_files_report_have_separate_paths() {
     assert_eq!(find(&entries, "Left out 2.txt"), b"user content");
     assert!(has_bytes(find(&entries, "Left out.txt"), b"Lost.txt"));
 }
+
+#[test]
+fn files_held_by_each_allowed_owner_are_in_the_full_archive_only() {
+    let (w, pdf, _) = seeded();
+    let kinds = w.strings(
+        "SELECT home_kind FROM home_shape WHERE kind = 'document' AND home_kind <> 'folder'",
+        &[],
+    );
+    assert_eq!(kinds.len(), 6);
+    for kind in &kinds {
+        let owner: String = w.one(
+            "SELECT id FROM entity WHERE kind = ?1 AND deleted_at IS NULL ORDER BY n DESC LIMIT 1",
+            &[kind],
+        );
+        let blob = w.stage(format!("held by {kind}").as_bytes());
+        w.id(
+            "document.add",
+            json!({"title":"Cycle.m4a","blob":blob,"media_type":"audio/mp4","home":owner}),
+        );
+    }
+    let writes = w.writes();
+    let (out, entries) = w.all();
+    assert_eq!(out["missing"], 1);
+    assert_eq!(find(&entries, "Docs/Taxes/Receipt.pdf"), pdf);
+    assert_eq!(
+        find(&entries, "Docs/Attachments/Person - Maya Rao/Cycle.m4a"),
+        b"held by person"
+    );
+    let standalone = w.ok("document.export_zip", json!({}));
+    let bytes = std::fs::read(standalone["path"].as_str().expect("path")).expect("Docs ZIP");
+    assert_eq!(standalone["count"], 1);
+    for kind in &kinds {
+        let payload = format!("held by {kind}");
+        let copies = entries
+            .iter()
+            .filter(|(path, contents)| {
+                path.starts_with("Docs/Attachments/")
+                    && path.ends_with("/Cycle.m4a")
+                    && contents == payload.as_bytes()
+            })
+            .count();
+        assert_eq!(copies, 1, "{kind}");
+        assert!(!has_bytes(&bytes, payload.as_bytes()));
+    }
+    assert_eq!(w.writes(), writes);
+}
+
+#[test]
+fn duplicate_owner_titles_keep_separate_originals_and_only_live_owners_are_exported() {
+    let w = World::new();
+    let owner = |title: &str| w.id("person.add", json!({"title":title}));
+    let capture = |home: &str, contents: &[u8]| {
+        let blob = w.stage(contents);
+        w.id(
+            "document.add",
+            json!({"title":"Cycle.m4a","blob":blob,"media_type":"audio/mp4","home":home}),
+        );
+        blob
+    };
+    let first = owner("Aurora/Blue");
+    let second = owner("Aurora:Blue");
+    let gone = owner("Private owner");
+    capture(&first, b"first");
+    capture(&second, b"second");
+    capture(&gone, b"private original");
+    let missing = capture(&first, b"gone");
+    w.ok("entity.trash", json!({"id":gone}));
+    w.scratch
+        .vault
+        .blobs()
+        .expect("store")
+        .remove(&missing)
+        .expect("remove");
+    let (out, entries) = w.all();
+    assert_eq!(
+        find(&entries, "Docs/Attachments/Person - Aurora-Blue/Cycle.m4a"),
+        b"first"
+    );
+    assert_eq!(
+        find(
+            &entries,
+            "Docs/Attachments/Person - Aurora-Blue folder/Cycle.m4a"
+        ),
+        b"second"
+    );
+    assert_eq!(
+        out["left_out"],
+        json!([{"name":"Docs/Attachments/Person - Aurora-Blue/Cycle 2.m4a","why":"not on this phone"}])
+    );
+    let zip = std::fs::read(out["path"].as_str().expect("path")).expect("full ZIP");
+    assert!(!has_bytes(&zip, b"Private owner"));
+    assert!(!has_bytes(&zip, b"private original"));
+}

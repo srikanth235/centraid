@@ -43,7 +43,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::bytes::{BlobStore, Located};
 use crate::commands::document::no_store;
 use crate::commands::document_portable::{
-    LeftOut, add_left_out, clear, left_out_json, live_documents, live_folders,
+    LeftOut, add_left_out, clear, left_out_json, live_documents, vault_folders,
 };
 use crate::commands::health_portable::{measurements, readings, workouts};
 use crate::commands::photo_portable::{Item as PhotoItem, live_photos};
@@ -195,7 +195,7 @@ impl VaultExportSnapshot {
         let (spot, _) = readings(connection, None)?;
         entries.push(("Health/Readings.csv".to_owned(), spot.into_bytes()));
 
-        let folders = live_folders(connection)?;
+        let folders = vault_folders(connection)?;
         let documents = live_documents(connection)?;
         Ok(Self {
             entries,
@@ -843,7 +843,7 @@ Calendar: your events as one calendar file (calendar.ics).
 Reminders: your reminders as one calendar file (reminders.ics).
 Money: your transactions as a spreadsheet (transactions.csv) and your full ledger (accounts, categories, budgets, rules, checkpoints, splits and transfers) as ledger.json.
 Health: your daily totals, your workouts and your readings as three spreadsheets.
-Docs: your documents, as the original files, in the folders you made.
+Docs: your original files in the folders you made. Files added inside other items are grouped by item under Attachments.
 Photos: your photos, videos, Live Photo motion clips and RAW companions, as the original files, by the year and time they were taken.
 
 Connections.json lists relationships between live items, when present. The links use the IDs in items. Notes and photos name their files, and documents include the BLAKE3 digest of the original.
