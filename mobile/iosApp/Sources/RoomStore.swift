@@ -2903,7 +2903,7 @@ final class RoomStore: ObservableObject {
             guard !backgrounded,
                   Self.allows(effect: effect, responseEpoch: responseEpoch, secureEpochFloor: secureEpochFloor)
             else { return }
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Share", isDirectory: true)
+            let folder = FilePerformer.shareDirectory()
             try? FileManager.default.removeItem(at: folder)
             var items: [Any] = []
             for item in share.items {

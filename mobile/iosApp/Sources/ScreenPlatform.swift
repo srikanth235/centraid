@@ -300,6 +300,14 @@ enum FilePerformer {
     private static let exportPrefix = "centraid-export-"
     private static let importPrefix = "centraid-import-"
 
+    static func shareDirectory(fileManager: FileManager = .default) -> URL {
+        fileManager.temporaryDirectory.appendingPathComponent("Share", isDirectory: true)
+    }
+
+    static func previewDirectory(fileManager: FileManager = .default) -> URL {
+        fileManager.temporaryDirectory.appendingPathComponent("Preview", isDirectory: true)
+    }
+
     static func temporaryExportURL(name: String, fileManager: FileManager = .default) throws -> URL {
         let directory = fileManager.temporaryDirectory
             .appendingPathComponent("\(exportPrefix)\(UUID().uuidString)", isDirectory: true)
@@ -316,10 +324,18 @@ enum FilePerformer {
     /// An app killed while the save sheet is up, or before the core has read a chosen file, leaves
     /// its copy behind, and that copy may hold the recovery key or a Locker's passwords.
     static func removeAbandonedCopies(fileManager: FileManager = .default) {
+        try? fileManager.removeItem(at: shareDirectory(fileManager: fileManager))
+        try? fileManager.removeItem(at: previewDirectory(fileManager: fileManager))
         let temporary = fileManager.temporaryDirectory
         let names = (try? fileManager.contentsOfDirectory(atPath: temporary.path)) ?? []
-        for name in names where name.hasPrefix(exportPrefix) || name.hasPrefix(importPrefix) {
-            try? fileManager.removeItem(at: temporary.appendingPathComponent(name))
+        for name in names {
+            let file = temporary.appendingPathComponent(name)
+            if name.hasPrefix(exportPrefix) || name.hasPrefix(importPrefix) {
+                try? fileManager.removeItem(at: file)
+            } else if PhoneLibrary.isTemporaryExport(name),
+                      (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                try? fileManager.removeItem(at: file)
+            }
         }
     }
 

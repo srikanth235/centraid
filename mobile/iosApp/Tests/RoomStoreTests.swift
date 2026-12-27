@@ -1443,6 +1443,57 @@ final class RoomStoreTests: XCTestCase {
         for url in urls { XCTAssertFalse(FileManager.default.fileExists(atPath: url.path)) }
     }
 
+    func testLaunchRemovesAbandonedSharesAndPreviewsButKeepsTheOriginalAndInbox() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let manager = RoomTestFileManager(root: root)
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let original = root.appendingPathComponent("original")
+        let bytes = Data("original bytes".utf8)
+        try bytes.write(to: original)
+        let share = FilePerformer.shareDirectory(fileManager: manager)
+        let preview = FilePerformer.previewDirectory(fileManager: manager)
+        for directory in [share, preview] {
+            _ = try DocumentPreview.link(original.path, as: "Photo.jpg", mediaType: "image/jpeg", in: directory)
+        }
+        let protected = [ShareInboxWriter.inboxFolderName, "Share-neighbor", "Previews"].map {
+            root.appendingPathComponent($0, isDirectory: true)
+        }
+        for directory in protected {
+            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+            try bytes.write(to: directory.appendingPathComponent("pending"))
+        }
+
+        FilePerformer.removeAbandonedCopies(fileManager: manager)
+        FilePerformer.removeAbandonedCopies(fileManager: manager)
+
+        XCTAssertFalse(manager.fileExists(atPath: share.path))
+        XCTAssertFalse(manager.fileExists(atPath: preview.path))
+        XCTAssertEqual(try Data(contentsOf: original), bytes)
+        for directory in protected {
+            XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("pending")), bytes)
+        }
+    }
+
+    func testLaunchRemovesOnlyPhotoLibraryExportFilesWithTheGeneratedName() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let manager = RoomTestFileManager(root: root)
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let export = root.appendingPathComponent("library-\(UUID().uuidString).bin")
+        let directory = root.appendingPathComponent("library-\(UUID().uuidString).bin", isDirectory: true)
+        let other = ["library-notes.bin", "library-\(UUID().uuidString).jpg", "library-copy-\(UUID().uuidString).bin"]
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data([1]).write(to: export)
+        for name in other { try Data([2]).write(to: root.appendingPathComponent(name)) }
+
+        FilePerformer.removeAbandonedCopies(fileManager: manager)
+
+        XCTAssertFalse(manager.fileExists(atPath: export.path))
+        XCTAssertTrue(manager.fileExists(atPath: directory.path))
+        for name in other { XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(name)), Data([2])) }
+    }
+
     func testAnAbandonedExportIsRemovedAndNothingElse() throws {
         let manager = FileManager.default
         let export = try FilePerformer.temporaryExportURL(name: "a.txt")

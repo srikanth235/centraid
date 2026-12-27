@@ -619,6 +619,15 @@ enum PhoneLibrary {
         return stream
     }
 
+    private static let exportPrefix = "library-"
+    private static let exportSuffix = ".bin"
+
+    static func isTemporaryExport(_ name: String) -> Bool {
+        guard name.hasPrefix(exportPrefix), name.hasSuffix(exportSuffix) else { return false }
+        let token = name.dropFirst(exportPrefix.count).dropLast(exportSuffix.count)
+        return UUID(uuidString: String(token)) != nil
+    }
+
     /// THE ORIGINAL OF A LIBRARY REF, AS A FILE (#1135): a photograph whose bytes the operating
     /// system's library holds has no path in the store, so a hand-off (a copy to send, an edit to
     /// render) streams the resource into one temporary file. Nil when the library no longer answers
@@ -636,7 +645,7 @@ enum PhoneLibrary {
         )
         stream.cancel = { manager.cancelDataRequest(request) }
         let target = FileManager.default.temporaryDirectory
-            .appendingPathComponent("library-\(UUID().uuidString).bin")
+            .appendingPathComponent(exportPrefix + UUID().uuidString + exportSuffix)
         guard FileManager.default.createFile(atPath: target.path, contents: nil) else {
             stream.close()
             return nil

@@ -26,17 +26,14 @@ final class DocumentPreview: ObservableObject {
 
     private var folder: URL?
 
-    private static var root: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("Preview", isDirectory: true)
-    }
-
     func show(
         _ file: Centraid_Core_V1_ShellPreviewFile,
         in instance: UInt64,
         _ done: @escaping (Centraid_Core_V1_EffectResult.OneOf_Outcome) -> Void
     ) {
-        try? FileManager.default.removeItem(at: Self.root)
-        guard let named = try? Self.link(file.path, as: file.name, mediaType: file.mediaType, in: Self.root) else {
+        let root = FilePerformer.previewDirectory()
+        try? FileManager.default.removeItem(at: root)
+        guard let named = try? Self.link(file.path, as: file.name, mediaType: file.mediaType, in: root) else {
             done(.failed(ScreenStore.failure(EffectReason.unavailable)))
             return
         }
