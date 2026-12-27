@@ -1097,6 +1097,10 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         .expect("seed a camera roll source the phone no longer holds");
     drop(fixture_db);
     seed_detail_rows(&world);
+    world.ok(
+        "task.add",
+        json!({ "title": "Plan today for tomorrow", "scheduled_on": "2026-06-15", "due": "2026-06-16" }),
+    );
     assert!(!timed_event.is_empty());
     let reader = world.reader();
     let path = world.vault.path();

@@ -521,7 +521,7 @@ fn today_and_calendar_reach_the_last_reminder_through_filters_and_completion() {
 }
 
 #[test]
-fn today_stops_before_unrelated_future_dates_and_finds_planned_work_in_its_own_zone() {
+fn today_stops_before_unrelated_dates_and_finds_plans_across_member_zones() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "paging-planned");
     let add = |input: serde_json::Value| {
@@ -543,9 +543,6 @@ fn today_stops_before_unrelated_future_dates_and_finds_planned_work_in_its_own_z
         add(json!({"title":"Overdue","due":"2026-10-01"})),
         add(json!({"title":"All day","due":"2026-11-26","scheduled_on":"2026-11-26"})),
         add(json!({"title":"Before midnight","due":"2026-11-26T23:59"})),
-        add(
-            json!({"title":"California","due":"2026-11-27T07:59:00Z","zone":"America/Los_Angeles"}),
-        ),
         add(json!({"title":"Later deadline","due":"2028-01-15","scheduled_on":"2026-11-26"})),
         add(json!({"title":"Planned","scheduled_on":"2026-11-26"})),
         add(
@@ -555,16 +552,39 @@ fn today_stops_before_unrelated_future_dates_and_finds_planned_work_in_its_own_z
     add(
         json!({"title":"Midnight in California","due":"2026-11-27T08:00:00Z","zone":"America/Los_Angeles"}),
     );
-    add(json!({"title":"Tomorrow in Tokyo","due":"2026-11-26T15:00:00Z","zone":"Asia/Tokyo"}));
+    let california = add(
+        json!({"title":"California","due":"2026-11-27T07:59:00Z","zone":"America/Los_Angeles"}),
+    );
+    let tokyo =
+        add(json!({"title":"Tomorrow in Tokyo","due":"2026-11-26T15:00:00Z","zone":"Asia/Tokyo"}));
     add(json!({"title":"Later","due":"2026-11-27"}));
     add(json!({"title":"Plan later","scheduled_on":"2026-11-27"}));
-    for place in [today, "calendar/reminders"] {
-        let page = open(&handle, place);
-        let text = rendered(&page);
-        assert_eq!(next_page(&page), None);
-        assert_eq!(count(&page, "row #task/"), expected.len(), "{text}");
-        for id in &expected {
-            assert!(text.contains(&format!("row #task/{id} ")), "{text}");
+    for (zone, also) in [
+        ("UTC", vec![&tokyo]),
+        ("Asia/Tokyo", vec![]),
+        ("America/Los_Angeles", vec![&tokyo, &california]),
+    ] {
+        for place in [today, "calendar/reminders"] {
+            let page = last(super::room_support::room_call(
+                &handle,
+                wire::room_request::Kind::Open(wire::RoomOpen {
+                    key: place.to_owned(),
+                    tab: "home".to_owned(),
+                    root: true,
+                    time_zone: zone.to_owned(),
+                    ..Default::default()
+                }),
+            ));
+            let text = rendered(&page);
+            assert_eq!(next_page(&page), None);
+            assert_eq!(
+                count(&page, "row #task/"),
+                expected.len() + also.len(),
+                "{zone}: {text}"
+            );
+            for id in expected.iter().chain(also.iter().copied()) {
+                assert!(text.contains(&format!("row #task/{id} ")), "{zone}: {text}");
+            }
         }
     }
 }
