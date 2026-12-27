@@ -4004,20 +4004,21 @@ impl RoomScreen for TxnForm {
             .required()
         });
 
+        let (party_label, party_hint) = if self.is_income {
+            (words::field_payer(EN), words::field_payer_hint(EN))
+        } else {
+            (words::field_payee(EN), words::field_payee_hint(EN))
+        };
         let title_field = form::text(
             &mut b.sel,
             &mut self.fields,
             "title",
-            &words::field_payee(EN),
+            &party_label,
             wire::RoomTextKind::Line,
             "",
             MAX_TEXT,
         )
-        .hint(&if self.is_income {
-            words::field_payer_hint(EN)
-        } else {
-            words::field_payee_hint(EN)
-        });
+        .hint(&party_hint);
         let date_value = self
             .fields
             .get_or("date", &b.door.today())

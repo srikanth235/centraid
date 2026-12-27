@@ -445,7 +445,7 @@ fn a_new_category_can_join_a_group() {
 }
 
 #[test]
-fn an_amount_that_is_too_large_says_so_and_the_hint_follows_the_direction() {
+fn an_amount_that_is_too_large_says_so_and_the_party_label_and_hint_follow_the_direction() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "money-too-large");
     cash(&handle);
@@ -458,8 +458,9 @@ fn an_amount_that_is_too_large_says_so_and_the_hint_follows_the_direction() {
     )));
     assert!(shown.contains("That amount is too large."), "{shown}");
     assert!(!shown.contains("Check the commas"), "{shown}");
+    let payee = line(&shown, "#field/title");
     assert!(
-        line(&shown, "#field/title").contains("Who you paid"),
+        payee.contains("Payee") && payee.contains("Who you paid"),
         "{shown}"
     );
     let income = text(&first(change_option(
@@ -468,10 +469,18 @@ fn an_amount_that_is_too_large_says_so_and_the_hint_follows_the_direction() {
         "field/direction/choice",
         "income",
     )));
+    let payer = line(&income, "#field/title");
     assert!(
-        line(&income, "#field/title").contains("Who paid you"),
+        payer.contains("Payer") && payer.contains("Who paid you"),
         "{income}"
     );
+    let expense = text(&first(change_option(
+        &handle,
+        form.instance,
+        "field/direction/choice",
+        "expense",
+    )));
+    assert_eq!(line(&expense, "#field/title"), payee);
 }
 
 #[test]

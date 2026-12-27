@@ -109,6 +109,7 @@ catalog! {
     plain no_payee = ("No payee", "No payee");
     plain category_same_for_all = ("Do the same for all {payee}", "Do the same for all {payee}");
     plain category_same_done = ("All {payee} filed under {category}", "All {payee} filed under {category}");
+    plain field_payer = ("Payer", "Payer");
     plain field_payer_hint = ("Who paid you", "Who paid you");
     plain field_more_details = ("More details", "More details");
     plain field_none = ("None", "None");
