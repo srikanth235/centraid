@@ -88,7 +88,7 @@ public fun KitChip(
         modifier
             .heightIn(min = KitGeometry.ROW_MIN)
             .clip(shape)
-            .clickable(enabled = enabled, onClick = onClick)
+            .filledClickable(enabled = enabled, filled = selected, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 this.selected = selected

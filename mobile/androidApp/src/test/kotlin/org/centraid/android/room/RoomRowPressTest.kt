@@ -37,7 +37,7 @@ import centraid.core.v1.RoomMenuSection
 import centraid.core.v1.RoomOption
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomToggle
-import org.centraid.android.kit.LocalRowHighlight
+import androidx.compose.foundation.LocalIndication
 import org.centraid.android.kit.RowHighlight
 import org.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
@@ -111,7 +111,7 @@ class RoomRowPressTest {
         rule.setContent {
             view = LocalView.current
             CentraidTheme(dark = false) {
-                CompositionLocalProvider(LocalRowHighlight provides RowHighlight(Color.Magenta)) {
+                CompositionLocalProvider(LocalIndication provides RowHighlight(Color.Magenta)) {
                     Column {
                         GroupedRow(true, true, Modifier.testTag("apps-card")) {
                             RoomRowBlock(apps, taps::add, hairline = false)

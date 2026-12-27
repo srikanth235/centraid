@@ -318,7 +318,7 @@ public fun KitPillButton(
             .heightIn(min = KitGeometry.ROW_MIN)
             .clip(RoundedCornerShape(percent = 50))
             .background(if (enabled) appAccent("").fill else Surface.fill)
-            .clickable(enabled = enabled, onClick = onPress)
+            .filledClickable(enabled = enabled, onClick = onPress)
             .padding(horizontal = 20.dp)
             .testTag(testTag)
             .semantics {

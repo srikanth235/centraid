@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import org.centraid.android.kit.LocalHighTextContrast
 import org.centraid.android.kit.LocalReducedMotion
-import org.centraid.android.kit.LocalRowHighlight
+import androidx.compose.foundation.LocalIndication
 import org.centraid.android.kit.LocalSchemeColors
 import org.centraid.android.kit.Money
 import org.centraid.android.kit.RowHighlight
@@ -72,7 +72,6 @@ public fun CentraidTheme(
     // off turns every animation into a snap ([org.centraid.android.kit.motion]).
     CompositionLocalProvider(
         LocalCentraidTokens provides tokens,
-        LocalRowHighlight provides remember(tokens) { RowHighlight(tokens.color("text").copy(alpha = 0.1f)) },
         LocalSchemeColors provides rememberSchemeColors(),
         LocalDensity provides density,
         LocalHighTextContrast provides observeHighTextContrast(),
@@ -111,8 +110,15 @@ public fun CentraidTheme(
                 )
             },
             typography = CentraidMaterialType,
-            content = content,
-        )
+        ) {
+            // MaterialTheme installs its own ripple. Supply the app's press feedback inside it
+            // so ordinary cards, menus, swipe rows and grouped controls use the same bounds.
+            val reduced = LocalReducedMotion.current
+            val highlight = remember(tokens, reduced) {
+                RowHighlight(tokens.color("text").copy(alpha = 0.1f), reduced)
+            }
+            CompositionLocalProvider(LocalIndication provides highlight, content = content)
+        }
     }
 }
 

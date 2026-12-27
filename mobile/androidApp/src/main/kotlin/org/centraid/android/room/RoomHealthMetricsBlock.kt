@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -70,7 +71,8 @@ private fun HealthMetricCard(metric: RoomHealthMetric, onTap: (String) -> Unit, 
     val accent = appAccent("health")
     Column(
         modifier
-            .background(Surface.card, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(Surface.card)
             .clickable(enabled = metric.selector_id.isNotEmpty()) { onTap(metric.selector_id) }
             .semantics { contentDescription = metric.a11y_label }
             .testTag(metric.selector_id.ifEmpty { "health-metric" })
@@ -159,9 +161,9 @@ private fun HealthMetricCard(metric: RoomHealthMetric, onTap: (String) -> Unit, 
                         color = accent.text,
                         modifier = Modifier
                             .heightIn(min = 44.dp)
-                            .wrapContentHeight(Alignment.CenterVertically)
                             .clickable { onTap(take.selector_id) }
-                            .testTag(take.selector_id),
+                            .testTag(take.selector_id)
+                            .wrapContentHeight(Alignment.CenterVertically),
                     )
                 }
             }

@@ -11,7 +11,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -19,13 +21,28 @@ import androidx.compose.ui.node.DrawModifierNode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-internal val LocalRowHighlight = staticCompositionLocalOf { RowHighlight(Color.Black.copy(alpha = 0.1f)) }
+/** Filled controls share the default text colour, so shade them with the contrasting ink. */
+@Composable
+internal fun Modifier.filledClickable(
+    enabled: Boolean,
+    filled: Boolean = true,
+    onClick: () -> Unit,
+): Modifier = if (filled) {
+    clickable(
+        interactionSource = null,
+        indication = RowHighlight(appAccent("").onFill.copy(alpha = 0.12f), LocalReducedMotion.current),
+        enabled = enabled,
+        onClick = onClick,
+    )
+} else {
+    clickable(enabled = enabled, onClick = onClick)
+}
 
 /**
  * A row can leave the screen before a ripple reaches the opposite edge.
  * Tint the complete clipped row on the first frame. Only the release fades.
  */
-internal data class RowHighlight(val ink: Color) : IndicationNodeFactory {
+internal data class RowHighlight(val ink: Color, val reducedMotion: Boolean = false) : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): Modifier.Node =
         object : Modifier.Node(), DrawModifierNode {
             private var press by mutableFloatStateOf(0f)
@@ -44,7 +61,13 @@ internal data class RowHighlight(val ink: Color) : IndicationNodeFactory {
                             is PressInteraction.Release -> {
                                 release?.cancel()
                                 release = launch {
-                                    animate(press, 0f, animationSpec = tween(120)) { value, _ -> press = value }
+                                    if (reducedMotion) {
+                                        // A quick tap may deliver Press and Release in the same frame.
+                                        withFrameNanos { }
+                                        press = 0f
+                                    } else {
+                                        animate(press, 0f, animationSpec = tween(120)) { value, _ -> press = value }
+                                    }
                                 }
                             }
                             is PressInteraction.Cancel -> {
@@ -60,7 +83,10 @@ internal data class RowHighlight(val ink: Color) : IndicationNodeFactory {
                 }
             }
 
-            override fun onReset() {
+            override fun onDetach() = clear()
+            override fun onReset() = clear()
+
+            private fun clear() {
                 release?.cancel()
                 press = 0f
                 focused = false

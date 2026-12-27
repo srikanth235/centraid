@@ -650,7 +650,7 @@ public fun InkButton(
                     else -> Modifier.background(accent.fill)
                 },
             )
-            .clickable(enabled = enabled, onClick = onPress)
+            .filledClickable(enabled = enabled, filled = !destructive, onClick = onPress)
             .testTag(testTag)
             .semantics {
                 role = Role.Button
@@ -1058,7 +1058,7 @@ public fun HeaderAddKey(
             .alpha(if (enabled) 1f else DISABLED_KEY_ALPHA)
             .clip(CircleShape)
             .background(ink.fill)
-            .clickable(enabled = enabled, onClick = onPress)
+            .filledClickable(enabled = enabled, onClick = onPress)
             .testTag(testTag)
             .clearAndSetSemantics {
                 contentDescription = label

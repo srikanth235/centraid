@@ -21,7 +21,7 @@ import org.centraid.android.kit.OutlineButton
 import androidx.compose.ui.graphics.compositeOver
 import org.centraid.android.kit.RowLift
 import org.centraid.android.kit.LocalRowGround
-import org.centraid.android.kit.LocalRowHighlight
+import org.centraid.android.kit.filledClickable
 import org.centraid.android.kit.LocalAppAccentId
 import org.centraid.android.kit.SheetRoom
 import androidx.compose.foundation.background
@@ -940,12 +940,7 @@ internal fun RoomRowBlock(
                 .background(if (row.picking && row.selected) Surface.fill else Color.Transparent)
                 .then(
                     if (rowTap == null) Modifier else Modifier
-                        .clickable(
-                            interactionSource = null,
-                            indication = LocalRowHighlight.current,
-                            role = Role.Button,
-                            onClick = rowTap,
-                        )
+                        .clickable(role = Role.Button, onClick = rowTap)
                         .testTag(row.selector_id),
                 )
                 .padding(start = if (row.indent) 28.dp else 0.dp),
@@ -1291,7 +1286,7 @@ internal fun RoomActionsBlock(
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .clip(CircleShape)
                     .then(if (filled) Modifier.background(appAccent("").fill, CircleShape) else if (tonal) Modifier.background(appTone.tint ?: appTone.wash(centraidDark()), CircleShape) else Modifier.border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape))
-                    .clickable(enabled = action.enabled) { onTap(action.selector_id) }
+                    .filledClickable(enabled = action.enabled, filled = filled) { onTap(action.selector_id) }
                     .semantics { role = Role.Button }
                     .testTag(action.selector_id.ifEmpty { "pill" }),
                 contentAlignment = Alignment.Center,
@@ -1348,11 +1343,20 @@ internal fun RoomFactsBlock(
                 return@forEachIndexed
             }
             val tint = if (fact.changed) appAccent().wash(centraidDark()) else Color.Transparent
+            val opens = fact.open_selector_id.isNotEmpty()
             Row(
                 Modifier
                     .fillMaxWidth()
                     .background(tint)
                     .heightIn(min = KitGeometry.ROW_MIN)
+                    .then(
+                        if (opens) {
+                            Modifier.clickable(role = Role.Button) { onTap(fact.open_selector_id) }
+                                .testTag(fact.open_selector_id)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .padding(horizontal = inset, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1361,16 +1365,8 @@ internal fun RoomFactsBlock(
                 if (beside && fact.label.isNotEmpty()) {
                     KitText(fact.label, KitType.Row, Surface.ink, Modifier.padding(end = 6.dp))
                 }
-                val opens = fact.open_selector_id.isNotEmpty()
                 Column(
-                    if (opens) {
-                        Modifier
-                            .weight(1f)
-                            .testTag(fact.open_selector_id)
-                            .clickable(role = Role.Button) { onTap(fact.open_selector_id) }
-                    } else {
-                        Modifier.weight(1f)
-                    },
+                    Modifier.weight(1f),
                     horizontalAlignment = if (beside) Alignment.End else Alignment.Start,
                 ) {
                     if (fact.label.isNotEmpty() && !beside) {
@@ -1685,7 +1681,7 @@ internal fun RoomChoiceBlock(
                                 .fillMaxWidth()
                                 .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
                                 .heightIn(min = LABELLED_FIELD_MIN)
-                                .clickable(interactionSource = null, indication = LocalRowHighlight.current) { expanded = true }
+                                .clickable { expanded = true }
                                 .padding(horizontal = if (LocalFlatFields.current) 0.dp else KitGeometry.CARD_INSET, vertical = if (LocalFlatFields.current) 0.dp else 10.dp)
                                 .semantics { role = Role.Button },
                             verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
@@ -1707,7 +1703,7 @@ internal fun RoomChoiceBlock(
                                 .fillMaxWidth()
                                 .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
                                 .heightIn(min = KitGeometry.ROW_MIN)
-                                .clickable(interactionSource = null, indication = LocalRowHighlight.current) { expanded = true }
+                                .clickable { expanded = true }
                                 .padding(horizontal = if (LocalFlatFields.current) 0.dp else KitGeometry.CARD_INSET, vertical = if (choice.mark == null) 10.dp else 6.dp)
                                 .semantics { role = Role.Button },
                             verticalAlignment = Alignment.CenterVertically,
@@ -1815,25 +1811,21 @@ internal fun RoomFigureBlock(
 ) {
     val clickable = figure.selector_id.isNotEmpty()
     val inCard = LocalBlockInCard.current
+    val touch = if (clickable) {
+        Modifier.clickable(role = Role.Button) { onTap(figure.selector_id) }
+    } else {
+        Modifier
+    }.testTag(figure.selector_id.ifEmpty { "block-figure" })
     val placed = when {
-        inCard -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.CARD_INSET, vertical = 10.dp)
-        figure.bare -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
-        else -> Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)
-            .clip(RoundedCornerShape(CentraidScale.cardRadius.dp))
-            .background(Surface.card)
+        inCard -> touch.padding(horizontal = KitGeometry.CARD_INSET, vertical = 10.dp)
+        figure.bare -> touch.padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
+        else -> Modifier.padding(horizontal = KitGeometry.GUTTER)
+            .kitCard()
+            .then(touch)
             .padding(horizontal = KitGeometry.CARD_INSET, vertical = 16.dp)
     }
     Column(
-        modifier
-            .then(
-                if (clickable) {
-                    Modifier.clickable { onTap(figure.selector_id) }.semantics { role = Role.Button }
-                } else {
-                    Modifier
-                },
-            )
-            .then(placed)
-            .testTag(figure.selector_id.ifEmpty { "block-figure" }),
+        modifier.fillMaxWidth().then(placed),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         val headline = figure.compact && figure.label.isNotEmpty() && figure.value_.isEmpty() && figure.value_parts.isEmpty()
