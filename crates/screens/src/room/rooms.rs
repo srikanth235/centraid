@@ -743,20 +743,9 @@ impl Rooms {
             {
                 return Ok(None);
             }
-            // Reject a replay before changing focus. The previous field may have
-            // acquired a new selector since this sequence was acknowledged.
             if let Some(E::Change(change)) = &event.kind
-                && matches!(change.value, Some(wire::room_change::Value::Text(_)))
-                && let Some((name, _)) = change
-                    .selector_id
-                    .strip_prefix("field/")
-                    .and_then(|s| s.rsplit_once('/'))
-                && name.starts_with("inline/")
-                && entry
-                    .ui
-                    .fields
-                    .get(name)
-                    .is_some_and(|f| change.seq <= f.seq())
+                && entry.ui.inline.active()
+                && repeated_text(entry, change)
             {
                 return Ok(None);
             }
@@ -1737,6 +1726,30 @@ fn queue_boundary_effect(entry: &mut Entry, kind: wire::shell_effect::Kind) {
         effect_id: (entry.id << 32) | entry.asked,
         kind: Some(kind),
     });
+}
+
+/// Reject repeated input before changing focus, including from a tag field.
+/// An inline field may have a new selector since the sequence was acknowledged.
+fn repeated_text(entry: &Entry, change: &wire::RoomChange) -> bool {
+    if !matches!(change.value, Some(wire::room_change::Value::Text(_))) {
+        return false;
+    }
+    let selector = change.selector_id.as_str();
+    let name = match entry.handlers.get(selector) {
+        Some(Handler::Field(name)) => name.as_str(),
+        None if selector.starts_with("field/inline/") => {
+            let Some((name, _)) = selector.trim_start_matches("field/").rsplit_once('/') else {
+                return false;
+            };
+            name
+        }
+        _ => return false,
+    };
+    entry
+        .ui
+        .fields
+        .get(name)
+        .is_some_and(|f| change.seq <= f.seq())
 }
 
 fn requests_back(entry: &Entry, event: &wire::RoomEvent) -> bool {

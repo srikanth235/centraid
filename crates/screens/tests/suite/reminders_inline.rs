@@ -518,3 +518,17 @@ fn tapping_add_tag_to_finish_a_title_keeps_its_undo() {
     assert_eq!(p.task().title, "Paint");
     assert_eq!(p.revision(), 2);
 }
+
+#[test]
+fn a_replayed_tag_change_before_tag_dismissal_cannot_commit_a_partial_title() {
+    let p = Page::new();
+    let adding = p.send(&p.shown, tap("tag-field/open"));
+    let tag = text_change("field/tag-field", 1, "Supplies");
+    let typed = p.send(&adding, tag.clone());
+    let title = hero(&typed).title_edit.as_ref().expect("title");
+    let partial = p.type_in(&typed, title, 1, "Pain");
+    send(&p.h, &partial, tag);
+    assert_eq!(p.task().title, "Paint");
+    assert!(read(&p.h, &NOTE_TAGS, &p.args()).is_empty());
+    assert_eq!(p.revision(), 0);
+}
