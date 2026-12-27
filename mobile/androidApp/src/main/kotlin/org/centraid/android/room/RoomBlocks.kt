@@ -432,6 +432,7 @@ internal fun RoomHeroBlock(
 ) {
     val round = hero.mark?.initials?.round == true
     val checkMarked = hero.mark?.check != null
+    val editableCheck = checkMarked && hero.title_edit != null
     val beside = hero.mark != null && (checkMarked || (hero.carded && !hero.leading))
     val centred = !hero.leading && !hero.carded
     val lineUp = if (centred) TextAlign.Center else TextAlign.Start
@@ -442,7 +443,11 @@ internal fun RoomHeroBlock(
             .testTag("block-hero"),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (checkMarked) {
+        if (editableCheck) {
+            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                RoomMarkView(hero.mark!!, onTap, size = 28.dp, description = hero.title)
+            }
+        } else if (checkMarked) {
             val firstLine = with(LocalDensity.current) { kitTextStyle(KitType.Hero).lineHeight.toDp() }
             RoomMarkView(hero.mark!!, onTap, size = 28.dp, modifier = Modifier.offset(y = (firstLine - maxOf(KitGeometry.ROW_MIN, 22.dp.grown())) / 2), description = hero.title)
         } else if (beside) {
@@ -475,15 +480,17 @@ internal fun RoomHeroBlock(
             } else {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, if (centred) Alignment.CenterHorizontally else Alignment.Start),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = if (editableCheck) Alignment.Top else Alignment.CenterVertically,
                 ) {
-                    Title(Modifier.weight(1f, fill = false))
+                    Title(Modifier.weight(1f, fill = editableCheck))
                     CentraidIcon(
                         "Star",
                         tint = appAccent().text,
                         size = 18.dp,
                         solid = true,
-                        modifier = Modifier.semantics { contentDescription = hero.starred },
+                        modifier = Modifier
+                            .then(if (editableCheck) Modifier.padding(top = (48.dp - 18.dp) / 2) else Modifier)
+                            .semantics { contentDescription = hero.starred },
                     )
                 }
             }

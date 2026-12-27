@@ -24,6 +24,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.LastBaseline
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -78,6 +81,14 @@ internal fun Modifier.finishOnBlankTap(editing: InlineEditing): Modifier {
     }
 }
 
+/** Align a wrapped title's first line with the centre of the single-line editor and its controls. */
+private fun Modifier.alignTitle() = layout { measurable, constraints ->
+    val child = measurable.measure(constraints)
+    val firstLine = child.height - (child[LastBaseline] - child[FirstBaseline])
+    val inset = ((48.dp.roundToPx() - firstLine) / 2).coerceAtLeast(0)
+    layout(child.width, child.height + inset) { child.placeRelative(0, inset) }
+}
+
 /** The same editor owns the title, body, a one-line value, and an empty Add row. */
 @Composable
 internal fun RoomInlineEditor(
@@ -114,7 +125,7 @@ internal fun RoomInlineEditor(
                 .then(action)
                 .then(if (isTitle) Modifier.semantics { heading() } else Modifier)
                 .then(if (inCard) Modifier.padding(horizontal = KitGeometry.CARD_INSET, vertical = 8.dp) else Modifier),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = if (isTitle && current == null) Alignment.Top else Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (inline) KitText(label, KitType.Row, Surface.ink)
@@ -128,6 +139,7 @@ internal fun RoomInlineEditor(
                         words.ifEmpty { field.hint.ifEmpty { field.label } },
                         type,
                         if (empty && !inCard) Surface.meta else Surface.ink,
+                        modifier = if (isTitle) Modifier.alignTitle() else Modifier,
                         textAlign = if (inline) TextAlign.End else align,
                     )
                 } else {
