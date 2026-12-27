@@ -446,3 +446,52 @@ fn a_changed_record_still_writes_its_source_and_a_returned_one_clears_gone() {
     let gone: Option<i64> = f.one("SELECT gone_at FROM source WHERE external_id = 'c1'", &[]);
     assert!(gone.is_none());
 }
+#[test]
+fn an_android_local_rename_preserves_the_same_person_and_their_edits() {
+    let f = Follow::new("contacts_local_edit");
+    let origin = contacts_origin("android:contacts", "phone-1");
+    let original = "lookup:0r2-432B4D3B37474131392B5B334F";
+    let changed = "lookup:0r2-432B4D3B37474131374D475533";
+    f.pass(
+        CONTACTS,
+        origin.clone(),
+        &[(original, json!({"title":"Marigold Hayes","family":"Hayes"}))],
+        true,
+    );
+    let id = f.by_title("person", "Marigold Hayes");
+    f.ok("entity.retitle", json!({"id":id,"title":"M. Hayes"}));
+    let result = f.pass(
+        CONTACTS,
+        origin.clone(),
+        &[(changed, json!({"title":"Marigold Grove","family":"Grove"}))],
+        true,
+    );
+    assert_eq!(result["added"], 0);
+    assert_eq!(f.by_title("person", "M. Hayes"), id);
+    assert_eq!(
+        f.one::<String>("SELECT family FROM person WHERE id=?1", &[&id]),
+        "Grove"
+    );
+    f.ok("entity.trash", json!({"id":id}));
+    f.pass(
+        CONTACTS,
+        origin.clone(),
+        &[(original, json!({"title":"Marigold Hayes"}))],
+        true,
+    );
+    assert!(f.trashed(&id));
+    assert_eq!(
+        f.count("SELECT COUNT(*) FROM entity WHERE kind='person'", &[]),
+        2
+    );
+    let different = f.pass(
+        CONTACTS,
+        origin,
+        &[(
+            "lookup:0r21-432B4D3B37474131374D475533",
+            json!({"title":"Marigold Grove"}),
+        )],
+        true,
+    );
+    assert_eq!(different["added"], 1);
+}

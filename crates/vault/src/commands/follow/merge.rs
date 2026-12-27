@@ -476,6 +476,54 @@ struct Record {
 /// A record's identity: its id at the source and the phone it is on.
 type RecordKey = (String, Option<String>);
 
+fn android_local_row(key: &str) -> Option<&str> {
+    let (row, name) = key.strip_prefix("lookup:0r")?.split_once('-')?;
+    (!row.is_empty()
+        && row.bytes().all(|b| b.is_ascii_digit())
+        && name.bytes().all(|b| b.is_ascii_hexdigit()))
+    .then_some(row)
+}
+
+fn keep_android_contact_keys(
+    connection: &Connection,
+    origin: &str,
+    records: &mut [Record],
+) -> Result<()> {
+    let origin = crate::id::parse_id_bytes(origin)?;
+    let mut unique = std::collections::HashMap::new();
+    for (index, record) in records.iter().enumerate() {
+        if let Some(row) = android_local_row(&record.external_id) {
+            unique
+                .entry(row.to_owned())
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(index));
+        }
+    }
+    let mut keys = connection.prepare_cached(
+        "SELECT external_id FROM source WHERE origin_id = ?1
+           AND external_id GLOB ?2 AND ifnull(device_id, '') = ?3 LIMIT 2",
+    )?;
+    for (row, index) in unique {
+        let Some(index) = index else { continue };
+        let record = &mut records[index];
+        let Some(device) = record.device_id.as_deref().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let mut matching = keys.query(rusqlite::params![
+            origin,
+            format!("lookup:0r{row}-*"),
+            device
+        ])?;
+        if let Some(first) = matching.next()? {
+            let key: String = first.get(0)?;
+            if android_local_row(&key).is_some() && matching.next()?.is_none() {
+                record.external_id = key;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The records a command carries, and the ones its system could not read.
 fn records_of(
     ctx: &CommandCtx<'_, '_>,
@@ -1829,7 +1877,10 @@ pub fn apply_input_with_home(
         origin_cursor::move_to(ctx, &origin.id, cursor)?;
     }
     let on_device = system_row(ctx.connection(), map.system)?.is_some_and(|row| row.on_device);
-    let (records, refused) = records_of(ctx, map, on_device, input)?;
+    let (mut records, refused) = records_of(ctx, map, on_device, input)?;
+    if map.system == "contacts" && input["origin"]["ref"] == "android:contacts" {
+        keep_android_contact_keys(ctx.connection(), &origin.id, &mut records)?;
+    }
     let mut tally = Tally {
         refused: refused.len(),
         ..Tally::default()
