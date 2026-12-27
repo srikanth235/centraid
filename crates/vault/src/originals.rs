@@ -26,9 +26,9 @@
 //!
 //! An album holds a photograph by a `contains` edge, and `edge_shape` allows no
 //! other kind into an album, so the join needs no type test. A photograph's
-//! `blob` is not unique (two photographs may offer the same bytes), so count each distinct still or
-//! motion hash once. A kept album keeps a hash whenever any live photograph holding that hash as
-//! its still or motion clip belongs to the album.
+//! `blob` is not unique (two photographs may offer the same bytes), so count each distinct still,
+//! motion or companion hash once. A kept album keeps a hash whenever any live photograph holding that hash as
+//! its still, motion clip or companion belongs to the album.
 //! The Photos lane owns what an original means beyond these questions.
 //!
 //! ## WHAT NO PASS MAY FREE
@@ -64,7 +64,7 @@ impl Totals {
 /// What [`census`] found.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OriginalsCensus {
-    /// Every distinct still or motion original whose bytes are whole on this device.
+    /// Every distinct still, motion or companion original whose bytes are whole on this device.
     pub on_device: Totals,
     /// The part of [`Self::on_device`] that is in at least one kept album.
     /// Counted once however many kept albums hold it.
@@ -102,14 +102,7 @@ pub fn census(vault: &Vault, kept_albums: &BTreeSet<String>) -> Result<Option<Or
         .map_err(|error| crate::error::VaultError::Invariant {
             context: format!("the content store could not list what it holds: {error}"),
         })?;
-    let kept_hex_json = serde_json::to_string(
-        &kept_albums
-            .iter()
-            .filter_map(|id| crate::id::try_parse_id_bytes(id).map(hex::encode))
-            .collect::<Vec<_>>(),
-    )
-    .unwrap_or_else(|_| "[]".to_owned());
-    let rows: Vec<(String, i64, bool)> = vault.read(|connection| {
+    let (rows, kept) = vault.read(|connection| {
         let mut statement = connection.prepare(
             "WITH originals(hash) AS (
                    SELECT p.blob
@@ -119,35 +112,32 @@ pub fn census(vault: &Vault, kept_albums: &BTreeSet<String>) -> Result<Option<Or
                    SELECT p.motion_blob
                      FROM photo p JOIN entity e ON e.id = p.id
                     WHERE e.deleted_at IS NULL AND p.motion_blob IS NOT NULL
+                   UNION
+                   SELECT p.companion_blob
+                     FROM photo p JOIN entity e ON e.id = p.id
+                    WHERE e.deleted_at IS NULL AND p.companion_blob IS NOT NULL
                )
-               SELECT o.hash, b.size,
-                      EXISTS (
-                          SELECT 1
-                            FROM photo p JOIN entity e ON e.id = p.id
-                            JOIN edge g ON g.rel = 'contains' AND g.to_id = p.id
-                           WHERE e.deleted_at IS NULL
-                             AND g.from_id IN (SELECT unhex(value) FROM json_each(?1))
-                             AND (p.blob = o.hash OR p.motion_blob = o.hash)
-                      )
-                 FROM originals o JOIN blob b ON b.hash = o.hash",
+               SELECT o.hash, b.size FROM originals o JOIN blob b ON b.hash = o.hash",
         )?;
-        let rows = statement.query_map([kept_hex_json], |row| {
+        let rows = statement.query_map([], |row| {
             Ok((
                 crate::blob::encode_hash(&row.get::<_, Vec<u8>>(0)?),
-                row.get(1)?,
-                row.get::<_, i64>(2)? != 0,
+                row.get::<_, i64>(1)?,
             ))
         })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok((
+            rows.collect::<rusqlite::Result<Vec<_>>>()?,
+            kept_on(connection, kept_albums)?,
+        ))
     })?;
     let mut census = OriginalsCensus::default();
-    for (hash, bytes, kept) in rows {
+    for (hash, bytes) in rows {
         if !held.contains(&hash) {
             continue;
         }
         let bytes = u64::try_from(bytes).unwrap_or(0);
         census.on_device = census.on_device.add(bytes);
-        if kept {
+        if kept.contains(&hash) {
             census.kept = census.kept.add(bytes);
         }
     }
@@ -161,6 +151,13 @@ pub fn census(vault: &Vault, kept_albums: &BTreeSet<String>) -> Result<Option<Or
 /// # Errors
 /// [`crate::error::VaultError`] for anything SQLite refused.
 pub fn kept_hashes(vault: &Vault, kept_albums: &BTreeSet<String>) -> Result<BTreeSet<String>> {
+    vault.read(|connection| kept_on(connection, kept_albums))
+}
+
+fn kept_on(
+    connection: &rusqlite::Connection,
+    kept_albums: &BTreeSet<String>,
+) -> Result<BTreeSet<String>> {
     if kept_albums.is_empty() {
         return Ok(BTreeSet::new());
     }
@@ -171,27 +168,24 @@ pub fn kept_hashes(vault: &Vault, kept_albums: &BTreeSet<String>) -> Result<BTre
             .collect::<Vec<_>>(),
     )
     .unwrap_or_else(|_| "[]".to_owned());
-    vault.read(|connection| {
-        let mut statement = connection.prepare(
-            "SELECT p.blob
-               FROM photo p
-               JOIN entity e ON e.id = p.id
-               JOIN edge g ON g.rel = 'contains' AND g.to_id = p.id
-              WHERE e.deleted_at IS NULL
-                AND g.from_id IN (SELECT unhex(value) FROM json_each(?1))
-             UNION
-             SELECT p.motion_blob
-               FROM photo p
-               JOIN entity e ON e.id = p.id
-               JOIN edge g ON g.rel = 'contains' AND g.to_id = p.id
-              WHERE e.deleted_at IS NULL AND p.motion_blob IS NOT NULL
-                AND g.from_id IN (SELECT unhex(value) FROM json_each(?1))",
-        )?;
-        let rows = statement.query_map([kept_hex_json], |row| {
-            Ok(crate::blob::encode_hash(&row.get::<_, Vec<u8>>(0)?))
-        })?;
-        Ok(rows.collect::<rusqlite::Result<BTreeSet<_>>>()?)
-    })
+    let mut statement = connection.prepare(
+        "SELECT p.blob, p.motion_blob, p.companion_blob
+           FROM edge g
+           JOIN photo p ON p.id = g.to_id
+           JOIN entity e ON e.id = p.id
+          WHERE g.rel = 'contains' AND e.deleted_at IS NULL
+            AND g.from_id IN (SELECT unhex(value) FROM json_each(?1))",
+    )?;
+    let mut rows = statement.query([kept_hex_json])?;
+    let mut hashes = BTreeSet::new();
+    while let Some(row) = rows.next()? {
+        for column in 0..3 {
+            if let Some(bytes) = row.get::<_, Option<Vec<u8>>>(column)? {
+                hashes.insert(crate::blob::encode_hash(&bytes));
+            }
+        }
+    }
+    Ok(hashes)
 }
 
 /// The hashes no pass may free from this phone: the originals [`kept_hashes`] names and every
@@ -240,6 +234,10 @@ pub fn assets_for_hashes(vault: &Vault, hashes: &[String]) -> Result<Vec<String>
         .join(", ");
     let sql = format!(
         "SELECT p.id FROM photo p WHERE p.blob IN ({placeholders})
+         UNION
+         SELECT p.id FROM photo p WHERE p.motion_blob IN ({placeholders})
+         UNION
+         SELECT p.id FROM photo p WHERE p.companion_blob IN ({placeholders})
          UNION
          SELECT p.id FROM photo p JOIN derivative d ON d.blob = p.blob WHERE d.out IN ({placeholders})
          ORDER BY 1"
