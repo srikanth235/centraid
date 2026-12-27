@@ -465,3 +465,56 @@ fn undo_of_an_earlier_change_must_not_revert_the_title_flushed_by_that_tap() {
     send(&p.h, &typed, tap("status/undo"));
     assert_eq!(p.task().title, "Canvas");
 }
+
+#[test]
+fn a_delayed_tag_dismissal_cannot_commit_a_partial_title() {
+    let p = Page::new();
+    let adding = p.send(&p.shown, tap("tag-field/open"));
+    let closed = p.send(&adding, tap("tag-field/close"));
+    let edit = hero(&closed).title_edit.as_ref().expect("title");
+    let typing = p.type_in(&closed, edit, 1, "Pain");
+    send(&p.h, &typing, tap("tag-field/close"));
+    assert_eq!(p.task().title, "Paint");
+    assert_eq!(p.revision(), 0);
+    let more = p.type_in(&typing, edit, 2, "Painting");
+    p.send(&more, tap(&edit.finish_selector_id));
+    assert_eq!(p.task().title, "Painting");
+    assert_eq!(p.revision(), 1);
+}
+
+#[test]
+fn a_replayed_change_to_the_previous_field_cannot_commit_a_partial_title() {
+    let p = Page::new();
+    let edit = notes(&p.shown);
+    let first = text_change(
+        &edit.field.as_ref().expect("notes").selector_id,
+        1,
+        "Oil paint",
+    );
+    let typed = p.send(&p.shown, first.clone());
+    let saved = p.send(&typed, tap(&edit.finish_selector_id));
+    let title = hero(&saved).title_edit.as_ref().expect("title");
+    let partial = p.type_in(&saved, title, 1, "Pain");
+    send(&p.h, &partial, first);
+    assert_eq!(p.task().title, "Paint");
+    assert_eq!(p.task().description.as_deref(), Some("Oil paint"));
+    assert_eq!(p.revision(), 1);
+}
+
+#[test]
+fn tapping_add_tag_to_finish_a_title_keeps_its_undo() {
+    let p = Page::new();
+    let edit = hero(&p.shown).title_edit.as_ref().expect("title");
+    let typed = p.type_in(&p.shown, edit, 1, "Canvas");
+    let adding = p.send(&typed, tap("tag-field/open"));
+    assert_eq!(p.task().title, "Canvas");
+    assert_eq!(
+        status_of(&adding)
+            .expect("title updated")
+            .action_selector_id,
+        "status/undo"
+    );
+    p.send(&adding, tap("status/undo"));
+    assert_eq!(p.task().title, "Paint");
+    assert_eq!(p.revision(), 2);
+}

@@ -743,6 +743,23 @@ impl Rooms {
             {
                 return Ok(None);
             }
+            // Reject a replay before changing focus. The previous field may have
+            // acquired a new selector since this sequence was acknowledged.
+            if let Some(E::Change(change)) = &event.kind
+                && matches!(change.value, Some(wire::room_change::Value::Text(_)))
+                && let Some((name, _)) = change
+                    .selector_id
+                    .strip_prefix("field/")
+                    .and_then(|s| s.rsplit_once('/'))
+                && name.starts_with("inline/")
+                && entry
+                    .ui
+                    .fields
+                    .get(name)
+                    .is_some_and(|f| change.seq <= f.seq())
+            {
+                return Ok(None);
+            }
             if let Some(E::Change(change)) = &event.kind
                 && let Some((generation, saved)) = entry.committed_moment.as_deref()
                 && *generation == undo_generation
@@ -775,14 +792,20 @@ impl Rooms {
             {
                 Then::Rebuild
             } else {
-                let saved = (leaving && door.undo_generation() != undo_generation)
-                    .then(|| entry.status.clone())
-                    .flatten();
+                let saved = if leaving && door.undo_generation() != undo_generation {
+                    entry.status.clone().zip(entry.status_undo_generation)
+                } else {
+                    None
+                };
                 let updated = after_inline(entry, event);
                 let then = handle(entry, updated.as_ref().unwrap_or(event), door);
-                // Back normally clears a prior receipt. This one belongs to Back itself.
-                if matches!(then, Then::Go(Nav::Pop)) && entry.status.is_none() {
-                    entry.status = saved;
+                // Back and opening another control clear old receipts. Keep the one
+                // from this tap unless its action has already replaced the inverse.
+                if entry.status.is_none()
+                    && let Some((status, generation)) = saved
+                    && generation == door.undo_generation()
+                {
+                    entry.status = Some(status);
                 }
                 then
             }
@@ -1734,8 +1757,16 @@ fn leaves_inline(entry: &Entry, event: &wire::RoomEvent) -> bool {
         Some(E::Change(change)) => &change.selector_id,
         _ => return false,
     };
-    !entry.ui.inline.continues(selector)
-        && !matches!(entry.handlers.get(selector), Some(Handler::NextPage(_)))
+    if entry.ui.inline.continues(selector) {
+        return false;
+    }
+    match entry.handlers.get(selector) {
+        Some(Handler::NextPage(_)) => false,
+        Some(_) => true,
+        // An obsolete callback cannot finish the draft. A picker may still be valid
+        // across revisions written by this editor while the picker was open.
+        None => after_inline(entry, event).is_some(),
+    }
 }
 
 fn remember_inline(entry: &mut Entry, start: Option<i64>) {
