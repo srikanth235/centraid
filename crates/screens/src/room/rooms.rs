@@ -258,6 +258,9 @@ struct Entry {
     restore: Option<Place>,
     status: Option<Status>,
     status_undo_generation: Option<u64>,
+    /// Only Undo of the creation that opened this entry can close it. A later star, tag or
+    /// other edit has its own generation, even when its receipt appears in the same viewer.
+    pop_on_undo_generation: Option<u64>,
     /// Shown for as long as the undo it was made at is the current one.
     offer: Option<(u64, Offer)>,
     preserve_status_on_read_failure: bool,
@@ -469,6 +472,7 @@ impl Rooms {
             restore: None,
             status: None,
             status_undo_generation: None,
+            pop_on_undo_generation: None,
             offer: None,
             preserve_status_on_read_failure: false,
             last: None,
@@ -889,7 +893,8 @@ impl Rooms {
         // its owned clipboard copy while replacing the stack with the wall). Carry those effects
         // onto the room the shell will actually show; the source entry may be dropped by Replace
         // or Pop before `take_effects` runs.
-        let replace_status = if matches!(&nav, Nav::Replace(_) | Nav::Swap(_)) {
+        let created = matches!(&nav, Nav::SwapCreated(_));
+        let replace_status = if created || matches!(&nav, Nav::Replace(_) | Nav::Swap(_)) {
             self.stacks
                 .get(tab)
                 .and_then(|stack| stack.get(from))
@@ -942,7 +947,7 @@ impl Rooms {
                 Some(tab),
             )?,
             Nav::Replace(key) => self.open(door, &key, tab, true)?,
-            Nav::Swap(key) => {
+            Nav::Swap(key) | Nav::SwapCreated(key) => {
                 let from_add = self.is_from_add(tab, from);
                 self.swap(door, tab, from, &key, None, from_add)?
             }
@@ -972,6 +977,10 @@ impl Rooms {
                 .unwrap_or(shown),
             None => shown,
         };
+        if created && let Some(entry) = self.stacks.get_mut(tab).and_then(|stack| stack.last_mut())
+        {
+            entry.pop_on_undo_generation = entry.status_undo_generation;
+        }
         if !effects.is_empty()
             && let Some(entry) = self
                 .stacks
@@ -1998,6 +2007,8 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
     }
     let undo_allowed = entry.status.as_ref().is_some_and(|status| status.undo)
         && entry.status_undo_generation == Some(door.undo_generation());
+    let undo_creation =
+        undo_allowed && entry.pop_on_undo_generation == entry.status_undo_generation;
     entry.status = None;
     entry.status_undo_generation = None;
     match handler {
@@ -2086,7 +2097,11 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                     },
                 },
             );
-            Then::Rebuild
+            if undo_creation && entry.status.as_ref().is_some_and(|status| !status.refused) {
+                Then::Go(Nav::Pop)
+            } else {
+                Then::Rebuild
+            }
         }
         Handler::Open(key) => Then::Go(Nav::Push(key)),
         Handler::OpenSearchResult(key) => {

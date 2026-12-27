@@ -42,6 +42,8 @@ pub enum Nav {
     Replace(String),
     /// The room on top is replaced by this one and nothing else changes: the rooms under it stay.
     Swap(String),
+    /// Like Swap, but undoing this creation should also close the newly created item's page.
+    SwapCreated(String),
     /// Swap for a room opened from Home's plus: what it saves closes it onto Home, and `words` go
     /// into its main field ([`RoomScreen::take_words`]).
     Add {

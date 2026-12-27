@@ -204,7 +204,7 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
                     if kind == "edited"
                         && let Some(made) = made
                     {
-                        out.nav = Nav::Swap(format!("photos/photo/{made}"));
+                        out.nav = Nav::SwapCreated(format!("photos/photo/{made}"));
                     }
                     out
                 }

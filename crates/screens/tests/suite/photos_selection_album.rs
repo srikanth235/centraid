@@ -1,5 +1,6 @@
-//! Adding several selected photos to an album, and the album picker saying its sentence once.
+//! Photos album selection and the return path from an edited copy.
 
+use centraid_api_proto::core_v1 as wire;
 use serde_json::json;
 
 use super::promise_support::{command, last, open, phone, push, rendered, send, stage_bytes, tap};
@@ -112,4 +113,121 @@ fn the_album_picker_draws_every_tile_with_its_ring() {
         "{}",
         rendered(&picker)
     );
+}
+
+fn viewer(shown: &wire::RoomShown) -> &wire::RoomPhotoViewer {
+    let Some(wire::room::State::Ready(ready)) = &shown.room.as_ref().expect("a room").state else {
+        panic!("viewer is not ready")
+    };
+    ready
+        .blocks
+        .iter()
+        .find_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::PhotoGrid(grid)) => grid.viewer.as_ref(),
+            _ => None,
+        })
+        .expect("the viewer contains a photo")
+}
+
+fn edit_copy(
+    handle: &centraid_core::Handle,
+) -> (wire::RoomShown, wire::RoomShown, wire::RoomShown) {
+    let id = photo(handle, "original");
+    let grid = open(handle, "photos");
+    let original = last(send(handle, &grid, tap(&format!("tile/{id}"))));
+    let editor = last(send(handle, &original, tap("viewer/verb/edit")));
+    let ratio = wire::room_event::Kind::Change(wire::RoomChange {
+        selector_id: "edit/ratio".into(),
+        seq: 1,
+        value: Some(wire::room_change::Value::Option("three-two".into())),
+    });
+    let editor = last(send(handle, &editor, ratio));
+    let editor = last(send(handle, &editor, tap("edit/rotate")));
+    let save = send(handle, &editor, tap("header/save"));
+    let effect = save
+        .effects
+        .iter()
+        .find_map(|effect| match &effect.kind {
+            Some(wire::shell_effect::Kind::RenderEdit(plan)) if plan.quarters == 1 => {
+                Some(effect.effect_id)
+            }
+            _ => None,
+        })
+        .expect("the editor requests the rotated copy");
+    let result = wire::ShellEffectResult {
+        effect_id: effect,
+        outcome: Some(wire::shell_effect_result::Outcome::Picked(
+            wire::ShellPicked {
+                items: vec![wire::ShellPickedItem {
+                    name: "copy.png".into(),
+                    media_type: "image/png".into(),
+                    size: TINY_PNG.len() as u64,
+                    stage_handle: Some(stage_bytes(handle, "image/png", TINY_PNG)),
+                    ..Default::default()
+                }],
+            },
+        )),
+    };
+    let copy = last(send(
+        handle,
+        &editor,
+        wire::room_event::Kind::EffectResult(result),
+    ));
+    assert_ne!(
+        viewer(&copy).tile_selector_id,
+        viewer(&original).tile_selector_id
+    );
+    assert_eq!(viewer(&copy).count, 2);
+    (grid, original, copy)
+}
+
+#[test]
+fn undoing_a_saved_edit_returns_to_the_original_viewer_and_refreshes_the_library() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "undo-saved-edit");
+    let (grid, original, copy) = edit_copy(&handle);
+    let restored = last(send(&handle, &copy, tap("status/undo")));
+    assert_eq!(restored.transition, wire::RoomTransition::Pop as i32);
+    assert_eq!(restored.instance, original.instance);
+    assert_eq!(
+        viewer(&restored).tile_selector_id,
+        viewer(&original).tile_selector_id
+    );
+    assert_eq!(viewer(&restored).count, 1);
+    let library = last(send(
+        &handle,
+        &restored,
+        tap(&viewer(&restored).close_selector_id),
+    ));
+    assert_eq!(library.instance, grid.instance);
+    assert_eq!(rendered(&library).matches("tile kind").count(), 1);
+}
+
+#[test]
+fn undoing_a_later_star_keeps_the_edited_copy_open() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "undo-copy-star");
+    let (_, _, copy) = edit_copy(&handle);
+    let is_starred = |shown: &wire::RoomShown| {
+        viewer(shown)
+            .toolbar
+            .iter()
+            .find(|verb| {
+                verb.action
+                    .as_ref()
+                    .is_some_and(|action| action.selector_id == "viewer/verb/star")
+            })
+            .expect("star action")
+            .on
+    };
+    let starred = last(send(&handle, &copy, tap("viewer/verb/star")));
+    assert!(is_starred(&starred));
+    let unstarred = last(send(&handle, &starred, tap("status/undo")));
+    assert!(!is_starred(&unstarred));
+    assert_eq!(unstarred.instance, copy.instance);
+    assert_eq!(
+        viewer(&unstarred).tile_selector_id,
+        viewer(&copy).tile_selector_id
+    );
+    assert_eq!(viewer(&unstarred).count, 2);
 }
