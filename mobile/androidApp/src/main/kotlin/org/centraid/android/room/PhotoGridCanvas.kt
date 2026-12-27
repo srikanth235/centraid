@@ -1,5 +1,6 @@
 package org.centraid.android.room
 
+import org.centraid.android.kit.MediaPlayback
 import org.centraid.android.kit.MediaTransport
 import org.centraid.android.kit.PlayKey
 import org.centraid.android.kit.VideoStage
@@ -152,6 +153,7 @@ internal data class RoomPhotoContentResolver(
     val scopeKey: String,
     val thumbnails: LibraryThumbnails? = null,
     val resolveVideo: suspend (String) -> String? = { null },
+    val videoPlayback: @Composable (String) -> MediaPlayback = { rememberMediaPlayback(it) },
     /** A strip's covers: resolved beside the grid's thumbs and another strip's, none cancelling the others; null uses [resolve]. */
     val coversResolver: (suspend (List<String>) -> Map<String, String>)? = null,
     val documentFile: suspend (String) -> String? = { null },
@@ -1038,7 +1040,7 @@ private fun PhotoViewerCanvas(
             videoPath = resolver.resolveVideo(ref)
         }
     }
-    val video = videoPath?.let { rememberMediaPlayback(it) }
+    val video = videoPath?.let { resolver.videoPlayback(it) }
     val isVideo = current?.kind == RoomMediaKind.ROOM_MEDIA_KIND_VIDEO
     val showTransport = video != null && !video.failed && !viewer.slideshow && (!chromeHidden || detailsOpen)
 

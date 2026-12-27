@@ -29,7 +29,10 @@ import centraid.core.v1.RoomProse
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomStatusLine
 import centraid.core.v1.RoomThumb
-import java.io.File
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.media3.exoplayer.ExoPlayer
+import org.centraid.android.kit.MediaPlayback
 import org.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -96,7 +99,12 @@ class PhotoNoticeLayoutTest {
         )
         val resolver = RoomPhotoContentResolver(
             scopeKey = "viewer-test",
-            resolveVideo = { File("../../crates/demo/assets/clip.mp4").absolutePath },
+            resolveVideo = { it },
+            videoPlayback = {
+                val media = remember { MediaPlayback(ExoPlayer.Builder(rule.activity).build()) }
+                DisposableEffect(media) { onDispose { media.player.release() } }
+                media
+            },
             resolve = { emptyMap() },
         )
         rule.setContent {

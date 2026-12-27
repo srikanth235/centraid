@@ -545,16 +545,12 @@ internal class RoomClient internal constructor(
             }
             room?.shown.orEmpty().forEach(::applyShown)
             val effects = room?.effects.orEmpty().filterNot { effect ->
-                staleRoomResponse && (
-                    effect.owner_check != null ||
-                        effect.clipboard_copy?.clear_owned == true ||
-                        effect.clipboard_copy?.sealed_ == true
-                    )
+                staleRoomResponse && isSecureEffect(effect)
             }.filterNot { effect ->
                 val ownerCancel = effect.owner_check?.cancel == true
                 val inactiveRoomEffect = asker ?: room?.shown?.lastOrNull()?.instance
                 inactiveRoomEffect in inactiveSecureInstances && !ownerCancel &&
-                    (effect.owner_check != null || effect.clipboard_copy?.sealed_ == true)
+                    (effect.owner_check != null || effect.clipboard_copy?.sealed_ == true || effect.preview_file != null)
             }
             if (effects.any { it.owner_check?.cancel == true }) {
                 ownerPromptCancellationRevision.incrementAndGet()
@@ -635,7 +631,8 @@ internal class RoomClient internal constructor(
     }
 
     private fun isSecureEffect(effect: ShellEffect): Boolean =
-        effect.owner_check != null || effect.clipboard_copy?.clear_owned == true || effect.clipboard_copy?.sealed_ == true
+        effect.owner_check != null || effect.preview_file != null ||
+            effect.clipboard_copy?.clear_owned == true || effect.clipboard_copy?.sealed_ == true
 
     /** Room responses can be replayed while the caller is reloading; every effect runs once. */
     private fun claimRoomEffect(instance: Long, effectId: Long): Boolean = synchronized(effectClaimLock) {

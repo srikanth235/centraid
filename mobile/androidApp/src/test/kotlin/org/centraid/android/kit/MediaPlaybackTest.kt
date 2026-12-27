@@ -1,5 +1,6 @@
 package org.centraid.android.kit
 
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
@@ -26,6 +27,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -63,7 +65,10 @@ class MediaPlaybackTest {
         rule.waitUntil(5_000) { rule.onAllNodes(androidx.compose.ui.test.hasTestTag("doc-preview")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("doc-preview").assertIsDisplayed()
         rule.runOnIdle { door.setBackground(true) }
-        rule.waitUntil(5_000) { shown.isCompleted }
+        rule.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            shown.isCompleted
+        }
         assertNotNull(runBlocking { shown.await() }.done)
         rule.runOnIdle { door.setBackground(false) }
         rule.onNodeWithTag("doc-preview").assertDoesNotExist()
@@ -73,7 +78,10 @@ class MediaPlaybackTest {
                 door.setBackground(false)
             }
         }
-        rule.waitUntil(5_000) { late.isCompleted }
+        rule.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            late.isCompleted
+        }
         assertNotNull(runBlocking { late.await() }.done)
         rule.onNodeWithTag("doc-preview").assertDoesNotExist()
     }

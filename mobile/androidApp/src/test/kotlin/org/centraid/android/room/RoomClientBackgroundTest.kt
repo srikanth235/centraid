@@ -16,6 +16,7 @@ import centraid.core.v1.ShellDone
 import centraid.core.v1.ShellEffect
 import centraid.core.v1.ShellEffectResult
 import centraid.core.v1.ShellOwnerCheck
+import centraid.core.v1.ShellPreviewFile
 import org.centraid.core.CoreOutcome
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -132,6 +133,7 @@ class RoomClientBackgroundTest {
                         secure_epoch = 1,
                         shown = listOf(RoomShown(tab = "locker", instance = 24, secure_epoch = 1, room = Room(secure = true))),
                         effects = listOf(
+                            ShellEffect(effect_id = 27, preview_file = ShellPreviewFile(name = "Recording.wav")),
                             ShellEffect(effect_id = 25, owner_check = ShellOwnerCheck(reason = "Unlock")),
                             ShellEffect(effect_id = 26, clipboard_copy = centraid.core.v1.ShellClipboardCopy(text = "secret", sealed_ = true)),
                         ),
@@ -192,7 +194,10 @@ class RoomClientBackgroundTest {
                 RoomResponse(
                     secure_epoch = 1,
                     shown = listOf(RoomShown(tab = "locker", instance = 1, secure_epoch = 1, room = Room(secure = true))),
-                    effects = listOf(ShellEffect(effect_id = 10, owner_check = ShellOwnerCheck(reason = "Unlock"))),
+                    effects = listOf(
+                        ShellEffect(effect_id = 10, owner_check = ShellOwnerCheck(reason = "Unlock")),
+                        ShellEffect(effect_id = 12, preview_file = ShellPreviewFile(name = "Movie.mp4")),
+                    ),
                 )
             }
             CoreOutcome.Answered(Envelope(response = Response(room = response)))
