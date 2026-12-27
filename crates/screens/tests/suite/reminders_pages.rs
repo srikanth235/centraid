@@ -894,3 +894,278 @@ fn a_removed_destination_leaves_the_whole_edit_unsaved_and_the_editor_can_retry(
     assert!(!status(&undone).refused);
     assert_eq!(task(), before);
 }
+
+fn task_fact<'a>(page: &'a wire::RoomShown, label: &str) -> &'a wire::RoomFact {
+    let Some(wire::room::State::Ready(ready)) = &page.room.as_ref().expect("detail").state else {
+        panic!("expected a reminder");
+    };
+    ready
+        .blocks
+        .iter()
+        .find_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::Facts(card)) => {
+                card.facts.iter().find(|fact| fact.label == label)
+            }
+            _ => None,
+        })
+        .expect("a reminder fact")
+}
+
+fn choose_due(
+    h: &centraid_core::Handle,
+    page: &wire::RoomShown,
+    seq: u64,
+    day: &str,
+) -> wire::RoomShown {
+    let fact = task_fact(page, "Due");
+    assert!(fact.moment.is_some());
+    edit_choice(
+        h,
+        page,
+        &fact.open_selector_id,
+        seq,
+        wire::room_change::Value::Moment(day.to_owned()),
+    )
+}
+
+#[test]
+fn changing_only_the_day_keeps_wall_time_zone_all_alerts_and_the_scheduled_day() {
+    use centraid_domain::apps::{
+        entity::MARKS,
+        reminders::{BY_ID, REMINDERS},
+    };
+    let leads: Vec<i64> = (0..20).map(|hour| hour * 60).collect();
+    for (wall, zone, expected) in [
+        ("2027-03-13", None, "2027-03-15"),
+        ("2027-03-13T09:15", None, "2027-03-15T09:15"),
+        (
+            "2027-03-13T09:15",
+            Some("America/New_York"),
+            "2027-03-15T13:15:00.000Z",
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let h = phone(dir.path(), "move-day");
+        let id = add(
+            &h,
+            json!({"title":"Paint","description":"Keep","priority":5,"due":wall,"zone":zone,"scheduled_on":"2027-02-11","reminders":leads}),
+        );
+        command(
+            &h,
+            "flag.set",
+            json!({"id":id,"flag":"archived"}),
+            "archive",
+        );
+        let task = || read(&h, &BY_ID, &Args::new().text("id", &id)).remove(0);
+        let alerts = || read(&h, &REMINDERS, &Args::new().text("task_id", &id));
+        let fires = || {
+            h.with_vault(|vault| {
+                Ok(vault.read(|conn| centraid_vault::alerts::next(conn, "0000", "0000", 21))?)
+            })
+            .expect("scheduled alerts")
+            .into_iter()
+            .map(|alert| alert.fire_key)
+            .collect::<Vec<_>>()
+        };
+        let before = task();
+        let alert_rows = alerts();
+        assert_eq!(alert_rows.len(), leads.len());
+        let detail = open(&h, &format!("reminders/task/{id}"));
+        let moment = task_fact(&detail, "Due").moment.as_ref().expect("picker");
+        assert_eq!(moment.value, wall);
+        assert_eq!(moment.zone, zone.unwrap_or_default());
+        assert!(moment.clearable);
+        let saved = choose_due(&h, &detail, 1, "2027-03-15");
+        assert_eq!(saved.instance, detail.instance);
+        assert_eq!(status(&saved).action_selector_id, "status/undo");
+        let mut after = before.clone();
+        after.due = Some(expected.to_owned());
+        assert_eq!(task(), after);
+        assert_eq!(alerts(), alert_rows);
+        let moved = fires();
+        assert_eq!(moved.len(), leads.len());
+        let (first_fire, last_fire) = match (wall.len(), zone) {
+            (_, Some(_)) => ("2027-03-14T18:15:00.000Z", "2027-03-15T13:15:00.000Z"),
+            (10, _) => ("2027-03-14T14:00", "2027-03-15T09:00"),
+            _ => ("2027-03-14T14:15", "2027-03-15T09:15"),
+        };
+        assert_eq!(moved[0], first_fire);
+        assert_eq!(moved[leads.len() - 1], last_fire);
+        let cleared = choose_due(&h, &saved, 2, "");
+        assert_eq!(status(&cleared).action_selector_id, "status/undo");
+        assert_eq!(task().due, None);
+        assert_eq!(task().zone, None);
+        assert!(alerts().is_empty());
+        assert!(fires().is_empty());
+        let restored = last(send(&h, &cleared, tap("status/undo")));
+        assert_eq!(fires(), moved);
+        assert!(!status(&restored).refused);
+        assert_eq!(task(), after);
+        assert_eq!(alert_minutes(&h, &id), leads);
+        assert!(read(&h, &MARKS, &Args::new().text("id", &id))[0].archived);
+    }
+}
+
+#[test]
+fn due_none_and_repeated_picks_in_one_detail_never_replay_an_old_choice() {
+    use centraid_domain::apps::{entity::REVISION_HEAD, reminders::BY_ID};
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "pick-day");
+    let id = add(&h, json!({"title":"Paint"}));
+    let task = || read(&h, &BY_ID, &Args::new().text("id", &id)).remove(0);
+    let head = || read(&h, &REVISION_HEAD, &Args::new().text("id", &id)).remove(0);
+    let detail = open(&h, &format!("reminders/task/{id}"));
+    let none = task_fact(&detail, "Due");
+    assert_eq!(none.value, "None");
+    let moment = none.moment.as_ref().expect("picker");
+    assert!(moment.value.is_empty() && !moment.clearable);
+    assert_eq!(moment.kind, wire::RoomMomentKind::Day as i32);
+    let unchanged = choose_due(&h, &detail, 1, "");
+    assert!(crate::room_support::status_of(&unchanged).is_none());
+    assert_eq!(head().count, 0);
+    let first = choose_due(&h, &unchanged, 2, "2027-02-21");
+    let first_value = task();
+    assert_eq!(first_value.due.as_deref(), Some("2027-02-21"));
+    assert_eq!(first_value.due_timing.as_deref(), Some("all-day"));
+    let same = choose_due(&h, &first, 3, "2027-02-21");
+    assert_eq!(head().count, 1);
+    let second = choose_due(&h, &same, 4, "2027-02-25");
+    assert_eq!(second.instance, detail.instance);
+    assert_ne!(
+        task_fact(&first, "Due").open_selector_id,
+        task_fact(&second, "Due").open_selector_id
+    );
+    assert_eq!(task().due.as_deref(), Some("2027-02-25"));
+    assert_eq!(head().count, 2);
+    let undone = last(send(&h, &second, tap("status/undo")));
+    assert_eq!(task(), first_value);
+    assert_eq!(head().count, 1);
+    let stale = edit_choice(
+        &h,
+        &undone,
+        &none.open_selector_id,
+        5,
+        wire::room_change::Value::Moment("2030-01-01".into()),
+    );
+    assert!(status(&stale).refused);
+    assert_eq!(task(), first_value);
+    assert_eq!(head().count, 1);
+    let invalid = choose_due(&h, &stale, 6, "2027-02-29");
+    assert!(status(&invalid).refused);
+    assert_eq!(task(), first_value);
+}
+
+#[test]
+fn an_open_date_picker_cannot_overwrite_a_newer_edit_or_change_a_trashed_reminder() {
+    use centraid_domain::apps::reminders::BY_ID;
+    for trashed in [true, false] {
+        let dir = tempfile::tempdir().expect("dir");
+        let h = phone(dir.path(), "old-day");
+        let id = add(
+            &h,
+            json!({"title":"Paint","due":"2027-02-03T08:15","reminders":[5,15]}),
+        );
+        let task = || read(&h, &BY_ID, &Args::new().text("id", &id)).remove(0);
+        let detail = open(&h, &format!("reminders/task/{id}"));
+        let mut expected = task();
+        if trashed {
+            command(&h, "entity.trash", json!({"ids":[id]}), "trash");
+        } else {
+            command(
+                &h,
+                "task.edit",
+                json!({"id":id,"title":"Prime"}),
+                "external",
+            );
+            expected.title = "Prime".into();
+        }
+        let refused = choose_due(&h, &detail, 1, "2027-02-09");
+        if trashed {
+            assert!(matches!(
+                refused.room.as_ref().expect("missing task").state,
+                Some(wire::room::State::Failed(_))
+            ));
+            command(&h, "entity.restore", json!({"id":id}), "restore");
+        } else {
+            assert!(status(&refused).refused);
+        }
+        assert_eq!(task(), expected);
+        assert_eq!(alert_minutes(&h, &id), [5, 15]);
+    }
+}
+
+#[test]
+fn a_repeat_opens_the_existing_form_at_the_tapped_field_and_needs_save() {
+    use centraid_domain::apps::reminders::BY_ID;
+    for (label, focus) in [("Due", "field/due"), ("Repeat", "field/repeat")] {
+        let dir = tempfile::tempdir().expect("dir");
+        let h = phone(dir.path(), "edit-repeat");
+        let id = add(
+            &h,
+            json!({"title":"Paint","due":"2027-02-03T08:15","rule":"FREQ=WEEKLY","reminders":[0,60,120]}),
+        );
+        let task = || read(&h, &BY_ID, &Args::new().text("id", &id)).remove(0);
+        let before = task();
+        let detail = open(&h, &format!("reminders/task/{id}"));
+        let fact = task_fact(&detail, label);
+        assert!(fact.moment.is_none());
+        let editor = last(send(&h, &detail, tap(&fact.open_selector_id)));
+        let room = editor.room.as_ref().expect("form");
+        assert_eq!(room.key, format!("reminders/task/{id}/edit"));
+        let Some(wire::room::State::Ready(ready)) = &room.state else {
+            panic!("expected editor")
+        };
+        let form = ready
+            .blocks
+            .iter()
+            .find_map(|block| match &block.kind {
+                Some(wire::room_block::Kind::Form(form)) => Some(form),
+                _ => None,
+            })
+            .expect("form");
+        assert_eq!(
+            form.fields
+                .iter()
+                .filter(|f| f.focused)
+                .map(|f| f.selector_id.as_str())
+                .collect::<Vec<_>>(),
+            [focus]
+        );
+        let edited = edit_choice(
+            &h,
+            &editor,
+            "field/due",
+            1,
+            wire::room_change::Value::Moment("2027-03-06T09:15".into()),
+        );
+        assert_eq!(task(), before);
+        last(send(&h, &edited, tap("form/save")));
+        assert_eq!(task().due.as_deref(), Some("2027-03-06T09:15"));
+        assert_eq!(task().rule, before.rule);
+        assert_eq!(alert_minutes(&h, &id), [0, 60, 120]);
+    }
+}
+
+#[test]
+fn a_skipped_hour_refuses_the_move_and_a_valid_minute_saves_once() {
+    use centraid_domain::apps::reminders::BY_ID;
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "gap");
+    let id = add(
+        &h,
+        json!({"title":"Call","due":"2027-03-13T02:30","zone":"America/New_York","reminders":[0,15]}),
+    );
+    let task = || read(&h, &BY_ID, &Args::new().text("id", &id)).remove(0);
+    let before = task();
+    let detail = open(&h, &format!("reminders/task/{id}"));
+    let refused = choose_due(&h, &detail, 1, "2027-03-14");
+    assert!(status(&refused).refused);
+    assert_eq!(task(), before);
+    let saved = choose_due(&h, &refused, 2, "2027-03-14T03:45");
+    assert_eq!(task().due.as_deref(), Some("2027-03-14T07:45:00.000Z"));
+    assert_eq!(task().zone, before.zone);
+    assert_eq!(alert_minutes(&h, &id), [0, 15]);
+    let undone = last(send(&h, &saved, tap("status/undo")));
+    assert!(!status(&undone).refused);
+    assert_eq!(task(), before);
+}
