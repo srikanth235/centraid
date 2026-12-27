@@ -132,6 +132,12 @@ fn a_locker_item_is_linked_by_hand_to_an_account_a_place_or_a_person() {
         "never-render-this-secret",
     );
     handle.locker_lock().expect("lock");
+    command(
+        &handle,
+        "note.create",
+        json!({"title":"Priya journal", "body":"Hidden detail"}),
+        "unrelated-note",
+    );
     let priya = person(&handle, "Priya");
     let home = command(&handle, "place.add", json!({ "title": "Home" }), "add-home")["id"]
         .as_str()
@@ -152,6 +158,23 @@ fn a_locker_item_is_linked_by_hand_to_an_account_a_place_or_a_person() {
     let drawn = text(&picker);
     assert!(
         drawn.contains("Priya") && drawn.contains("Home") && drawn.contains("Link to"),
+        "{drawn}"
+    );
+    assert!(
+        !drawn.contains("Priya journal") && !drawn.contains("Hidden detail"),
+        "{drawn}"
+    );
+    let narrowed = first(change_text(
+        &handle,
+        picker.instance,
+        "field/picker_query",
+        "Priya",
+    ));
+    let drawn = text(&narrowed);
+    assert!(
+        drawn.contains(&format!("pick/{priya}"))
+            && !drawn.contains("Priya journal")
+            && !drawn.contains("Hidden detail"),
         "{drawn}"
     );
     tap(&handle, picker.instance, &format!("pick/{priya}"));
@@ -452,4 +475,15 @@ fn a_document_can_pick_one_of_two_notes_with_the_same_name_by_its_words() {
         .run(&entity_reads::LINKED, &Args::new().text("id", DOC))
         .expect("links");
     assert_eq!(linked.rows, [first_note]);
+    command(
+        &handle,
+        "entity.trash",
+        json!({"ids":[DOC]}),
+        "delete-source",
+    );
+    let stale = text(&open(&handle, &format!("person-link/linked/{DOC}"), false));
+    assert!(
+        !stale.contains("#pick/") && !stale.contains("DeepQuartz"),
+        "{stale}"
+    );
 }

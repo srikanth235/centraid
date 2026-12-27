@@ -339,9 +339,20 @@ impl RoomScreen for Picker {
             .title(&shared::link_picker_title(EN))
             .back(&mut b.sel, &shared::kit_dismiss(EN));
         let term = b.ui.fields.value(SEARCH).unwrap_or("").trim().to_owned();
-        let from_locker = b
+        let Some(source) = b
             .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
-            .is_ok_and(|meta| meta.rows.iter().any(|row| row.kind == "locker_item"));
+            .ok()
+            .and_then(|meta| meta.rows.into_iter().next())
+        else {
+            return sheet
+                .failed(
+                    &mut b.sel,
+                    &shared::link_unavailable(EN),
+                    &shared::kit_retry(EN),
+                )
+                .build();
+        };
+        let from_locker = source.kind == "locker_item";
         let found = match self.candidates(b, &term, from_locker) {
             Ok(found) => found,
             Err(sentence) => {
