@@ -36,7 +36,9 @@ struct RoomTagsBlock: View {
     }
 
     private func chipRow(inline field: Centraid_Core_V1_RoomField?, text: Centraid_Core_V1_RoomText?) -> some View {
-        KitWrapLayout(spacing: 4, lineSpacing: 0, constrainToWidth: true) {
+        // Removable chips already leave clear space at the end of the touch target.
+        let separate = tags.chips.contains { $0.removeSelectorID.isEmpty }
+        return KitWrapLayout(spacing: separate ? 4 : 0, lineSpacing: 0, constrainToWidth: true) {
             ForEach(Array(tags.chips.enumerated()), id: \.offset) { _, chip in
                 tagChip(chip)
             }
@@ -99,8 +101,13 @@ struct RoomTagChip: View {
             }
             if comesOff {
                 Button { onTap(chip.removeSelectorID) } label: {
-                    CentraidIconView(iconKey: "X", tint: Surface.meta, size: 10)
-                        .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                    // Keep the glyph next to the word without shrinking either button.
+                    CentraidIconView(iconKey: "X", tint: Surface.meta, size: 12)
+                        .frame(width: 24)
+                        .frame(
+                            width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse,
+                            alignment: .leading
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -118,7 +125,8 @@ struct RoomTagChip: View {
                     RoundedRectangle(cornerRadius: 16).fill(Surface.fill)
                 }
             }
-            .padding(.vertical, opens ? (CentraidGeometry.targetMinCoarse - 32) / 2 : 0)
+            .padding(.trailing, comesOff ? CentraidGeometry.targetMinCoarse - 32 : 0)
+            .padding(.vertical, opens || comesOff ? (CentraidGeometry.targetMinCoarse - 32) / 2 : 0)
         }
     }
 
@@ -133,7 +141,7 @@ struct RoomTagChip: View {
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.leading, 8)
+        .padding(.leading, comesOff ? 12 : 8)
         .padding(.trailing, comesOff ? 0 : 8)
         .padding(.vertical, opens ? 12 : 4)
         .frame(minHeight: 32)

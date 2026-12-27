@@ -341,6 +341,38 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertEqual(sent, [edit.finishSelectorID])
     }
 
+    func testTagRemovalGlyphStaysCloseToTheWordInBothDirections() throws {
+        let chip = Centraid_Core_V1_RoomChip.with {
+            $0.label = "#commute"
+            $0.selectorID = "tag/open"
+            $0.removeSelectorID = "tag/remove"
+        }
+        for rtl in [false, true] {
+            let view = RoomTagChip(chip: chip, onTap: { _ in })
+                .fixedSize()
+                .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
+                .environment(\.colorScheme, .light)
+                .background(Color.white)
+            let image = try XCTUnwrap(ImageRenderer(content: view).cgImage)
+            let w = image.width, h = image.height
+            let gray = try XCTUnwrap(CGContext(
+                data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ))
+            gray.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let pixels = try XCTUnwrap(gray.data).assumingMemoryBound(to: UInt8.self)
+            // Look for the first foreground pixel on each side of the button boundary.
+            let boundary = w - Int(CentraidGeometry.targetMinCoarse)
+            let ink = (0..<w).filter { x in
+                let column = rtl ? w - 1 - x : x
+                return (0..<h).contains { y in pixels[y * w + column] < 180 }
+            }
+            let label = try XCTUnwrap(ink.last { $0 < boundary })
+            let glyph = try XCTUnwrap(ink.first { $0 >= boundary })
+            XCTAssertTrue((4...13).contains(glyph - label), "Label to remove distance was \(glyph - label) pt")
+        }
+    }
+
     func testTagWordsAndRemovalHaveSeparateFullSizeTargets() throws {
         AccessibilityTree.turnOn()
         let chip = Centraid_Core_V1_RoomChip.with {
