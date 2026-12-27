@@ -2900,8 +2900,30 @@ impl RoomScreen for TaskDetailRoom {
         if starred {
             hero = hero.starred(&words::row_star(EN));
         }
-        if let Some(desc) = task.description.as_deref().filter(|s| !s.is_empty()) {
-            hero = hero.line(desc);
+        let mut add_notes = None;
+        let notes = task.description.as_deref().unwrap_or_default();
+        if let Some(head) = &rev_head {
+            let edit = super::inline::Edit::new("task.edit", &self.id, head.seq);
+            hero = hero.title_edit(edit.line(
+                b,
+                "title",
+                &task.title,
+                &words::field_title(EN),
+                MAX_TEXT,
+            ));
+            let hint = words::field_notes_hint(EN);
+            let control =
+                edit.hint(&hint)
+                    .words(b, "description", notes, &words::field_notes(EN), MAX_NOTES);
+            if b.ui.inline.was_empty("description", notes) {
+                let mut fact = blocks::fact(&hint, "", wire::RoomFactKind::Text);
+                fact.edit = Some(control);
+                add_notes = Some(fact);
+            } else {
+                hero = hero.body_edit(control);
+            }
+        } else if !notes.is_empty() {
+            hero = hero.line(notes);
         }
         let mut content = vec![hero.block()];
 
@@ -2963,12 +2985,10 @@ impl RoomScreen for TaskDetailRoom {
             |rule| super::schedule_words::repeat(EN, rule),
         );
         let mut repeat = blocks::fact(&words::field_repeat(EN), &repeat, text);
-        if task.rule.is_some() {
-            repeat.open_selector_id = b.sel.on(
-                "fact/repeat",
-                Handler::Open(format!("reminders/task/{}/edit/repeat", self.id)),
-            );
-        }
+        repeat.open_selector_id = b.sel.on(
+            "fact/repeat",
+            Handler::Open(format!("reminders/task/{}/edit/repeat", self.id)),
+        );
         facts.push(repeat);
         let lead = |minutes: i64| alert_label(minutes, time.is_empty(), b.door.hour_cycle());
         facts.push(blocks::fact(
@@ -3024,6 +3044,7 @@ impl RoomScreen for TaskDetailRoom {
         if !is_done && !alerts.is_empty() {
             content.extend(super::notify_words::alert_off(b));
         }
+        facts.extend(add_notes);
         content.push(blocks::inline_facts(facts));
         content.extend(super::organize::worn_tags(b, &self.id));
 

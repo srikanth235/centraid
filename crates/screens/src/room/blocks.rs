@@ -316,6 +316,18 @@ pub fn hero(title: &str) -> Hero {
 
 impl Hero {
     #[must_use]
+    pub(super) fn title_edit(mut self, edit: wire::RoomInlineText) -> Self {
+        self.0.title_edit = Some(edit);
+        self
+    }
+
+    #[must_use]
+    pub(super) fn body_edit(mut self, edit: wire::RoomInlineText) -> Self {
+        self.0.body_edit = Some(edit);
+        self
+    }
+
+    #[must_use]
     pub fn noun(mut self, noun: &str) -> Self {
         self.0.noun = noun.to_owned();
         self

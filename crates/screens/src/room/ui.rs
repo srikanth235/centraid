@@ -48,6 +48,7 @@ impl Place {
 
 #[derive(Debug, Clone, Default)]
 pub struct Ui {
+    pub(super) inline: super::inline::Editor,
     pub(super) chat_origin: ChatOrigin,
     search_open: bool,
     pub search_pending: bool,

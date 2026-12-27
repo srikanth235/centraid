@@ -32,6 +32,7 @@ pub mod health;
 pub mod home;
 mod home_add;
 pub mod host;
+mod inline;
 pub mod item_menu;
 mod item_row;
 pub(crate) mod link_picker;

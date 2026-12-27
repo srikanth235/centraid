@@ -260,6 +260,9 @@ struct Entry {
     status_undo_generation: Option<u64>,
     /// Only an exact repeat of a picker result that just committed can reuse its receipt.
     committed_moment: Option<Box<(u64, wire::RoomChange)>>,
+    /// A second control can have been tapped before the editor's new revision was drawn.
+    /// Only revisions produced by this page may advance that pending tap.
+    inline_revision: Option<(i64, i64)>,
     /// Only Undo of the creation that opened this entry can close it. A later star, tag or
     /// other edit has its own generation, even when its receipt appears in the same viewer.
     pop_on_undo_generation: Option<u64>,
@@ -345,6 +348,15 @@ impl Rooms {
         root: bool,
     ) -> Result<Shown, Refusal> {
         let source_tab = self.active_tab.clone();
+        if let Some(active) = &source_tab
+            && let Some(entry) = self
+                .stacks
+                .get_mut(active)
+                .and_then(|stack| stack.last_mut())
+            && !finish_inline(entry, door)?
+        {
+            return Ok(self.shown(active, Move::Reload));
+        }
         if self
             .active_tab
             .as_deref()
@@ -475,6 +487,7 @@ impl Rooms {
             status: None,
             status_undo_generation: None,
             committed_moment: None,
+            inline_revision: None,
             pop_on_undo_generation: None,
             offer: None,
             preserve_status_on_read_failure: false,
@@ -723,6 +736,13 @@ impl Rooms {
         let undo_generation = door.undo_generation();
         let (prior_status, prior_status_generation, undo_tap) = {
             let entry = &self.stacks[&tab][at];
+            // A delayed timer or blur from a field we left must not finish the next one.
+            if let Some(E::Tap(tap)) = &event.kind
+                && tap.selector_id.starts_with("inline/")
+                && !entry.ui.inline.continues(&tap.selector_id)
+            {
+                return Ok(None);
+            }
             if let Some(E::Change(change)) = &event.kind
                 && let Some((generation, saved)) = entry.committed_moment.as_deref()
                 && *generation == undo_generation
@@ -741,7 +761,12 @@ impl Rooms {
         };
         let then = {
             let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
-            handle(entry, event, door)
+            if leaves_inline(entry, event) && !finish_inline(entry, door)? {
+                Then::Rebuild
+            } else {
+                let updated = after_inline(entry, event);
+                handle(entry, updated.as_ref().unwrap_or(event), door)
+            }
         };
         let next_undo_generation = door.undo_generation();
         if next_undo_generation != undo_generation {
@@ -1566,6 +1591,16 @@ impl Rooms {
         door: &dyn Door,
         lock: impl FnOnce() -> Result<(), E>,
     ) -> Vec<Shown> {
+        // Finish the active field even when the shell was suspended before its debounce fired.
+        // Keep a refused draft in the existing room. Locker must lock regardless of the result.
+        if let Some(entry) = self
+            .active_tab
+            .as_ref()
+            .and_then(|tab| self.stacks.get_mut(tab))
+            .and_then(|stack| stack.last_mut())
+        {
+            let _ = finish_inline(entry, door);
+        }
         let delay = super::shell::locker_lock_delay_ms(door);
         if delay == 0 || !door.locker_unlocked() {
             self.locker_left_ms = None;
@@ -1661,6 +1696,76 @@ fn queue_boundary_effect(entry: &mut Entry, kind: wire::shell_effect::Kind) {
     });
 }
 
+fn leaves_inline(entry: &Entry, event: &wire::RoomEvent) -> bool {
+    if !entry.ui.inline.active() {
+        return false;
+    }
+    let selector = match &event.kind {
+        Some(E::Dismissed(_)) => return true,
+        Some(E::Tap(tap)) => &tap.selector_id,
+        Some(E::Change(change)) => &change.selector_id,
+        _ => return false,
+    };
+    !entry.ui.inline.continues(selector)
+        && !matches!(entry.handlers.get(selector), Some(Handler::NextPage(_)))
+}
+
+fn remember_inline(entry: &mut Entry, start: Option<i64>) {
+    if let (Some(initial), Some(current)) = (start, entry.ui.inline.revision())
+        && initial != current
+    {
+        entry.inline_revision = Some((initial, current));
+    }
+}
+
+fn finish_inline(entry: &mut Entry, door: &dyn Door) -> Result<bool, Refusal> {
+    let start = entry.ui.inline.initial_revision();
+    let Some(outcome) = super::inline::finish(&mut entry.ui, door) else {
+        return Ok(true);
+    };
+    let refused = outcome.status.as_ref().is_some_and(|status| status.refused);
+    if !refused {
+        remember_inline(entry, start);
+    }
+    if let Some(status) = &outcome.status {
+        entry.status_undo_generation = status.undo.then(|| door.undo_generation());
+    }
+    take_outcome(entry, outcome, door);
+    rebuild(entry, door)?;
+    Ok(!refused)
+}
+
+/// A tap and blur can arrive in either order. Never upgrade a selector to a revision
+/// read from the vault. The latest write from this editor must still be on the page.
+fn after_inline(entry: &Entry, event: &wire::RoomEvent) -> Option<wire::RoomEvent> {
+    let (start, current) = entry.inline_revision?;
+    let selector = match event.kind.as_ref()? {
+        E::Tap(tap) => &tap.selector_id,
+        E::Change(change) => &change.selector_id,
+        _ => return None,
+    };
+    if entry.handlers.get(selector).is_some()
+        || !(selector.starts_with("fact/") || selector.starts_with("field/inline/"))
+    {
+        return None;
+    }
+    let (prefix, token) = selector.rsplit_once('/')?;
+    // Every write in this interval used its predecessor as the expected revision.
+    // A control can have opened between two successful autosaves.
+    if !(start..current).contains(&token.parse::<i64>().ok()?) {
+        return None;
+    }
+    let replacement = format!("{prefix}/{current}");
+    entry.handlers.get(&replacement)?;
+    let mut updated = event.clone();
+    match updated.kind.as_mut()? {
+        E::Tap(tap) => tap.selector_id = replacement,
+        E::Change(change) => change.selector_id = replacement,
+        _ => return None,
+    }
+    Some(updated)
+}
+
 fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
     match &event.kind {
         Some(E::Scrolled(scrolled)) => {
@@ -1693,6 +1798,12 @@ fn handle(entry: &mut Entry, event: &wire::RoomEvent, door: &dyn Door) -> Then {
         }
         Some(E::Dismissed(_)) => dismiss(entry, door),
         Some(E::Change(change)) => {
+            if entry.handlers.get(&change.selector_id).is_none()
+                && let Some(outcome) = super::inline::stale_text(&mut entry.ui, change)
+            {
+                take_outcome(entry, outcome, door);
+                return Then::Rebuild;
+            }
             let input = match &change.value {
                 Some(wire::room_change::Value::Text(text)) => Input::Text(text.clone()),
                 Some(wire::room_change::Value::Integer(n)) => Input::Integer(*n),
@@ -2336,16 +2447,21 @@ fn is_search_section(section: &str) -> bool {
 }
 
 fn own(entry: &mut Entry, tag: &str, input: &Input, door: &dyn Door) -> Then {
+    let initial = entry.ui.inline.initial_revision();
     let outcome: Outcome = {
         let mut event = Event {
             ui: &mut entry.ui,
             door,
         };
-        super::follow::handle(&mut event, tag)
+        super::inline::on(&mut event, tag, input)
+            .or_else(|| super::follow::handle(&mut event, tag))
             .or_else(|| super::item_menu::handle(&mut event, tag))
             .or_else(|| super::export::handle(&mut event, tag, input))
             .unwrap_or_else(|| entry.screen.on(&mut event, tag, input))
     };
+    if !outcome.status.as_ref().is_some_and(|status| status.refused) {
+        remember_inline(entry, initial);
+    }
     match take_outcome(entry, outcome, door) {
         Nav::Stay => Then::Rebuild,
         Nav::Sure(sure) => {
