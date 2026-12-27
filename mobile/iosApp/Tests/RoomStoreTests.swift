@@ -427,6 +427,71 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(finalCount, 1)
     }
 
+    @available(iOS 18.0, *)
+    func testContactsInitialLimitedChoiceNeverReportsACompleteRead() async {
+        var status = CNAuthorizationStatus.notDetermined
+        let answer = await RoomStore.checkedContactsSnapshot(
+            askPermission: true,
+            authorization: { status },
+            request: { status = .limited },
+            read: { complete in
+                XCTAssertFalse(complete)
+                return "selected"
+            }
+        )
+        XCTAssertEqual(answer.grant, .limited)
+        XCTAssertEqual(answer.inputJSON, "selected")
+    }
+
+    @available(iOS 18.0, *)
+    func testContactsRescanWhenAccessNarrowsAndDiscardRevokedData() async {
+        var status = CNAuthorizationStatus.authorized
+        var reads: [Bool] = []
+        let limited = await RoomStore.checkedContactsSnapshot(
+            askPermission: false,
+            authorization: { status },
+            request: { XCTFail("A refresh cannot request permission") },
+            read: { complete in
+                reads.append(complete)
+                status = .limited
+                return complete ? "obsolete" : "selected"
+            }
+        )
+        XCTAssertEqual(reads, [true, false])
+        XCTAssertEqual(limited.grant, .limited)
+        XCTAssertEqual(limited.inputJSON, "selected")
+        let revoked = await RoomStore.checkedContactsSnapshot(
+            askPermission: false,
+            authorization: { status },
+            request: { XCTFail("A refresh cannot request permission") },
+            read: { _ in
+                status = .denied
+                return "obsolete"
+            }
+        )
+        XCTAssertEqual(revoked.grant, .refused)
+        XCTAssertTrue(revoked.inputJSON.isEmpty)
+    }
+
+    @available(iOS 18.0, *)
+    func testContactsRepeatedScopeChangesDiscardBothReads() async {
+        var status = CNAuthorizationStatus.limited
+        var reads: [Bool] = []
+        let answer = await RoomStore.checkedContactsSnapshot(
+            askPermission: false,
+            authorization: { status },
+            request: { XCTFail("A refresh cannot request permission") },
+            read: { complete in
+                reads.append(complete)
+                status = complete ? .limited : .authorized
+                return "obsolete"
+            }
+        )
+        XCTAssertEqual(reads, [false, true])
+        XCTAssertEqual(answer.grant, .unavailable)
+        XCTAssertTrue(answer.inputJSON.isEmpty)
+    }
+
     func testCoreStoreStoreReadFollowAnswerPreservesAskAndGrant() throws {
         let effect = Centraid_Core_V1_ShellEffect.with {
             $0.effectID = 81

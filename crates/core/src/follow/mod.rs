@@ -1130,20 +1130,27 @@ impl crate::handle::HandleState {
         {
             let mut inner = self.follower.lock();
             for &(store, grant) in access {
-                if matches!(grant, Grant::Granted | Grant::Limited) && waiting.contains(&store) {
-                    if !inner.current.contains_key(&store) {
-                        enrol.push(store);
-                    }
-                    continue;
-                }
                 if grant == Grant::Unspecified && waiting.contains(&store) {
                     self.follow_set_habit(store, false);
                     changed = true;
                 }
                 if matches!(grant, Grant::Granted | Grant::Limited) {
                     let report = inner.reports.entry(store).or_default();
-                    changed |= report.limited != (grant == Grant::Limited);
-                    report.limited = grant == Grant::Limited;
+                    let limited = grant == Grant::Limited;
+                    if report.limited != limited {
+                        report.limited = limited;
+                        changed = true;
+                        if inner.current.remove(&store).is_some() {
+                            enrol.push(store);
+                            continue;
+                        }
+                    }
+                    if waiting.contains(&store) {
+                        if !inner.current.contains_key(&store) {
+                            enrol.push(store);
+                        }
+                        continue;
+                    }
                 }
                 let previous = inner.reports.get(&store).and_then(|report| report.blocked);
                 let blocked = match grant {
@@ -1663,6 +1670,15 @@ impl crate::handle::HandleState {
                 && let Some(object) = input.as_object_mut()
             {
                 object.remove("gone");
+            }
+            if matches!(
+                store,
+                Store::Contacts | Store::PhoneReminders | Store::Calendar
+            ) && grant == wire::FollowGrant::Limited
+                && let Some(complete) = input.get_mut("complete")
+                && complete.as_bool() == Some(true)
+            {
+                *complete = Value::Bool(false);
             }
             if let Some(records) = input.get_mut("records").and_then(Value::as_array_mut) {
                 for record in records.iter_mut().filter_map(Value::as_object_mut) {

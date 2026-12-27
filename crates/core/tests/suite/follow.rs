@@ -404,6 +404,107 @@ fn the_first_follow_pass_after_a_restart_does_not_replay_the_previous_invoke_key
 }
 
 #[test]
+fn changing_between_full_and_limited_access_replaces_the_pending_read_once() {
+    use wire::FollowGrant::{Granted, Limited};
+    for system in ["contacts", "reminders", "calendar", "camera_roll", "health"] {
+        let dir = tempfile::tempdir().expect("a vault directory");
+        let handle = open(&dir.path().join("vault.sqlite3"));
+        let observe = |grant: wire::FollowGrant| {
+            call(
+                &handle,
+                wire::FollowRequest {
+                    verb: wire::FollowVerb::ObserveAccess as i32,
+                    access: [(system.to_owned(), grant as i32)].into_iter().collect(),
+                    ..Default::default()
+                },
+            )
+            .asked
+        };
+        let mut pending = enrol_store(&handle, system);
+        for (previous, next) in [(Granted, Limited), (Limited, Granted)] {
+            assert_eq!(observe(next), 1, "{system}");
+            assert_eq!(observe(next), 0, "{system}");
+            let replaced = next_store_read(&handle, system);
+            let Some(wire::shell_effect::Kind::StoreRead(read)) = &replaced.kind else {
+                panic!("expected a replacement read");
+            };
+            assert!(!read.ask_permission);
+            let late = call(
+                &handle,
+                wire::FollowRequest {
+                    verb: wire::FollowVerb::Pass as i32,
+                    system: system.to_owned(),
+                    ask_id: pending.effect_id,
+                    grant: previous as i32,
+                    ..Default::default()
+                },
+            );
+            assert!(late.stale, "{system}");
+            pending = replaced;
+        }
+    }
+}
+
+#[test]
+fn a_limited_read_cannot_trash_missing_records_even_if_marked_complete() {
+    use wire::FollowGrant::{Granted, Limited};
+    for system in ["contacts", "reminders", "calendar"] {
+        let dir = tempfile::tempdir().expect("a vault directory");
+        let handle = open(&dir.path().join("vault.sqlite3"));
+        let ask = enrol_store(&handle, system);
+        let record = |id: &str| {
+            if system == "calendar" {
+                calendar_event(id, "2026-11-26")
+            } else {
+                json!({ "external_id": id, "fields": { "title": id } })
+            }
+        };
+        let send = |ask: &wire::ShellEffect, grant: wire::FollowGrant, records: Value| {
+            let response = call(
+                &handle,
+                wire::FollowRequest {
+                    verb: wire::FollowVerb::Pass as i32,
+                    system: system.to_owned(),
+                    ask_id: ask.effect_id,
+                    grant: grant as i32,
+                    input_json: json!({
+                        "origin": { "ref": "phone", "label": "Phone" },
+                        "records": records,
+                        "complete": true
+                    })
+                    .to_string(),
+                    ..Default::default()
+                },
+            );
+            assert!(
+                !response.declined && !response.stale,
+                "{system}: {response:?}"
+            );
+            serde_json::from_str::<Value>(&response.output_json).expect("pass results")
+        };
+        let all = send(
+            &ask,
+            Granted,
+            json!([record("One"), record("Two"), record("Three")]),
+        );
+        assert_eq!(all["added"], 3, "{system}: {all}");
+        for (grant, expected) in [(Limited, 0), (Granted, 1)] {
+            call(
+                &handle,
+                wire::FollowRequest {
+                    verb: wire::FollowVerb::Trigger as i32,
+                    system: system.to_owned(),
+                    ..Default::default()
+                },
+            );
+            let ask = next_store_read(&handle, system);
+            let result = send(&ask, grant, json!([record("One"), record("Two")]));
+            assert_eq!(result["trashed"], expected, "{system}: {result}");
+        }
+    }
+}
+
+#[test]
 fn a_reopened_enrollment_resumes_once_and_coalesces_triggers_while_reading() {
     let dir = tempfile::tempdir().expect("a vault directory");
     let path = dir.path().join("vault.sqlite3");

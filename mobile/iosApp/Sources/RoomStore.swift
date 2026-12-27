@@ -1433,25 +1433,42 @@ final class RoomStore: ObservableObject {
         askPermission: Bool,
         core: any ScreenCore
     ) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
-        let store = CNContactStore()
-        var status = CNContactStore.authorizationStatus(for: .contacts)
-        if askPermission && status == .notDetermined {
-            let granted = await withCheckedContinuation { continuation in
-                store.requestAccess(for: .contacts) { accepted, _ in continuation.resume(returning: accepted) }
+        await checkedContactsSnapshot(
+            askPermission: askPermission,
+            authorization: { CNContactStore.authorizationStatus(for: .contacts) },
+            request: {
+                _ = try? await CNContactStore().requestAccess(for: .contacts)
+            },
+            read: { complete in
+                await contactsRecordsJSON(core: core, complete: complete, on: snapshots)
             }
-            status = granted ? .authorized : .denied
+        )
+    }
+
+    static func checkedContactsSnapshot(
+        askPermission: Bool,
+        authorization: () -> CNAuthorizationStatus,
+        request: () async -> Void,
+        read: (Bool) async -> String?
+    ) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
+        if askPermission && authorization() == .notDetermined {
+            await request()
         }
-        let limited: Bool
-        if #available(iOS 18.0, *) {
-            limited = status == .limited
-        } else {
-            limited = false
+        var grant = followGrant(authorization())
+        for _ in 0..<2 {
+            guard !Task.isCancelled else { return (.cancelled, "") }
+            guard grant == .granted || grant == .limited else { break }
+            let json = await read(grant == .granted)
+            guard !Task.isCancelled else { return (.cancelled, "") }
+            let current = followGrant(authorization())
+            if current == grant {
+                guard let json else { return (.unavailable, "") }
+                return (grant, json)
+            }
+            grant = current
         }
-        guard status == .authorized || limited else { return (followGrant(status), "") }
-        guard !Task.isCancelled else { return (.unavailable, "") }
-        guard let inputJSON = await Self.contactsRecordsJSON(core: core, complete: !limited, on: snapshots),
-              !Task.isCancelled else { return (.unavailable, "") }
-        return (limited ? .limited : .granted, inputJSON)
+        if grant == .refused || grant == .restricted { return (grant, "") }
+        return (.unavailable, "")
     }
 
     private static func contactsRecordsJSON(core: any ScreenCore, complete: Bool, on worker: isolated BlockingIO) async -> String? {
