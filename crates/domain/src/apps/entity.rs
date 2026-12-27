@@ -577,7 +577,7 @@ pub const ATTACHMENTS: Read<AttachmentRow> = read(
         shape: Shape::PagedList,
         sql: "SELECT linked, at, id, kind, title, media_type, size FROM (
                 SELECT 0 AS linked, e.updated_at AS at, e.id AS id, e.kind AS kind, e.title AS title,
-                       COALESCE(d.media_type, '') AS media_type, COALESCE(bd.size, bp.size) AS size
+                       COALESCE(d.media_type, p.media_type, '') AS media_type, COALESCE(bd.size, bp.size) AS size
                 FROM entity e INDEXED BY entity_by_home
                 LEFT JOIN document d ON d.id = e.id LEFT JOIN blob bd ON bd.hash = d.blob
                 LEFT JOIN photo p ON p.id = e.id LEFT JOIN blob bp ON bp.hash = p.blob
@@ -588,7 +588,7 @@ pub const ATTACHMENTS: Read<AttachmentRow> = read(
               ) UNION ALL
               SELECT linked, at, id, kind, title, media_type, size FROM (
                 SELECT 1 AS linked, 0 AS at, x.to_id AS id, e.kind AS kind, e.title AS title,
-                       COALESCE(d.media_type, '') AS media_type, COALESCE(bd.size, bp.size) AS size
+                       COALESCE(d.media_type, p.media_type, '') AS media_type, COALESCE(bd.size, bp.size) AS size
                 FROM edge x CROSS JOIN entity e ON e.id = x.to_id
                 LEFT JOIN document d ON d.id = e.id LEFT JOIN blob bd ON bd.hash = d.blob
                 LEFT JOIN photo p ON p.id = e.id LEFT JOIN blob bp ON bp.hash = p.blob

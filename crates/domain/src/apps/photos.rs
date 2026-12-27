@@ -820,6 +820,30 @@ pub fn tiles_of(ids: &[String]) -> Args {
         })
 }
 
+pub const ATTACHED_BY_ID: Read<(PhotoTile, Option<String>)> = read(
+    ReadDecl {
+        name: "photos.attached_by_id",
+        shape: Shape::ByKey,
+        sql: "WITH capture AS ( \
+                SELECT id, title, starred_at, parent_id, parent_kind FROM entity \
+                WHERE id = :id AND kind = 'photo' AND deleted_at IS NULL AND archived_at IS NULL \
+              ) SELECT photo.id, capture.title, photo.effective_at AS at, capture.starred_at IS NOT NULL AS starred, \
+                       photo.blob, photo.form, photo.taken_at, photo.offset_min, photo.width, photo.height, photo.duration_s, \
+                       CASE WHEN entity.kind = 'event' THEN entity.parent_id END AS calendar_id \
+                FROM capture JOIN photo ON photo.id = capture.id \
+                JOIN entity ON entity.id = capture.parent_id AND entity.kind = capture.parent_kind \
+                WHERE entity.deleted_at IS NULL AND entity.archived_at IS NULL \
+                  AND entity.kind IN ('txn','event','workout','note','task','person') \
+                  AND (entity.kind <> 'event' OR EXISTS (SELECT 1 FROM event WHERE id = entity.id AND status <> 'cancelled'))",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["entity", "photo"],
+        across: &["event"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| Ok((PhotoTile::of(row)?, opt_id(row, "calendar_id")?)),
+);
+
 pub const BY_ID: Read<PhotoDetail> = read(
     ReadDecl {
         name: "photos.by_id",
@@ -1221,6 +1245,7 @@ pub const READS: &[ReadDecl] = &[
     LIBRARY_COUNT.decl,
     BY_TAKEN.decl,
     TAKEN_BETWEEN.decl,
+    ATTACHED_BY_ID.decl,
     BY_ID.decl,
     BURST.decl,
     ALBUMS.decl,

@@ -301,10 +301,11 @@ fn content_route(kind: &str, is_image: bool) -> Option<(&'static str, &'static s
 #[must_use]
 pub fn item(sel: &mut Sel, att: &AttachmentRow, handler: Handler, hue: &str) -> wire::RoomRow {
     let photo = att.kind == "photo";
-    let kind = if photo {
+    let format = super::doc_kind::kind_of(&att.media_type, &att.title);
+    let kind = if photo && format != super::doc_kind::Kind::Video {
         shared::footer_photo(EN)
     } else {
-        super::doc_kind::kind_of(&att.media_type, &att.title).name(EN)
+        format.name(EN)
     };
     let meta = super::docs::sized(&kind, att.size.unwrap_or_default());
     let name = if photo {

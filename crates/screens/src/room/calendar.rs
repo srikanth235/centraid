@@ -304,7 +304,7 @@ fn save_lens(door: &dyn Door, lens: &str) {
     let _ = door.device_put(VIEW_PREF_KEY, &json!({ "v": 1, "lens": lens }).to_string());
 }
 
-fn hidden_calendars(door: &dyn Door) -> std::collections::BTreeSet<String> {
+pub(super) fn hidden_calendars(door: &dyn Door) -> std::collections::BTreeSet<String> {
     door.device_get(HIDDEN_CALENDARS_KEY)
         .and_then(|text| serde_json::from_str::<CalendarVisibility>(&text).ok())
         .map(|view| view.hidden)

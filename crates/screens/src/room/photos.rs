@@ -1710,6 +1710,57 @@ struct PhotoViewer {
     original_error: Option<String>,
 }
 
+impl PhotoViewer {
+    fn attachment(&self, b: &mut Build<'_>) -> Option<wire::Room> {
+        if self.scope != Scope::Library {
+            return None;
+        }
+        let (photo, calendar) = b
+            .run(&reads::ATTACHED_BY_ID, &Args::new().text("id", &self.id))
+            .ok()?
+            .rows
+            .into_iter()
+            .next()?;
+        if calendar.is_some_and(|id| super::calendar::hidden_calendars(b.door).contains(&id)) {
+            return None;
+        }
+        let current = wire::RoomMedia {
+            kind: media_kind(&photo.form) as i32,
+            thumb: Some(wire::RoomThumb {
+                r#ref: photo.id,
+                alt: photo.title.clone(),
+                ..Default::default()
+            }),
+            aspect_milli: aspect_milli(photo.width, photo.height),
+            duration_label: format_duration(photo.duration_s),
+            ..Default::default()
+        };
+        b.sel.on(
+            "viewer/original-unavailable",
+            Handler::Tag("original:unavailable".to_owned()),
+        );
+        let viewer = wire::RoomPhotoViewer {
+            title: photo.title,
+            count: 1,
+            current: Some(current),
+            original_error: self.original_error.clone().unwrap_or_default(),
+            owns_chrome: true,
+            close_selector_id: "back".to_owned(),
+            ..Default::default()
+        };
+        Some(
+            room(wire::RoomKind::PushedPage, &self.key())
+                .title(&viewer.title)
+                .back_from(b, &words::title(EN))
+                .ready(vec![blocks::photo_grid(wire::RoomPhotoGrid {
+                    viewer: Some(viewer),
+                    ..Default::default()
+                })])
+                .build(),
+        )
+    }
+}
+
 impl RoomScreen for PhotoViewer {
     fn key(&self) -> String {
         self.scope.photo(&self.id)
@@ -1727,6 +1778,9 @@ impl RoomScreen for PhotoViewer {
             }
         };
         let Some(photo) = detail else {
+            if let Some(viewer) = self.attachment(b) {
+                return viewer;
+            }
             return room(wire::RoomKind::PushedPage, &self.key())
                 .title(&words::title(EN))
                 .back(&mut b.sel, &words::title(EN))

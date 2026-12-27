@@ -333,3 +333,108 @@ fn docs_linked_files_and_both_note_rows_preview_the_saved_media() {
         );
     }
 }
+
+#[test]
+fn an_events_media_opens_alone_while_the_file_and_its_owner_are_visible() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "event-playback");
+    let event = made(
+        &handle,
+        "event.propose",
+        json!({
+            "title":"Meet", "starts":format!("{DAY}T12:00"), "ends":format!("{DAY}T13:00"),
+            "timing":"floating",
+        }),
+    );
+    let media = "video/mp4";
+    let bytes = b"a short clip";
+    let staged = stage_bytes(&handle, media, bytes);
+    let id = made(
+        &handle,
+        "photo.add",
+        json!({
+            "title":"Walk", "home":event, "form":"video","media_type":media,
+            "blob":staged.content_hash, "size":staged.byte_size,
+        }),
+    );
+    assert!(!rendered(&open(&handle, "photos")).contains(&id));
+    let route = format!("calendar/event/{event}");
+    let page = open(&handle, &route);
+    let selector = format!("att/{id}");
+    assert!(
+        rendered(&page)
+            .lines()
+            .any(|line| line.contains(&selector) && line.contains("Video"))
+    );
+    let opened = last(send(&handle, &page, tap(&selector)));
+    let room = opened.room.as_ref().expect("opened attachment");
+    let Some(wire::room::State::Ready(ready)) = &room.state else {
+        panic!("ready")
+    };
+    let viewer = ready
+        .blocks
+        .iter()
+        .find_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::PhotoGrid(grid)) => grid.viewer.as_ref(),
+            _ => None,
+        })
+        .expect("video viewer");
+    assert_eq!(viewer.count, 1);
+    assert!(
+        viewer.strip.is_empty() && viewer.previous_ref.is_empty() && viewer.next_ref.is_empty()
+    );
+    assert!(viewer.toolbar.is_empty() && viewer.menu.is_none() && viewer.info.is_none());
+    let current = viewer.current.as_ref().expect("attached clip");
+    assert_eq!(current.kind, wire::RoomMediaKind::Video as i32);
+    let reference = &current.thumb.as_ref().expect("media reference").r#ref;
+    assert_eq!(reference, &id);
+    let response = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
+                refs: vec![wire::ContentRef {
+                    content_id: reference.clone(),
+                    owner_type: "photo".to_owned(),
+                    owner_id: reference.clone(),
+                    ..Default::default()
+                }],
+            })),
+        })
+        .expect("resolve original");
+    let Some(wire::response::Kind::ContentUrls(urls)) = response.kind else {
+        panic!("lookup")
+    };
+    let [url] = urls.urls.as_slice() else {
+        panic!("one original")
+    };
+    assert!(url.embeddable);
+    assert_eq!(url.media_type, media);
+    assert_eq!(
+        std::fs::read(url.path.as_ref().expect("vault path")).unwrap(),
+        bytes
+    );
+    let back = last(send(&handle, &opened, tap(&viewer.close_selector_id)));
+    assert_eq!(back.room.as_ref().expect("back").key, route);
+
+    let unavailable = || {
+        let page = open(&handle, &format!("photos/photo/{id}"));
+        assert!(rendered(&page).contains("This photo isn’t here."));
+    };
+    let toggle = || {
+        let list = open(&handle, "calendar/calendars");
+        send(&handle, &list, tap("section/calendars/all"));
+    };
+    toggle();
+    unavailable();
+    toggle();
+    command(&handle, "entity.trash", json!({"ids":[id]}), "trash-file");
+    unavailable();
+    command(&handle, "entity.restore", json!({"id":id}), "restore-file");
+    assert!(rendered(&open(&handle, &format!("photos/photo/{id}"))).contains("Walk"));
+    command(
+        &handle,
+        "entity.trash",
+        json!({"ids":[event]}),
+        "trash-owner",
+    );
+    unavailable();
+}
