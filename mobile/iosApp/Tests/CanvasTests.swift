@@ -589,7 +589,9 @@ private struct NoteFormattingFixture: Decodable {
         let data = try Data(contentsOf: root.appending(path: "contracts/screens/note-formatting.json"))
         return try JSONDecoder().decode(Self.self, from: data)
     }
+}
 
+extension CanvasTests {
     func testTheHourGutterWidensWhereTheHeldLabelsOutgrowIt() {
         XCTAssertEqual(CalendarGridMath.hourGutterWidth(for: .large), CalendarGridMath.hourGutterWidth)
         XCTAssertGreaterThan(CalendarGridMath.hourGutterWidth(for: .xxxLarge), CalendarGridMath.hourGutterWidth)
