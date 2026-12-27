@@ -33,7 +33,7 @@
 //! them with the reason; `Left out.txt` in the archive names every one. It writes nothing to the
 //! vault.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, Write};
 use std::path::Path;
@@ -43,7 +43,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::bytes::{BlobStore, Located};
 use crate::commands::document::no_store;
 use crate::commands::document_portable::{
-    LeftOut, add_left_out, clear, left_out_json, live_documents, live_folders, unique,
+    LeftOut, add_left_out, clear, left_out_json, live_documents, live_folders,
 };
 use crate::commands::health_portable::{measurements, readings, workouts};
 use crate::commands::photo_portable::{Item as PhotoItem, live_photos};
@@ -52,6 +52,7 @@ use crate::commands::{
     task_portable, txn_portable,
 };
 use crate::error::{Result, VaultError};
+use crate::portable::ArchivePaths;
 use crate::portable::zip::ZipWriter;
 
 /// Why an original changed after the export snapshot was taken.
@@ -127,14 +128,11 @@ impl VaultExportSnapshot {
         // A journal entry is a note with a day: it is in `Notes/` with the front matter that
         // says which day.
         let notes = note::markdown_entries(connection, None)?;
-        let mut used_photo_paths = BTreeSet::new();
+        let mut photo_paths = ArchivePaths::default();
         let photos: Vec<_> = live_photos(connection, None)?
             .into_iter()
             .map(|item| {
-                let archive_path = unique(
-                    &mut used_photo_paths,
-                    format!("Photos/{}", photo_path(&item)),
-                );
+                let archive_path = photo_paths.file(&format!("Photos/{}", photo_path(&item)));
                 let source = match blobs.locate(&item.blob) {
                     Ok(Located::Store(path)) => PhotoSource::Store(path),
                     Ok(Located::OsLibrary(os_ref)) => PhotoSource::Os(os_ref),

@@ -36,6 +36,7 @@
 //! it goes with the note, and an earlier version keeps its own through history. A file the member
 //! wants as an item is a document `attached` to the note instead.
 
+use crate::portable::ArchivePaths;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::commands::mention::{NAMED_BY, wikilinks};
@@ -1287,7 +1288,7 @@ pub(crate) fn markdown_entries(
         "SELECT a.name, a.blob, b.size FROM note_asset a JOIN blob b ON b.hash = a.blob
           WHERE a.note_id = ?1 ORDER BY a.position, a.id",
     )?;
-    let mut used: BTreeSet<String> = BTreeSet::new();
+    let mut paths = ArchivePaths::default();
     let mut entries: Vec<Entry> = Vec::new();
     let mut refs: Vec<AssetRef> = Vec::new();
     let mut note_ids = Vec::with_capacity(rows.len());
@@ -1308,31 +1309,42 @@ pub(crate) fn markdown_entries(
             let Some((next_parent, nb_title)) = nb_map.get(&nb_id) else {
                 break;
             };
-            folder_segments.push(portable::file_stem(nb_title));
+            folder_segments.push((nb_id.clone(), portable::file_stem(nb_title)));
             if notebook_bytes.as_ref().map(<[u8; 16]>::as_slice) == Some(nb_id.as_slice()) {
                 break;
             }
             cursor = next_parent.clone();
         }
-        folder_segments.reverse();
-        let folder = (!folder_segments.is_empty()).then(|| folder_segments.join("/"));
+        let mut folder = String::new();
+        for (id, name) in folder_segments.into_iter().rev() {
+            folder = paths.folder(&id, &folder, &name);
+        }
         let props_val: Option<serde_json::Value> = props_json
             .as_deref()
             .and_then(|s| serde_json::from_str(s).ok());
         let stem = portable::file_stem(&title);
-        let place = |name: &str| match &folder {
-            Some(folder) => format!("{folder}/{name}"),
-            None => name.to_owned(),
+        let held = assets
+            .query_map([id_bytes.as_slice()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    crate::blob::encode_hash(&row.get::<_, Vec<u8>>(1)?),
+                    row.get::<_, i64>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let requested = format!("{folder}{stem}.md");
+        let stem_used = loop {
+            let path = paths.file(&requested);
+            let stem = &path[folder.len()..path.len() - ".md".len()];
+            if held.is_empty()
+                || paths.reserve(&format!("{folder}{stem}{}", portable::ASSETS_SUFFIX))
+            {
+                break stem.to_owned();
+            }
         };
-        let mut stem_used = stem.clone();
-        let mut again = 1;
-        while !used.insert(place(&format!("{stem_used}.md")).to_lowercase()) {
-            again += 1;
-            stem_used = format!("{stem} {again}");
-        }
         note_ids.push(crate::id::format_id_bytes(&id_bytes)?);
         entries.push(Entry {
-            path: place(&format!("{stem_used}.md")),
+            path: format!("{folder}{stem_used}.md"),
             bytes: portable::markdown_for_stem(
                 &stem_used,
                 &title,
@@ -1344,25 +1356,11 @@ pub(crate) fn markdown_entries(
             )
             .into_bytes(),
         });
-        let held = assets
-            .query_map([id_bytes.as_slice()], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    crate::blob::encode_hash(&row.get::<_, Vec<u8>>(1)?),
-                    row.get::<_, i64>(2)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut names: BTreeSet<String> = BTreeSet::new();
+        let mut names = ArchivePaths::default();
         for (name, hash, size) in held {
-            let mut file = portable::file_name(&name);
-            let mut times = 1;
-            while !names.insert(file.to_lowercase()) {
-                times += 1;
-                file = format!("{times} {}", portable::file_name(&name));
-            }
+            let file = names.attachment(&portable::file_name(&name));
             refs.push(AssetRef {
-                path: place(&format!("{stem_used}{}/{file}", portable::ASSETS_SUFFIX)),
+                path: format!("{folder}{stem_used}{}/{file}", portable::ASSETS_SUFFIX),
                 hash,
                 size,
             });

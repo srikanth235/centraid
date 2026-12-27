@@ -17,7 +17,6 @@
 //! not be read) and `left_out` names the first of them, by the name each would have had; the
 //! archive carries `Left out.txt` naming every one. It writes nothing to the vault.
 
-use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
@@ -27,13 +26,14 @@ use rusqlite::Connection;
 use crate::bytes::BlobStore;
 use crate::commands::document::no_store;
 use crate::commands::document_portable::{
-    LeftOut, NOT_HERE, UNREADABLE, add_left_out, clear, left_out_json, unique,
+    LeftOut, NOT_HERE, UNREADABLE, add_left_out, clear, left_out_json,
 };
 use crate::commands::entity::lookup_live;
 use crate::commands::note_portable::file_stem;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::{Result, VaultError};
 use crate::model::Kind;
+use crate::portable::ArchivePaths;
 use crate::portable::zip::ZipWriter;
 
 /// Where the archive goes, or why it cannot.
@@ -255,7 +255,7 @@ pub fn add_photos<W: Write + Seek>(
     items: Vec<Item>,
     prefix: &str,
 ) -> Result<(u64, Vec<LeftOut>)> {
-    let mut used: BTreeSet<String> = BTreeSet::new();
+    let mut paths = ArchivePaths::default();
     let mut added = 0_u64;
     let mut left: Vec<LeftOut> = Vec::new();
     for item in items {
@@ -267,7 +267,7 @@ pub fn add_photos<W: Write + Seek>(
                 item.blob.chars().take(12).collect::<String>()
             ),
         };
-        let name = unique(&mut used, format!("{prefix}{name}"));
+        let name = paths.file(&format!("{prefix}{name}"));
         let mut why = UNREADABLE;
         let included = match blobs.locate(&item.blob) {
             Ok(crate::bytes::Located::Store(path)) => match File::open(path) {

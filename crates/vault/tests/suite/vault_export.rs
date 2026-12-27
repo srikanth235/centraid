@@ -845,3 +845,189 @@ fn a_manual_connection_survives_export_but_never_exports_locker_or_trash() {
     assert!(!has_bytes(connections, locked.as_bytes()));
     assert!(!has_bytes(connections, b"Private"));
 }
+
+#[test]
+fn equivalent_names_keep_both_documents_note_attachments_and_links() {
+    use centraid_vault::commands::note_portable::{SourceFile, parse};
+
+    let w = World::new();
+    let (first, _) = w.note_with_asset("Café", "photo.png", b"first picture");
+    let (second, _) = w.note_with_asset("Cafe\u{301}", "Café.png", b"second picture");
+    let another = w.stage(b"third picture");
+    w.ok(
+        "note.asset_add",
+        json!({"id":second, "blob":another, "name":"Cafe\u{301}.png", "media_type":"image/png"}),
+    );
+    w.ok("link.add", json!({"a":first,"b":second}));
+    for (name, data) in [("Café.txt", "original"), ("Cafe\u{301}.TXT", "decomposed")] {
+        let blob = w.stage(data.as_bytes());
+        w.ok(
+            "document.add",
+            json!({"title":name, "blob":blob, "media_type":"text/plain"}),
+        );
+    }
+
+    let (_, all) = w.all();
+    let links: Value = serde_json::from_slice(find(&all, "Connections.json")).expect("links");
+    assert_eq!(links["items"][&first]["file"], "Notes/Café.md");
+    assert_eq!(links["items"][&second]["file"], "Notes/Cafe\u{301} 2.md");
+    let standalone = stored_entries(&w.content("note.export", json!({}))).expect("notes");
+    for (entries, prefix) in [(&all, "Notes/"), (&standalone, "")] {
+        let path = format!("{prefix}Cafe\u{301} 2.md");
+        let note = parse(&SourceFile {
+            text: String::from_utf8(find(entries, &path).to_vec()).expect("Markdown"),
+            path,
+            blob: None,
+            media_type: None,
+        })
+        .expect("read back second note");
+        assert_eq!(note.title, "Cafe\u{301}");
+        assert_eq!(
+            find(entries, &format!("{prefix}Café.assets/photo.png")),
+            b"first picture"
+        );
+        assert_eq!(
+            find(entries, &format!("{prefix}Cafe\u{301} 2.assets/Café.png")),
+            b"second picture"
+        );
+        assert_eq!(
+            find(
+                entries,
+                &format!("{prefix}Cafe\u{301} 2.assets/2 Cafe\u{301}.png")
+            ),
+            b"third picture"
+        );
+    }
+    let docs = w.ok("document.export_zip", json!({}));
+    let standalone =
+        stored_entries(&std::fs::read(docs["path"].as_str().expect("path")).expect("read zip"))
+            .expect("Docs");
+    for (entries, prefix) in [(&all, "Docs/"), (&standalone, "")] {
+        assert_eq!(find(entries, &format!("{prefix}Café.txt")), b"original");
+        assert_eq!(
+            find(entries, &format!("{prefix}Cafe\u{301} 2.TXT")),
+            b"decomposed"
+        );
+    }
+}
+
+#[test]
+fn notebook_paths_cannot_replace_a_markdown_file_or_its_attachment_directory() {
+    for root_first in [true, false] {
+        let w = World::new();
+        let notebook = w.id(
+            "container.create",
+            json!({"kind":"notebook","title":"Roadmap.md"}),
+        );
+        let nested = || {
+            w.id(
+                "note.create",
+                json!({"title":"Week","body":"Weekend","notebook_id":notebook}),
+            )
+        };
+        let root = || {
+            w.id(
+                "note.create",
+                json!({"title":"Roadmap","body":"Whole project"}),
+            )
+        };
+        let (first, second) = if root_first {
+            (root(), nested())
+        } else {
+            let second = nested();
+            (root(), second)
+        };
+        w.ok("link.add", json!({"a":first,"b":second}));
+        w.id(
+            "note.create",
+            json!({"title":"Friday","body":"Review","notebook_id":notebook}),
+        );
+        let assets = w.id(
+            "container.create",
+            json!({"kind":"notebook","title":"Trip.assets"}),
+        );
+        w.id(
+            "note.create",
+            json!({"title":"Day","body":"Walk","notebook_id":assets}),
+        );
+        w.note_with_asset("Trip", "view.png", b"the image");
+        let (file, folder) = if root_first {
+            ("Roadmap.md", "Roadmap.md folder")
+        } else {
+            ("Roadmap 2.md", "Roadmap.md")
+        };
+        let (_, all) = w.all();
+        let links: Value = serde_json::from_slice(find(&all, "Connections.json")).expect("links");
+        assert_eq!(links["items"][&first]["file"], format!("Notes/{file}"));
+        assert_eq!(
+            links["items"][&second]["file"],
+            format!("Notes/{folder}/Week.md")
+        );
+        let alone = stored_entries(&w.content("note.export", json!({}))).expect("notes");
+        for (entries, prefix) in [(&all, "Notes/"), (&alone, "")] {
+            assert!(has_bytes(
+                find(entries, &format!("{prefix}{file}")),
+                b"Whole project"
+            ));
+            assert!(has_bytes(
+                find(entries, &format!("{prefix}{folder}/Week.md")),
+                b"Weekend"
+            ));
+            assert!(has_bytes(
+                find(entries, &format!("{prefix}{folder}/Friday.md")),
+                b"Review"
+            ));
+            assert!(has_bytes(
+                find(entries, &format!("{prefix}Trip.assets/Day.md")),
+                b"Walk"
+            ));
+            assert!(has_bytes(
+                find(entries, &format!("{prefix}Trip 2.md")),
+                b"see the picture"
+            ));
+            assert_eq!(
+                find(entries, &format!("{prefix}Trip 2.assets/view.png")),
+                b"the image"
+            );
+        }
+    }
+}
+
+#[test]
+fn document_directories_and_missing_files_report_have_separate_paths() {
+    let w = World::new();
+    let folder = |title: &str| w.id("container.create", json!({"kind":"folder","title":title}));
+    let first = folder("Café");
+    let second = folder("CAFE\u{301}");
+    let doc = |title: &str, folder: Option<&str>, data: &[u8]| {
+        let blob = w.stage(data);
+        w.id(
+            "document.add",
+            json!({"title":title,"folder_id":folder,"blob":blob,"media_type":"text/plain"}),
+        );
+        blob
+    };
+    doc("Caption.txt", Some(&first), b"first");
+    doc("Other.txt", Some(&second), b"second");
+    doc("More.txt", Some(&second), b"same folder");
+    doc("Left out.txt", None, b"user content");
+    let missing = doc("Lost.txt", None, b"gone");
+    w.scratch
+        .vault
+        .blobs()
+        .expect("store")
+        .remove(&missing)
+        .expect("remove");
+    let docs = w.ok("document.export_zip", json!({}));
+    let entries =
+        stored_entries(&std::fs::read(docs["path"].as_str().expect("path")).expect("read zip"))
+            .expect("Docs");
+    assert_eq!(find(&entries, "Café/Caption.txt"), b"first");
+    assert_eq!(find(&entries, "CAFE\u{301} folder/Other.txt"), b"second");
+    assert_eq!(
+        find(&entries, "CAFE\u{301} folder/More.txt"),
+        b"same folder"
+    );
+    assert_eq!(find(&entries, "Left out 2.txt"), b"user content");
+    assert!(has_bytes(find(&entries, "Left out.txt"), b"Lost.txt"));
+}

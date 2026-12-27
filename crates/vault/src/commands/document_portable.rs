@@ -20,7 +20,7 @@
 //! itself carries `Left out.txt` naming every one, so nothing is skipped without a word. It
 //! writes nothing to the vault.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, Write};
 use std::path::Path;
@@ -32,6 +32,7 @@ use crate::commands::document::{folder_refusal, no_store};
 use crate::commands::note_portable::{file_name, file_stem};
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::{Result, VaultError};
+use crate::portable::ArchivePaths;
 use crate::portable::zip::ZipWriter;
 
 /// How many left-out items the command's answer names (the archive's `Left out.txt` names all).
@@ -100,7 +101,7 @@ fn path_of(
     folders: &BTreeMap<String, Folder>,
     folder: Option<&str>,
     scope: Option<&str>,
-) -> Option<Vec<String>> {
+) -> Option<Vec<(String, String)>> {
     let mut names = Vec::new();
     let mut at = folder;
     for _ in 0..DEPTH {
@@ -115,60 +116,10 @@ fn path_of(
             return Some(names);
         }
         let found = folders.get(id)?;
-        names.push(file_stem(&found.name));
+        names.push((id.to_owned(), file_stem(&found.name)));
         at = found.parent.as_deref();
     }
     None
-}
-
-/// `path` made unique among `used` (compared without regard to case) by ` 2`, ` 3` before the
-/// extension.
-pub(crate) fn unique(used: &mut BTreeSet<String>, path: String) -> String {
-    unique_among(used, &BTreeSet::new(), path)
-}
-
-/// [`unique`], also avoiding a folder (`dirs`, lower-cased paths) of the same name.
-fn unique_among(used: &mut BTreeSet<String>, dirs: &BTreeSet<String>, path: String) -> String {
-    if !dirs.contains(&path.to_lowercase()) && used.insert(path.to_lowercase()) {
-        return path;
-    }
-    let (folder, name) = path
-        .rsplit_once('/')
-        .map_or(("", path.as_str()), |(f, n)| (f, n));
-    let (stem, extension) = match name.rsplit_once('.') {
-        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
-        _ => (name, String::new()),
-    };
-    let mut again = 1;
-    loop {
-        again += 1;
-        let candidate = if folder.is_empty() {
-            format!("{stem} {again}{extension}")
-        } else {
-            format!("{folder}/{stem} {again}{extension}")
-        };
-        if !dirs.contains(&candidate.to_lowercase()) && used.insert(candidate.to_lowercase()) {
-            return candidate;
-        }
-    }
-}
-
-/// Rename a folder in `names` (the folders above a document) that has the path of a file already
-/// in the archive, so a file and a folder never share a path: it takes ` folder`, then
-/// ` folder 2`, and so on.
-fn apart_from_files(used: &BTreeSet<String>, prefix: &str, names: &mut [String]) {
-    for depth in 0..names.len() {
-        let own = names[depth].clone();
-        let mut again = 0;
-        while used.contains(&format!("{prefix}{}", names[..=depth].join("/")).to_lowercase()) {
-            again += 1;
-            names[depth] = if again == 1 {
-                format!("{own} folder")
-            } else {
-                format!("{own} folder {again}")
-            };
-        }
-    }
 }
 
 /// Empty the staging folder: a file an earlier export left is plaintext that must not linger.
@@ -359,8 +310,10 @@ fn add_documents_inner<W: Write + Seek>(
     prefix: &str,
     cancelled: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<(u64, Vec<LeftOut>)> {
-    let mut used: BTreeSet<String> = BTreeSet::new();
-    let mut dirs: BTreeSet<String> = BTreeSet::new();
+    let mut paths = ArchivePaths::default();
+    if prefix.is_empty() {
+        paths.reserve("Left out.txt");
+    }
     let mut added = 0_u64;
     let mut left: Vec<LeftOut> = Vec::new();
     for (title, blob, folder, media_type) in documents {
@@ -370,7 +323,7 @@ fn add_documents_inner<W: Write + Seek>(
             });
         }
         let doc_name = export_file_name(&title, &media_type);
-        let Some(mut names) = path_of(folders, folder.as_deref(), scope) else {
+        let Some(names) = path_of(folders, folder.as_deref(), scope) else {
             if scope.is_none() {
                 left.push(LeftOut {
                     name: doc_name,
@@ -379,12 +332,11 @@ fn add_documents_inner<W: Write + Seek>(
             }
             continue;
         };
-        let shown = format!(
-            "{prefix}{}",
-            [names.as_slice(), std::slice::from_ref(&doc_name)]
-                .concat()
-                .join("/")
-        );
+        let mut directory = prefix.to_owned();
+        for (id, folder) in names {
+            directory = paths.folder(id.as_bytes(), &directory, &folder);
+        }
+        let name = paths.file(&format!("{directory}{doc_name}"));
         let (path, why) = match blobs.path_of(&blob) {
             Ok(Some(path)) => (Some(path), UNREADABLE),
             Ok(None) => (None, NOT_HERE),
@@ -395,15 +347,9 @@ fn add_documents_inner<W: Write + Seek>(
             let size = file.metadata().ok()?.len();
             Some((file, size))
         }) else {
-            left.push(LeftOut { name: shown, why });
+            left.push(LeftOut { name, why });
             continue;
         };
-        apart_from_files(&used, prefix, &mut names);
-        for depth in 1..=names.len() {
-            dirs.insert(format!("{prefix}{}", names[..depth].join("/")).to_lowercase());
-        }
-        names.push(doc_name);
-        let name = unique_among(&mut used, &dirs, format!("{prefix}{}", names.join("/")));
         let included = if let Some(cancelled) = cancelled {
             zip.add_verified_file(
                 &name,
