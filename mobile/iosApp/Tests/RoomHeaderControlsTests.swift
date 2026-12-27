@@ -54,6 +54,25 @@ final class RoomHeaderControlsTests: XCTestCase {
         }
     }
 
+    func testHeroHeadingIncludesTheSuppliedStarLabelOnlyWhenPresent() throws {
+        AccessibilityTree.turnOn()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for (star, expected) in [("", "Post letter"), ("Star", "Post letter, Star"), ("Favori", "Post letter, Favori")] {
+            let hero = Centraid_Core_V1_RoomHero.with {
+                $0.title = "Post letter"
+                $0.starred = star
+            }
+            let window = UIWindow(windowScene: scene)
+            defer { window.isHidden = true }
+            window.rootViewController = UIHostingController(rootView: RoomHeroBlock(hero: hero, onTap: { _ in }))
+            window.makeKeyAndVisible()
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            let heading = try XCTUnwrap(AccessibilityTree.first(in: window) { $0.accessibilityTraits.contains(.header) })
+            XCTAssertEqual(heading.accessibilityLabel, expected)
+        }
+    }
+
     func testRoomHeaderMenuKeyUsesTheHeaderTarget() {
         let key = Centraid_Core_V1_RoomKey.with { key in
             key.selectorID = "calendar-options"

@@ -522,9 +522,9 @@ struct RoomHeroBlock: View {
                     .multilineTextAlignment(hero.leading || hero.carded ? .leading : .center)
                     .alignFirstLineCenter()
                     .accessibilityAddTraits(.isHeader)
+                    .accessibilityLabel(hero.starred.isEmpty ? hero.title : "\(hero.title), \(hero.starred)")
                 if !hero.starred.isEmpty {
                     CentraidIconView(iconKey: "Star", tint: accent.text, size: 18, solid: true)
-                        .accessibilityLabel(hero.starred)
                 }
             }
             ForEach(Array(heroLines.enumerated()), id: \.offset) { _, line in
