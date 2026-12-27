@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use centraid_api_proto::core_v1::RoomMenuItem;
 use centraid_domain::action::{MAX_TARGETS, Target};
 use centraid_domain::catalogue::ACTIONS;
 
@@ -176,6 +177,13 @@ impl Sel {
         }
         self.handlers.insert(id.clone(), handler);
         id
+    }
+
+    pub(super) fn retire_menu_items(&mut self, items: &[RoomMenuItem]) {
+        for item in items {
+            self.handlers.remove(&item.selector_id);
+            self.retire_menu_items(&item.submenu);
+        }
     }
 
     /// Claim the selector of `section`'s next page. Every page has its own, so a tap that arrives

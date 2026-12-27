@@ -11,6 +11,40 @@ use super::promise_support::{
 
 const FAILED: &str = "Couldn’t load the rest. Try again.";
 
+#[test]
+fn late_sort_and_filter_taps_do_not_drop_a_selection_from_a_later_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "stale-sort");
+    let docs: Vec<_> = (0..52)
+        .map(|i| {
+            let name = format!("Page {i:03}.txt");
+            command(
+                &handle,
+                "document.create_text",
+                json!({"title":name,"body_text":"A","media_type":"text/plain"}),
+                &name,
+            )["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let list = open(&handle, "docs");
+    let sorted = last(send(&handle, &list, tap("sort/name-az")));
+    let mut view = last(send(&handle, &sorted, tap("filter/select")));
+    let more = next_page(&view).expect("a second page");
+    view = last(send(&handle, &view, tap(&more)));
+    for id in [&docs[0], &docs[51]] {
+        view = last(send(&handle, &view, tap(&format!("doc/{id}"))));
+    }
+    for stale in ["sort/name-za", "type/pdf", "filter/clear"] {
+        let answer = send(&handle, &list, tap(stale));
+        assert!(answer.shown.is_empty(), "{stale}");
+    }
+    view = last(send(&handle, &view, tap(&format!("doc/{}", docs[25]))));
+    assert_eq!(view.room.unwrap().selection.unwrap().count, 3);
+}
+
 pub fn next_page(shown: &wire::RoomShown) -> Option<String> {
     let Some(wire::room::State::Ready(ready)) = &shown.room.as_ref()?.state else {
         return None;

@@ -398,13 +398,22 @@ impl Frame {
         filters: Vec<wire::RoomMenuSection>,
         ui: &Ui,
     ) -> Self {
+        let searching = !ui.search_term().trim().is_empty();
+        if ui.selecting() || searching {
+            for section in menu.sections.iter().chain(&filters) {
+                sel.retire_menu_items(&section.items);
+            }
+            if ui.selecting() {
+                return self;
+            }
+        }
         let select = super::blocks::menu_item(
             sel,
             "filter/select",
             &crate::strings::shared::menu_select(crate::strings::Locale::En),
             Handler::SelectMode(true),
         );
-        if !ui.search_term().trim().is_empty() {
+        if searching {
             // Search spans the app. Keep selection available and restore the list controls on close.
             menu.sections = vec![super::blocks::menu_section("", vec![select])];
             let header = self.header();
