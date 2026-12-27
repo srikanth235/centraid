@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomCalendarDay
@@ -30,6 +32,8 @@ import centraid.core.v1.RoomCategoryGrid
 import centraid.core.v1.RoomCategoryTile
 import centraid.core.v1.RoomDocCard
 import centraid.core.v1.RoomDocCards
+import centraid.core.v1.RoomFact
+import centraid.core.v1.RoomFacts
 import centraid.core.v1.RoomGlyph
 import centraid.core.v1.RoomHealthMetric
 import centraid.core.v1.RoomHealthMetrics
@@ -42,11 +46,15 @@ import centraid.core.v1.RoomPhotoShelves
 import centraid.core.v1.RoomPhotoTile
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSwipe
+import centraid.core.v1.RoomThumb
 import centraid.core.v1.RoomWidget
 import centraid.core.v1.RoomWidgetRow
 import centraid.core.v1.RoomWidgetSize
 import centraid.core.v1.RoomWidgetState
 import centraid.core.v1.RoomWidgets
+import org.centraid.android.kit.HeaderAddKey
+import org.centraid.android.kit.InkButton
+import org.centraid.android.kit.KitPillButton
 import org.centraid.android.kit.Surface
 import org.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
@@ -90,32 +98,54 @@ class RoomCardPressTest {
         }
     }
 
-    private fun sample(bounds: Rect): List<List<Int>> = rule.runOnIdle {
+    private fun sample(bounds: Rect): Map<String, List<Int>> = rule.runOnIdle {
         view.draw(Canvas(frame))
+        // Sample small areas so an unchanged glyph pixel cannot hide the tint behind it.
+        fun pixels(x: Int, y: Int, radius: Int = 2): List<Int> {
+            val size = radius * 2 + 1
+            val colors = IntArray(size * size)
+            frame.getPixels(colors, 0, size, x - radius, y - radius, size, size)
+            return colors.toList()
+        }
         val left = bounds.left.toInt()
-        val right = bounds.right.toInt()
-        val middle = bounds.center.y.toInt()
-        val columns = listOf(left + 4, left + 44, bounds.center.x.toInt(), right - 4)
-        columns.map { x -> (-6..6).map { dy -> frame.getPixel(x, middle + dy) } } +
-            listOf(listOf(frame.getPixel(left + 1, bounds.top.toInt() + 1)))
+        val top = bounds.top.toInt()
+        val x = bounds.center.x.toInt()
+        val y = bounds.center.y.toInt()
+        mapOf(
+            "leading edge" to pixels(left + 4, y),
+            "mark" to pixels(left + 44, y, 6),
+            "middle" to pixels(x, y, 6),
+            "trailing edge" to pixels(bounds.right.toInt() - 4, y),
+            "top edge" to pixels(x, top + 4),
+            "bottom edge" to pixels(x, bounds.bottom.toInt() - 4),
+            "corner" to pixels(left + 1, top + 1, 0),
+        )
     }
 
     private fun quickTaps(id: String, tag: String = id, rounded: Boolean = true) {
         val node = rule.onNodeWithTag(tag).assertIsDisplayed()
         val bounds = node.fetchSemanticsNode().boundsInRoot
         val idle = sample(bounds)
-        for (leading in listOf(true, false)) {
+        for (position in listOf("start", "center", "end")) {
             node.performTouchInput {
                 val edge = 4.dp.toPx()
-                click(Offset(if (leading) edge else width - edge, centerY))
+                val x = when (position) {
+                    "start" -> edge
+                    "end" -> width - edge
+                    else -> centerX
+                }
+                click(Offset(x, centerY))
             }
             rule.mainClock.advanceTimeByFrame()
             val pressed = sample(bounds)
-            val label = "$id from " + if (leading) "start" else "end"
-            listOf("leading edge", "mark", "middle", "trailing edge").forEachIndexed { index, region ->
-                assertNotEquals("$label, $region", idle[index], pressed[index])
+            val label = "$id from $position"
+            for ((region, before) in idle) {
+                if (region == "corner") {
+                    if (rounded) assertEquals("$label, outside rounded corner", before, pressed[region])
+                } else {
+                    assertNotEquals("$label, $region", before, pressed[region])
+                }
             }
-            if (rounded) assertEquals("$label, outside rounded corner", idle.last(), pressed.last())
             rule.mainClock.advanceTimeBy(200)
             assertEquals("$label, release", idle, sample(bounds))
             assertEquals("$label, dispatched action", listOf(id), taps)
@@ -204,11 +234,50 @@ class RoomCardPressTest {
     }
 
     @Test
-    fun aLibraryTileShowsThePressWithoutStartingSelection() {
-        val section = RoomPhotoSection(tiles = listOf(RoomPhotoTile(selector_id = "photo")))
-        val grid = RoomPhotoGrid(library = true, sections = listOf(section))
+    fun openFactsIncludeTheLabelAndGuttersButKeepRevealAndCopyIndependent() {
+        val fact = RoomFact(
+            label = "Account", value_ = "Example", sealed_ = true,
+            open_selector_id = "open", reveal_selector_id = "reveal", copy_selector_id = "copy",
+        )
         inBothThemes(
-            content = { PhotoGridCanvas(grid, taps::add, onChange = {}, onCanvas = {}) },
+            content = { RoomFactsBlock(RoomFacts(inline_ = true, facts = listOf(fact)), taps::add) },
+            check = {
+                quickTaps("open", tag = "block-facts")
+                rule.onNodeWithText("Account", useUnmergedTree = true).performTouchInput { click() }
+                rule.onNodeWithTag("reveal").performTouchInput { click() }
+                rule.onNodeWithTag("copy").performTouchInput { click() }
+                rule.mainClock.advanceTimeBy(200)
+                assertEquals(listOf("open", "reveal", "copy"), taps)
+                taps.clear()
+            },
+        )
+    }
+
+    @Test
+    fun filledButtonsShowFeedbackOverTheirOwnBackgrounds() {
+        inBothThemes(
+            content = {
+                InkButton(label = "Continue", testTag = "continue") { taps += "continue" }
+                Box(Modifier.testTag("allow-bounds")) {
+                    KitPillButton(label = "Allow", onPress = { taps += "allow" })
+                }
+                HeaderAddKey(iconKey = "Plus", label = "Add", testTag = "add") { taps += "add" }
+            },
+            check = {
+                quickTaps("continue")
+                quickTaps("allow", tag = "allow-bounds")
+                quickTaps("add")
+            },
+        )
+    }
+
+    @Test
+    fun aLibraryTileShowsThePressWithoutStartingSelection() {
+        val tile = RoomPhotoTile(selector_id = "photo", thumb = RoomThumb(ref = "photo-7"))
+        val section = RoomPhotoSection(tiles = listOf(tile))
+        val grid = RoomPhotoGrid(library = true, select_selector_id = "library/pick", sections = listOf(section))
+        inBothThemes(
+            content = { PhotoGridCanvas(grid, taps::add, onChange = {}, onCanvas = { taps += it.selector_id }) },
             check = { quickTaps("photo", rounded = false) },
         )
     }
