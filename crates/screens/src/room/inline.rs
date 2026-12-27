@@ -64,6 +64,11 @@ impl Editor {
         self.active.is_some()
     }
 
+    pub(super) fn refused(&self) -> bool {
+        self.current()
+            .is_some_and(|field| field.phase == Phase::Refused)
+    }
+
     pub(super) fn initial_revision(&self) -> Option<i64> {
         self.current().map(|field| field.token)
     }

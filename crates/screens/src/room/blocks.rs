@@ -317,13 +317,13 @@ pub fn hero(title: &str) -> Hero {
 impl Hero {
     #[must_use]
     pub(super) fn title_edit(mut self, edit: wire::RoomInlineText) -> Self {
-        self.0.title_edit = Some(edit);
+        self.0.title_edit = Some(Box::new(edit));
         self
     }
 
     #[must_use]
     pub(super) fn body_edit(mut self, edit: wire::RoomInlineText) -> Self {
-        self.0.body_edit = Some(edit);
+        self.0.body_edit = Some(Box::new(edit));
         self
     }
 

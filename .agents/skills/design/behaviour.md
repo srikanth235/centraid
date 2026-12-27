@@ -40,7 +40,7 @@ Draw tappable values darker and bolder than plain facts, without underlines or p
 | One value such as a title, due date, list, priority or category | A title becomes a text field. Other values open a picker. | Finish or leave to apply one change with one Undo. Closing a picker without choosing changes nothing. |
 | Values that must agree, such as a repeat, event times, an amount and its splits, or health figures | Open the existing form at that field. | Save applies the whole change with one Undo. Cancel changes nothing. |
 
-On Reminders, tap the title or notes on a saved page to type. Add notes opens the same editor at the end of the card. Save pending words before another change. Use the returned revision for the next write. Done, Back and tapping away save a title. A blank title reverts to the previous title. Dates and tags typed in a saved title stay plain text. Allow one add row, such as “Add notes” or “Add memo”, last in the card. Use the same controls across apps.
+On Reminders, tap the title or notes on a saved page to type. Add notes opens the same editor at the end of the card. Save pending words before another change. After a refusal, Back asks whether to discard the draft. Keeping it leaves the words in place. When Back saves a title, show Undo on the page it returns to. Use the returned revision for the next write. Done, Back and tapping away save a title. A blank title reverts to the previous title. Dates and tags typed in a saved title stay plain text. Allow one add row, such as “Add notes” or “Add memo”, last in the card. Use the same controls across apps.
 
 ## What needs confirmation?
 

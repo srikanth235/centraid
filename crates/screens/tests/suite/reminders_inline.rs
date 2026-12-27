@@ -8,7 +8,7 @@ use centraid_domain::apps::{
 use centraid_domain::read::Args;
 use serde_json::json;
 
-use crate::promise_support::{command, last, open, push, read, send, tap, text_change};
+use crate::promise_support::{command, last, open, push, read, rendered, send, tap, text_change};
 use crate::room_support::{background, change_moment, key_of, status_of};
 
 struct Page {
@@ -103,7 +103,7 @@ fn fact<'a>(page: &'a RoomShown, label: &str) -> &'a wire::RoomFact {
 fn notes(page: &RoomShown) -> &wire::RoomInlineText {
     hero(page)
         .body_edit
-        .as_ref()
+        .as_deref()
         .or_else(|| fact(page, "Add notes").edit.as_ref())
         .expect("notes")
 }
@@ -251,15 +251,16 @@ fn a_refused_autosave_keeps_the_draft_on_retry_back_and_dismiss() {
     let save = notes(&current).autosave.as_ref().expect("retry");
     assert_eq!(save.phase, Phase::Refused as i32);
     assert_eq!(save.reload_label, "Try again");
-    let retry = tap(&save.reload_selector_id);
-    for event in [
-        retry,
+    current = p.send(&current, tap(&save.reload_selector_id));
+    assert!(status_of(&current).expect("refusal").refused);
+    for leave in [
         tap("back"),
         wire::room_event::Kind::Dismissed(wire::RoomDismissed {}),
     ] {
-        current = p.send(&current, event);
+        let question = p.send(&current, leave);
+        assert!(rendered(&question).contains("Discard changes?"));
+        current = p.send(&question, tap("confirm/no"));
         assert_eq!(current.instance, p.shown.instance);
-        assert!(status_of(&current).expect("refusal").refused);
         assert_eq!(value(notes(&current)).value, "Keep my draft");
         assert_eq!(
             notes(&current).autosave.as_ref().expect("status").phase,
@@ -267,6 +268,11 @@ fn a_refused_autosave_keeps_the_draft_on_retry_back_and_dismiss() {
         );
         assert_eq!(p.task().description.as_deref(), Some("Newer words"));
     }
+    let question = p.send(&current, tap("back"));
+    let list = p.send(&question, tap("confirm/yes"));
+    assert_eq!(key_of(&list), "reminders/inbox");
+    assert_eq!(p.task().description.as_deref(), Some("Newer words"));
+    assert_eq!(p.revision(), 1);
 }
 
 #[test]
@@ -398,4 +404,44 @@ fn an_imported_note_longer_than_the_form_limit_keeps_its_tail_on_first_edit() {
     let typed = p.type_in(&page, control, 1, &changed);
     p.send(&typed, tap(&control.autosave_selector_id));
     assert_eq!(p.task().description, Some(changed));
+}
+
+#[test]
+fn back_commits_the_title_and_carries_one_undo_to_the_list() {
+    let p = Page::new();
+    let title = hero(&p.shown).title_edit.as_ref().expect("title");
+    let typed = p.type_in(&p.shown, title, 1, "Canvas");
+    let returned = p.send(&typed, tap("back"));
+    assert_eq!(key_of(&returned), "reminders/inbox");
+    assert_eq!(p.task().title, "Canvas");
+    assert_eq!(
+        status_of(&returned)
+            .expect("title saved")
+            .action_selector_id,
+        "status/undo"
+    );
+    p.send(&returned, tap("status/undo"));
+    assert_eq!(p.task().title, "Paint");
+    assert_eq!(p.revision(), 2);
+}
+
+#[test]
+fn undo_of_an_earlier_change_must_not_revert_the_title_flushed_by_that_tap() {
+    let p = Page::new();
+    let changed = last(change_moment(
+        &p.h,
+        p.shown.instance,
+        &fact(&p.shown, "Due").open_selector_id,
+        "2027-04-09",
+    ));
+    let title = hero(&changed).title_edit.as_ref().expect("title");
+    let typed = p.type_in(&changed, title, 1, "Canvas");
+    assert_eq!(
+        status_of(&typed)
+            .expect("previous date Undo")
+            .action_selector_id,
+        "status/undo"
+    );
+    send(&p.h, &typed, tap("status/undo"));
+    assert_eq!(p.task().title, "Canvas");
 }

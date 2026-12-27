@@ -76,8 +76,8 @@ fn an_empty_editable_value_and_a_refused_draft_stay_distinct_from_links() {
         ..Default::default()
     }));
     roundtrip(&core::RoomHero {
-        title_edit: Some(title),
-        body_edit: Some(words),
+        title_edit: Some(Box::new(title)),
+        body_edit: Some(Box::new(words)),
         ..Default::default()
     });
 }

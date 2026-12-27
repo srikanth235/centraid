@@ -761,11 +761,30 @@ impl Rooms {
         };
         let then = {
             let entry = &mut self.stacks.get_mut(&tab).expect("located")[at];
-            if leaves_inline(entry, event) && !finish_inline(entry, door)? {
+            let leaving = leaves_inline(entry, event);
+            // The Undo already on screen predates a write caused by losing focus.
+            // Never let that same tap undo the just-finished title.
+            if leaving && entry.ui.inline.refused() && requests_back(entry, event) {
+                // An unchanged retry after a conflict can never succeed. The draft remains
+                // available until the member explicitly discards it.
+                entry.asking = Some(Asking::Discard(Handler::Back));
+                Then::Rebuild
+            } else if leaving
+                && (!finish_inline(entry, door)?
+                    || (undo_tap && door.undo_generation() != undo_generation))
+            {
                 Then::Rebuild
             } else {
+                let saved = (leaving && door.undo_generation() != undo_generation)
+                    .then(|| entry.status.clone())
+                    .flatten();
                 let updated = after_inline(entry, event);
-                handle(entry, updated.as_ref().unwrap_or(event), door)
+                let then = handle(entry, updated.as_ref().unwrap_or(event), door);
+                // Back normally clears a prior receipt. This one belongs to Back itself.
+                if matches!(then, Then::Go(Nav::Pop)) && entry.status.is_none() {
+                    entry.status = saved;
+                }
+                then
             }
         };
         let next_undo_generation = door.undo_generation();
@@ -1696,8 +1715,16 @@ fn queue_boundary_effect(entry: &mut Entry, kind: wire::shell_effect::Kind) {
     });
 }
 
+fn requests_back(entry: &Entry, event: &wire::RoomEvent) -> bool {
+    match event.kind.as_ref() {
+        Some(E::Dismissed(_)) => true,
+        Some(E::Tap(tap)) => matches!(entry.handlers.get(&tap.selector_id), Some(Handler::Back)),
+        _ => false,
+    }
+}
+
 fn leaves_inline(entry: &Entry, event: &wire::RoomEvent) -> bool {
-    if !entry.ui.inline.active() {
+    if !entry.ui.inline.active() || entry.asking.is_some() {
         return false;
     }
     let selector = match &event.kind {
