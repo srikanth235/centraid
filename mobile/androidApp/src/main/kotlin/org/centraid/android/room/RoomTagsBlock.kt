@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -66,8 +67,10 @@ import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.kitBorderedCard
 import org.centraid.design.CentraidGeometry
 
+private val TagTarget = 48.dp
+private val TagEdge = (TagTarget - CentraidGeometry.TARGET_MIN_COARSE.dp) / 2
+
 /** An item's tags as chips, then a dashed "Add a tag" chip, wrapping onto as many lines as they need. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RoomTagsBlock(
     tags: RoomTags,
@@ -155,9 +158,11 @@ private fun TagChipRow(tags: RoomTags, onTap: (String) -> Unit, onChange: (RoomC
             val edge = Surface.border
             Row(
                 Modifier
-                    .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
+                    .sizeIn(minWidth = TagTarget, minHeight = TagTarget)
                     .clip(shape)
                     .clickable(enabled = add.enabled, role = Role.Button) { onTap(add.selector_id) }
+                    .testTag(add.selector_id)
+                    .padding(vertical = TagEdge)
                     .drawBehind {
                         val stroke = 1.dp.toPx()
                         drawRoundRect(
@@ -168,8 +173,7 @@ private fun TagChipRow(tags: RoomTags, onTap: (String) -> Unit, onChange: (RoomC
                             style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
                         )
                     }
-                    .padding(horizontal = 8.dp)
-                    .testTag(add.selector_id),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -184,46 +188,51 @@ private fun TagChipRow(tags: RoomTags, onTap: (String) -> Unit, onChange: (RoomC
 internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit, onCard: Boolean = false) {
     val shape = RoundedCornerShape((CentraidGeometry.TARGET_MIN_COARSE / 2).dp)
     val removable = chip.remove_selector_id.isNotEmpty()
-    Row(
-        Modifier
-            .heightIn(min = 32.dp)
-            .then(if (onCard) Modifier.clip(shape).background(Surface.fill) else Modifier.kitBorderedCard(shape)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
+    // Keep the familiar pill height while reserving independent Android touch targets.
+    val actionable = removable || chip.selector_id.isNotEmpty()
+    Box(Modifier.clip(shape)) {
+        Box(
             Modifier
-                .weight(1f, fill = false)
-                .then(
-                    if (chip.selector_id.isEmpty()) {
-                        Modifier
-                    } else {
-                        Modifier
-                            .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
-                            .clickable(role = Role.Button) { onTap(chip.selector_id) }
-                            .testTag(chip.selector_id)
-                    },
-                )
-                .padding(start = 8.dp, end = if (removable) 0.dp else 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (chip.icon.isNotEmpty()) CentraidIcon(chip.icon, tint = Surface.meta, size = 12.dp)
-            Text(
-                chip.label,
-                style = kitTextStyle(KitType.Meta),
-                color = if (chip.icon.isEmpty()) Surface.ink else Surface.meta,
-            )
-        }
-        if (removable) {
-            Box(
+                .matchParentSize()
+                .padding(vertical = if (actionable) TagEdge else 0.dp)
+                .then(if (onCard) Modifier.clip(shape).background(Surface.fill) else Modifier.kitBorderedCard(shape)),
+        )
+        Row(Modifier.heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
                 Modifier
-                    .size(width = 24.dp, height = CentraidGeometry.TARGET_MIN_COARSE.dp)
-                    .clickable(role = Role.Button) { onTap(chip.remove_selector_id) }
-                    .semantics { contentDescription = KitWords.removeChip(chip.label) }
-                    .testTag(chip.remove_selector_id),
-                contentAlignment = Alignment.Center,
+                    .weight(1f, fill = false)
+                    .then(
+                        if (chip.selector_id.isEmpty()) {
+                            Modifier
+                        } else {
+                            Modifier
+                                .sizeIn(minWidth = TagTarget, minHeight = TagTarget)
+                                .clickable(role = Role.Button) { onTap(chip.selector_id) }
+                                .testTag(chip.selector_id)
+                        },
+                    )
+                    .padding(start = 8.dp, end = if (removable) 0.dp else 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
             ) {
-                CentraidIcon("X", tint = Surface.meta, size = 10.dp)
+                if (chip.icon.isNotEmpty()) CentraidIcon(chip.icon, tint = Surface.meta, size = 12.dp)
+                Text(
+                    chip.label,
+                    style = kitTextStyle(KitType.Meta),
+                    color = if (chip.icon.isEmpty()) Surface.ink else Surface.meta,
+                )
+            }
+            if (removable) {
+                Box(
+                    Modifier
+                        .size(TagTarget)
+                        .clickable(role = Role.Button) { onTap(chip.remove_selector_id) }
+                        .semantics { contentDescription = KitWords.removeChip(chip.label) }
+                        .testTag(chip.remove_selector_id),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CentraidIcon("X", tint = Surface.meta, size = 12.dp)
+                }
             }
         }
     }

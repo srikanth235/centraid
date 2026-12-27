@@ -100,16 +100,13 @@ struct RoomTagChip: View {
             if comesOff {
                 Button { onTap(chip.removeSelectorID) } label: {
                     CentraidIconView(iconKey: "X", tint: Surface.meta, size: 10)
-                        .frame(width: 24)
-                        .padding(.trailing, 4)
-                        .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                        .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
                 .accessibilityLabel(KitWords.removeChip(label: chip.label))
                 .accessibilityIdentifier(chip.removeSelectorID)
-                .padding(.trailing, -4)
             }
         }
         .background {

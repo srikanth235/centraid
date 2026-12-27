@@ -288,6 +288,32 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertEqual(sent, [edit.finishSelectorID])
     }
 
+    func testTagWordsAndRemovalHaveSeparateFullSizeTargets() throws {
+        AccessibilityTree.turnOn()
+        let chip = Centraid_Core_V1_RoomChip.with {
+            $0.label = "A"
+            $0.selectorID = "tag/open"
+            $0.removeSelectorID = "tag/remove"
+        }
+        for rtl in [false, true] {
+            var taps = [String]()
+            let window = try host(
+                RoomTagChip(chip: chip, onTap: { taps.append($0) })
+                    .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
+            )
+            defer { window.isHidden = true }
+            let word = try drawn { AccessibilityTree.element(chip.selectorID, in: window) }
+            let remove = try drawn { AccessibilityTree.element(chip.removeSelectorID, in: window) }
+            for item in [word, remove] {
+                XCTAssertGreaterThanOrEqual(item.accessibilityFrame.width, 43.9)
+                XCTAssertGreaterThanOrEqual(item.accessibilityFrame.height, 43.9)
+                XCTAssertTrue(item.accessibilityActivate())
+            }
+            XCTAssertEqual(taps, [chip.selectorID, chip.removeSelectorID])
+            XCTAssertLessThanOrEqual(word.accessibilityFrame.intersection(remove.accessibilityFrame).width, 0.1)
+        }
+    }
+
     func testFactActionsAreFullHeightButtonsButCommunicationsRemainLinks() throws {
         AccessibilityTree.turnOn()
         for inline in [true, false] {
