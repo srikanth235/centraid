@@ -978,6 +978,7 @@ private struct PhotoViewerView: View {
     @State private var dismissDrag: CGFloat = 0
     @State private var chromeHidden = false
     @State private var video: PhotoVideoModel?
+    @State private var videoPlaying = false
 
     @State private var slideshowPaused = false
     @State private var slideshowHeld = false
@@ -1106,6 +1107,7 @@ private struct PhotoViewerView: View {
     private func releaseVideo() {
         video?.teardown()
         video = nil
+        videoPlaying = false
     }
 
     private func mediaStage(in size: CGSize) -> some View {
@@ -1126,6 +1128,8 @@ private struct PhotoViewerView: View {
                 if isVideo { Color.black } else { Surface.fill }
                 if let video {
                     PhotoVideoSurface(player: video.player)
+                        // Refresh the central Play key on state changes without tracking every playback tick.
+                        .onReceive(video.$playing) { videoPlaying = $0 }
                 } else if let imageLocation {
                     ContentImage(
                         path: imageLocation.path,
@@ -1143,7 +1147,7 @@ private struct PhotoViewerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
             .contentShape(Rectangle())
-            .accessibilityLabel(alt.isEmpty ? KitWords.PHOTO_KIND_PHOTO : alt)
+            .accessibilityLabel(alt.isEmpty ? (isVideo ? KitWords.PHOTO_KIND_VIDEO : KitWords.PHOTO_KIND_PHOTO) : alt)
             .accessibilityValue(position)
             .accessibilityIdentifier("viewer/media")
             .accessibilityActions {
@@ -1219,7 +1223,7 @@ private struct PhotoViewerView: View {
                         }
                     }
             )
-            if let video, !video.playing {
+            if let video, !videoPlaying {
                 playKey("photo-video-play") { video.toggle() }
             } else if viewer.slideshow, slideshowHeld {
                 playKey("photo-slideshow-play") { slideshowHeld = false }
