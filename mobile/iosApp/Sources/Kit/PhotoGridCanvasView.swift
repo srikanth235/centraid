@@ -372,6 +372,7 @@ struct PhotoGridCanvasView: View {
     @State private var pagedFor = ""
     @State private var returning = false
     @State private var indicator = PhotoIndicatorModel()
+    @State private var needsScrubber = false
     @State private var places = PhotoTilePlaces()
     @State private var run: PhotoRunDrag?
     @State private var runDeclined = false
@@ -571,6 +572,11 @@ struct PhotoGridCanvasView: View {
             )
             if scrollState?.away != away { scrollState?.away = away }
         }
+        .onGeometryChange(for: Bool.self) { [window, headerInset] content in
+            window.needsScrubber(contentHeight: content.size.height, viewport: height - headerInset)
+        } action: { needed in
+            needsScrubber = needed
+        }
         .onGeometryChange(for: Bool.self) { [headerInset] content in
             content.frame(in: .named("photo-scroll")).minY < headerInset - 1
         } action: { under in
@@ -618,7 +624,7 @@ struct PhotoGridCanvasView: View {
                     .background { if grid.selecting { PhotoPlaceView.Ground(places: places) } }
                     .modifier(PhotoFootEdge(library: grid.library))
 
-                    if grid.library, grid.hasScrubber, !grid.selecting {
+                    if grid.library, grid.hasScrubber, !grid.selecting, needsScrubber {
                         PhotoScrollIndicator(
                             model: indicator,
                             total: window.total,

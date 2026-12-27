@@ -69,6 +69,10 @@ struct PhotoGridWindow: Equatable, Sendable {
         uniform ? max(0, CGFloat(lineCount - rows.count) * pitch - trailingHeight) : 0
     }
 
+    func needsScrubber(contentHeight: CGFloat, viewport: CGFloat) -> Bool {
+        loaded.count < total || contentHeight > viewport
+    }
+
     func row(containing index: Int) -> Row? {
         guard loaded.contains(index) else { return nil }
         return rows[rowForTile[index - loaded.lowerBound]]

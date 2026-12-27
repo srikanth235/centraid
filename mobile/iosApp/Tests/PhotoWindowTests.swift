@@ -24,6 +24,15 @@ final class PhotoWindowTests: XCTestCase {
         )
     }
 
+    func testScrubberLeavesTheLastColumnFreeWhenTheLibraryFits() {
+        let small = window(0..<8, total: 8, windowed: false)
+        XCTAssertFalse(small.needsScrubber(contentHeight: 200, viewport: 700))
+        XCTAssertFalse(small.needsScrubber(contentHeight: 200, viewport: 200))
+        XCTAssertTrue(small.needsScrubber(contentHeight: 200, viewport: 199))
+        let partial = window(999..<1_007, zoom: .months)
+        XCTAssertTrue(partial.needsScrubber(contentHeight: 200, viewport: 700))
+    }
+
     func testAnOldestJumpDoesNotSettleOnTheFirstLoadedPhoto() {
         let newest = window(3_951..<4_151)
         let request = newest.scrub(to: 0)

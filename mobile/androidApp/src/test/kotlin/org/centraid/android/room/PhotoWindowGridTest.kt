@@ -41,6 +41,24 @@ class PhotoWindowGridTest {
     private var zoom by mutableStateOf(RoomPhotoZoom.ROOM_PHOTO_ZOOM_ALL)
 
     @Test
+    fun aLibraryThatFitsLeavesTheLastColumnTappable() {
+        var opened = ""
+        showLibrary(total = 8) { opened = it }
+        rule.onNodeWithTag("photo-scrubber").assertDoesNotExist()
+        rule.onNodeWithTag("tile/4").performTouchInput { click(Offset(width - 8f, center.y)) }
+        rule.runOnIdle {
+            assertEquals("tile/4", opened)
+            assertTrue(requests.isEmpty())
+        }
+    }
+
+    @Test
+    fun aFullyLoadedLibraryStillHasAScrubberWhenItScrolls() {
+        showLibrary(total = 100)
+        rule.onNodeWithTag("photo-scrubber").assertIsDisplayed()
+    }
+
+    @Test
     fun aFarScrubShowsTheRequestedPhotoThenReachesBothEndsOfTheLibrary() {
         showLibrary()
         val bar = rule.onNodeWithTag("photo-scrubber")
@@ -121,8 +139,7 @@ class PhotoWindowGridTest {
         rule.runOnIdle { assertTrue(requests.isEmpty()) }
     }
 
-    private fun showLibrary() {
-        val total = 4_151
+    private fun showLibrary(total: Int = 4_151, onTap: (String) -> Unit = {}) {
         rule.setContent {
             val end = minOf(newer + 200, total)
             val sections = (end - 1 downTo newer).groupBy { it / 25 }.map { (month, ids) ->
@@ -146,7 +163,7 @@ class PhotoWindowGridTest {
                 ready = RoomReady(blocks = listOf(RoomBlock(photo_grid = grid))),
             )
             CentraidTheme(dark = false) {
-                RoomView(room, onTap = {}, onChange = {}, onCanvas = { it.photo_scrub?.let(requests::add) })
+                RoomView(room, onTap = onTap, onChange = {}, onCanvas = { it.photo_scrub?.let(requests::add) })
             }
         }
     }

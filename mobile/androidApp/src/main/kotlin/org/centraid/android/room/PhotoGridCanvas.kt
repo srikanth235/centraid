@@ -694,6 +694,7 @@ private fun LibraryScrollIndicator(
     onDragging: (Boolean) -> Unit,
     onPosition: (Int) -> Unit,
 ) {
+    if (window.loaded >= window.total && !state.canScrollForward && !state.canScrollBackward) return
     val shown by remember(state, window) {
         derivedStateOf {
             val info = state.layoutInfo.visibleItemsInfo
