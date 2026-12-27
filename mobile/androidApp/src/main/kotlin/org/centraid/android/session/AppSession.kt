@@ -140,11 +140,7 @@ internal object AppSession {
 
         suspend fun environment() = AppSession.environment(context, screens)
 
-        suspend fun drainShareInbox() {
-            ShareInboxWriter.drainPending(ShareInboxWriter.inboxDir(context)) { inbox ->
-                rooms.drainShareIn(inbox.absolutePath)
-            }
-        }
+        fun drainShareInbox() = rooms.requestShareInboxDrain(ShareInboxWriter.inboxDir(context))
 
         suspend fun refreshWidgets(refreshNotifications: Boolean) {
             val owner = if (refreshNotifications) {

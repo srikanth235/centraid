@@ -35,6 +35,7 @@ import centraid.core.v1.ShareInRequest
 import centraid.core.v1.ShareInResponse
 import org.centraid.android.kit.EffectReason
 import org.centraid.android.session.RoomShellEffectPerformer
+import org.centraid.android.share.ShareInboxWriter
 import org.centraid.core.CentraidCore
 import org.centraid.core.CoreOutcome
 import org.centraid.core.ShellEffectAnswers
@@ -455,7 +456,22 @@ internal class RoomClient internal constructor(
         applyAct(outcome, asker = null)
     }
 
-    suspend fun drainShareIn(inboxDir: String): CoreOutcome<ShareInResponse> =
+    private var shareInboxReady = false
+    private var pendingShareInbox: File? = null
+
+    fun requestShareInboxDrain(inbox: File) {
+        synchronized(secureCacheLock) {
+            if (!shareInboxReady) {
+                pendingShareInbox = inbox
+                return
+            }
+        }
+        scope.launch {
+            ShareInboxWriter.drainPending(inbox) { drainShareIn(it.absolutePath) }
+        }
+    }
+
+    private suspend fun drainShareIn(inboxDir: String): CoreOutcome<ShareInResponse> =
         when (
             val outcome = callCore(
                 Envelope(
@@ -724,6 +740,15 @@ internal class RoomClient internal constructor(
                 maskCachedSecureTab(selectedTab.value)
             }
             byTab.value = byTab.value + (tab to if (inactiveSecureReload) maskedSecureSnapshot(shown) else shown)
+            if (shown.room?.key == "welcome") {
+                shareInboxReady = false
+            } else if (shown.room?.kind == RoomKind.ROOM_KIND_HOME) {
+                shareInboxReady = shown.room?.ready != null
+                if (shareInboxReady) pendingShareInbox?.let { inbox ->
+                    pendingShareInbox = null
+                    requestShareInboxDrain(inbox)
+                }
+            }
             if (shown.room?.secure == true) rememberSecureRevision(shown.instance, shown.revision)
             if (shown.transition != RoomTransition.ROOM_TRANSITION_RELOAD) {
                 selectedTab.value = tab

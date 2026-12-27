@@ -4,7 +4,15 @@ import centraid.core.v1.Envelope
 import centraid.core.v1.Event
 import centraid.core.v1.FollowResponse
 import centraid.core.v1.Response
+import centraid.core.v1.Room
+import centraid.core.v1.RoomKind
+import centraid.core.v1.RoomLoading
+import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomResponse
+import centraid.core.v1.RoomShown
+import centraid.core.v1.ShareInResponse
+import java.nio.file.Files
+import org.centraid.android.share.ShareInboxWriter
 import centraid.core.v1.ShellEffect
 import centraid.core.v1.ShellStoreRead
 import org.centraid.android.kit.KitWords
@@ -18,6 +26,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -27,6 +36,44 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class RoomClientNoticeTest {
+    @Test
+    fun theFirstShareWaitsForTheOpenVaultAndIsDrainedOnce() = runTest {
+        val inbox = Files.createTempDirectory("pending-share").toFile()
+        try {
+            val item = ShareInboxWriter.writeTextOrUrl(inbox, "Cold launch")
+            var calls = 0
+            var revision = 0L
+            var room = Room(key = "welcome", ready = RoomReady())
+            val client = RoomClient({ envelope ->
+                val response = if (envelope.request?.share_in != null) {
+                    calls++
+                    assertTrue(item.deleteRecursively())
+                    Response(share_in = ShareInResponse())
+                } else {
+                    val shown = RoomShown(tab = "home", instance = 1, revision = ++revision, room = room)
+                    Response(room = RoomResponse(shown = listOf(shown)))
+                }
+                CoreOutcome.Answered(Envelope(response = response))
+            }, this)
+            client.requestShareInboxDrain(inbox)
+            client.open("home")
+            runCurrent()
+            assertEquals(0, calls)
+            room = Room(key = "home", kind = RoomKind.ROOM_KIND_HOME, loading = RoomLoading())
+            client.open("home")
+            client.requestShareInboxDrain(inbox)
+            runCurrent()
+            assertEquals(0, calls)
+            room = room.copy(loading = null, ready = RoomReady())
+            client.open("home")
+            client.open("home")
+            runCurrent()
+            assertEquals(1, calls)
+        } finally {
+            inbox.deleteRecursively()
+        }
+    }
+
     @Test
     fun workThePhoneDoesByItselfIsNeverSaidOverThePage() = runTest {
         val declined = CoreOutcome.Answered(
