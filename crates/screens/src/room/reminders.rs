@@ -2911,7 +2911,7 @@ impl RoomScreen for TaskDetailRoom {
                 &words::field_title(EN),
                 MAX_TEXT,
             ));
-            let hint = words::field_notes_hint(EN);
+            let hint = shared::field_notes_hint(EN);
             let control =
                 edit.hint(&hint)
                     .words(b, "description", notes, &words::field_notes(EN), MAX_NOTES);
@@ -4773,7 +4773,7 @@ impl RoomScreen for TaskForm {
                 "",
                 MAX_NOTES,
             )
-            .hint(&words::field_notes_hint(EN))
+            .hint(&shared::field_notes_hint(EN))
             .mentions(notes_sheet)
             .build(),
             self.due_field(b),

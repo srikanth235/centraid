@@ -47,6 +47,7 @@ pub const MATCH_DAYS: i64 = 3;
 
 /// A live line, as a command reads it.
 struct Line {
+    edit_version: i64,
     account_id: String,
     amount_minor: i64,
     entered: String,
@@ -69,12 +70,13 @@ fn line(connection: &Connection, id: &str) -> Result<Option<Line>> {
                     (EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id)
                      OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id = t.id)),
                     t.original_amount_minor, t.original_currency,
-                    t.check_number, t.value_date
+                    t.check_number, t.value_date, e.edit_version
                FROM txn t JOIN entity e ON e.id = t.id
               WHERE t.id = ?1 AND e.deleted_at IS NULL",
             [id_bytes],
             |row| {
                 Ok(Line {
+                    edit_version: row.get(9)?,
                     account_id: crate::id::get_id(row, 0)?,
                     amount_minor: row.get(1)?,
                     entered: row.get(2)?,
@@ -638,9 +640,20 @@ fn ids_of(ctx: &CommandCtx<'_, '_>) -> Vec<String> {
 fn pre_categorize(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     for id in ids_of(ctx) {
-        if line(connection, &id)?.is_none() {
+        let Some(found) = line(connection, &id)? else {
             return Ok(Some(
                 "One of those transactions is no longer here.".to_owned(),
+            ));
+        };
+        // A same-payee suggestion can be accepted much later. Validate the entire
+        // chosen batch inside the transaction before filing even one payment.
+        if let Some(expected) = ctx.input.get("expected_unfiled")
+            && (found.parts != 0
+                || found.in_transfer
+                || expected.get(&id).and_then(Json::as_i64) != Some(found.edit_version))
+        {
+            return Ok(Some(
+                "It changed somewhere else since you opened it".to_owned(),
             ));
         }
     }
@@ -1403,6 +1416,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   "items": { "type": "string", "minLength": 1 }
                 },
                 "category_id": { "type": ["string", "null"], "minLength": 1 },
+                "expected_unfiled": { "type": "object", "maxProperties": 2000,
+                    "additionalProperties": { "type": "integer", "minimum": 0 } },
                 "expected_rev": { "type": "integer", "minimum": 0 }
               }
             }"#,

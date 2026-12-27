@@ -80,8 +80,8 @@ pub struct Outcome {
     pub offer: Option<Offer>,
 }
 
-/// What a message offers in the place of its Undo. Taking it up first takes back what the message
-/// tells of, so `acts` say the whole and one Undo covers all of it.
+/// A follow-up to the change just made. The actions cover only the additional
+/// items. A single Undo restores the initial change and the accepted follow-up.
 #[derive(Debug, Clone)]
 pub struct Offer {
     pub label: String,

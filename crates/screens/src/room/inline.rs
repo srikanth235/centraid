@@ -146,6 +146,52 @@ impl<'a> Edit<'a> {
         self.control(b, key, value, label, max, Kind::Words)
     }
 
+    /// A missing value is tappable. The placeholder must never become a draft.
+    pub(super) fn optional_line(
+        self,
+        b: &mut Build<'_>,
+        key: &'static str,
+        value: Option<&str>,
+        label: &str,
+        max: usize,
+    ) -> wire::RoomFact {
+        let value = value.unwrap_or_default();
+        let empty = shared::phone_value_none(EN);
+        let mut fact = super::blocks::fact(
+            label,
+            if value.is_empty() { &empty } else { value },
+            wire::RoomFactKind::Text,
+        );
+        let hint = if self.hint.is_empty() {
+            &empty
+        } else {
+            self.hint
+        };
+        fact.edit = Some(Edit { hint, ..self }.line(b, key, value, label, max));
+        fact
+    }
+
+    /// An optional paragraph stays in the same row while its editor holds focus.
+    pub(super) fn paragraph(
+        self,
+        b: &mut Build<'_>,
+        key: &'static str,
+        value: &str,
+        label: &str,
+        max: usize,
+    ) -> wire::RoomFact {
+        let empty = b.ui.inline.was_empty(key, value);
+        // An Add row occupies the whole width until focus leaves it. Saving while
+        // typing must not insert the label next to the field and move the caret.
+        let mut fact = super::blocks::fact(
+            if empty { self.hint } else { label },
+            if empty { "" } else { value },
+            wire::RoomFactKind::Text,
+        );
+        fact.edit = Some(self.words(b, key, value, label, max));
+        fact
+    }
+
     fn control(
         self,
         b: &mut Build<'_>,

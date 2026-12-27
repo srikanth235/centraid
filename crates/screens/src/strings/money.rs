@@ -1,4 +1,5 @@
 catalog! {
+    plain add_memo = ("Add memo", "Add memo");
     plain title = ("Money", "Money");
     plain tab_activity = ("Activity", "Activity");
     plain tab_spending = ("Spending", "Spending");

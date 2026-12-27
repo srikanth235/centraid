@@ -246,7 +246,7 @@ struct RestoreManyInput {
 
 /// A statement import may contain up to 20,000 lines. Undo handles those targets
 /// in bounded chunks, but keeps the whole request in the command transaction.
-const RESTORE_MANY_MAX_TARGETS: usize = 20_000;
+pub const RESTORE_MANY_MAX_TARGETS: usize = 20_000;
 const RESTORE_MANY_CHUNK: usize = 500;
 
 fn trash_roots(ctx: &CommandCtx<'_, '_>, items: &[TrashManyItem]) -> Result<Vec<String>> {

@@ -98,6 +98,7 @@ mod room_support;
 mod rooms;
 mod row_select;
 mod runtime_navigation;
+mod saved_values;
 mod search_rows;
 mod settings_export;
 mod share_items;

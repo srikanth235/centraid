@@ -2827,7 +2827,12 @@ impl RoomScreen for WorkoutDetailRoom {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let units = member_units(b.door);
         let pref = quantity_pref(units);
-        let detail = match b.run(&reads::WORKOUT_BY_ID, &Args::new().text("id", &self.id)) {
+        let id = Args::new().text("id", &self.id);
+        let revision = b
+            .run(&entity_reads::REVISION_HEAD, &id)
+            .ok()
+            .and_then(|rows| rows.rows.into_iter().next());
+        let detail = match b.run(&reads::WORKOUT_BY_ID, &id) {
             Ok(ans) => match ans.rows.into_iter().next() {
                 Some(row) => row,
                 None => return self.gone(b),
@@ -2995,7 +3000,19 @@ impl RoomScreen for WorkoutDetailRoom {
                 &[("device", device), ("store", &store)],
             )));
         }
-        if let Some(notes) = detail.notes.as_deref().filter(|s| !s.is_empty()) {
+        let notes = detail.notes.as_deref().unwrap_or_default();
+        if let Some(head) = &revision {
+            let note = super::inline::Edit::new("workout.edit", &self.id, head.seq)
+                .hint(&shared::field_notes_hint(EN))
+                .paragraph(
+                    b,
+                    "notes",
+                    notes,
+                    &words::workout_notes_label(EN),
+                    MAX_NOTES,
+                );
+            blocks_out.push(blocks::inline_facts(vec![note]));
+        } else if !notes.is_empty() {
             blocks_out.push(blocks::prose(notes));
         }
 
@@ -3023,10 +3040,7 @@ impl RoomScreen for WorkoutDetailRoom {
             blocks_out.extend(connected.around);
         }
 
-        if let Ok(rev) = b.run(
-            &entity_reads::REVISION_HEAD,
-            &Args::new().text("id", &self.id),
-        ) && let Some(head) = rev.rows.first()
+        if let Some(head) = &revision
             && head.count > 0
         {
             blocks_out.push(blocks::earlier_versions(

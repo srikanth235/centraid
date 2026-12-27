@@ -1145,6 +1145,64 @@ impl Door for CtxDoor<'_> {
         Ok(undo)
     }
 
+    fn extend_undo(&self, acts: &[Act]) -> std::result::Result<bool, Refused> {
+        // Never reverse the initial payment just to try filing its peers. Check the
+        // original receipt first and keep it available if any new write is refused.
+        let mut first = {
+            let mut last = self
+                .runtime
+                .last
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(UndoRecord::Restore {
+                pairs,
+                task_star: None,
+                require_task_home: false,
+            }) = last.as_ref()
+            else {
+                return Err(Refused(words::act_refused(Locale::En)));
+            };
+            for (id, _, version) in pairs {
+                if latest_revision(self.ctx, id)? != Some(*version) {
+                    return Err(Refused(words::act_changed_since(Locale::En)));
+                }
+            }
+            last.take().expect("checked current receipt")
+        };
+        let applied = self.act_together(acts);
+        let mut last = self
+            .runtime
+            .last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // All category receipts are ordinary history restores. Merge them so a
+        // single guarded history.restore_many validates every payment before Undo.
+        if let Some(UndoRecord::Many(steps)) = last.as_mut()
+            && let UndoRecord::Restore { pairs, .. } = &mut first
+            && steps.iter().all(|step| {
+                matches!(
+                    step,
+                    UndoRecord::Restore {
+                        task_star: None,
+                        require_task_home: false,
+                        ..
+                    }
+                )
+            })
+        {
+            for step in steps {
+                if let UndoRecord::Restore { pairs: extra, .. } = step {
+                    pairs.append(extra);
+                }
+            }
+        } else if let Some(UndoRecord::Many(steps)) = last.as_mut() {
+            steps.insert(0, first);
+            return applied;
+        }
+        *last = Some(first);
+        applied
+    }
+
     fn undo(&self) -> std::result::Result<Done, Refused> {
         let record = self
             .runtime

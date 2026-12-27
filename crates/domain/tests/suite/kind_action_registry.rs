@@ -533,10 +533,13 @@ fn every_actions_input_is_its_commands_own_input_type() {
             properties
                 .keys()
                 .map(String::as_str)
-                // Mention pins and the tag chip’s identity guard belong to the screen only.
-                .filter(|name| *name != "mentions"
-                    && !(*name == "expected_tag"
-                        && matches!(action.command, "tag.add" | "tag.remove")))
+                // The screen supplies mention pins and the identity guards on its own.
+                .filter(|name| !matches!(
+                    (action.command, *name),
+                    (_, "mentions")
+                        | ("tag.add" | "tag.remove", "expected_tag")
+                        | ("txn.categorize", "expected_unfiled")
+                ))
                 .collect::<BTreeSet<_>>(),
             "{}: its input has the command's fields",
             action.name()

@@ -731,12 +731,14 @@ impl ReviewLine {
 pub struct PayeeLine {
     pub id: String,
     pub at: i64,
+    pub revision: i64,
 }
 
 impl PayeeLine {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
+            revision: row.get("edit_version")?,
             at: row.get("at")?,
         })
     }
@@ -911,7 +913,7 @@ pub const PAYEE_UNFILED: Read<PayeeLine> = read(
     ReadDecl {
         name: "money.payee_unfiled",
         shape: Shape::PagedList,
-        sql: "SELECT e.id AS id, e.created_at AS at \
+        sql: "SELECT e.id AS id, e.created_at AS at, e.edit_version \
               FROM entity e INDEXED BY entity_by_title_nocase \
               CROSS JOIN txn t ON t.id = e.id \
               WHERE e.kind = 'txn' AND e.title = :payee COLLATE NOCASE AND e.deleted_at IS NULL \

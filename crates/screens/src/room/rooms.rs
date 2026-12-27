@@ -2270,12 +2270,10 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
         Handler::Offer => {
             let offer = entry.offer.take().filter(|_| undo_allowed);
             let outcome = match offer {
-                Some((_, offer)) => {
-                    match door.undo().and_then(|_| door.act_together(&offer.acts)) {
-                        Ok(undo) => Outcome::done(&offer.done, undo),
-                        Err(refused) => Outcome::refuse(&refused.0),
-                    }
-                }
+                Some((_, offer)) => match door.extend_undo(&offer.acts) {
+                    Ok(undo) => Outcome::done(&offer.done, undo),
+                    Err(refused) => Outcome::refuse(&refused.0),
+                },
                 None => Outcome::refuse(&crate::strings::room::act_refused(
                     crate::strings::Locale::En,
                 )),

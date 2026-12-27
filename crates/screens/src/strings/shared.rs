@@ -5,6 +5,7 @@
 //! sentence adds it here in its own block.
 
 catalog! {
+    plain field_notes_hint = ("Add notes", "Add notes");
     plain search_unavailable = ("Search isn’t working right now. Try again.", "Search isn’t working right now. Try again.");
     plain search_indexing = ("Still indexing. Some items may not show yet.", "Still indexing. Some items may not show yet.");
     plain search_all_items = ("Searching without list filters", "Searching without list filters");

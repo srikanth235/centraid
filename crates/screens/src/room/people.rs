@@ -1838,6 +1838,10 @@ impl RoomScreen for PersonDetail {
         let person_arg = Args::new().text("person", &self.id);
         let id_arg = Args::new().text("id", &self.id);
 
+        let revision = b
+            .run(&entity_reads::REVISION_HEAD, &id_arg)
+            .ok()
+            .and_then(|rows| rows.rows.into_iter().next());
         let detail = match b.run(&reads::BY_ID, &id_arg) {
             Ok(answer) => answer.rows.into_iter().next(),
             Err(refused) => {
@@ -1886,20 +1890,50 @@ impl RoomScreen for PersonDetail {
                 |blob| blocks::thumb_mark(blob, &person.title, "people"),
             );
         let mut hero = blocks::hero(&person.title).mark(mark).noun(&noun);
-        let role_org: Vec<&str> = [
-            person.role.as_deref(),
-            person.department.as_deref(),
-            person.org.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .collect();
-        if !role_org.is_empty() {
-            hero = hero.line(&role_org.join(" · "));
-        }
-        if let Some(nick) = person.nickname.as_deref().filter(|s| !s.is_empty()) {
-            hero = hero.line(nick);
+        let mut profile = Vec::new();
+        if let Some(head) = &revision {
+            let edit = super::inline::Edit::new("person.edit", &self.id, head.seq);
+            for (key, label, value) in [
+                (
+                    "nickname",
+                    words::field_nickname(EN),
+                    person.nickname.as_deref(),
+                ),
+                ("role", words::field_role(EN), person.role.as_deref()),
+                ("org", words::field_org(EN), person.org.as_deref()),
+            ] {
+                profile.push(edit.optional_line(b, key, value, &label, MAX_META_CHARS));
+            }
+            if let Some(department) = person.department.as_deref().filter(|s| !s.is_empty()) {
+                profile.push(blocks::fact(
+                    &words::field_department(EN),
+                    department,
+                    wire::RoomFactKind::Text,
+                ));
+            }
+            profile.push(edit.hint(&words::add_personal_note(EN)).paragraph(
+                b,
+                "notes",
+                person.notes.as_deref().unwrap_or_default(),
+                &words::personal_note(EN),
+                MAX_PERSON_NOTES_CHARS,
+            ));
+        } else {
+            let role_org: Vec<&str> = [
+                person.role.as_deref(),
+                person.department.as_deref(),
+                person.org.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .collect();
+            if !role_org.is_empty() {
+                hero = hero.line(&role_org.join(" · "));
+            }
+            if let Some(nick) = person.nickname.as_deref().filter(|s| !s.is_empty()) {
+                hero = hero.line(nick);
+            }
         }
         let mut contact = [reads::RosterPerson {
             id: person.id.clone(),
@@ -1995,6 +2029,9 @@ impl RoomScreen for PersonDetail {
             );
         }
 
+        if !profile.is_empty() {
+            blocks_out.push(blocks::inline_facts(profile));
+        }
         let contact_end = blocks_out.len();
 
         let mut about_rows = Vec::new();
@@ -2234,11 +2271,12 @@ impl RoomScreen for PersonDetail {
                 .style(wire::RoomSectionStyle::Eyebrow)
                 .grouped();
         let mut note_rows = Vec::new();
-        if let Some(notes_text) = person
-            .notes
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+        if revision.is_none()
+            && let Some(notes_text) = person
+                .notes
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
         {
             note_rows.push(blocks::prose(notes_text));
         }
@@ -2302,9 +2340,7 @@ impl RoomScreen for PersonDetail {
 
         blocks_out.push(notes_block);
 
-        if let Ok(rev) = b.run(&reads::REVISIONS_COUNT, &person_arg)
-            && let Some(count) = rev.rows.first().map(|c| c.0).filter(|&n| n > 0)
-        {
+        if let Some(count) = revision.as_ref().map(|head| head.count).filter(|&n| n > 0) {
             let n32 = u32::try_from(count).unwrap_or(u32::MAX);
             blocks_out.push(blocks::earlier_versions(
                 &mut b.sel,

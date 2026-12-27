@@ -1,4 +1,6 @@
 catalog! {
+    plain add_personal_note = ("Add personal note", "Add personal note");
+    plain personal_note = ("Personal note", "Personal note");
     plain connected_empty = ("Your phone has no contacts to show yet.", "Your phone has no contacts to show yet.");
     plain title = ("People", "People");
     plain lists_title = ("Lists", "Lists");

@@ -192,7 +192,7 @@ pub fn registry() -> Registry {
             }
             if let Some(ids) = key.strip_prefix(CATEGORIZE) {
                 return super::organize::parse_ids(ids)
-                    .map(|ids| Box::new(TxnCategorySheet { ids }) as Box<dyn RoomScreen>);
+                    .map(|ids| Box::new(TxnCategorySheet::new(ids)) as Box<dyn RoomScreen>);
             }
             if let Some(rest) = key.strip_prefix("money/txn/") {
                 if let Some(page) = super::versions::resolve("money/txn", rest, &words::title(EN)) {
@@ -205,9 +205,7 @@ pub fn registry() -> Registry {
                     return Some(Box::new(TransferSheet { id: id.to_owned() }));
                 }
                 if let Some(id) = rest.strip_suffix("/category") {
-                    return Some(Box::new(TxnCategorySheet {
-                        ids: vec![id.to_owned()],
-                    }));
+                    return Some(Box::new(TxnCategorySheet::new(vec![id.to_owned()])));
                 }
                 return Some(Box::new(TxnDetailRoom {
                     id: rest.to_owned(),
@@ -2720,7 +2718,18 @@ impl RoomScreen for TxnDetailRoom {
                 }
             };
         }
-        let txn = match b.run(&reads::TXN_BY_ID, &Args::new().text("id", &self.id)) {
+        let id = Args::new().text("id", &self.id);
+        let revision = match b.run(&entity_reads::REVISION_HEAD, &id) {
+            Ok(answer) => answer.rows.into_iter().next(),
+            Err(_) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&words::txn_detail_title(EN))
+                    .back(&mut b.sel, &words::title(EN))
+                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let txn = match b.run(&reads::TXN_BY_ID, &id) {
             Ok(ans) => ans.rows.into_iter().next(),
             Err(refused) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
@@ -2746,17 +2755,6 @@ impl RoomScreen for TxnDetailRoom {
         let sources = required_rows!(&reads::TXN_SOURCES, Args::new().text("txn", &self.id));
         let transfers = required_rows!(&reads::TXN_TRANSFER, Args::new().text("txn", &self.id));
         let attached = required_rows!(&entity_reads::ATTACHMENTS, Args::new().text("id", &self.id));
-        let rev_count = match b.run(&reads::REVISIONS_COUNT, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer.rows.into_iter().next().map_or(0, |count| count.0),
-            Err(_) => {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&words::txn_detail_title(EN))
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-
         let (shown, tone) = flow_look(txn.amount_minor, &txn.currency);
         let amount_str = fmt_minor(txn.amount_minor, &txn.currency);
         let starred = txn.starred_at.is_some();
@@ -2821,13 +2819,6 @@ impl RoomScreen for TxnDetailRoom {
                 wire::RoomFactKind::Money,
             ));
         }
-        if let Some(memo) = txn.memo.as_deref().filter(|s| !s.is_empty()) {
-            facts.push(blocks::fact(
-                &words::field_memo(EN),
-                memo,
-                wire::RoomFactKind::Text,
-            ));
-        }
         if let Some(check) = txn
             .check_number
             .as_deref()
@@ -2850,6 +2841,20 @@ impl RoomScreen for TxnDetailRoom {
                 &words::field_value_date(EN),
                 &crate::kit::civil::short(EN, value_date, &b.door.today()),
                 wire::RoomFactKind::Date,
+            ));
+        }
+        let memo = txn.memo.as_deref().unwrap_or_default();
+        if let Some(head) = &revision {
+            facts.push(
+                super::inline::Edit::new("txn.edit", &self.id, head.seq)
+                    .hint(&words::add_memo(EN))
+                    .paragraph(b, "memo", memo, &words::field_memo(EN), MAX_TEXT),
+            );
+        } else if !memo.is_empty() {
+            facts.push(blocks::fact(
+                &words::field_memo(EN),
+                memo,
+                wire::RoomFactKind::Text,
             ));
         }
         blocks_out.push(blocks::inline_facts(facts));
@@ -3023,6 +3028,7 @@ impl RoomScreen for TxnDetailRoom {
             around = connected.around;
         }
 
+        let rev_count = revision.map_or(0, |head| head.count);
         if rev_count > 0 {
             let count_u32 = u32::try_from(rev_count).unwrap_or(u32::MAX);
             blocks_out.push(blocks::earlier_versions(
@@ -3315,9 +3321,17 @@ impl RoomScreen for CategoryPick {
 
 struct TxnCategorySheet {
     ids: Vec<String>,
+    expected_rev: Option<i64>,
 }
 
 impl TxnCategorySheet {
+    fn new(ids: Vec<String>) -> Self {
+        Self {
+            ids,
+            expected_rev: None,
+        }
+    }
+
     /// Which payment is being filed, or how many.
     fn named(&self, b: &mut Build<'_>) -> wire::RoomBlock {
         let one = match self.ids.as_slice() {
@@ -3354,23 +3368,33 @@ impl TxnCategorySheet {
         if payee.trim().is_empty() {
             return None;
         }
-        let others = reader
-            .all(&reads::PAYEE_UNFILED, &Args::new().text("payee", &payee))
-            .ok()?;
+        // The first line also consumes an Undo target. Never promise to file
+        // all payments if one Undo cannot cover the full set.
+        let mut others = Vec::new();
+        let mut args = Args::new().text("payee", &payee);
+        loop {
+            let page = reader.run(&reads::PAYEE_UNFILED, &args).ok()?;
+            others.extend(page.rows);
+            if others.len() >= centraid_vault::commands::history::RESTORE_MANY_MAX_TARGETS {
+                return None;
+            }
+            let Some(next) = page.next else { break };
+            args = args.after(next);
+        }
         if others.is_empty() {
             return None;
         }
-        let ids: Vec<&str> = std::iter::once(id.as_str())
-            .chain(others.iter().map(|line| line.id.as_str()))
-            .collect();
+        // Keep the first payment filed. Only the unfiled peers need a new write.
         Some(Offer {
             label: fill(&words::category_same_for_all(EN), &[("payee", &payee)]),
-            acts: ids
+            acts: others
                 .chunks(centraid_vault::commands::txn::CATEGORIZE_MAX)
-                .map(|ids| {
+                .map(|lines| {
+                    let ids: Vec<_> = lines.iter().map(|line| &line.id).collect();
+                    let expected: BTreeMap<_, _> = lines.iter().map(|line| (&line.id, line.revision)).collect();
                     Act::new(
                         "txn.categorize",
-                        json!({ "ids": ids, "category_id": category }),
+                        json!({ "ids": ids, "category_id": category, "expected_unfiled": expected }),
                     )
                 })
                 .collect(),
@@ -3395,8 +3419,23 @@ impl RoomScreen for TxnCategorySheet {
             let [id] = self.ids.as_slice() else {
                 return Ok((categories, None));
             };
-            b.run(&reads::TXN_SPLITS, &Args::new().text("txn", id))
-                .map(|answer| (categories, Some(answer.rows)))
+            // Read before the splits and keep the first revision across redraws.
+            // A later category choice must never flatten splits made elsewhere.
+            if self.expected_rev.is_none() {
+                let head = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id))?;
+                self.expected_rev = Some(
+                    head.rows
+                        .first()
+                        .ok_or_else(|| super::door::Refused(shared::read_failed(EN)))?
+                        .seq,
+                );
+            }
+            let parts = b.run(&reads::TXN_SPLITS, &Args::new().text("txn", id))?;
+            if parts.rows.len() > 1 {
+                // The detail page no longer offers this picker for a split transaction.
+                return Err(super::door::Refused(shared::write_refused(EN)));
+            }
+            Ok((categories, Some(parts.rows)))
         });
         let (categories, splits) = match read {
             Ok(both) => both,
@@ -3434,10 +3473,11 @@ impl RoomScreen for TxnCategorySheet {
             return Outcome::default();
         };
         let category = (!category.is_empty()).then_some(category);
-        match e.door.act(&Act::new(
-            "txn.categorize",
-            json!({ "ids": self.ids, "category_id": category }),
-        )) {
+        let mut input = json!({ "ids": self.ids, "category_id": category });
+        if let Some(revision) = self.expected_rev {
+            input["expected_rev"] = json!(revision);
+        }
+        match e.door.act(&Act::new("txn.categorize", input)) {
             Ok(done) => {
                 let title = category.and_then(|id| {
                     let answer = e

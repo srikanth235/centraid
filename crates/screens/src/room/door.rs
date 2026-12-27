@@ -130,6 +130,14 @@ pub trait Door {
         Ok(false)
     }
 
+    /// Apply additional actions to distinct items, keeping the current change and
+    /// its Undo intact if the follow-up is refused.
+    fn extend_undo(&self, _acts: &[Act]) -> Result<bool, Refused> {
+        Err(Refused(crate::strings::room::act_refused(
+            crate::strings::Locale::En,
+        )))
+    }
+
     /// Apply a settled Assist step's guarded revision receipt as one vault transaction.
     ///
     /// # Errors
