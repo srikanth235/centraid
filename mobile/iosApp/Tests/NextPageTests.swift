@@ -48,7 +48,7 @@ final class NextPageTests: XCTestCase {
         for hasStrip in [false, true] {
             var grid = Centraid_Core_V1_RoomPhotoGrid()
             grid.viewer.ownsChrome = true
-            grid.viewer.toolbar = [.with { $0.selectorID = "viewer/verb/info" }]
+            grid.viewer.toolbar = [.with { $0.action.icon = "Info" }]
             if hasStrip {
                 grid.viewer.strip = [.with { $0.current = true }, .with { $0.index = 1 }]
             }
