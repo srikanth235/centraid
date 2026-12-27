@@ -22,6 +22,8 @@ import org.centraid.android.kit.EffectReason
 import org.centraid.android.kit.writeFailureReason
 import org.centraid.android.session.Stage
 import org.centraid.core.CentraidCore
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -113,7 +115,7 @@ internal class ShareCopyFailed(val reason: String) : Exception(reason)
 /**
  * One item of a share as a file under its own name in [folder], which the caller keeps for the receiver.
  *
- * THE LOCATION IS TAKEN OUT OF THE BYTES, OR NOTHING IS SENT (#816): a photo loses its GPS tags in place
+ * THE LOCATION IS TAKEN OUT OF THE BYTES, OR NOTHING IS SENT (#816): a photo loses its location metadata
  * and a video is written anew without its place. A file that holds none goes as it is, and one that still
  * holds it after that is refused.
  */
@@ -155,17 +157,75 @@ private fun withoutLocation(file: File, mediaType: String) {
 
 internal fun photoHasLocation(file: File): Boolean {
     val about = ExifInterface(file.absolutePath)
-    return GPS_TAGS.any { about.getAttribute(it) != null } || packetHasLocation(file, about)
+    if (GPS_TAGS.any { about.getAttribute(it) != null }) return true
+    return jpegHasLocationPacket(file) ?: packetHasLocation(file, about)
 }
 
-/** Before Android 10 ExifInterface cannot read the packet, so the file itself is searched for its words. */
+private val PLACE_TAGS = arrayOf(
+    ":City", ":State", ":ProvinceState", ":Country", ":CountryCode", ":CountryName", ":WorldRegion",
+    ":Sublocation", ":SubLocation", ":Location", ":LocationCreated", ":LocationShown", ":LocationId",
+    ":LocationName", ":ContentLocationCode", ":ContentLocationName",
+)
+
+private val XMP_PLACE = Regex("""(?:${PLACE_TAGS.joinToString("|")})(?=[\s=/>])""")
+
+private fun String.hasPlace() = (contains("GPS") && GPS_TAGS.any { contains(it) }) || XMP_PLACE.containsMatchIn(this)
+
+/** ExifInterface can miss or retain separate XMP and Photoshop IPTC packets. Null for other formats. */
+private fun jpegHasLocationPacket(file: File, clean: DataOutputStream? = null): Boolean? {
+    DataInputStream(file.inputStream().buffered()).use { input ->
+        if (input.readUnsignedShort() != 0xffd8) return null
+        clean?.writeShort(0xffd8)
+        var found = false
+        while (true) {
+            if (input.readUnsignedByte() != 0xff) throw ShareCopyFailed(EffectReason.LOCATION)
+            var marker = input.readUnsignedByte()
+            while (marker == 0xff) marker = input.readUnsignedByte()
+            if (marker == 0xda || marker == 0xd9) {
+                if (clean != null) {
+                    clean.writeShort(0xff00 or marker)
+                    input.copyTo(clean)
+                }
+                return found
+            }
+            val size = input.readUnsignedShort()
+            if (size < 2) throw ShareCopyFailed(EffectReason.LOCATION)
+            val payload = ByteArray(size - 2)
+            input.readFully(payload)
+            val located = when (marker) {
+                0xe1 -> {
+                    val packet = payload.toString(Charsets.ISO_8859_1)
+                    val place = packet.hasPlace()
+                    if (place && clean != null && !packet.startsWith("http://ns.adobe.com/")) {
+                        throw ShareCopyFailed(EffectReason.LOCATION)
+                    }
+                    place
+                }
+                0xed -> IPTC_PLACE.containsMatchIn(payload.toString(Charsets.ISO_8859_1))
+                else -> false
+            }
+            if (located) {
+                if (clean == null) return true
+                found = true
+            } else if (clean != null) {
+                clean.writeShort(0xff00 or marker)
+                clean.writeShort(size)
+                clean.write(payload)
+            }
+        }
+    }
+}
+
+// IPTC IIM record 2 datasets 26, 27, 90, 92, 95, 100 and 101.
+private val IPTC_PLACE = Regex("""\x1c\x02[\x1a\x1b\x5a\x5c\x5f\x64\x65]""")
+
 private fun packetHasLocation(file: File, about: ExifInterface): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val packet = about.getAttributeBytes(ExifInterface.TAG_XMP)?.toString(Charsets.UTF_8)
-        return packet != null && GPS_TAGS.any { packet.contains(it) }
+        return packet?.hasPlace() == true
     }
     file.inputStream().use { input ->
-        val overlap = GPS_TAGS.maxOf { it.length } - 1
+        val overlap = maxOf(GPS_TAGS.maxOf { it.length }, PLACE_TAGS.maxOf { it.length })
         val bytes = ByteArray(DEFAULT_BUFFER_SIZE + overlap)
         var kept = 0
         while (true) {
@@ -173,7 +233,7 @@ private fun packetHasLocation(file: File, about: ExifInterface): Boolean {
             if (read < 0) return false
             val size = read + kept
             val text = String(bytes, 0, size, Charsets.ISO_8859_1)
-            if (text.contains("GPS") && GPS_TAGS.any { text.contains(it) }) return true
+            if (text.hasPlace()) return true
             kept = minOf(size, overlap)
             bytes.copyInto(bytes, 0, size - kept, size)
         }
@@ -181,9 +241,20 @@ private fun packetHasLocation(file: File, about: ExifInterface): Boolean {
 }
 
 private fun dropPhotoLocation(file: File) {
+    if (jpegHasLocationPacket(file) == true) {
+        val clean = File.createTempFile("clean-", ".jpg", file.parentFile)
+        try {
+            val removed = DataOutputStream(clean.outputStream().buffered()).use { jpegHasLocationPacket(file, it) }
+            if (removed != true || !clean.renameTo(file)) throw ShareCopyFailed(EffectReason.LOCATION)
+        } finally {
+            clean.delete()
+        }
+    }
     val about = ExifInterface(file.absolutePath)
+    val packet = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && packetHasLocation(file, about)
+    if (!packet && GPS_TAGS.none { about.getAttribute(it) != null }) return
     for (tag in GPS_TAGS) about.setAttribute(tag, null)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && packetHasLocation(file, about)) about.setAttribute(ExifInterface.TAG_XMP, null)
+    if (packet) about.setAttribute(ExifInterface.TAG_XMP, null)
     about.saveAttributes()
 }
 

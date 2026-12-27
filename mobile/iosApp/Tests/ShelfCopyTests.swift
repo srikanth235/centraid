@@ -118,28 +118,51 @@ final class ShelfCopyTests: XCTestCase {
         }
     }
 
-    func testDestinationCoordinatesCannotLeaveInAStrippedCopy() async throws {
+    private func pictureWithPacket(_ fields: String, _ child: String = "") throws -> URL {
         let source = try picture(located: false)
         let packet = Data("""
         http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/">
         <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
         <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
-        exif:GPSDestLatitude="12,30.0N" exif:GPSDestLongitude="77,15.0E"/>
+        xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
+        xmlns:iptc="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"
+        xmlns:ext="http://iptc.org/std/Iptc4xmpExt/2008-02-29/"
+        \(fields)>\(child)</rdf:Description>
         </rdf:RDF></x:xmpmeta>
         """.utf8)
         let size = packet.count + 2
         var bytes = try Data(contentsOf: source)
         bytes.insert(contentsOf: [0xff, 0xe1, UInt8(size >> 8), UInt8(size & 0xff)] + packet, at: 2)
         try bytes.write(to: source)
-        do {
+        return source
+    }
+
+    func testNamedPlacesAndNestedCoordinatesAreRemovedTogether() async throws {
+        let coordinates = #"exif:GPSDestLatitude="12,30.0N" exif:GPSDestLongitude="77,15.0E""#
+        let city = #"photoshop:City="CanaryHill""#
+        let place = #"iptc:Location="CanyonXX""#
+        let nested = """
+        <ext:LocationCreated><rdf:Bag><rdf:li rdf:parseType="Resource">
+        <ext:City>CanaryHill</ext:City>
+        <ext:GPSLatitude>12,30.0N</ext:GPSLatitude><ext:GPSLongitude>77,15.0E</ext:GPSLongitude>
+        </rdf:li></rdf:Bag></ext:LocationCreated>
+        """
+        for source in try [
+            pictureWithPacket(coordinates), pictureWithPacket(city), pictureWithPacket(place),
+            pictureWithPacket("\(coordinates) \(city) \(place)"), pictureWithPacket("", nested),
+        ] {
+            let original = try Data(contentsOf: source)
+            XCTAssertEqual(ShelfCopyExport.imageHasLocation(source), true)
             let sent = try await ShelfCopyExport.copy(item(source, "image/jpeg", strip: true), in: folder)
             let output = try Data(contentsOf: sent)
-            XCTAssertNil(output.range(of: Data("12,30.0N".utf8)))
-            XCTAssertNil(output.range(of: Data("77,15.0E".utf8)))
-        } catch {
-            XCTAssertEqual(error as? ShelfCopyExport.Failure, .location)
+            for marker in ["12,30.0N", "77,15.0E", "CanaryHill", "CanyonXX"] {
+                XCTAssertNil(output.range(of: Data(marker.utf8)), marker)
+            }
+            XCTAssertEqual(taken(sent), "2026:05:14 10:20:30")
+            XCTAssertEqual(try Data(contentsOf: source), original)
+            let included = try await ShelfCopyExport.copy(item(source, "image/jpeg", strip: false), in: folder)
+            XCTAssertEqual(try Data(contentsOf: included), original)
         }
-        XCTAssertEqual(try Data(contentsOf: source), bytes)
     }
 
     func testAPhotoSentWithItsPlaceIsTheOriginal() async throws {
