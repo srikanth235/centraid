@@ -242,6 +242,17 @@ internal class RoomClient internal constructor(
     ): Map<String, String> =
         lookupPhotoPaths(scopeKey, refs, accepts, supersedes, picture, tile = false, library) ?: emptyMap()
 
+    /** Playback and the neighbouring thumbnails are requested together. Neither supersedes the other. */
+    suspend fun resolvePhotoVideoPath(scopeKey: String, ref: String): String? =
+        resolvePhotoPaths(
+            scopeKey,
+            listOf(ref),
+            accepts = { it.startsWith("video/") },
+            supersedes = false,
+            picture = false,
+            library = true,
+        )[ref]
+
     /** The grid's tiles, a restore's stand-in being the thumbnail; null when the lookup was not answered. */
     suspend fun resolveTilePaths(scopeKey: String, refs: List<String>): Map<String, String>? =
         lookupPhotoPaths(scopeKey, refs, ::drawsPoster, supersedes = true, picture = true, tile = true, library = false)

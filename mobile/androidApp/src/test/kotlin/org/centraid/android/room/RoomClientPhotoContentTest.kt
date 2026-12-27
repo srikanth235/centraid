@@ -30,6 +30,38 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class RoomClientPhotoContentTest {
     @Test
+    fun startingPlaybackDoesNotCancelTheViewerStrip() = runTest {
+        val stripStarted = CompletableDeferred<Unit>()
+        val releaseStrip = CompletableDeferred<Unit>()
+        val clip = ContentUrl(
+            content_id = "clip",
+            source = ContentSource.CONTENT_SOURCE_OS_LIBRARY,
+            media_type = "video/mp4",
+            embeddable = true,
+            os_ref = "video:22",
+        )
+        val still = clip.copy(content_id = "still", media_type = "image/jpeg", os_ref = "image:11")
+        val client = RoomClient({ request ->
+            if (request.request?.content_urls?.refs?.firstOrNull()?.picture == true) {
+                stripStarted.complete(Unit)
+                releaseStrip.await()
+            }
+            CoreOutcome.Answered(Envelope(response = Response(content_urls = ContentUrls(urls = listOf(still, clip)))))
+        }, this)
+        val scope = "viewer"
+        client.activatePhotoResolutionScope(scope)
+        val strip = async { client.resolvePhotoPaths(scope, listOf("still", "clip"), accepts = ::drawsPoster) }
+        stripStarted.await()
+        val playback = client.resolvePhotoVideoPath(scope, "clip")
+        releaseStrip.complete(Unit)
+        assertEquals("content://media/external/video/media/22", playback)
+        assertEquals(
+            mapOf("still" to "content://media/external/images/media/11", "clip" to playback),
+            strip.await(),
+        )
+    }
+
+    @Test
     fun onlyAnExplicitMoviePosterReadCanUseAnEmbeddableStoredClip() = runTest {
         val file = smallPng()
         val clip = ContentUrl(
