@@ -1181,7 +1181,7 @@ pub const TRASH: Read<Trashed> = read(
         name: "photos.trash",
         shape: Shape::PagedList,
         sql: concat!(
-            "SELECT t.id, t.kind, t.title, t.deleted_at, t.purge_at, t.n, ",
+            "SELECT t.id, t.kind, t.title, t.deleted_at, t.purge_at, t.n, 0 AS protected_account, ",
             super::went_sql!(),
             " FROM entity t INDEXED BY entity_trashed \
               WHERE t.deleted_at IS NOT NULL AND t.trashed_by IS NULL \
