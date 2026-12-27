@@ -9,7 +9,7 @@
 //! | A PDF or any other file | a document (`document.add`) | `share` |
 //! | `.vcf` | people (`person.import_vcf`) | `vcard` |
 //! | `.csv` that names people's columns | people (`person.import_csv`) | `csv` |
-//! | `.ics` | events (`event.propose`) | `ics` |
+//! | `.ics` | events (`event.import_ics`) | `ics` |
 //! | `.csv` of anything else | kept in the inbox: Money's column mapping needs its account and column layout | |
 //!
 //! Idempotence has two layers. A photo or document is filed under the item's own uuid as its
@@ -393,21 +393,25 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
                 filer.command("document.add", &input, &key)?;
             }
         }
-        Route::Vcard => {
-            let cards = read_text_payload(&payload)?;
-            filer.command(
-                "person.import_vcf",
-                &json!({ "cards": cards, "arrived_via": "vcard", "arrived_label": named }),
-                &key,
-            )?;
-        }
-        Route::CsvPeople => {
-            let csv = read_text_payload(&payload)?;
-            filer.command(
-                "person.import_csv",
-                &json!({ "csv": csv, "arrived_via": "csv", "arrived_label": named }),
-                &key,
-            )?;
+        Route::Vcard | Route::CsvPeople => {
+            let text = read_text_payload(&payload)?;
+            let (command, input) = if route == Route::Vcard {
+                (
+                    "person.import_vcf",
+                    json!({ "cards": text, "arrived_via": "vcard", "arrived_label": named }),
+                )
+            } else {
+                (
+                    "person.import_csv",
+                    json!({ "csv": text, "arrived_via": "csv", "arrived_label": named }),
+                )
+            };
+            let result = filer.command(command, &input, &key)?;
+            if result["cards"].as_u64() == Some(0)
+                || result["truncated"].as_u64().is_some_and(|n| n > 0)
+            {
+                return Err(crate::words::share_in_kept().to_owned());
+            }
         }
         Route::Ics => {
             let text = read_text_payload(&payload)?;
@@ -429,7 +433,7 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
                     "this calendar file contains events that cannot be imported safely".to_owned(),
                 );
             }
-            filer.command(
+            let result = filer.command(
                 "event.import_ics",
                 &json!({
                     "events": calendar.events,
@@ -438,6 +442,15 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
                 }),
                 &key,
             )?;
+            // Replaying a previously filed UID is safe. An unsupported event
+            // must leave the original file available even in a mixed batch.
+            if result["skip_reasons"].as_array().is_some_and(|skips| {
+                skips
+                    .iter()
+                    .any(|skip| skip["reason"] != "already_imported")
+            }) {
+                return Err(crate::words::share_in_kept().to_owned());
+            }
         }
         Route::Later(_) => {}
     }

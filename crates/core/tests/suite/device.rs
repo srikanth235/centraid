@@ -715,3 +715,50 @@ fn a_real_inbox_drains_to_the_right_apps_once() {
         }
     }
 }
+
+#[test]
+fn invalid_contact_files_are_kept_alongside_rejected_events() {
+    use centraid_api_proto::core_v1 as wire;
+    let temp = tempfile::tempdir().expect("temporary phone");
+    let phone = crate::common::phone(&temp.path().join("data"));
+    let dir = temp.path().join("inbox");
+    let files: &[(&str, &str, &[u8])] = &[
+        ("valid.vcf", "text/vcard", b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Lake Place\r\nEMAIL:lake@sample.invalid\r\nEND:VCARD\r\n"),
+        ("valid.csv", "text/csv", b"Name,Email\nBrook Falls,brook@sample.invalid\n"),
+        ("valid.ics", "text/calendar", b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:lunch@sample.invalid\r\nDTSTART:20270321T120000Z\r\nSUMMARY:Picnic\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"),
+        ("repeated.ics", "text/calendar", b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:lunch@sample.invalid\r\nDTSTART:20270321T120000Z\r\nSUMMARY:Picnic\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"),
+        ("missing.vcf", "text/vcard", b"No card here"),
+        ("header.csv", "text/csv", b"Name,Email\n"),
+        ("no-uid.ics", "text/calendar", b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20270321T120000Z\r\nSUMMARY:Odd\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"),
+    ];
+    for (i, (name, mime, bytes)) in files.iter().enumerate() {
+        share(
+            &dir,
+            &format!("0192f0a0-0000-7000-8000-00000000001{i}"),
+            "file",
+            mime,
+            name,
+            i64::try_from(i).unwrap(),
+            bytes,
+        );
+    }
+    let response = crate::common::ask(
+        &phone,
+        wire::request::Kind::ShareIn(wire::ShareInRequest {
+            inbox_dir: dir.display().to_string(),
+        }),
+    );
+    let wire::response::Kind::ShareIn(report) = response else {
+        panic!("share report")
+    };
+    assert_eq!(report.items.len(), files.len());
+    for (i, item) in report.items.iter().enumerate() {
+        let expected = if i < 4 {
+            wire::ShareInFate::Filed
+        } else {
+            wire::ShareInFate::Kept
+        };
+        assert_eq!(item.fate, expected as i32, "{:?}", report.items);
+        assert_eq!(dir.join(&item.uuid).join("payload").exists(), i >= 4);
+    }
+}
