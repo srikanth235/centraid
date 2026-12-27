@@ -28,7 +28,10 @@ enum UndoRecord {
         input: serde_json::Value,
         heads: Vec<(String, Option<i64>)>,
     },
-    Restore(Vec<(String, i64, i64)>),
+    Restore {
+        pairs: Vec<(String, i64, i64)>,
+        task_star: Option<serde_json::Value>,
+    },
     /// Several steps the member took as one, in the order they were taken.
     Many(Vec<UndoRecord>),
 }
@@ -422,16 +425,17 @@ impl CtxDoor<'_> {
     fn take_back(&self, record: &UndoRecord) -> std::result::Result<(), Refused> {
         match record {
             UndoRecord::Pair { command, input, .. } => self.run_command(command, input).map(|_| ()),
-            UndoRecord::Restore(pairs) => self
-                .run_command(
-                    "history.restore_many",
-                    &serde_json::json!({
-                        "items": pairs.iter().rev().map(|(id, seq, version)| {
-                            serde_json::json!({ "id": id, "seq": seq, "expected_rev": version })
-                        }).collect::<Vec<_>>()
-                    }),
-                )
-                .map(|_| ()),
+            UndoRecord::Restore { pairs, task_star } => {
+                let mut input = serde_json::json!({
+                    "items": pairs.iter().rev().map(|(id, seq, version)| {
+                        serde_json::json!({ "id": id, "seq": seq, "expected_rev": version })
+                    }).collect::<Vec<_>>()
+                });
+                if let Some(star) = task_star {
+                    input["task_star"] = star.clone();
+                }
+                self.run_command("history.restore_many", &input).map(|_| ())
+            }
             UndoRecord::Many(steps) => steps.iter().rev().try_for_each(|step| self.take_back(step)),
         }
     }
@@ -1057,7 +1061,9 @@ impl Door for CtxDoor<'_> {
                             (entity.id.clone(), entity.revision_head, entity.edit_version)
                         })
                         .collect::<Vec<_>>();
-                    (!pairs.is_empty()).then_some(UndoRecord::Restore(pairs))
+                    let task_star = output.get("task_star_undo").cloned();
+                    (!pairs.is_empty() || task_star.is_some())
+                        .then_some(UndoRecord::Restore { pairs, task_star })
                 }
             }
             Inverse::None => None,

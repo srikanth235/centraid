@@ -702,3 +702,128 @@ fn more_than_a_hundred_tags_in_one_batch_leave_every_reminder_in_today() {
         assert!(today.contains(&format!("row #task/{id} ")));
     }
 }
+
+fn edit_choice(
+    handle: &centraid_core::Handle,
+    shown: &wire::RoomShown,
+    selector: &str,
+    seq: u64,
+    value: wire::room_change::Value,
+) -> wire::RoomShown {
+    last(send(
+        handle,
+        shown,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: selector.to_owned(),
+            seq,
+            value: Some(value),
+        }),
+    ))
+}
+
+#[test]
+fn one_undo_restores_the_whole_reminder_edit_including_the_list_section_and_star() {
+    use centraid_domain::apps::entity::REVISION_HEAD;
+    use wire::room_change::Value::{Flag, Option as Pick};
+    for (rename, move_to_list, star) in [
+        (true, true, true),
+        (true, true, false),
+        (true, false, true),
+        (false, true, true),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let h = phone(dir.path(), "edit-undo");
+        let home = list(&h, "Home");
+        let work = list(&h, "Work");
+        let section = command(
+            &h,
+            "task_list.section_add",
+            json!({"id":home,"title":"Walls"}),
+            "walls",
+        );
+        let id = add(
+            &h,
+            json!({"title":"Buy paint","parent_id":home,"section_id":section["section_id"],"due":"2027-02-01T09:00"}),
+        );
+        let task = || read(&h, &OPEN_BY_DUE, &Args::new()).remove(0);
+        let history = || read(&h, &REVISION_HEAD, &Args::new().text("id", &id)).remove(0);
+        let before = task();
+        let detail = open(&h, &format!("reminders/task/{id}"));
+        let mut editor = last(send(&h, &detail, tap("key/edit")));
+        if rename {
+            editor = last(send(
+                &h,
+                &editor,
+                text_change("field/title", 1, "Buy primer"),
+            ));
+        }
+        if move_to_list {
+            editor = edit_choice(&h, &editor, "field/parent_id/choice", 2, Pick(work.clone()));
+        }
+        if star {
+            editor = edit_choice(&h, &editor, "field/star", 3, Flag(true));
+        }
+        let saved = last(send(&h, &editor, tap("form/save")));
+        assert_eq!(status(&saved).action_selector_id, "status/undo");
+        let changed = task();
+        assert_eq!(
+            changed.title,
+            if rename { "Buy primer" } else { "Buy paint" }
+        );
+        assert_eq!(
+            changed.parent_id.as_ref(),
+            Some(if move_to_list { &work } else { &home })
+        );
+        assert_eq!(changed.section_id.is_none(), move_to_list);
+        assert_eq!(changed.starred_at.is_some(), star);
+        let revision = i64::from(rename || move_to_list);
+        assert_eq!((history().seq, history().count), (revision, revision));
+        let undone = last(send(&h, &saved, tap("status/undo")));
+        assert!(!status(&undone).refused);
+        assert_eq!(task(), before);
+        assert_eq!(history().count, 0);
+    }
+}
+
+#[test]
+fn a_removed_destination_leaves_the_whole_edit_unsaved_and_the_editor_can_retry() {
+    use wire::room_change::Value::{Flag, Option as Pick};
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "retry-edit");
+    let home = list(&h, "Home");
+    let work = list(&h, "Work");
+    let id = add(
+        &h,
+        json!({"title":"Paint","parent_id":home,"due":"2027-02-01T09:00"}),
+    );
+    command(&h, "flag.set", json!({"id":id,"flag":"starred"}), "star");
+    let task = || read(&h, &OPEN_BY_DUE, &Args::new()).remove(0);
+    let before = task();
+    let detail = open(&h, &format!("reminders/task/{id}"));
+    let editor = last(send(&h, &detail, tap("key/edit")));
+    let editor = last(send(&h, &editor, text_change("field/title", 1, "Primer")));
+    let editor = edit_choice(&h, &editor, "field/parent_id/choice", 2, Pick(work.clone()));
+    let editor = edit_choice(&h, &editor, "field/star", 3, Flag(false));
+    command(&h, "entity.trash", json!({"ids":[work]}), "remove");
+    let refused = last(send(&h, &editor, tap("form/save")));
+    assert!(status(&refused).refused);
+    assert!(status(&refused).action_selector_id.is_empty());
+    assert_eq!(task(), before);
+    let retry = edit_choice(
+        &h,
+        &refused,
+        "field/parent_id/choice",
+        4,
+        Pick(String::new()),
+    );
+    let saved = last(send(&h, &retry, tap("form/save")));
+    assert_eq!(task().title, "Primer");
+    assert_eq!(task().parent_id, None);
+    assert_eq!(task().starred_at, None);
+    let undone = last(send(&h, &saved, tap("status/undo")));
+    assert!(!status(&undone).refused);
+    assert_eq!(task(), before);
+}

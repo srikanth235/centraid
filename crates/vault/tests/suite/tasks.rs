@@ -1500,6 +1500,75 @@ fn a_stale_save_of_a_task_is_refused_and_a_fresh_one_answers_the_next_revision()
     assert!(sentence.contains("changed somewhere else"), "{sentence}");
 }
 
+#[test]
+fn a_combined_task_edit_has_one_revision_and_undo_restores_the_original_alerts() {
+    let w = World::new("task_edit_undo");
+    let home = w.container("task_list", "Home");
+    let work = w.container("task_list", "Work");
+    let id = task(
+        &w,
+        json!({"title":"Rent","parent_id":home,"due":"2026-03-09T12:00","reminders":[60,1440]}),
+    );
+    let before = fires(&w, &id);
+    assert_eq!(before.len(), 2);
+    let saved = w.ok("task.edit",json!({"id":id,"title":"Deposit","parent_id":work,"starred":true,"expected_rev":0,"due":"2026-03-10T09:00","reminders":[0]}));
+    assert_eq!(saved["rev"], 1);
+    assert_eq!(versions(&w, &id), 1);
+    assert_eq!(parent_of(&w, &id), Some(work.clone()));
+    assert_eq!(leads(&w, &id), [0]);
+    assert_eq!(fires(&w, &id).len(), 1);
+    let undo =
+        json!({"items":[{"id":id,"seq":1,"expected_rev":1}],"task_star":saved["task_star_undo"]});
+    let starred = || {
+        w.one::<bool>(
+            "SELECT starred_at IS NOT NULL FROM entity WHERE id = ?1",
+            &[&id],
+        )
+    };
+    w.refused(
+        "task.edit",
+        json!({"id":id,"expected_rev":0,"parent_id":null,"starred":false}),
+    );
+    assert!(starred());
+    assert_eq!(parent_of(&w, &id), Some(work));
+    w.ok("history.restore_many", undo.clone());
+    assert_eq!(parent_of(&w, &id), Some(home));
+    assert!(!starred());
+    assert_eq!(fires(&w, &id), before);
+    assert_eq!(versions(&w, &id), 0);
+    w.refused("history.restore_many", undo);
+}
+
+#[test]
+fn a_newer_edit_or_star_change_refuses_the_entire_reminder_undo() {
+    for change in ["star", "title"] {
+        let w = World::new("task_undo_changed");
+        let id = task(&w, json!({"title":"Rent"}));
+        let saved = w.ok(
+            "task.edit",
+            json!({"id":id,"title":"Deposit","starred":true,"expected_rev":0}),
+        );
+        let undo = json!({"items":[{"id":id,"seq":1,"expected_rev":1}],"task_star":saved["task_star_undo"]});
+        if change == "star" {
+            w.ok("flag.clear", json!({"id":id,"flag":"starred"}));
+        } else {
+            w.ok("task.edit", json!({"id":id,"title":"Later"}));
+        }
+        w.refused("history.restore_many", undo);
+        assert_eq!(
+            w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&id]),
+            if change == "star" { "Deposit" } else { "Later" }
+        );
+        assert_eq!(
+            w.one::<bool>(
+                "SELECT starred_at IS NOT NULL FROM entity WHERE id = ?1",
+                &[&id]
+            ),
+            change == "title"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // 8. The words the code reads are the checks the file holds
 // ---------------------------------------------------------------------------------------------

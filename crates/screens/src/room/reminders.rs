@@ -4690,8 +4690,7 @@ impl TaskForm {
                 let Some(mut payload) = self.payload(e) else {
                     return Outcome::default();
                 };
-                let id = self.editing_id.clone();
-                payload.insert("id".to_owned(), Value::String(id.clone()));
+                payload.insert("id".to_owned(), Value::String(self.editing_id.clone()));
                 let Some(expected_rev) = self.expected_rev else {
                     return Outcome::refuse(&words::error_not_found(EN));
                 };
@@ -4699,43 +4698,18 @@ impl TaskForm {
                 if self.alert != "none" && !e.ui.fields.value("due").unwrap_or("").is_empty() {
                     e.door.want_alerts();
                 }
-                let mut done = match e.door.act(&Act::new("task.edit", Value::Object(payload))) {
-                    Ok(done) => done,
-                    Err(refused) => return Outcome::refuse(&refused.0),
-                };
-                let sentence = done.sentence.clone();
                 if !self.is_subtask && self.parent_id != self.loaded_parent {
-                    match e.door.act(&Act::new(
-                        "entity.move",
-                        json!({ "id": id, "parent": self.parent_id }),
-                    )) {
-                        Ok(moved) => done = moved,
-                        Err(refused) => return Outcome::refuse(&refused.0),
-                    }
+                    payload.insert("parent_id".to_owned(), json!(self.parent_id));
                 }
                 if self.starred != self.loaded_starred {
-                    let command = if self.starred {
-                        "flag.set/starred"
-                    } else {
-                        "flag.clear/starred"
-                    };
-                    match e.door.act(&Act::new(
-                        command,
-                        json!({ "flag": "starred", "ids": [id] }),
-                    )) {
-                        Ok(flagged) => done = flagged,
-                        Err(refused) => return Outcome::refuse(&refused.0),
-                    }
+                    payload.insert("starred".to_owned(), json!(self.starred));
                 }
-                Outcome {
-                    nav: super::screen::Nav::Pop,
-                    status: Some(super::screen::Status {
-                        sentence,
-                        undo: done.undo,
-                        refused: false,
-                        seq: 0,
-                    }),
-                    ..Outcome::default()
+                match e.door.act(&Act::new("task.edit", Value::Object(payload))) {
+                    Ok(done) => Outcome {
+                        nav: super::screen::Nav::Pop,
+                        ..Outcome::done(&done.sentence, done.undo)
+                    },
+                    Err(refused) => Outcome::refuse(&refused.0),
                 }
             }
             _ => {

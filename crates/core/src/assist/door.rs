@@ -1109,6 +1109,11 @@ fn resolve_slots(
 ) -> Result<Map<String, Value>, String> {
     let mut out = Map::new();
     for (key, value) in slots {
+        // A saved proposal can bypass the current grammar. Chat moves and stars
+        // through their own actions, whose receipts describe what to undo.
+        if command == "task.edit" && matches!(key.as_str(), "parent_id" | "starred") {
+            return Err(centraid_vault::error::COULD_NOT_SAVE.to_owned());
+        }
         let resolved = match value {
             SlotValue::Text(s) | SlotValue::Enum(s) => Value::String(s.clone()),
             SlotValue::Bool(b) => Value::Bool(*b),
@@ -1336,6 +1341,50 @@ mod tests {
         assert_eq!(after.working_set.total_count, 1);
         assert_eq!(after.cards[0].title, "Buy oat milk");
         drop(dir);
+    }
+
+    #[test]
+    fn prebuilt_task_edits_refuse_editor_only_fields_at_preview_and_confirmation() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        let task = handle
+            .command("task.add", &serde_json::json!({"title": "Milk"}), "milk")
+            .expect("add task");
+        let id = task.output["id"].as_str().expect("task id");
+        let edit = ActCall {
+            op: "task.edit".into(),
+            slots: BTreeMap::from([
+                (
+                    "id".into(),
+                    SlotValue::Handle(Handle::Entity(id.to_owned())),
+                ),
+                ("title".into(), SlotValue::Text("Oat milk".into())),
+            ]),
+        };
+        let preview = door
+            .dry_run_savepoint(&[edit], "UTC")
+            .expect("ordinary edit");
+        for (op, key, value) in [
+            ("task.edit", "starred", SlotValue::Bool(true)),
+            (
+                "task.edit/reschedule",
+                "parent_id",
+                SlotValue::Json(Value::Null),
+            ),
+        ] {
+            let mut proposal = preview.proposal.clone();
+            proposal.calls[0].op = op.into();
+            proposal.calls[0].slots.insert(key.into(), value);
+            assert!(door.dry_run_savepoint(&proposal.calls, "UTC").is_err());
+            assert!(matches!(
+                door.commit_pending(&proposal, "UTC").expect("refusal"),
+                CommitOutcome::Refused { .. }
+            ));
+        }
+        assert!(matches!(
+            door.commit_pending(&preview.proposal, "UTC").expect("save"),
+            CommitOutcome::Applied { .. }
+        ));
     }
 
     #[test]

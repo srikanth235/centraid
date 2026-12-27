@@ -197,7 +197,15 @@ struct BudgetState {
 }
 
 #[derive(serde::Deserialize)]
+struct TaskStarUndo {
+    id: String,
+    expected_rev: i64,
+    starred: bool,
+}
+
+#[derive(serde::Deserialize)]
 struct RestoreManyInput {
+    task_star: Option<TaskStarUndo>,
     #[serde(default)]
     items: Vec<RestoreManyItem>,
     #[serde(default)]
@@ -372,7 +380,12 @@ fn pre_import_metadata(
 
 fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let input: RestoreManyInput = ctx.parse_input()?;
-    let total = input.items.len().saturating_add(input.trash_items.len());
+    let mut total = input.items.len().saturating_add(input.trash_items.len());
+    if let Some(star) = &input.task_star
+        && !input.items.iter().any(|item| item.id == star.id)
+    {
+        total = total.saturating_add(1);
+    }
     if total == 0
         && input.statement_layouts.is_empty()
         && input.checkpoints.is_empty()
@@ -387,6 +400,22 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(format!(
             "At most {RESTORE_MANY_MAX_TARGETS} records can be restored at once."
         )));
+    }
+    if let Some(star) = &input.task_star {
+        // A later star change has no revision. Check the flag as well as the task
+        // version before restoring either part of the edit.
+        let current: Option<bool> = ctx
+            .connection()
+            .query_row(
+                "SELECT starred_at IS NOT NULL FROM entity
+                 WHERE id = ?1 AND kind = 'task' AND deleted_at IS NULL",
+                [crate::id::parse_id_bytes(&star.id)?],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if current != Some(!star.starred) || revision_head(ctx, &star.id)? != star.expected_rev {
+            return Ok(Some(CHANGED_SINCE.to_owned()));
+        }
     }
     if let Some(sentence) = pre_import_metadata(ctx, &input)? {
         return Ok(Some(sentence));
@@ -598,6 +627,14 @@ pub(crate) fn holders_first<T>(
 
 fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: RestoreManyInput = ctx.parse_input()?;
+    if let Some(star) = &input.task_star {
+        let command = if star.starred {
+            "flag.set"
+        } else {
+            "flag.clear"
+        };
+        (ctx.apply)(command, json!({ "id": star.id, "flag": "starred" }))?;
+    }
     let mut restored = Vec::new();
     let ordered = holders_first(ctx, input.items.iter().collect(), |item| &item.id)?;
     for chunk in ordered.chunks(RESTORE_MANY_CHUNK) {
@@ -1010,6 +1047,15 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 }
               },
               "properties": {
+                "task_star": {
+                  "type": "object", "required": ["id", "expected_rev", "starred"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": { "type": "string", "minLength": 1 },
+                    "expected_rev": { "type": "integer", "minimum": 0 },
+                    "starred": { "type": "boolean" }
+                  }
+                },
                 "items": {
                   "type": "array", "maxItems": 20000,
                   "items": {

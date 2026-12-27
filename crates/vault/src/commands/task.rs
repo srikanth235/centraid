@@ -704,7 +704,11 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         [crate::id::parse_id_bytes(id)?],
         |row| crate::id::get_opt_id(row, 0),
     )?;
-    if let Some(sentence) = section_refusal(ctx, home.as_deref())? {
+    let destination = match ctx.input.get("parent_id") {
+        Some(parent) => parent.as_str(),
+        None => home.as_deref(),
+    };
+    if let Some(sentence) = section_refusal(ctx, destination)? {
         return Ok(Some(sentence));
     }
     let held = held(ctx.connection(), id)?;
@@ -845,6 +849,9 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 #[derive(serde::Deserialize)]
 struct EditTaskInput {
     id: String,
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    parent_id: Option<Option<String>>,
+    starred: Option<bool>,
     title: Option<String>,
     #[serde(default, deserialize_with = "deserialize_patch")]
     description: Option<Option<String>>,
@@ -906,6 +913,11 @@ impl Sets {
 
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditTaskInput = ctx.parse_input()?;
+    // Moving clears the old list’s section. Read the task after that, so a section
+    // chosen in the destination can be applied in the same save.
+    if let Some(parent) = &input.parent_id {
+        (ctx.apply)("entity.move", json!({ "id": input.id, "parent": parent }))?;
+    }
     crate::commands::mention::stage_pins(ctx, &input.id, "")?;
     let connection = ctx.connection();
     let was = held(connection, &input.id)?.ok_or_else(|| VaultError::Invariant {
@@ -1012,7 +1024,23 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     if changed {
         ctx.touch(&input.id)?;
     }
-    with_rev(ctx, &input.id, json!({ "id": input.id }))
+    let mut output = with_rev(ctx, &input.id, json!({ "id": input.id }))?;
+    if let Some(starred) = input.starred {
+        let command = if starred { "flag.set" } else { "flag.clear" };
+        let result = (ctx.apply)(command, json!({ "flag": "starred", "id": input.id }))?;
+        // A star has no version (A14). Only a flag this save actually changed needs
+        // to travel alongside the version in the editor’s Undo receipt.
+        if result["changed"] == true {
+            let rev = match output["rev"].as_i64() {
+                Some(rev) => rev,
+                None => crate::history::edit_version_after(connection, &input.id)?,
+            };
+            output["task_star_undo"] = json!({
+                "id": input.id, "expected_rev": rev, "starred": !starred
+            });
+        }
+    }
+    Ok(output)
 }
 
 #[derive(serde::Deserialize)]
@@ -1478,6 +1506,8 @@ const EDIT_SCHEMA: &str = concat!(
   "type": "object", "required": ["id"], "additionalProperties": false,
   "properties": {
     "id": { "type": "string", "minLength": 1 },
+    "parent_id": { "type": ["string", "null"], "description": "Move to this home. Null returns to Inbox." },
+    "starred": { "type": "boolean" },
     "title": { "type": "string", "maxLength": 1000 },
     "description": { "type": ["string", "null"] },
                 "#,

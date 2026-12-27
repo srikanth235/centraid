@@ -371,6 +371,12 @@ mod tests {
         assert!(catalog.read("locker_item").is_none());
         assert!(catalog.guide("locker.wall").is_some());
         assert!(catalog.guide("gateway.setup").is_some());
+        let edit = catalog.action("task.edit").expect("task.edit action");
+        assert!(
+            edit.fields
+                .iter()
+                .all(|field| !matches!(field.name.as_str(), "parent_id" | "starred"))
+        );
 
         let touch = catalog.action("touch.log").expect("touch.log action");
         let rendered = touch.render_micro_card();
