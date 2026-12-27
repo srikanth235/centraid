@@ -44,6 +44,25 @@ final class NextPageTests: XCTestCase {
         var body: some View { content.dynamicTypeSize(size.value) }
     }
 
+    func testPairingCancelClosesTheGuideAsWellAsThePairingForm() {
+        for guide in [true, false] {
+            var state = Centraid_Core_V1_PairLaptopState()
+            if guide { state.guide = .init() }
+            var dismissals = 0
+            func page() -> AnyView {
+                AnyView(PairLaptopPageView(state: state, send: { _ in }, onDone: { dismissals += 1 }))
+            }
+            let (window, controller) = host(page())
+            defer { window.isHidden = true }
+            settle()
+            XCTAssertEqual(dismissals, 0)
+            state.finished = true
+            controller.rootView = page()
+            settle()
+            XCTAssertEqual(dismissals, 1)
+        }
+    }
+
     func testPhotoStatusClearsTheToolbarAndTheStripWhenShown() {
         for hasStrip in [false, true] {
             var grid = Centraid_Core_V1_RoomPhotoGrid()
