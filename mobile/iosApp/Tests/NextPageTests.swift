@@ -34,6 +34,16 @@ final class NextPageTests: XCTestCase {
         (view as? UIScrollView) ?? view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first
     }
 
+    private final class TypeSize: ObservableObject {
+        @Published var value: DynamicTypeSize = .large
+    }
+
+    private struct ResizingForm: View {
+        @ObservedObject var size: TypeSize
+        let content: AnyView
+        var body: some View { content.dynamicTypeSize(size.value) }
+    }
+
     func testTextResizingRevealsTheInlineReminderDraft() {
         var form = Centraid_Core_V1_RoomForm()
         var field = Centraid_Core_V1_RoomField()
@@ -42,11 +52,12 @@ final class NextPageTests: XCTestCase {
         form.fields = [field]
         let content = RoomFormBlock(form: form, callbacks: callbacks)
             .environment(\.roomReveal, RoomReveal { [weak self] in self?.asked.append($0) })
-        let (window, _) = host(content)
+        let size = TypeSize()
+        let (window, _) = host(ResizingForm(size: size, content: AnyView(content)))
         defer { window.isHidden = true }
         settle()
         asked.removeAll()
-        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        size.value = .accessibility3
         settle()
         XCTAssertTrue(asked.contains("capture-row"))
     }
