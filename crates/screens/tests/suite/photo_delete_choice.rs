@@ -37,7 +37,7 @@ fn open_on(handle: &Handle, key: &str, root: bool, delete_supported: bool) -> wi
 fn add_photo(handle: &Handle, library_ref: Option<&str>, key: &str) -> String {
     let staged = stage_bytes(handle, "image/png", TINY_PNG);
     if let Some(os_ref) = library_ref {
-        stage_from_library(handle, os_ref);
+        stage_from_library(handle, os_ref, "image/png", TINY_PNG);
     }
     command(
         handle,
@@ -50,7 +50,12 @@ fn add_photo(handle: &Handle, library_ref: Option<&str>, key: &str) -> String {
         .to_owned()
 }
 
-fn stage_from_library(handle: &Handle, os_ref: &str) -> wire::StageHandle {
+fn stage_from_library(
+    handle: &Handle,
+    os_ref: &str,
+    media_type: &str,
+    bytes: &[u8],
+) -> wire::StageHandle {
     let frame = |kind| {
         let answer = handle
             .call(&wire::Request {
@@ -67,7 +72,7 @@ fn stage_from_library(handle: &Handle, os_ref: &str) -> wire::StageHandle {
     };
     let wire::stage_response::Kind::Begun(begun) = frame(wire::stage_request::Kind::Begin(
         wire::StageBegin {
-            media_type: "image/png".to_owned(),
+            media_type: media_type.to_owned(),
             byte_size: 0,
             source: wire::StageSource::OsLibrary as i32,
             os_ref: os_ref.to_owned(),
@@ -80,7 +85,7 @@ fn stage_from_library(handle: &Handle, os_ref: &str) -> wire::StageHandle {
     frame(wire::stage_request::Kind::Chunk(wire::StageChunk {
         staging_id: begun.staging_id.clone(),
         seq: 0,
-        payload: TINY_PNG.to_vec(),
+        payload: bytes.to_vec(),
     }));
     let wire::stage_response::Kind::Handle(staged) =
         frame(wire::stage_request::Kind::End(wire::StageEnd {
@@ -131,7 +136,9 @@ fn a_photo_the_camera_roll_holds_asks_before_it_is_deleted() {
 fn a_camera_roll_video_is_named_in_the_delete_warning() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "delete-choice-video");
-    let staged = stage_from_library(&handle, "library-video");
+    let bytes = b"short clip";
+    let staged = stage_bytes(&handle, "video/mp4", bytes);
+    stage_from_library(&handle, "library-video", "video/mp4", bytes);
     let created = command(
         &handle,
         "photo.add",
@@ -167,7 +174,7 @@ fn a_photo_whose_original_only_the_phone_library_holds_is_sent_from_there() {
     };
     std::fs::remove_file(urls.urls[0].path.as_ref().expect("the store's copy"))
         .expect("the store's copy goes");
-    stage_from_library(&handle, "library-item-9");
+    stage_from_library(&handle, "library-item-9", "image/png", TINY_PNG);
     let viewer = viewer_of(&handle, &photo, true);
     assert!(!rendered(&viewer).contains("Download original"));
     let response = send(&handle, &viewer, tap("viewer/verb/send"));
