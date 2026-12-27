@@ -82,10 +82,12 @@ fn hand_over(door: &dyn Door, photos: &[reads::PhotoDetail], asked: Option<bool>
         let Some(original) = originals.remove(&photo.id) else {
             return Outcome::refuse(&shared::original_unavailable(EN));
         };
-        let mut name = copy_name(photo);
-        if !names.insert(name.clone()) {
-            name = format!("{} {name}", items.len() + 1);
-            names.insert(name.clone());
+        let base = centraid_vault::commands::note_portable::file_name(&copy_name(photo));
+        let mut name = base.clone();
+        let mut ordinal = items.len() + 1;
+        while !names.insert(name.to_lowercase()) {
+            name = format!("{ordinal} {base}");
+            ordinal += 1;
         }
         items.push(wire::ShellShareItem {
             name,

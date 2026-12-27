@@ -866,3 +866,59 @@ fn select_all_in_an_album_uses_loaded_tiles_and_retains_picks_when_paging() {
     let fewer = last(send(&handle, &all, tap(&first)));
     assert_eq!(selection_count(&fewer), 50);
 }
+
+#[test]
+fn a_batch_of_copies_keeps_distinct_portable_names_and_strips_every_location() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "batch-names");
+    let long = "東京".repeat(50);
+    let titles = [
+        "Trip/Harbour",
+        "Trip:Harbour",
+        "trip-harbour",
+        "3 Trip-Harbour",
+        &long,
+    ];
+    let ids: Vec<_> = titles
+        .iter()
+        .enumerate()
+        .map(|(i, title)| {
+            let place = if i == 1 {
+                json!({"lat": 15.3, "lon": 73.9})
+            } else {
+                json!({})
+            };
+            photo(&handle, title, TAKEN[0], place)
+        })
+        .collect();
+    let library = open(&handle, "photos");
+    let mut picked = last(send(&handle, &library, tap("filter/select")));
+    for id in ids {
+        picked = last(send(&handle, &picked, tap(&format!("tile/{id}"))));
+    }
+    let question = last(send(&handle, &picked, tap("selection/send")));
+    assert!(rendered(&question).contains("Include location"));
+    let result = send(&handle, &question, tap("send/go"));
+    let share = result
+        .effects
+        .iter()
+        .find_map(|effect| match &effect.kind {
+            Some(wire::shell_effect::Kind::Share(share)) => Some(share),
+            _ => None,
+        })
+        .expect("copies");
+    assert_eq!(share.items.len(), titles.len());
+    let mut names = std::collections::BTreeSet::new();
+    let mut contents = std::collections::BTreeSet::new();
+    for item in &share.items {
+        assert!(item.strip_location);
+        assert!(item.name.ends_with(".png"));
+        assert!(
+            item.name.len() <= 255 && !item.name.contains(['/', ':']),
+            "{}",
+            item.name
+        );
+        assert!(names.insert(item.name.to_lowercase()), "{}", item.name);
+        assert!(contents.insert(std::fs::read(&item.path).expect("original")));
+    }
+}
