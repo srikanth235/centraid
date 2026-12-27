@@ -564,7 +564,7 @@ private struct RoomActionButton<Label: View>: View {
 
 struct RoomPrimaryButton: View {
     let action: Centraid_Core_V1_RoomAction
-    var iconKey = ""
+    var iconKey: String?
     let onTap: (String) -> Void
 
     var body: some View {

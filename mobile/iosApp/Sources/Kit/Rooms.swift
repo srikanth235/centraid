@@ -462,8 +462,8 @@ struct KitInkButton: View {
     var filled: Bool = false
     /// When non-empty, replaces the default `kit-primary` / `kit-destructive` id.
     var identifier: String = ""
-    /// A glyph before the label (the lock wall's face or fingerprint); empty for none.
-    var iconKey: String = ""
+    /// A glyph before the label, such as the lock wall's face or fingerprint.
+    var iconKey: String?
     let action: () -> Void
 
     @Environment(\.isEnabled) private var enabled
@@ -483,7 +483,7 @@ struct KitInkButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                if !iconKey.isEmpty {
+                if let iconKey, !iconKey.isEmpty {
                     CentraidIconView(iconKey: iconKey, tint: ink, size: min(glyph, 40))
                         .accessibilityHidden(true)
                 }
