@@ -286,6 +286,11 @@ struct RoomFieldView: View {
 
     @State private var seq: UInt64 = 0
     @Environment(\.roomCardField) private var inCard
+    @Environment(\.roomReveal) private var reveal
+
+    private func revealIfFocused() {
+        if field.focused { reveal?.show(field.selectorID) }
+    }
 
     private var captureRow: Bool { !field.infoSelectorID.isEmpty }
     private var captureNote: Bool { field.selectorID == "field/capture_notes" }
@@ -416,9 +421,13 @@ struct RoomFieldView: View {
                     }
                 )
                 .padding(.horizontal, margin)
+                .id(field.selectorID)
+                .onChange(of: field.focused, initial: true, revealIfFocused)
 
             case .choice(let choice)?:
                 RoomChoiceBlock(choice: choice, callbacks: callbacks)
+                    .id(field.selectorID)
+                    .onChange(of: field.focused, initial: true, revealIfFocused)
                 fieldHint
 
             case .toggle(let toggle)? where toggle.disclosure:
@@ -526,6 +535,100 @@ enum RoomMomentCodec {
         case .day, .unspecified, .UNRECOGNIZED: format = "yyyy-MM-dd"
         }
         return makeFormatter(format, zone: zone).string(from: date)
+    }
+}
+
+struct RoomFactDay: Identifiable {
+    let id = UUID()
+    let fact: Centraid_Core_V1_RoomFact
+
+    var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: fact.moment.zone) ?? .current
+        return calendar
+    }
+
+    var selected: DateComponents? {
+        let moment = fact.moment
+        guard let date = RoomMomentCodec.parse(String(moment.value.prefix(10)), kind: .day, zone: moment.zone) else { return nil }
+        return calendar.dateComponents([.year, .month, .day], from: date)
+    }
+
+    func value(for components: DateComponents?) -> String? {
+        guard let components, components.year != nil, components.month != nil, components.day != nil,
+              let date = calendar.date(from: components) else { return nil }
+        let day = RoomMomentCodec.encode(date, kind: .day, zone: fact.moment.zone)
+        return day == fact.moment.value.prefix(10) ? nil : day
+    }
+}
+
+struct RoomFactDaySheet: View {
+    let day: RoomFactDay
+    let finish: (String?) -> Void
+
+    var body: some View {
+        SheetRoom(title: "", fit: true) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(day.fact.label).kitType(.section)
+                Spacer(minLength: 8)
+                Text(day.fact.moment.display).kitType(.meta).foregroundStyle(Surface.meta)
+                    .multilineTextAlignment(.trailing)
+            }
+            .foregroundStyle(Surface.ink)
+            .padding(.top, 20)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("fact/calendar")
+            RoomFactCalendar(day: day, finish: finish)
+            if day.fact.moment.clearable {
+                KitHairline()
+                Button { finish("") } label: {
+                    Text(KitWords.REMOVE_DATE)
+                        .kitType(.action)
+                        .foregroundStyle(Surface.ink)
+                        .frame(maxWidth: .infinity, minHeight: sheetButtonHeight, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(KitRowPress())
+                .accessibilityIdentifier("fact/calendar/clear")
+            }
+        }
+        .accessibilityAction(.escape) { finish(nil) }
+    }
+}
+
+private struct RoomFactCalendar: UIViewRepresentable {
+    let day: RoomFactDay
+    let finish: (String?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator { finish(day.value(for: $0)) } }
+
+    func makeUIView(context: Context) -> UICalendarView {
+        let view = UICalendarView()
+        view.calendar = day.calendar
+        view.timeZone = day.calendar.timeZone
+        view.tintColor = UIColor(Surface.ink)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.required, for: .vertical)
+        let selection = UICalendarSelectionSingleDate(delegate: context.coordinator)
+        view.selectionBehavior = selection
+        if let selected = day.selected {
+            view.setVisibleDateComponents(selected, animated: false)
+            selection.setSelected(selected, animated: false)
+        }
+        return view
+    }
+
+    func updateUIView(_ view: UICalendarView, context: Context) {}
+
+    final class Coordinator: NSObject, UICalendarSelectionSingleDateDelegate {
+        private let choose: (DateComponents?) -> Void
+
+        init(choose: @escaping (DateComponents?) -> Void) { self.choose = choose }
+
+        func dateSelection(_ selection: UICalendarSelectionSingleDate, didSelectDate dateComponents: DateComponents?) {
+            choose(dateComponents)
+        }
     }
 }
 

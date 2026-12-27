@@ -709,6 +709,7 @@ struct RoomView: View {
             }
         }
         .environment(\.photoHeaderInset, 0)
+        .environment(\.roomSheetTarget, sheetButtonHeight)
         .padding(.bottom, room.isCompactSheet ? 12 : 0)
         .frame(maxWidth: .infinity, maxHeight: room.isCompactSheet ? nil : .infinity, alignment: .top)
         .modifier(CompactSheetFit(on: room.isCompactSheet))
@@ -1826,7 +1827,7 @@ extension Centraid_Core_V1_Room {
 
 private extension Centraid_Core_V1_RoomSection {
     var isAFewRows: Bool {
-        heading.isEmpty && (1...3).contains(blocks.count) && blocks.allSatisfy {
+        heading.isEmpty && nextPageSelectorID.isEmpty && (1...4).contains(blocks.count) && blocks.allSatisfy {
             if case .row? = $0.kind { true } else { false }
         }
     }

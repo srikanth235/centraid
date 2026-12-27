@@ -58,7 +58,7 @@ struct RoomBlockView: View {
         case .row(let row)?:
             RoomRowBlock(row: row, onTap: callbacks.tap)
         case .facts(let facts)?:
-            RoomFactsBlock(facts: facts, onTap: callbacks.tap)
+            RoomFactsBlock(facts: facts, onTap: callbacks.tap, onChange: callbacks.change)
         case .tags(let tags)?:
             RoomTagsBlock(tags: tags, callbacks: callbacks)
         case .notice(let notice)?:
@@ -1084,6 +1084,7 @@ struct RoomRowBlock: View {
     @Environment(\.appAccent) private var accent
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.rowInCard) private var inCard
+    @Environment(\.roomSheetTarget) private var sheetTarget
     @State private var markWidth: CGFloat = 0
 
     @Environment(\.rowUnboxed) private var unboxed
@@ -1450,7 +1451,7 @@ struct RoomRowBlock: View {
         .padding(.horizontal, inset)
         .padding(.leading, row.indent ? 28 : 0)
         .padding(.vertical, alignCheck ? 0 : 8)
-        .frame(minHeight: CentraidGeometry.targetMinCoarse)
+        .frame(minHeight: sheetTarget ?? CentraidGeometry.targetMinCoarse)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background { if row.picking, row.selected { Rectangle().fill(Surface.fill) } }
         .overlay(alignment: .bottom) {
@@ -1749,7 +1750,16 @@ private struct RoomTrailingSwipe: ViewModifier {
 
 private extension Centraid_Core_V1_RoomFact {
     /// A fact with no value and something to open is an action under the fact above it.
-    var isLinkAction: Bool { value.isEmpty && !openSelectorID.isEmpty }
+    var isLinkAction: Bool { value.isEmpty && !openSelectorID.isEmpty && !hasMoment }
+
+    var shownValue: String { value.isEmpty && hasMoment ? moment.display : value }
+
+    var opensLink: Bool {
+        switch kind {
+        case .link, .email, .phone, .address: true
+        default: false
+        }
+    }
 }
 
 struct RoomFactsBlock: View {
@@ -1758,6 +1768,9 @@ struct RoomFactsBlock: View {
     @Environment(\.isLargestText) private var largestText
     let facts: Centraid_Core_V1_RoomFacts
     let onTap: (String) -> Void
+    var onChange: ((String, UInt64, Centraid_Core_V1_RoomChange.OneOf_Value) -> Void)?
+    @State private var picker: RoomFactDay?
+    @State private var seq: UInt64 = 0
 
     @Environment(\.appAccent) private var accent
 
@@ -1772,6 +1785,15 @@ struct RoomFactsBlock: View {
         }
         .modifier(OwnCard(inCard: blockInCard))
         .padding(.vertical, 6)
+        .sheet(item: $picker) { opened in
+            RoomFactDaySheet(day: opened) { value in
+                guard picker?.id == opened.id else { return }
+                picker = nil
+                guard let value, value != opened.fact.moment.value else { return }
+                seq &+= 1
+                onChange?(opened.fact.openSelectorID, seq, .moment(value))
+            }
+        }
     }
 
     private func factLabelAndValue(_ fact: Centraid_Core_V1_RoomFact) -> some View {
@@ -1780,8 +1802,9 @@ struct RoomFactsBlock: View {
                 .kitType(.meta)
                 .foregroundStyle(Surface.meta)
             if !fact.openSelectorID.isEmpty {
-                Text(fact.value)
+                Text(fact.shownValue)
                     .kitType(.action)
+                    .kitStrong()
                     .foregroundStyle(Surface.ink)
                     .multilineTextAlignment(.leading)
             } else {
@@ -1843,9 +1866,9 @@ struct RoomFactsBlock: View {
 
     @ViewBuilder
     private func factRow(_ fact: Centraid_Core_V1_RoomFact) -> some View {
-        if facts.inline, !largestText || fact.isLinkAction {
-            inlineFactRow(fact)
-        } else if fact.isLinkAction {
+        if !fact.isLinkAction {
+            factValueRow(fact, inline: facts.inline && !largestText)
+        } else if !facts.inline {
             HStack {
                 KitLink(label: fact.label, tint: accent.text, identifier: fact.openSelectorID) {
                     onTap(fact.openSelectorID)
@@ -1855,13 +1878,6 @@ struct RoomFactsBlock: View {
             .padding(.horizontal, 14)
             .padding(.top, -6)
         } else {
-            stackedFactRow(fact)
-        }
-    }
-
-    @ViewBuilder
-    private func inlineFactRow(_ fact: Centraid_Core_V1_RoomFact) -> some View {
-        if fact.value.isEmpty, !fact.openSelectorID.isEmpty {
             Button { onTap(fact.openSelectorID) } label: {
                 HStack(spacing: 10) {
                     CentraidIconView(iconKey: "OpenExternal", tint: Surface.ink, size: 18)
@@ -1878,25 +1894,41 @@ struct RoomFactsBlock: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(.isLink)
             .accessibilityIdentifier(fact.openSelectorID)
-        } else {
-            HStack(spacing: 10) {
-                if fact.openSelectorID.isEmpty {
-                    inlineLabelAndValue(fact)
-                        .accessibilityElement(children: .combine)
-                } else {
-                    Button { onTap(fact.openSelectorID) } label: {
-                        inlineLabelAndValue(fact).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(.isLink)
-                    .accessibilityIdentifier(fact.openSelectorID)
-                }
-                factKeys(fact)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
         }
+    }
+
+    private func factValueRow(_ fact: Centraid_Core_V1_RoomFact, inline: Bool) -> some View {
+        let hasKeys = !fact.copySelectorID.isEmpty || !fact.revealSelectorID.isEmpty
+        let content = Group {
+            if inline { inlineLabelAndValue(fact) } else { factLabelAndValue(fact) }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, hasKeys ? 0 : 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+
+        return HStack(spacing: 10) {
+            if fact.openSelectorID.isEmpty {
+                content.accessibilityElement(children: .combine)
+            } else {
+                Button {
+                    if fact.hasMoment {
+                        if picker == nil { picker = RoomFactDay(fact: fact) }
+                    } else {
+                        onTap(fact.openSelectorID)
+                    }
+                } label: {
+                    content.contentShape(Rectangle())
+                }
+                .buttonStyle(KitRowPress())
+                .accessibilityAddTraits(fact.opensLink ? .isLink : [])
+                .accessibilityRemoveTraits(fact.opensLink ? .isButton : [])
+                .accessibilityIdentifier(fact.openSelectorID)
+            }
+            factKeys(fact)
+        }
+        .padding(.trailing, hasKeys ? 14 : 0)
+        .background(fact.changed ? accent.wash(dark: scheme == .dark) : Color.clear)
     }
 
     private func inlineLabelAndValue(_ fact: Centraid_Core_V1_RoomFact) -> some View {
@@ -1905,9 +1937,9 @@ struct RoomFactsBlock: View {
                 .kitType(.row)
                 .foregroundStyle(Surface.ink)
             Spacer(minLength: 8)
-            Text(fact.value)
+            Text(fact.shownValue)
                 .kitType(.meta)
-                .fontWeight(fact.openSelectorID.isEmpty ? nil : .semibold)
+                .kitStrong(!fact.openSelectorID.isEmpty)
                 .foregroundStyle(
                     RoomToneStyle.color(
                         fact.tone, scheme: scheme, accent: accent,
@@ -1918,30 +1950,6 @@ struct RoomFactsBlock: View {
                 .multilineTextAlignment(.trailing)
                 .privacySensitive(fact.kind == .secret || fact.sealed)
         }
-    }
-
-    private func stackedFactRow(_ fact: Centraid_Core_V1_RoomFact) -> some View {
-        HStack(spacing: 10) {
-            Group {
-                if fact.openSelectorID.isEmpty {
-                    factLabelAndValue(fact)
-                        .accessibilityElement(children: .combine)
-                } else {
-                    Button { onTap(fact.openSelectorID) } label: {
-                        factLabelAndValue(fact).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(.isLink)
-                    .accessibilityIdentifier(fact.openSelectorID)
-                }
-            }
-            Spacer(minLength: 0)
-            factKeys(fact)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
-        .background(fact.changed ? accent.wash(dark: scheme == .dark) : Color.clear)
     }
 }
 

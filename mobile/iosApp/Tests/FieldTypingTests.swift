@@ -60,6 +60,161 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertTrue(key.accessibilityActivate(), identifier)
     }
 
+    func testFactActionsAreFullHeightButtonsButCommunicationsRemainLinks() throws {
+        AccessibilityTree.turnOn()
+        for inline in [true, false] {
+            var taps = [String]()
+            let facts = Centraid_Core_V1_RoomFacts.with { facts in
+                facts.inline = inline
+                facts.facts = [
+                    .with { $0.label = "Due"; $0.value = "None"; $0.kind = .date; $0.openSelectorID = "due" },
+                    .with { $0.label = "List"; $0.value = "Home"; $0.kind = .text; $0.openSelectorID = "list" },
+                    .with { $0.label = "Priority"; $0.value = "None"; $0.openSelectorID = "priority" },
+                    .with { $0.label = "Website"; $0.value = "example.test"; $0.kind = .link; $0.openSelectorID = "site" },
+                    .with { $0.label = "Call"; $0.value = "123"; $0.kind = .phone; $0.openSelectorID = "call" },
+                    .with { $0.label = "Mail"; $0.value = "a@example.test"; $0.kind = .email; $0.openSelectorID = "mail" },
+                    .with { $0.label = "Address"; $0.value = "Here"; $0.kind = .address; $0.openSelectorID = "map" },
+                ]
+            }
+            let window = try host(RoomFactsBlock(facts: facts, onTap: { taps.append($0) }))
+            defer { window.isHidden = true }
+            for id in ["due", "list", "priority", "site", "call", "mail", "map"] {
+                let item = try drawn { AccessibilityTree.element(id, in: window) }
+                let link = ["site", "call", "mail", "map"].contains(id)
+                XCTAssertEqual(item.accessibilityTraits.contains(.link), link, id)
+                XCTAssertEqual(item.accessibilityTraits.contains(.button), !link, id)
+                XCTAssertGreaterThanOrEqual(item.accessibilityFrame.height, 43.9, id)
+                if id == "due" { XCTAssertEqual(item.accessibilityLabel, "Due, None") }
+                XCTAssertTrue(item.accessibilityActivate(), id)
+                XCTAssertEqual(taps.last, id)
+            }
+        }
+    }
+
+    func testDayChoiceSendsOnlyTheChosenDayAcrossTimeZonesAndDST() {
+        let chosen = DateComponents(year: 2026, month: 11, day: 2)
+        for zone in ["", "America/New_York", "Pacific/Kiritimati"] {
+            let day = RoomFactDay(fact: .with {
+                $0.moment.zone = zone
+                $0.moment.kind = .dayTime
+                $0.moment.value = "2026-10-31T23:30"
+            })
+            XCTAssertEqual(day.selected?.day, 31)
+            XCTAssertEqual(day.value(for: chosen), "2026-11-02")
+            XCTAssertNil(day.value(for: day.selected))
+            XCTAssertNil(day.value(for: nil))
+            XCTAssertNil(day.value(for: DateComponents(year: 2026, month: 11)))
+        }
+    }
+
+    private func visibleCalendar(in window: UIWindow) throws -> UICalendarView {
+        try drawn {
+            guard let sheet = window.rootViewController?.presentedViewController,
+                  !sheet.isBeingPresented, !sheet.isBeingDismissed else { return nil }
+            return find(UICalendarView.self, in: sheet.view)
+        }
+    }
+
+    private func waitForDismissal(in window: UIWindow) throws {
+        _ = try drawn { window.rootViewController?.presentedViewController == nil ? true : nil }
+    }
+
+    func testUnsetDueCanPickADayOnceAndDismissWithoutAChange() throws {
+        var sent = [String]()
+        let facts = Centraid_Core_V1_RoomFacts.with {
+            $0.inline = true
+            $0.facts = [.with {
+                $0.label = "Due"
+                $0.openSelectorID = "fact/due/42"
+                $0.moment.kind = .day
+                $0.moment.display = "None"
+            }]
+        }
+        let view = RoomFactsBlock(facts: facts, onTap: { _ in XCTFail("Date should use a picker") }) { id, _, change in
+            guard case .moment(let date) = change else { return XCTFail("Expected a moment") }
+            sent.append(id + "=" + date)
+        }
+        let window = try host(view)
+        defer { window.isHidden = true }
+        AccessibilityTree.turnOn()
+        let title = try drawn { AccessibilityTree.element("fact/due/42", in: window) }
+        XCTAssertEqual(title.accessibilityLabel, "Due, None")
+        XCTAssertTrue(title.accessibilityActivate())
+        let picker = try visibleCalendar(in: window)
+        let selection = try XCTUnwrap(picker.selectionBehavior as? UICalendarSelectionSingleDate)
+        XCTAssertNil(selection.selectedDate)
+        let delegate = try XCTUnwrap(selection.delegate)
+        delegate.dateSelection(selection, didSelectDate: nil)
+        XCTAssertTrue(sent.isEmpty)
+        try waitForDismissal(in: window)
+        try tap("fact/due/42", in: window)
+        let second = try visibleCalendar(in: window)
+        XCTAssertFalse(second === picker)
+        let secondSelection = try XCTUnwrap(second.selectionBehavior as? UICalendarSelectionSingleDate)
+        let choose = try XCTUnwrap(secondSelection.delegate)
+        let day = DateComponents(year: 2026, month: 11, day: 3)
+        choose.dateSelection(secondSelection, didSelectDate: day)
+        choose.dateSelection(secondSelection, didSelectDate: day)
+        XCTAssertEqual(sent, ["fact/due/42=2026-11-03"])
+    }
+
+    func testDuePickerKeepsTheOpenedRevisionAndClearsOnlyOnRequest() throws {
+        var sent = [String]()
+        func block(_ revision: Int) -> RoomFactsBlock {
+            let facts = Centraid_Core_V1_RoomFacts.with {
+                $0.facts = [.with {
+                    $0.label = "Due"
+                    $0.openSelectorID = "fact/due/\(revision)"
+                    $0.moment.kind = .dayTime
+                    $0.moment.value = "2026-10-31T23:30"
+                    $0.moment.zone = "America/New_York"
+                    $0.moment.display = "31 October 2026, 11:30 PM"
+                    $0.moment.clearable = true
+                }]
+            }
+            return RoomFactsBlock(facts: facts, onTap: { _ in XCTFail("Expected a picker") }) { id, _, change in
+                guard case .moment(let date) = change else { return XCTFail("Expected a moment") }
+                sent.append(id + "=" + date)
+            }
+        }
+        let window = try host(block(42))
+        defer { window.isHidden = true }
+        let host = try XCTUnwrap(window.rootViewController as? UIHostingController<RoomFactsBlock>)
+        try tap("fact/due/42", in: window)
+        let picker = try visibleCalendar(in: window)
+        let selection = try XCTUnwrap(picker.selectionBehavior as? UICalendarSelectionSingleDate)
+        XCTAssertEqual(selection.selectedDate?.day, 31)
+        let change = try XCTUnwrap(selection.delegate)
+        host.rootView = block(43)
+        turn(0.5)
+        XCTAssertTrue(sent.isEmpty)
+        change.dateSelection(selection, didSelectDate: DateComponents(year: 2026, month: 11, day: 2))
+        XCTAssertEqual(sent, ["fact/due/42=2026-11-02"])
+        try waitForDismissal(in: window)
+        try tap("fact/due/43", in: window)
+        _ = try visibleCalendar(in: window)
+        try tap("fact/calendar/clear", in: window)
+        XCTAssertEqual(sent, ["fact/due/42=2026-11-02", "fact/due/43="])
+    }
+
+    func testFocusedMomentOrChoiceRevealsTheFieldWithoutMakingAChange() throws {
+        let core = Core()
+        for choice in [false, true] {
+            let field = Centraid_Core_V1_RoomField.with {
+                $0.selectorID = choice ? "field/repeat" : "field/due"
+                $0.focused = true
+                if choice { $0.choice.style = .menu } else { $0.moment.kind = .day }
+            }
+            let view = RoomFieldView(field: field, callbacks: .typing { _, _ in XCTFail("Unexpected edit") })
+                .environment(\.roomReveal, RoomReveal { core.heard.append($0) })
+            let window = try host(view)
+            defer { window.isHidden = true }
+            turn()
+            XCTAssertNil(window.rootViewController?.presentedViewController)
+        }
+        XCTAssertEqual(core.heard, ["field/due", "field/repeat"])
+    }
+
     func testCardTitleKeepsItsTargetAtSmallTextEvenWithoutTheCaption() {
         for hidden in [false, true] {
             let title = RoomTextField(
@@ -282,6 +437,38 @@ final class FieldTypingTests: XCTestCase {
         block.menu.sections = [section]
         room.ready.blocks = [block]
         XCTAssertTrue(room.isCompactSheet)
+    }
+
+    func testFourChoiceRowsFitTheirSheetWithoutChangingPagedOrLongLists() {
+        var room = Centraid_Core_V1_Room()
+        room.kind = .sheet
+        var section = Centraid_Core_V1_RoomBlock()
+        section.section.blocks = ["None", "Low", "Medium", "High"].map { title in .with { $0.row.title = title } }
+        room.ready.blocks = [section]
+        XCTAssertTrue(room.isCompactSheet)
+        room.ready.blocks[0].section.nextPageSelectorID = "page/more"
+        XCTAssertFalse(room.isCompactSheet)
+        section.section.blocks.append(.with { $0.row.title = "Fifth row" })
+        room.ready.blocks = [section]
+        XCTAssertFalse(room.isCompactSheet)
+    }
+
+    func testSheetRowsAndDismissKeyKeepTheirHitAreaAtSmallType() throws {
+        AccessibilityTree.turnOn()
+        let view = VStack(spacing: 0) {
+            RoomSheetHeader(title: "Priority", save: .init(), cancelFallback: "back", onTap: { _ in })
+            RoomRowBlock(row: .with { $0.title = "Low"; $0.selectorID = "pick/7" }, onTap: { _ in })
+        }
+        .environment(\.dynamicTypeSize, .xSmall)
+        .environment(\.roomSheetTarget, sheetButtonHeight)
+        let window = try host(view)
+        defer { window.isHidden = true }
+        for id in ["back", "pick/7"] {
+            let item = try drawn { AccessibilityTree.element(id, in: window) }
+            XCTAssertGreaterThanOrEqual(item.accessibilityFrame.width, sheetButtonHeight - 0.1, id)
+            XCTAssertGreaterThanOrEqual(item.accessibilityFrame.height, sheetButtonHeight - 0.1, id)
+            XCTAssertTrue(item.accessibilityActivate(), id)
+        }
     }
 
     func testASheetOfOneNameIsAsTallAsItsContent() {

@@ -38,6 +38,7 @@ struct KitIconKey: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.roomSheetTarget) private var sheetTarget
     /// THE KEY GROWS WITH THE TEXT (#1202), to at most 1.75 times: Home's search and settings keys
     /// stayed their small size beside text at the largest setting.
     @ScaledMetric(relativeTo: .body) private var scaleBase: CGFloat = 1
@@ -45,6 +46,7 @@ struct KitIconKey: View {
     static let mostGrowth: CGFloat = 1.75
 
     private var factor: CGFloat { min(scaleBase, Self.mostGrowth) }
+    private var target: CGFloat { max(sheetTarget ?? 0, CentraidGeometry.targetMinCoarse * factor) }
 
     var body: some View {
         Button(action: action) {
@@ -75,7 +77,7 @@ struct KitIconKey: View {
                     solid: solid
                 )
             }
-            .frame(width: CentraidGeometry.targetMinCoarse * factor, height: CentraidGeometry.targetMinCoarse * factor)
+            .frame(width: target, height: target)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
