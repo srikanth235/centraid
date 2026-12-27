@@ -1443,6 +1443,7 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
                 continue;
             };
             let mut room = at.room.clone();
+            let fields = nodes(&at.room);
             for (field, control, _) in controls(&at.room) {
                 if control == Control::Text
                     && !field.starts_with("search")
@@ -1450,6 +1451,11 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
                     && let Some(shown) = answer.shown.into_iter().last()
                 {
                     room = shown.room;
+                    // Switching inline fields commits the first one. Keep a single draft
+                    // until the refused tap, so preparing this case never changes the fixture.
+                    if inline_commit(&fields, &field).is_some() {
+                        break;
+                    }
                 }
             }
             let before = typed(&room);
@@ -1494,18 +1500,40 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
     }
 }
 
-/// A field that saves as it is changed, with every save refused.
+/// Native editors send a change first, then fire the prose timer or finish a single value.
+fn inline_commit<'a>(all: &'a [Node], id: &str) -> Option<&'a str> {
+    let field = all
+        .iter()
+        .find(|n| n.name == "RoomField" && get(n, "selector_id") == id)?;
+    let editor = &all[field.parent?];
+    if editor.name != "RoomInlineText" {
+        return None;
+    }
+    let timer = get(editor, "autosave_selector_id");
+    Some(if timer.is_empty() {
+        get(editor, "finish_selector_id")
+    } else {
+        timer
+    })
+}
+
+/// Simulate each field's save boundary with writes refused.
 fn refused_autosave(phone: &Phone, report: &mut Report, key: &str, way: (&str, &[String])) {
     let Ok(page) = phone.reach(way.0, way.1) else {
         return;
     };
-    if !nodes(&page.room)
-        .iter()
-        .any(|n| n.name.ends_with("Autosave"))
-    {
+    let all = nodes(&page.room);
+    let immediate = all.iter().any(|n| {
+        n.name.ends_with("Autosave") && n.parent.is_none_or(|p| all[p].name != "RoomInlineText")
+    });
+    if !immediate && !all.iter().any(|n| n.name == "RoomInlineText") {
         return;
     }
     for (id, control, _) in controls(&page.room) {
+        let commit = inline_commit(&all, &id);
+        if !immediate && commit.is_none() {
+            continue;
+        }
         if matches!(control, Control::Tap | Control::HoldPhoto(_)) || id.starts_with("search") {
             continue;
         }
@@ -1513,7 +1541,13 @@ fn refused_autosave(phone: &Phone, report: &mut Report, key: &str, way: (&str, &
             continue;
         };
         phone.faults.save.store(true, Ordering::SeqCst);
-        let answer = phone.act(at.instance, &id, &control, "Zoë");
+        let answer =
+            phone
+                .act(at.instance, &id, &control, "Zoë")
+                .and_then(|changed| match commit {
+                    Some(action) => phone.tap(at.instance, action),
+                    None => Ok(changed),
+                });
         phone.faults.save.store(false, Ordering::SeqCst);
         match answer.map(|a| a.shown.into_iter().last()) {
             Ok(Some(next)) => {
@@ -1530,6 +1564,13 @@ fn refused_autosave(phone: &Phone, report: &mut Report, key: &str, way: (&str, &
                         format!("#{id}: no word of a refusal"),
                     );
                 }
+            }
+            Ok(None) if commit.is_some() => {
+                report.add(
+                    key,
+                    "autosave-silent",
+                    format!("#{id}: no reply to inline save"),
+                );
             }
             Ok(None) => {}
             Err(error) => report.add(key, "autosave-event", format!("#{id}: {error}")),
