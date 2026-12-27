@@ -1441,6 +1441,7 @@ fn the_today_widget_uses_member_day_dst_and_multiday_occurrence_ranges() {
                             to: &to,
                             floating_from: "2026-11-01T00:00",
                             floating_to: "2026-11-01T23:59",
+                            hidden_calendars: &std::collections::BTreeSet::new(),
                             zone: &zone,
                         },
                     )?)
@@ -1638,6 +1639,66 @@ fn the_widget_snapshot_names_todays_items_with_their_links_and_a_trash_clears_it
         1,
         "the trashed event is gone"
     );
+}
+
+#[test]
+fn changing_visible_calendars_updates_both_widget_days_without_an_event_edit() {
+    let world = World::new();
+    world.event(820, "2026-11-26T13:00:00.000Z");
+    world.task(821, "2026-11-26T18:00:00.000Z");
+    world.recurring_event(
+        822,
+        "Daily",
+        "2026-11-25T17:30",
+        "floating",
+        None,
+        "FREQ=DAILY",
+    );
+    world.run(
+        "event.propose",
+        json!({
+            "id": id(823), "title": "Leave", "starts": "2026-11-01",
+            "ends": "2026-11-30", "timing": "all-day"
+        }),
+    );
+    let future = world.recurring_event(
+        824,
+        "Future",
+        "2026-11-30T12:00",
+        "floating",
+        None,
+        "FREQ=DAILY",
+    );
+    world.occurrence(
+        &future,
+        "2026-11-30T12:00",
+        "override",
+        json!({
+            "starts": "2026-11-27T12:00", "ends": "2026-11-27T13:00",
+            "timing": "floating", "title": "Rescheduled"
+        }),
+    );
+    world.handle.attach_notify(Arc::new(English));
+    refresh_widget(&world);
+    let before = widget(&world);
+    assert_eq!(before["summary"], "3 events, 1 tasks");
+    assert_eq!(before["tomorrow"].as_array().unwrap().len(), 3);
+    let set_hidden = |hidden: &[&str]| {
+        centraid_core::rooms::RoomCtx::device_core_write(
+            &*world.handle,
+            "view.calendar.hidden",
+            Some(&json!({"v": 1, "hidden": hidden}).to_string()),
+        )
+        .unwrap();
+    };
+    set_hidden(&[centraid_vault::model::DEFAULT_CALENDAR_ID]);
+    let hidden = widget(&world);
+    assert_eq!(hidden["summary"], "0 events, 1 tasks");
+    assert_eq!(hidden["lines"], before["reminders"]);
+    assert_eq!(hidden["tomorrow"], json!([]));
+    assert!(!refresh_widget(&world));
+    set_hidden(&[]);
+    assert_eq!(widget(&world), before);
 }
 
 #[test]

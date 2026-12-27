@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_core::device::{CalendarVisibility, HIDDEN_CALENDARS_KEY};
 use centraid_domain::apps::{calendar as reads, entity as entity_reads, reminders as task_reads};
 use centraid_domain::read::{Args, Read};
 use centraid_search::page::{PageCursor, PageRequest};
@@ -68,8 +69,7 @@ pub const TRASH: &str = "calendar/trash";
 
 const EN: Locale = Locale::En;
 const VIEW_PREF_KEY: &str = "view.calendar";
-/// The calendars ticked off on Calendars, kept on this phone: hidden in every view (owner, 2026-12-04).
-const HIDDEN_PREF_KEY: &str = "view.calendar.hidden";
+
 const MAX_TEXT: usize = 300;
 const MAX_NOTES: usize = 4_000;
 const MAX_ICS: usize = 64_000;
@@ -305,22 +305,15 @@ fn save_lens(door: &dyn Door, lens: &str) {
 }
 
 fn hidden_calendars(door: &dyn Door) -> std::collections::BTreeSet<String> {
-    door.device_get(HIDDEN_PREF_KEY)
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|v| {
-            v.get("hidden").and_then(Value::as_array).map(|ids| {
-                ids.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-        })
+    door.device_get(HIDDEN_CALENDARS_KEY)
+        .and_then(|text| serde_json::from_str::<CalendarVisibility>(&text).ok())
+        .map(|view| view.hidden)
         .unwrap_or_default()
 }
 
 fn save_hidden(door: &dyn Door, hidden: &std::collections::BTreeSet<String>) {
     let _ = door.device_put(
-        HIDDEN_PREF_KEY,
+        HIDDEN_CALENDARS_KEY,
         &json!({ "v": 1, "hidden": hidden.iter().collect::<Vec<_>>() }).to_string(),
     );
 }

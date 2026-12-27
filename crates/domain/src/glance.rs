@@ -23,6 +23,7 @@ pub struct Day<'a> {
     pub floating_from: &'a str,
     pub floating_to: &'a str,
     pub zone: &'a centraid_vault::time::FireZone,
+    pub hidden_calendars: &'a BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -38,33 +39,22 @@ fn to_rusqlite(error: ReadError) -> rusqlite::Error {
     }
 }
 
-fn collect_all(
+fn visible_events(
     connection: &Connection,
     read: &Read<apps::Item>,
     args: &Args,
+    hidden: &BTreeSet<String>,
 ) -> rusqlite::Result<Vec<apps::Item>> {
-    let mut out = Vec::new();
-    let mut after: Option<String> = None;
-    let mut seen = BTreeSet::new();
-    loop {
-        let mut ask = args.clone();
-        if let Some(cursor) = after {
-            ask = ask.after(cursor);
-        }
-        let page = run_on(connection, read, &ask).map_err(to_rusqlite)?;
-        out.extend(page.rows);
-        if out.len() > MAX_GLANCE_ROWS {
-            return Err(to_rusqlite(ReadError::Bound {
-                read: read.decl.name,
-                bound: MAX_GLANCE_ROWS,
-            }));
-        }
-        match page.next {
-            Some(next) if seen.insert(next.clone()) => after = Some(next),
-            Some(_) => return Err(to_rusqlite(ReadError::StaleCursor)),
-            None => return Ok(out),
-        }
-    }
+    let with_calendar = crate::read::read(read.decl, |row| {
+        Ok((apps::Item::of(row)?, apps::opt_id(row, "calendar_id")?))
+    });
+    Ok(
+        collect_limited(connection, &with_calendar, args, MAX_GLANCE_ROWS)?
+            .into_iter()
+            .filter(|(_, calendar)| calendar.as_ref().is_none_or(|id| !hidden.contains(id)))
+            .map(|(item, _)| item)
+            .collect(),
+    )
 }
 
 const MAX_RECURRING_SERIES: usize = 500;
@@ -301,6 +291,13 @@ fn recurring_today(connection: &Connection, day: &Day<'_>) -> rusqlite::Result<V
     let mut seen = BTreeSet::new();
 
     for event in &series {
+        if event
+            .calendar_id
+            .as_ref()
+            .is_some_and(|id| day.hidden_calendars.contains(id))
+        {
+            continue;
+        }
         let Some(rule) = event.rule.as_deref() else {
             continue;
         };
@@ -471,6 +468,13 @@ fn recurring_today(connection: &Connection, day: &Day<'_>) -> rusqlite::Result<V
             by_id.insert(event.id.clone(), event.clone());
             event
         };
+        if event
+            .calendar_id
+            .as_ref()
+            .is_some_and(|id| day.hidden_calendars.contains(id))
+        {
+            continue;
+        }
         let Some(starts) = row.starts.as_deref() else {
             continue;
         };
@@ -508,7 +512,7 @@ pub fn today(connection: &Connection, day: &Day<'_>) -> rusqlite::Result<Today> 
     let week_back = week_before(day.day);
     let event_low = week_back.as_str().min(day.from);
     let event_high = day.to.max(day.floating_to);
-    let short_events = collect_all(
+    let short_events = visible_events(
         connection,
         &calendar::TODAY_SHORT,
         &Args::new()
@@ -519,15 +523,17 @@ pub fn today(connection: &Connection, day: &Day<'_>) -> rusqlite::Result<Today> 
             .text("floating_to", day.floating_to)
             .text("low", event_low)
             .text("high", event_high),
+        day.hidden_calendars,
     )?;
-    let long_events = collect_all(
+    let long_events = visible_events(
         connection,
         &calendar::TODAY_LONG,
         &Args::new().day("day", day.day),
+        day.hidden_calendars,
     )?;
     let task_low = day.day.min(day.from);
     let task_high = day.to.max(day.floating_to);
-    let due_tasks = collect_all(
+    let due_tasks = collect_limited(
         connection,
         &reminders::TODAY_DUE,
         &Args::new()
@@ -538,11 +544,13 @@ pub fn today(connection: &Connection, day: &Day<'_>) -> rusqlite::Result<Today> 
             .text("floating_to", day.floating_to)
             .text("low", task_low)
             .text("high", task_high),
+        MAX_GLANCE_ROWS,
     )?;
-    let scheduled_tasks = collect_all(
+    let scheduled_tasks = collect_limited(
         connection,
         &reminders::TODAY_SCHEDULED,
         &Args::new().day("day", day.day),
+        MAX_GLANCE_ROWS,
     )?;
     let mut events = merge_sorted(short_events, long_events);
     events.extend(recurring_today(connection, day)?);

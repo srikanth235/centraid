@@ -6,6 +6,8 @@
 //! Today is the member's own day in their zone: events that start, or run through it, including
 //! read-time recurrence projection, and tasks due or scheduled on it.
 
+use std::collections::BTreeSet;
+
 use centraid_vault::rusqlite::Connection;
 use centraid_vault::time::zone::FireZone;
 use serde_json::{Value, json};
@@ -87,6 +89,7 @@ pub fn today(
     owner_vault_id: &str,
     words: &dyn Words,
     twelve: bool,
+    hidden_calendars: &BTreeSet<String>,
 ) -> Result<Value> {
     let zone = FireZone::named(zone_name)
         .or_else(|_| FireZone::named("UTC"))
@@ -94,10 +97,17 @@ pub fn today(
             context: format!("no zone for the widget: {error:?}"),
         })?;
     let (day, from, to) = day_parts(&zone, now_ms);
-    let held = day_items(connection, &zone, &day, from, to)?;
+    let held = day_items(connection, &zone, &day, from, to, hidden_calendars)?;
     let (_, tomorrow_from, tomorrow_to) = day_parts(&zone, to);
     let tomorrow_day = centraid_domain::civil::shift_day(&day, 1).unwrap_or_else(|| day.clone());
-    let tomorrow = day_items(connection, &zone, &tomorrow_day, tomorrow_from, tomorrow_to)?;
+    let tomorrow = day_items(
+        connection,
+        &zone,
+        &tomorrow_day,
+        tomorrow_from,
+        tomorrow_to,
+        hidden_calendars,
+    )?;
     let (event_count, task_count) = (held.events.len() as u64, held.tasks.len() as u64);
     let lines = merged(held, &zone, &day);
     let mut tomorrow = merged(tomorrow, &zone, &tomorrow_day);
@@ -198,6 +208,7 @@ fn day_items(
     day: &str,
     from: i64,
     to: i64,
+    hidden_calendars: &BTreeSet<String>,
 ) -> Result<centraid_domain::glance::Today> {
     let from_text = centraid_vault::clock::format_iso_ms(from);
     let to_text = centraid_vault::clock::format_iso_ms(to);
@@ -211,6 +222,7 @@ fn day_items(
             to: &to_text,
             floating_from: &floating_from,
             floating_to: &floating_to,
+            hidden_calendars,
             zone,
         },
     )
@@ -533,11 +545,28 @@ pub fn refresh(
     words: &dyn Words,
     twelve: bool,
 ) -> Result<bool> {
-    let today_result = refresh_value(
-        store,
-        KEY,
-        today(connection, now_ms, zone, owner_vault_id, words, twelve),
-    );
+    let snapshot = (|| {
+        let hidden = match store.get(super::HIDDEN_CALENDARS_KEY)? {
+            Some(text) => {
+                serde_json::from_str::<super::CalendarVisibility>(&text)
+                    .map_err(|_| CoreError::Invariant {
+                        context: "invalid calendar visibility".to_owned(),
+                    })?
+                    .hidden
+            }
+            None => BTreeSet::new(),
+        };
+        today(
+            connection,
+            now_ms,
+            zone,
+            owner_vault_id,
+            words,
+            twelve,
+            &hidden,
+        )
+    })();
+    let today_result = refresh_value(store, KEY, snapshot);
     // Evaluate Health even when Today failed; the snapshots have independent source reads.
     let health_result = refresh_health(connection, store, now_ms, zone, owner_vault_id, words);
     match (today_result, health_result) {
@@ -672,7 +701,17 @@ mod tests {
             }),
         );
         let snapshot = vault
-            .read(|c| Ok(today(c, now_ms, "UTC", "vault-test", &TestWords, false)))
+            .read(|c| {
+                Ok(today(
+                    c,
+                    now_ms,
+                    "UTC",
+                    "vault-test",
+                    &TestWords,
+                    false,
+                    &BTreeSet::new(),
+                ))
+            })
             .expect("read")
             .expect("today");
         let lines = snapshot["lines"].as_array().expect("lines");
@@ -711,7 +750,17 @@ mod tests {
             );
         }
         let snapshot = vault
-            .read(|c| Ok(today(c, now_ms, "UTC", "vault-test", &TestWords, false)))
+            .read(|c| {
+                Ok(today(
+                    c,
+                    now_ms,
+                    "UTC",
+                    "vault-test",
+                    &TestWords,
+                    false,
+                    &BTreeSet::new(),
+                ))
+            })
             .expect("read")
             .expect("today");
         assert_eq!(snapshot["reminder_count"], 0);

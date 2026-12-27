@@ -5,6 +5,13 @@
 /// or `"off"`.
 pub const DETAILS_KEY: &str = "settings.details";
 
+pub const HIDDEN_CALENDARS_KEY: &str = "view.calendar.hidden";
+
+#[derive(serde::Deserialize)]
+pub struct CalendarVisibility {
+    pub hidden: std::collections::BTreeSet<String>,
+}
+
 pub mod inbox;
 pub mod open_url;
 pub mod registry;
@@ -118,6 +125,7 @@ impl crate::handle::HandleState {
     fn device_write_effect(&self, key: &str) {
         match key {
             DETAILS_KEY => self.notify_push(),
+            HIDDEN_CALENDARS_KEY => self.refresh_visible_widgets(),
             "settings.appearance" => self.events().invalidate("appearance"),
             "widget.today" => self.events().invalidate("widget.today"),
             "widget.health" => self.events().invalidate("widget.health"),

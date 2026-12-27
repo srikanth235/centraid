@@ -259,6 +259,12 @@ impl HandleState {
         }
     }
 
+    pub(crate) fn refresh_visible_widgets(&self) {
+        if let Some(service) = self.notify.get() {
+            self.widget_refresh(service);
+        }
+    }
+
     /// Write the widget snapshot when a commit changed what it shows (D6).
     fn widget_refresh(&self, service: &Service) {
         let (Ok(store), now) = (self.device(), ScreenCtx::now_ms(self).unwrap_or_default()) else {

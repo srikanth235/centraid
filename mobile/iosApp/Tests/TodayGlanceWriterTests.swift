@@ -30,6 +30,27 @@ final class TodayGlanceWriterTests: XCTestCase {
         XCTAssertNil(snapshot.quickAdd)
     }
 
+    func testWhatsNextDoesNotReadExpiredCountsOrPastAppointments() throws {
+        let data = Data("""
+        {
+          "v":1,"day":"2026-11-26","title":"Up next","summary":"1 event","refresh_after_ms":3000,
+          "lines":[{"kind":"event","text":"Dentist","url":"a","at_ms":2000}],
+          "nothing_else":"Nothing else today","stale_sentence":"Open Centraid to refresh"
+        }
+        """.utf8)
+        var snapshot = try XCTUnwrap(TodayGlanceSnapshot.decode(data))
+        let stale = Date(timeIntervalSince1970: 3)
+        XCTAssertEqual(WhatsNextIntent.answer(for: snapshot, now: Date(timeIntervalSince1970: 1)), "Dentist")
+        XCTAssertEqual(WhatsNextIntent.answer(for: snapshot, now: Date(timeIntervalSince1970: 2)), "Nothing else today")
+        XCTAssertEqual(WhatsNextIntent.answer(for: snapshot, now: stale), "Open Centraid to refresh")
+        snapshot.staleSentence = nil
+        XCTAssertEqual(WhatsNextIntent.answer(for: snapshot, now: stale), KitWords.OPEN_DAY_PROMPT)
+        XCTAssertEqual(WhatsNextIntent.answer(for: nil, now: stale), KitWords.OPEN_DAY_PROMPT)
+        snapshot.lines = []
+        snapshot.summary = "Nothing today"
+        XCTAssertEqual(WhatsNextIntent.answer(for: snapshot, now: Date(timeIntervalSince1970: 1)), "Nothing today")
+    }
+
     func testKeepWritesTheSharedSnapshotAndReloadsItsWidgetTimelines() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("centraid-glance-\(UUID().uuidString)", isDirectory: true)

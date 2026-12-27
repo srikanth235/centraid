@@ -1781,6 +1781,7 @@ fn glance_reads_run_through_the_registered_reads() {
                     to: "2026-06-16T00:00:00.000Z",
                     floating_from: "2026-06-15T00:00",
                     floating_to: "2026-06-15T23:59",
+                    hidden_calendars: &std::collections::BTreeSet::new(),
                     zone: &zone,
                 },
             )?)

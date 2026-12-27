@@ -330,7 +330,7 @@ pub const TODAY_SHORT: Read<Item> = read(
     ReadDecl {
         name: "calendar.today_short",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, n.title, e.starts AS at \
+        sql: "SELECT e.id, n.title, e.starts AS at, n.parent_id AS calendar_id \
               FROM event e INDEXED BY event_by_start CROSS JOIN entity n ON n.id = e.id \
               WHERE n.deleted_at IS NULL AND e.status <> 'cancelled' AND e.rule IS NULL \
                 AND e.starts >= :low AND e.starts <= :high \
@@ -360,7 +360,7 @@ pub const TODAY_LONG: Read<Item> = read(
     ReadDecl {
         name: "calendar.today_long",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, n.title, e.starts AS at \
+        sql: "SELECT e.id, n.title, e.starts AS at, n.parent_id AS calendar_id \
               FROM event e INDEXED BY event_long CROSS JOIN entity n ON n.id = e.id \
               WHERE e.long = 1 AND n.deleted_at IS NULL AND e.status <> 'cancelled' AND e.rule IS NULL \
                 AND e.starts <= :day AND ifnull(e.ends, e.starts) >= :day \
