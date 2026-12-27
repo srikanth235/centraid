@@ -371,6 +371,63 @@ fn without_a_model_the_chat_offers_the_download_on_wifi_or_mobile_data() {
 }
 
 #[test]
+fn an_interrupted_model_download_offers_retry_without_claiming_a_question_failed() {
+    use crate::room_support::{first, status_of};
+    let phone = phone(false);
+    let _ = phone.open();
+    let shown = phone
+        .facts(wire::AssistNetwork::Wifi)
+        .expect("download offer");
+    let download = |shown: &wire::RoomShown| {
+        let drawn = thread(shown.room.as_ref().expect("chat"));
+        assert!(drawn.messages.is_empty());
+        let setup = drawn.setup.expect("setup card");
+        assert_eq!(setup.phase(), wire::RoomChatPhase::Offer);
+        let started = phone.tap(
+            shown.instance,
+            &action(&setup.actions, "Download on Wi‑Fi").selector_id,
+        );
+        started
+            .effects
+            .into_iter()
+            .find(|effect| {
+                matches!(
+                    &effect.kind,
+                    Some(wire::shell_effect::Kind::ModelDownload(_))
+                )
+            })
+            .expect("model transfer")
+    };
+    let finish = |effect: wire::ShellEffect, cancelled: bool| {
+        first(phone.event(
+            shown.instance,
+            wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+                effect_id: effect.effect_id,
+                outcome: Some(wire::shell_effect_result::Outcome::Failed(
+                    wire::ShellFailed {
+                        reason: if cancelled { "cancelled" } else { "failed" }.to_owned(),
+                        cancelled,
+                        ..Default::default()
+                    },
+                )),
+            }),
+        ))
+    };
+    let interrupted = finish(download(&shown), false);
+    let notice = status_of(&interrupted).expect("reason for the interruption");
+    assert!(notice.refused);
+    assert_eq!(notice.sentence, "Couldn’t download the model. Try again.");
+    let paused = finish(download(&interrupted), true);
+    assert!(status_of(&paused).is_none());
+    let drawn = thread(paused.room.as_ref().expect("chat"));
+    assert!(drawn.messages.is_empty());
+    assert_eq!(
+        drawn.setup.expect("paused card").phase(),
+        wire::RoomChatPhase::Paused
+    );
+}
+
+#[test]
 fn a_question_streams_in_and_settles_with_the_row_under_the_latest_answer_and_a_long_press_menu() {
     let mut phone = phone(true);
     let _ = phone.open();

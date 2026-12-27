@@ -605,6 +605,7 @@
             {"name": "ChatDownload", "title": "Chat · download"},
             {"name": "ChatCellular", "title": "Chat · mobile data choice"},
             {"name": "ChatDownloading", "title": "Chat · downloading"},
+            {"name": "ChatDownloadInterrupted", "title": "Chat · interrupted download"},
             {"name": "ChatWaitingWifi", "title": "Chat · waiting for Wi‑Fi"},
             {"name": "ChatLowStorage", "title": "Chat · low storage"},
             {"name": "ChatUnavailable", "title": "Chat · unavailable (reasons: memory, processor, no engine in this build)"},

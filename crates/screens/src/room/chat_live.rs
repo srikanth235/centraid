@@ -1596,7 +1596,7 @@ impl AssistChatState {
         if ok {
             Outcome::default()
         } else {
-            Outcome::refuse(&words::failed_notice(EN))
+            Outcome::refuse(&words::download_failed(EN))
         }
     }
 

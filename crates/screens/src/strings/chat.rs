@@ -173,6 +173,7 @@ catalog! {
     plain downloading_progress = ("{done} of {total}", "{done} of {total}");
     plain downloading_percent = ("{percent}%", "{percent}%");
     plain downloading_body = ("If the download stops, it carries on from here.", "If the download stops, it carries on from here.");
+    plain download_failed = ("Couldn’t download the model. Try again.", "Couldn’t download the model. Try again.");
     plain pause = ("Pause", "Pause");
     plain paused_title = ("Download paused", "Download paused");
     plain resume = ("Resume", "Resume");
