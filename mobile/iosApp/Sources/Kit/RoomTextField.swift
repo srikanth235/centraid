@@ -104,6 +104,80 @@ extension EnvironmentValues {
     }
 }
 
+extension Centraid_Core_V1_RoomInlineText {
+    var canEdit: Bool {
+        guard case .text? = field.input else { return false }
+        return !field.selectorID.isEmpty && !finishSelectorID.isEmpty
+    }
+}
+
+struct RoomInlineEditor<Label: View>: View {
+    let edit: Centraid_Core_V1_RoomInlineText
+    let type: KitType
+    var inset: CGFloat = 0
+    let onTap: (String) -> Void
+    let onChange: RoomValueChange
+    @ViewBuilder let label: () -> Label
+
+    @State private var editing = false
+    @State private var pending: UInt64?
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        let field = edit.field
+        VStack(alignment: .leading, spacing: 4) {
+            if editing {
+                RoomTextField(
+                    selectorID: field.selectorID, label: field.label, hint: field.hint,
+                    error: field.error, focusedOnAppear: true, text: field.text,
+                    onEdit: { seq, text in
+                        onChange(field.selectorID, seq, .text(text))
+                        if !edit.autosaveSelectorID.isEmpty { pending = seq }
+                    },
+                    bare: true, onTap: onTap, onSend: { _ in },
+                    inlineType: type, onFinish: finish
+                )
+                .environment(\.roomLabelHidden, true)
+                .padding(.horizontal, inset)
+                .id(field.selectorID)
+            } else {
+                Button { editing = true } label: {
+                    label()
+                        .padding(.horizontal, inset)
+                        .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(KitRowPress())
+                .accessibilityIdentifier(field.selectorID)
+                if !field.error.isEmpty {
+                    Text(field.error).kitType(.meta).foregroundStyle(StateColor.red.text)
+                        .padding(.horizontal, inset)
+                }
+            }
+            if edit.hasAutosave {
+                RoomAutosaveRow(autosave: edit.autosave, onTap: onTap, inset: inset)
+            }
+        }
+        .task(id: pending) {
+            guard let seq = pending else { return }
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            guard editing, seq == pending, !edit.autosaveSelectorID.isEmpty else { return }
+            pending = nil
+            onTap(edit.autosaveSelectorID)
+        }
+        .onChange(of: phase) { _, now in
+            if now == .background { finish() }
+        }
+    }
+
+    private func finish() {
+        guard editing else { return }
+        pending = nil
+        editing = false
+        onTap(edit.finishSelectorID)
+    }
+}
+
 struct RoomTextField: View {
     let selectorID: String
     let label: String
@@ -123,6 +197,8 @@ struct RoomTextField: View {
     var drawsSuggestions = true
     let onTap: (String) -> Void
     let onSend: (UInt64) -> Void
+    var inlineType: KitType?
+    var onFinish: (() -> Void)?
 
     @State private var typed = ""
     @State private var sync = RoomTextSync()
@@ -155,7 +231,13 @@ struct RoomTextField: View {
         return hint.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var rung: KitType { quiet ? .meta : inCard && prominent ? .section : .row }
+    private var rung: KitType { inlineType ?? (quiet ? .meta : inCard && prominent ? .section : .row) }
+
+    private var returnKey: SubmitLabel {
+        if onFinish != nil && text.kind != .paragraph { return .done }
+        if text.kind == .search { return .search }
+        return text.submitSelectorID.isEmpty ? .return : .next
+    }
 
     private var accessiblePrompt: Text {
         let face = Theme.face(for: CentraidTypeStyle(family: "sans", fontSize: rung.size, lineHeight: rung.lineHeight, weight: 400))
@@ -165,7 +247,7 @@ struct RoomTextField: View {
     }
 
     var body: some View {
-        if prominent && inCard && !bare {
+        if inlineType != nil || (prominent && inCard && !bare) {
             // The caption and padding belong to the title. Keep the native field's
             // selection gestures, VoiceOver actions and any separate controls intact.
             let plainTitle = infoSelectorID.isEmpty && text.chips.isEmpty && !text.hasSuggest
@@ -242,8 +324,9 @@ struct RoomTextField: View {
                     .accessibilityLabel(spokenLabel)
                     .accessibilityHint(error)
                     .focused($isFocused)
-                    .submitLabel(text.kind == .search ? .search : text.submitSelectorID.isEmpty ? .return : .next)
+                    .submitLabel(returnKey)
                     .onSubmit(submit)
+                    .frame(minHeight: inlineType == nil ? nil : CentraidGeometry.targetMinCoarse)
                 if !infoSelectorID.isEmpty {
                     Button {
                         onTap(infoSelectorID)
@@ -319,6 +402,10 @@ struct RoomTextField: View {
         }
         .onChange(of: text.value) { _, remote in take(remote) }
         .onChange(of: text.acceptedSeq) { _, _ in take(text.value) }
+        .onChange(of: isFocused) { _, focused in
+            guard let onFinish else { return }
+            if focused { reveal?.show(selectorID) } else { onFinish() }
+        }
         .onChange(of: focusedOnAppear) { _, now in
             if now {
                 initialFocusConsumed = true
@@ -329,6 +416,11 @@ struct RoomTextField: View {
 
     /// Return adds what was typed and keeps the keyboard up for the next one.
     private func submit() {
+        if let onFinish, text.kind != .paragraph {
+            isFocused = false
+            onFinish()
+            return
+        }
         guard !text.submitSelectorID.isEmpty else { return }
         let seq = sync.send("")
         typing?.fields[selectorID] = sync
@@ -339,7 +431,7 @@ struct RoomTextField: View {
 
     private func edited(_ next: String) {
         let kept = kept(next)
-        if kept != sync.sent {
+        if sync.sent?.utf8.elementsEqual(kept.utf8) != true {
             let seq = sync.send(kept)
             typing?.fields[selectorID] = sync
             onEdit(seq, kept)
@@ -398,7 +490,12 @@ struct RoomTextField: View {
 
     private func kept(_ typed: String) -> String {
         let line = wrapsLine ? typed.replacingOccurrences(of: "\n", with: "") : typed
-        return text.maxChars > 0 ? String(line.prefix(Int(text.maxChars))) : line
+        return Self.limited(line, to: text.maxChars)
+    }
+
+    static func limited(_ value: String, to maxChars: UInt32) -> String {
+        guard maxChars > 0 else { return value }
+        return String(value.unicodeScalars.prefix(Int(maxChars)))
     }
 }
 

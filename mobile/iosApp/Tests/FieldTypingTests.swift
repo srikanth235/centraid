@@ -60,6 +60,196 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertTrue(key.accessibilityActivate(), identifier)
     }
 
+    private func inline(_ value: String, words: Bool = false) -> Centraid_Core_V1_RoomInlineText {
+        .with {
+            $0.field.selectorID = "field/inline/value/7"
+            $0.field.label = words ? "Notes" : "Title"
+            $0.field.hint = words ? "Add notes" : ""
+            $0.field.text.kind = words ? .paragraph : .line
+            $0.field.text.value = value
+            $0.field.text.acceptedSeq = 12
+            $0.finishSelectorID = "inline/finish/value/7"
+            if words { $0.autosaveSelectorID = "inline/autosave/value/7" }
+        }
+    }
+
+    func testRoomTextLimitsCountUnicodeScalarsIncludingJoinersAndCombiningMarks() {
+        let source = "🚀e\u{301}👩‍💻手🪴"
+        let scalars = Array(source.unicodeScalars)
+        XCTAssertEqual(scalars.count, 8)
+        for limit in 0...10 {
+            let kept = RoomTextField.limited(source, to: UInt32(limit))
+            XCTAssertEqual(Array(kept.unicodeScalars), Array(scalars.prefix(limit == 0 ? scalars.count : limit)))
+        }
+        XCTAssertEqual(RoomTextField.limited("🚀X", to: 1), "🚀")
+        XCTAssertEqual(RoomTextField.limited("éX", to: 2), "éX")
+        XCTAssertEqual(RoomTextField.limited("e\u{301}X", to: 2).unicodeScalars.count, 2)
+    }
+
+    func testInlineHeadingKeepsStarAndFinishesOnceOnDone() throws {
+        let edit = inline("Post letter")
+        let hero = Centraid_Core_V1_RoomHero.with {
+            $0.title = edit.field.text.value
+            $0.titleEdit = edit
+            $0.starred = "Star"
+            $0.leading = true
+        }
+        var sent = [String]()
+        let window = try host(RoomHeroBlock(hero: hero, onTap: { sent.append($0) }) { id, seq, value in
+            guard case .text(let next) = value else { return XCTFail("Expected text") }
+            sent.append("\(id) \(seq) \(next)")
+        })
+        defer { window.isHidden = true }
+        AccessibilityTree.turnOn()
+        let key = try drawn { AccessibilityTree.element(edit.field.selectorID, in: window) }
+        XCTAssertTrue(key.accessibilityTraits.contains(.button))
+        XCTAssertEqual(key.accessibilityLabel, "Post letter, Star")
+        XCTAssertGreaterThanOrEqual(key.accessibilityFrame.height, 43.9)
+        XCTAssertTrue(key.accessibilityActivate())
+        let input = try drawn { find(UITextField.self, in: window) }
+        turn()
+        XCTAssertTrue(input.isFirstResponder)
+        XCTAssertEqual(input.returnKeyType, .done)
+        input.selectedTextRange = input.textRange(from: input.endOfDocument, to: input.endOfDocument)
+        input.insertText("!")
+        input.insertText("\n")
+        turn(0.55)
+        XCTAssertEqual(sent, ["field/inline/value/7 13 Post letter!", edit.finishSelectorID])
+    }
+
+    func testInlineWordsDebounceWithoutReplacingTheSelectionAndFlushOnBlur() throws {
+        let edit = inline("", words: true)
+        var sent = [String]()
+        var letters = [String]()
+        func block(_ edit: Centraid_Core_V1_RoomInlineText) -> RoomFactsBlock {
+            let facts = Centraid_Core_V1_RoomFacts.with {
+                $0.inline = true
+                $0.facts = [.with { $0.label = "Add notes"; $0.edit = edit }]
+            }
+            return RoomFactsBlock(facts: facts, onTap: { sent.append($0) }) { id, seq, value in
+                guard case .text(let next) = value else { return XCTFail("Expected text") }
+                XCTAssertEqual(id, edit.field.selectorID)
+                letters.append("\(seq) \(next)")
+            }
+        }
+        let window = try host(block(edit))
+        defer { window.isHidden = true }
+        AccessibilityTree.turnOn()
+        let key = try drawn { AccessibilityTree.element(edit.field.selectorID, in: window) }
+        XCTAssertEqual(key.accessibilityLabel, "Add notes")
+        XCTAssertTrue(key.accessibilityTraits.contains(.button))
+        XCTAssertFalse(key.accessibilityTraits.contains(.link))
+        XCTAssertTrue(key.accessibilityActivate())
+        let input = try drawn { find(UITextView.self, in: window) }
+        turn()
+        XCTAssertTrue(input.isFirstResponder)
+        input.insertText("ab")
+        turn(0.2)
+        input.insertText("cd")
+        input.selectedRange = NSRange(location: 1, length: 2)
+        turn(0.25)
+        XCTAssertTrue(sent.isEmpty)
+        var reply = edit
+        reply.field.text.value = "ab"
+        reply.field.text.acceptedSeq = 13
+        let controller = try XCTUnwrap(window.rootViewController as? UIHostingController<RoomFactsBlock>)
+        controller.rootView = block(reply)
+        turn(0.3)
+        XCTAssertEqual(sent, [edit.autosaveSelectorID])
+        XCTAssertEqual(input.text, "abcd")
+        reply.field.text.value = "abcd"
+        reply.field.text.acceptedSeq = 14
+        reply.autosave.phase = .saved
+        reply.autosave.label = "Saved"
+        controller.rootView = block(reply)
+        turn()
+        XCTAssertTrue(find(UITextView.self, in: window) === input)
+        XCTAssertTrue(input.isFirstResponder)
+        XCTAssertEqual(input.selectedRange, NSRange(location: 1, length: 2))
+        input.insertText("Z")
+        input.resignFirstResponder()
+        turn(0.65)
+        XCTAssertEqual(letters, ["13 ab", "14 abcd", "15 aZd"])
+        XCTAssertEqual(sent, [edit.autosaveSelectorID, edit.finishSelectorID])
+    }
+
+    func testInlineRefusalShowsTheDraftAndActivatesRetryOnlyWhenSupplied() throws {
+        var edit = inline("Unsaved lines", words: true)
+        edit.autosave.phase = .refused
+        edit.autosave.refused = true
+        edit.autosave.label = "Not saved"
+        edit.autosave.reloadLabel = "Try again"
+        edit.autosave.reloadSelectorID = "inline/retry/value/7"
+        let hero = Centraid_Core_V1_RoomHero.with { $0.title = "A title"; $0.bodyEdit = edit }
+        var sent = [String]()
+        let window = try host(RoomHeroBlock(hero: hero, onTap: { sent.append($0) }) { _, _, _ in XCTFail("No change") })
+        defer { window.isHidden = true }
+        AccessibilityTree.turnOn()
+        let draft = try drawn { AccessibilityTree.element(edit.field.selectorID, in: window) }
+        XCTAssertEqual(draft.accessibilityLabel, "Unsaved lines")
+        try tap(edit.autosave.reloadSelectorID, in: window)
+        XCTAssertEqual(sent, [edit.autosave.reloadSelectorID])
+        var incomplete = edit
+        incomplete.finishSelectorID = ""
+        XCTAssertFalse(incomplete.canEdit)
+        incomplete = edit
+        incomplete.field.selectorID = ""
+        XCTAssertFalse(incomplete.canEdit)
+        incomplete = edit
+        incomplete.field.input = nil
+        XCTAssertFalse(incomplete.canEdit)
+    }
+
+    func testMissingInlineValueDisplaysItsFallbackButStartsTypingEmpty() throws {
+        let edit = inline("")
+        let facts = Centraid_Core_V1_RoomFacts.with {
+            $0.inline = true
+            $0.facts = [.with { $0.label = "Nickname"; $0.value = "Not set"; $0.edit = edit }]
+        }
+        var text = ""
+        let window = try host(RoomFactsBlock(facts: facts, onTap: { _ in }) { _, _, value in
+            guard case .text(let next) = value else { return XCTFail("Expected text") }
+            text = next
+        })
+        defer { window.isHidden = true }
+        AccessibilityTree.turnOn()
+        let action = try drawn { AccessibilityTree.element(edit.field.selectorID, in: window) }
+        XCTAssertEqual(action.accessibilityLabel, "Nickname, Not set")
+        XCTAssertTrue(action.accessibilityActivate())
+        let input = try drawn { find(UITextField.self, in: window) }
+        turn()
+        XCTAssertTrue(input.text?.isEmpty == true)
+        input.insertText("Jun")
+        XCTAssertEqual(text, "Jun")
+    }
+
+    func testInlineFactFlushesBeforeDebounceOnBackgroundOnlyOnce() throws {
+        let edit = inline("Initial", words: true)
+        var sent = [String]()
+        func view(_ phase: ScenePhase) -> some View {
+            let facts = Centraid_Core_V1_RoomFacts.with {
+                $0.facts = [.with { $0.label = "Memo"; $0.value = "Initial"; $0.edit = edit }]
+            }
+            return RoomFactsBlock(facts: facts, onTap: { sent.append($0) }) { _, _, _ in }
+                .environment(\.scenePhase, phase)
+        }
+        let window = try host(view(.active))
+        defer { window.isHidden = true }
+        try tap(edit.field.selectorID, in: window)
+        let input = try drawn { find(UITextView.self, in: window) }
+        turn()
+        input.insertText("x")
+        func update<Content: View>(_ content: Content) throws {
+            let host = try XCTUnwrap(window.rootViewController as? UIHostingController<Content>)
+            host.rootView = content
+            turn()
+        }
+        try update(view(.background))
+        try update(view(.active))
+        turn(0.55)
+        XCTAssertEqual(sent, [edit.finishSelectorID])
+    }
+
     func testFactActionsAreFullHeightButtonsButCommunicationsRemainLinks() throws {
         AccessibilityTree.turnOn()
         for inline in [true, false] {

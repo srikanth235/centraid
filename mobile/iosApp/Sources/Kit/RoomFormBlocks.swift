@@ -1141,9 +1141,10 @@ private struct RoomRepeatView: View {
     }
 }
 
-private struct RoomAutosaveRow: View {
+struct RoomAutosaveRow: View {
     let autosave: Centraid_Core_V1_RoomAutosave
     let onTap: (String) -> Void
+    var inset: CGFloat = CentraidGeometry.pageMargin
 
     var body: some View {
         if !autosave.label.isEmpty || !autosave.reloadLabel.isEmpty {
@@ -1162,7 +1163,7 @@ private struct RoomAutosaveRow: View {
                     }
                 }
             }
-            .padding(.horizontal, CentraidGeometry.pageMargin)
+            .padding(.horizontal, inset)
         }
     }
 }

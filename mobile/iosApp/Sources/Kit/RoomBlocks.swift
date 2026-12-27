@@ -8,11 +8,13 @@ enum PhotoCellsKey {
     }
 }
 
+typealias RoomValueChange = (String, UInt64, Centraid_Core_V1_RoomChange.OneOf_Value) -> Void
+
 struct RoomCallbacks {
     let tap: (String) -> Void
     /// The key, the field it sends, and the count of that field's emptying.
     let send: (String, String, UInt64) -> Void
-    let change: (String, UInt64, Centraid_Core_V1_RoomChange.OneOf_Value) -> Void
+    let change: RoomValueChange
     let canvas: (Centraid_Core_V1_RoomCanvasEvent) -> Void
     let photoPaths: (@MainActor ([String]) async -> [String: PhotoContentLocation])?
     let photoTilePaths: (@MainActor ([String]) async -> [String: PhotoContentLocation])?
@@ -52,7 +54,7 @@ struct RoomBlockView: View {
     var body: some View {
         switch block.kind {
         case .hero(let hero)?:
-            RoomHeroBlock(hero: hero, onTap: callbacks.tap)
+            RoomHeroBlock(hero: hero, onTap: callbacks.tap, onChange: callbacks.change)
         case .section(let section)?:
             RoomSectionBlock(section: section, callbacks: callbacks)
         case .row(let row)?:
@@ -450,6 +452,7 @@ struct RoomMenuContent: View {
 struct RoomHeroBlock: View {
     let hero: Centraid_Core_V1_RoomHero
     let onTap: (String) -> Void
+    var onChange: RoomValueChange?
 
     @Environment(\.appAccent) private var accent
     @Environment(\.colorScheme) private var scheme
@@ -492,6 +495,18 @@ struct RoomHeroBlock: View {
 
     private var markBeside: Bool { hero.hasMark && (checkMarked || (hero.carded && !hero.leading)) }
 
+    private var titleType: KitType { markBeside && !checkMarked ? .key : .hero }
+
+    private func heading(_ title: String) -> some View {
+        Text(title)
+            .kitType(titleType)
+            .foregroundStyle(Surface.ink)
+            .multilineTextAlignment(hero.leading || hero.carded ? .leading : .center)
+            .alignFirstLineCenter()
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityLabel(hero.starred.isEmpty ? title : "\(title), \(hero.starred)")
+    }
+
     private var heroBody: some View {
         HStack(alignment: checkMarked ? .firstLineCenter : .top, spacing: 14) {
             if markBeside {
@@ -516,15 +531,27 @@ struct RoomHeroBlock: View {
                 chipRow
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(hero.title)
-                    .kitType(markBeside && !checkMarked ? .key : .hero)
-                    .foregroundStyle(Surface.ink)
-                    .multilineTextAlignment(hero.leading || hero.carded ? .leading : .center)
-                    .alignFirstLineCenter()
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityLabel(hero.starred.isEmpty ? hero.title : "\(hero.title), \(hero.starred)")
+                if hero.hasTitleEdit, hero.titleEdit.canEdit, let onChange {
+                    RoomInlineEditor(edit: hero.titleEdit, type: titleType, onTap: onTap, onChange: onChange) {
+                        heading(hero.titleEdit.field.text.value)
+                    }
+                } else {
+                    heading(hero.title)
+                }
                 if !hero.starred.isEmpty {
                     CentraidIconView(iconKey: "Star", tint: accent.text, size: 18, solid: true)
+                }
+            }
+            if hero.hasBodyEdit {
+                let field = hero.bodyEdit.field
+                let words = field.text.value.isEmpty ? field.hint : field.text.value
+                if hero.bodyEdit.canEdit, let onChange {
+                    RoomInlineEditor(edit: hero.bodyEdit, type: .meta, onTap: onTap, onChange: onChange) {
+                        Text(words).kitType(.meta).kitStrong().foregroundStyle(Surface.ink)
+                            .multilineTextAlignment(.leading)
+                    }
+                } else {
+                    Text(words).kitType(.meta).foregroundStyle(Surface.meta)
                 }
             }
             ForEach(Array(heroLines.enumerated()), id: \.offset) { _, line in
@@ -1750,9 +1777,14 @@ private struct RoomTrailingSwipe: ViewModifier {
 
 private extension Centraid_Core_V1_RoomFact {
     /// A fact with no value and something to open is an action under the fact above it.
-    var isLinkAction: Bool { value.isEmpty && !openSelectorID.isEmpty && !hasMoment }
+    var isLinkAction: Bool { value.isEmpty && !openSelectorID.isEmpty && !hasMoment && !hasEdit }
 
-    var shownValue: String { value.isEmpty && hasMoment ? moment.display : value }
+    var shownValue: String {
+        if hasEdit, !edit.field.text.value.isEmpty { return edit.field.text.value }
+        return value.isEmpty && hasMoment ? moment.display : value
+    }
+
+    var actionable: Bool { !openSelectorID.isEmpty || (hasEdit && edit.canEdit) }
 
     var opensLink: Bool {
         switch kind {
@@ -1768,7 +1800,7 @@ struct RoomFactsBlock: View {
     @Environment(\.isLargestText) private var largestText
     let facts: Centraid_Core_V1_RoomFacts
     let onTap: (String) -> Void
-    var onChange: ((String, UInt64, Centraid_Core_V1_RoomChange.OneOf_Value) -> Void)?
+    var onChange: RoomValueChange?
     @State private var picker: RoomFactDay?
     @State private var seq: UInt64 = 0
 
@@ -1801,7 +1833,7 @@ struct RoomFactsBlock: View {
             Text(fact.label)
                 .kitType(.meta)
                 .foregroundStyle(Surface.meta)
-            if !fact.openSelectorID.isEmpty {
+            if fact.actionable {
                 Text(fact.shownValue)
                     .kitType(.action)
                     .kitStrong()
@@ -1866,7 +1898,20 @@ struct RoomFactsBlock: View {
 
     @ViewBuilder
     private func factRow(_ fact: Centraid_Core_V1_RoomFact) -> some View {
-        if !fact.isLinkAction {
+        if fact.hasEdit, fact.edit.canEdit, let onChange {
+            let inline = facts.inline && !largestText
+            RoomInlineEditor(edit: fact.edit, type: inline ? .meta : .row, inset: 14, onTap: onTap, onChange: onChange) {
+                if fact.value.isEmpty {
+                    Text(fact.shownValue.isEmpty ? fact.label : fact.shownValue)
+                        .kitType(.meta).kitStrong().foregroundStyle(Surface.ink)
+                        .multilineTextAlignment(.leading)
+                } else if inline {
+                    inlineLabelAndValue(fact)
+                } else {
+                    factLabelAndValue(fact)
+                }
+            }
+        } else if !fact.isLinkAction {
             factValueRow(fact, inline: facts.inline && !largestText)
         } else if !facts.inline {
             HStack {
@@ -1939,11 +1984,11 @@ struct RoomFactsBlock: View {
             Spacer(minLength: 8)
             Text(fact.shownValue)
                 .kitType(.meta)
-                .kitStrong(!fact.openSelectorID.isEmpty)
+                .kitStrong(fact.actionable)
                 .foregroundStyle(
                     RoomToneStyle.color(
                         fact.tone, scheme: scheme, accent: accent,
-                        neutral: fact.openSelectorID.isEmpty ? Surface.meta : Surface.ink
+                        neutral: fact.actionable ? Surface.ink : Surface.meta
                     )
                 )
                 .monospacedDigit()
