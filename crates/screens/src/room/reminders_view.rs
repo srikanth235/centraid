@@ -265,6 +265,8 @@ pub(super) fn meta(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kit::civil::HourCycle;
+    use crate::room::door::CycleDoor;
 
     fn task(title: &str, priority: i64, due: Option<&str>) -> reads::TaskSummary {
         reads::TaskSummary {
@@ -295,17 +297,17 @@ mod tests {
         let b = task("A", 9, Some("2026-06-20"));
         let c = task("c", 1, Some("2026-06-16"));
         let mut rows = vec![&a, &b, &c];
-        sort(&mut rows, Sort::Due);
+        sort(&CycleDoor(HourCycle::H24), &mut rows, Sort::Due);
         assert_eq!(
             rows.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
             ["c", "A", "b"]
         );
-        sort(&mut rows, Sort::Priority);
+        sort(&CycleDoor(HourCycle::H24), &mut rows, Sort::Priority);
         assert_eq!(
             rows.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
             ["c", "A", "b"]
         );
-        sort(&mut rows, Sort::Title);
+        sort(&CycleDoor(HourCycle::H24), &mut rows, Sort::Title);
         assert_eq!(
             rows.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
             ["A", "b", "c"]
@@ -316,7 +318,7 @@ mod tests {
     fn reminders_that_share_a_place_keep_their_age_order_whichever_was_edited_last() {
         let (first, second) = (task("1", 0, None), task("2", 0, None));
         for mut rows in [vec![&first, &second], vec![&second, &first]] {
-            sort(&mut rows, Sort::Manual);
+            sort(&CycleDoor(HourCycle::H24), &mut rows, Sort::Manual);
             assert_eq!(rows[0].id, "1");
         }
     }

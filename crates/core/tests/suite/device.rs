@@ -602,6 +602,8 @@ fn drained_ledger_writes_v1_and_preserves_unreadable_ledgers_and_pending_shares(
 #[test]
 fn a_real_inbox_drains_to_the_right_apps_once() {
     use centraid_api_proto::core_v1 as wire;
+    use centraid_domain::apps::{docs, notes, photos};
+    use centraid_domain::read::{Args, Reader};
     let temp = tempfile::tempdir().expect("temporary phone");
     let phone = crate::common::phone(&temp.path().join("data"));
     let dir = temp.path().join("inbox");
@@ -674,32 +676,35 @@ fn a_real_inbox_drains_to_the_right_apps_once() {
         b"wrong media",
     );
     let items = drain();
-    let counts: (i64, i64, i64, i64, i64, i64) = phone
-        .with_vault(|vault| {
-            Ok(vault.read(|c| {
-                Ok(c.query_row(
-                    "SELECT (SELECT count(*) FROM note),
-                            (SELECT count(*) FROM photo),
-                            (SELECT count(*) FROM document),
-                            (SELECT count(*) FROM entity WHERE kind = 'notebook'),
-                            (SELECT count(*) FROM entity WHERE title = 'Pie for Friday'),
-                            (SELECT count(*) FROM entity WHERE title = 'https://example.invalid/a/path?one=two')",
-                    [],
-                    |row| {
-                        Ok((
-                            row.get(0)?,
-                            row.get(1)?,
-                            row.get(2)?,
-                            row.get(3)?,
-                            row.get(4)?,
-                            row.get(5)?,
-                        ))
-                    },
-                )?)
-            })?)
-        })
-        .expect("filed counts");
-    assert_eq!(counts, (3, 1, 1, 0, 2, 1), "{items:?}");
+    let reader = Reader::open(temp.path().join("data/vault.db")).expect("inbox vault");
+    let args = Args::new();
+    let notes = reader.run(&notes::LIST, &args).unwrap().rows;
+    assert_eq!(notes.len(), 3, "{items:?}");
+    assert!(notes.iter().all(|note| note.parent_id.is_none()));
+    assert_eq!(
+        notes
+            .iter()
+            .filter(|note| note.title == "Pie for Friday")
+            .count(),
+        2
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.title == "https://example.invalid/a/path?one=two")
+    );
+    assert!(
+        reader
+            .run(&notes::NOTEBOOKS, &args)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    assert_eq!(
+        reader.run(&photos::LIBRARY_COUNT, &args).unwrap().rows[0].count,
+        1
+    );
+    assert_eq!(reader.run(&docs::LIBRARY_COUNT, &args).unwrap().rows, [1]);
     assert_eq!(items.len(), 7);
     assert!(
         items[..5]
