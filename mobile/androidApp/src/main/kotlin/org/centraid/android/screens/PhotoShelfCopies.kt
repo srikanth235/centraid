@@ -159,28 +159,25 @@ internal fun photoHasLocation(file: File): Boolean {
 }
 
 /** Before Android 10 ExifInterface cannot read the packet, so the file itself is searched for its words. */
-private fun packetHasLocation(file: File, about: ExifInterface): Boolean =
+private fun packetHasLocation(file: File, about: ExifInterface): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        about.getAttributeBytes(ExifInterface.TAG_XMP)?.toString(Charsets.UTF_8)?.contains(PACKET_PLACE) == true
-    } else {
-        file.says(PACKET_PLACE)
+        val packet = about.getAttributeBytes(ExifInterface.TAG_XMP)?.toString(Charsets.UTF_8)
+        return packet != null && GPS_TAGS.any { packet.contains(it) }
     }
-
-private const val PACKET_PLACE = "GPSLatitude"
-
-/** [words] must start with a letter that comes only once in it. */
-private fun File.says(words: String): Boolean = inputStream().buffered().use { input ->
-    var met = 0
-    while (met < words.length) {
-        val next = input.read()
-        if (next < 0) return false
-        met = when (next) {
-            words[met].code -> met + 1
-            words[0].code -> 1
-            else -> 0
+    file.inputStream().use { input ->
+        val overlap = GPS_TAGS.maxOf { it.length } - 1
+        val bytes = ByteArray(DEFAULT_BUFFER_SIZE + overlap)
+        var kept = 0
+        while (true) {
+            val read = input.read(bytes, kept, DEFAULT_BUFFER_SIZE)
+            if (read < 0) return false
+            val size = read + kept
+            val text = String(bytes, 0, size, Charsets.ISO_8859_1)
+            if (text.contains("GPS") && GPS_TAGS.any { text.contains(it) }) return true
+            kept = minOf(size, overlap)
+            bytes.copyInto(bytes, 0, size - kept, size)
         }
     }
-    true
 }
 
 private fun dropPhotoLocation(file: File) {

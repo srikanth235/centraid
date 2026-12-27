@@ -101,10 +101,8 @@ enum ShelfCopyExport {
         guard let image = CGImageSourceCreateWithURL(file as CFURL, nil), CGImageSourceGetCount(image) > 0 else { return nil }
         for index in 0..<CGImageSourceGetCount(image) {
             let properties = CGImageSourceCopyPropertiesAtIndex(image, index, nil) as? [CFString: Any]
-            if let gps = properties?[kCGImagePropertyGPSDictionary] as? [CFString: Any],
-               gps[kCGImagePropertyGPSLatitude] != nil || gps[kCGImagePropertyGPSLongitude] != nil { return true }
-            if let metadata = CGImageSourceCopyMetadataAtIndex(image, index, nil),
-               CGImageMetadataCopyTagWithPath(metadata, nil, "exif:GPSLatitude" as CFString) != nil { return true }
+            if let gps = properties?[kCGImagePropertyGPSDictionary] as? [CFString: Any], !gps.isEmpty { return true }
+            if let metadata = CGImageSourceCopyMetadataAtIndex(image, index, nil), !gpsPaths(in: metadata).isEmpty { return true }
         }
         return false
     }
@@ -127,13 +125,17 @@ enum ShelfCopyExport {
     private static func metadataWithoutLocation(_ image: CGImageSource) -> CGImageMetadata? {
         guard let whole = CGImageSourceCopyMetadataAtIndex(image, 0, nil),
               let kept = CGImageMetadataCreateMutableCopy(whole) else { return nil }
+        for place in gpsPaths(in: whole) { CGImageMetadataRemoveTagWithPath(kept, nil, place) }
+        return kept
+    }
+
+    private static func gpsPaths(in metadata: CGImageMetadata) -> [CFString] {
         var places: [CFString] = []
-        CGImageMetadataEnumerateTagsUsingBlock(whole, nil, nil) { path, _ in
+        CGImageMetadataEnumerateTagsUsingBlock(metadata, nil, nil) { path, _ in
             if (path as String).hasPrefix("exif:GPS") { places.append(path) }
             return true
         }
-        for place in places { CGImageMetadataRemoveTagWithPath(kept, nil, place) }
-        return kept
+        return places
     }
 
     private static func asset(_ file: URL, mediaType: String) -> AVURLAsset {

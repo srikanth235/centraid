@@ -98,8 +98,8 @@ class ShareCopyTest {
         assertFalse(photoHasLocation(sent))
     }
 
-    private fun withPacketPlace(source: File): File {
-        val packet = "http://ns.adobe.com/xap/1.0/\u0000<x:xmpmeta><exif:GPSLatitude>12,30.0N</exif:GPSLatitude></x:xmpmeta>".toByteArray()
+    private fun withPacket(source: File, xml: String): File {
+        val packet = "http://ns.adobe.com/xap/1.0/\u0000$xml".toByteArray()
         val size = packet.size + 2
         val picture = source.readBytes()
         val head = byteArrayOf(-1, 0xE1.toByte(), (size shr 8).toByte(), size.toByte())
@@ -108,13 +108,44 @@ class ShareCopyTest {
     }
 
     @Test
+    @Config(sdk = [28, 29, 34])
+    fun aPacketWithDestinationCoordinatesCannotLeaveInAStrippedCopy() {
+        val source = picture(located = false)
+        val packet = """<x:xmpmeta xmlns:x="adobe:ns:meta/">
+            <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+            <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+                exif:GPSDestLatitude="12,30.0N" exif:GPSDestLongitude="77,15.0E"/>
+            </rdf:RDF></x:xmpmeta>"""
+        val original = withPacket(source, packet).readBytes()
+        try {
+            val sent = shareCopy(context, item(source, strip = true), folder)
+            val bytes = sent.readBytes().toString(Charsets.ISO_8859_1)
+            assertFalse(bytes.contains("12,30.0N"))
+            assertFalse(bytes.contains("77,15.0E"))
+        } catch (held: ShareCopyFailed) {
+            assertEquals(EffectReason.LOCATION, held.reason)
+        }
+        assertArrayEquals(original, source.readBytes())
+        assertArrayEquals(original, shareCopy(context, item(source, strip = false), folder).readBytes())
+    }
+
+    @Test
     @Config(sdk = [28])
     fun aPlaceInThePacketIsNeverSentUnasked() {
-        val source = withPacketPlace(picture(located = false))
+        val source = withPacket(picture(located = false), "<x:xmpmeta><exif:GPSLatitude>12,30.0N</exif:GPSLatitude></x:xmpmeta>")
         assertTrue(photoHasLocation(source))
         val kept = assertThrows(ShareCopyFailed::class.java) { shareCopy(context, item(source, strip = true), folder) }
         assertEquals(EffectReason.LOCATION, kept.reason)
         assertArrayEquals(source.readBytes(), shareCopy(context, item(source, strip = false), folder).readBytes())
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun aLocationTagSplitAcrossReadsIsStillFoundOnAnOlderPhone() {
+        val packetHeader = "http://ns.adobe.com/xap/1.0/\u0000"
+        val padding = " ".repeat(DEFAULT_BUFFER_SIZE - 6 - packetHeader.length - 4)
+        val source = withPacket(picture(located = false), "${padding}GPSLongitude=77,15.0E")
+        assertTrue(photoHasLocation(source))
     }
 
     @Test

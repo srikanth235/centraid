@@ -95,6 +95,30 @@ final class ShelfCopyTests: XCTestCase {
         }
     }
 
+    func testDestinationCoordinatesCannotLeaveInAStrippedCopy() async throws {
+        let source = try picture(located: false)
+        let packet = Data("""
+        http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/">
+        <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+        <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/"
+        exif:GPSDestLatitude="12,30.0N" exif:GPSDestLongitude="77,15.0E"/>
+        </rdf:RDF></x:xmpmeta>
+        """.utf8)
+        let size = packet.count + 2
+        var bytes = try Data(contentsOf: source)
+        bytes.insert(contentsOf: [0xff, 0xe1, UInt8(size >> 8), UInt8(size & 0xff)] + packet, at: 2)
+        try bytes.write(to: source)
+        do {
+            let sent = try await ShelfCopyExport.copy(item(source, "image/jpeg", strip: true), in: folder)
+            let output = try Data(contentsOf: sent)
+            XCTAssertNil(output.range(of: Data("12,30.0N".utf8)))
+            XCTAssertNil(output.range(of: Data("77,15.0E".utf8)))
+        } catch {
+            XCTAssertEqual(error as? ShelfCopyExport.Failure, .location)
+        }
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
     func testAPhotoSentWithItsPlaceIsTheOriginal() async throws {
         let source = try picture(located: true)
         let sent = try await ShelfCopyExport.copy(item(source, "image/jpeg", strip: false), in: folder)
