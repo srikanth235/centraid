@@ -54,8 +54,14 @@ enum CalendarGridMath {
     static let totalGridHeight: CGFloat = hourHeight * 24
     static let hourGutterWidth: CGFloat = 46
 
-    static func hourGutterWidth(for size: DynamicTypeSize) -> CGFloat {
-        size >= Theme.reflowSize ? 66 : hourGutterWidth
+    static func hourGutterWidth(for size: DynamicTypeSize, day: Bool = false) -> CGFloat {
+        if day { return 68 }
+        return size >= Theme.reflowSize ? 66 : hourGutterWidth
+    }
+
+    static func showsHourMark(_ hour: Int, now: UInt32?) -> Bool {
+        guard let now, now < 1440 else { return true }
+        return !(-12...24).contains(Int(now) - hour * 60)
     }
 
     /// A title and the same without its last word, and so on down to its first.
@@ -324,7 +330,9 @@ struct CalendarGridCanvasView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.pagePlace) private var pagePlace
 
-    private var gutterWidth: CGFloat { CalendarGridMath.hourGutterWidth(for: dynamicTypeSize) }
+    private var gutterWidth: CGFloat {
+        CalendarGridMath.hourGutterWidth(for: dynamicTypeSize, day: grid.view == .day)
+    }
 
     init(
         grid: Centraid_Core_V1_RoomCalendarGrid,
@@ -470,7 +478,7 @@ struct CalendarGridCanvasView: View {
                                 ScrollViewReader { proxy in
                                     ScrollView {
                                         HStack(alignment: .top, spacing: 0) {
-                                            hourGutter
+                                            hourGutter(now: dayLayout.day.today ? grid.nowMinute : nil)
                                             dayTimeColumn(dayLayout: dayLayout, compact: false)
                                         }
                                         .keepsPlace(dayLayout.day.day)
@@ -650,7 +658,7 @@ struct CalendarGridCanvasView: View {
             ScrollViewReader { proxy in
             ScrollView {
                 HStack(alignment: .top, spacing: 0) {
-                    hourGutter
+                    hourGutter(now: nil)
                     ForEach(dayLayouts) { dayLayout in
                         dayTimeColumn(dayLayout: dayLayout, compact: true)
                             .overlay(alignment: .leading) {
@@ -702,7 +710,7 @@ struct CalendarGridCanvasView: View {
 
     private var pageScrolls: Bool { dynamicTypeSize >= Theme.reflowSize }
 
-    private var hourGutter: some View {
+    private func hourGutter(now: UInt32?) -> some View {
         VStack(spacing: 0) {
             ForEach(0..<24, id: \.self) { hour in
                 CalendarHourMarkView(mark: CalendarGridMath.hourMarks[hour])
@@ -711,10 +719,29 @@ struct CalendarGridCanvasView: View {
                     .minimumScaleFactor(0.6)
                     .frame(width: gutterWidth - 6, height: CalendarGridMath.hourHeight, alignment: .topTrailing)
                     .padding(.trailing, 6)
+                    .opacity(CalendarGridMath.showsHourMark(hour, now: now) ? 1 : 0)
                     .id("hour-\(hour)")
             }
         }
         .frame(width: gutterWidth)
+        .overlay {
+            if let now, now < 1440 {
+                Text(CalendarGridMath.nowLabel(minute: now, twelveHour: CalendarGridMath.keepsTwelveHour()))
+                    .kitType(.badge)
+                    .kitHeld()
+                    .kitStrong()
+                    .monospacedDigit()
+                    .foregroundStyle(accent.onFill)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(accent.fill, in: Capsule())
+                    .frame(width: gutterWidth - 6, alignment: .trailing)
+                    .position(x: gutterWidth / 2 + 3, y: min(max(CalendarGridMath.minuteOffset(now), 12), CalendarGridMath.totalGridHeight - 12))
+            }
+        }
+        .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
@@ -747,17 +774,6 @@ struct CalendarGridCanvasView: View {
                     }
                 }
 
-                ForEach(dayLayout.timedPlacements) { placement in
-                    let laneWidth = (compact ? colWidth : colWidth - CentraidGeometry.pageMargin + 4) / CGFloat(max(placement.laneCount, 1))
-                    let top = CalendarGridMath.minuteOffset(placement.startMinute)
-                    let bottom = CalendarGridMath.minuteOffset(placement.endMinute)
-                    let blockHeight = max(bottom - top, minimumTimedItemHeight)
-
-                    timedItemBlock(item: placement.item, compact: compact, shared: placement.laneCount > 1)
-                        .frame(width: max(laneWidth - 4, 8), height: blockHeight)
-                        .offset(x: CGFloat(placement.lane) * laneWidth + 2, y: top)
-                }
-
                 if dayLayout.day.today, grid.nowMinute < 1440 {
                     let nowY = CalendarGridMath.minuteOffset(grid.nowMinute)
                     if compact {
@@ -773,27 +789,24 @@ struct CalendarGridCanvasView: View {
                         .accessibilityHidden(true)
                         .allowsHitTesting(false)
                     } else {
-                        ZStack(alignment: .topLeading) {
-                            Rectangle()
-                                .fill(accent.fill)
-                                .frame(width: colWidth, height: 2)
-                                .offset(y: nowY - 1)
-                            Text(CalendarGridMath.nowLabel(minute: grid.nowMinute, twelveHour: CalendarGridMath.keepsTwelveHour()))
-                                .kitType(.badge)
-                                .kitHeld()
-                                .kitStrong()
-                                .monospacedDigit()
-                                .foregroundStyle(accent.onFill)
-                                .lineLimit(1)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(accent.fill, in: Capsule())
-                                .alignmentGuide(.top) { $0[VerticalAlignment.center] }
-                                .offset(x: 6 - gutterWidth, y: nowY)
-                        }
-                        .accessibilityHidden(true)
-                        .allowsHitTesting(false)
+                        Rectangle()
+                            .fill(accent.fill)
+                            .frame(width: colWidth, height: 2)
+                            .offset(y: nowY - 1)
+                            .accessibilityHidden(true)
+                            .allowsHitTesting(false)
                     }
+                }
+
+                ForEach(dayLayout.timedPlacements) { placement in
+                    let laneWidth = (compact ? colWidth : colWidth - CentraidGeometry.pageMargin + 4) / CGFloat(max(placement.laneCount, 1))
+                    let top = CalendarGridMath.minuteOffset(placement.startMinute)
+                    let bottom = CalendarGridMath.minuteOffset(placement.endMinute)
+                    let blockHeight = max(bottom - top, minimumTimedItemHeight)
+
+                    timedItemBlock(item: placement.item, compact: compact, shared: placement.laneCount > 1)
+                        .frame(width: max(laneWidth - 4, 8), height: blockHeight)
+                        .offset(x: CGFloat(placement.lane) * laneWidth + 2, y: top)
                 }
             }
         }
@@ -852,6 +865,7 @@ struct CalendarGridCanvasView: View {
                 dashed ? Surface.page.opacity(0.9) : color.opacity(item.done ? 0.06 : 0.14),
                 in: RoundedRectangle(cornerRadius: 6, style: .continuous)
             )
+            .background(Surface.page, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(

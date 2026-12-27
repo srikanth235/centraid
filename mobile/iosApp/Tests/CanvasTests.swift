@@ -575,6 +575,21 @@ private struct NoteFormattingFixture: Decodable {
         return try JSONDecoder().decode(Self.self, from: data)
     }
 
+    func testDayClockFitsTheGutterAndReplacesOnlyCollidingHourMarks() {
+        let width = CalendarGridMath.hourGutterWidth(for: .large, day: true)
+        XCTAssertGreaterThanOrEqual(width - 6, 62)
+        XCTAssertGreaterThan(width, CalendarGridMath.hourGutterWidth(for: .large, day: false))
+        XCTAssertTrue(CalendarGridMath.showsHourMark(11, now: nil))
+        XCTAssertTrue(CalendarGridMath.showsHourMark(11, now: 647))
+        for minute: UInt32 in [648, 660, 668, 674, 680, 684] {
+            XCTAssertFalse(CalendarGridMath.showsHourMark(11, now: minute))
+            XCTAssertTrue(CalendarGridMath.showsHourMark(12, now: minute))
+        }
+        XCTAssertTrue(CalendarGridMath.showsHourMark(11, now: 685))
+        XCTAssertFalse(CalendarGridMath.showsHourMark(0, now: 0))
+        XCTAssertTrue(CalendarGridMath.showsHourMark(23, now: 1440))
+    }
+
     func testTheHourGutterWidensWhereTheHeldLabelsOutgrowIt() {
         XCTAssertEqual(CalendarGridMath.hourGutterWidth(for: .large), CalendarGridMath.hourGutterWidth)
         XCTAssertGreaterThan(CalendarGridMath.hourGutterWidth(for: .xxxLarge), CalendarGridMath.hourGutterWidth)
