@@ -2281,7 +2281,7 @@ impl RoomScreen for PersonDetail {
                 let mut row = super::attachments::item(
                     &mut b.sel,
                     att,
-                    Handler::Tag(format!("open:{}:{}", att.kind, att.id)),
+                    Handler::Open(super::home::route_for_entity(&att.kind, &att.id)),
                     "people",
                 );
                 row.remove_selector_id = b.sel.on(
