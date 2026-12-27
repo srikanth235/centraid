@@ -52,7 +52,7 @@ final class ShelfCopyTests: XCTestCase {
         return (about?[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal] as? String
     }
 
-    private func clip(located: Bool) async throws -> URL {
+    private func clip(located: Bool, frameCount: Int = 3) async throws -> URL {
         let file = folder.appendingPathComponent("\(UUID().uuidString).mov")
         let writer = try AVAssetWriter(outputURL: file, fileType: .mov)
         if located {
@@ -71,7 +71,7 @@ final class ShelfCopyTests: XCTestCase {
         writer.startSession(atSourceTime: .zero)
         var buffer: CVPixelBuffer?
         CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_32BGRA, nil, &buffer)
-        for frame in 0..<3 {
+        for frame in 0..<frameCount {
             while writer.status == .writing, !input.isReadyForMoreMediaData { await Task.yield() }
             XCTAssertTrue(frames.append(try XCTUnwrap(buffer), withPresentationTime: CMTime(value: Int64(frame), timescale: 10)))
         }
@@ -82,7 +82,7 @@ final class ShelfCopyTests: XCTestCase {
     }
 
     func testStoredMovieWithoutExtensionGetsACachedPoster() async throws {
-        let source = try await clip(located: false)
+        let source = try await clip(located: false, frameCount: 18)
         let stored = folder.appendingPathComponent(String(repeating: "f", count: 64))
         try FileManager.default.moveItem(at: source, to: stored)
         try await Self.checkPoster(stored)
@@ -95,7 +95,7 @@ final class ShelfCopyTests: XCTestCase {
         let first = await cache.videoPoster(at: stored.path, mediaType: "video/quicktime")
         let poster = try XCTUnwrap(first)
         XCTAssertEqual(poster.image.size, CGSize(width: 64, height: 64))
-        XCTAssertFalse(poster.duration.isEmpty)
+        XCTAssertEqual(poster.duration, MediaClock.of(seconds: 1.8))
         let cached = await cache.videoPoster(at: stored.path, mediaType: "video/quicktime")
         XCTAssertTrue(cached === poster)
         cache.clear()

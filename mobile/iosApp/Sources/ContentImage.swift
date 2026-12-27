@@ -141,7 +141,7 @@ final class ImageCache: NSObject, PHPhotoLibraryChangeObserver {
             guard !Task.isCancelled, let frame = try? await reader.image(at: .zero), !Task.isCancelled else { return nil }
             let seconds = (try? await asset.load(.duration))?.seconds ?? 0
             let clock = seconds.isFinite && seconds > 0 && seconds < Double(Int64.max)
-                ? MediaClock.of(seconds: seconds.rounded()) : ""
+                ? MediaClock.of(seconds: seconds) : ""
             return VideoPoster(image: UIImage(cgImage: frame.image), duration: clock)
         }
     }
