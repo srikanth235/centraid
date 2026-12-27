@@ -266,6 +266,16 @@ fn controls(room: &wire::Room) -> Vec<(String, Control, String)> {
                 n.parent == Some(at) && matches!(n.name.as_str(), "RoomMenu" | "RoomMenuItem")
             });
         for (field, id) in &node.text {
+            // These callbacks belong to a typed draft, never a tap on an idle page.
+            // Exercise both paths after a change in refused_autosave.
+            if node.name == "RoomInlineText"
+                && matches!(
+                    field.as_str(),
+                    "finish_selector_id" | "autosave_selector_id"
+                )
+            {
+                continue;
+            }
             if opens_menu
                 || !field.ends_with("selector_id")
                 || id.is_empty()
@@ -1453,7 +1463,7 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
                     room = shown.room;
                     // Switching inline fields commits the first one. Keep a single draft
                     // until the refused tap, so preparing this case never changes the fixture.
-                    if inline_commit(&fields, &field).is_some() {
+                    if inline_editor(&fields, &field).is_some() {
                         break;
                     }
                 }
@@ -1501,20 +1511,12 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
 }
 
 /// Native editors send a change first, then fire the prose timer or finish a single value.
-fn inline_commit<'a>(all: &'a [Node], id: &str) -> Option<&'a str> {
+fn inline_editor<'a>(all: &'a [Node], id: &str) -> Option<&'a Node> {
     let field = all
         .iter()
         .find(|n| n.name == "RoomField" && get(n, "selector_id") == id)?;
     let editor = &all[field.parent?];
-    if editor.name != "RoomInlineText" {
-        return None;
-    }
-    let timer = get(editor, "autosave_selector_id");
-    Some(if timer.is_empty() {
-        get(editor, "finish_selector_id")
-    } else {
-        timer
-    })
+    (editor.name == "RoomInlineText").then_some(editor)
 }
 
 /// Simulate each field's save boundary with writes refused.
@@ -1530,50 +1532,58 @@ fn refused_autosave(phone: &Phone, report: &mut Report, key: &str, way: (&str, &
         return;
     }
     for (id, control, _) in controls(&page.room) {
-        let commit = inline_commit(&all, &id);
-        if !immediate && commit.is_none() {
-            continue;
-        }
         if matches!(control, Control::Tap | Control::HoldPhoto(_)) || id.starts_with("search") {
             continue;
         }
-        let Ok(at) = phone.reach(way.0, way.1) else {
-            continue;
-        };
-        phone.faults.save.store(true, Ordering::SeqCst);
-        let answer =
-            phone
+        let editor = inline_editor(&all, &id);
+        let mut actions = Vec::new();
+        if let Some(editor) = editor {
+            actions.push(Some(get(editor, "finish_selector_id")));
+            let timer = get(editor, "autosave_selector_id");
+            if !timer.is_empty() {
+                actions.push(Some(timer));
+            }
+        } else if immediate {
+            actions.push(None);
+        }
+        for commit in actions {
+            let Ok(at) = phone.reach(way.0, way.1) else {
+                continue;
+            };
+            phone.faults.save.store(true, Ordering::SeqCst);
+            let answer = phone
                 .act(at.instance, &id, &control, "Zoë")
                 .and_then(|changed| match commit {
                     Some(action) => phone.tap(at.instance, action),
                     None => Ok(changed),
                 });
-        phone.faults.save.store(false, Ordering::SeqCst);
-        match answer.map(|a| a.shown.into_iter().last()) {
-            Ok(Some(next)) => {
-                if control == Control::Text && typed(&next.room) == 0 {
-                    report.add(
-                        key,
-                        "autosave-cleared",
-                        format!("#{id} lost the typed text"),
-                    );
-                } else if !says_no(&next.room) {
+            phone.faults.save.store(false, Ordering::SeqCst);
+            match answer.map(|a| a.shown.into_iter().last()) {
+                Ok(Some(next)) => {
+                    if control == Control::Text && typed(&next.room) == 0 {
+                        report.add(
+                            key,
+                            "autosave-cleared",
+                            format!("#{id} lost the typed text"),
+                        );
+                    } else if !says_no(&next.room) {
+                        report.add(
+                            key,
+                            "autosave-silent",
+                            format!("#{id}: no word of a refusal"),
+                        );
+                    }
+                }
+                Ok(None) if commit.is_some() => {
                     report.add(
                         key,
                         "autosave-silent",
-                        format!("#{id}: no word of a refusal"),
+                        format!("#{id}: no reply to inline save"),
                     );
                 }
+                Ok(None) => {}
+                Err(error) => report.add(key, "autosave-event", format!("#{id}: {error}")),
             }
-            Ok(None) if commit.is_some() => {
-                report.add(
-                    key,
-                    "autosave-silent",
-                    format!("#{id}: no reply to inline save"),
-                );
-            }
-            Ok(None) => {}
-            Err(error) => report.add(key, "autosave-event", format!("#{id}: {error}")),
         }
     }
 }
