@@ -221,6 +221,19 @@ class RoomInlineEditorTest {
     }
 
     @Test
+    fun openingProseKeepsTheAccessibilityAnchorWhileTheEditorTakesInputFocus() {
+        show()
+        val button = rule.onNodeWithTag("notes")
+        val before = button.fetchSemanticsNode().id
+        button.performClick()
+        val input = rule.onNodeWithTag("notes-input", useUnmergedTree = true).assertIsFocused()
+        val ancestors = generateSequence(input.fetchSemanticsNode()) { it.parent }
+        assertTrue("The focused paragraph was removed from the accessibility tree", ancestors.any { it.id == before })
+        input.performTextInput("!")
+        assertEquals("Packing!", changes.single().text)
+    }
+
+    @Test
     fun anUnsetFactShowsItsFallbackOnlyUntilEditingBegins() {
         extra.value = RoomFact(label = "Nickname", value_ = "Not set", edit = edit("nickname", ""))
         show()

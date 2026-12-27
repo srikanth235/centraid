@@ -127,7 +127,8 @@ internal fun RoomInlineEditor(
                 .widthIn(min = 48.dp)
                 .heightIn(min = 48.dp)
                 .then(action)
-                .then(if (isTitle) Modifier.semantics { heading() } else Modifier)
+                // Keep TalkBack on this row when the clickable label becomes an editable child.
+                .semantics(mergeDescendants = true) { if (isTitle) heading() }
                 .then(if (inCard) Modifier.padding(horizontal = KitGeometry.CARD_INSET, vertical = 8.dp) else Modifier),
             verticalAlignment = if (isTitle && current == null) Alignment.Top else Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
