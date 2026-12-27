@@ -82,6 +82,7 @@ public object KitWords {
     public const val SELECT: String = "Select"
     public const val SELECTION_LIMIT: String = "Select no more than 500 items at once."
     public const val SHARE: String = "Share"
+    public const val AUDIO_POSITION: String = "Place in the audio"
     public const val VIDEO_POSITION: String = "Place in the video"
     public const val VIEWER_CANT_DRAW: String = "Centraid can’t show this kind of file yet. Share it to open it in another app."
     public const val VIEWER_UNREADABLE: String = "Couldn’t read this file. Share it to open it in another app."

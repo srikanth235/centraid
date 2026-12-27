@@ -35,6 +35,7 @@
         {
           "title": "Parts",
           "boards": [
+            {"name": "PartAttachmentPlayback", "title": "Part · Attachment playback"},
             {"name": "PartAttachments", "title": "Part · Attachments"},
             {"name": "PartBand", "title": "Part · Band"},
             {"name": "PartCanvasCalendarGrid", "title": "Part · CanvasCalendarGrid"},

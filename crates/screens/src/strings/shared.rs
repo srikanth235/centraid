@@ -67,6 +67,7 @@ catalog! {
     plain pick_time = ("Pick a time", "Pick a time");
     plain kit_cancel = ("Cancel", "Cancel");
     plain kit_share = ("Share", "Share");
+    plain audio_position = ("Place in the audio", "Place in the audio");
     plain viewer_cant_draw = ("Centraid can’t show this kind of file yet. Share it to open it in another app.", "Centraid can’t show this kind of file yet. Share it to open it in another app.");
     plain viewer_unreadable = ("Couldn’t read this file. Share it to open it in another app.", "Couldn’t read this file. Share it to open it in another app.");
     plain viewer_cut = ("Only the start is shown. Share the file to get all of it.", "Only the start is shown. Share the file to get all of it.");

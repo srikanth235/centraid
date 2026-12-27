@@ -82,6 +82,7 @@ public enum KitWords {
     public static let SELECT = "Select"
     public static let SELECTION_LIMIT = "Select no more than 500 items at once."
     public static let SHARE = "Share"
+    public static let AUDIO_POSITION = "Place in the audio"
     public static let VIDEO_POSITION = "Place in the video"
     public static let VIEWER_CANT_DRAW = "Centraid can’t show this kind of file yet. Share it to open it in another app."
     public static let VIEWER_UNREADABLE = "Couldn’t read this file. Share it to open it in another app."
