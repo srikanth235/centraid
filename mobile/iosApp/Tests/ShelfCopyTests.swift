@@ -196,6 +196,50 @@ final class ShelfCopyTests: XCTestCase {
         try await Self.assertPlayable(location)
     }
 
+    func testPlayRestartsAfterScrubbingToTheEndButPreservesTheLastFraction() async throws {
+        let source = try await clip(located: false, frameCount: 120)
+        try await Self.checkReplay(source)
+    }
+
+    @MainActor private static func checkReplay(_ source: URL) async throws {
+        let opened = await MediaPlayback.attachment(at: source, mediaType: "video/quicktime")
+        let video = try XCTUnwrap(opened)
+        defer { video.teardown() }
+        let player = video.player
+        player.isMuted = true
+
+        func waitFor(_ event: String, _ ready: @escaping @MainActor () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(4)
+            while !ready() {
+                guard ContinuousClock.now < deadline else {
+                    XCTFail("Timed out waiting for \(event)")
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+
+        try await waitFor("the clip") { video.duration > 10 && player.currentItem?.status == .readyToPlay }
+        video.seek(toFraction: 1)
+        try await waitFor("the paused endpoint") { player.currentTime().seconds >= video.duration }
+        video.toggle()
+        try await waitFor("one Play to restart") { player.rate > 0 && player.currentTime().seconds < 4 }
+        video.pause()
+        XCTAssertEqual(player.rate, 0)
+
+        video.seek(toFraction: 1)
+        video.seek(toFraction: 0.995)
+        video.toggle()
+        try await waitFor("the last fraction to finish") {
+            player.rate == 0 && !video.playing && player.currentTime().seconds >= video.duration
+        }
+        video.toggle()
+        try await waitFor("replay after natural completion") { player.rate > 0 && player.currentTime().seconds < 4 }
+        video.teardown()
+        XCTAssertNil(player.currentItem)
+        XCTAssertEqual(player.rate, 0)
+    }
+
     @MainActor private static func assertPlayable(_ location: PhotoContentLocation) async throws {
         let resolved = await MediaPlayback.playerItem(for: location)
         let item = try XCTUnwrap(resolved)

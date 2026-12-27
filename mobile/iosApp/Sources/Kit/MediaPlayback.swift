@@ -131,7 +131,8 @@ final class MediaPlayback: ObservableObject {
     func seek(toFraction fraction: Double) {
         guard duration > 0, fraction.isFinite else { return }
         let target = duration * min(max(fraction, 0), 1)
-        ended = false
+        // A paused seek to the end sends no end-of-playback notification until Play is pressed.
+        ended = target == duration
         position = target
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
