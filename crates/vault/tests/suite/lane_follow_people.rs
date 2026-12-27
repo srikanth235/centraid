@@ -251,6 +251,29 @@ fn a_record_that_returns_restores_the_person_its_absence_trashed_and_the_members
 }
 
 #[test]
+fn a_new_install_cannot_recreate_a_trashed_contact_or_hide_a_different_one_with_its_key() {
+    let w = World::new("replace-trashed-contact");
+    let sync = |device: &str, email: &str| {
+        pass(
+            &w,
+            device,
+            true,
+            vec![
+                json!({"external_id":"stable","fields":{"title":"Traveler","points":[point("email",email,None)]}}),
+            ],
+        )
+    };
+    assert_eq!(sync("one", "first@example.test")["added"], 1);
+    let id = id_of(&w, "Traveler");
+    assert_eq!(sync("two", "first@example.test")["matched"], 1);
+    w.ok("entity.trash", json!({"id":id}));
+    assert_eq!(sync("one", "first@example.test")["unchanged"], 1);
+    assert!(trashed(&w, &id));
+    assert_eq!(sync("three", "different@example.test")["added"], 1);
+    assert!(trashed(&w, &id));
+}
+
+#[test]
 fn another_phone_re_finds_a_purged_persons_tombstone_and_a_gone_tombstone_is_forgotten() {
     let w = World::new("lfp_tombstone");
     let people_with_points = |w: &World, device: &str, complete: bool, names: &[(&str, &str)]| {

@@ -755,6 +755,88 @@ fn source_of(w: &World, external: &str) -> String {
 }
 
 #[test]
+fn overlapping_health_stores_cannot_recreate_a_workout_or_reading_the_member_trashed() {
+    for (command, sample) in [
+        (
+            "follow.health",
+            run("sample", "run", "2026-03-04T07:00:00Z", 4_000.0),
+        ),
+        (
+            "follow.health_readings",
+            weight("sample", "2026-03-04T07:40:00Z", 75.0),
+        ),
+    ] {
+        let w = World::new("health-overlap");
+        let sync =
+            |device: &str| {
+                let mut record = sample.clone();
+                record["device_id"] = json!(device);
+                record["external_id"] = json!(format!("{device}-sample"));
+                w.ok(command, json!({
+                "origin":{"ref":format!("store:{device}"),"label":"Health","device_id":device},
+                "records":[record],"complete":true,
+            }))
+            };
+        assert_eq!(sync("first")["added"], 1);
+        let id = source_of(&w, "first-sample");
+        assert_eq!(sync("second")["matched"], 1);
+        assert_eq!(source_of(&w, "second-sample"), id);
+        w.ok("entity.trash", json!({"id":id}));
+        for device in ["first", "second"] {
+            assert_eq!(sync(device)["unchanged"], 1);
+            assert_eq!(source_of(&w, &format!("{device}-sample")), id);
+        }
+        assert_eq!(
+            w.count_where(
+                "SELECT count(*) FROM entity WHERE id = ?1 AND deleted_at IS NOT NULL",
+                &id
+            ),
+            1
+        );
+        w.ok("entity.restore", json!({"id":id}));
+        assert_eq!(sync("first")["unchanged"], 1);
+        assert_eq!(
+            w.count_where("SELECT count(*) FROM source WHERE entity_id = ?1", &id),
+            2
+        );
+    }
+}
+
+#[test]
+fn a_missing_health_record_cannot_forget_a_member_deletion() {
+    let w = World::new("health-trash");
+    let sample = weight("scale", "2026-03-04T07:40:00Z", 75.0);
+    let sync = |phone: &str| {
+        pass(
+            &w,
+            "follow.health_readings",
+            phone,
+            std::slice::from_ref(&sample),
+            true,
+        )
+    };
+    assert_eq!(sync("phone-a")["added"], 1);
+    let id = source_of(&w, "scale");
+    w.ok("entity.trash", json!({"id":id}));
+    for complete in [false, true] {
+        let mut input = json!({
+            "origin":{"ref":"store:apple-health","label":"Apple Health","device_id":"phone-a"},
+            "records":[],"complete":complete,
+        });
+        if !complete {
+            input["gone"] = json!(["scale"]);
+        }
+        let absent = w.ok("follow.health_readings", input);
+        assert_eq!(absent["forgotten"], 0);
+        assert_eq!(sync("phone-a")["unchanged"], 1);
+    }
+    assert_eq!(sync("phone-b")["unchanged"], 1);
+    w.ok("entity.restore", json!({"id":id}));
+    assert_eq!(sync("phone-b")["matched"], 1);
+    assert_eq!(source_of(&w, "scale"), id);
+}
+
+#[test]
 fn a_health_pass_makes_workouts_and_readings_and_a_totals_batch_names_the_same_store() {
     let w = World::new("health_follow");
     let added = pass(

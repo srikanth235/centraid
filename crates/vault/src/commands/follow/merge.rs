@@ -1317,6 +1317,49 @@ fn spoke_of(ctx: &CommandCtx<'_, '_>, map: &SystemMap, source_id: &str) -> Resul
     Ok(())
 }
 
+fn matches_member_trash(
+    connection: &Connection,
+    map: &SystemMap,
+    origin: &OriginRow,
+    record: &Record,
+    ambiguous_in_batch: bool,
+) -> Result<bool> {
+    let Some(device) = record.device_id.as_deref() else {
+        return Ok(false);
+    };
+    if ambiguous_in_batch || !matchable(map, record) {
+        return Ok(false);
+    }
+    let mut query = connection.prepare_cached(
+        "SELECT s.stated, s.stated_shape FROM source s INDEXED BY source_key
+          CROSS JOIN entity e ON e.id = s.entity_id
+          WHERE s.origin_id = ?1 AND s.external_id = ?2 AND s.device_id <> ?3
+            AND s.entity_kind = ?4 AND e.deleted_at IS NOT NULL
+            AND e.deleted_at IS NOT s.gone_at LIMIT 2",
+    )?;
+    let mut rows = query.query(rusqlite::params![
+        crate::id::parse_id_bytes(&origin.id)?.as_slice(),
+        record.external_id,
+        device,
+        map.kind.as_str(),
+    ])?;
+    let Some(row) = rows.next()? else {
+        return Ok(false);
+    };
+    let prior = statement_at(row, 0)?;
+    let Some(fields) = prior.as_object() else {
+        return Ok(false);
+    };
+    if rows.next()?.is_some() {
+        return Ok(false);
+    }
+    let secret = vault_match_secret(connection)?;
+    let previous = compute_fingerprints(&secret, map, fields);
+    Ok(compute_fingerprints(&secret, map, &record.fields)
+        .iter()
+        .any(|key| previous.contains(key)))
+}
+
 fn merge_record(
     ctx: &CommandCtx<'_, '_>,
     map: &SystemMap,
@@ -1365,14 +1408,18 @@ fn merge_record(
             if !blanks.is_empty() || children_changed {
                 tally.updated_ids.insert(id.clone());
             }
-            // Another phone's source for the row is replaced by this one's.
             let id_bytes = crate::id::parse_id_bytes(&id)?;
             connection.execute(
-                "DELETE FROM source WHERE entity_id = ?1",
-                [id_bytes.as_slice()],
+                "DELETE FROM source WHERE entity_id = ?1 AND origin_id = ?2",
+                [
+                    id_bytes.as_slice(),
+                    crate::id::parse_id_bytes(&origin.id)?.as_slice(),
+                ],
             )?;
             link(ctx, map, origin, record, &id)?;
             tally.matched += 1;
+        } else if matches_member_trash(connection, map, origin, record, ambiguous_in_batch)? {
+            tally.unchanged += 1;
         } else if let Some(tombstone) =
             match_tombstone(connection, map, origin, record, ambiguous_in_batch)?
         {
@@ -1688,6 +1735,10 @@ fn settle_absent(
         if !proven && before_window(connection, map, entity_id, since)? {
             continue;
         }
+        let held = entity::require(connection, entity_id)?;
+        if held.deleted_at.is_some() {
+            continue;
+        }
         // Another phone's record is forgotten and the row kept, for the new
         // phone to re-find; the owner is nobody's record.
         if other_phone(row) || entity::is_self(connection, entity_id)? {
@@ -1716,14 +1767,13 @@ fn settle_absent(
             tally.forgotten += 1;
             continue;
         }
-        let held = entity::require(connection, entity_id)?;
         if map.gone == Gone::Forget || edited(connection, map, entity_id, &row.stated)? {
             connection.execute(
                 "DELETE FROM source WHERE id = ?1",
                 [row_id_bytes.as_slice()],
             )?;
             tally.forgotten += 1;
-        } else if held.deleted_at.is_none() {
+        } else {
             let stamp = trash_stamp(ctx)?;
             let mut trashed = Vec::new();
             entity::trash_one(ctx, entity_id, &stamp, &mut trashed)?;
@@ -1801,7 +1851,8 @@ fn forget_gone(
     for id in ids.into_iter().flatten().filter_map(Json::as_str) {
         tally.forgotten += ctx.connection().execute(
             "DELETE FROM source WHERE origin_id = ?1 AND external_id = ?2
-                AND ifnull(device_id, '') = ?3 AND entity_id IS NOT NULL",
+                AND ifnull(device_id, '') = ?3 AND entity_id IS NOT NULL
+                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = source.entity_id AND e.deleted_at IS NULL)",
             rusqlite::params![
                 origin_id_bytes.as_slice(),
                 id,
