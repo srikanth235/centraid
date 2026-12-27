@@ -1780,6 +1780,9 @@ fn empty_trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     // A pass in batches collects once at its end (`defer_collect`): collecting is one walk of
     // every blob, and a batch that paid it each time paid the whole library for a handful of rows.
     let released = if defer_collect {
+        if due_only && !purged.is_empty() {
+            crate::tidy::defer_collection(ctx.vault_path())?;
+        }
         Vec::new()
     } else {
         crate::blob::collect(ctx.connection())?

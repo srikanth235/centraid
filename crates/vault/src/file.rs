@@ -422,7 +422,7 @@ fn sync_file(path: &Path) -> Result<()> {
 }
 
 /// Flush the directory entry of `path`, so a rename into it survives a power cut.
-fn sync_directory(path: &Path) -> Result<()> {
+pub(crate) fn sync_directory(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
