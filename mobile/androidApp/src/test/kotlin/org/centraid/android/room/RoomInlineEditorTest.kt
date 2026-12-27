@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import centraid.core.v1.Room
 import centraid.core.v1.RoomAutosave
+import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomFact
@@ -135,6 +136,42 @@ class RoomInlineEditorTest {
         rule.onNodeWithText("Saved").assertIsDisplayed()
         input.assertIsFocused().assertTextEquals("Keep me")
         assertEquals(listOf(1L, 2L), changes.map { it.seq })
+    }
+
+    @Test
+    fun pickingALateMentionResavesWithoutANewKeystroke() {
+        show()
+        rule.onNodeWithTag("notes").performClick()
+        val input = rule.onNodeWithTag("notes-input")
+        input.performTextReplacement("@Qui")
+        rule.mainClock.advanceTimeBy(500)
+        rule.waitForIdle()
+        assertEquals(listOf("notes/save"), taps)
+
+        fun publish(value: String, revision: Long, phase: RoomAutosavePhase) = rule.runOnIdle {
+            val model = edit("notes", value, prose = true, seq = 1L)
+            val field = requireNotNull(model.field_)
+            notes.value = model.copy(
+                field_ = field.copy(text = requireNotNull(field.text).copy(rev = revision)),
+                autosave = RoomAutosave(phase = phase),
+            )
+        }
+        publish("@Qui", 1, RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_SAVED)
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(500)
+        rule.waitForIdle()
+        assertEquals(listOf("notes/save"), taps)
+        publish("[[Quill]]", 2, RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_DIRTY)
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(500)
+        input.assertIsFocused().assertTextEquals("[[Quill]]")
+        assertEquals(listOf("notes/save", "notes/save"), taps)
+        publish("[[Quill]]", 2, RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_SAVED)
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(500)
+        rule.waitForIdle()
+        assertEquals(2, taps.size)
+        assertEquals(1, changes.size)
     }
 
     @Test

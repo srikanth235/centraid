@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomInlineText
 import kotlinx.coroutines.delay
@@ -135,8 +136,10 @@ internal fun RoomInlineEditor(
                     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { editing.finish(current) }
                     val seq = current.edit
                     val refused = edit.autosave?.notSaved() == true
-                    LaunchedEffect(current, seq, edit.autosave_selector_id, refused) {
-                        if (seq > 0 && !refused && edit.autosave_selector_id.isNotEmpty()) {
+                    // A picked mention replaces words in core without another native keystroke.
+                    val pending = seq > text.accepted_seq || edit.autosave?.phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_DIRTY
+                    LaunchedEffect(current, seq, text.rev, edit.autosave_selector_id, pending, refused) {
+                        if (pending && !refused && edit.autosave_selector_id.isNotEmpty()) {
                             delay(400)
                             if (editing.active === current && seq == current.edit) dispatch(edit.autosave_selector_id)
                         }
