@@ -162,6 +162,15 @@ pub(super) fn sentence(
     input: &Value,
     output: &Value,
 ) -> String {
+    if decl.command == "entity.empty_trash"
+        && let Some(n) = output.get("purged").and_then(Value::as_u64)
+    {
+        return if n == 0 {
+            words::trash_none_deleted(EN)
+        } else {
+            words::trash_deleted(EN, n)
+        };
+    }
     if output.get("kept_next") == Some(&Value::Bool(true)) {
         return reminders::status_next_kept(EN);
     }

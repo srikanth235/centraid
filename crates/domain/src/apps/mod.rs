@@ -109,6 +109,8 @@ pub struct Trashed {
     pub n: i64,
     /// What went to the trash with it, by kind.
     pub went: Vec<Held>,
+    /// A trashed account cannot be erased while any of its transactions are live.
+    pub protected_account: bool,
 }
 
 impl Trashed {
@@ -121,6 +123,7 @@ impl Trashed {
             purge_at: instant(row, "purge_at")?,
             n: row.get("n")?,
             went: went(&row.get::<_, String>("went")?),
+            protected_account: row.get("protected_account")?,
         })
     }
 }
@@ -195,12 +198,16 @@ macro_rules! trash {
         $crate::apps::trash!($name, $kinds, "t.title")
     };
     ($name:literal, $kinds:literal, $title:expr $(, $table:literal)*) => {
+        $crate::apps::trash!(@read $name, $kinds, $title, "0" $(, $table)*)
+    };
+    (@read $name:literal, $kinds:literal, $title:expr, $protected:expr $(, $table:literal)*) => {
         $crate::read::read(
             $crate::read::ReadDecl {
                 name: $name,
                 shape: $crate::read::Shape::PagedList,
                 sql: concat!(
                     "SELECT t.id, t.kind, ", $title, " AS title, t.deleted_at, t.purge_at, t.n, ",
+                    $protected, " AS protected_account, ",
                     $crate::apps::went_sql!(),
                     " FROM entity t INDEXED BY entity_trashed \
                      WHERE t.deleted_at IS NOT NULL AND t.trashed_by IS NULL AND t.kind IN (",

@@ -157,6 +157,11 @@ catalog! {
     plain search_kind_project = ("Project", "Project");
     plain today = ("Today", "Today");
     plain tomorrow = ("Tomorrow", "Tomorrow");
+    plain trash_protected_account = ("Kept for restored transactions", "Kept for restored transactions");
+    plain trash_restore_account = ("This account has a restored transaction. Restore the account to keep using it.", "This account has a restored transaction. Restore the account to keep using it.");
+    plain trash_keep_accounts = ("Accounts with restored transactions stay in trash.", "Accounts with restored transactions stay in trash.");
+    plain trash_none_deleted = ("Nothing was deleted", "Nothing was deleted");
+    counted trash_deleted = ("1 item deleted", "{n} items deleted");
     plain trash_empty_action = ("Empty trash", "Empty trash");
     plain trash_cannot_undo = ("This can’t be undone.", "This can’t be undone.");
     counted trash_empty_body = ("1 item is deleted.", "{n} items are deleted.");

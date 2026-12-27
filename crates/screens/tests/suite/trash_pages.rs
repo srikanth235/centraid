@@ -496,3 +496,67 @@ fn a_holder_says_what_it_is_and_what_went_with_it() {
         );
     }
 }
+
+#[test]
+fn money_trash_never_promises_to_erase_an_account_with_a_restored_payment() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "trash-restored-payment");
+    let account = seeded(
+        &handle,
+        "account.add",
+        json!({"title":"Checking","type":"checking","currency":"USD"}),
+        "account",
+    );
+    let add = |title| {
+        seeded(
+            &handle,
+            "txn.add",
+            json!({"account_id":account,"posted_on":"2026-11-26","amount_minor":-1250,"title":title}),
+            title,
+        )
+    };
+    let kept = add("River");
+    let other = add("Grove");
+    trashed(&handle, &kept);
+    trashed(&handle, &other);
+    trashed(&handle, &account);
+    command(
+        &handle,
+        "entity.restore",
+        json!({"id":kept}),
+        "restore-payment",
+    );
+
+    let trash = open(&handle, "money/trash", true);
+    let drawn = rendered(&trash);
+    assert!(drawn.contains("Kept for restored transactions"), "{drawn}");
+    let opened = last(send(&handle, &trash, tap(&format!("trash/{account}"))));
+    let detail = rendered(&opened);
+    assert!(detail.contains("Restore the account"), "{detail}");
+    assert!(
+        !detail.contains("Delete forever") && !detail.contains("Erases"),
+        "{detail}"
+    );
+    let stale = rendered(&open(
+        &handle,
+        &format!("money/trash/purge/{account}"),
+        false,
+    ));
+    assert!(!stale.contains("confirm/yes"), "{stale}");
+
+    let trash = open(&handle, "money/trash", true);
+    let empty = last(send(&handle, &trash, tap("trash/empty")));
+    let confirm = rendered(&empty);
+    assert!(confirm.contains("1 item is deleted."), "{confirm}");
+    assert!(
+        confirm.contains("Accounts with restored transactions stay in trash."),
+        "{confirm}"
+    );
+    let after = last(send(&handle, &empty, tap("confirm/yes")));
+    let remaining = rendered(&after);
+    assert!(remaining.contains("Checking"), "{remaining}");
+    assert!(
+        !remaining.contains("Empty trash") && !remaining.contains("Grove"),
+        "{remaining}"
+    );
+}

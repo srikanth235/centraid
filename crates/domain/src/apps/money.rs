@@ -2074,10 +2074,39 @@ pub const ENTITY_REF: Read<EntityRef> = read(
     EntityRef::of,
 );
 
-pub const TRASH: Read<Trashed> = trash!("money.trash", "'account', 'txn'");
+// The action, the deadline and the total on the confirmation must agree.
+macro_rules! protected_account {
+    () => {
+        "CASE WHEN t.kind = 'account' THEN EXISTS (SELECT 1 FROM txn x \
+         JOIN entity e ON e.id = x.id WHERE x.account_id = t.id AND e.deleted_at IS NULL) ELSE 0 END"
+    };
+}
+pub(crate) use protected_account;
+
+pub const TRASH: Read<Trashed> =
+    trash!(@read "money.trash", "'account', 'txn'", "t.title", protected_account!(), "txn");
+
+pub const PROTECTED_ACCOUNTS: Read<Count> = read(
+    ReadDecl {
+        name: "money.protected_accounts",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            "SELECT count(*) AS count FROM entity t INDEXED BY entity_trashed \
+             WHERE t.deleted_at IS NOT NULL AND t.trashed_by IS NULL AND t.kind = 'account' AND ",
+            protected_account!()
+        ),
+        params: &[],
+        reads: &["txn"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    Count::of,
+);
 
 pub const READS: &[ReadDecl] = &[
     ACCOUNT_LINES.decl,
+    PROTECTED_ACCOUNTS.decl,
     PAYEE_CATEGORY.decl,
     PAYEE_UNFILED.decl,
     CATEGORY_USE.decl,
