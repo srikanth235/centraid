@@ -1637,6 +1637,77 @@ fn a_followed_contact_says_it_could_not_check_only_while_the_store_is_blocked_an
 }
 
 #[test]
+fn limited_contacts_keep_earlier_people_without_claiming_that_the_read_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    people_enrolled(&mut shell);
+    let mut selected = contacts(&[("c1", "Grace Murray Hopper")]);
+    selected["complete"] = json!(false);
+    shell.verb(wire::FollowVerb::Trigger, "contacts");
+    let ask = shell.pump().remove(0);
+    shell.answer(&ask, wire::FollowGrant::Limited, selected);
+    shell.pump();
+
+    let limited =
+        "Only selected contacts can update from your phone. Other contacts stay saved here.";
+    let blocked = "Couldn’t check your phone’s contacts for changes.";
+    let store = open_text(&handle, "follow/store/contacts");
+    assert!(
+        store.contains("fact \"Contacts\" \"2\"") && store.contains(limited),
+        "{store}"
+    );
+    assert!(!store.contains("this shows what was read"), "{store}");
+    for name in ["Grace Murray Hopper", "Alan Turing"] {
+        let (_, shown) = person_page(&handle, name);
+        let page = snapshot::render(shown.room.as_ref().unwrap());
+        assert!(page.contains(limited) && !page.contains(blocked), "{page}");
+    }
+    observe(&shell, "contacts", wire::FollowGrant::Refused);
+    let (_, shown) = person_page(&handle, "Grace Murray Hopper");
+    let page = snapshot::render(shown.room.as_ref().unwrap());
+    assert!(page.contains(blocked) && !page.contains(limited), "{page}");
+    assert!(!open_text(&handle, "follow/store/contacts").contains(limited));
+
+    observe(&shell, "contacts", wire::FollowGrant::Granted);
+    let ask = shell.pump().remove(0);
+    shell.answer(
+        &ask,
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Grace Murray Hopper"), ("c2", "Alan Turing")]),
+    );
+    shell.pump();
+    let (_, shown) = person_page(&handle, "Grace Murray Hopper");
+    let page = snapshot::render(shown.room.as_ref().unwrap());
+    assert!(!page.contains(blocked) && !page.contains(limited), "{page}");
+    assert!(!open_text(&handle, "follow/store/contacts").contains(limited));
+}
+
+#[test]
+fn an_incomplete_contacts_read_does_not_suggest_that_the_member_limited_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    people_enrolled(&mut shell);
+    shell.verb(wire::FollowVerb::Trigger, "contacts");
+    let ask = shell.pump().remove(0);
+    let mut answer = contacts(&[("c1", "Grace Hopper")]);
+    answer["complete"] = json!(false);
+    shell.answer(&ask, wire::FollowGrant::Granted, answer);
+    shell.pump();
+    let (_, retained) = person_page(&handle, "Alan Turing");
+    let page = snapshot::render(retained.room.as_ref().unwrap());
+    let store = open_text(&handle, "follow/store/contacts");
+    for text in [page, store] {
+        assert!(
+            text.contains("Some contacts couldn’t be checked."),
+            "{text}"
+        );
+        assert!(!text.contains("Only selected contacts"), "{text}");
+    }
+}
+
+#[test]
 fn empty_contact_read_replaces_connect_with_connection_details() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());

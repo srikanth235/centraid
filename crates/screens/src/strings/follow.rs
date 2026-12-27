@@ -56,6 +56,14 @@ catalog! {
     );
 
     plain phone_unchecked = ("Couldn’t check your phone’s contacts for changes.", "Couldn’t check your phone’s contacts for changes.");
+    plain contacts_limited = (
+        "Only selected contacts can update from your phone. Other contacts stay saved here.",
+        "Only selected contacts can update from your phone. Other contacts stay saved here."
+    );
+    plain contacts_incomplete = (
+        "Some contacts couldn’t be checked. Previously saved contacts are still here.",
+        "Some contacts couldn’t be checked. Previously saved contacts are still here."
+    );
 
     plain store_contacts = ("iPhone Contacts", "iPhone Contacts");
     plain store_contacts_android = ("Phone Contacts", "Phone Contacts");

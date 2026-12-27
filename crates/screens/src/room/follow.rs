@@ -125,17 +125,12 @@ pub fn still_has(
     })
 }
 
-/// The followed contacts store is enrolled but its last answer blocked reading or only part was read.
-pub fn unchecked(door: &dyn Door, system: &str) -> bool {
-    status(door, system).is_some_and(|status| {
-        status.enrolled
-            && (matches!(
-                wire::FollowGrant::try_from(status.blocked).unwrap_or_default(),
-                wire::FollowGrant::Refused
-                    | wire::FollowGrant::Restricted
-                    | wire::FollowGrant::Unavailable
-            ) || status.incomplete)
-    })
+pub(super) fn contact_notice(door: &dyn Door) -> Option<String> {
+    let status = status(door, "contacts").filter(|s| s.enrolled)?;
+    if status.blocked != 0 {
+        return Some(words::phone_unchecked(EN));
+    }
+    partial(&status, "contacts")
 }
 
 fn comparable(value: &serde_json::Value) -> String {
@@ -259,11 +254,17 @@ pub(super) fn fell_short(status: &wire::FollowStatus) -> bool {
 /// The sentence a partial or doubted pass leaves, in the words every store shares.
 #[must_use]
 pub fn partial(status: &wire::FollowStatus, system: &str) -> Option<String> {
-    if status.doubted > 0 {
+    if system == "contacts" && status.blocked != 0 {
+        None
+    } else if status.doubted > 0 {
         Some(fill(
             &words::doubted_status(EN),
             &[("source", &source(system))],
         ))
+    } else if system == "contacts" && status.limited {
+        Some(words::contacts_limited(EN))
+    } else if system == "contacts" && fell_short(status) {
+        Some(words::contacts_incomplete(EN))
     } else if fell_short(status) {
         Some(fill(
             &words::incomplete_status(EN),

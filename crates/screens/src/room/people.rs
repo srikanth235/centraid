@@ -20,9 +20,7 @@ use super::person_picker::{For, PersonPicker, picks_of};
 use super::screen::{Build, Event, Input, LastPage, Nav, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
-use crate::strings::{
-    Locale, fill, follow as follow_words, home as home_words, people as words, shared,
-};
+use crate::strings::{Locale, fill, home as home_words, people as words, shared};
 
 fn people_first_card(b: &mut Build<'_>) -> wire::RoomBlock {
     people_card(b, home_words::first_open_people(EN))
@@ -2425,18 +2423,16 @@ impl RoomScreen for PersonDetail {
                     blocks_out.push(says);
                 }
             }
-        }
-
-        if let Ok(differences) = b.run(
-            &entity_reads::PHONE_DIFFERENCES,
-            &Args::new().text("id", &person.id),
-        ) && differences
-            .rows
-            .iter()
-            .any(|source| source.system == "contacts")
-            && super::follow::unchecked(b.door, "contacts")
-        {
-            blocks_out.insert(0, blocks::quiet(&follow_words::phone_unchecked(EN)));
+            if differences
+                .rows
+                .iter()
+                .any(|source| source.system == "contacts")
+            {
+                b.watch(&[super::follow::WATCH]);
+                if let Some(notice) = super::follow::contact_notice(b.door) {
+                    blocks_out.insert(0, blocks::quiet(&notice));
+                }
+            }
         }
 
         // Also watch touches_held so a trash check stays fresh.
