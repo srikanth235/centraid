@@ -462,26 +462,9 @@ struct RoomFieldView: View {
                 fieldHint
 
             case .item(let pick)?:
-                RoomPickField(
-                    selectorID: field.selectorID,
-                    label: field.label,
-                    display: pick.display.isEmpty ? field.hint : pick.display,
-                    clearSelectorID: pick.clearSelectorID_p,
-                    error: field.error,
-                    onTap: callbacks.tap
-                )
-                .padding(.horizontal, margin)
-
+                picker(display: pick.display, clear: pick.clearSelectorID_p)
             case .file(let pick)?:
-                RoomPickField(
-                    selectorID: field.selectorID,
-                    label: field.label,
-                    display: pick.display.isEmpty ? field.hint : pick.display,
-                    clearSelectorID: pick.clearSelectorID_p,
-                    error: field.error,
-                    onTap: callbacks.tap
-                )
-                .padding(.horizontal, margin)
+                picker(display: pick.display, clear: pick.clearSelectorID_p)
 
             case .secret(let secret)?:
                 RoomSecretField(
@@ -499,6 +482,18 @@ struct RoomFieldView: View {
                 EmptyView()
             }
         }
+    }
+
+    private func picker(display: String, clear: String) -> some View {
+        RoomPickField(
+            selectorID: field.selectorID,
+            label: field.label,
+            display: display.isEmpty ? field.hint : display,
+            clearSelectorID: clear,
+            error: field.error,
+            onTap: callbacks.tap
+        )
+        .padding(.horizontal, margin)
     }
 }
 

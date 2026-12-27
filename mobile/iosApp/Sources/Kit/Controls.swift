@@ -627,6 +627,7 @@ struct KitProgressBar: View {
     var height: CGFloat = 2
     /// A fill that is no token (a bar in a state colour), over the accent.
     var fill: Color? = nil
+    var track: Color? = nil
 
     @Environment(\.colorScheme) private var scheme
 
@@ -635,7 +636,7 @@ struct KitProgressBar: View {
         let shape = RoundedRectangle(cornerRadius: Theme.radius("sm", scheme))
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                shape.fill(Theme.color(onStage ? "onStageSoft" : "bgSunken", scheme))
+                shape.fill(track ?? Theme.color(onStage ? "onStageSoft" : "bgSunken", scheme))
                 shape
                     .fill(fill ?? Theme.color(onStage ? "onStage" : "accent", scheme))
                     .frame(width: proxy.size.width * clamped)

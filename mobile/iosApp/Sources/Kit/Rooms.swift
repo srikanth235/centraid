@@ -523,7 +523,7 @@ extension View {
 
     /// A GROUPED CARD INSIDE A SHEET: on iOS 26 the system's own grouped fill over the glass (no
     /// cream slab), the kit's `sheetCard` before it.
-    func sheetCardGround(_ shape: some Shape = RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous)) -> some View {
+    func sheetCardGround(_ shape: some Shape = Surface.cardShape) -> some View {
         modifier(SheetCardGround(shape: shape))
     }
 

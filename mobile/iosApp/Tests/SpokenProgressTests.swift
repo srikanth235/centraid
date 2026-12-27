@@ -35,6 +35,24 @@ final class SpokenProgressTests: XCTestCase {
         XCTAssertEqual(bar.accessibilityValue, "40 percent")
     }
 
+    func testRoomProgressUsesTheKitBarWhenThereIsNoSpokenCount() throws {
+        var progress = Centraid_Core_V1_RoomProgress.with {
+            $0.label = "Importing"
+            $0.done = 2
+            $0.total = 5
+        }
+        let window = drawn(RoomProgressBlock(progress: progress, onTap: { _ in }))
+        defer { window.isHidden = true }
+        let bar = try XCTUnwrap(AccessibilityTree.first(in: window) { $0.accessibilityLabel == "Importing" })
+        XCTAssertEqual(bar.accessibilityValue, "40 percent")
+
+        progress.countLabel = "2 of 5"
+        let counted = drawn(RoomProgressBlock(progress: progress, onTap: { _ in }))
+        defer { counted.isHidden = true }
+        XCTAssertNotNil(AccessibilityTree.first(in: counted) { $0.accessibilityLabel == "2 of 5" })
+        XCTAssertNil(AccessibilityTree.first(in: counted) { $0.accessibilityValue == "40 percent" })
+    }
+
     func testASetupStepIsSpokenWithItsNumber() {
         let guide = Centraid_Core_V1_SetupGuide.with {
             $0.title = "Set up your computer"

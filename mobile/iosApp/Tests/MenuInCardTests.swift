@@ -18,6 +18,29 @@ final class MenuInCardTests: XCTestCase {
         }
     }
 
+    func testSheetRowsShareSelectionAndDispatchOnlyLeafActions() {
+        var item = Centraid_Core_V1_RoomMenuItem.with {
+            $0.label = "Attachments"
+            $0.value = "2"
+            $0.selectorID = "docs/attachments"
+            $0.enabled = true
+            $0.checked = true
+        }
+        var calls: [String] = []
+        let leaf = SheetRow(menuItem: item) { calls.append($0) }
+        XCTAssertEqual(leaf.value, "2")
+        XCTAssertTrue(leaf.selected)
+        XCTAssertFalse(leaf.chevron)
+        leaf.onTap()
+        item.submenu = [.with { $0.selectorID = "docs/add" }]
+        let parent = SheetRow(menuItem: item) { calls.append($0) }
+        XCTAssertEqual(parent.identifier, item.selectorID)
+        XCTAssertTrue(parent.chevron)
+        XCTAssertTrue(parent.value.isEmpty)
+        parent.onTap()
+        XCTAssertEqual(calls, ["docs/attachments"])
+    }
+
     func testAMenuInACardStartsAndEndsWhereItsRowsDo() throws {
         let section = Centraid_Core_V1_RoomSection.with { section in
             section.heading = "File"

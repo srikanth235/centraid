@@ -229,7 +229,7 @@ struct RoomChatThreadBlock: View {
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 latestKey(toLatest)
-                if let status { RoomStatusLineView(status: status, onTap: onTap) }
+                if let status { StatusLineView(roomStatus: status, onTap: onTap) }
             }
             .alignmentGuide(.top) { $0[.bottom] + 4 }
         }

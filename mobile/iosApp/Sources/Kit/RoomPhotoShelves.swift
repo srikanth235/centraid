@@ -102,7 +102,7 @@ private struct RoomPhotoShelfCard: View {
     let action: () -> Void
 
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous)
+        Surface.cardShape
     }
 
     @ViewBuilder private var face: some View {

@@ -138,7 +138,7 @@ struct ChatDrawerPanel<Fallback: View>: View {
                 if room.statusLine.refused, room.statusLine.actionLabel.isEmpty {
                     ChatDrawerRefusal(sentence: room.statusLine.sentence)
                 } else {
-                    RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
+                    StatusLineView(roomStatus: room.statusLine, onTap: callbacks.tap)
                         .padding(.top, 8)
                 }
             }

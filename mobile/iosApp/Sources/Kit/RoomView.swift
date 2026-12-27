@@ -202,19 +202,9 @@ struct RoomView: View {
     @ViewBuilder
     private var messageLine: some View {
         if let notice = store.notice, isFront {
-            let dismiss = { store.dismissNotice(notice.seq) }
-            StatusLineView(
-                status: .with {
-                    $0.sentence = notice.sentence
-                    $0.seq = notice.seq
-                    $0.actionLabel = notice.actionLabel
-                },
-                identifier: "status-dismiss",
-                onDismiss: dismiss,
-                onAct: dismiss
-            )
+            StatusLineView(notice: notice) { store.dismissNotice(notice.seq) }
         } else if let message {
-            RoomStatusLineView(status: message, onTap: callbacks.tap)
+            StatusLineView(roomStatus: message, onTap: callbacks.tap)
         }
     }
 
@@ -860,10 +850,7 @@ struct RoomView: View {
                     .padding(.bottom, 4)
                     .accessibilityIdentifier("room-foot-note")
             }
-            KitInkButton(label: room.foot.label, identifier: room.foot.selectorID) {
-                callbacks.tap(room.foot.selectorID)
-            }
-            .disabled(!room.foot.enabled)
+            RoomPrimaryButton(action: room.foot, onTap: callbacks.tap)
             if !room.footIntro, !room.footNote.isEmpty {
                 Text(room.footNote)
                     .kitType(.meta)
@@ -1463,25 +1450,6 @@ struct RoomFilterButton: View {
         let label = named.isEmpty ? KitWords.FILTER : named.joined(separator: ", ")
         guard let first = filter.menu.sections.first?.items.first, first.selectorID == "filter/select" else { return label }
         return "\(first.label), \(label)"
-    }
-}
-
-struct RoomStatusLineView: View {
-    let status: Centraid_Core_V1_RoomStatusLine
-    let onTap: (String) -> Void
-
-    var body: some View {
-        var kitStatus = Centraid_Core_V1_StatusLine()
-        kitStatus.sentence = status.sentence
-        kitStatus.actionLabel = status.actionLabel
-        kitStatus.refused = status.refused
-        kitStatus.kind = status.kind
-        kitStatus.seq = status.seq
-        return StatusLineView(
-            status: kitStatus,
-            identifier: status.actionSelectorID.isEmpty ? "status-action" : status.actionSelectorID,
-            onAct: status.actionSelectorID.isEmpty ? nil : { onTap(status.actionSelectorID) }
-        )
     }
 }
 

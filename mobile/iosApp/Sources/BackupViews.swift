@@ -377,7 +377,7 @@ struct BackupHomeView: View {
         VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
             .kitCard()
-            .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+            .clipShape(Surface.cardShape)
     }
 
     /// A divider starts where its card's words do: after the tile, or at the edge once the tile is gone.

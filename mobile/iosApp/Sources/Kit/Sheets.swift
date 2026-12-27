@@ -201,6 +201,23 @@ struct SheetRow: View {
     }
 }
 
+extension SheetRow {
+    init(menuItem item: Centraid_Core_V1_RoomMenuItem, onTap: @escaping (String) -> Void) {
+        let opensMenu = !item.submenu.isEmpty
+        self.init(
+            iconKey: item.icon,
+            label: item.label,
+            detail: item.secondary,
+            value: opensMenu ? "" : item.value,
+            destructive: item.destructive,
+            selected: item.checked,
+            chevron: opensMenu || item.chevron,
+            identifier: item.selectorID,
+            onTap: { if !opensMenu { onTap(item.selectorID) } }
+        )
+    }
+}
+
 private struct SheetRowText: UIViewRepresentable {
     let text: String
     let role: String

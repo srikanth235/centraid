@@ -40,6 +40,39 @@ final class RoomRowLayoutTests: XCTestCase {
         }
     }
 
+    func testRoomActionsCarryDisabledStateAndQuietEmptyKeysKeepTheirTargets() throws {
+        AccessibilityTree.turnOn()
+        let action = Centraid_Core_V1_RoomAction.with {
+            $0.selectorID = "notes/link"
+            $0.label = "Link note"
+            $0.link = true
+            $0.enabled = false
+        }
+        let empty = Centraid_Core_V1_RoomEmpty.with {
+            $0.title = "No matches"
+            $0.action.label = "Clear filters"
+            $0.action.selectorID = "clear"
+            $0.action.enabled = true
+            $0.action.quiet = true
+        }
+        let host = UIHostingController(rootView: VStack {
+            RoomActionsBlock(pills: .with { $0.actions = [action] }, onTap: { _ in })
+            RoomEmptyBlock(empty: empty, onTap: { _ in })
+        })
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 600))
+        defer { window.isHidden = true }
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        let link = try XCTUnwrap(AccessibilityTree.element("notes/link", in: window))
+        XCTAssertEqual(link.accessibilityLabel, "Link note")
+        XCTAssertTrue(link.accessibilityTraits.contains(.notEnabled))
+        let clear = try XCTUnwrap(AccessibilityTree.element("clear", in: window))
+        XCTAssertEqual(clear.accessibilityLabel, "Clear filters")
+        XCTAssertGreaterThanOrEqual(clear.accessibilityFrame.height, CentraidGeometry.targetMinCoarse)
+    }
+
     func testADividerStartsWhereTheWordsOfItsRowDo() {
         XCTAssertEqual(KitRowDivider.start(inset: 14, marks: []), 14)
         XCTAssertEqual(KitRowDivider.start(inset: 14, marks: [32]), 58)

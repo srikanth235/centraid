@@ -25,8 +25,8 @@ struct RoomAttachmentsBlock: View {
                     .accessibilityIdentifier(attachments.add.selectorID)
                 }
             }
-            .background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+            .kitCard()
+            .clipShape(Surface.cardShape)
             .padding(.horizontal, CentraidGeometry.pageMargin)
         }
     }

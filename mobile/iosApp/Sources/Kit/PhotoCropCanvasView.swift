@@ -73,7 +73,7 @@ struct PhotoCropCanvasView: View {
             }
             .frame(minHeight: 240)
             .background(Theme.color("stage", scheme))
-            .clipShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
+            .clipShape(Surface.cardShape)
             .padding(.horizontal, CentraidGeometry.pageMargin)
             if !crop.hint.isEmpty {
                 Text(crop.hint)

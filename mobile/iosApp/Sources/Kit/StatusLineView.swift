@@ -143,6 +143,33 @@ struct StatusLineView: View {
     }
 }
 
+private extension Centraid_Core_V1_RoomStatusLine {
+    var kitStatus: Centraid_Core_V1_StatusLine {
+        .with {
+            $0.sentence = sentence
+            $0.actionLabel = actionLabel
+            $0.refused = refused
+            $0.kind = kind
+            $0.seq = seq
+        }
+    }
+}
+
+extension StatusLineView {
+    init(roomStatus: Centraid_Core_V1_RoomStatusLine, onTap: @escaping (String) -> Void) {
+        let selector = roomStatus.actionSelectorID
+        self.init(
+            status: roomStatus.kitStatus,
+            identifier: selector.isEmpty ? "status-action" : selector,
+            onAct: selector.isEmpty ? nil : { onTap(selector) }
+        )
+    }
+
+    init(notice: Centraid_Core_V1_RoomStatusLine, onDismiss: @escaping () -> Void) {
+        self.init(status: notice.kitStatus, identifier: "status-dismiss", onDismiss: onDismiss, onAct: onDismiss)
+    }
+}
+
 enum StatusLineVerb {
     /// A key of a few words has no room beside the sentence.
     static func standsBelow(_ label: String, largest: Bool) -> Bool { largest || label.count > 14 }
