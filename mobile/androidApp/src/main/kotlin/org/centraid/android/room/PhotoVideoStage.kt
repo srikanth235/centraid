@@ -184,12 +184,19 @@ internal fun PhotoVideoTransport(video: PhotoVideoState, modifier: Modifier = Mo
                 dragging = null
             },
             enabled = video.durationMs > 0L,
-            thumb = { Box(Modifier.size(12.dp).clip(CircleShape).background(fill)) },
+            // Both drawings share the slider's 16 dp lane. Material places a smaller
+            // thumb at the top of its slot while centering a short track.
+            thumb = {
+                Canvas(Modifier.size(width = 12.dp, height = scrubberHeight).testTag("photo-video-thumb")) {
+                    drawCircle(fill, radius = size.width / 2f)
+                }
+            },
             track = {
-                Canvas(Modifier.fillMaxWidth().height(2.dp)) {
-                    val y = size.height / 2f
-                    drawLine(rail, Offset(0f, y), Offset(size.width, y), size.height, StrokeCap.Round)
-                    drawLine(fill, Offset(0f, y), Offset(size.width * progress, y), size.height, StrokeCap.Round)
+                Canvas(Modifier.fillMaxWidth().height(scrubberHeight).testTag("photo-video-rail")) {
+                    val y = center.y
+                    val stroke = 2.dp.toPx()
+                    drawLine(rail, Offset(0f, y), Offset(size.width, y), stroke, StrokeCap.Round)
+                    drawLine(fill, Offset(0f, y), Offset(size.width * progress, y), stroke, StrokeCap.Round)
                 }
             },
             modifier = Modifier
@@ -204,4 +211,5 @@ internal fun PhotoVideoTransport(video: PhotoVideoState, modifier: Modifier = Mo
     }
 }
 
+private val scrubberHeight = 16.dp
 private const val PROGRESS_TICK_MS = 250L
