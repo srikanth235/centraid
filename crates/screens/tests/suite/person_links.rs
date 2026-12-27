@@ -458,10 +458,11 @@ fn a_document_can_pick_one_of_two_notes_with_the_same_name_by_its_words() {
         "field/picker_query",
         "Ruby",
     ))));
-    let narrowed = first(change_text(
+    let narrowed = first(super::room_support::change_text_seq(
         &handle,
         picker.instance,
         "field/picker_query",
+        2,
         "DeepQuart",
     ));
     let drawn = text(&narrowed);
