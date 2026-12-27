@@ -500,7 +500,7 @@ struct RoomView: View {
         .navigationBarBackButtonHidden(true)
         .toolbarBackground(photoLibrary ? .hidden : .automatic, for: .navigationBar)
         .toolbarBackground(Surface.page, for: .navigationBar)
-        .toolbarColorScheme(photosUnderBar ? .dark : (photoLibrary ? scheme : nil), for: .navigationBar)
+        .toolbarColorScheme(photosUnderBar ? .dark : scheme, for: .navigationBar)
         .toolbar {
             if !lockedUp && !ownsChrome {
                 roomToolbar(largeLeadingTitle: largeLeadingTitle)
@@ -746,7 +746,12 @@ struct RoomView: View {
             ChatHeaderItems(header: header, onTap: callbacks.tap)
         }
         if header.hasBack {
-            RoomBackItem(back: header.back, round: titleInContent || room.kind == .editor, iconOnly: compactBar, roomScheme: scheme, onTap: callbacks.tap)
+            let back = header.back
+            let parent = back.label.isEmpty ? KitWords.BACK : back.label
+            let words = titleInContent || room.kind == .editor ? back.shown : parent
+            KitBackItem(
+                words: compactBar ? "" : words, parent: back.label, roomScheme: scheme, identifier: back.selectorID
+            ) { callbacks.tap(back.selectorID) }
         }
         if largeLeadingTitle && !header.hasBack && !header.title.isEmpty
             && !largeRootTitleInContent {
@@ -1811,47 +1816,6 @@ private struct RoomBandBar: View {
         .accessibilityIdentifier(identifier)
         .accessibilityLabel(label + (selected ? ", " + KitWords.BAND_CURRENT : ""))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : [.isButton])
-    }
-}
-
-/// Back to the named parent: the chevron on the header key's plate, with the parent's name beside it
-/// when Rust shows one (`back.shown`).
-private struct RoomBackItem: ToolbarContent {
-    let back: Centraid_Core_V1_RoomBack
-    let round: Bool
-    var iconOnly = false
-    var roomScheme: ColorScheme = .light
-    let onTap: (String) -> Void
-
-    private var words: String {
-        if iconOnly { return "" }
-        if round { return back.shown }
-        return back.label.isEmpty ? KitWords.BACK : back.label
-    }
-
-    var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            Button {
-                onTap(back.selectorID)
-            } label: {
-                HStack(spacing: 4) {
-                    CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: words.isEmpty ? 18 : 16)
-                    if !words.isEmpty {
-                        Text(words)
-                            .kitType(.row)
-                            .foregroundStyle(Surface.ink)
-                            .lineLimit(1)
-                    }
-                }
-                .environment(\.colorScheme, roomScheme)
-                .headerKeyPlate(words: !words.isEmpty)
-                .fixedSize()
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(KitWords.backTo(parent: back.label))
-            .accessibilityIdentifier(back.selectorID)
-        }
-        .withoutSharedGlass()
     }
 }
 

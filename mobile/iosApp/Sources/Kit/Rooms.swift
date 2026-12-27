@@ -142,8 +142,41 @@ struct PushedPage<Content: View>: View {
     }
 }
 
+/// Keep both the ink and its plate in the page's scheme. A white PDF passing under a dark
+/// bar can switch the toolbar's own scheme mid-scroll, leaving white lettering on white.
+struct KitBackItem: ToolbarContent {
+    let words: String
+    let parent: String
+    let roomScheme: ColorScheme
+    let identifier: String
+    let action: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button(action: action) { face }
+                .buttonStyle(.plain)
+                .accessibilityLabel(KitWords.backTo(parent: parent))
+                .accessibilityIdentifier(identifier)
+        }
+        .withoutSharedGlass()
+    }
+
+    var face: some View {
+        HStack(spacing: 4) {
+            CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: words.isEmpty ? 18 : 16)
+            if !words.isEmpty {
+                Text(words).kitType(.row).foregroundStyle(Surface.ink).lineLimit(1)
+            }
+        }
+        .headerKeyPlate(words: !words.isEmpty)
+        .environment(\.colorScheme, roomScheme)
+        .fixedSize()
+    }
+}
+
 /// The way back to the page this one was opened from, named; nothing when there is none.
 struct NamedBack: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
     let label: String
     let onBack: () -> Void
 
@@ -153,21 +186,9 @@ struct NamedBack: ViewModifier {
         } else {
             content
                 .navigationBarBackButtonHidden(true)
+                .toolbarColorScheme(scheme, for: .navigationBar)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button(action: onBack) {
-                            HStack(spacing: 4) {
-                                CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 16)
-                                Text(label).kitType(.row).foregroundStyle(Surface.ink).lineLimit(1)
-                            }
-                            .headerKeyPlate(words: true)
-                            .fixedSize()
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(KitWords.backTo(parent: label))
-                        .accessibilityIdentifier("kit-pushed-back")
-                    }
-                    .withoutSharedGlass()
+                    KitBackItem(words: label, parent: label, roomScheme: scheme, identifier: "kit-pushed-back", action: onBack)
                 }
         }
     }

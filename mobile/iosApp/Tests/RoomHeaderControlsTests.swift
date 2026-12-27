@@ -38,6 +38,22 @@ final class RoomHeaderControlsTests: XCTestCase {
         }
     }
 
+    func testBackInkAndPlateFollowTheRoomWhenScrollingChangesTheToolbarScheme() throws {
+        for words in ["Docs", ""] {
+            func render(room: ColorScheme, bar: ColorScheme) throws -> Data {
+                let back = KitBackItem(words: words, parent: "Docs", roomScheme: room, identifier: "back", action: {})
+                let face = back.face.environment(\.colorScheme, bar)
+                assertTarget(size(face), "Back")
+                return try XCTUnwrap(ImageRenderer(content: face).uiImage?.pngData())
+            }
+            let dark = try render(room: .dark, bar: .dark)
+            let light = try render(room: .light, bar: .light)
+            XCTAssertNotEqual(dark, light)
+            XCTAssertEqual(try render(room: .dark, bar: .light), dark)
+            XCTAssertEqual(try render(room: .light, bar: .dark), light)
+        }
+    }
+
     func testRoomHeaderMenuKeyUsesTheHeaderTarget() {
         let key = Centraid_Core_V1_RoomKey.with { key in
             key.selectorID = "calendar-options"
