@@ -41,8 +41,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomPhotoZoom
 import centraid.core.v1.RoomPhotoStripItem
-import org.centraid.android.kit.ContentImage
-import org.centraid.android.kit.TILE_IMAGE_MAX_DIMENSION
+import org.centraid.android.kit.PhotoThumbnail
 import org.centraid.android.kit.KitType
 import org.centraid.android.kit.KitText
 import org.centraid.android.kit.Surface
@@ -292,7 +291,7 @@ internal fun PhotoStrip(
                             selected = item.current
                         },
                 ) {
-                    if (path != null) ContentImage(path, maxDimension = TILE_IMAGE_MAX_DIMENSION)
+                    if (path != null) PhotoThumbnail(path)
                 }
             }
         }

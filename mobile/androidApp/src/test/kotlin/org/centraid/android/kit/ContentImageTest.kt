@@ -12,6 +12,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.size
 import androidx.activity.ComponentActivity
 import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.shadows.ShadowMediaMetadataRetriever
+import org.robolectric.shadows.util.DataSource
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -23,6 +25,7 @@ import android.os.Bundle
 import android.os.Build
 import android.net.Uri
 import android.media.ExifInterface
+import android.media.MediaMetadataRetriever
 import android.database.Cursor
 import android.content.res.AssetFileDescriptor
 import android.content.pm.ProviderInfo
@@ -59,6 +62,26 @@ import org.robolectric.annotation.Config
 class ContentImageTest {
     @get:Rule val temporary = TemporaryFolder()
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    @Config(sdk = [29, 34])
+    fun storedMovieUsesAScaledFrameAndCachesItsDurationWithThePicture() {
+        val path = temporary.newFile("shared movie").path
+        val source = DataSource.toDataSource(path)
+        ShadowMediaMetadataRetriever.addMetadata(source, MediaMetadataRetriever.METADATA_KEY_DURATION, "3250")
+        ShadowMediaMetadataRetriever.addScaledFrame(source, -1L, 360, 360, Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888))
+        val poster = requireNotNull(decodeStoredPoster(path))
+        assertEquals(320, poster.bitmap.width)
+        assertEquals(180, poster.bitmap.height)
+        assertEquals("0:03", poster.duration)
+        val cache = ContentImageCache(320L * 180 * 4)
+        val key = "room\u0000poster\u0000$path"
+        cache.put(key, poster.bitmap, poster.duration)
+        assertEquals(poster, cache.poster(key))
+        cache.clearScope("room")
+        assertNull(cache.poster(key))
+        assertNull(decodeStoredPoster(temporary.newFile("unreadable").path))
+    }
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)

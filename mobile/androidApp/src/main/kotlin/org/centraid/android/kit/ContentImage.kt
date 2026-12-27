@@ -347,10 +347,10 @@ private fun uprightThumbnail(resolver: ContentResolver, path: String, bitmap: Bi
     }
 }
 
-private val contentImageCache = ContentImageCache(16L * 1024 * 1024)
+internal val contentImageCache = ContentImageCache(16L * 1024 * 1024)
 
 internal class ContentImageCache(private val maxBytes: Long) {
-    private data class Entry(val bitmap: ImageBitmap, val bytes: Long)
+    private data class Entry(val bitmap: ImageBitmap, val bytes: Long, val duration: String)
 
     private val entries = LinkedHashMap<String, Entry>(16, 0.75f, true)
     private var usedBytes = 0L
@@ -390,13 +390,18 @@ internal class ContentImageCache(private val maxBytes: Long) {
     }
 
     @Synchronized
-    operator fun set(key: String, bitmap: ImageBitmap) {
+    fun poster(key: String): StoredPoster? = entries[key]?.let { StoredPoster(it.bitmap, it.duration) }
+
+    operator fun set(key: String, bitmap: ImageBitmap) = put(key, bitmap, "")
+
+    @Synchronized
+    fun put(key: String, bitmap: ImageBitmap, duration: String) {
         if (bitmap.width <= 0 || bitmap.height <= 0 || maxBytes <= 0) return
         val pixels = bitmap.width.toLong() * bitmap.height
         if (pixels > maxBytes / 4) return
         val bytes = pixels * 4
         entries.remove(key)?.let { usedBytes -= it.bytes }
-        entries[key] = Entry(bitmap, bytes)
+        entries[key] = Entry(bitmap, bytes, duration)
         usedBytes += bytes
         while (usedBytes > maxBytes) {
             val eldest = entries.entries.iterator()

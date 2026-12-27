@@ -97,6 +97,8 @@ import centraid.core.v1.RoomShown
 import centraid.core.v1.RoomTransition
 import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.ContentImage
+import org.centraid.android.kit.PosterImage
+import org.centraid.android.kit.rememberStoredPoster
 import org.centraid.android.kit.clearContentImageCachePath
 import org.centraid.android.kit.IconKey
 import org.centraid.android.kit.KitGeometry
@@ -832,8 +834,13 @@ private fun PhotoTileCell(
         } else {
             "photo-image-thumbnail"
         }
+        val movie = resolvedPath?.takeIf { it.startsWith("file://") }
+        val poster = movie?.let { rememberStoredPoster(it, motion::beforeRead) }
         val fromLibrary = imagePath?.startsWith("content:") ?: (thumbnails?.peek(ref, LIBRARY_EDGE) != null)
-        if (thumbnails != null && fromLibrary) {
+        if (movie != null) {
+            if (poster != null) PosterImage(poster, Modifier.testTag(tag))
+            else CentraidIcon(iconKey = "Play", tint = Surface.meta, size = 24.dp)
+        } else if (thumbnails != null && fromLibrary) {
             LibraryTile(thumbnails, ref, imagePath, LIBRARY_EDGE, Modifier.testTag(tag), motion::beforeRead)
         } else if (vaultTiles != null && resolvedPath?.startsWith("/") == true && shouldResolvePhotoReference(ref)) {
             VaultTile(vaultTiles, ref, resolvedPath, Modifier.testTag(tag), motion::beforeRead)
@@ -848,15 +855,16 @@ private fun PhotoTileCell(
             CentraidIcon(iconKey = icon, tint = Surface.meta, size = 24.dp)
         }
 
-        if (tile.kind == RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_VIDEO && tile.duration_label.isNotEmpty()) {
-            val pictured = fromLibrary || !imagePath.isNullOrEmpty()
+        val duration = tile.duration_label.ifEmpty { poster?.duration.orEmpty() }
+        if (tile.kind == RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_VIDEO && duration.isNotEmpty()) {
+            val pictured = if (movie != null) poster != null else fromLibrary || !imagePath.isNullOrEmpty()
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
                     .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.original_coming) 36.dp else 6.dp),
             ) {
                 Text(
-                    tile.duration_label,
+                    duration,
                     style = kitTextStyle(KitType.Badge).copy(
                         fontWeight = FontWeight.SemiBold,
                         shadow = Shadow(Color.Black.copy(alpha = 0.5f), Offset(0f, 2f), 6f).takeIf { pictured },
@@ -1224,7 +1232,7 @@ private fun PhotoViewerCanvas(
             ) {
                 if (video != null) {
                     PhotoVideoStage(video)
-                } else if (imagePath != null) {
+                } else if (imagePath != null && !imagePath.startsWith("file://")) {
                     ContentImage(imagePath, fit = true, revision = resolver.thumbnails)
                 } else {
                     val icon = when (current?.kind) {

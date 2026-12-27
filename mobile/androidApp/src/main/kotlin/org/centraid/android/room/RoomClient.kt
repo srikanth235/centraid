@@ -244,7 +244,7 @@ internal class RoomClient internal constructor(
 
     /** The grid's tiles, a restore's stand-in being the thumbnail; null when the lookup was not answered. */
     suspend fun resolveTilePaths(scopeKey: String, refs: List<String>): Map<String, String>? =
-        lookupPhotoPaths(scopeKey, refs, ::drawsWhole, supersedes = true, picture = true, tile = true, library = false)
+        lookupPhotoPaths(scopeKey, refs, ::drawsPoster, supersedes = true, picture = true, tile = true, library = false)
 
     private suspend fun lookupPhotoPaths(
         scopeKey: String,
@@ -309,7 +309,11 @@ internal class RoomClient internal constructor(
                     val validPath = withContext(Dispatchers.IO) {
                         File(path).takeIf { it.isAbsolute && it.isFile }?.absolutePath
                     }
-                    if (validPath != null) paths[url.content_id] = validPath
+                    if (validPath != null) {
+                        paths[url.content_id] = if (picture && url.media_type.startsWith("video/")) {
+                            android.net.Uri.fromFile(File(validPath)).toString()
+                        } else validPath
+                    }
                 }
             }
         }
@@ -848,6 +852,8 @@ internal fun regionCurrency(): String =
 /** What a room draws from its bytes: a photograph, and a document's PDF page. */
 internal fun drawsWhole(mediaType: String): Boolean =
     mediaType.startsWith("image/") || mediaType.startsWith("application/pdf")
+
+internal fun drawsPoster(mediaType: String): Boolean = drawsWhole(mediaType) || mediaType.startsWith("video/")
 
 internal fun libraryVideoUri(osRef: String): String? =
     org.centraid.android.session.LibraryRoll.uriOf(osRef)?.takeIf { org.centraid.android.backup.LibraryRefs.row(osRef)?.video == true }?.toString()

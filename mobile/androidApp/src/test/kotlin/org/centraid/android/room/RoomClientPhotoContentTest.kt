@@ -30,6 +30,32 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class RoomClientPhotoContentTest {
     @Test
+    fun onlyAnExplicitMoviePosterReadCanUseAnEmbeddableStoredClip() = runTest {
+        val file = smallPng()
+        val clip = ContentUrl(
+            content_id = "movie",
+            path = file.absolutePath,
+            media_type = "video/mp4",
+            embeddable = true,
+            source = ContentSource.CONTENT_SOURCE_STORE,
+        )
+        val urls = listOf(clip, clip.copy(content_id = "blocked", embeddable = false))
+        val client = RoomClient({
+            CoreOutcome.Answered(Envelope(response = Response(content_urls = ContentUrls(urls = urls))))
+        }, this)
+        val scope = "movie-grid"
+        val refs = listOf("movie", "blocked")
+        val posters = mapOf("movie" to android.net.Uri.fromFile(file).toString())
+        client.activatePhotoResolutionScope(scope)
+        assertEquals(posters, client.resolveTilePaths(scope, refs))
+        assertEquals(posters, client.resolvePhotoPaths(scope, refs, accepts = ::drawsPoster))
+        assertTrue(client.resolvePhotoPaths(scope, refs).isEmpty())
+        val playing = client.resolvePhotoPaths(scope, refs, accepts = { it.startsWith("video/") }, picture = false)
+        assertEquals(mapOf("movie" to file.absolutePath), playing)
+        file.delete()
+    }
+
+    @Test
     @Config(sdk = [29, 34])
     fun gridResolvesPhonePicturesAndVideoPostersOnlyForMatchingEmbeddableAssets() = runTest {
         fun item(id: String, type: String, ref: String, permitted: Boolean = true) = ContentUrl(

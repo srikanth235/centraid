@@ -62,6 +62,7 @@ import org.centraid.android.room.LocalRoomPhotoContentResolver
 import org.centraid.android.room.LocalRoomPhotoGridStateHolder
 import org.centraid.android.room.PhotoGridStateOwners
 import org.centraid.android.room.RoomPhotoContentResolver
+import org.centraid.android.room.drawsPoster
 import org.centraid.android.room.RoomView
 import org.centraid.android.room.drawsOver
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -335,9 +336,9 @@ internal class RustRoot(private val lastAppearance: String) {
             RoomPhotoContentResolver(
                 scopeKey = photoScopeKey,
                 thumbnails = thumbnails.takeUnless { room.secure },
-                resolve = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs) },
+                resolve = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, accepts = ::drawsPoster) },
                 documentFile = roomClient::documentFile,
-                coversResolver = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, supersedes = false) },
+                coversResolver = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, accepts = ::drawsPoster, supersedes = false) },
                 tileResolver = { refs -> roomClient.resolveTilePaths(photoScopeKey, refs) },
                 resolveVideo = { ref ->
                     roomClient.resolvePhotoPaths(
