@@ -789,7 +789,7 @@ impl RoomScreen for RemindersRoot {
                     hue: "",
                     sentence: home_words::first_open_reminders_by_hand(EN),
                     action: (
-                        Handler::Tag(CAPTURE_OPEN.to_owned()),
+                        Handler::Open(INBOX_CAPTURE.to_owned()),
                         words::add_task(EN),
                         "Plus",
                     ),
