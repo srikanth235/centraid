@@ -2000,6 +2000,13 @@ fn scrub_secret_block(block: &mut wire::RoomBlock) {
 
 fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -> Then {
     let Some(handler) = entry.handlers.get(selector).cloned() else {
+        if matches!(input, Input::Moment(_)) && entry.screen.stale_moment(selector) {
+            entry.status = Outcome::refuse(&crate::strings::shared::write_refused(
+                crate::strings::Locale::En,
+            ))
+            .status;
+            return Then::Rebuild;
+        }
         return Then::Nothing;
     };
     if let Handler::NextPage(section) = &handler {

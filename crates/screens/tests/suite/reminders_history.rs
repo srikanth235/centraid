@@ -92,6 +92,103 @@ fn a_kept_view_beside_the_pages_own_clear_opens_again_and_clears() {
 }
 
 #[test]
+fn changing_a_due_date_and_going_back_keeps_the_filtered_list_and_scroll_position() {
+    use crate::promise_support::open;
+    use crate::room_support::change_moment;
+    use wire::{room::State, room_block::Kind};
+
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "due-back");
+    let add = |title| {
+        command(
+            &handle,
+            "task.add",
+            json!({"title": title, "due": "2026-11-26"}),
+            title,
+        )["id"]
+            .as_str()
+            .expect("task")
+            .to_owned()
+    };
+    let anchor = add("Keep this row");
+    let moved = add("Move to tomorrow");
+    let hidden = add("Filtered out");
+    command(
+        &handle,
+        "flag.set",
+        json!({"ids":[anchor,moved],"flag":"starred"}),
+        "star",
+    );
+    let page = open(&handle, "reminders/smart/today");
+    let filtered = last(send(&handle, &page, tap("reminders-filter-show-starred")));
+    let anchor_row = format!("task/{anchor}");
+    let moved_row = format!("task/{moved}");
+    assert!(rendered(&filtered).contains(&anchor_row));
+    assert!(rendered(&filtered).contains(&moved_row));
+    assert!(!rendered(&filtered).contains(&hidden));
+    send(
+        &handle,
+        &filtered,
+        wire::room_event::Kind::Scrolled(wire::RoomScrolled {
+            anchor_selector_id: anchor_row.clone(),
+            anchor_fraction_milli: 420,
+        }),
+    );
+    let detail = last(send(&handle, &filtered, tap(&moved_row)));
+    let Some(State::Ready(ready)) = &detail.room.as_ref().expect("detail").state else {
+        panic!("The row must open the task");
+    };
+    let due = ready
+        .blocks
+        .iter()
+        .find_map(|block| match &block.kind {
+            Some(Kind::Facts(card)) => card.facts.iter().find(|fact| fact.moment.is_some()),
+            _ => None,
+        })
+        .expect("a date picker");
+    let updated = last(change_moment(
+        &handle,
+        detail.instance,
+        &due.open_selector_id,
+        "2026-11-27",
+    ));
+    assert_eq!(updated.instance, detail.instance);
+    let back = &updated
+        .room
+        .as_ref()
+        .expect("detail")
+        .header
+        .as_ref()
+        .expect("header")
+        .back
+        .as_ref()
+        .expect("Back")
+        .selector_id;
+    let returned = last(send(&handle, &updated, tap(back)));
+    assert_eq!(returned.instance, filtered.instance);
+    let room = returned.room.as_ref().expect("Today");
+    let place = room.restore.as_ref().expect("restore on Back");
+    assert_eq!(place.anchor_selector_id, anchor_row);
+    assert_eq!(place.anchor_fraction_milli, 420);
+    assert!(
+        room.header
+            .as_ref()
+            .and_then(|h| h.filter.as_ref())
+            .is_some_and(|f| f.filtering)
+    );
+    let visible = rendered(&returned);
+    assert!(visible.contains(&anchor_row), "{visible}");
+    assert!(!visible.contains(&hidden), "{visible}");
+    assert!(!visible.contains(&moved_row), "{visible}");
+    let tasks = read(&handle, &OPEN_BY_DUE, &Args::new());
+    let moved = tasks
+        .iter()
+        .find(|task| task.id == moved)
+        .expect("same task");
+    assert_eq!(moved.due.as_deref(), Some("2026-11-27"));
+}
+
+#[test]
 fn complete_all_is_one_step_that_undo_takes_back() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "catch-up-undo");

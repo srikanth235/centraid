@@ -467,6 +467,10 @@ pub trait RoomScreen: Send {
     /// Drop transient, non-persisted values before this room is covered or left.
     fn clear_ephemeral(&mut self) {}
 
+    fn stale_moment(&self, _selector: &str) -> bool {
+        false
+    }
+
     /// An event that is the screen's own: a `Handler::Tag`, a field's change, a canvas event.
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         let _ = (e, tag, input);

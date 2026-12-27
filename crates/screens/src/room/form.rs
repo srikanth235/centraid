@@ -109,6 +109,10 @@ pub enum When<'a> {
 }
 
 pub fn moment(sel: &mut Sel, door: &dyn Door, name: &str, label: &str, when: When<'_>) -> Field {
+    field(sel, name, label, I::Moment(moment_value(door, when)))
+}
+
+pub(super) fn moment_value(door: &dyn Door, when: When<'_>) -> wire::RoomMoment {
     let (kind, value) = match when {
         When::Day(value) => (wire::RoomMomentKind::Day, value.get(..10).unwrap_or(value)),
         When::DayTime(value) => (wire::RoomMomentKind::DayTime, value),
@@ -127,7 +131,7 @@ pub fn moment(sel: &mut Sel, door: &dyn Door, name: &str, label: &str, when: Whe
         moment.time_label = door.time_at(value);
         moment.display.clone_from(&moment.time_label);
     }
-    field(sel, name, label, I::Moment(moment))
+    moment
 }
 
 pub fn toggle(sel: &mut Sel, name: &str, label: &str, on: bool) -> Field {

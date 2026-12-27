@@ -162,11 +162,21 @@ pub fn registry() -> Registry {
                 {
                     return Some(page);
                 }
-                if let Some(id) = rest.strip_suffix("/edit") {
-                    return Some(Box::new(TaskForm::edit_task(id.to_owned())));
+                for (suffix, focus) in [
+                    ("/edit", None),
+                    ("/edit/due", Some("field/due")),
+                    ("/edit/repeat", Some("field/repeat")),
+                ] {
+                    if let Some(id) = rest.strip_suffix(suffix) {
+                        return Some(Box::new(TaskForm {
+                            focus,
+                            ..TaskForm::edit_task(id.to_owned())
+                        }));
+                    }
                 }
                 return Some(Box::new(TaskDetailRoom {
                     id: rest.to_owned(),
+                    due: None,
                 }));
             }
             None
@@ -2685,8 +2695,73 @@ impl RoomScreen for ListStyleForm {
     }
 }
 
+fn due_wall(task: &reads::TaskDetail, door: &dyn Door) -> Option<String> {
+    match (task.due.as_deref(), task.due_timing.as_deref()) {
+        (Some(due), Some(timing)) => {
+            civil::editor_wall(due, timing, task.zone.as_deref(), door.time_zone())
+        }
+        (None, _) => Some(String::new()),
+        _ => None,
+    }
+}
+
+struct DueEdit {
+    revision: i64,
+    wall: String,
+    zone: Option<String>,
+}
+
+impl DueEdit {
+    fn moment(&self, door: &dyn Door) -> wire::RoomMoment {
+        let when = if self.wall.len() == 16 {
+            form::When::DayTime(&self.wall)
+        } else {
+            form::When::Day(&self.wall)
+        };
+        let mut moment = form::moment_value(door, when);
+        moment.zone = self.zone.clone().unwrap_or_default();
+        moment.clearable = !self.wall.is_empty();
+        if self.wall.is_empty() {
+            moment.display = words::date_none(EN);
+        }
+        moment
+    }
+
+    fn choose(&self, door: &dyn Door, id: &str, picked: &str) -> Outcome {
+        if !picked.is_empty() && !valid_due(picked) {
+            return Outcome::refuse(&words::date_invalid(EN));
+        }
+        let mut wall = picked.to_owned();
+        if picked.len() == 10
+            && let Some(time) = self.wall.get(10..)
+        {
+            wall.push_str(time);
+        }
+        if wall == self.wall {
+            return Outcome::default();
+        }
+        let mut payload = json!({ "id": id, "expected_rev": self.revision });
+        if wall.is_empty() {
+            payload["due"] = Value::Null;
+        } else if let Some(zone) = &self.zone {
+            let Some(instant) = civil::editor_instant(&wall, Some(zone), door.time_zone()) else {
+                return Outcome::refuse(&words::date_invalid(EN));
+            };
+            payload["due"] = json!(instant);
+            payload["zone"] = json!(zone);
+        } else {
+            payload["due"] = json!(wall);
+        }
+        match door.act(&Act::new("task.edit", payload)) {
+            Ok(done) => Outcome::done(&done.sentence, done.undo),
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
+}
+
 struct TaskDetailRoom {
     id: String,
+    due: Option<DueEdit>,
 }
 
 impl RoomScreen for TaskDetailRoom {
@@ -2699,6 +2774,14 @@ impl RoomScreen for TaskDetailRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        self.due = None;
+        let rev_head = b
+            .run(
+                &entity_reads::REVISION_HEAD,
+                &Args::new().text("id", &self.id),
+            )
+            .ok()
+            .and_then(|a| a.rows.into_iter().next());
         let task = match b.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
             Ok(ans) => match ans.rows.into_iter().next() {
                 Some(t) => t,
@@ -2765,13 +2848,6 @@ impl RoomScreen for TaskDetailRoom {
                 &Args::new().text("id", &self.id),
             )
             .unwrap_or_default();
-        let rev_head = b
-            .run(
-                &entity_reads::REVISION_HEAD,
-                &Args::new().text("id", &self.id),
-            )
-            .ok()
-            .and_then(|a| a.rows.into_iter().next());
 
         let today = b.door.today();
         let is_done = task.status == "done";
@@ -2839,12 +2915,42 @@ impl RoomScreen for TaskDetailRoom {
         if !is_done && due_day.as_deref().is_some_and(|day| day < today.as_str()) {
             due.tone = wire::RoomTone::Alert as i32;
         }
+        if let Some(head) = &rev_head
+            && let Some(wall) = due_wall(&task, b.door)
+        {
+            let edit = DueEdit {
+                revision: head.seq,
+                wall,
+                zone: task.zone.clone(),
+            };
+            if task.rule.is_none() {
+                due.open_selector_id = b.sel.on(
+                    format!("fact/due/{}", head.seq),
+                    Handler::Tag("fact:due".to_owned()),
+                );
+                due.moment = Some(edit.moment(b.door));
+            }
+            self.due = Some(edit);
+        }
+        if task.rule.is_some() {
+            due.open_selector_id = b.sel.on(
+                "fact/due",
+                Handler::Open(format!("reminders/task/{}/edit/due", self.id)),
+            );
+        }
         facts.push(due);
         let repeat = task.rule.as_deref().map_or_else(
             || words::repeat_none(EN),
             |rule| super::schedule_words::repeat(EN, rule),
         );
-        facts.push(blocks::fact(&words::field_repeat(EN), &repeat, text));
+        let mut repeat = blocks::fact(&words::field_repeat(EN), &repeat, text);
+        if task.rule.is_some() {
+            repeat.open_selector_id = b.sel.on(
+                "fact/repeat",
+                Handler::Open(format!("reminders/task/{}/edit/repeat", self.id)),
+            );
+        }
+        facts.push(repeat);
         let lead = |minutes: i64| alert_label(minutes, time.is_empty(), b.door.hour_cycle());
         facts.push(blocks::fact(
             &words::field_alert(EN),
@@ -3080,7 +3186,21 @@ impl RoomScreen for TaskDetailRoom {
             .build()
     }
 
+    fn stale_moment(&self, selector: &str) -> bool {
+        selector
+            .strip_prefix("fact/due/")
+            .and_then(|s| s.parse::<i64>().ok())
+            .is_some_and(|rev| {
+                self.due
+                    .as_ref()
+                    .is_some_and(|due| (0..due.revision).contains(&rev))
+            })
+    }
+
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let ("fact:due", Input::Moment(picked), Some(due)) = (tag, input, &self.due) {
+            return due.choose(e.door, &self.id, picked);
+        }
         if let Some(outcome) = super::notify_words::alert_settings(tag) {
             return outcome;
         }
@@ -3659,6 +3779,7 @@ const TASK_DRAFT: &str = "task";
 struct TaskForm {
     /// Empty for a new reminder.
     editing_id: String,
+    focus: Option<&'static str>,
     drafted: bool,
     expected_rev: Option<i64>,
     parent_id: Option<String>,
@@ -3695,6 +3816,7 @@ impl TaskForm {
     fn edit_task(id: String) -> Self {
         Self {
             editing_id: id,
+            focus: None,
             drafted: false,
             expected_rev: None,
             parent_id: None,
@@ -3876,13 +3998,7 @@ impl TaskForm {
             .map_err(|err| err.0)?
             .rows;
         b.ui.fields.get_or("title", &task.title);
-        let due = match (task.due.as_deref(), task.due_timing.as_deref()) {
-            (Some(due), Some(timing @ ("zoned" | "floating"))) => {
-                civil::editor_wall(due, timing, task.zone.as_deref(), b.door.time_zone())
-                    .unwrap_or_default()
-            }
-            _ => task.due.clone().unwrap_or_default(),
-        };
+        let due = due_wall(&task, b.door).unwrap_or_default();
         self.all_day = !matches!(task.due_timing.as_deref(), Some("zoned" | "floating"));
         self.original_due = Some(due.clone());
         self.due_timing.clone_from(&task.due_timing);
@@ -4496,6 +4612,11 @@ impl RoomScreen for TaskForm {
             },
         );
         let organise = if self.is_subtask { "star" } else { "parent_id" };
+        if let Some(focus) = self.focus.take()
+            && let Some(field) = fields.iter_mut().find(|field| field.selector_id == focus)
+        {
+            field.focused = true;
+        }
         form::cards(&mut fields, &["due", organise, "more"]);
         let form_block = form::form(fields, Vec::new(), Save::Explicit(save_spec));
         let mut room_blocks = vec![form_block];
