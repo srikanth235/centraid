@@ -623,8 +623,17 @@ enum Notifications {
         _ notifyReq: Centraid_Core_V1_NotifyRequest,
         core: any ScreenCore,
         gate: NotificationOwnerGate,
-        backend: any NotificationScheduleBackend
+        backend: any NotificationScheduleBackend,
+        defaults: UserDefaults = .standard
     ) async -> [Centraid_Core_V1_NotifyPressResult] {
+        func persistOwner(_ owner: String?) {
+            if let owner {
+                defaults.set(owner, forKey: activeOwnerKey)
+            } else {
+                defaults.removeObject(forKey: activeOwnerKey)
+            }
+        }
+
         var request = Centraid_Core_V1_Request()
         request.kind = .notify(notifyReq)
         let response: Centraid_Core_V1_Response
@@ -638,13 +647,7 @@ enum Notifications {
                     to: nil,
                     gate: gate,
                     backend: backend,
-                    persist: { owner in
-                        if let owner {
-                            UserDefaults.standard.set(owner, forKey: activeOwnerKey)
-                        } else {
-                            UserDefaults.standard.removeObject(forKey: activeOwnerKey)
-                        }
-                    }
+                    persist: persistOwner
                 )
             }
             return []
@@ -665,14 +668,9 @@ enum Notifications {
                 await transitionActiveOwner(
                     to: answer.schedule.ownerVaultID,
                     gate: gate,
-                    backend: backend
-                ) { owner in
-                    if let owner {
-                        UserDefaults.standard.set(owner, forKey: activeOwnerKey)
-                    } else {
-                        UserDefaults.standard.removeObject(forKey: activeOwnerKey)
-                    }
-                }
+                    backend: backend,
+                    persist: persistOwner
+                )
             }
             await applyScheduleAndReport(answer.schedule, core: core, gate: gate, backend: backend)
         }

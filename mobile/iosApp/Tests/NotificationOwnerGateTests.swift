@@ -119,13 +119,16 @@ final class NotificationOwnerGateTests: XCTestCase {
         XCTAssertTrue(backend.rememberedImmediates(owner: "vault-A").contains("receipt"))
     }
 
-    func testOnlyTypedUnpairedLaunchClearsThePersistedOwnerSchedule() async {
+    func testOnlyTypedUnpairedLaunchClearsThePersistedOwnerSchedule() async throws {
+        // The test host may also establish its real notification owner during launch.
+        let suite = "NotificationOwnerGateTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let activeOwnerKey = "centraid.notification.active-vault"
-        defer { UserDefaults.standard.removeObject(forKey: activeOwnerKey) }
         for outcome in [NotifyLaunchTestCore.Outcome.unpaired, .noChange, .transport] {
             let gate = NotificationOwnerGate(activeOwner: "vault-A")
             let backend = DelayedNotificationBackend(requests: ["same-id": "vault-A"])
-            UserDefaults.standard.set("vault-A", forKey: activeOwnerKey)
+            defaults.set("vault-A", forKey: activeOwnerKey)
             var request = Centraid_Core_V1_NotifyRequest()
             request.kind = .launched(.init())
 
@@ -133,17 +136,18 @@ final class NotificationOwnerGateTests: XCTestCase {
                 request,
                 core: NotifyLaunchTestCore(outcome: outcome),
                 gate: gate,
-                backend: backend
+                backend: backend,
+                defaults: defaults
             )
 
             if outcome == .unpaired {
                 XCTAssertNil(gate.activeOwner)
                 XCTAssertTrue(backend.snapshot().isEmpty)
-                XCTAssertNil(UserDefaults.standard.string(forKey: activeOwnerKey))
+                XCTAssertNil(defaults.string(forKey: activeOwnerKey))
             } else {
                 XCTAssertEqual(gate.activeOwner, "vault-A")
                 XCTAssertEqual(backend.snapshot(), ["same-id": "vault-A"])
-                XCTAssertEqual(UserDefaults.standard.string(forKey: activeOwnerKey), "vault-A")
+                XCTAssertEqual(defaults.string(forKey: activeOwnerKey), "vault-A")
             }
         }
     }
