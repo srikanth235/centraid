@@ -10,6 +10,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.ui.platform.LocalConfiguration
 import centraid.core.v1.BackupHomeRoute
 import android.app.Activity
+import android.view.MotionEvent
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.motionEventSpy
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -57,6 +63,7 @@ import org.centraid.android.room.KeepTime
 import org.centraid.android.room.LocalNotice
 import org.centraid.android.room.LocalRoomTyping
 import org.centraid.android.room.RoomClient
+import org.centraid.android.room.SaveTapGuard
 import org.centraid.android.room.RoomTyping
 import org.centraid.android.room.LocalRoomPhotoContentResolver
 import org.centraid.android.room.LocalRoomPhotoGridStateHolder
@@ -367,15 +374,21 @@ internal class RustRoot(private val lastAppearance: String) {
         }
     }
 
+    @OptIn(ExperimentalComposeUiApi::class)
     @Composable
     private fun RoomPresentation(roomClient: RoomClient, shown: RoomShown) {
         val room = shown.room ?: return
+        val saveTaps = remember(roomClient, shown.tab) { SaveTapGuard() }
+        val input = LocalInputModeManager.current
+        val doubleTapMillis = LocalViewConfiguration.current.doubleTapTimeoutMillis
         // A new note's key changes at its first autosave; remounting would drop the keyboard.
         val instance = shown.instance
         key(instance, if (room.kind == RoomKind.ROOM_KIND_EDITOR) "editor" else room.key) {
             val pending = remember { mutableStateMapOf<String, Unit>() }
             val track = room.search?.open_ == true || room.ready?.blocks?.firstOrNull()?.photo_grid != null
-            val dispatch: (String) -> Unit = { selector ->
+            val dispatch: (String) -> Unit = dispatch@ { selector ->
+                val window = if (input.inputMode == InputMode.Touch) doubleTapMillis else 0L
+                if (!saveTaps.accepts(shown, selector, window)) return@dispatch
                 scope?.launch {
                     if (!track) {
                         roomClient.tap(instance, selector)
@@ -391,8 +404,16 @@ internal class RustRoot(private val lastAppearance: String) {
             val typing = remember {
                 RoomTyping { selector, field, seq -> scope?.launch { roomClient.tap(instance, selector, field, seq) } }
             }
+            val touches = remember(saveTaps, room.kind) {
+                when (room.kind) {
+                    RoomKind.ROOM_KIND_EDITOR, RoomKind.ROOM_KIND_PUSHED_PAGE -> Modifier.motionEventSpy { event ->
+                        if (event.actionMasked == MotionEvent.ACTION_UP) saveTaps.released(event.downTime, event.eventTime)
+                    }
+                    else -> Modifier
+                }
+            }
             CompositionLocalProvider(LocalRoomTyping provides typing) {
-              Box {
+              Box(touches) {
                 RoomView(
                     room = room,
                     onTap = dispatch,
