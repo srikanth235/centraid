@@ -1,5 +1,12 @@
 import SwiftUI
 
+struct CropPreviewBounds: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 /// THE PHOTO EDITOR'S CROP, the fifth canvas (owner ruling 2026-12-01): the photo as Rust turned and
 /// flipped it, a crop frame the member drags to move and pinches to resize, keeping its shape, and
 /// a straighten slider. Each gesture sends one `photo_crop` event when it ends; Rust keeps the frame
@@ -72,6 +79,7 @@ struct PhotoCropCanvasView: View {
                 .accessibilityIdentifier(crop.selectorID)
             }
             .frame(minHeight: 240)
+            .anchorPreference(key: CropPreviewBounds.self, value: .bounds) { $0 }
             .background(Theme.color("stage", scheme))
             .clipShape(Surface.cardShape)
             .padding(.horizontal, CentraidGeometry.pageMargin)

@@ -505,6 +505,38 @@ private actor PhotoContentPathTestCore: ScreenCore {
 
 @MainActor
 final class PhotosLibraryTests: XCTestCase {
+    func testCropStatusStaysInThePreviewAboveTheCaptionAndTools() throws {
+        AccessibilityTree.turnOn()
+        let shown = Centraid_Core_V1_RoomShown.with { shown in
+            shown.instance = 1
+            shown.room.kind = .editor
+            shown.room.statusLine.sentence = "This photo is in Trash. Restore it from Trash to keep it."
+            shown.room.statusLine.refused = true
+            shown.room.ready.blocks = [
+                .with {
+                    $0.photoCrop.selectorID = "edit/crop"
+                    $0.photoCrop.photo.alt = "Preview"
+                    $0.photoCrop.hint = "Drag to move the crop"
+                },
+                .with { $0.photoCrop.sliderOnly = true },
+            ]
+        }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
+        defer { window.isHidden = true }
+        let host = UIHostingController(rootView: RoomView(shown: shown, store: RoomStore(core: PhotoContentPathTestCore(path: ""))))
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+        settle()
+        let preview = try XCTUnwrap(AccessibilityTree.element("edit/crop", in: host.view))
+        let status = try XCTUnwrap(AccessibilityTree.first(in: host.view) {
+            $0.accessibilityLabel == shown.room.statusLine.sentence
+        })
+        XCTAssertGreaterThan(status.accessibilityFrame.height, 0)
+        XCTAssertGreaterThanOrEqual(status.accessibilityFrame.minY, preview.accessibilityFrame.minY)
+        XCTAssertLessThan(status.accessibilityFrame.maxY, preview.accessibilityFrame.maxY)
+    }
+
     func testWideImportedPhotoWithoutDimensionsFitsTheViewer() throws {
         AccessibilityTree.turnOn()
         let image = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 110)).image { context in

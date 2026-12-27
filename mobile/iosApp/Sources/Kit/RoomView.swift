@@ -615,6 +615,20 @@ struct RoomView: View {
             }
             roomBodyContent(readable: true)
                 .hardTopScrollEdge()
+                .overlayPreferenceValue(CropPreviewBounds.self) { preview in
+                    if let preview {
+                        GeometryReader { page in
+                            let bounds = page[preview]
+                            messageLine.readableColumn()
+                                .frame(width: page.size.width, height: bounds.height, alignment: .bottom)
+                                .offset(y: bounds.minY)
+                        }
+                        .clipped()
+                    } else {
+                        messageLine.readableColumn().padding(.bottom, toolbarHeight)
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                    }
+                }
         }
         .environment(\.saveInHeader, save != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -645,7 +659,6 @@ struct RoomView: View {
         }
         .toolbar(save == nil ? .automatic : .hidden, for: .navigationBar)
         .onPreferenceChange(PageToolbarHeight.self) { toolbarHeight = $0 }
-        .overlay(alignment: .bottom) { messageLine.readableColumn().padding(.bottom, toolbarHeight) }
     }
 
     private var sheetRoom: some View {
