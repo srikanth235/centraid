@@ -34,6 +34,20 @@ internal object ShareInboxWriter {
         }
     }
 
+    private fun validItemId(id: String): Boolean =
+        id.isNotBlank() && !id.startsWith('.') && '/' !in id && '\\' !in id
+
+    fun firstFailure(inbox: File, uuid: String): Boolean {
+        if (!validItemId(uuid)) return true
+        val item = File(inbox, uuid)
+        return try {
+            if (item.canonicalFile.parentFile != inbox.canonicalFile || !File(item, MANIFEST_FILE).isFile) return true
+            File(item, ".reported").createNewFile()
+        } catch (_: IOException) {
+            true
+        }
+    }
+
     fun inboxDir(context: Context): File = File(context.applicationContext.filesDir, INBOX_DIR)
 
     fun hasPendingItems(inboxDir: File, nowMs: Long = System.currentTimeMillis()): Boolean {
@@ -207,16 +221,7 @@ internal object ShareInboxWriter {
         receivedAtMs: Long,
         writePayload: (FileOutputStream) -> Unit,
     ): File {
-        require(
-            uuid.isNotBlank() &&
-                !uuid.contains('/') &&
-                !uuid.contains('\\') &&
-                !uuid.startsWith(".") &&
-                uuid != "." &&
-                uuid != "..",
-        ) {
-            "invalid share-in item uuid"
-        }
+        require(validItemId(uuid)) { "invalid share-in item uuid" }
         if (!inboxDir.exists() && !inboxDir.mkdirs()) {
             throw IOException("could not create share inbox directory")
         }

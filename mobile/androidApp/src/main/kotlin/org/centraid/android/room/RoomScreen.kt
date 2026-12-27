@@ -1471,6 +1471,7 @@ internal fun RoomStatusLineSlot(
         ),
         modifier,
         actTag = line.action_selector_id,
+        offerDismiss = line === LocalNotice.current,
         onAct = line.action_selector_id.takeIf { it.isNotEmpty() }?.let { id -> { onTap(id) } },
     )
 }

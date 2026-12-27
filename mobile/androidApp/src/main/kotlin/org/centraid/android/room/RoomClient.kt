@@ -482,16 +482,16 @@ internal class RoomClient internal constructor(
             }
         }
         scope.launch {
-            ShareInboxWriter.drainPending(inbox) { drainShareIn(it.absolutePath) }
+            ShareInboxWriter.drainPending(inbox) { drainShareIn(it) }
         }
     }
 
-    private suspend fun drainShareIn(inboxDir: String): CoreOutcome<ShareInResponse> =
+    private suspend fun drainShareIn(inboxDir: File): CoreOutcome<ShareInResponse> =
         when (
             val outcome = callCore(
                 Envelope(
                     request_id = 0,
-                    request = Request(share_in = ShareInRequest(inbox_dir = inboxDir)),
+                    request = Request(share_in = ShareInRequest(inbox_dir = inboxDir.absolutePath)),
                 ),
             )
         ) {
@@ -500,8 +500,8 @@ internal class RoomClient internal constructor(
                 val response = outcome.value.response?.share_in ?: ShareInResponse()
                 val kept = response.items
                     .filter { it.fate == centraid.core.v1.ShareInFate.SHARE_IN_FATE_KEPT }
+                    .filter { it.detail.isNotBlank() && ShareInboxWriter.firstFailure(inboxDir, it.uuid) }
                     .map { it.detail }
-                    .filter(String::isNotBlank)
                     .distinct()
                 if (kept.isNotEmpty()) tell(kept.joinToString("\n"))
                 CoreOutcome.Answered(response)

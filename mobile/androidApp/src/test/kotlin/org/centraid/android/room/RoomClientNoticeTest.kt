@@ -112,6 +112,51 @@ class RoomClientNoticeTest {
     }
 
     @Test
+    fun retriesRemainQuietAcrossLaunchesButANewShareWithTheSameErrorStillSpeaks() = runTest {
+        val inbox = Files.createTempDirectory("share-retry").toFile()
+        try {
+            fun kept(id: String) = ShareInItem(uuid = id, fate = ShareInFate.SHARE_IN_FATE_KEPT, detail = "Unreadable")
+            val item = ShareInboxWriter.writeTextOrUrl(inbox, "Original")
+            val pending = mutableListOf(kept(item.name))
+            val home = Room(kind = RoomKind.ROOM_KIND_HOME, ready = RoomReady())
+            val shown = RoomShown(tab = "home", instance = 1, revision = 1, room = home)
+            var attempts = 0
+            suspend fun launch(): RoomClient {
+                val client = RoomClient({ envelope ->
+                    val response = if (envelope.request?.share_in != null) {
+                        attempts++
+                        Response(share_in = ShareInResponse(items = pending.toList()))
+                    } else {
+                        Response(room = RoomResponse(shown = listOf(shown)))
+                    }
+                    CoreOutcome.Answered(Envelope(response = response))
+                }, this)
+                client.open("home")
+                client.requestShareInboxDrain(inbox)
+                runCurrent()
+                return client
+            }
+            val first = launch()
+            val line = requireNotNull(first.notice.value)
+            assertEquals("Unreadable", line.sentence)
+            first.requestShareInboxDrain(inbox)
+            runCurrent()
+            assertEquals(line, first.notice.value)
+            assertNull(launch().notice.value)
+            val another = ShareInboxWriter.writeTextOrUrl(inbox, "Another")
+            pending.add(kept(another.name))
+            assertEquals("Unreadable", launch().notice.value?.sentence)
+            assertNull(launch().notice.value)
+            assertEquals(5, attempts)
+            assertEquals("Original", item.resolve(ShareInboxWriter.PAYLOAD_FILE).readText())
+            assertEquals("Another", another.resolve(ShareInboxWriter.PAYLOAD_FILE).readText())
+            assertTrue(ShareInboxWriter.hasPendingItems(inbox))
+        } finally {
+            inbox.deleteRecursively()
+        }
+    }
+
+    @Test
     fun workThePhoneDoesByItselfIsNeverSaidOverThePage() = runTest {
         val declined = CoreOutcome.Answered(
             Envelope(response = Response(follow = FollowResponse(declined = true, sentence = "Couldn’t save that."))),

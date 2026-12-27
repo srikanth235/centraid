@@ -787,6 +787,7 @@ public fun StatusLine(
     line: StatusLineMessage?,
     modifier: Modifier = Modifier,
     actTag: String = "room-status-act",
+    offerDismiss: Boolean = false,
     onAct: (() -> Unit)? = null,
 ) {
     if (line == null || line.sentence.isEmpty()) return
@@ -794,8 +795,9 @@ public fun StatusLine(
     var gone by rememberGoneMessage(message, line.kind)
     AnimatedVisibility(visible = gone != message, modifier = modifier, exit = fadeOut()) {
     Box(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
+    val dismiss = offerDismiss && line.action_label.isEmpty() && onAct == null
     val below = statusVerbStandsBelow(line.action_label) && onAct != null
-    val beside = line.action_label.isNotEmpty() && onAct != null && !below
+    val beside = dismiss || (line.action_label.isNotEmpty() && onAct != null && !below)
     val pill = Modifier
         .kitStatusPill(acts = beside, refused = line.refused, card = below, vertical = if (beside) 0.dp else StatusSentenceInset)
         .testTag("room-status-line")
@@ -814,7 +816,9 @@ public fun StatusLine(
             Surface.ink,
             Modifier.weight(1f, fill = false).padding(vertical = if (beside) StatusSentenceInset else 0.dp),
         )
-        if (beside && onAct != null) {
+        if (dismiss) {
+            UndoPill(KitWords.DISMISS, { gone = message }, "room-status-dismiss")
+        } else if (beside && onAct != null) {
             UndoPill(line.action_label, onAct, actTag)
         }
     }

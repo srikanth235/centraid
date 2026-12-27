@@ -11,6 +11,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
@@ -97,6 +99,29 @@ class RoomMessageTest {
         rule.onNodeWithTag("room-status-line").assertIsDisplayed()
         assertEquals(row, top("note/29"))
         assertEquals(bar, top("room-glass-footer"))
+    }
+
+    @Test
+    fun aNativeNoticeCanBeDismissedWithoutTappingThePageUnderIt() {
+        var notice by mutableStateOf(RoomStatusLine(sentence = "Couldn’t file this item, so it’s still in Share-in.", seq = 1))
+        val taps = mutableListOf<String>()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(LocalNotice provides notice) {
+                    RoomView(room = page, onTap = { taps.add(it) }, onChange = {})
+                }
+            }
+        }
+        val line = rule.onNodeWithTag("room-status-line")
+        line.assertIsDisplayed()
+        rule.onNodeWithText("Dismiss").assertIsDisplayed().performClick()
+        line.assertDoesNotExist()
+        assertTrue(taps.isEmpty())
+        notice = notice.copy(seq = 2)
+        line.assertIsDisplayed()
+        line.performTouchInput { swipe(center, center + Offset(0f, 200f)) }
+        line.assertDoesNotExist()
+        assertTrue(taps.isEmpty())
     }
 
     @Test
