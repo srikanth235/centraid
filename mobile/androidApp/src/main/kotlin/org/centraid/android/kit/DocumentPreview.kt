@@ -1,6 +1,7 @@
 package org.centraid.android.kit
 
 import org.centraid.android.theme.centraidDark
+import org.centraid.android.theme.centraidColor
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.runtime.SideEffect
@@ -53,6 +54,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.runtime.key
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -61,24 +64,14 @@ import centraid.core.v1.ShellDone
 import centraid.core.v1.ShellEffectResult
 import centraid.core.v1.ShellFailed
 import centraid.core.v1.ShellPreviewFile
+import centraid.core.v1.ShellPreviewKind
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal enum class PreviewKind { PDF, IMAGE, TEXT, OTHER }
-
-internal fun previewKind(mediaType: String): PreviewKind {
-    val bare = mediaType.substringBefore(';').trim().lowercase()
-    return when {
-        bare == "application/pdf" -> PreviewKind.PDF
-        bare.startsWith("image/") -> PreviewKind.IMAGE
-        bare.startsWith("text/") -> PreviewKind.TEXT
-        else -> PreviewKind.OTHER
-    }
-}
-
 internal sealed interface PreviewView {
+    data class Media(val audioOnly: Boolean) : PreviewView
     data class Pages(val count: Int) : PreviewView
     data class Picture(val width: Int, val height: Int) : PreviewView
     data class Written(val text: String, val cut: Boolean) : PreviewView
@@ -123,32 +116,48 @@ internal fun readWrittenText(file: File, limit: Int): Pair<String, Boolean> {
     return out.toString() to cut
 }
 
-private fun previewView(file: File, kind: PreviewKind): PreviewView? {
+private fun previewView(file: File, kind: ShellPreviewKind): PreviewView? {
     if (!file.isFile || !file.canRead()) return null
     return when (kind) {
-        PreviewKind.PDF -> pdfPageCount(file).takeIf { it > 0 }?.let(PreviewView::Pages) ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
-        PreviewKind.IMAGE -> imageBounds(file)?.let { (width, height) -> PreviewView.Picture(width, height) } ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
-        PreviewKind.TEXT -> runCatching { readWrittenText(file, WRITTEN_LIMIT_BYTES) }.getOrNull()
+        ShellPreviewKind.SHELL_PREVIEW_KIND_PDF -> pdfPageCount(file).takeIf { it > 0 }?.let(PreviewView::Pages) ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
+        ShellPreviewKind.SHELL_PREVIEW_KIND_IMAGE -> imageBounds(file)?.let { (width, height) -> PreviewView.Picture(width, height) } ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
+        ShellPreviewKind.SHELL_PREVIEW_KIND_TEXT -> runCatching { readWrittenText(file, WRITTEN_LIMIT_BYTES) }.getOrNull()
             ?.let { (text, cut) -> PreviewView.Written(text, cut) } ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
-        PreviewKind.OTHER -> PreviewView.Message(KitWords.VIEWER_CANT_DRAW)
+        ShellPreviewKind.SHELL_PREVIEW_KIND_AUDIO -> PreviewView.Media(audioOnly = true)
+        ShellPreviewKind.SHELL_PREVIEW_KIND_VIDEO -> PreviewView.Media(audioOnly = false)
+        ShellPreviewKind.SHELL_PREVIEW_KIND_UNSPECIFIED,
+        ShellPreviewKind.SHELL_PREVIEW_KIND_UNSUPPORTED -> PreviewView.Message(KitWords.VIEWER_CANT_DRAW)
     }
 }
 
-/**
- * THE DOCUMENT ITSELF, FULL SCREEN, inside Centraid: a PDF's pages or an image, drawn from the
- * file the vault keeps. No other app is handed the original (the rule `shared_copies.xml` states),
- * so there is no platform viewer here. Done closes it, back on the document's page.
- */
 internal class DocumentPreviewDoor {
     private class Showing(val file: ShellPreviewFile, val view: PreviewView, val closed: CompletableDeferred<Unit>)
 
     private var showing by mutableStateOf<Showing?>(null)
 
+    private var background = false
+    private var generation = 0L
     var onShare: (ShellPreviewFile) -> Unit = {}
 
+    fun setBackground(value: Boolean) {
+        background = value
+        if (!value) return
+        generation += 1
+        val current = showing ?: return
+        if (current.view is PreviewView.Media) {
+            showing = null
+            current.closed.complete(Unit)
+        }
+    }
+
     suspend fun show(file: ShellPreviewFile): ShellEffectResult {
-        val view = withContext(Dispatchers.IO) { previewView(File(file.path), previewKind(file.media_type)) }
+        val request = ++generation
+        val behind = background
+        val view = withContext(Dispatchers.IO) { previewView(File(file.path), file.kind) }
             ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
+        if (view is PreviewView.Media && (behind || background || request != generation)) {
+            return ShellEffectResult(done = ShellDone())
+        }
         val next = Showing(file, view, CompletableDeferred())
         showing?.closed?.complete(Unit)
         showing = next
@@ -183,7 +192,10 @@ internal class DocumentPreviewDoor {
                     .fillMaxSize()
                     .background(Surface.page)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                    .semantics { paneTitle = current.file.name }
+                    .semantics {
+                        paneTitle = current.file.name
+                        testTagsAsResourceId = true
+                    }
                     .testTag("doc-preview"),
             ) {
                 val listState = rememberLazyListState(initialFirstVisibleItemIndex = 0)
@@ -220,6 +232,9 @@ internal class DocumentPreviewDoor {
                 val file = File(current.file.path)
                 val body = Modifier.weight(1f).fillMaxWidth()
                 when (val view = current.view) {
+                    is PreviewView.Media -> key(current) {
+                        DocumentMedia(file, view.audioOnly, body.navigationBarsPadding())
+                    }
                     is PreviewView.Pages -> DocumentPages(file, view.count, listState, body)
                     is PreviewView.Picture -> DocumentPicture(file, view, body.navigationBarsPadding())
                     is PreviewView.Written -> DocumentWritten(view.text, view.cut, body)
@@ -227,6 +242,24 @@ internal class DocumentPreviewDoor {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DocumentMedia(file: File, audioOnly: Boolean, modifier: Modifier) {
+    val media = rememberMediaPlayback(file.absolutePath)
+    if (media.failed) {
+        DocumentMessage(KitWords.VIEWER_UNREADABLE, modifier)
+        return
+    }
+    val video = media.hasVideo ?: !audioOnly
+    Column(modifier, verticalArrangement = Arrangement.Center) {
+        if (video) {
+            Box(Modifier.weight(1f).fillMaxWidth().background(centraidColor("stage"))) {
+                VideoStage(media, "attachment-media")
+            }
+        }
+        MediaTransport(media, "attachment-media", audioOnly = !video)
     }
 }
 

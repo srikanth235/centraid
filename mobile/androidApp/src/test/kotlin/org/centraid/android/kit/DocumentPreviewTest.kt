@@ -8,15 +8,6 @@ import org.junit.Test
 
 class DocumentPreviewTest {
     @Test
-    fun theMediaTypeChoosesPagesAPictureOrTheNameAlone() {
-        assertEquals(PreviewKind.PDF, previewKind("application/pdf"))
-        assertEquals(PreviewKind.PDF, previewKind("Application/PDF; charset=binary"))
-        assertEquals(PreviewKind.IMAGE, previewKind("image/jpeg"))
-        assertEquals(PreviewKind.OTHER, previewKind("application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
-        assertEquals(PreviewKind.OTHER, previewKind(""))
-    }
-
-    @Test
     fun anImageIsSampledDownOnlyWhileItStillCoversTheFittedBox() {
         assertEquals(4, fitSampleSize(4000, 3000, 1000, 2000))
         assertEquals(2, fitSampleSize(3000, 4000, 1080, 1600))

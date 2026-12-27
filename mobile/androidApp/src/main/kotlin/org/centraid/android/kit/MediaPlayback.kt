@@ -1,4 +1,4 @@
-package org.centraid.android.room
+package org.centraid.android.kit
 
 import android.net.Uri
 import androidx.compose.foundation.Canvas
@@ -38,29 +38,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
-import org.centraid.android.kit.CentraidIcon
-import org.centraid.android.kit.KitGeometry
-import org.centraid.android.kit.KitText
-import org.centraid.android.kit.KitType
-import org.centraid.android.kit.MediaClock
-import org.centraid.android.kit.Surface
 import org.centraid.android.theme.centraidColor
-import org.centraid.design.KitWords
 import java.io.File
 import kotlinx.coroutines.delay
 
-internal class PhotoVideoState(val player: ExoPlayer) {
+internal class MediaPlayback(val player: ExoPlayer) {
     var playing by mutableStateOf(false)
+        private set
+    var failed by mutableStateOf(false)
+        private set
+    var hasVideo by mutableStateOf<Boolean?>(null)
+        private set
     var positionMs by mutableLongStateOf(0L)
     var durationMs by mutableLongStateOf(0L)
 
     fun toggle() {
-        if (playing) {
+        if (failed) return
+        if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) {
             player.pause()
         } else {
             if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
@@ -76,34 +78,48 @@ internal class PhotoVideoState(val player: ExoPlayer) {
     }
 
     fun sync() {
+        val tracks = player.currentTracks
+        val video = tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)
+        val audio = tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)
+        if (video || audio) hasVideo = video
+        failed = player.playerError != null || (player.playbackState == Player.STATE_READY &&
+            !video && (!audio || tracks.containsType(C.TRACK_TYPE_VIDEO)))
+        if (failed && player.playWhenReady) player.pause()
+        playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+        updatePosition()
+    }
+
+    fun updatePosition() {
         positionMs = player.currentPosition.coerceAtLeast(0L)
         durationMs = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0L) ?: 0L
     }
 }
 
-internal fun videoProgress(positionMs: Long, durationMs: Long): Float =
+internal fun mediaProgress(positionMs: Long, durationMs: Long): Float =
     if (durationMs <= 0L) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun rememberPhotoVideo(path: String): PhotoVideoState {
+internal fun rememberMediaPlayback(path: String): MediaPlayback {
     val context = LocalContext.current
-    val state = remember(path) {
-        val player = ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(if (path.startsWith("content://")) Uri.parse(path) else Uri.fromFile(File(path))))
-            prepare()
-        }
-        PhotoVideoState(player)
+    val state = remember(context, path) {
+        MediaPlayback(
+            ExoPlayer.Builder(context)
+                .setAudioAttributes(AudioAttributes.DEFAULT, true)
+                .setHandleAudioBecomingNoisy(true)
+                .build(),
+        )
     }
     DisposableEffect(state) {
         val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                state.playing = isPlaying
-                state.sync()
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) = state.sync()
+            override fun onEvents(player: Player, events: Player.Events) = state.sync()
         }
+        val uri = if (path.startsWith("content://")) Uri.parse(path) else Uri.fromFile(File(path))
+        val source = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context))
+            .createMediaSource(MediaItem.fromUri(uri))
         state.player.addListener(listener)
+        state.player.setMediaSource(source)
+        state.player.prepare()
         onDispose {
             state.player.removeListener(listener)
             state.player.release()
@@ -111,7 +127,7 @@ internal fun rememberPhotoVideo(path: String): PhotoVideoState {
     }
     LaunchedEffect(state, state.playing) {
         while (state.playing) {
-            state.sync()
+            state.updatePosition()
             delay(PROGRESS_TICK_MS)
         }
     }
@@ -120,14 +136,25 @@ internal fun rememberPhotoVideo(path: String): PhotoVideoState {
 }
 
 @Composable
-internal fun PhotoVideoStage(video: PhotoVideoState) {
+internal fun VideoStage(media: MediaPlayback, prefix: String) {
+    if (media.failed) {
+        KitText(
+            KitWords.VIEWER_UNREADABLE,
+            KitType.Row,
+            Color.White,
+            Modifier.padding(KitGeometry.GUTTER).testTag("$prefix-error"),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        return
+    }
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             factory = { PlayerView(it).apply { useController = false } },
-            update = { it.player = video.player },
+            update = { it.player = media.player },
+            onRelease = { it.player = null },
             modifier = Modifier.fillMaxSize(),
         )
-        if (!video.playing) PlayKey("photo-video-play", Modifier.align(Alignment.Center)) { video.toggle() }
+        if (!media.playing) PlayKey("$prefix-play", Modifier.align(Alignment.Center)) { media.toggle() }
     }
 }
 
@@ -147,52 +174,51 @@ internal fun PlayKey(tag: String, modifier: Modifier = Modifier, onPlay: () -> U
     }
 }
 
-/** The foot of a video: the play or pause key, the scrubber and "0:25 / 1:00". */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-internal fun PhotoVideoTransport(video: PhotoVideoState, modifier: Modifier = Modifier) {
-    var dragging by remember(video) { mutableStateOf<Float?>(null) }
-    val progress = dragging ?: videoProgress(video.positionMs, video.durationMs)
-    val shownMs = dragging?.let { (video.durationMs * it).toLong() } ?: video.positionMs
-    val clock = "${MediaClock.clock(shownMs / 1000L)} / ${MediaClock.clock(video.durationMs / 1000L)}"
+internal fun MediaTransport(media: MediaPlayback, prefix: String, audioOnly: Boolean = false, modifier: Modifier = Modifier) {
+    var dragging by remember(media) { mutableStateOf<Float?>(null) }
+    val progress = dragging ?: mediaProgress(media.positionMs, media.durationMs)
+    val shownMs = dragging?.let { (media.durationMs * it).toLong() } ?: media.positionMs
+    val clock = "${MediaClock.clock(shownMs / 1000L)} / ${MediaClock.clock(media.durationMs / 1000L)}"
     val fill = Surface.ink
-    val rail = Surface.border
+    val rail = Surface.meta
     Row(
         modifier
             .fillMaxWidth()
             .padding(horizontal = KitGeometry.GUTTER)
-            .testTag("photo-video-transport"),
+            .testTag("$prefix-transport"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(
             Modifier
-                .size(44.dp)
+                .size(48.dp)
                 .clip(CircleShape)
-                .clickable(role = Role.Button) { video.toggle() }
-                .semantics { contentDescription = if (video.playing) KitWords.PAUSE else KitWords.PLAY }
-                .testTag("photo-video-toggle"),
+                .clickable(role = Role.Button) { media.toggle() }
+                .semantics { contentDescription = if (media.playing) KitWords.PAUSE else KitWords.PLAY }
+                .testTag("$prefix-toggle"),
             contentAlignment = Alignment.Center,
         ) {
-            CentraidIcon(if (video.playing) "Pause" else "Play", tint = Surface.ink, size = 20.dp)
+            CentraidIcon(if (media.playing) "Pause" else "Play", tint = Surface.ink, size = 20.dp)
         }
         Slider(
             value = progress,
             onValueChange = { dragging = it },
             onValueChangeFinished = {
-                dragging?.let(video::seekTo)
+                dragging?.let(media::seekTo)
                 dragging = null
             },
-            enabled = video.durationMs > 0L,
+            enabled = media.durationMs > 0L,
             // Both drawings share the slider's 16 dp lane. Material places a smaller
             // thumb at the top of its slot while centering a short track.
             thumb = {
-                Canvas(Modifier.size(width = 12.dp, height = scrubberHeight).testTag("photo-video-thumb")) {
+                Canvas(Modifier.size(width = 12.dp, height = scrubberHeight).testTag("$prefix-thumb")) {
                     drawCircle(fill, radius = size.width / 2f)
                 }
             },
             track = {
-                Canvas(Modifier.fillMaxWidth().height(scrubberHeight).testTag("photo-video-rail")) {
+                Canvas(Modifier.fillMaxWidth().height(scrubberHeight).testTag("$prefix-rail")) {
                     val y = center.y
                     val stroke = 2.dp.toPx()
                     drawLine(rail, Offset(0f, y), Offset(size.width, y), stroke, StrokeCap.Round)
@@ -202,10 +228,10 @@ internal fun PhotoVideoTransport(video: PhotoVideoState, modifier: Modifier = Mo
             modifier = Modifier
                 .weight(1f)
                 .semantics {
-                    contentDescription = KitWords.VIDEO_POSITION
+                    contentDescription = if (audioOnly) KitWords.AUDIO_POSITION else KitWords.VIDEO_POSITION
                     stateDescription = clock
                 }
-                .testTag("photo-video-scrubber"),
+                .testTag("$prefix-scrubber"),
         )
         KitText(clock, KitType.Meta, Surface.meta, maxLines = 1)
     }

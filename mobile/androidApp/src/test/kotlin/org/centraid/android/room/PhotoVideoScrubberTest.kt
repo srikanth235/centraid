@@ -1,5 +1,7 @@
 package org.centraid.android.room
 
+import org.centraid.android.kit.MediaPlayback
+import org.centraid.android.kit.MediaTransport
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -23,12 +25,12 @@ class PhotoVideoScrubberTest {
 
     @Test
     fun theThumbStaysCenteredOnTheRailThroughAccessibleSeeks() {
-        val video = rule.runOnUiThread { PhotoVideoState(ExoPlayer.Builder(rule.activity).build()) }
+        val video = rule.runOnUiThread { MediaPlayback(ExoPlayer.Builder(rule.activity).build()) }
         try {
             video.durationMs = 3_000L
             rule.setContent {
                 CentraidTheme(dark = false) {
-                    PhotoVideoTransport(video)
+                    MediaTransport(video, "photo-video")
                 }
             }
             val slider = rule.onNodeWithTag("photo-video-scrubber")

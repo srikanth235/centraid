@@ -188,6 +188,7 @@ internal object AppSession {
         }
 
         fun leaving() {
+            uiAsks.preview.setBackground(true)
             val room = rooms.tabs.value[rooms.activeTab.value]?.room
             val next = onStop(room, OwnerPrompt.passcode)
             if (next != Presence.HandedOff) rooms.coverSecureRoomsImmediately()
@@ -195,6 +196,7 @@ internal object AppSession {
         }
 
         fun foreground() {
+            uiAsks.preview.setBackground(false)
             presenceChanges.trySend(Presence.Front)
         }
 

@@ -1,5 +1,9 @@
 package org.centraid.android.room
 
+import org.centraid.android.kit.MediaTransport
+import org.centraid.android.kit.PlayKey
+import org.centraid.android.kit.VideoStage
+import org.centraid.android.kit.rememberMediaPlayback
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1034,9 +1038,9 @@ private fun PhotoViewerCanvas(
             videoPath = resolver.resolveVideo(ref)
         }
     }
-    val video = videoPath?.let { rememberPhotoVideo(it) }
+    val video = videoPath?.let { rememberMediaPlayback(it) }
     val isVideo = current?.kind == RoomMediaKind.ROOM_MEDIA_KIND_VIDEO
-    val showTransport = video != null && !viewer.slideshow && (!chromeHidden || detailsOpen)
+    val showTransport = video != null && !video.failed && !viewer.slideshow && (!chromeHidden || detailsOpen)
 
     Column(
         modifier
@@ -1232,7 +1236,7 @@ private fun PhotoViewerCanvas(
                 contentAlignment = Alignment.Center,
             ) {
                 if (video != null) {
-                    PhotoVideoStage(video)
+                    VideoStage(video, "photo-video")
                 } else if (imagePath != null && !imagePath.startsWith("file://")) {
                     ContentImage(imagePath, fit = true, revision = resolver.thumbnails)
                 } else {
@@ -1262,7 +1266,7 @@ private fun PhotoViewerCanvas(
         }
 
         if (video != null && showTransport) {
-            PhotoVideoTransport(video)
+            MediaTransport(video, "photo-video")
         }
 
         if (PhotoViewerChrome.showsStrip(chromeHidden, detailsOpen, viewer.slideshow, viewer.strip.size)) {
