@@ -1162,23 +1162,15 @@ impl AssistChatState {
                 }),
                 ..wire::RoomChatMessage::default()
             });
-            let details: Vec<String> = turn
-                .answer
-                .as_ref()
-                .map_or(turn.cards.as_slice(), |a| a.cards.as_slice())
-                .iter()
-                .map(|card| super::chat::card_detail(b, &card.entity, &card.id))
-                .collect();
-            out.push(self.answer_message(&mut b.sel, &turn, &details, is_newest));
+            out.push(self.answer_message(b, &turn, is_newest));
         }
         out
     }
 
     fn answer_message(
         &self,
-        sel: &mut Sel,
+        b: &mut Build<'_>,
         turn: &LiveTurn,
-        details: &[String],
         is_newest: bool,
     ) -> wire::RoomChatMessage {
         let id = turn.turn_id;
@@ -1195,17 +1187,15 @@ impl AssistChatState {
             .map_or(turn.cards.as_slice(), |a| a.cards.as_slice());
         for (idx, card) in cards.iter().enumerate() {
             message.items.push(chat_item(
-                sel,
+                b,
                 &format!("live/{id}/card/{idx}"),
                 &card.title,
-                details
-                    .get(idx)
-                    .filter(|detail| !detail.is_empty())
-                    .unwrap_or(&card.meta),
+                &card.meta,
                 &card.entity,
                 &card.id,
             ));
         }
+        let sel = &mut b.sel;
         if let Some(answer) = &turn.answer {
             if answer
                 .notices
@@ -1792,6 +1782,9 @@ impl AssistChatState {
         tag: &str,
         input: &Input,
     ) -> Option<Outcome> {
+        if let Some(id) = tag.strip_prefix("chat:event:") {
+            return Some(super::chat::open_event(e.door, id));
+        }
         let answered = self.answer_event(e, thread, vault_last, tag, input);
         self.keep_draft(e);
         answered

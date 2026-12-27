@@ -333,7 +333,7 @@ pub(super) fn message(
                 .as_deref()
                 .filter(|s| !s.is_empty())
                 .unwrap_or(&att.form);
-            items.push(chat_item(&mut b.sel, &att_id, title, "", kind, eid));
+            items.push(chat_item(b, &att_id, title, "", kind, eid));
         } else {
             let tombstone = if att.form == "photo" {
                 words::deleted_photo(EN)
@@ -376,9 +376,7 @@ pub(super) fn message(
             Some(q) if q != kind => q.to_owned(),
             _ => String::new(),
         };
-        let detail = super::chat::card_detail(b, kind, eid);
-        let meta = if detail.is_empty() { qualifier } else { detail };
-        let mut item = chat_item(&mut b.sel, &card_id, title, &meta, kind, eid);
+        let mut item = chat_item(b, &card_id, title, &qualifier, kind, eid);
         if kind == "locker_item"
             && let Some(reveal) = reveal.as_deref_mut()
             && let Some(column) = card

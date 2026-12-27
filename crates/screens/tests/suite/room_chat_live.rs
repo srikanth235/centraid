@@ -1040,6 +1040,72 @@ fn a_reopened_source_card_says_when_as_its_own_app_does() {
 }
 
 #[test]
+fn hiding_a_calendar_withholds_its_chat_cards_and_showing_it_restores_them() {
+    use crate::room_support::{command, open, phone, restarted, tap};
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "event");
+    let event = command(
+        &h,
+        "event.propose",
+        json!({
+            "title":"Office hours", "location":"Café Lume", "timing":"floating",
+            "starts":"2026-11-26T12:00","ends":"2026-11-26T13:00"
+        }),
+        "event",
+    );
+    let saved = command(
+        &h,
+        "thread.save_turn",
+        json!({"turn":{
+            "question":{"text":"What is next?"},
+            "answer":{"outcome":"answered","text":"Saved result","cards":[{"entity_id":event["id"]}]}
+        }}),
+        "chat",
+    );
+    let key = format!("chat/{}", saved["thread_id"].as_str().unwrap());
+    let card = |h: &Handle| {
+        let shown = open(h, &key, true);
+        let item = thread(shown.room.as_ref().unwrap())
+            .messages
+            .pop()
+            .unwrap()
+            .items
+            .remove(0);
+        (shown.instance, item)
+    };
+    let (instance, visible) = card(&h);
+    assert_eq!(visible.title, "Office hours");
+    assert!(visible.meta.contains("Café Lume"));
+    let list = open(&h, "calendar/calendars", true);
+    tap(&h, list.instance, "section/calendars/all");
+    let stale = tap(&h, instance, &visible.selector_id);
+    assert!(
+        stale
+            .shown
+            .iter()
+            .all(|page| page.room.as_ref().is_none_or(|room| room.key == key))
+    );
+    drop(h);
+
+    let h = restarted(dir.path(), "event-restart");
+    let (_, hidden) = card(&h);
+    assert!(hidden.gone && hidden.selector_id.is_empty() && hidden.meta.is_empty());
+    assert_eq!(hidden.title, "Event unavailable");
+    let page = open(&h, "calendar", true);
+    tap(&h, page.instance, "calendars/show-all");
+    let (instance, shown) = card(&h);
+    assert_eq!(shown, visible);
+    let opened = tap(&h, instance, &shown.selector_id);
+    assert!(opened.shown.iter().any(|page| {
+        page.room
+            .as_ref()
+            .is_some_and(|room| room.key.starts_with("calendar/"))
+    }));
+}
+
+#[test]
 fn history_opens_at_the_newest_pair_and_pages_back_across_the_old_limit() {
     use crate::room_support::{command, first, open, tap};
     let phone = phone(false);

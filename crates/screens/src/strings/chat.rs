@@ -61,6 +61,7 @@ catalog! {
     plain notice_truncated = ("Document was shortened to fit.", "Document was shortened to fit.");
 
     plain deleted_card = ("An item you deleted", "An item you deleted");
+    plain event_unavailable = ("Event unavailable", "Event unavailable");
     plain deleted_photo = ("[A deleted photo]", "[A deleted photo]");
     plain deleted_item = ("[A deleted item]", "[A deleted item]");
     plain cards_heading = ("Items", "Items");

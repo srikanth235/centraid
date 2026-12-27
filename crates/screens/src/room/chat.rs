@@ -159,12 +159,39 @@ pub(super) fn app_words(app: &str) -> String {
     }
 }
 
-/// What the vault knows about a card's item that the title does not say: when a task is due, when
-/// and where an event is. Empty for a kind with nothing to add or an item that is gone.
-pub(super) fn card_detail(b: &mut Build<'_>, kind: &str, id: &str) -> String {
+fn event_visible(door: &dyn Door, event: &centraid_domain::apps::calendar::EventDetail) -> bool {
+    event
+        .calendar_id
+        .as_deref()
+        .is_none_or(|id| !super::calendar::hidden_calendars(door).contains(id))
+}
+
+pub(super) fn open_event(door: &dyn Door, id: &str) -> Outcome {
+    let event = door.reader().ok().and_then(|reader| {
+        reader
+            .run(
+                &centraid_domain::apps::calendar::BY_ID,
+                &Args::new().text("id", id),
+            )
+            .ok()?
+            .rows
+            .into_iter()
+            .next()
+    });
+    if event
+        .as_ref()
+        .is_some_and(|event| event_visible(door, event))
+    {
+        Outcome::push(&super::home::route_for_entity("event", id))
+    } else {
+        Outcome::refuse(&words::event_unavailable(EN))
+    }
+}
+
+fn card_detail(b: &mut Build<'_>, kind: &str, id: &str) -> Option<String> {
     use centraid_domain::apps::{calendar, reminders};
     let args = Args::new().text("id", id);
-    match kind {
+    Some(match kind {
         "task" => b
             .run(&reminders::BY_ID, &args)
             .ok()
@@ -180,20 +207,24 @@ pub(super) fn card_detail(b: &mut Build<'_>, kind: &str, id: &str) -> String {
                 day_and_time(b.door, &day, &clock(b.door, &time))
             })
             .unwrap_or_default(),
-        "event" => b
-            .run(&calendar::BY_ID, &args)
-            .ok()
-            .and_then(|page| page.rows.into_iter().next())
-            .map(|event| {
-                let when = event_when(b.door, &event);
-                match event.location.filter(|place| !place.trim().is_empty()) {
-                    Some(place) => format!("{when} · {place}"),
-                    None => when,
-                }
-            })
-            .unwrap_or_default(),
+        "event" => {
+            let event = b
+                .run(&calendar::BY_ID, &args)
+                .ok()?
+                .rows
+                .into_iter()
+                .next()?;
+            if !event_visible(b.door, &event) {
+                return None;
+            }
+            let when = event_when(b.door, &event);
+            match event.location.filter(|place| !place.trim().is_empty()) {
+                Some(place) => format!("{when} · {place}"),
+                None => when,
+            }
+        }
         _ => String::new(),
-    }
+    })
 }
 
 fn clock(door: &dyn Door, hhmm: &str) -> String {
@@ -240,21 +271,37 @@ fn event_when(door: &dyn Door, event: &centraid_domain::apps::calendar::EventDet
 
 /// A vault item an answer named, as a card in its app's colour.
 pub(super) fn chat_item(
-    sel: &mut Sel,
+    b: &mut Build<'_>,
     id: &str,
     title: &str,
     meta: &str,
     kind: &str,
     entity_id: &str,
 ) -> wire::RoomChatItem {
+    let Some(detail) = card_detail(b, kind, entity_id) else {
+        return wire::RoomChatItem {
+            title: words::event_unavailable(EN),
+            gone: true,
+            ..Default::default()
+        };
+    };
     let (app_key, app_label) = app_of_kind(kind);
+    let handler = if kind == "event" {
+        Some(Handler::Tag(format!("chat:event:{entity_id}")))
+    } else {
+        entity_route(kind, entity_id).map(Handler::Open)
+    };
     wire::RoomChatItem {
         title: title.to_owned(),
-        meta: meta.to_owned(),
+        meta: if detail.is_empty() {
+            meta.to_owned()
+        } else {
+            detail
+        },
         app_key: app_key.to_owned(),
         app_label,
-        selector_id: entity_route(kind, entity_id)
-            .map(|route| sel.on(id.to_owned(), Handler::Open(route)))
+        selector_id: handler
+            .map(|handler| b.sel.on(id.to_owned(), handler))
             .unwrap_or_default(),
         ..wire::RoomChatItem::default()
     }
