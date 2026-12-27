@@ -742,17 +742,25 @@ fn an_empty_followed_reminders_list_offers_writing_and_recovers_revoked_access()
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("reminders");
-    shell.tap("Connect iPhone Reminders");
+    shell.tap_id("first/reminders/action");
     let asks = shell.pump();
+    assert_eq!(asks.len(), 1);
+    assert_eq!(read_of(&asks[0]).system, "reminders");
     shell.answer(
         &asks[0],
         wire::FollowGrant::Granted,
         json!({"snapshots":[]}),
     );
     shell.pump();
-    let page = open_text(&handle, "reminders");
+    shell.open("reminders");
+    let page = shell.rendered();
     assert!(!page.contains("Connect your reminders"), "{page}");
     assert!(page.contains("Add the first thing"), "{page}");
+    shell.tap_id("first/reminders/action");
+    assert_eq!(
+        super::room_support::key_of(shell.room.as_ref().unwrap()),
+        "reminders/inbox/new"
+    );
     observe(&shell, "reminders", wire::FollowGrant::Refused);
     let page = open_text(&handle, "reminders");
     assert!(page.contains("#access/settings"), "{page}");
@@ -1316,11 +1324,13 @@ fn a_first_open_import_enrols_through_the_one_door_and_asks_once() {
 }
 
 #[test]
-fn android_has_no_reminders_source_and_its_first_open_offers_no_import() {
+fn android_first_open_adds_a_reminder_to_the_inbox_without_an_import() {
+    use super::promise_support::{last, rendered, send, tap, text_change};
+    use centraid_domain::apps::reminders::INBOX;
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     let open = |platform: &str| {
-        let shown = room_call(
+        room_call(
             &handle,
             wire::room_request::Kind::Open(wire::RoomOpen {
                 key: "reminders".to_owned(),
@@ -1330,14 +1340,26 @@ fn android_has_no_reminders_source_and_its_first_open_offers_no_import() {
                 ..Default::default()
             }),
         )
-        .remove(0);
-        snapshot::render(shown.room.as_ref().unwrap())
+        .remove(0)
     };
-    let android = open("android");
+    let ios = rendered(&open("ios"));
+    assert!(ios.contains("Connect your reminders"), "{ios}");
+
+    let root = open("android");
+    let android = rendered(&root);
     assert!(!android.contains("Connect your reminders"), "{android}");
     assert!(android.contains("#first/reminders/action"), "{android}");
-    let ios = open("ios");
-    assert!(ios.contains("Connect your reminders"), "{ios}");
+    let capture = last(send(&handle, &root, tap("first/reminders/action")));
+    assert_eq!(super::room_support::key_of(&capture), "reminders/inbox/new");
+    let typed = last(send(
+        &handle,
+        &capture,
+        text_change("field/quick", 1, "Get milk"),
+    ));
+    send(&handle, &typed, tap("capture/return"));
+    let inbox = read(&handle, &INBOX, &Args::new());
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].title, "Get milk");
 }
 
 #[test]
