@@ -171,13 +171,12 @@ pub(super) fn card_detail(b: &mut Build<'_>, kind: &str, id: &str) -> String {
             .and_then(|page| page.rows.into_iter().next())
             .filter(|task| task.status == "open")
             .map(|task| {
-                let (due, timing, zone) = (
+                let (day, time) = super::reminders::due_parts(
+                    b.door,
                     task.due.as_deref(),
                     task.due_timing.as_deref(),
-                    task.zone.as_deref(),
                 );
-                let day = super::reminders::task_due_day(due, timing, zone).unwrap_or_default();
-                let time = super::reminders::task_due_time(due, timing, zone);
+                let day = day.unwrap_or_default();
                 day_and_time(b.door, &day, &clock(b.door, &time))
             })
             .unwrap_or_default(),

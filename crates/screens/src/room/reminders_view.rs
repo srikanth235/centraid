@@ -1,8 +1,6 @@
 //! How a Reminders list is drawn on this phone (O-20): its Sort and Show completed, kept in the
 //! device store per list like the Calendar lens, and the funnel menu that sets them.
 
-use std::cmp::Ordering;
-
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::reminders as reads;
 use serde_json::{Value, json};
@@ -201,44 +199,28 @@ pub(super) fn select_only(sel: &mut Sel) -> wire::RoomMenu {
     menu
 }
 
-fn due_key(task: &reads::TaskSummary) -> Option<String> {
-    let due = task.due.as_deref()?;
-    let day = super::reminders::task_due_day(
-        Some(due),
-        task.due_timing.as_deref(),
-        task.zone.as_deref(),
-    )?;
-    let time = super::reminders::task_due_time(
-        Some(due),
-        task.due_timing.as_deref(),
-        task.zone.as_deref(),
-    );
-    Some(format!("{day} {time}"))
-}
-
-fn by(sort: Sort, a: &reads::TaskSummary, b: &reads::TaskSummary) -> Ordering {
+pub(super) fn sort(door: &dyn Door, tasks: &mut [&reads::TaskSummary], sort: Sort) {
     match sort {
-        Sort::Manual => a
-            .position
-            .total_cmp(&b.position)
-            .then_with(|| a.id.cmp(&b.id)),
-        Sort::Due => match (due_key(a), due_key(b)) {
-            (Some(x), Some(y)) => x.cmp(&y),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => Ordering::Equal,
-        },
-        Sort::Priority => {
-            let rank = |p: i64| if p == 0 { 10 } else { p };
-            rank(a.priority).cmp(&rank(b.priority))
-        }
-        Sort::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
+        Sort::Manual => tasks.sort_by(|a, b| {
+            a.position
+                .total_cmp(&b.position)
+                .then_with(|| a.id.cmp(&b.id))
+        }),
+        Sort::Due => tasks.sort_by_cached_key(|task| {
+            (
+                task.due.is_none(),
+                super::calendar::task_local_due(task, door),
+            )
+        }),
+        Sort::Priority => tasks.sort_by_key(|task| {
+            if task.priority == 0 {
+                10
+            } else {
+                task.priority
+            }
+        }),
+        Sort::Title => tasks.sort_by_cached_key(|task| task.title.to_lowercase()),
     }
-}
-
-/// The page's rows in the chosen order; Manual is the member's own, oldest first until they drag.
-pub(super) fn sort(tasks: &mut [&reads::TaskSummary], sort: Sort) {
-    tasks.sort_by(|a, b| by(sort, a, b));
 }
 
 /// "!!" before a title: one, two or three marks for low, medium and high.

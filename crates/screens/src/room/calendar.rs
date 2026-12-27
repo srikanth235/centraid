@@ -507,7 +507,7 @@ fn inherited_occurrence_end(
     Some(centraid_vault::time::temporal::floating_minute(&shifted).unwrap_or(shifted))
 }
 
-fn task_local_due(task: &task_reads::TaskSummary, door: &dyn Door) -> Option<String> {
+pub(super) fn task_local_due(task: &task_reads::TaskSummary, door: &dyn Door) -> Option<String> {
     let due = task.due.as_deref()?;
     if task.due_timing.as_deref() == Some("zoned") {
         door.wall_time(due)

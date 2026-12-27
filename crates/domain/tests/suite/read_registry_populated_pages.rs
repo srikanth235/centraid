@@ -277,7 +277,7 @@ fn parameter_value(
                 "from_day" => "2026-03-01",
                 "to_day" => "2026-06-30",
                 "prev" => "2026-06-14",
-                "next" => "2026-06-16",
+                "next" | "tomorrow" => "2026-06-16",
                 _ => "2026-06-15",
             }
             .to_owned(),
@@ -424,6 +424,7 @@ fn parameter_value(
         ParamTy::OptId => Bound::Text(String::new()),
         ParamTy::Text => {
             let value = match name {
+                "day_end" => "2026-06-16T00:00:00.000Z".to_owned(),
                 "now_text" => "2026-06-15T12:00".to_owned(),
                 "now_utc" => "2026-06-15T12:00:00.000Z".to_owned(),
                 "month" => "2026-06".to_owned(),

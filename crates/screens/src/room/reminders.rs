@@ -32,20 +32,18 @@ const MAX_TEXT: usize = 300;
 const MAX_NOTES: usize = 4_000;
 pub(super) const QUICK: &str = "quick";
 
-pub(super) fn task_due_day(
+pub(super) fn due_parts(
+    door: &dyn Door,
     due: Option<&str>,
     timing: Option<&str>,
-    zone_name: Option<&str>,
-) -> Option<String> {
-    let due = due?;
-    if timing == Some("zoned") {
-        let millis = centraid_vault::time::recurrence::parse_instant_ms(due)?;
-        let zone_name = zone_name.unwrap_or("Etc/UTC");
-        let zone = centraid_vault::time::FireZone::named(zone_name).ok()?;
-        let local = centraid_vault::time::zone::wall_iso(zone.zoned_parts(millis), true);
-        return local.get(..10).map(str::to_owned);
-    }
-    due.get(..10).map(str::to_owned)
+) -> (Option<String>, String) {
+    let local = due
+        .and_then(|at| super::calendar::local_wall(door, at, timing.unwrap_or("all-day")))
+        .unwrap_or_default();
+    (
+        local.get(..10).map(str::to_owned),
+        local.get(11..16).unwrap_or_default().to_owned(),
+    )
 }
 
 /// Today's open reminders: overdue, due today, or scheduled for today. Home's Reminders widget
@@ -55,32 +53,21 @@ pub(super) fn today_tasks(
     today: &str,
     loaded: usize,
 ) -> Result<(Vec<reads::TaskSummary>, bool), super::door::Refused> {
+    let tomorrow = b.door.shift_day(today, 1);
     let window = Args::new()
-        .day("tomorrow", b.door.shift_day(today, 1))
-        .day("zone_limit", b.door.shift_day(today, 2));
+        .text("day_end", b.door.day_start(&tomorrow))
+        .day("tomorrow", tomorrow);
     let due = b.reload(&reads::TODAY_OPEN_DUE, &window, loaded)?;
     let more_due = due.next.is_some();
-    let mut rows: Vec<reads::TaskSummary> = due
-        .rows
-        .into_iter()
-        .filter(|t| {
-            task_due_day(t.due.as_deref(), t.due_timing.as_deref(), t.zone.as_deref())
-                .as_deref()
-                .is_some_and(|d| d <= today)
-                || t.scheduled_on.as_deref() == Some(today)
-        })
-        .collect();
+    let mut rows = due.rows;
     let planned = b.reload(&reads::TODAY_PLANNED, &window.day("day", today), loaded)?;
-    let has_later_due = planned.rows.iter().any(|t| t.due.is_some());
     rows.extend(planned.rows);
-    if has_later_due {
-        rows.sort_by(|a, b| {
-            a.due
-                .is_none()
-                .cmp(&b.due.is_none())
-                .then_with(|| a.due.cmp(&b.due))
-        });
-    }
+    rows.sort_by_cached_key(|task| {
+        (
+            task.due.is_none(),
+            super::calendar::task_local_due(task, b.door),
+        )
+    });
     Ok((rows, more_due || planned.next.is_some()))
 }
 
@@ -93,15 +80,11 @@ pub(super) fn next_due(
     let Some(task) = answer.rows.into_iter().next() else {
         return Ok(None);
     };
-    let (due, timing, zone) = (
-        task.due.as_deref(),
-        task.due_timing.as_deref(),
-        task.zone.as_deref(),
-    );
+    let (day, time) = due_parts(b.door, task.due.as_deref(), task.due_timing.as_deref());
     let when = super::schedule_words::due_label(
         EN,
-        &task_due_day(due, timing, zone).unwrap_or_default(),
-        &civil::time_for(EN, &task_due_time(due, timing, zone), b.door.hour_cycle()),
+        &day.unwrap_or_default(),
+        &civil::time_for(EN, &time, b.door.hour_cycle()),
         today,
         false,
     );
@@ -135,32 +118,6 @@ fn done_today(
         })
         .collect();
     Ok((rows, more))
-}
-
-/// The due's local clock time as `HH:MM`, empty for a date-only due. Always 24-hour: rows group and
-/// sort by it. What a member reads goes through `Door::time_at`.
-pub(super) fn task_due_time(
-    due: Option<&str>,
-    timing: Option<&str>,
-    zone_name: Option<&str>,
-) -> String {
-    let Some(due) = due else {
-        return String::new();
-    };
-    let local = if timing == Some("zoned") {
-        let Some(millis) = centraid_vault::time::recurrence::parse_instant_ms(due) else {
-            return String::new();
-        };
-        let Ok(zone) = centraid_vault::time::FireZone::named(zone_name.unwrap_or("Etc/UTC")) else {
-            return String::new();
-        };
-        centraid_vault::time::zone::wall_iso(zone.zoned_parts(millis), true)
-    } else if timing == Some("floating") {
-        due.to_owned()
-    } else {
-        return String::new();
-    };
-    local.get(11..16).map(str::to_owned).unwrap_or_default()
 }
 
 #[must_use]
@@ -665,13 +622,10 @@ pub(super) fn task_look(
         format!("{mark} {}", task.title)
     };
     let overdue = !is_done
-        && task_due_day(
-            task.due.as_deref(),
-            task.due_timing.as_deref(),
-            task.zone.as_deref(),
-        )
-        .as_deref()
-        .is_some_and(|d| d < today);
+        && super::calendar::task_local_due(task, extra.door)
+            .as_deref()
+            .and_then(|due| due.get(..10))
+            .is_some_and(|day| day < today);
 
     let mut row = blocks::row(sel, key, &title, tap).meta(&meta);
     if !mark.is_empty() {
@@ -717,21 +671,12 @@ fn due_words(
     in_day_group: bool,
     door: &dyn Door,
 ) -> String {
-    let (due, timing, zone) = (
-        task.due.as_deref(),
-        task.due_timing.as_deref(),
-        task.zone.as_deref(),
-    );
-    let day = task_due_day(due, timing, zone)
-        .or_else(|| task.scheduled_on.clone())
+    let (day, time) = due_parts(door, task.due.as_deref(), task.due_timing.as_deref());
+    let day = day
+        .as_deref()
+        .or(task.scheduled_on.as_deref())
         .unwrap_or_default();
-    super::schedule_words::due_label(
-        EN,
-        &day,
-        &door.time_at(&task_due_time(due, timing, zone)),
-        today,
-        in_day_group,
-    )
+    super::schedule_words::due_label(EN, day, &door.time_at(&time), today, in_day_group)
 }
 
 /// While a reminder is being typed the funnel offers no Select, which would take the typed words away.
@@ -1103,25 +1048,18 @@ impl RoomScreen for SmartListPage {
             let open_count = filtered.len() as u64;
             let done_count = done_today.iter().filter(matches).count() as u64;
             let more = tasks_more || (today_view.completed && more_done);
-            view::sort(&mut filtered, today_view.sort);
+            view::sort(b.door, &mut filtered, today_view.sort);
             if today_view.completed {
                 filtered.extend(done_today.iter().filter(matches));
             }
             let marks = marks_of(b, &filtered);
             let mut groups: [Vec<wire::RoomBlock>; 5] = Default::default();
             for task in &filtered {
-                let day = task_due_day(
-                    task.due.as_deref(),
-                    task.due_timing.as_deref(),
-                    task.zone.as_deref(),
-                )
-                .or_else(|| task.scheduled_on.clone())
-                .unwrap_or_default();
-                let time = task_due_time(
-                    task.due.as_deref(),
-                    task.due_timing.as_deref(),
-                    task.zone.as_deref(),
-                );
+                let (day, time) =
+                    due_parts(b.door, task.due.as_deref(), task.due_timing.as_deref());
+                let day = day
+                    .or_else(|| task.scheduled_on.clone())
+                    .unwrap_or_default();
                 let group = if !day.is_empty() && day < today && task.status != "done" {
                     4
                 } else {
@@ -1818,7 +1756,7 @@ impl RoomScreen for TaskListDetail {
             .iter()
             .filter(|task| !starred_only || task.starred_at.is_some())
             .collect();
-        view::sort(&mut open, shown.sort);
+        view::sort(b.door, &mut open, shown.sort);
         self.order = open
             .iter()
             .map(|task| (task.id.clone(), task.position))
@@ -2169,19 +2107,20 @@ fn move_to_today(door: &dyn Door, task: &reads::TaskSummary, today: &str) -> Opt
         task.due_timing.as_deref(),
         task.zone.as_deref(),
     );
-    let time = task_due_time(due, timing, zone);
+    let (_, time) = due_parts(door, due, timing);
     let mut moved = json!({ "id": task.id });
     if time.is_empty() {
         moved["due"] = json!(today);
     } else if timing == Some("zoned") {
         let wall = format!("{today}T{time}");
-        moved["due"] = json!(civil::editor_instant(&wall, zone, door.time_zone())?);
+        moved["due"] = json!(civil::editor_instant(&wall, None, door.time_zone())?);
         moved["zone"] = json!(zone);
     } else {
         moved["due"] = json!(format!("{today}T{time}"));
     }
     if let Some(rule) = task.rule.as_deref().filter(|_| task.anchor != "completion")
-        && let Some(kept) = task_due_day(due, timing, zone).and_then(|day| own_day(rule, &day))
+        && let Some(kept) = civil::editor_wall(due?, timing?, zone, door.time_zone())
+            .and_then(|wall| own_day(rule, wall.get(..10)?))
     {
         moved["rule"] = json!(kept);
     }
@@ -2245,12 +2184,10 @@ impl RoomScreen for CatchUp {
         let overdue: Vec<&reads::TaskSummary> = tasks
             .iter()
             .filter(|task| {
-                task_due_day(
-                    task.due.as_deref(),
-                    task.due_timing.as_deref(),
-                    task.zone.as_deref(),
-                )
-                .is_some_and(|day| day < today)
+                super::calendar::task_local_due(task, b.door)
+                    .as_deref()
+                    .and_then(|due| due.get(..10))
+                    .is_some_and(|day| day < today.as_str())
             })
             .collect();
         self.ids = overdue.iter().map(|task| task.id.clone()).collect();
@@ -2900,16 +2837,7 @@ impl RoomScreen for TaskDetailRoom {
         }
         let mut content = vec![hero.block()];
 
-        let time = task_due_time(
-            task.due.as_deref(),
-            task.due_timing.as_deref(),
-            task.zone.as_deref(),
-        );
-        let due_day = task_due_day(
-            task.due.as_deref(),
-            task.due_timing.as_deref(),
-            task.zone.as_deref(),
-        );
+        let (due_day, time) = due_parts(b.door, task.due.as_deref(), task.due_timing.as_deref());
         let text = wire::RoomFactKind::Text;
         let mut facts = Vec::new();
         let due = match due_day.as_deref() {
@@ -3964,12 +3892,7 @@ impl TaskForm {
                 civil::editor_wall(due, timing, task.zone.as_deref(), b.door.time_zone())
                     .unwrap_or_default()
             }
-            _ => task_due_day(
-                task.due.as_deref(),
-                task.due_timing.as_deref(),
-                task.zone.as_deref(),
-            )
-            .unwrap_or_default(),
+            _ => task.due.clone().unwrap_or_default(),
         };
         self.all_day = !matches!(task.due_timing.as_deref(), Some("zoned" | "floating"));
         self.original_due = Some(due.clone());

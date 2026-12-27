@@ -312,13 +312,13 @@ pub const TODAY_OPEN_DUE: Read<TaskSummary> = read(
         sql: "SELECT t.id, e.title, e.parent_id, t.status, t.priority, t.due, t.due_timing, \
                 t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.anchor, t.series_id, t.section_id, t.position, e.starred_at, t.due AS at \
               FROM task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id = t.id \
-              WHERE t.status = 'open' AND t.due < :zone_limit AND e.deleted_at IS NULL \
-                AND (t.due_timing = 'zoned' OR t.due < :tomorrow) \
+              WHERE t.status = 'open' AND t.due < max(:day_end, :tomorrow) AND e.deleted_at IS NULL \
+                AND t.due < iif(t.due_timing = 'zoned', :day_end, :tomorrow) \
                 AND (t.due, t.id) > (:a, :b) \
               ORDER BY t.due ASC, t.id ASC LIMIT :n",
         params: &[
             param("tomorrow", ParamTy::Day),
-            param("zone_limit", ParamTy::Day),
+            param("day_end", ParamTy::Text),
         ],
         reads: &["task"],
         across: &["entity"],
@@ -336,13 +336,13 @@ pub const TODAY_PLANNED: Read<TaskSummary> = read(
                 t.zone, t.scheduled_on, t.done_at, t.cancelled_at, t.rule, t.anchor, t.series_id, t.section_id, t.position, e.starred_at, ifnull(t.due, '') AS at \
               FROM task t INDEXED BY task_by_scheduled CROSS JOIN entity e ON e.id = t.id \
               WHERE t.status = 'open' AND t.scheduled_on = :day AND e.deleted_at IS NULL \
-                AND (t.due IS NULL OR t.due >= iif(t.due_timing = 'zoned', :zone_limit, :tomorrow)) \
+                AND (t.due IS NULL OR t.due >= iif(t.due_timing = 'zoned', :day_end, :tomorrow)) \
                 AND t.id > :a \
               ORDER BY t.id ASC LIMIT :n",
         params: &[
             param("day", ParamTy::Day),
             param("tomorrow", ParamTy::Day),
-            param("zone_limit", ParamTy::Day),
+            param("day_end", ParamTy::Text),
         ],
         reads: &["task"],
         across: &["entity"],

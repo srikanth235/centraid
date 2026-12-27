@@ -415,6 +415,72 @@ fn every_open_circle_counts_once_so_the_lists_add_up_to_all() {
 }
 
 #[test]
+fn a_zoned_reminder_stays_on_the_members_day_across_the_tile_home_and_today() {
+    for (phone_zone, source_zone, due, midnight) in [
+        (
+            "America/New_York",
+            "Asia/Kolkata",
+            "2026-11-27T04:59:00Z",
+            "2026-11-27T05:00:00Z",
+        ),
+        (
+            "Asia/Kolkata",
+            "America/New_York",
+            "2026-11-26T18:29:00Z",
+            "2026-11-26T18:30:00Z",
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let handle = phone(dir.path(), "today-across-zones");
+        add(
+            &handle,
+            json!({"title":"Late call","zone":source_zone,"due":due}),
+        );
+        add(
+            &handle,
+            json!({"title":"Midnight call","zone":source_zone,"due":midnight}),
+        );
+        add(&handle, json!({"title":"Tea","due":"2026-11-26T22:30"}));
+        let show = |key: &str| {
+            let response = crate::room_support::room_call(
+                &handle,
+                wire::room_request::Kind::Open(wire::RoomOpen {
+                    key: key.to_owned(),
+                    tab: "home".to_owned(),
+                    root: true,
+                    time_zone: phone_zone.to_owned(),
+                    ..Default::default()
+                }),
+            );
+            rendered(&last(response))
+        };
+        let home = show("home");
+        assert!(
+            home.contains("count=\"2 today\"")
+                && home.contains("Late call")
+                && !home.contains("Midnight call"),
+            "{phone_zone}: {home}"
+        );
+        let root = show("reminders");
+        assert!(
+            root.contains("tile \"Today\" count=\"2\""),
+            "{phone_zone}: {root}"
+        );
+        let today = show("reminders/smart/today");
+        assert!(
+            today.contains("2 to do")
+                && today.contains("\"Late call\" meta=\"23:59\"")
+                && !today.contains("Midnight call"),
+            "{phone_zone}: {today}"
+        );
+        assert!(
+            today.find("Tea").expect("floating time")
+                < today.find("Late call").expect("zoned time")
+        );
+    }
+}
+
+#[test]
 fn today_runs_by_the_hour_and_offers_no_order_it_cannot_keep() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "today-by-hour");
