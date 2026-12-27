@@ -33,13 +33,14 @@ pub const TRASHED: Read<Trashed> = read(
     Trashed::of,
 );
 
-/// How many items one app's trash lists. An app keeps at most three kinds there.
+/// Count the app's trashed items, including those grouped under a holder.
+/// Empty Trash removes the contents too, even when their account must stay.
 pub const TRASH_COUNT: Read<i64> = read(
     ReadDecl {
         name: "shared.trash_count",
         shape: Shape::Aggregate,
         sql: "SELECT count(*) AS count FROM entity INDEXED BY entity_trashed \
-              WHERE deleted_at IS NOT NULL AND trashed_by IS NULL \
+              WHERE deleted_at IS NOT NULL \
                 AND kind IN (:first, :second, :third)",
         params: &[
             param("first", ParamTy::Text),

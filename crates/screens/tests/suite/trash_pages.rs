@@ -489,10 +489,18 @@ fn a_holder_says_what_it_is_and_what_went_with_it() {
             purge.contains(&format!("{goes} are deleted too. This can’t be undone.")),
             "{purge}"
         );
-        let empty = rendered(&open(&handle, &format!("{app}/trash/empty"), false));
+        let list = open(&handle, &format!("{app}/trash"), true);
+        let prompt = last(send(&handle, &list, tap("trash/empty")));
+        let empty = rendered(&prompt);
         assert!(
-            empty.contains("1 item is deleted. This can’t be undone."),
+            empty.contains("3 items are deleted. This can’t be undone."),
             "{empty}"
+        );
+        let after = last(send(&handle, &prompt, tap("confirm/yes")));
+        let room = after.room.expect("the list");
+        assert_eq!(
+            room.status_line.expect("receipt").sentence,
+            "3 items deleted"
         );
     }
 }
@@ -517,6 +525,7 @@ fn money_trash_never_promises_to_erase_an_account_with_a_restored_payment() {
     };
     let kept = add("River");
     let other = add("Grove");
+    let grouped = add("Maple");
     trashed(&handle, &kept);
     trashed(&handle, &other);
     trashed(&handle, &account);
@@ -547,16 +556,30 @@ fn money_trash_never_promises_to_erase_an_account_with_a_restored_payment() {
     let trash = open(&handle, "money/trash", true);
     let empty = last(send(&handle, &trash, tap("trash/empty")));
     let confirm = rendered(&empty);
-    assert!(confirm.contains("1 item is deleted."), "{confirm}");
+    assert!(confirm.contains("2 items are deleted."), "{confirm}");
     assert!(
         confirm.contains("Accounts with restored transactions stay in trash."),
         "{confirm}"
     );
     let after = last(send(&handle, &empty, tap("confirm/yes")));
     let remaining = rendered(&after);
+    let room = after.room.expect("the list");
+    assert_eq!(
+        room.status_line.expect("receipt").sentence,
+        "2 items deleted"
+    );
     assert!(remaining.contains("Checking"), "{remaining}");
     assert!(
         !remaining.contains("Empty trash") && !remaining.contains("Grove"),
         "{remaining}"
+    );
+    let opened = rendered(&open(
+        &handle,
+        &format!("money/trash/open/{account}"),
+        false,
+    ));
+    assert!(
+        !opened.contains("Maple") && !opened.contains(&grouped),
+        "{opened}"
     );
 }
