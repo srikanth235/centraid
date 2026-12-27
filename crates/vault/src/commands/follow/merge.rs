@@ -476,6 +476,9 @@ struct Record {
 /// A record's identity: its id at the source and the phone it is on.
 type RecordKey = (String, Option<String>);
 
+// A single, local Android contact is keyed by its raw row and an encoded
+// display name. Only that last part changes on rename. Aggregated and
+// account-backed keys do not have this identity rule.
 fn android_local_row(key: &str) -> Option<&str> {
     let (row, name) = key.strip_prefix("lookup:0r")?.split_once('-')?;
     (!row.is_empty()
@@ -499,9 +502,13 @@ fn keep_android_contact_keys(
                 .or_insert(Some(index));
         }
     }
+    // In the source_key index, '.' immediately follows '-'. Use explicit
+    // bounds for this row prefix so SQLite can reuse the same query plan
+    // for every contact in a full address book scan.
     let mut keys = connection.prepare_cached(
         "SELECT external_id FROM source WHERE origin_id = ?1
-           AND external_id GLOB ?2 AND ifnull(device_id, '') = ?3 LIMIT 2",
+           AND external_id >= ?2 AND external_id < ?3
+           AND ifnull(device_id, '') = ?4 LIMIT 2",
     )?;
     for (row, index) in unique {
         let Some(index) = index else { continue };
@@ -511,7 +518,8 @@ fn keep_android_contact_keys(
         };
         let mut matching = keys.query(rusqlite::params![
             origin,
-            format!("lookup:0r{row}-*"),
+            format!("lookup:0r{row}-"),
+            format!("lookup:0r{row}."),
             device
         ])?;
         if let Some(first) = matching.next()? {

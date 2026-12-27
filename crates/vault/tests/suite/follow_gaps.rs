@@ -495,3 +495,44 @@ fn an_android_local_rename_preserves_the_same_person_and_their_edits() {
     );
     assert_eq!(different["added"], 1);
 }
+
+#[test]
+fn an_ambiguous_android_row_is_never_assumed_to_be_a_rename() {
+    let f = Follow::new("contacts_ambiguous_local");
+    let origin = contacts_origin("android:contacts", "phone-1");
+    f.pass(
+        CONTACTS,
+        origin.clone(),
+        &[
+            ("lookup:0r2-CA", json!({"title":"First"})),
+            ("lookup:0r9-AB.0r8-DE", json!({"title":"Together"})),
+        ],
+        true,
+    );
+    let changed = f.pass(
+        CONTACTS,
+        origin.clone(),
+        &[
+            ("lookup:0r2-FE", json!({"title":"Another"})),
+            ("lookup:0r2-AF", json!({"title":"Different"})),
+            ("lookup:0r9-CD", json!({"title":"Just one"})),
+        ],
+        false,
+    );
+    assert_eq!(changed["added"], 3);
+    // A unique incoming row still has more than one candidate in the vault.
+    let one = f.pass(
+        CONTACTS,
+        origin,
+        &[("lookup:0r2-AB", json!({"title":"Unrelated"}))],
+        false,
+    );
+    assert_eq!(one["added"], 1);
+    let other_phone = f.pass(
+        CONTACTS,
+        contacts_origin("android:contacts", "phone-2"),
+        &[("lookup:0r9-FF", json!({"title":"Other phone"}))],
+        false,
+    );
+    assert_eq!(other_phone["added"], 1);
+}
