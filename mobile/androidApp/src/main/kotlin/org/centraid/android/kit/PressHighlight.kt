@@ -3,23 +3,29 @@ package org.centraid.android.kit
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.clickable
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.node.DrawModifierNode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+
+@Composable
+internal fun filledHighlight(): PressHighlight =
+    PressHighlight(appAccent("").onFill.copy(alpha = 0.12f), LocalReducedMotion.current)
 
 /** Filled controls share the default text colour, so shade them with the contrasting ink. */
 @Composable
@@ -30,7 +36,7 @@ internal fun Modifier.filledClickable(
 ): Modifier = if (filled) {
     clickable(
         interactionSource = null,
-        indication = RowHighlight(appAccent("").onFill.copy(alpha = 0.12f), LocalReducedMotion.current),
+        indication = filledHighlight(),
         enabled = enabled,
         onClick = onClick,
     )
@@ -39,10 +45,14 @@ internal fun Modifier.filledClickable(
 }
 
 /**
- * A row can leave the screen before a ripple reaches the opposite edge.
- * Tint the complete clipped row on the first frame. Only the release fades.
+ * A control can leave the screen before a ripple reaches the opposite edge.
+ * Tint the complete target on the first frame. Only the release fades.
  */
-internal data class RowHighlight(val ink: Color, val reducedMotion: Boolean = false) : IndicationNodeFactory {
+internal data class PressHighlight(
+    val ink: Color,
+    val reducedMotion: Boolean = false,
+    val ground: Shape? = null,
+) : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): Modifier.Node =
         object : Modifier.Node(), DrawModifierNode {
             private var press by mutableFloatStateOf(0f)
@@ -94,9 +104,12 @@ internal data class RowHighlight(val ink: Color, val reducedMotion: Boolean = fa
             }
 
             override fun ContentDrawScope.draw() {
-                drawContent()
                 val level = if (focused || hovered) 1f else press
-                if (level > 0f) drawRect(ink, alpha = level)
+                if (level > 0f && ground != null) {
+                    drawOutline(ground.createOutline(size, layoutDirection, this), ink, alpha = level)
+                }
+                drawContent()
+                if (level > 0f && ground == null) drawRect(ink, alpha = level)
             }
         }
 }

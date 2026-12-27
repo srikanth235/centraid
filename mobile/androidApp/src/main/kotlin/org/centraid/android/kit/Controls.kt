@@ -1,5 +1,9 @@
 package org.centraid.android.kit
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.indication
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -84,11 +88,12 @@ public fun KitChip(
     }
     val fill = if (selected && enabled) appAccent().fill else centraidColor("bg")
     val edge = if (selected && enabled) fill else centraidColor("line")
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier
             .heightIn(min = KitGeometry.ROW_MIN)
             .clip(shape)
-            .filledClickable(enabled = enabled, filled = selected, onClick = onClick)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 this.selected = selected
@@ -100,6 +105,7 @@ public fun KitChip(
                 .heightIn(min = 32.dp)
                 .clip(shape)
                 .background(fill, shape)
+                .indication(interaction, if (selected) filledHighlight() else LocalIndication.current)
                 .border(KitGeometry.HAIRLINE, edge, shape)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,

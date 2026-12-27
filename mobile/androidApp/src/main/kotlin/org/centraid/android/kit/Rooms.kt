@@ -1,5 +1,7 @@
 package org.centraid.android.kit
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.indication
 import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.delay
@@ -832,10 +834,12 @@ internal fun statusVerbStandsBelow(label: String): Boolean = label.length > 14
 /** UNDO, a small filled ink pill at the capsule's trailing end. */
 @Composable
 internal fun UndoPill(label: String, onClick: () -> Unit, tag: String, below: Boolean = false) {
+    // Keep the larger touch area but draw feedback inside the visible pill.
+    val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
             .heightIn(min = KitGeometry.ROW_MIN)
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(start = if (below) 0.dp else 12.dp, top = StatusVerbInset, bottom = StatusVerbInset)
             .testTag(tag)
             .semantics { role = Role.Button },
@@ -846,6 +850,7 @@ internal fun UndoPill(label: String, onClick: () -> Unit, tag: String, below: Bo
                 .testTag("$tag-pill")
                 .clip(RoundedCornerShape(if (below) CornerSize(16.dp) else CornerSize(50)))
                 .background(Surface.ink)
+                .indication(interaction, filledHighlight())
                 .heightIn(min = 32.dp)
                 .padding(horizontal = 14.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center,

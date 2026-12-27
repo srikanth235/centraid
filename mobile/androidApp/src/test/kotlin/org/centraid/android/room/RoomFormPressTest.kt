@@ -27,7 +27,7 @@ import centraid.core.v1.RoomItemPick
 import centraid.core.v1.RoomOption
 import centraid.core.v1.RoomToggle
 import org.centraid.android.kit.KitGeometry
-import org.centraid.android.kit.RowHighlight
+import org.centraid.android.kit.PressHighlight
 import org.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -51,7 +51,7 @@ class RoomFormPressTest {
         rule.setContent {
             view = LocalView.current
             CentraidTheme(dark = false) {
-                CompositionLocalProvider(LocalIndication provides RowHighlight(Color.Magenta)) {
+                CompositionLocalProvider(LocalIndication provides PressHighlight(Color.Magenta)) {
                     RoomFormBlock(form, taps::add, changes::add)
                 }
             }

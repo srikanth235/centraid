@@ -14,8 +14,6 @@ import org.centraid.android.theme.centraidColor
 import org.centraid.android.theme.centraidDark
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.WindowInsets
@@ -346,22 +344,14 @@ internal val LocalBandOpaqueFallback = compositionLocalOf { false }
 internal fun Modifier.bandStrip(): Modifier =
     if (rememberHighTextContrast()) this.background(Surface.page) else this
 
-/**
- * THE BAND'S PRESS: `bgPress` under the finger on the pill rung, and no
- * ripple — a ground and not a splash, a scale or an opacity, which design/behaviour.md § Controls
- * refuses. The tab stays where it was and only its floor answers.
- */
+/** Round just the press ground. Clipping a narrow tab would cut the corners off long labels. */
 @Composable
-internal fun Modifier.bandPress(onPress: () -> Unit): Modifier {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val ground = if (pressed) Surface.fill else androidx.compose.ui.graphics.Color.Transparent
-    return this
-        // Round only the press ground. Clipping the whole narrow tab cuts the
-        // lower corners off long labels such as Notebooks.
-        .background(ground, RoundedCornerShape(BandPolicy.BAND_RADIUS.dp))
-        .clickable(interactionSource = interaction, indication = null, onClick = onPress)
-}
+internal fun Modifier.bandPress(onPress: () -> Unit): Modifier =
+    clickable(
+        interactionSource = null,
+        indication = PressHighlight(Surface.fill, LocalReducedMotion.current, RoundedCornerShape(BandPolicy.BAND_RADIUS.dp)),
+        onClick = onPress,
+    )
 
 /**
  * THE BAND'S SEARCH KEY, as an `AppPlace` hands it to the band it draws: the words a screen reader

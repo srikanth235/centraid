@@ -55,7 +55,9 @@ import centraid.core.v1.RoomWidgets
 import org.centraid.android.kit.HeaderAddKey
 import org.centraid.android.kit.InkButton
 import org.centraid.android.kit.KitPillButton
+import org.centraid.android.kit.BandKey
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.UndoPill
 import org.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -122,8 +124,8 @@ class RoomCardPressTest {
         )
     }
 
-    private fun quickTaps(id: String, tag: String = id, rounded: Boolean = true) {
-        val node = rule.onNodeWithTag(tag).assertIsDisplayed()
+    private fun quickTaps(id: String, tag: String = id, rounded: Boolean = true, unmerged: Boolean = false) {
+        val node = rule.onNodeWithTag(tag, useUnmergedTree = unmerged).assertIsDisplayed()
         val bounds = node.fetchSemanticsNode().boundsInRoot
         val idle = sample(bounds)
         for (position in listOf("start", "center", "end")) {
@@ -267,6 +269,20 @@ class RoomCardPressTest {
                 quickTaps("continue")
                 quickTaps("allow", tag = "allow-bounds")
                 quickTaps("add")
+            },
+        )
+    }
+
+    @Test
+    fun bandAndUndoShareFeedbackWithoutPaintingTheOutsideOfThePill() {
+        inBothThemes(
+            content = {
+                BandKey("House", "Home", "home", { taps += "home" })
+                UndoPill("Undo", { taps += "undo" }, "undo")
+            },
+            check = {
+                quickTaps("home")
+                quickTaps("undo", tag = "undo-pill", unmerged = true)
             },
         )
     }

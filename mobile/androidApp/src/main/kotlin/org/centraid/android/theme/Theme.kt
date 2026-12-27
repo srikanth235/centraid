@@ -27,7 +27,7 @@ import org.centraid.android.kit.LocalReducedMotion
 import androidx.compose.foundation.LocalIndication
 import org.centraid.android.kit.LocalSchemeColors
 import org.centraid.android.kit.Money
-import org.centraid.android.kit.RowHighlight
+import org.centraid.android.kit.PressHighlight
 import org.centraid.android.kit.observeHighTextContrast
 import org.centraid.android.kit.observeReducedMotion
 import org.centraid.android.kit.rememberSchemeColors
@@ -115,7 +115,7 @@ public fun CentraidTheme(
             // so ordinary cards, menus, swipe rows and grouped controls use the same bounds.
             val reduced = LocalReducedMotion.current
             val highlight = remember(tokens, reduced) {
-                RowHighlight(tokens.color("text").copy(alpha = 0.1f), reduced)
+                PressHighlight(tokens.color("text").copy(alpha = 0.1f), reduced)
             }
             CompositionLocalProvider(LocalIndication provides highlight, content = content)
         }
