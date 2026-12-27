@@ -1354,7 +1354,10 @@ private struct PhotoViewerView: View {
                 Text(viewer.title)
                     .kitType(.key)
                     .foregroundStyle(Surface.ink)
-                    .lineLimit(1)
+                    .kitLineLimit()
+                    .minimumScaleFactor(0.7)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 if !viewer.subtitle.isEmpty {
                     Text(viewer.subtitle)
