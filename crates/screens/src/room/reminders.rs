@@ -2911,17 +2911,8 @@ impl RoomScreen for TaskDetailRoom {
                 &words::field_title(EN),
                 MAX_TEXT,
             ));
-            let hint = shared::field_notes_hint(EN);
-            let control =
-                edit.hint(&hint)
-                    .words(b, "description", notes, &words::field_notes(EN), MAX_NOTES);
-            if b.ui.inline.was_empty("description", notes) {
-                let mut fact = blocks::fact(&hint, "", wire::RoomFactKind::Text);
-                fact.edit = Some(control);
-                add_notes = Some(fact);
-            } else {
-                hero = hero.body_edit(control);
-            }
+            (hero, add_notes) =
+                edit.description(b, hero, notes, &words::field_notes(EN), MAX_NOTES);
         } else if !notes.is_empty() {
             hero = hero.line(notes);
         }

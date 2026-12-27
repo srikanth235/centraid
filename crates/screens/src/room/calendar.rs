@@ -3100,6 +3100,14 @@ impl RoomScreen for EventDetailRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        // A change between these reads must leave the page with the earlier revision.
+        let rev_head = match b.run(
+            &entity_reads::REVISION_HEAD,
+            &Args::new().text("id", &self.id),
+        ) {
+            Ok(answer) => answer.rows.into_iter().next(),
+            Err(error) => return event_detail_failed(b, &self.key(), &error.0),
+        };
         let mut event = match b.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
             Ok(ans) => match ans.rows.into_iter().next() {
                 Some(ev) => ev,
@@ -3180,13 +3188,6 @@ impl RoomScreen for EventDetailRoom {
             .iter()
             .map(|att| (att.id.clone(), att.url.clone()))
             .collect();
-        let rev_head = match b.run(
-            &entity_reads::REVISION_HEAD,
-            &Args::new().text("id", &self.id),
-        ) {
-            Ok(answer) => answer.rows.into_iter().next(),
-            Err(error) => return event_detail_failed(b, &self.key(), &error.0),
-        };
         let canceled = event.status == "cancelled";
 
         let starred = event.starred_at.is_some();
@@ -3247,7 +3248,28 @@ impl RoomScreen for EventDetailRoom {
         } else {
             when_text
         };
-        let hero = blocks::hero(&event.title).leading().line(&meta_line);
+        let editable = self.occurrence.is_none()
+            && cal_title.is_some()
+            && b.run(&reads::INLINE_ELIGIBLE, &Args::new().text("id", &self.id))
+                .is_ok_and(|answer| answer.rows.first() == Some(&true));
+        let edit = rev_head
+            .as_ref()
+            .filter(|_| editable)
+            .map(|head| super::inline::Edit::new("event.edit", &self.id, head.seq));
+        let mut hero = blocks::hero(&event.title).leading().line(&meta_line);
+        let mut add_notes = None;
+        let notes = event.description.as_deref().unwrap_or_default();
+        if let Some(edit) = edit {
+            hero = hero.title_edit(edit.line(
+                b,
+                "title",
+                &event.title,
+                &words::field_title(EN),
+                MAX_TEXT,
+            ));
+            (hero, add_notes) =
+                edit.description(b, hero, notes, &words::field_notes(EN), MAX_NOTES);
+        }
         let rule = event.rule.as_deref().filter(|s| !s.is_empty());
 
         let mut facts = Vec::new();
@@ -3273,7 +3295,15 @@ impl RoomScreen for EventDetailRoom {
                 wire::RoomFactKind::Text,
             ));
         }
-        if let Some(loc) = event.location.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(edit) = edit {
+            facts.push(edit.hint(&words::field_location_hint(EN)).optional_line(
+                b,
+                "location",
+                event.location.as_deref(),
+                &words::fact_location(EN),
+                MAX_TEXT,
+            ));
+        } else if let Some(loc) = event.location.as_deref().filter(|s| !s.is_empty()) {
             facts.push(blocks::fact(
                 &words::fact_location(EN),
                 loc,
@@ -3332,7 +3362,25 @@ impl RoomScreen for EventDetailRoom {
             ));
         }
 
+        facts.extend(add_notes);
         let mut content = vec![hero.block(), blocks::inline_facts(facts)];
+        // The event can become an invitation or be linked to a phone calendar
+        // while the member types. Keep the refused draft visible without controls.
+        if edit.is_none()
+            && let Some(name) = b.ui.inline.active_name()
+            && let Some(draft) = b.ui.fields.value(&name).filter(|value| !value.is_empty())
+        {
+            content.push(
+                blocks::section(
+                    &mut b.sel,
+                    "section/unsaved",
+                    &shared::autosave_not_saved(EN),
+                )
+                .block(blocks::prose(draft))
+                .into_block(),
+            );
+        }
+
         let ahead = rule.is_some() || start.get(..10).is_some_and(|day| day >= &*b.door.today());
         if ahead && !canceled && !alerts.is_empty() {
             content.extend(super::notify_words::alert_off(b));
@@ -3341,10 +3389,10 @@ impl RoomScreen for EventDetailRoom {
             content.push(block);
         }
 
-        if let Some(desc) = event.description.as_deref().filter(|s| !s.is_empty()) {
+        if edit.is_none() && !notes.is_empty() {
             content.push(
                 blocks::section(&mut b.sel, "section/notes", &words::section_notes(EN))
-                    .block(blocks::prose(desc))
+                    .block(blocks::prose(notes))
                     .into_block(),
             );
         }

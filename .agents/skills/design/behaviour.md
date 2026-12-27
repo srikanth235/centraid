@@ -30,7 +30,7 @@ A list opens and acts. A page is where you change things. Tap an editable value 
 
 On a saved reminder, tap Due (including “None”), List or Priority. A subtask stays with its parent. Choosing a day keeps the existing time, time zone and alert offsets. If the reminder and phone use different zones, show the reminder’s calendar date, time and zone in both the row and its picker. Today still groups reminders by the phone’s date. Remove date clears the date and its alerts. A repeating reminder opens the full form at Due or Repeat so the schedule can be checked together. A picker changes only the chosen field, with one Undo. Dismissing it or choosing the current value changes nothing. Refuse an edit if the record changed elsewhere.
 
-Draw tappable values darker and bolder than plain facts, without underlines or pencil icons. Announce them as buttons. Keep existing actions for phone numbers, email, addresses and links. Locker keeps its protected form for all fields, including names and tags. Trash stays read-only. Keep writing in Notes and Docs and editing captions in Photos as they are.
+Draw tappable values darker and bolder than plain facts, without underlines or pencil icons. Announce them as buttons. Only the member’s own one-off events with no guests offer inline title, location and notes. Editing a series or invitation uses its existing form. A calendar provided by someone else keeps its original permissions. Keep existing actions for phone numbers, email, addresses and links. Locker keeps its protected form for all fields, including names and tags. Trash stays read-only. Keep writing in Notes and Docs and editing captions in Photos as they are.
 
 #### How a change saves
 

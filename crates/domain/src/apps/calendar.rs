@@ -537,6 +537,21 @@ pub const MOVED_OCCURRENCES: Read<OccurrenceOverride> = read(
     OccurrenceOverride::of,
 );
 
+/// Use the write guard directly so an event's available actions reflect its origin.
+pub const INLINE_ELIGIBLE: Read<bool> = read(
+    ReadDecl {
+        name: "calendar.inline_eligible",
+        shape: Shape::Aggregate,
+        sql: centraid_vault::commands::event::INLINE_ELIGIBLE,
+        params: &[param("id", ParamTy::Id)],
+        reads: &["event", "event_guest"],
+        across: &["entity", "source", "origin", "vault"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
 pub const BY_ID: Read<EventDetail> = read(
     ReadDecl {
         name: "calendar.by_id",
@@ -728,6 +743,7 @@ pub const READS: &[ReadDecl] = &[
     OCCURRENCE_BY_KEY.decl,
     MOVED_OCCURRENCES.decl,
     BY_ID.decl,
+    INLINE_ELIGIBLE.decl,
     ATTACHMENTS.decl,
     GUESTS.decl,
     REMINDERS.decl,

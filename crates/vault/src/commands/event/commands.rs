@@ -182,9 +182,39 @@ fn pre_propose(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(times(ctx, None).err())
 }
 
+/// The page and the write transaction agree even if the calendar starts
+/// following a store without changing this event's revision. The member can
+/// be listed as the organizer of their own event without being a guest.
+pub const INLINE_ELIGIBLE: &str = "SELECT count(*) > 0
+    FROM entity e JOIN event v ON v.id = e.id
+    JOIN entity c ON c.id = e.parent_id
+    WHERE e.id = :id AND e.deleted_at IS NULL AND e.arrived_via IS NULL
+      AND c.kind = 'calendar' AND c.deleted_at IS NULL AND c.arrived_via IS NULL
+      AND v.rule IS NULL AND v.status <> 'cancelled'
+      AND NOT EXISTS (SELECT 1 FROM source WHERE entity_id = e.id)
+      AND NOT EXISTS (SELECT 1 FROM origin WHERE fills = c.id
+                      AND system = 'calendar' AND retired_at IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM event_guest g WHERE g.event_id = e.id
+                      AND (g.organizer = 0 OR g.person_id IS NULL
+                           OR g.person_id IS NOT (SELECT self_id FROM vault WHERE id = 1)))";
+
 fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Err(sentence) = live_event(ctx, "id")? {
         return Ok(Some(sentence));
+    }
+    // A calendar can start following the phone without moving the event's
+    // revision. Verify eligibility inside the same transaction as the edit.
+    if ctx.input.get("inline").is_some() {
+        let eligible: bool = ctx.connection().query_row(
+            INLINE_ELIGIBLE,
+            [crate::id::parse_id_bytes(ctx.required_str("id")?)?],
+            |row| row.get(0),
+        )?;
+        if !eligible {
+            return Ok(Some(
+                "It changed somewhere else since you opened it".to_owned(),
+            ));
+        }
     }
     if ctx.input.get("title").is_some() && ctx.required_str("title")?.trim().is_empty() {
         return Ok(Some("Enter a title for the event.".to_owned()));
@@ -999,7 +1029,10 @@ macro_rules! edit_schema {
     };
 }
 
-const EDIT_SCHEMA: &str = edit_schema!(r#"["id"]"#, "");
+const EDIT_SCHEMA: &str = edit_schema!(
+    r#"["id"]"#,
+    r#""inline": { "type": "boolean", "const": true },"#
+);
 
 const SPLIT_SCHEMA: &str = edit_schema!(
     r#"["id", "original_start"]"#,

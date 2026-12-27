@@ -45,6 +45,7 @@
 //! neither be thrown away nor expanded to the wrong dates.
 
 mod commands;
+pub use commands::INLINE_ELIGIBLE;
 mod follow;
 mod guests;
 mod import_ics;

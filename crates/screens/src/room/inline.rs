@@ -69,6 +69,10 @@ impl Editor {
             .is_some_and(|field| field.phase == Phase::Refused)
     }
 
+    pub(super) fn active_name(&self) -> Option<String> {
+        self.current().map(Field::name)
+    }
+
     pub(super) fn initial_revision(&self) -> Option<i64> {
         self.current().map(|field| field.token)
     }
@@ -144,6 +148,34 @@ impl<'a> Edit<'a> {
         max: usize,
     ) -> wire::RoomInlineText {
         self.control(b, key, value, label, max, Kind::Words)
+    }
+
+    /// A saved description is either under the title or in the last Add notes
+    /// row. Keep its place while typing even if an autosave fills or clears it.
+    pub(super) fn description(
+        self,
+        b: &mut Build<'_>,
+        hero: super::blocks::Hero,
+        notes: &str,
+        label: &str,
+        max: usize,
+    ) -> (super::blocks::Hero, Option<wire::RoomFact>) {
+        let hint = shared::field_notes_hint(EN);
+        let edit = Edit {
+            hint: &hint,
+            ..self
+        };
+        if b.ui.inline.was_empty("description", notes) {
+            (
+                hero,
+                Some(edit.paragraph(b, "description", notes, label, max)),
+            )
+        } else {
+            (
+                hero.body_edit(edit.words(b, "description", notes, label, max)),
+                None,
+            )
+        }
     }
 
     /// A missing value is tappable. The placeholder must never become a draft.
@@ -384,6 +416,9 @@ fn save(ui: &mut Ui, door: &dyn Door, finish: bool) -> Option<Outcome> {
         }
     } else {
         let mut input = json!({"id": field.id, "expected_rev": ui.inline.revision?, (field.key): if value.is_empty() {Value::Null} else {json!(value)}});
+        if field.command == "event.edit" {
+            input["inline"] = json!(true);
+        }
         if field.mentions() {
             input["mentions"] = ui.fields.pins(&name);
         }

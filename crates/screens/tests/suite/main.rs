@@ -13,6 +13,7 @@ mod backup_page;
 mod backup_survives_restart;
 mod calendar_header;
 mod calendar_ics_import;
+mod calendar_inline;
 mod calendar_pages;
 mod calendar_quick_add;
 mod calendar_series;

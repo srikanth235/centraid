@@ -539,6 +539,7 @@ fn every_actions_input_is_its_commands_own_input_type() {
                     (_, "mentions")
                         | ("tag.add" | "tag.remove", "expected_tag")
                         | ("txn.categorize", "expected_unfiled")
+                        | ("event.edit", "inline")
                 ))
                 .collect::<BTreeSet<_>>(),
             "{}: its input has the command's fields",
