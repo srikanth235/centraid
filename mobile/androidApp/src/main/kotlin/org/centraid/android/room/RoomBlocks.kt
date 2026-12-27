@@ -190,7 +190,7 @@ internal fun RoomBlockView(
     bringIntoViewBottomInset: Dp = 0.dp,
 ) {
     when {
-        block.hero != null -> RoomHeroBlock(block.hero!!, onTap, modifier)
+        block.hero != null -> RoomHeroBlock(block.hero!!, onTap, modifier, onChange)
         block.section != null -> RoomSectionBlock(
             block.section!!,
             onTap,
@@ -428,6 +428,7 @@ internal fun RoomHeroBlock(
     hero: RoomHero,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onChange: (RoomChange) -> Unit,
 ) {
     val round = hero.mark?.initials?.round == true
     val checkMarked = hero.mark?.check != null
@@ -460,14 +461,23 @@ internal fun RoomHeroBlock(
                 }
             }
             val titleRung = if (beside && !checkMarked) KitType.Key else KitType.Hero
+            @Composable
+            fun Title(modifier: Modifier = Modifier) {
+                val edit = hero.title_edit
+                if (edit == null) {
+                    KitText(hero.title, titleRung, Surface.ink, modifier.semantics { heading() }, textAlign = lineUp)
+                } else {
+                    RoomInlineEditor(edit, hero.title, titleRung, onTap, onChange, modifier, lineUp, isTitle = true)
+                }
+            }
             if (hero.starred.isEmpty()) {
-                KitText(hero.title, titleRung, Surface.ink, Modifier.semantics { heading() }, textAlign = lineUp)
+                Title()
             } else {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, if (centred) Alignment.CenterHorizontally else Alignment.Start),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    KitText(hero.title, titleRung, Surface.ink, Modifier.weight(1f, fill = false).semantics { heading() }, textAlign = lineUp)
+                    Title(Modifier.weight(1f, fill = false))
                     CentraidIcon(
                         "Star",
                         tint = appAccent().text,
@@ -476,6 +486,9 @@ internal fun RoomHeroBlock(
                         modifier = Modifier.semantics { contentDescription = hero.starred },
                     )
                 }
+            }
+            hero.body_edit?.let { edit ->
+                RoomInlineEditor(edit, edit.field_?.text?.value_.orEmpty(), KitType.Row, onTap, onChange, align = lineUp)
             }
             val heroLines = when {
                 hero.noun.isEmpty() || hero.carded -> hero.lines
@@ -1349,6 +1362,7 @@ internal fun RoomFactsBlock(
     onChange: (RoomChange) -> Unit = {},
 ) {
     val picker = remember { FactDayPickerState() }
+    val editing = LocalInlineEditing.current
     val inset = KitGeometry.CARD_INSET
     Column(
         modifier
@@ -1364,6 +1378,19 @@ internal fun RoomFactsBlock(
     ) {
         facts.facts.forEachIndexed { index, fact ->
             val mono = fact.kind == RoomFactKind.ROOM_FACT_KIND_SECRET || fact.kind == RoomFactKind.ROOM_FACT_KIND_MONO
+            if (fact.edit != null) {
+                RoomInlineEditor(
+                    edit = fact.edit!!,
+                    display = fact.value_,
+                    type = KitType.Action,
+                    onTap = onTap,
+                    onChange = onChange,
+                    inCard = true,
+                    label = fact.label.takeIf { fact.value_.isNotEmpty() }.orEmpty(),
+                )
+                if (index < facts.facts.lastIndex) RoomHairline(startIndent = inset)
+                return@forEachIndexed
+            }
             if (fact.value_.isEmpty() && fact.open_selector_id.isNotEmpty() && fact.moment == null) {
                 KitLink(
                     label = fact.label,
@@ -1386,6 +1413,7 @@ internal fun RoomFactsBlock(
                     .then(
                         if (opens) {
                             Modifier.clickable(role = Role.Button) {
+                                editing?.finish()
                                 if (fact.moment != null) picker.open(fact) else onTap(fact.open_selector_id)
                             }
                                 .testTag(fact.open_selector_id)

@@ -87,6 +87,12 @@ import org.centraid.android.kit.kitBorderedCard
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 
+/** RoomText.max_chars is measured in Unicode scalar values by the core. */
+private fun String.limitCharacters(max: Int): String {
+    if (max <= 0 || length <= max || codePointCount(0, length) <= max) return this
+    return substring(0, offsetByCodePoints(0, max))
+}
+
 internal class RoomTextState(initial: String, initialRev: Long = 0L) {
     var value: String by mutableStateOf(initial)
         private set
@@ -97,7 +103,7 @@ internal class RoomTextState(initial: String, initialRev: Long = 0L) {
     private var lastSentSeq: Long = initialRev
 
     fun onEdit(next: String, maxChars: Int = 0): Pair<String, Long>? {
-        val bounded = if (maxChars > 0 && next.length > maxChars) next.take(maxChars) else next
+        val bounded = next.limitCharacters(maxChars)
         if (bounded == value) return null
         value = bounded
         seq += 1L
@@ -176,6 +182,8 @@ internal fun RoomTextField(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
     bringIntoViewBottomInset: Dp = 0.dp,
+    editingSession: InlineEditing.Session? = null,
+    finish: (() -> Unit)? = null,
 ) {
     val typing = LocalRoomTyping.current
     val controller = rememberRoomText(field.selector_id, text.value_, text.accepted_seq, onChange)
@@ -196,6 +204,13 @@ internal fun RoomTextField(
     val reveal = remember(field.selector_id) { BringIntoViewRequester() }
     var focused by remember(field.selector_id) { mutableStateOf(false) }
     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    if (editingSession != null) {
+        // The IME can consume Back before BackHandler sees it.
+        LaunchedEffect(editingSession, focused, imeBottom) {
+            if (focused && imeBottom > 0) editingSession.sawKeyboard = true
+            if (focused && imeBottom == 0 && editingSession.sawKeyboard) finish?.invoke()
+        }
+    }
     var fieldSize by remember(field.selector_id) { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     val bottomInsetPx = with(LocalDensity.current) { bringIntoViewBottomInset.toPx() }
     LaunchedEffect(focused, field.note, fieldValue.text.isEmpty(), imeBottom, fieldSize, bottomInsetPx) {
@@ -224,7 +239,7 @@ internal fun RoomTextField(
     val plain = LocalFlatFields.current
     val keyboard = LocalSoftwareKeyboardController.current
     val quietNote = field.selector_id == "field/capture_notes"
-    val textRung = if (plain && field.title) KitType.Section else if (quietNote) KitType.Meta else KitType.Row
+    val textRung = editingSession?.type ?: if (plain && field.title) KitType.Section else if (quietNote) KitType.Meta else KitType.Row
     val keyboardOptions = when (text.kind) {
         RoomTextKind.ROOM_TEXT_KIND_EMAIL -> KeyboardOptions(
             keyboardType = KeyboardType.Email,
@@ -247,6 +262,7 @@ internal fun RoomTextField(
         else -> KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
     }.let { options ->
         when {
+            editingSession != null && !multiline -> options.copy(imeAction = ImeAction.Done)
             inlineCapture -> options.copy(imeAction = ImeAction.Next)
             text.submit_selector_id.isNotEmpty() -> options.copy(imeAction = ImeAction.Done)
             plain && !multiline -> options.copy(imeAction = if (LocalLastField.current) ImeAction.Done else ImeAction.Next)
@@ -312,6 +328,7 @@ internal fun RoomTextField(
                 .then(if (unit) Modifier.width(64.dp).clip(RoundedCornerShape(10.dp)).background(Surface.fill) else Modifier.weight(1f))
                 .heightIn(
                     min = when {
+                        editingSession != null -> 48.dp
                         bare -> 32.dp
                         unit -> 36.dp
                         rowMode -> KitGeometry.ROW_MIN
@@ -360,7 +377,7 @@ internal fun RoomTextField(
                 value = fieldValue,
                 onValueChange = { incoming ->
                     val max = text.max_chars
-                    val nextText = if (max > 0 && incoming.text.length > max) incoming.text.take(max) else incoming.text
+                    val nextText = incoming.text.limitCharacters(max)
                     val clamped = if (nextText == incoming.text) incoming else incoming.copy(
                         text = nextText,
                         selection = TextRange(
@@ -369,7 +386,7 @@ internal fun RoomTextField(
                         ),
                     )
                     fieldValue = clamped
-                    controller.onIncoming(clamped, max)?.let { (committed, seq) ->
+                    controller.onIncoming(clamped)?.let { (committed, seq) ->
                         onChange(
                             RoomChange(
                                 selector_id = field.selector_id,
@@ -387,7 +404,11 @@ internal fun RoomTextField(
                 cursorBrush = SolidColor(Surface.ink),
                 keyboardOptions = keyboardOptions,
                 keyboardActions = KeyboardActions(
-                    onDone = if (text.submit_selector_id.isEmpty()) null else ({ submit() }),
+                    onDone = when {
+                        finish != null -> ({ finish() })
+                        text.submit_selector_id.isNotEmpty() -> ({ submit() })
+                        else -> null
+                    },
                     onNext = if (!inlineCapture) null else ({
                         submit()
                         focusRequester.requestFocus()
@@ -397,7 +418,11 @@ internal fun RoomTextField(
                     .fillMaxWidth()
                     .padding(start = inset, end = if (field.info_selector_id.isEmpty()) 0.dp else 48.dp)
                     .focusRequester(focusRequester)
-                    .onFocusChanged { focused = it.isFocused }
+                    .onFocusChanged {
+                        val lost = focused && !it.isFocused
+                        focused = it.isFocused
+                        if (lost) finish?.invoke()
+                    }
                     .testTag("${field.selector_id}-input")
                     .semantics {
                         if (field.label.isNotEmpty()) contentDescription = field.label

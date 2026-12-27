@@ -257,10 +257,12 @@ internal fun RoomView(
     }
     val solidPlates = room.secure || room.kind == RoomKind.ROOM_KIND_CHAT || room.ready?.blocks.orEmpty().any { it.photo_grid != null }
     val canCaptureBackdrop = !solidPlates && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !rememberHighTextContrast()
+    val editing = remember(room.key) { InlineEditing() }
     val hazeState = remember(room.key, canCaptureBackdrop) {
         if (canCaptureBackdrop) HazeState(initialBlurEnabled = true) else null
     }
     CompositionLocalProvider(
+        LocalInlineEditing provides editing,
         LocalContentImageCacheScope provides cacheScope,
         LocalSearchPhotoPaths provides rememberSearchPhotoPaths(room),
         LocalAppAccentId provides room.hue_key,
@@ -286,7 +288,7 @@ internal fun RoomView(
                     room.kind == RoomKind.ROOM_KIND_EDITOR && explicitSaveOf(room.ready?.blocks.orEmpty()) != null
                     ),
             ) {
-                RoomStandardLayout(room, onTap, onChange, onScrolled, onCanvas, modifier)
+                RoomStandardLayout(room, onTap, onChange, onScrolled, onCanvas, modifier.finishOnBlankTap(editing))
             }
         }
     }
@@ -592,7 +594,7 @@ private fun RoomStandardLayout(
                             } else if (block.hero?.carded == true) {
                                 Column(Modifier.padding(horizontal = KitGeometry.GUTTER).padding(bottom = 8.dp).kitCard()) {
                                     CompositionLocalProvider(LocalBlockInCard provides true) {
-                                        RoomHeroBlock(block.hero!!, onTap)
+                                        RoomHeroBlock(block.hero!!, onTap, onChange = onChange)
                                         after?.let { RoomFactsBlock(it, onTap, onChange = onChange) }
                                     }
                                 }
@@ -965,7 +967,7 @@ internal fun RoomSheetBody(
                     if (block.hero?.carded == true) {
                         Column(Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()) {
                             CompositionLocalProvider(LocalBlockInCard provides true) {
-                                RoomHeroBlock(block.hero!!, onTap)
+                                RoomHeroBlock(block.hero!!, onTap, onChange = onChange)
                                 after?.let { RoomFactsBlock(it, onTap, onChange = onChange) }
                             }
                         }

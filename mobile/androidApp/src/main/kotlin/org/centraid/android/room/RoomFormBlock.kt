@@ -1100,14 +1100,15 @@ internal fun RoomAutosave.notSaved(): Boolean = refused ||
     phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_CONFLICT
 
 @Composable
-private fun RoomAutosaveBar(
+internal fun RoomAutosaveBar(
     autosave: RoomAutosave,
     onTap: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val color = if (autosave.notSaved()) StateColor.Red.text else Surface.meta
     if (autosave.label.isEmpty() && autosave.reload_label.isEmpty()) return
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("form-autosave"),
+        modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("form-autosave"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         KitText(autosave.label, KitType.Meta, color, Modifier.weight(1f))
@@ -1116,7 +1117,7 @@ private fun RoomAutosaveBar(
                 label = autosave.reload_label,
                 onClick = { onTap(autosave.reload_selector_id) },
                 dense = true,
-                modifier = Modifier.testTag(autosave.reload_selector_id),
+                modifier = Modifier.heightIn(min = 48.dp).testTag(autosave.reload_selector_id),
             )
         }
     }
