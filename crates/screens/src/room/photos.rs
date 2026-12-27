@@ -348,8 +348,19 @@ fn unconfirmed_hashes(door: &dyn Door, blobs: impl Iterator<Item = [u8; 32]>) ->
 }
 
 struct Originals {
+    is_video: bool,
     still: String,
     motion: Option<String>,
+}
+
+impl From<reads::TrashedPhoto> for Originals {
+    fn from(photo: reads::TrashedPhoto) -> Self {
+        Self {
+            is_video: photo.is_video,
+            still: photo.blob,
+            motion: photo.motion_blob,
+        }
+    }
 }
 
 impl Originals {
@@ -382,6 +393,7 @@ fn unbacked_photos(door: &dyn Door, photos: &[Originals]) -> usize {
 fn unbacked_warning(door: &dyn Door, photos: &[Originals]) -> String {
     match unbacked_photos(door, photos) {
         0 => String::new(),
+        1 if photos.len() == 1 && photos[0].is_video => words::unbacked_up_warning_video(EN),
         1 if photos.len() == 1 => words::unbacked_up_warning_one(EN),
         n => words::unbacked_up_warning_many(EN, n as u64),
     }
@@ -476,6 +488,7 @@ fn originals_of(door: &dyn Door, ids: &[String]) -> Result<Vec<Originals>, Strin
             .next()
             .ok_or_else(|| shared::read_failed(EN))?;
         originals.push(Originals {
+            is_video: photo.form == "video",
             still: photo.blob,
             motion: photo.motion_blob,
         });
@@ -4099,10 +4112,20 @@ impl RoomScreen for DeleteChoice {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let count = self.ids.len() as u64;
-        let title = words::delete_phone_title(EN, count);
-        let warning = match originals_of(b.door, &self.ids) {
+        let originals = originals_of(b.door, &self.ids);
+        let title = match originals.as_deref() {
+            Ok(photos) if photos.iter().all(|photo| photo.is_video) => {
+                words::delete_phone_videos(EN, count)
+            }
+            Ok(photos) if photos.iter().all(|photo| !photo.is_video) => {
+                words::delete_phone_title(EN, count)
+            }
+            _ => words::delete_phone_items(EN, count),
+        };
+        let warning = match originals {
             Ok(photos) => match unbacked_photos(b.door, &photos) {
                 0 => String::new(),
+                1 if photos.len() == 1 && photos[0].is_video => words::unbacked_up_trash_video(EN),
                 1 if photos.len() == 1 => words::unbacked_up_trash_one(EN),
                 n => words::unbacked_up_trash_many(EN, n as u64),
             },
@@ -4462,14 +4485,8 @@ pub(super) fn purge_warning(b: &mut Build<'_>, id: &str) -> String {
         .ok()
         .and_then(|answer| answer.rows.into_iter().next())
         .map_or_else(
-            || words::unbacked_up_warning_one(EN),
-            |photo| {
-                let files = Originals {
-                    still: photo.blob,
-                    motion: photo.motion_blob,
-                };
-                unbacked_warning(b.door, &[files])
-            },
+            || words::unbacked_up_warning_item(EN),
+            |photo| unbacked_warning(b.door, &[photo.into()]),
         )
 }
 
@@ -4487,14 +4504,7 @@ pub(super) fn empty_trash_warning(b: &mut Build<'_>) -> Result<String, super::do
     if answer.next.is_some() {
         return Ok(words::unbacked_up_empty_warning(EN));
     }
-    let photos: Vec<_> = answer
-        .rows
-        .into_iter()
-        .map(|row| Originals {
-            still: row.blob,
-            motion: row.motion_blob,
-        })
-        .collect();
+    let photos: Vec<_> = answer.rows.into_iter().map(Originals::from).collect();
     Ok(unbacked_warning(b.door, &photos))
 }
 

@@ -176,11 +176,16 @@ catalog! {
     plain keep_section_note = ("Photos in these albums stay on this phone.", "Photos in these albums stay on this phone.");
 
     plain unbacked_up_warning_one = ("This photo isn’t backed up yet, so nothing can bring it back.", "This photo isn’t backed up yet, so nothing can bring it back.");
+    plain unbacked_up_warning_video = ("This video isn’t backed up yet, so nothing can bring it back.", "This video isn’t backed up yet, so nothing can bring it back.");
+    plain unbacked_up_warning_item = ("This item isn’t backed up yet, so nothing can bring it back.", "This item isn’t backed up yet, so nothing can bring it back.");
     plain unbacked_up_trash_one = ("This photo isn’t backed up yet. After 30 days in Trash nothing can bring it back.", "This photo isn’t backed up yet. After 30 days in Trash nothing can bring it back.");
-    counted unbacked_up_trash_many = ("1 of these photos isn’t backed up yet. After 30 days in Trash nothing can bring it back.", "{n} of these photos aren’t backed up yet. After 30 days in Trash nothing can bring them back.");
-    counted unbacked_up_warning_many = ("1 of these photos isn’t backed up yet, so nothing can bring it back.", "{n} of these photos aren’t backed up yet, so nothing can bring them back.");
-    plain unbacked_up_empty_warning = ("Some photos in Trash aren’t backed up yet, so nothing can bring them back.", "Some photos in Trash aren’t backed up yet, so nothing can bring them back.");
+    plain unbacked_up_trash_video = ("This video isn’t backed up yet. After 30 days in Trash nothing can bring it back.", "This video isn’t backed up yet. After 30 days in Trash nothing can bring it back.");
+    counted unbacked_up_trash_many = ("1 of these items isn’t backed up yet. After 30 days in Trash nothing can bring it back.", "{n} of these items aren’t backed up yet. After 30 days in Trash nothing can bring them back.");
+    counted unbacked_up_warning_many = ("1 of these items isn’t backed up yet, so nothing can bring it back.", "{n} of these items aren’t backed up yet, so nothing can bring them back.");
+    plain unbacked_up_empty_warning = ("Some items in Trash aren’t backed up yet, so nothing can bring them back.", "Some items in Trash aren’t backed up yet, so nothing can bring them back.");
     counted delete_phone_title = ("Delete this photo?", "Delete {n} photos?");
+    counted delete_phone_videos = ("Delete this video?", "Delete {n} videos?");
+    counted delete_phone_items = ("Delete this item?", "Delete {n} items?");
     plain delete_phone_body = ("It is in this phone’s camera roll too. This phone asks you to confirm before it deletes there.", "It is in this phone’s camera roll too. This phone asks you to confirm before it deletes there.");
     plain delete_phone_both = ("Delete from Centraid and this phone", "Delete from Centraid and this phone");
     plain delete_phone_only = ("Move to Trash in Centraid only", "Move to Trash in Centraid only");

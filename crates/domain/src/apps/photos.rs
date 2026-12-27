@@ -214,6 +214,7 @@ impl RollGone {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrashedPhoto {
+    pub is_video: bool,
     pub id: String,
     pub blob: String,
     pub motion_blob: Option<String>,
@@ -227,6 +228,7 @@ impl TrashedPhoto {
             id: id(row, "id")?,
             blob: blob_hash(row, "blob")?,
             motion_blob: opt_blob_hash(row, "motion_blob")?,
+            is_video: row.get("is_video")?,
             deleted_at: instant(row, "deleted_at")?,
             n: row.get("n")?,
         })
@@ -1122,7 +1124,8 @@ pub const TRASHED_BY_ID: Read<TrashedPhoto> = read(
     ReadDecl {
         name: "photos.trashed_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT entity.id, photo.blob, photo.motion_blob, entity.deleted_at, entity.n
+        sql: "SELECT entity.id, photo.blob, photo.motion_blob, entity.deleted_at, entity.n,
+                     photo.form = 'video' AS is_video
               FROM entity INDEXED BY sqlite_autoindex_entity_1 JOIN photo ON photo.id=entity.id
               WHERE entity.id=:id AND entity.deleted_at IS NOT NULL AND entity.trashed_by IS NULL",
         params: &[param("id", ParamTy::Id)],
@@ -1138,7 +1141,7 @@ pub const TRASH_PHOTOS: Read<TrashedPhoto> = read(
     ReadDecl {
         name: "photos.trash_photos",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, p.blob, p.motion_blob, e.deleted_at, e.n \
+        sql: "SELECT e.id, p.blob, p.motion_blob, e.deleted_at, e.n, p.form = 'video' AS is_video \
               FROM entity e INDEXED BY entity_trashed JOIN photo p ON p.id = e.id \
               WHERE e.deleted_at IS NOT NULL AND e.trashed_by IS NULL AND e.kind = 'photo' \
                 AND (e.deleted_at, e.n) < (:a, :b) \

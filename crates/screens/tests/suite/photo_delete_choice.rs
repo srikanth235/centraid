@@ -128,6 +128,24 @@ fn a_photo_the_camera_roll_holds_asks_before_it_is_deleted() {
 }
 
 #[test]
+fn a_camera_roll_video_is_named_in_the_delete_warning() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "delete-choice-video");
+    let staged = stage_from_library(&handle, "library-video");
+    let created = command(
+        &handle,
+        "photo.add",
+        json!({ "blob": staged.content_hash, "size": staged.byte_size, "media_type": "video/mp4", "form": "video" }),
+        "video",
+    );
+    let viewer = viewer_of(&handle, created["id"].as_str().expect("a video"), true);
+    let asked = last(send(&handle, &viewer, tap("viewer/verb/trash")));
+    let text = rendered(&asked);
+    assert!(text.contains("Delete this video?"), "{text}");
+    assert!(text.contains("This video isn’t backed up yet"), "{text}");
+}
+
+#[test]
 fn a_photo_whose_original_only_the_phone_library_holds_is_sent_from_there() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "send-from-library");

@@ -460,8 +460,15 @@ fn trash_receipts_distinguish_an_untitled_video_from_a_still() {
         let moved = last(send(&handle, &viewer, tap("viewer/verb/trash")));
         assert_eq!(said(&moved), (format!("{noun} moved to trash"), true));
 
+        let warning = format!("This {form} isn’t backed up yet");
+        let trash = open(&handle, "photos/trash");
+        let empty = last(send(&handle, &trash, tap("trash/empty")));
+        assert!(rendered(&empty).contains(&warning), "{}", rendered(&empty));
         let trash = open(&handle, "photos/trash");
         let opened = last(send(&handle, &trash, tap(&format!("trash/{id}"))));
+        let purge = last(send(&handle, &opened, tap("trash/purge")));
+        assert!(rendered(&purge).contains(&warning), "{}", rendered(&purge));
+        let opened = last(send(&handle, &purge, tap("confirm/no")));
         let restored = last(send(&handle, &opened, tap("trash/restore")));
         assert_eq!(said(&restored).0, format!("{noun} restored"));
     }
