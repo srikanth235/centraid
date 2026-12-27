@@ -236,6 +236,7 @@ fn total(went: &[Held]) -> u64 {
 
 fn bare_name(kind: &str) -> String {
     match kind {
+        "video" => crate::strings::photos::kind_video(EN),
         "photo" => words::trash_bare_photo(EN),
         "reading" => words::trash_bare_reading(EN),
         "txn" => words::trash_bare_transaction(EN),
@@ -270,7 +271,7 @@ fn named(
             });
             Named {
                 title: if title.trim().is_empty() {
-                    bare_name(&row.kind)
+                    bare_name(if row.is_video { "video" } else { &row.kind })
                 } else {
                     title
                 },
@@ -302,7 +303,7 @@ fn one(b: &mut Build<'_>, app: &App, id: &str) -> Result<Option<(Trashed, Named)
         )
     });
     let title = if title.trim().is_empty() {
-        bare_name(&row.kind)
+        bare_name(if row.is_video { "video" } else { &row.kind })
     } else {
         title
     };
@@ -547,7 +548,7 @@ fn content(
     let mut content = match row.kind.as_str() {
         "locker_item" => return locker_fields(b, &row.id),
         "thread" => return transcript(b, &row.id, loaded),
-        "photo" => vec![photos::still(b, &row.id, &named.title)],
+        "photo" => vec![photos::still(b, row, &named.title)],
         "document" => first(b.run(&trash_reads::TRASHED_FILE, &id)?)
             .map(|file| docs::still(b, &row.id, &row.title, &file))
             .unwrap_or_default(),
@@ -789,8 +790,18 @@ impl RoomScreen for PurgeQuestion {
                 .ready(vec![blocks::prose(&words::trash_restore_account(EN))])
                 .build();
         }
-        let title = if named.title == bare_name(&row.kind) {
-            fill(&words::trash_purge_title(EN), &[("noun", &noun(&row.kind))])
+        let bare = if row.is_video {
+            row.title.trim().is_empty()
+        } else {
+            named.title == bare_name(&row.kind)
+        };
+        let title = if bare {
+            let item = if row.is_video {
+                words::trash_noun_video(EN)
+            } else {
+                noun(&row.kind)
+            };
+            fill(&words::trash_purge_title(EN), &[("noun", &item)])
         } else {
             fill(&words::trash_purge_named(EN), &[("title", &named.title)])
         };

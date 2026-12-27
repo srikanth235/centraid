@@ -4382,7 +4382,15 @@ fn days_left(door: &dyn super::door::Door, purge_at: &str) -> u64 {
     })
 }
 
-/// A trashed photo in the Trash grid, with the days it has left.
+fn trash_label(row: &centraid_domain::apps::Trashed, title: &str) -> String {
+    if row.is_video && !row.title.trim().is_empty() {
+        format!("{title}. {}", words::kind_video(EN))
+    } else {
+        title.to_owned()
+    }
+}
+
+/// A trashed photo or video in the Trash grid, with the days it has left.
 pub(super) fn trash_tile(
     b: &mut Build<'_>,
     row: &centraid_domain::apps::Trashed,
@@ -4390,19 +4398,24 @@ pub(super) fn trash_tile(
 ) -> wire::RoomPhotoTile {
     let left = days_left(b.door, &row.purge_at);
     let erases = super::said::trash_line(EN, b.door, &row.purge_at);
+    let label = trash_label(row, title);
     wire::RoomPhotoTile {
         selector_id: b.sel.on(
             format!("trash/{}", row.id),
             Handler::Open(format!("{TRASH}/open/{}", row.id)),
         ),
-        kind: wire::RoomPhotoTileKind::Photo as i32,
+        kind: if row.is_video {
+            wire::RoomPhotoTileKind::Video
+        } else {
+            wire::RoomPhotoTileKind::Photo
+        } as i32,
         thumb: Some(wire::RoomThumb {
             r#ref: row.id.clone(),
-            alt: title.to_owned(),
+            alt: label.clone(),
             ..Default::default()
         }),
         badge: fill(&shared::days_count(EN, left), &[("n", &left.to_string())]),
-        a11y_label: format!("{title}. {erases}"),
+        a11y_label: format!("{label}. {erases}"),
         ..Default::default()
     }
 }
@@ -4420,15 +4433,23 @@ pub(super) fn trash_grid(tiles: Vec<wire::RoomPhotoTile>) -> wire::RoomBlock {
     })
 }
 
-/// A photo large, with nothing to do on it.
-pub(super) fn still(b: &mut Build<'_>, id: &str, title: &str) -> wire::RoomBlock {
+/// A read-only preview of a trashed photo or video.
+pub(super) fn still(
+    b: &mut Build<'_>,
+    row: &centraid_domain::apps::Trashed,
+    title: &str,
+) -> wire::RoomBlock {
     blocks::media_block(blocks::media(
         &mut b.sel,
         "trash/photo",
-        wire::RoomMediaKind::Image,
+        if row.is_video {
+            wire::RoomMediaKind::Video
+        } else {
+            wire::RoomMediaKind::Image
+        },
         wire::RoomThumb {
-            r#ref: id.to_owned(),
-            alt: title.to_owned(),
+            r#ref: row.id.clone(),
+            alt: trash_label(row, title),
             ..Default::default()
         },
         Handler::Tag("photo".to_owned()),

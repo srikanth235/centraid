@@ -446,6 +446,94 @@ fn a_search_is_one_grid_that_keeps_the_filter_and_a_swipe_goes_through_what_was_
 }
 
 #[test]
+fn trash_keeps_video_identity_in_the_grid_preview_and_delete_question() {
+    use wire::{RoomMediaKind as Media, RoomPhotoTileKind as Tile};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "trash-media");
+    let still = photo(&handle, "still", TAKEN[0], json!({ "title": "" }));
+    let lagoon = photo(&handle, "Lagoon", TAKEN[1], json!({}));
+    let clip = |key: &str, title: &str| {
+        let input = json!({ "title": title, "form": "video", "media_type": "video/mp4" });
+        photo(&handle, key, TAKEN[2], input)
+    };
+    let plain = clip("clip", "");
+    let waves = clip("Waves", "Waves");
+    let batch = json!({ "ids": [&still, &lagoon, &plain, &waves] });
+    command(&handle, "entity.trash", batch, "trash-media");
+
+    let header = |page: &wire::RoomShown| {
+        let room = page.room.as_ref().expect("room");
+        room.header.as_ref().expect("header").title.clone()
+    };
+    for (id, kind, preview, title, label, question) in [
+        (
+            still,
+            Tile::Photo,
+            Media::Image,
+            "Photo",
+            "Photo",
+            "Delete this photo forever?",
+        ),
+        (
+            lagoon,
+            Tile::Photo,
+            Media::Image,
+            "Lagoon",
+            "Lagoon",
+            "Delete “Lagoon” forever?",
+        ),
+        (
+            plain,
+            Tile::Video,
+            Media::Video,
+            "Video",
+            "Video",
+            "Delete this video forever?",
+        ),
+        (
+            waves,
+            Tile::Video,
+            Media::Video,
+            "Waves",
+            "Waves. Video",
+            "Delete “Waves” forever?",
+        ),
+    ] {
+        let trash = open(&handle, "photos/trash");
+        let selector = format!("trash/{id}");
+        let tile = grids(blocks(&trash))
+            .into_iter()
+            .flat_map(|grid| &grid.sections)
+            .flat_map(|section| &section.tiles)
+            .find(|tile| tile.selector_id == selector)
+            .expect("trash tile");
+        assert_eq!(tile.kind, kind as i32);
+        assert_eq!(tile.thumb.as_ref().expect("thumbnail").alt, label);
+        assert!(
+            tile.a11y_label.starts_with(&format!("{label}. Erases ")),
+            "{}",
+            tile.a11y_label
+        );
+        assert_eq!(tile.badge, "30 days");
+
+        let opened = last(send(&handle, &trash, tap(&selector)));
+        let media = blocks(&opened)
+            .iter()
+            .find_map(|block| match &block.kind {
+                Some(wire::room_block::Kind::Media(media)) => Some(media),
+                _ => None,
+            })
+            .expect("read-only preview");
+        assert_eq!(media.kind, preview as i32);
+        assert_eq!(media.thumb.as_ref().expect("preview").alt, label);
+        assert_eq!(header(&opened), title);
+        let purge = last(send(&handle, &opened, tap("trash/purge")));
+        assert_eq!(header(&purge), question);
+    }
+}
+
+#[test]
 fn a_list_counts_its_videos_apart() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "photo-counts");

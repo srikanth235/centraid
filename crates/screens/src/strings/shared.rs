@@ -225,6 +225,7 @@ catalog! {
     plain trash_noun_place = ("place", "place");
     plain trash_noun_rule = ("rule", "rule");
     plain trash_noun_photo = ("photo", "photo");
+    plain trash_noun_video = ("video", "video");
     plain trash_noun_reading = ("reading", "reading");
     plain origin_line = ("From {label}", "From {label}");
     plain origin_spoken = ("Came from {label}", "Came from {label}");

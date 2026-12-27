@@ -111,6 +111,8 @@ pub struct Trashed {
     pub went: Vec<Held>,
     /// A trashed account cannot be erased while any of its transactions are live.
     pub protected_account: bool,
+    /// Videos share the photo entity kind but need their own name and preview in Trash.
+    pub is_video: bool,
 }
 
 impl Trashed {
@@ -124,6 +126,7 @@ impl Trashed {
             n: row.get("n")?,
             went: went(&row.get::<_, String>("went")?),
             protected_account: row.get("protected_account")?,
+            is_video: row.get("is_video")?,
         })
     }
 }
@@ -207,7 +210,7 @@ macro_rules! trash {
                 shape: $crate::read::Shape::PagedList,
                 sql: concat!(
                     "SELECT t.id, t.kind, ", $title, " AS title, t.deleted_at, t.purge_at, t.n, ",
-                    $protected, " AS protected_account, ",
+                    $protected, " AS protected_account, 0 AS is_video, ",
                     $crate::apps::went_sql!(),
                     " FROM entity t INDEXED BY entity_trashed \
                      WHERE t.deleted_at IS NOT NULL AND t.trashed_by IS NULL AND t.kind IN (",

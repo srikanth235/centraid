@@ -20,13 +20,14 @@ pub const TRASHED: Read<Trashed> = read(
             super::trash_title_sql!(),
             " AS title, t.deleted_at, t.purge_at, t.n, ",
             super::money::protected_account!(),
-            " AS protected_account, ",
+            " AS protected_account, coalesce(p.form = 'video', 0) AS is_video, ",
             went_sql!(),
-            " FROM entity t WHERE t.id = :id AND t.deleted_at IS NOT NULL"
+            " FROM entity t LEFT JOIN photo p ON p.id = t.id \
+              WHERE t.id = :id AND t.deleted_at IS NOT NULL"
         ),
         params: &[param("id", ParamTy::Id)],
         reads: &["entity", "note"],
-        across: &["txn"],
+        across: &["txn", "photo"],
         bound: 1,
         cursor: &[],
     },

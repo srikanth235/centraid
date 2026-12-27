@@ -1182,14 +1182,15 @@ pub const TRASH: Read<Trashed> = read(
         shape: Shape::PagedList,
         sql: concat!(
             "SELECT t.id, t.kind, t.title, t.deleted_at, t.purge_at, t.n, 0 AS protected_account, ",
+            "coalesce(p.form = 'video', 0) AS is_video, ",
             super::went_sql!(),
-            " FROM entity t INDEXED BY entity_trashed \
+            " FROM entity t INDEXED BY entity_trashed LEFT JOIN photo p ON p.id = t.id \
               WHERE t.deleted_at IS NOT NULL AND t.trashed_by IS NULL \
                 AND t.kind IN ('photo', 'album', 'place') AND (t.deleted_at, t.n) > (:a, :b) \
               ORDER BY t.deleted_at, t.n LIMIT :n"
         ),
         params: &[],
-        reads: &["entity"],
+        reads: &["entity", "photo"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[asc_int("deleted_at", "a"), asc_int("n", "b")],
