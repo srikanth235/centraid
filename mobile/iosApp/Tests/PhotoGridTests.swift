@@ -505,6 +505,35 @@ private actor PhotoContentPathTestCore: ScreenCore {
 
 @MainActor
 final class PhotosLibraryTests: XCTestCase {
+    func testWideImportedPhotoWithoutDimensionsFitsTheViewer() throws {
+        AccessibilityTree.turnOn()
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 110)).image { context in
+            UIColor.yellow.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 320, height: 110))
+        }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try XCTUnwrap(image.pngData()).write(to: file)
+        var photoGrid = grid(photos: 1)
+        photoGrid.viewer.current.thumb.ref = file.path
+        photoGrid.viewer.current.aspectMilli = 0
+        photoGrid.viewer.count = 1
+        let callbacks = RoomCallbacks(
+            tap: { _ in }, send: { _, _, _ in }, change: { _, _, _ in }, canvas: { _ in },
+            photoPaths: nil, photoTilePaths: nil, videoSource: nil, documentFile: nil, photoScope: ""
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        defer { window.isHidden = true }
+        let host = UIHostingController(rootView: PhotoGridCanvasView(grid: photoGrid, callbacks: callbacks))
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+        settle()
+        let media = try XCTUnwrap(AccessibilityTree.element("viewer/media", in: host.view))
+        XCTAssertGreaterThan(media.accessibilityFrame.width, 0)
+        XCTAssertLessThanOrEqual(media.accessibilityFrame.width, window.bounds.width + 1)
+    }
+
     func testTheBarIsOverPhotographsOnlyWhileSomeAreUnderIt() throws {
         for (photos, expected) in [(4, false), (120, true)] {
             let state = PhotoScrollState()

@@ -1134,7 +1134,8 @@ private struct PhotoViewerView: View {
                     ContentImage(
                         path: imageLocation.path,
                         assetIdentifier: imageLocation.assetIdentifier,
-                        targetEdge: max(size.width, size.height)
+                        targetEdge: max(size.width, size.height),
+                        fit: true
                     )
                 } else if viewer.hasCurrent {
                     CentraidIconView(iconKey: viewer.current.kind.placeholderIcon, tint: Surface.meta, size: 36)
