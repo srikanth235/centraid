@@ -359,6 +359,16 @@ fn money_with_an_account_and_no_payment_does_not_ask_for_a_statement() {
     assert_eq!(card(&home(&handle), "money").invite, "Nothing spent");
 }
 
+fn first_use_card(page: &wire::RoomShown) -> &wire::RoomEmpty {
+    blocks(page.room.as_ref().expect("room"))
+        .iter()
+        .find_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::Empty(card)) => Some(card),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no first-use card for {}", key_of(page)))
+}
+
 #[test]
 fn an_empty_app_wears_the_icon_of_its_home_card() {
     let dir = tempfile::tempdir().expect("dir");
@@ -371,15 +381,35 @@ fn an_empty_app_wears_the_icon_of_its_home_card() {
     ] {
         let on_home = card(&shown, app).glyph.expect("an icon").icon;
         let page = open(&handle, front, true);
-        let inside = blocks(page.room.as_ref().expect("room"))
-            .iter()
-            .find_map(|block| match &block.kind {
-                Some(wire::room_block::Kind::Empty(empty)) => empty.glyph.clone(),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{app} is not empty"))
-            .icon;
-        assert_eq!(inside, on_home, "{app}");
+        let inside = first_use_card(&page).glyph.as_ref().expect("an icon");
+        assert_eq!(inside.icon, on_home, "{app}");
+    }
+}
+
+#[test]
+fn first_use_cards_open_the_pages_they_offer() {
+    use super::room_support::{passed, unlock_wall};
+
+    for (app, destinations) in [
+        ("notes", &["notes/new"][..]),
+        ("docs", &["docs/add"]),
+        ("money", &["money/import-csv", "money/new"]),
+        ("health", &["health/connect", "health/reading/new"]),
+        ("locker", &["locker/new", "import/locker"]),
+    ] {
+        for (index, destination) in destinations.iter().enumerate() {
+            let dir = tempfile::tempdir().expect("dir");
+            let handle = phone(dir.path(), "first-use");
+            let mut page = open(&handle, app, true);
+            if app == "locker" {
+                page = unlock_wall(&handle, &page, passed());
+            }
+            let card = first_use_card(&page);
+            let action = [&card.action, &card.also][index].as_ref().expect("button");
+            assert!(action.enabled, "{app}: {}", action.label);
+            let opened = first(tap(&handle, page.instance, &action.selector_id));
+            assert_eq!(key_of(&opened), *destination, "{app}: {}", action.label);
+        }
     }
 }
 

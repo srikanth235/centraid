@@ -1300,27 +1300,34 @@ fn a_followed_folder_is_stopped_from_its_page_and_its_grant_is_released() {
 
 #[test]
 fn a_first_open_import_enrols_through_the_one_door_and_asks_once() {
-    let dir = tempfile::tempdir().unwrap();
-    let handle = phone(dir.path());
-    let mut shell = Shell::new(&handle);
-    shell.open("people");
-    shell.tap_id("first/people/action");
-    let asks = shell.pump();
-    assert_eq!(asks.len(), 1, "one tap, one read");
-    assert!(read_of(&asks[0]).ask_permission);
-    assert_eq!(read_of(&asks[0]).system, "contacts");
-    shell.answer(
-        &asks[0],
-        wire::FollowGrant::Refused,
-        serde_json::Value::Null,
-    );
-    shell.pump();
-    shell.open("people");
-    assert!(
-        shell.rendered().contains("Open Settings"),
-        "{}",
-        shell.rendered()
-    );
+    for (app, system) in [
+        ("people", "contacts"),
+        ("photos", "camera_roll"),
+        ("calendar", "calendar"),
+        ("reminders", "reminders"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        shell.open(app);
+        shell.tap_id(&format!("first/{app}/action"));
+        let asks = shell.pump();
+        assert_eq!(asks.len(), 1, "{app}: one tap, one read");
+        assert!(read_of(&asks[0]).ask_permission);
+        assert_eq!(read_of(&asks[0]).system, system);
+        shell.answer(
+            &asks[0],
+            wire::FollowGrant::Refused,
+            serde_json::Value::Null,
+        );
+        shell.pump();
+        shell.open(app);
+        assert!(
+            shell.rendered().contains("Open Settings"),
+            "{}",
+            shell.rendered()
+        );
+    }
 }
 
 #[test]
