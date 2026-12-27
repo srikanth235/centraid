@@ -186,6 +186,20 @@ class RoomInlineEditorTest {
     }
 
     @Test
+    fun anUnsetFactShowsItsFallbackOnlyUntilEditingBegins() {
+        extra.value = RoomFact(label = "Nickname", value_ = "Not set", edit = edit("nickname", ""))
+        show()
+        rule.onNodeWithText("Not set", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("nickname").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("Not set", useUnmergedTree = true).assertDoesNotExist()
+        val input = rule.onNodeWithTag("nickname-input")
+        input.assertIsFocused().assertTextEquals("").performTextInput("Kit")
+        input.performImeAction()
+        assertEquals("Kit", changes.single().text)
+        assertEquals(listOf("nickname/finish"), taps)
+    }
+
+    @Test
     fun factAndTitleShareFocusAndBackFinishesTheActiveField() {
         extra.value = RoomFact(label = "Nickname", value_ = "Kit", edit = edit("nickname", "Kit"))
         show()
