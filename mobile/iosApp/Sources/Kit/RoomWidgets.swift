@@ -402,7 +402,7 @@ private struct RoomWidgetMosaic: View {
             .fill(Surface.line)
             .overlay {
                 if index < mosaic.thumbs.count, let location = paths[mosaic.thumbs[index].ref] {
-                    ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, targetEdge: 180)
+                    ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, videoMediaType: location.videoMediaType, targetEdge: 180)
                 }
             }
             .clipped()

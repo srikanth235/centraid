@@ -327,7 +327,7 @@ struct RoomThumbMark: View {
             .frame(width: size, height: size)
             .overlay {
                 if let location {
-                    ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, targetEdge: size)
+                    ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, videoMediaType: location.videoMediaType, targetEdge: size)
                 } else {
                     CentraidIconView(iconKey: "Image", tint: Surface.meta, size: size * 0.5)
                 }
@@ -2773,7 +2773,7 @@ struct RoomMediaBlock: View {
             ZStack(alignment: .bottomTrailing) {
                 if let location {
                     ContentImage(
-                        path: location.path, assetIdentifier: location.assetIdentifier, fit: true,
+                        path: location.path, assetIdentifier: location.assetIdentifier, videoMediaType: location.videoMediaType, fit: true,
                         placeholderIcon: media.kind.placeholderIcon
                     )
                         .frame(maxWidth: .infinity)
@@ -3306,7 +3306,7 @@ private struct RoomDocCardView: View {
                         if let thumbLocation {
                             ContentImage(
                                 path: thumbLocation.path,
-                                assetIdentifier: thumbLocation.assetIdentifier,
+                                assetIdentifier: thumbLocation.assetIdentifier, videoMediaType: thumbLocation.videoMediaType,
                                 targetEdge: 240,
                                 fit: false
                             )

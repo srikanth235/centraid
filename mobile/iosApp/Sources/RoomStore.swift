@@ -860,9 +860,8 @@ final class RoomStore: ObservableObject {
         topRoom?.instance == instance || sheet?.instance == instance || stage?.instance == instance
     }
 
-    /// What a room draws from its bytes: a photograph, and a document's PDF page.
     nonisolated static func drawsWhole(_ mediaType: String) -> Bool {
-        mediaType.hasPrefix("image/") || mediaType.hasPrefix("application/pdf")
+        mediaType.hasPrefix("image/") || mediaType.hasPrefix("application/pdf") || mediaType.hasPrefix("video/")
     }
 
     nonisolated static func isOpaquePhotoReference(_ value: String) -> Bool {

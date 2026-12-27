@@ -81,6 +81,29 @@ final class ShelfCopyTests: XCTestCase {
         return file
     }
 
+    func testStoredMovieWithoutExtensionGetsACachedPoster() async throws {
+        let source = try await clip(located: false)
+        let stored = folder.appendingPathComponent(String(repeating: "f", count: 64))
+        try FileManager.default.moveItem(at: source, to: stored)
+        try await Self.checkPoster(stored)
+    }
+
+    @MainActor private static func checkPoster(_ stored: URL) async throws {
+        XCTAssertTrue(RoomStore.drawsWhole("video/mp4"))
+        let cache = ImageCache.shared
+        defer { cache.clear() }
+        let first = await cache.videoPoster(at: stored.path, mediaType: "video/quicktime")
+        let poster = try XCTUnwrap(first)
+        XCTAssertEqual(poster.image.size, CGSize(width: 64, height: 64))
+        XCTAssertFalse(poster.duration.isEmpty)
+        let cached = await cache.videoPoster(at: stored.path, mediaType: "video/quicktime")
+        XCTAssertTrue(cached === poster)
+        cache.clear()
+        try Data([1, 2, 3]).write(to: stored)
+        let corrupt = await cache.videoPoster(at: stored.path, mediaType: "video/quicktime")
+        XCTAssertNil(corrupt)
+    }
+
     func testAPhotoLosesItsPlaceAndKeepsItsDay() async throws {
         for (type, mediaType) in [(UTType.jpeg, "image/jpeg"), (.heic, "image/heic"), (.png, "image/png")] {
             let source = try picture(located: true, type)

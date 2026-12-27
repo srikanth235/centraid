@@ -107,7 +107,7 @@ private struct RoomPhotoShelfCard: View {
 
     @ViewBuilder private var face: some View {
         if let location {
-            ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, targetEdge: side ?? 360)
+            ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, videoMediaType: location.videoMediaType, targetEdge: side ?? 360)
         } else {
             CentraidIconView(iconKey: shelf.glyph.icon, tint: AppAccent(shelf.glyph.hueKey).text, size: 28)
         }

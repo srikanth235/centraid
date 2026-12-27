@@ -845,6 +845,7 @@ private struct PhotoTileView: View {
     @Environment(\.appAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var movieClock = ""
     private var tile: Centraid_Core_V1_RoomPhotoTile { item.tile }
 
     private var mark: PickMark { PhotoGridMath.pickMark(selecting: selecting, selected: tile.selected, existing: tile.existing) }
@@ -863,6 +864,8 @@ private struct PhotoTileView: View {
                 ContentImage(
                     path: imageLocation.path,
                     assetIdentifier: imageLocation.assetIdentifier,
+                    videoMediaType: imageLocation.videoMediaType,
+                    onVideoDuration: { movieClock = $0 },
                     targetEdge: item.side
                 )
                     .frame(width: item.side, height: item.side)
@@ -882,8 +885,9 @@ private struct PhotoTileView: View {
         }
         .overlay(alignment: .bottomTrailing) {
             HStack(spacing: 4) {
-                if !tile.durationLabel.isEmpty {
-                    Text(tile.durationLabel)
+                let duration = tile.durationLabel.isEmpty && tile.kind == .video ? movieClock : tile.durationLabel
+                if !duration.isEmpty {
+                    Text(duration)
                         .kitType(.badge)
                         .kitHeld()
                         .kitStrong()
@@ -1140,6 +1144,7 @@ private struct PhotoViewerView: View {
                     ContentImage(
                         path: imageLocation.path,
                         assetIdentifier: imageLocation.assetIdentifier,
+                        videoMediaType: imageLocation.videoMediaType,
                         targetEdge: max(size.width, size.height),
                         fit: true
                     )

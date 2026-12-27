@@ -274,7 +274,7 @@ struct PhotoStrip: View {
             ZStack {
                 Surface.fill
                 if let location {
-                    ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, targetEdge: largeHeight)
+                    ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, videoMediaType: location.videoMediaType, targetEdge: largeHeight)
                 }
             }
             .frame(width: side, height: item.current ? largeHeight : smallHeight)

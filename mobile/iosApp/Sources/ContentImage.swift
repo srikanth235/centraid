@@ -2,6 +2,7 @@ import Observation
 import SwiftUI
 
 #if canImport(UIKit)
+import AVFoundation
 import Photos
 import UIKit
 #endif
@@ -15,6 +16,8 @@ struct PhotoContentLocation: Equatable, Sendable {
 struct ContentImage: View {
     var path: String? = nil
     var assetIdentifier: String? = nil
+    var videoMediaType: String?
+    var onVideoDuration: ((String) -> Void)?
     var targetEdge: CGFloat = 768
     /// Fitted whole, for a document's page at the head of its page; filled and clipped otherwise.
     var fit = false
@@ -25,6 +28,7 @@ struct ContentImage: View {
     private struct Source: Equatable {
         let path: String?
         let asset: String?
+        let videoMediaType: String?
         let edge: CGFloat
         let generation: Int
     }
@@ -36,7 +40,7 @@ struct ContentImage: View {
     var body: some View {
         #if canImport(UIKit)
         let source = scenePhase == .active ? Source(
-            path: path, asset: assetIdentifier,
+            path: path, asset: assetIdentifier, videoMediaType: videoMediaType,
             edge: assetIdentifier == nil ? 0 : (targetEdge * displayScale).rounded(.up),
             generation: ImageCache.shared.generation
         ) : nil
@@ -66,7 +70,14 @@ struct ContentImage: View {
             }
             guard !Task.isCancelled, source.generation == ImageCache.shared.generation else { return }
             if image == nil, let path = source.path {
-                image = await ImageCache.shared.image(at: path)
+                if let type = source.videoMediaType, source.asset == nil {
+                    let poster = await ImageCache.shared.videoPoster(at: path, mediaType: type)
+                    guard !Task.isCancelled, source.generation == ImageCache.shared.generation else { return }
+                    image = poster?.image
+                    onVideoDuration?(poster?.duration ?? "")
+                } else {
+                    image = await ImageCache.shared.image(at: path)
+                }
             }
             guard !Task.isCancelled, source.generation == ImageCache.shared.generation, let image else { return }
             loaded = (source, image)
@@ -95,6 +106,7 @@ final class ImageCache: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     private let cache = NSCache<NSString, UIImage>()
+    private let posters = NSCache<NSString, VideoPoster>()
     private let files = DispatchQueue(label: "org.centraid.image-files", qos: .userInitiated)
     private let assets = PhotoAssetLookup<PHAsset>.library()
     @ObservationIgnored private var photoKit: PhotoKitStartup = .idle
@@ -106,8 +118,43 @@ final class ImageCache: NSObject, PHPhotoLibraryChangeObserver {
         super.init()
         // `NSCache` drops decoded pictures under memory pressure; count and cost
         // limits keep a scroll's working set bounded before that point.
+        posters.countLimit = 24
+        posters.totalCostLimit = 8 * 1_024 * 1_024
         cache.countLimit = 100
         cache.totalCostLimit = 32 * 1_024 * 1_024
+    }
+
+    final class VideoPoster: Sendable {
+        let image: UIImage
+        let duration: String
+
+        private init(image: UIImage, duration: String) {
+            self.image = image
+            self.duration = duration
+        }
+
+        nonisolated static func load(path: String, mediaType: String) async -> VideoPoster? {
+            let asset = AVURLAsset(url: URL(fileURLWithPath: path), options: [AVURLAssetOverrideMIMETypeKey: mediaType])
+            let reader = AVAssetImageGenerator(asset: asset)
+            reader.maximumSize = CGSize(width: 360, height: 360)
+            reader.appliesPreferredTrackTransform = true
+            guard !Task.isCancelled, let frame = try? await reader.image(at: .zero), !Task.isCancelled else { return nil }
+            let seconds = (try? await asset.load(.duration))?.seconds ?? 0
+            let clock = seconds.isFinite && seconds > 0 && seconds < Double(Int64.max)
+                ? MediaClock.of(seconds: seconds.rounded()) : ""
+            return VideoPoster(image: UIImage(cgImage: frame.image), duration: clock)
+        }
+    }
+
+    func videoPoster(at path: String, mediaType: String) async -> VideoPoster? {
+        guard !Task.isCancelled else { return nil }
+        hasContents = true
+        if let cached = posters.object(forKey: path as NSString) { return cached }
+        let started = generation
+        guard let poster = await VideoPoster.load(path: path, mediaType: mediaType),
+              !Task.isCancelled, started == generation else { return nil }
+        posters.setObject(poster, forKey: path as NSString, cost: Self.cost(of: poster.image))
+        return poster
     }
 
     func image(at path: String) async -> UIImage? {
@@ -146,6 +193,7 @@ final class ImageCache: NSObject, PHPhotoLibraryChangeObserver {
         generation &+= 1
         if case .starting(let first) = photoKit { first.cancel() }
         assets.clear()
+        posters.removeAllObjects()
         cache.removeAllObjects()
     }
 
