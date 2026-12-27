@@ -21,6 +21,7 @@ import org.centraid.android.kit.OutlineButton
 import androidx.compose.ui.graphics.compositeOver
 import org.centraid.android.kit.RowLift
 import org.centraid.android.kit.LocalRowGround
+import org.centraid.android.kit.LocalRowHighlight
 import org.centraid.android.kit.LocalAppAccentId
 import org.centraid.android.kit.SheetRoom
 import androidx.compose.foundation.background
@@ -939,7 +940,12 @@ internal fun RoomRowBlock(
                 .background(if (row.picking && row.selected) Surface.fill else Color.Transparent)
                 .then(
                     if (rowTap == null) Modifier else Modifier
-                        .clickable(role = Role.Button, onClick = rowTap)
+                        .clickable(
+                            interactionSource = null,
+                            indication = LocalRowHighlight.current,
+                            role = Role.Button,
+                            onClick = rowTap,
+                        )
                         .testTag(row.selector_id),
                 )
                 .padding(start = if (row.indent) 28.dp else 0.dp),
@@ -1679,7 +1685,7 @@ internal fun RoomChoiceBlock(
                                 .fillMaxWidth()
                                 .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
                                 .heightIn(min = LABELLED_FIELD_MIN)
-                                .clickable { expanded = true }
+                                .clickable(interactionSource = null, indication = LocalRowHighlight.current) { expanded = true }
                                 .padding(horizontal = if (LocalFlatFields.current) 0.dp else KitGeometry.CARD_INSET, vertical = if (LocalFlatFields.current) 0.dp else 10.dp)
                                 .semantics { role = Role.Button },
                             verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
@@ -1701,7 +1707,7 @@ internal fun RoomChoiceBlock(
                                 .fillMaxWidth()
                                 .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
                                 .heightIn(min = KitGeometry.ROW_MIN)
-                                .clickable { expanded = true }
+                                .clickable(interactionSource = null, indication = LocalRowHighlight.current) { expanded = true }
                                 .padding(horizontal = if (LocalFlatFields.current) 0.dp else KitGeometry.CARD_INSET, vertical = if (choice.mark == null) 10.dp else 6.dp)
                                 .semantics { role = Role.Button },
                             verticalAlignment = Alignment.CenterVertically,

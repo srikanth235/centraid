@@ -2,22 +2,13 @@ package org.centraid.android.room
 
 import android.view.View
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.IndicationNodeFactory
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.positionOnScreen
-import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -46,7 +37,8 @@ import centraid.core.v1.RoomMenuSection
 import centraid.core.v1.RoomOption
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomToggle
-import kotlinx.coroutines.launch
+import org.centraid.android.kit.LocalRowHighlight
+import org.centraid.android.kit.RowHighlight
 import org.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -71,27 +63,38 @@ class RoomRowPressTest {
         chevron = true,
     )
 
-    private data object PressInk : IndicationNodeFactory {
-        override fun create(interactionSource: InteractionSource): Modifier.Node = object : Modifier.Node(), DrawModifierNode {
-            private var pressed by mutableStateOf(false)
-
-            override fun onAttach() {
-                coroutineScope.launch {
-                    interactionSource.interactions.collect {
-                        when (it) {
-                            is PressInteraction.Press -> pressed = true
-                            is PressInteraction.Cancel, is PressInteraction.Release -> pressed = false
-                            else -> Unit
-                        }
-                    }
-                }
-            }
-
-            override fun ContentDrawScope.draw() {
-                drawContent()
-                if (pressed) drawRect(Color.Magenta)
+    @Test
+    fun quickInboxTapsTintBothEdgesAndTheMarkOnTheFirstFrame() {
+        lateinit var view: View
+        val inbox = apps.copy(
+            selector_id = "list/inbox",
+            title = "Inbox",
+            mark = RoomMark(glyph = RoomGlyph(icon = "Inbox", hue_key = "graphite")),
+            trailing = "1",
+        )
+        rule.setContent {
+            view = LocalView.current
+            CentraidTheme(dark = false) {
+                GroupedRow(true, false) { RoomRowBlock(inbox, taps::add, hairline = false) }
             }
         }
+        val key = rule.onNodeWithTag(inbox.selector_id)
+        val bounds = key.fetchSemanticsNode().boundsInRoot
+        val idle = rule.runOnIdle { view.drawToBitmap() }
+        rule.mainClock.autoAdvance = false
+        for (side in listOf(0.1f, 0.9f)) {
+            key.performTouchInput { click(Offset(width * side, centerY)) }
+            rule.mainClock.advanceTimeByFrame()
+            val down = rule.runOnIdle { view.drawToBitmap() }
+            val y = bounds.center.y.toInt()
+            for (x in listOf(4, 44, bounds.center.x.toInt(), bounds.right.toInt() - 4)) {
+                assertNotEquals("inbox at x=$x", idle.getPixel(x, y), down.getPixel(x, y))
+            }
+            rule.mainClock.advanceTimeBy(200)
+            val up = rule.runOnIdle { view.drawToBitmap() }
+            assertEquals(idle.getPixel(4, y), up.getPixel(4, y))
+        }
+        assertEquals(List(2) { inbox.selector_id }, taps)
     }
 
     @Test
@@ -108,7 +111,7 @@ class RoomRowPressTest {
         rule.setContent {
             view = LocalView.current
             CentraidTheme(dark = false) {
-                CompositionLocalProvider(LocalIndication provides PressInk) {
+                CompositionLocalProvider(LocalRowHighlight provides RowHighlight(Color.Magenta)) {
                     Column {
                         GroupedRow(true, true, Modifier.testTag("apps-card")) {
                             RoomRowBlock(apps, taps::add, hairline = false)

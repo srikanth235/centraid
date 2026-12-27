@@ -221,6 +221,8 @@ public fun KitSwipeRow(
                 .then(
                     if (lift == null) {
                         Modifier.combinedClickable(
+                            interactionSource = null,
+                            indication = LocalRowHighlight.current,
                             onClick = {
                                 if (offset.value != 0f) offset.settleTo(0f, settle) else onTap?.invoke()
                             },
@@ -228,7 +230,7 @@ public fun KitSwipeRow(
                         )
                     } else {
                         Modifier
-                            .clickable {
+                            .clickable(interactionSource = null, indication = LocalRowHighlight.current) {
                                 if (offset.value != 0f) offset.settleTo(0f, settle) else onTap?.invoke()
                             }
                             .pointerInput(lift) {
