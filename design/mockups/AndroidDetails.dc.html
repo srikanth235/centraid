@@ -9,14 +9,61 @@
 <x-dc>
 <helmet>
 <link rel="stylesheet" href="./tokens.css">
-<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
 <style>
-body{margin:0}
-button{font:inherit;color:inherit}
+body { margin: 0; }
+button, a { color: inherit; font: inherit; text-decoration: none; }
+button { background: none; border: 0; padding: 0; text-align: start; cursor: pointer; }
+button, a, [role="textbox"] { min-height: var(--tap); box-sizing: border-box; }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--text-ink); outline-offset: 2px; }
+h1, h2, h3, p { margin: 0; }
+strong, h1, h2, h3, .title, .action { font-weight: 600; }
+.page { padding-bottom: 20px; }
+.hero { display: flex; align-items: center; gap: 4px; margin: 10px 16px 0; }
+.check { display: grid; place-items: center; width: var(--tap); flex: none; }
+.ring { width: 22px; height: 22px; box-sizing: border-box; border-radius: 50%; border: 1.6px solid var(--app-reminders); }
+.title { flex: 1; min-width: 0; font-size: 26px; line-height: 1.2; }
+.title button { width: 100%; }
+.title[role="textbox"] { display: flex; align-items: center; }
+.notes { display: flex; align-items: center; margin-inline: calc(20px + var(--tap)) 20px; font-size: 15px; line-height: 1.4; }
+.facts { margin: 12px 16px 0; border-radius: var(--card); background: var(--surface-card); }
+.fact { display: flex; align-items: center; gap: 12px; padding: 0 14px; box-sizing: border-box; min-height: var(--tap); width: 100%; font-size: 16px; }
+.fact + .fact { border-top: 1px solid var(--surface-line); }
+.fact > :last-child { margin-inline-start: auto; text-align: end; font-size: 15px; }
+.fact > span:last-child { color: var(--text-meta); }
+.fact strong, .action { color: var(--text-ink); }
+.add { font-weight: 600; }
+.states { border-top: 1px solid var(--surface-border); padding: 20px 0 24px; }
+.states h2, .states h3, .states p { padding-inline: 20px; }
+.states h2 { font-size: 22px; line-height: 1.2; }
+.states h3 { font-size: 17px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--surface-border); }
+.states p { font-size: 14px; line-height: 1.4; color: var(--text-body); margin-top: 6px; }
+.caption { margin: 14px 20px 0; font-size: 13px; font-weight: 600; color: var(--text-meta); }
+.picker { margin: 12px 16px 0; padding: 12px; background: var(--surface-card); border-radius: var(--card); }
+.picker-head, .month { display: flex; align-items: center; gap: 8px; }
+.picker-head { justify-content: space-between; padding-inline: 6px; min-height: var(--tap); font-size: 17px; }
+.picker-head span { color: var(--text-meta); font-size: 15px; }
+.month { justify-content: space-between; border-top: 1px solid var(--surface-line); }
+.month button, .day { display: grid; place-items: center; min-width: var(--tap); }
+.calendar { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); text-align: center; font-size: 16px; }
+.calendar > span { color: var(--text-meta); font-size: 13px; line-height: 28px; }
+.day span { display: grid; place-items: center; width: 34px; height: 34px; }
+.day[aria-pressed="true"] span { background: var(--text-ink); color: var(--surface-card); border-radius: 50%; font-weight: 600; }
+.clear { width: 100%; padding-inline: 6px; font-weight: 600; font-size: 15px; border-top: 1px solid var(--surface-line); }
+.outcome { position: relative; margin-top: 12px; }
+.outcome [role="status"] { bottom: 0 !important; }
+.outcome button { min-width: var(--tap); }
+.outcome.problem [role="status"], .undo [role="status"] > div { box-shadow: none !important; }
+.undo { height: calc(var(--tap) + 8px); }
+.undo [role="status"] > div { min-height: calc(var(--tap) + 8px); border-radius: 28px !important; }
+.undo button { border-radius: 24px !important; }
+.problem { height: calc(var(--tap) + 14px); }
+.cursor { display: inline-block; height: 1.1em; margin-inline-start: 1px; vertical-align: -0.16em; width: 2px; background: var(--text-ink); }
+.saved { color: var(--text-meta); font-size: 13px; margin: 4px 20px 0; margin-inline-start: calc(20px + var(--tap)); }
 </style>
 </helmet>
-<div style="width: 412px; height: 915px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: 'Roboto Flex', Roboto, system-ui, sans-serif; color: var(--text-ink);">
-<div style="height: 40px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 500; color: var(--text-ink);">
+<main style="width: 412px; min-height: 915px; box-sizing: border-box; position: relative; background: var(--surface-page); font-family: var(--font-sans); color: var(--text-ink); --tap: 48px; --card: 20px;">
+<section class="page" aria-label="Reminder details">
+  <div style="height: 40px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 500; color: var(--text-ink);">
     <span>9:30</span>
     <span style="display: flex; align-items: center; gap: 6px;">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="var(--text-ink)" aria-hidden="true"><path d="M12 20l-10-12a16 16 0 0120 0z"></path></svg>
@@ -25,8 +72,119 @@ button{font:inherit;color:inherit}
     </span>
   </div>
 
-  <div style="display: flex; align-items: center; gap: 4px; height: 56px; padding: 0 8px 0 4px;"><button aria-label="Back to Reminders" style="width: 48px; height: 48px; border-radius: 24px; border: none; background: none; display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></button><span style="flex-grow: 1;"></span><a href="TaskEditor.dc.html" style="height: 48px; padding: 0 16px; display: flex; align-items: center; color: var(--text-ink); text-decoration: none; font-size: 14px; font-weight: 600;">Edit</a><button aria-label="More" style="width: 48px; height: 48px; border: none; background: none; display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="var(--text-ink)" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg></button></div><div style="display: flex; align-items: center; gap: 4px; margin: 10px 16px 0;"><button aria-label="Mark done" style="width: 44px; height: 44px; border: none; background: none; display: flex; align-items: center; justify-content: center;"><span aria-hidden="true" style="width: 22px; height: 22px; box-sizing: border-box; border-radius: 11px; border: 1.6px solid var(--app-reminders); flex-shrink: 0;"></span></button><h1 style="margin: 0; flex: 1; font-size: 26px; font-weight: 600; line-height: 1.2;">Pay electricity bill</h1><svg width="18" height="18" viewBox="0 0 24 24" fill="var(--list-mustard)" aria-label="Starred"><path d="M12 3l2.7 5.5 6 .9-4.35 4.25 1.05 6L12 17.8 6.6 20.65l1.05-6L3.3 9.4l6-.9z"></path></svg></div><div style="margin: 2px 20px 0 64px; font-size: 14px; color: var(--text-meta);">Account ends 4411. Due the 3rd each month.</div><div style="margin: 12px 16px 0; background: var(--surface-card); border-radius: 20px; "><div style="display: flex; width: 100%; box-sizing: border-box; align-items: center; gap: 12px; min-height: 44px; padding: 0 14px; border: none; background: none; text-align: left; text-decoration: none; color: var(--text-ink); border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px; color: var(--text-ink);">Due</span><span style="font-size: 15px; color: var(--state-red); text-align: right;">Yesterday · 09:00</span></div><div style="display: flex; width: 100%; box-sizing: border-box; align-items: center; gap: 12px; min-height: 44px; padding: 0 14px; border: none; background: none; text-align: left; text-decoration: none; color: var(--text-ink); border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px; color: var(--text-ink);">Repeat</span><span style="font-size: 15px; color: var(--text-meta); text-align: right;">Monthly, on the 3rd</span></div><div style="display: flex; width: 100%; box-sizing: border-box; align-items: center; gap: 12px; min-height: 44px; padding: 0 14px; border: none; background: none; text-align: left; text-decoration: none; color: var(--text-ink); border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px; color: var(--text-ink);">Alert</span><span style="font-size: 15px; color: var(--text-meta); text-align: right;">1 day before</span></div><div style="display: flex; width: 100%; box-sizing: border-box; align-items: center; gap: 12px; min-height: 44px; padding: 0 14px; border: none; background: none; text-align: left; text-decoration: none; color: var(--text-ink); border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px; color: var(--text-ink);">List</span><span style="font-size: 15px; color: var(--text-meta); text-align: right;">Home</span></div><div style="display: flex; width: 100%; box-sizing: border-box; align-items: center; gap: 12px; min-height: 44px; padding: 0 14px; border: none; background: none; text-align: left; text-decoration: none; color: var(--text-ink); border-bottom: 1px solid var(--surface-line);"><span style="flex-grow: 1; font-size: 16px; color: var(--text-ink);">Priority</span><span style="font-size: 15px; color: var(--text-meta); text-align: right;">Medium</span></div><div style="display: flex; width: 100%; box-sizing: border-box; align-items: center; gap: 12px; min-height: 44px; padding: 0 14px; border: none; background: none; text-align: left; text-decoration: none; color: var(--text-ink); "><span style="flex-grow: 1; font-size: 16px; color: var(--text-ink);">Tags</span><span style="font-size: 15px; color: var(--text-meta); text-align: right;">bills</span></div></div><div style="display: flex; align-items: baseline; justify-content: space-between; margin: 14px 16px 6px; padding: 0 14px; font-size: 15px; font-weight: 600; color: var(--text-meta);"><span>Subtasks</span></div><div style="margin: 0px 16px 0; background: var(--surface-card); border-radius: 20px; "><div style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; "><span aria-hidden="true" style="width: 22px; height: 22px; box-sizing: border-box; border-radius: 11px; border: 1.6px solid var(--app-reminders); flex-shrink: 0;"></span><span style="flex-grow: 1; font-size: 16px;">Find the account number</span></div></div><div style="display: flex; align-items: baseline; justify-content: space-between; margin: 14px 16px 6px; padding: 0 14px; font-size: 15px; font-weight: 600; color: var(--text-meta);"><span>Attachments</span></div><div style="margin: 0px 16px 0; background: var(--surface-card); border-radius: 20px; "><div style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; "><span style="width: 30px; height: 30px; border-radius: 8px; background: var(--list-blue); display: flex; align-items: center; justify-content: center; flex-shrink: 0;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M3 16l5-5 5 5 3-3 5 5"></path></svg></span><span style="flex-grow: 1; font-size: 16px;">Meter photo</span><span style="font-size: 13px; color: var(--text-meta);">Photo</span></div><div style="display: flex; align-items: center; gap: 12px; min-height: 48px; box-sizing: border-box; padding: 0 14px; border-top: 1px solid var(--surface-line);"><span aria-hidden="true" style="flex: none; width: 30px; display: inline-flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></span><span style="flex: 1; font-size: 16px;">Add attachment</span></div></div><div style="display: flex; align-items: baseline; justify-content: space-between; margin: 14px 16px 6px; padding: 0 14px; font-size: 15px; font-weight: 600; color: var(--text-meta);"><span>Linked</span></div><div style="margin: 0px 16px 0; background: var(--surface-card); border-radius: 20px; "><div style="display:flex;align-items:center;gap:12px;min-height:56px;box-sizing:border-box;padding:8px 6px 8px 14px;"><span aria-hidden="true" style="flex:none;width:32px;height:32px;border-radius:10px;background:var(--app-docs-fill);display:inline-flex;align-items:center;justify-content:center;"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h7l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"></path><path d="M13 3v5h5"></path></svg></span><span style="flex:1;min-width:0;"><span style="display:block;font-size:16px;">October bill</span></span><button aria-label="Remove link to October bill" style="flex:none;width:44px;height:44px;border:0;background:none;display:flex;align-items:center;justify-content:center;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div aria-hidden="true" style="height:1px;margin-left:58px;background:var(--surface-line);"></div><div style="display:flex;align-items:center;gap:12px;min-height:48px;box-sizing:border-box;padding:0 14px;"><span aria-hidden="true" style="flex:none;width:32px;display:inline-flex;align-items:center;justify-content:center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></span><span style="flex:1;font-size:16px;">Link to…</span></div></div><div style="margin: 12px 16px 0; background: var(--surface-card); border-radius: 20px; "><a href="VersionsTask.dc.html" style="display: flex; width: 100%; box-sizing: border-box; align-items: center; gap: 12px; min-height: 44px; padding: 0 14px; border: none; background: none; text-align: left; text-decoration: none; color: var(--text-ink); "><span style="flex-grow: 1; font-size: 16px; color: var(--text-ink);">History</span><span style="font-size: 15px; color: var(--text-meta); text-align: right;">3</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></a></div>
-</div>
+  <div style="display: flex; align-items: center; gap: 4px; height: 56px; padding: 0 8px 0 4px;"><button aria-label="Back to Reminders" style="width: 48px; height: 48px; border-radius: 24px; border: none; background: none; display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></button><span style="flex-grow: 1;"></span><a href="TaskEditor.dc.html" style="height: 48px; padding: 0 16px; display: flex; align-items: center; color: var(--text-ink); text-decoration: none; font-size: 14px; font-weight: 600;">Edit</a><button aria-label="More" style="width: 48px; height: 48px; border: none; background: none; display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="var(--text-ink)" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg></button></div>
+  <div class="hero">
+    <button class="check" aria-label="Mark done"><span class="ring" aria-hidden="true"></span></button>
+    <h1 class="title"><button aria-controls="editing-title">Pay electricity bill</button></h1>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="var(--list-mustard)" aria-label="Starred"><path d="M12 3l2.7 5.5 6 .9-4.35 4.25 1.05 6L12 17.8 6.6 20.65l1.05-6L3.3 9.4l6-.9z"></path></svg>
+  </div>
+  <button class="notes action" aria-controls="editing-notes">Account ends 4411.</button>
+  <div class="facts">
+    <button class="fact" aria-haspopup="dialog" aria-controls="date-picker"><span>Due</span><strong>Tue, 3 Nov · 09:00</strong></button>
+    <a class="fact" href="TaskEditor.dc.html"><span>Repeat</span><strong>Never</strong></a>
+    <div class="fact"><span>Alert</span><span>1 day before</span></div>
+    <button class="fact" aria-haspopup="dialog"><span>List</span><strong>Home</strong></button>
+    <button class="fact" aria-haspopup="dialog"><span>Priority</span><strong>Medium</strong></button>
+    <div class="fact"><span>Tags</span><span>bills</span></div>
+  </div>
+  <div style="display: flex; align-items: baseline; justify-content: space-between; margin: 10px 16px 4px; padding: 0 14px; font-size: 15px; font-weight: 600; color: var(--text-meta);"><span>Subtasks</span></div><div style="margin: 0px 16px 0; background: var(--surface-card); border-radius: 20px; "><div style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; "><span aria-hidden="true" style="width: 22px; height: 22px; box-sizing: border-box; border-radius: 11px; border: 1.6px solid var(--app-reminders); flex-shrink: 0;"></span><span style="flex-grow: 1; font-size: 16px;">Find the account number</span></div></div>
+  <div style="display: flex; align-items: baseline; justify-content: space-between; margin: 10px 16px 4px; padding: 0 14px; font-size: 15px; font-weight: 600; color: var(--text-meta);"><span>Attachments</span></div><div style="margin: 0px 16px 0; background: var(--surface-card); border-radius: 20px; "><div style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; "><span style="width: 30px; height: 30px; border-radius: 8px; background: var(--list-blue); display: flex; align-items: center; justify-content: center; flex-shrink: 0;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M3 16l5-5 5 5 3-3 5 5"></path></svg></span><span style="flex-grow: 1; font-size: 16px;">Meter photo</span><span style="font-size: 13px; color: var(--text-meta);">Photo</span></div><div style="display: flex; align-items: center; gap: 12px; min-height: 48px; box-sizing: border-box; padding: 0 14px; border-top: 1px solid var(--surface-line);"><span aria-hidden="true" style="flex: none; width: 30px; display: inline-flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></span><span style="flex: 1; font-size: 16px;">Add attachment</span></div></div>
+  <div style="display: flex; align-items: baseline; justify-content: space-between; margin: 10px 16px 4px; padding: 0 14px; font-size: 15px; font-weight: 600; color: var(--text-meta);"><span>Linked</span></div><div style="margin: 0px 16px 0; background: var(--surface-card); border-radius: 20px; "><div style="display:flex;align-items:center;gap:12px;min-height:56px;box-sizing:border-box;padding:8px 6px 8px 14px;"><span aria-hidden="true" style="flex:none;width:32px;height:32px;border-radius:10px;background:var(--app-docs-fill);display:inline-flex;align-items:center;justify-content:center;"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h7l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"></path><path d="M13 3v5h5"></path></svg></span><span style="flex:1;min-width:0;"><span style="display:block;font-size:16px;">October bill</span></span><button aria-label="Remove link to October bill" style="flex:none;width:48px;height:48px;border:0;background:none;display:flex;align-items:center;justify-content:center;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><div aria-hidden="true" style="height:1px;margin-left:58px;background:var(--surface-line);"></div><div style="display:flex;align-items:center;gap:12px;min-height:48px;box-sizing:border-box;padding:0 14px;"><span aria-hidden="true" style="flex:none;width:32px;display:inline-flex;align-items:center;justify-content:center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></span><span style="flex:1;font-size:16px;">Link to…</span></div></div><div style="margin: 12px 16px 0; background: var(--surface-card); border-radius: 20px; "><a href="VersionsTask.dc.html" style="display: flex; width: 100%; box-sizing: border-box; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; border: none; background: none; text-align: left; text-decoration: none; color: var(--text-ink); "><span style="flex-grow: 1; font-size: 16px; color: var(--text-ink);">History</span><span style="font-size: 15px; color: var(--text-meta); text-align: right;">3</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></a></div>
+</section>
+<section class="states" aria-label="Examples of changes on the reminder page">
+  <h2>Editing a reminder (target)</h2>
+  <p>Tap a bold value to change it. Edit opens the full form.</p>
+  <h3>Choosing a date</h3>
+  <p>Choose a day or close the picker to keep 3 November.</p>
+  <div class="picker" id="date-picker" role="dialog" aria-label="Due date">
+    <div class="picker-head"><strong>Due date</strong><span>Tue, 3 Nov · 09:00</span></div>
+    <div class="month"><button aria-label="Previous month"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></button><strong>November 2026</strong><button aria-label="Next month"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button></div>
+    <div class="calendar">
+      <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+      <button class="day" aria-label="1 November 2026" aria-pressed="false"><span>1</span></button>
+      <button class="day" aria-label="2 November 2026" aria-pressed="false"><span>2</span></button>
+      <button class="day" aria-label="3 November 2026" aria-pressed="true"><span>3</span></button>
+      <button class="day" aria-label="4 November 2026" aria-pressed="false"><span>4</span></button>
+      <button class="day" aria-label="5 November 2026" aria-pressed="false"><span>5</span></button>
+      <button class="day" aria-label="6 November 2026" aria-pressed="false"><span>6</span></button>
+      <button class="day" aria-label="7 November 2026" aria-pressed="false"><span>7</span></button>
+      <button class="day" aria-label="8 November 2026" aria-pressed="false"><span>8</span></button>
+      <button class="day" aria-label="9 November 2026" aria-pressed="false"><span>9</span></button>
+      <button class="day" aria-label="10 November 2026" aria-pressed="false"><span>10</span></button>
+      <button class="day" aria-label="11 November 2026" aria-pressed="false"><span>11</span></button>
+      <button class="day" aria-label="12 November 2026" aria-pressed="false"><span>12</span></button>
+      <button class="day" aria-label="13 November 2026" aria-pressed="false"><span>13</span></button>
+      <button class="day" aria-label="14 November 2026" aria-pressed="false"><span>14</span></button>
+      <button class="day" aria-label="15 November 2026" aria-pressed="false"><span>15</span></button>
+      <button class="day" aria-label="16 November 2026" aria-pressed="false"><span>16</span></button>
+      <button class="day" aria-label="17 November 2026" aria-pressed="false"><span>17</span></button>
+      <button class="day" aria-label="18 November 2026" aria-pressed="false"><span>18</span></button>
+      <button class="day" aria-label="19 November 2026" aria-pressed="false"><span>19</span></button>
+      <button class="day" aria-label="20 November 2026" aria-pressed="false"><span>20</span></button>
+      <button class="day" aria-label="21 November 2026" aria-pressed="false"><span>21</span></button>
+      <button class="day" aria-label="22 November 2026" aria-pressed="false"><span>22</span></button>
+      <button class="day" aria-label="23 November 2026" aria-pressed="false"><span>23</span></button>
+      <button class="day" aria-label="24 November 2026" aria-pressed="false"><span>24</span></button>
+      <button class="day" aria-label="25 November 2026" aria-pressed="false"><span>25</span></button>
+      <button class="day" aria-label="26 November 2026" aria-pressed="false"><span>26</span></button>
+      <button class="day" aria-label="27 November 2026" aria-pressed="false"><span>27</span></button>
+      <button class="day" aria-label="28 November 2026" aria-pressed="false"><span>28</span></button>
+      <button class="day" aria-label="29 November 2026" aria-pressed="false"><span>29</span></button>
+      <button class="day" aria-label="30 November 2026" aria-pressed="false"><span>30</span></button>
+    </div>
+    <button class="clear">Remove date</button>
+  </div>
+  <div class="caption">After choosing 6 November</div>
+  <div class="facts">
+    <button class="fact" aria-haspopup="dialog" aria-controls="date-picker"><span>Due</span><strong>Fri, 6 Nov · 09:00</strong></button>
+    <div class="fact"><span>Alert</span><span>1 day before</span></div>
+  </div>
+  <div class="outcome undo">
+  <!-- part:StatusLine variant="acted" t0="“Pay electricity bill” updated" t1="Undo" -->
+  <div role="status" aria-live="polite" style="position: absolute; left: 0; right: 0; bottom: 88px; display: flex; justify-content: center;"><div style="display: inline-flex; align-items: center; gap: 12px; height: 44px; padding: 0 5px 0 16px; box-sizing: border-box; border-radius: 22px; background: var(--surface-card); border: 1px solid var(--surface-border); box-shadow: 0 8px 24px var(--shadow-card);"><span data-slot="t0" style="font-size: 15px; white-space: nowrap;">“Pay electricity bill” updated</span><button data-slot="t1" style="height: 32px; padding: 0 14px; border: none; border-radius: 16px; background: var(--text-ink); color: var(--surface-page); font-size: 14px; font-weight: 600;">Undo</button></div></div>
+  <!-- /part -->
+  </div>
+  <h3>Repeating reminder</h3>
+  <p>Tap Due or Repeat to change the schedule in the full form.</p>
+  <div class="hero"><button class="check" aria-label="Mark done"><span class="ring" aria-hidden="true"></span></button><div class="title"><button>Pay electricity bill</button></div><svg width="18" height="18" viewBox="0 0 24 24" fill="var(--list-mustard)" aria-label="Starred"><path d="M12 3l2.7 5.5 6 .9-4.35 4.25 1.05 6L12 17.8 6.6 20.65l1.05-6L3.3 9.4l6-.9z"></path></svg></div>
+  <button class="notes action">Account ends 4411.<br>Due the 3rd each month.</button>
+  <div class="facts">
+    <a class="fact" href="TaskEditor.dc.html" aria-label="Edit the date and repeat schedule"><span>Due</span><strong>Yesterday · 09:00</strong></a>
+    <a class="fact" href="TaskEditor.dc.html"><span>Repeat</span><strong>Monthly, on the 3rd</strong></a>
+    <div class="fact"><span>Alert</span><span>1 day before</span></div>
+  </div>
+  <h3>No date or notes yet</h3>
+  <div class="facts">
+    <button class="fact" aria-haspopup="dialog" aria-controls="date-picker"><span>Due</span><strong>None</strong></button>
+    <button class="fact" aria-haspopup="dialog"><span>List</span><strong>Home</strong></button>
+    <button class="fact" aria-haspopup="dialog"><span>Priority</span><strong>Medium</strong></button>
+    <button class="fact add" aria-controls="editing-notes">Add notes</button>
+  </div>
+  <h3 id="editing-title">Editing the title</h3>
+  <p>Press Done, go Back or tap away to save with Undo. Dates and tags stay plain text.</p>
+  <div class="hero"><button class="check" aria-label="Mark done"><span class="ring" aria-hidden="true"></span></button><div class="title" role="textbox" aria-label="Title" ><span>Pay bill Fri #home<i class="cursor" aria-hidden="true"></i></span></div><svg width="18" height="18" viewBox="0 0 24 24" fill="var(--list-mustard)" aria-label="Starred"><path d="M12 3l2.7 5.5 6 .9-4.35 4.25 1.05 6L12 17.8 6.6 20.65l1.05-6L3.3 9.4l6-.9z"></path></svg></div>
+  <div class="caption">Leaving a blank title restores the previous one</div>
+  <div class="hero"><button class="check" aria-label="Mark done"><span class="ring" aria-hidden="true"></span></button><div class="title" role="textbox" aria-label="Title" ><span><i class="cursor" aria-hidden="true"></i></span></div><svg width="18" height="18" viewBox="0 0 24 24" fill="var(--list-mustard)" aria-label="Starred"><path d="M12 3l2.7 5.5 6 .9-4.35 4.25 1.05 6L12 17.8 6.6 20.65l1.05-6L3.3 9.4l6-.9z"></path></svg></div>
+  <div class="hero"><button class="check" aria-label="Mark done"><span class="ring" aria-hidden="true"></span></button><div class="title"><button>Pay electricity bill</button></div><svg width="18" height="18" viewBox="0 0 24 24" fill="var(--list-mustard)" aria-label="Starred"><path d="M12 3l2.7 5.5 6 .9-4.35 4.25 1.05 6L12 17.8 6.6 20.65l1.05-6L3.3 9.4l6-.9z"></path></svg></div>
+  <h3 id="editing-notes">Editing notes</h3>
+  <p>Notes save as you type, before any other change.</p>
+  <div class="hero"><button class="check" aria-label="Mark done"><span class="ring" aria-hidden="true"></span></button><div class="title"><button>Pay electricity bill</button></div><svg width="18" height="18" viewBox="0 0 24 24" fill="var(--list-mustard)" aria-label="Starred"><path d="M12 3l2.7 5.5 6 .9-4.35 4.25 1.05 6L12 17.8 6.6 20.65l1.05-6L3.3 9.4l6-.9z"></path></svg></div>
+  <div class="notes" role="textbox" aria-label="Notes" aria-multiline="true"><span>Meter reading 28,614. Ask about the new rate.<i class="cursor" aria-hidden="true"></i></span></div>
+  <div class="caption">After a successful save</div>
+  <button class="notes action">Meter reading 28,614. Ask about the new rate.</button>
+  <div class="saved" role="status">Saved</div>
+  <h3>Unsaved words stay in place</h3>
+  <div class="notes" role="textbox" aria-label="Notes" aria-multiline="true"><span>Meter reading 28,614. Ask about the new rate.<i class="cursor" aria-hidden="true"></i></span></div>
+  <div class="outcome problem">
+  <!-- part:StatusLine variant="refused" t0="Couldn’t save the notes." t1="Try again" -->
+  <div role="status" style="position: absolute; left: 20px; right: 20px; bottom: 92px; min-height: 44px; border-radius: 12px; background: var(--surface-card); border: 1px solid var(--surface-border); box-shadow: 0 8px 24px var(--shadow-card); display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; box-sizing: border-box;">
+    <span data-slot="t0" style="flex-grow: 1; font-size: 13px; line-height: 1.3; color: var(--text-ink);">Couldn’t save the notes.</span>
+    <button data-slot="t1" style="height: 44px; padding: 0 12px; border: none; background: none; color: var(--text-ink); font-size: 13px; font-weight: 600;">Try again</button>
+  </div>
+  <!-- /part -->
+  </div>
+</section>
+</main>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":412,"height":915}}'>
 class Component extends DCLogic {

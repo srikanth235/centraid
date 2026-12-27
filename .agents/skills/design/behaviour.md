@@ -24,6 +24,20 @@ A long list, grid, chooser or set of results loads its next rows as the member n
 - A tag is a word. Edit chips inline with suggestions; a chosen one closes the list. One tag is one chip, in the note’s row of tags: a `#word` typed in a note counts as its tag and stays plain words there, and a tag added by hand is never written into the note (#1301, 2026-12-23). Headings and code are exempt. Removing a tag everywhere leaves items intact and offers Undo. No nesting, colour or trash for tags (#1284).
 - Use mentions in prose, outside titles and structured inputs. An item shows what is Linked and what is Around this, as the [links ruling](../product/rulings/connect-find.md) orders them (#1301, 2026-12-23). Linking and removing both offer one Undo, also for a row of several. Around this makes no link by itself.
 
+### Changing a value on its page (target)
+
+A list opens and acts. A page is where you change things. Tap an editable value on the page to change it. Keep row taps, checkboxes, swipes, selection and the full Edit form (owner, 2026-12-27, #1316). See [Reminder details](../../../design/mockups/Details.dc.html) and [Reminder details on Android](../../../design/mockups/AndroidDetails.dc.html).
+
+| Tap | What opens | When the change saves |
+| --- | --- | --- |
+| Words such as notes or a memo | Write in place. | Autosave. Show “Saved” only after success. On failure keep the words on the page with “Try again”. |
+| One value such as a title, due date, list, priority or category | A title becomes a text field. Other values open a picker. | Finish or leave to apply one change with one Undo. Closing a picker without choosing changes nothing. |
+| Values that must agree, such as a repeat, event times, an amount and its splits, or health figures | Open the existing form at that field. | Save applies the whole change with one Undo. Cancel changes nothing. |
+
+Save pending words before another change. Use the returned revision for the next write. Refuse an edit if the record changed elsewhere. Done, Back and tapping away save a title. A blank title reverts to the previous title. Dates and tags typed in a saved title stay plain text. For a one-off reminder the due date opens a picker. A repeating reminder opens its form. Keep alert offsets when the date changes.
+
+Draw tappable values darker and bolder than plain facts, without underlines or pencil icons. Announce them as buttons. Keep “Due · None” tappable. Allow one add row, such as “Add notes” or “Add memo”, last in the card. Use the same controls across apps. Keep existing actions for phone numbers, email, addresses and links. Locker keeps its protected form for all fields, including names and tags. Trash stays read-only. Keep writing in Notes and Docs and editing captions in Photos as they are.
+
 ## What needs confirmation?
 
 One thing has one menu: long press on its row and ⋯ on its page show the same items, in the phone’s own small menu with icons (owner, #1301). The order is Share, Star, Tag, Link to…, Move to…, the app’s own actions, History, then Move to trash apart. [`item_menu.rs`](../../../crates/screens/src/room/item_menu.rs) owns that order, so an app adds only its own actions. A row adds Select, and a page adds what only that page can do. Sheets stay for an app’s More. Swipe to trash an ordinary item. Selecting looks the same in every app (2026-12-23): every item that can be picked shows an empty circle at once, at the left of a row and at the top right of a tile. The title says “Select items”, then “3 selected”. “…” with Select all and Done stand at the top right. Tiles, filters and the quick add hide. The bar replaces the band and keeps its keys, grey until something is picked. It offers only actions valid for every picked item, with one Undo. Star marks importance. Archive hides without deleting.
