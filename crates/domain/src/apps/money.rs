@@ -1819,18 +1819,22 @@ pub const CURRENCIES: Read<CurrencyCode> = read(
 pub const BUDGETS_FOR_MONTH: Read<BudgetRow> = read(
     ReadDecl {
         name: "money.budgets_for_month",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT b.category_id AS category_id, ce.title AS category_title, \
                      b.month AS month, b.currency AS currency, b.amount_minor AS amount_minor, b.carry AS carry \
               FROM budget b INDEXED BY budget_by_month \
               JOIN entity ce ON ce.id = b.category_id \
               WHERE b.month = :month AND ce.deleted_at IS NULL \
-              ORDER BY b.category_id ASC, b.currency ASC LIMIT 201",
+                AND (b.category_id, b.currency) > (:after_category, :after_currency) \
+              ORDER BY b.category_id ASC, b.currency ASC LIMIT :n",
         params: MONTH_PARAM,
         reads: &["budget"],
         across: &["entity"],
-        bound: 200,
-        cursor: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[
+            asc_id("category_id", "after_category"),
+            asc("currency", "after_currency"),
+        ],
     },
     BudgetRow::of,
 );

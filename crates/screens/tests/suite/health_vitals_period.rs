@@ -49,6 +49,21 @@ fn open_in(handle: &centraid_core::Handle, key: &str, zone: &str) -> wire::RoomS
 }
 
 #[test]
+fn the_latest_weight_is_visible_but_only_completed_local_days_change_the_trend() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "weight-trend-complete-days");
+    weigh(&handle, "2026-09-26T18:30:00Z", 72.0, "first-previous-day");
+    weigh(&handle, "2026-10-26T18:30:00Z", 73.0, "first-current-day");
+    weigh(&handle, "2026-11-25T18:30:00Z", 79.0, "today");
+    let page = rendered(&open_in(&handle, "health/trends", "Asia/Kolkata"));
+    assert!(page.contains("79.0"), "{page}");
+    assert!(
+        page.contains("+1.0 kg against the 30 days before"),
+        "{page}"
+    );
+}
+
+#[test]
 fn a_reading_sits_on_the_phones_own_day_and_a_typed_one_keeps_its_offset() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "vitals-day");

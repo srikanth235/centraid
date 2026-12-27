@@ -424,7 +424,9 @@ fn parameter_value(
         ParamTy::OptId => Bound::Text(String::new()),
         ParamTy::Text => {
             let value = match name {
-                "now_text" => "2026-06-15T12:00:00.000Z".to_owned(),
+                "now_text" => "2026-06-15T12:00".to_owned(),
+                "now_utc" => "2026-06-15T12:00:00.000Z".to_owned(),
+                "month" => "2026-06".to_owned(),
                 "kind" if decl.name.contains("container_matches") => "folder".to_owned(),
                 "kind" if decl.name == "entity.in_home" => "document".to_owned(),
                 "kind" if decl.name == "tags.wearers" => "note".to_owned(),

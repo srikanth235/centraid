@@ -103,6 +103,39 @@ fn a_month_is_compared_only_with_the_budgets_it_has() {
 }
 
 #[test]
+fn activity_spending_and_plans_include_every_budget_across_pages() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "budget-pages");
+    let account = cash(&handle);
+    for index in 0..201 {
+        let id = category(&handle, &format!("Category {index}"), None);
+        command(
+            &handle,
+            "budget.set",
+            json!({"category_id":id,"month":"2026-11","currency":"USD","amount_minor":100}),
+            &format!("budget-{index}"),
+        );
+        if index == 200 {
+            command(
+                &handle,
+                "txn.add",
+                json!({"title":"Book","account_id":account,"category_id":id,"posted_on":"2026-11-20","amount_minor":-70}),
+                "book",
+            );
+        }
+    }
+    let activity = text(&open(&handle, "money", true));
+    assert!(
+        activity.contains("Budgets $201.00 · Left $200.30"),
+        "{activity}"
+    );
+    let spending = text(&open(&handle, "money/spending", true));
+    assert!(spending.contains("$201.00"), "{spending}");
+    let plans = text(&open(&handle, "money/budgets", false));
+    assert_eq!(plans.matches("row #budget/").count(), 201);
+}
+
+#[test]
 fn a_new_transaction_without_an_account_says_what_save_waits_for() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "money-no-account");

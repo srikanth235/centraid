@@ -266,11 +266,13 @@ fn reconnect_counts_only_overdue_contacts_and_seeks_the_next_cadence() {
                 &people::RECONNECT_COUNT,
                 &Args::new()
                     .int("now", millis("2026-01-16T12:00:00Z"))
+                    .text("now_utc", "2026-01-16T12:00:00.000Z")
                     .text("now_text", "2026-01-16T12:00")
                     .day("today", "2026-01-16")
                     .int("cadence", days)
                     .int("cutoff", millis(cutoff))
-                    .text("cutoff_text", cutoff),
+                    .day("cutoff_day", cutoff)
+                    .text("cutoff_utc", format!("{cutoff}T00:00:00.000Z")),
             )
             .expect("reconnect count")
             .rows
@@ -283,6 +285,72 @@ fn reconnect_counts_only_overdue_contacts_and_seeks_the_next_cadence() {
         assert_eq!(
             count(days, cutoff),
             [people::ReconnectCount { due, next_cadence }]
+        );
+    }
+}
+
+#[test]
+fn contacts_use_the_members_date_for_payments_and_the_actual_instant_for_zoned_events() {
+    use serde_json::json;
+
+    let world = World::new("reconnect-zones");
+    let person = world.made("person.add", json!({"title":"Eve"}));
+    world.ok("person.edit", json!({"id":person,"cadence_days":14}));
+    let account = world.made(
+        "account.add",
+        json!({"title":"Cash","type":"checking","currency":"USD"}),
+    );
+    let txn = world.made(
+        "txn.add",
+        json!({"title":"Eve","account_id":account,"amount_minor":-200,"posted_on":"2026-11-12"}),
+    );
+    world.ok("edge.add", json!({"from":txn,"rel":"with","to":person}));
+    let now = "2026-11-26T10:00:00.000Z";
+    let reader = world.reader();
+    let millis = |text| centraid_vault::time::recurrence::parse_instant_ms(text).expect("instant");
+    let args = |wall: &str| {
+        Args::new()
+            .int("now", millis(now))
+            .text("now_utc", now)
+            .text("now_text", wall)
+            .day("today", "2026-11-26")
+    };
+    let cutoff = "2026-11-12T05:00:00.000Z";
+    let count = reader
+        .run(
+            &people::RECONNECT_COUNT,
+            &args("2026-11-26T05:00")
+                .int("cadence", 14)
+                .int("cutoff", millis(cutoff))
+                .day("cutoff_day", "2026-11-12")
+                .text("cutoff_utc", cutoff),
+        )
+        .expect("payment on local cutoff day");
+    assert_eq!(count.rows[0].due, 0);
+
+    for (start, status) in [
+        ("08:00", "confirmed"),
+        ("09:00", "cancelled"),
+        ("12:00", "confirmed"),
+    ] {
+        world.ok(
+            "event.propose",
+            json!({
+                "title": "Coffee", "starts": format!("2026-11-26T{start}:00Z"),
+                "zone": "Europe/Paris", "status": status, "guests": [{"person_id": person}]
+            }),
+        );
+    }
+    for local in ["2026-11-26T05:00", "2026-11-26T15:30"] {
+        let contact = reader
+            .run(
+                &people::DERIVED_CONTACT,
+                &args(local).text("person", &person),
+            )
+            .expect("latest meeting");
+        assert_eq!(
+            contact.rows[0].zoned_event.as_deref(),
+            Some("2026-11-26T08:00:00.000Z")
         );
     }
 }

@@ -519,16 +519,12 @@ fn counted_people(b: &mut Build<'_>, circle: &Circle) -> usize {
 fn contact_args(b: &Build<'_>) -> Args {
     let now = b.door.now_ms();
     let today = b.door.today();
-    let now_text = b
-        .door
-        .wall_time(&centraid_vault::clock::format_iso_ms(now))
-        .unwrap_or_default();
+    let utc = centraid_vault::clock::format_iso_ms(now);
+    let now_text = b.door.wall_time(&utc).unwrap_or_default();
     Args::new()
         .int("now", now)
-        .text(
-            "now_text",
-            now_text.get(..16).unwrap_or(&now_text).replace(' ', "T"),
-        )
+        .text("now_utc", utc)
+        .text("now_text", now_text)
         .day("today", &today)
 }
 
@@ -546,13 +542,24 @@ fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) 
     };
     let Ok(rows) = rows else { return };
     let derived: BTreeMap<_, _> = rows.iter().map(|row| (row.id.as_str(), row)).collect();
+    let zone = b
+        .door
+        .time_zone()
+        .or_else(|| centraid_vault::time::FireZone::named("UTC").ok());
+    let from_local = |value: &str| {
+        let wall = centraid_vault::time::zone::parse_wall_iso(value)?;
+        Some(zone.as_ref()?.resolve_wall_time_forward(wall).instant)
+    };
     for person in people {
         let Some(found) = derived.get(person.id.as_str()) else {
             continue;
         };
+        let event = found.event.as_deref().and_then(from_local);
+        let payment = found.payment.as_deref().and_then(from_local);
         for (via, at) in [
-            ("event", &found.event),
-            ("payment", &found.payment),
+            ("event", &event),
+            ("event", &found.zoned_event),
+            ("payment", &payment),
             ("photo", &found.photo),
             ("note", &found.note),
         ] {
@@ -572,18 +579,15 @@ pub(super) fn reconnect_count(b: &mut Build<'_>) -> Option<usize> {
     let mut cadence = 0;
     let mut count = 0_usize;
     loop {
-        let cutoff = b.door.day_start(&b.door.shift_day(&today, -cadence));
+        let day = b.door.shift_day(&today, -cadence);
+        let cutoff = b.door.day_start(&day);
         let millis = centraid_vault::time::recurrence::parse_instant_ms(&cutoff)?;
-        // A date or a floating minute exactly at the cutoff must compare equal.
-        let text = cutoff
-            .strip_suffix("T00:00:00.000Z")
-            .or_else(|| cutoff.strip_suffix(":00.000Z"))
-            .unwrap_or(&cutoff);
         let args = base
             .clone()
             .int("cadence", cadence)
             .int("cutoff", millis)
-            .text("cutoff_text", text);
+            .day("cutoff_day", day)
+            .text("cutoff_utc", cutoff);
         let answer = b.run(&reads::RECONNECT_COUNT, &args).ok()?;
         let row = answer.rows.first()?;
         count = count.checked_add(usize::try_from(row.due).ok()?)?;

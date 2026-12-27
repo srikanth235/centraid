@@ -351,6 +351,7 @@ pub const ROSTER: Read<RosterPerson> = read(
 pub struct DerivedContact {
     pub id: String,
     pub event: Option<String>,
+    pub zoned_event: Option<String>,
     pub payment: Option<String>,
     pub photo: Option<String>,
     pub note: Option<String>,
@@ -361,6 +362,7 @@ impl DerivedContact {
         Ok(Self {
             id: id(row, "id")?,
             event: row.get("event_at")?,
+            zoned_event: row.get("zoned_event_at")?,
             payment: row.get("payment_on")?,
             photo: opt_instant(row, "photo_at")?,
             note: opt_instant(row, "note_at")?,
@@ -368,14 +370,28 @@ impl DerivedContact {
     }
 }
 
-macro_rules! contact_dates {
-    () => {
-        "(SELECT MAX(v.starts) \
+macro_rules! contact_event {
+    ($timing:literal) => {
+        concat!(
+            "(SELECT MAX(v.starts) \
                         FROM event_guest g INDEXED BY event_guest_by_person \
                         CROSS JOIN event v ON v.id = g.event_id \
                         JOIN entity ve ON ve.id = v.id AND ve.deleted_at IS NULL \
                        WHERE g.person_id = e.id AND g.role <> 'non-participant' \
-                         AND g.status <> 'declined' AND v.starts <= :now_text) AS event_at, \
+                         AND g.status <> 'declined' AND v.status <> 'cancelled' AND ",
+            $timing,
+            ")"
+        )
+    };
+}
+
+macro_rules! contact_dates {
+    () => {
+        concat!(
+            contact_event!("v.timing <> 'zoned' AND v.starts <= :now_text"),
+            " AS event_at, ",
+            contact_event!("v.timing = 'zoned' AND v.starts <= :now_utc"),
+            " AS zoned_event_at, \
                      (SELECT MAX(t.posted_on) \
                         FROM edge x INDEXED BY edge_reverse CROSS JOIN txn t ON t.id = x.from_id \
                         JOIN entity te ON te.id = t.id AND te.deleted_at IS NULL \
@@ -389,6 +405,7 @@ macro_rules! contact_dates {
                         FROM edge x INDEXED BY edge_reverse CROSS JOIN entity ne ON ne.id = x.from_id \
                        WHERE x.to_id = e.id AND x.rel = 'about' \
                          AND ne.deleted_at IS NULL AND ne.created_at <= :now) AS note_at"
+        )
     };
 }
 
@@ -406,6 +423,7 @@ pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
         ),
         params: &[
             param("now", ParamTy::Int),
+            param("now_utc", ParamTy::Text),
             param("now_text", ParamTy::Text),
             param("today", ParamTy::Day),
         ],
@@ -432,6 +450,7 @@ pub const DERIVED_CONTACT: Read<DerivedContact> = read(
         ),
         params: &[
             param("now", ParamTy::Int),
+            param("now_utc", ParamTy::Text),
             param("now_text", ParamTy::Text),
             param("today", ParamTy::Day),
             param("person", ParamTy::Id),
@@ -466,8 +485,9 @@ pub const RECONNECT_COUNT: Read<ReconnectCount> = read(
               CROSS JOIN entity e ON e.id = p.id \
               WHERE p.cadence_days = :cadence AND e.deleted_at IS NULL) \
              WHERE CASE MAX(IFNULL(last_touch_at >= :cutoff, -1), \
-                            IFNULL(event_at >= :cutoff_text, -1), \
-                            IFNULL(payment_on >= :cutoff_text, -1), \
+                            IFNULL(event_at >= :cutoff_day, -1), \
+                            IFNULL(zoned_event_at >= :cutoff_utc, -1), \
+                            IFNULL(payment_on >= :cutoff_day, -1), \
                             IFNULL(photo_at >= :cutoff, -1), \
                             IFNULL(note_at >= :cutoff, -1)) \
                      WHEN -1 THEN created_at < :cutoff \
@@ -475,11 +495,13 @@ pub const RECONNECT_COUNT: Read<ReconnectCount> = read(
         ),
         params: &[
             param("now", ParamTy::Int),
+            param("now_utc", ParamTy::Text),
             param("now_text", ParamTy::Text),
             param("today", ParamTy::Day),
             param("cadence", ParamTy::Int),
             param("cutoff", ParamTy::Int),
-            param("cutoff_text", ParamTy::Text),
+            param("cutoff_day", ParamTy::Day),
+            param("cutoff_utc", ParamTy::Text),
         ],
         reads: &["person", "event_guest", "edge"],
         across: &["entity", "event", "txn", "photo"],

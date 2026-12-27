@@ -563,17 +563,20 @@ fn month_overview(
         total.inflow = flow.inflow_minor;
         total.outflow = flow.outflow_minor;
     }
-    if let Ok(budgets) = b.run(
+    let Ok(budgets) = read_all_pages(
+        b,
         &reads::BUDGETS_FOR_MONTH,
-        &Args::new().text("month", ym_string(year, month)),
-    ) && !budgets.rows.is_empty()
-    {
+        Args::new().text("month", ym_string(year, month)),
+    ) else {
+        return Vec::new();
+    };
+    if !budgets.is_empty() {
         let Ok(used) = category_totals(b, &window.text("account", ""))
-            .and_then(|spent| spent_in_budgets(&budgets.rows, &spent))
+            .and_then(|spent| spent_in_budgets(&budgets, &spent))
         else {
             return Vec::new();
         };
-        for budget in budgets.rows {
+        for budget in budgets {
             let total = totals.entry(budget.currency).or_default();
             total.planned = total.planned.saturating_add(budget.amount_minor);
         }
@@ -1701,11 +1704,12 @@ impl RoomScreen for SpendingRoom {
             Err(refused) => return failed(b, &refused.0),
         };
         let account = self.account_filter.clone().unwrap_or_default();
-        let budgets = match b.run(
+        let budgets = match read_all_pages(
+            b,
             &reads::BUDGETS_FOR_MONTH,
-            &Args::new().text("month", ym_string(year, month)),
+            Args::new().text("month", ym_string(year, month)),
         ) {
-            Ok(answer) => answer.rows,
+            Ok(rows) => rows,
             Err(refused) => return failed(b, &refused.0),
         };
 
@@ -2112,12 +2116,15 @@ impl BudgetSheet {
         });
         let budget = b
             .run(
-                &reads::BUDGETS_FOR_MONTH,
-                &Args::new().text("month", ym_string(year, month)),
+                &reads::BUDGET_STATE,
+                &Args::new()
+                    .text("category", category_id)
+                    .text("month", ym_string(year, month))
+                    .text("currency", currency),
             )?
             .rows
             .into_iter()
-            .find(|row| row.category_id == category_id && row.currency == currency)
+            .next()
             .map(|row| (row.amount_minor, row.carry));
         Ok(BudgetMonth { budget, spent })
     }

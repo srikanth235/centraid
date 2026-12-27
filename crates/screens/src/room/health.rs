@@ -1316,11 +1316,11 @@ fn weight_trend(
             &b.door.day_start(&shift_day(today, offset)),
         )
     };
-    let start = midnight(1 - days * 2)?;
-    let middle = midnight(1 - days)?;
-    let end = midnight(1)?;
+    let start = midnight(-days * 2)?;
+    let middle = midnight(-days)?;
+    let end = midnight(0)?;
     let shorter = match span.shorter() {
-        Some(days) => Some(midnight(1 - days)?),
+        Some(days) => Some(midnight(-days)?),
         None => None,
     };
     let mut mean = |low, high| {
