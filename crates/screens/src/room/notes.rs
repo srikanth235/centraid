@@ -285,8 +285,7 @@ pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
 }
 
 fn build_note_row(
-    door: &dyn super::door::Door,
-    sel: &mut Sel,
+    b: &mut Build<'_>,
     prefix: &str,
     note: &reads::NoteRow,
     notebooks: &BTreeMap<String, String>,
@@ -304,14 +303,13 @@ fn build_note_row(
         .as_ref()
         .and_then(|id| notebooks.get(id))
         .map(String::as_str);
-    let mut row =
-        note_look(door, sel, &format!("{prefix}/{id}"), note, book, tap).selected(selected);
+    let mut row = note_look(b, &format!("{prefix}/{id}"), note, book, tap).selected(selected);
     if selecting {
         row = row.picking(selected);
     } else {
-        let menu = note_row_menu(sel, prefix, note);
+        let menu = note_row_menu(&mut b.sel, prefix, note);
         row = row.menu(menu).swipe(
-            sel,
+            &mut b.sel,
             &format!("{prefix}/{id}/swipe"),
             &shared::trash_move(EN),
             Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
@@ -320,32 +318,45 @@ fn build_note_row(
     row.into_block()
 }
 
+fn edited(door: &dyn Door, at: &str) -> String {
+    fill(
+        &words::row_edited(EN),
+        &[("day", &super::said::day_in_line(EN, door, at))],
+    )
+}
+
+fn journal_when(door: &dyn Door, day: &str, mood: Option<&str>) -> String {
+    let day = super::said::day(EN, door, day);
+    match mood.map(str::trim) {
+        Some(mood) if !mood.is_empty() => format!("{day} · {mood}"),
+        _ => day,
+    }
+}
+
 /// What a note's row says, without its menu and swipe.
 pub(super) fn note_look(
-    door: &dyn super::door::Door,
-    sel: &mut Sel,
+    b: &mut Build<'_>,
     key: &str,
     note: &reads::NoteRow,
     book: Option<&str>,
     tap: Handler,
 ) -> blocks::Row {
     let title = note.title.clone();
-    let mut meta = match note.journal_on.as_deref() {
-        Some(day) => match note.mood.as_deref().map(str::trim) {
-            Some(mood) if !mood.is_empty() => {
-                format!("{} · {mood}", super::said::day(EN, door, day))
-            }
-            _ => super::said::day(EN, door, day),
-        },
-        None => fill(
-            &words::row_edited(EN),
-            &[("day", &super::said::day_in_line(EN, door, &note.at))],
-        ),
-    };
-    if let Some(book) = book {
-        meta = format!("{meta} · {book}");
-    }
-    let mut row = blocks::row(sel, key, &title, tap)
+    let at = note.at.clone();
+    let journal = note.journal_on.clone();
+    let mood = note.mood.clone();
+    let book = book.map(str::to_owned);
+    let meta = b.dated_meta(key, move |door| {
+        let line = match &journal {
+            Some(day) => journal_when(door, day, mood.as_deref()),
+            None => edited(door, &at),
+        };
+        match &book {
+            Some(book) => format!("{line} · {book}"),
+            None => line,
+        }
+    });
+    let mut row = blocks::row(&mut b.sel, key, &title, tap)
         .snippet(&snippet_of(&note.head, &title, note.markdown))
         .meta(&meta);
     if let Some(about) = &note.about_title {
@@ -1055,9 +1066,7 @@ impl RoomScreen for NotesList {
                     .iter()
                     .map(|row| {
                         let sel_on = b.ui.is_picked(&row.id);
-                        build_note_row(
-                            b.door, &mut b.sel, "starred", row, &notebooks, selecting, sel_on,
-                        )
+                        build_note_row(b, "starred", row, &notebooks, selecting, sel_on)
                     })
                     .collect();
                 let mut section =
@@ -1076,9 +1085,7 @@ impl RoomScreen for NotesList {
                     .iter()
                     .map(|row| {
                         let sel_on = b.ui.is_picked(&row.id);
-                        build_note_row(
-                            b.door, &mut b.sel, "note", row, &notebooks, selecting, sel_on,
-                        )
+                        build_note_row(b, "note", row, &notebooks, selecting, sel_on)
                     })
                     .collect();
                 let heading = if starred_rows.is_empty() {
@@ -1099,9 +1106,7 @@ impl RoomScreen for NotesList {
                     .iter()
                     .map(|row| {
                         let sel_on = b.ui.is_picked(&row.id);
-                        build_note_row(
-                            b.door, &mut b.sel, "note", row, &notebooks, selecting, sel_on,
-                        )
+                        build_note_row(b, "note", row, &notebooks, selecting, sel_on)
                     })
                     .collect();
                 content.push(
@@ -1376,7 +1381,7 @@ impl RoomScreen for NotebookDetail {
                 .iter()
                 .map(|row| {
                     let on = b.ui.is_picked(&row.id);
-                    build_note_row(b.door, &mut b.sel, "note", row, &notebooks, selecting, on)
+                    build_note_row(b, "note", row, &notebooks, selecting, on)
                 })
                 .collect();
             let mut sec = blocks::section(&mut b.sel, "section/notes", "").blocks(rows);
@@ -1596,9 +1601,7 @@ impl RoomScreen for JournalList {
                 .iter()
                 .map(|row| {
                     let on = b.ui.is_picked(&row.id);
-                    build_note_row(
-                        b.door, &mut b.sel, "journal", row, &notebooks, selecting, on,
-                    )
+                    build_note_row(b, "journal", row, &notebooks, selecting, on)
                 })
                 .collect();
             let mut sec =
@@ -1857,12 +1860,8 @@ fn note_tags(b: &mut Build<'_>, id: &str) -> Option<Box<wire::RoomTags>> {
 
 /// The journal day and mood, else the notebook the note is in.
 fn editor_when(b: &mut Build<'_>, note: &reads::NoteDetail) -> Option<String> {
-    if let Some(day) = note.journal_on.as_deref() {
-        let day = super::said::day(EN, b.door, day);
-        return Some(match note.mood.as_deref().map(str::trim) {
-            Some(mood) if !mood.is_empty() => format!("{day} · {mood}"),
-            _ => day,
-        });
+    if let Some(day) = &note.journal_on {
+        return Some(journal_when(b.door, day, note.mood.as_deref()));
     }
     note.parent_id.as_ref().and_then(|id| {
         b.run(&entity_reads::META_BY_ID, &Args::new().text("id", id))
@@ -2007,17 +2006,30 @@ impl RoomScreen for NoteEditor {
                 tags.chips
                     .retain(|tag| fold_label(&tag.label) != fold_label(&chip));
             }
-            let edited = fill(
-                &words::row_edited(EN),
-                &[(
-                    "day",
-                    &super::said::day_in_line(EN, b.door, &note.updated_at),
-                )],
-            );
-            byline = match subtitle.as_deref().filter(|_| note.journal_on.is_none()) {
-                Some(book) => format!("{book} · {edited}"),
-                None => edited,
+            let book = subtitle.clone().filter(|_| note.journal_on.is_none());
+            let journal = note.journal_on.clone();
+            let mood = note.mood.clone();
+            let at = note.updated_at.clone();
+            let line = move |door: &dyn Door| {
+                let edited = edited(door, &at);
+                match &book {
+                    Some(book) => format!("{book} · {edited}"),
+                    None => edited,
+                }
             };
+            byline = line(b.door);
+            b.day_clock(move |door, room| {
+                if let (Some(day), Some(header)) = (&journal, &mut room.header) {
+                    header.subtitle = journal_when(door, day, mood.as_deref());
+                }
+                if let Some(wire::room::State::Ready(ready)) = &mut room.state {
+                    for block in &mut ready.blocks {
+                        if let Some(wire::room_block::Kind::NoteEditor(editor)) = &mut block.kind {
+                            editor.byline = line(door);
+                        }
+                    }
+                }
+            });
             let arrived_label = note.arrived_label;
 
             if let Ok(head) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", &id))

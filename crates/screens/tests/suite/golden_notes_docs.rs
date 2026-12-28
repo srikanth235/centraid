@@ -839,6 +839,66 @@ fn byline_of(page: &str) -> Option<String> {
 }
 
 #[test]
+fn notes_roll_over_in_place_without_editing_or_replacing_the_draft() {
+    use super::promise_support::{clock, phone_at};
+    let dir = tempfile::tempdir().expect("dir");
+    let clock = clock();
+    let handle = phone_at(dir.path(), "notes-midnight", clock.clone());
+    let id = command(
+        &handle,
+        "note.create",
+        json!({"title":"Spring","body":"Seedlings"}),
+        "garden",
+    )["id"]
+        .as_str()
+        .expect("note")
+        .to_owned();
+    let key = format!("notes/note/{id}");
+    let shown = open(&handle, &key);
+    let tick = |page: &wire::RoomShown| {
+        send(
+            &handle,
+            page,
+            wire::room_event::Kind::Minute(wire::RoomMinute {}),
+        )
+    };
+    assert_eq!(note_editor(&shown).byline, "Edited today");
+    assert!(shown.room.as_ref().expect("room").tells_time);
+    assert!(tick(&shown).shown.is_empty());
+    let mut expected = note_editor(&shown).clone();
+    clock.advance_days(1);
+    let older = last(tick(&shown));
+    expected.byline = "Edited yesterday".into();
+    assert_eq!(older.instance, shown.instance);
+    assert_eq!(note_editor(&older), &expected);
+    assert!(tick(&older).shown.is_empty());
+
+    let saved = last(send(
+        &handle,
+        &older,
+        note_edit("Spring", "Green shoots", 1),
+    ));
+    assert_eq!(note_editor(&saved).byline, "Edited today");
+    let edit = note_editor(&saved).clone();
+    assert_eq!(edit.body, "Green shoots");
+    let mut expected = edit.clone();
+    expected.byline = "Edited yesterday".into();
+    clock.advance_days(1);
+    let next = last(tick(&saved));
+    assert_eq!(note_editor(&next), &expected);
+    assert!(tick(&next).shown.is_empty());
+    let list = open(&handle, "notes");
+    assert!(rendered(&list).contains("Edited yesterday"));
+    assert!(list.room.as_ref().expect("room").tells_time);
+    clock.advance_days(1);
+    let relabeled = last(tick(&list));
+    assert!(!rendered(&relabeled).contains("Edited yesterday"));
+    assert_eq!(list.instance, relabeled.instance);
+    assert!(tick(&relabeled).shown.is_empty());
+    assert_eq!(note_editor(&open(&handle, &key)).body, edit.body);
+}
+
+#[test]
 fn a_note_says_where_it_lives_and_when_it_was_edited() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "notes-byline");

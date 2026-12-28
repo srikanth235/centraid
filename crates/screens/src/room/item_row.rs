@@ -131,7 +131,7 @@ impl Cards {
                 ))
             }
             Card::Note(card) => {
-                super::notes::note_look(door, sel, key, &card.row, card.home.as_deref(), tap)
+                super::notes::note_look(b, key, &card.row, card.home.as_deref(), tap)
             }
             Card::Doc(card) => super::docs::library_look(door, sel, key, card, tap),
             Card::Payment(card) => super::money::dated_look(sel, key, card, tap, &door.today()),

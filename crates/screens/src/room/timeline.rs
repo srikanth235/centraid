@@ -497,6 +497,7 @@ impl RoomScreen for HistoryPage {
                 .build();
         }
         let mut groups: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
+        let mut dates = Vec::new();
         for at in 0..loaded.shown {
             let entry = &loaded.entries[at];
             let heading = day_heading(b.door, &entry.ended);
@@ -517,8 +518,22 @@ impl RoomScreen for HistoryPage {
             let row = row.into_block();
             match groups.last_mut() {
                 Some((day, rows)) if *day == heading => rows.push(row),
-                _ => groups.push((heading, vec![row])),
+                _ => {
+                    dates.push(entry.ended.clone());
+                    groups.push((heading, vec![row]));
+                }
             }
+        }
+        if !dates.is_empty() {
+            b.day_clock(move |door, room| {
+                if let Some(wire::room::State::Ready(ready)) = &mut room.state {
+                    for (block, at) in ready.blocks.iter_mut().zip(&dates) {
+                        if let Some(wire::room_block::Kind::Section(section)) = &mut block.kind {
+                            section.heading = day_heading(door, at);
+                        }
+                    }
+                }
+            });
         }
         let content: Vec<wire::RoomBlock> = groups
             .into_iter()
@@ -847,6 +862,12 @@ impl RoomScreen for VersionPage {
                     .into_block(),
             );
         }
+        let at = entry.ended.clone();
+        b.day_clock(move |door, room| {
+            if let Some(header) = &mut room.header {
+                header.title = super::said::titled(EN, door, &at);
+            }
+        });
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&super::said::titled(EN, b.door, &entry.ended))
             .back_from(b, &shared::history_title(EN))

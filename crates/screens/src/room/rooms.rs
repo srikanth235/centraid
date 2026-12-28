@@ -919,10 +919,13 @@ impl Rooms {
         let last = entry.last.as_mut()?;
         // The member has moved about the page since it came back to its place.
         last.restore = None;
-        let mut told = last.clone();
-        for clock in &entry.clocks {
+        let mut told = std::borrow::Cow::Borrowed(&*last);
+        for clock in &mut entry.clocks {
             clock(door, &mut told);
         }
+        let std::borrow::Cow::Owned(told) = told else {
+            return None;
+        };
         if told == *last {
             return None;
         }

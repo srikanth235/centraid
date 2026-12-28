@@ -250,6 +250,38 @@ fn a_notes_first_version_says_nothing_about_a_version_before_it() {
 }
 
 #[test]
+fn notes_history_and_the_open_version_change_day_without_another_edit() {
+    use centraid_api_proto::core_v1 as wire;
+    let phone = Phone::new("versions-midnight");
+    let note = phone.made("note.create", json!({"title":"Balcony","body":"Start"}));
+    phone.clock.advance_ms(A_SITTING);
+    phone.save("note.edit", json!({"id":note,"body":"Basil"}));
+    let key = format!("notes/note/{note}/versions");
+    let tick = |page: &wire::RoomShown| {
+        send(
+            &phone.handle,
+            page,
+            wire::room_event::Kind::Minute(wire::RoomMinute {}),
+        )
+    };
+    for path in [&key, &format!("{key}/current")] {
+        let page = push(&phone.handle, path);
+        assert!(rendered(&page).contains("Today"));
+        assert!(page.room.as_ref().expect("room").tells_time);
+        assert!(tick(&page).shown.is_empty());
+        phone.clock.advance_days(1);
+        let next = crate::promise_support::last(tick(&page));
+        assert_eq!(next.instance, page.instance);
+        assert_eq!(
+            rendered(&next),
+            rendered(&page).replace("Today", "Yesterday")
+        );
+        assert!(tick(&next).shown.is_empty());
+        phone.clock.set_ms(crate::promise_support::NOW + A_SITTING);
+    }
+}
+
+#[test]
 fn a_history_longer_than_fifty_keeps_the_current_state_and_fifty_earlier_versions() {
     let phone = Phone::new("long-history");
     let note = phone.made("note.create", json!({"title":"Harbour","body":"Before"}));

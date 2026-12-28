@@ -2,7 +2,8 @@
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::read::{Answer, Args, RELOAD_CAP, Read, ReadContext, ReadDecl};
-use std::collections::BTreeSet;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::door::Door;
 use super::selector::{Act, Sel};
@@ -202,10 +203,31 @@ pub struct Build<'a> {
     watched: std::collections::BTreeSet<&'static str>,
     read_failed: bool,
     clocks: Vec<Clock>,
+    dated_rows: BTreeMap<String, RowDate>,
 }
 
 /// Says one time on a built room again, as of the door's now.
-pub(super) type Clock = Box<dyn Fn(&dyn Door, &mut wire::Room) + Send>;
+pub(super) type Clock = Box<dyn FnMut(&dyn Door, &mut Cow<'_, wire::Room>) + Send>;
+type RowDate = Box<dyn Fn(&dyn Door) -> String + Send>;
+
+fn update_dates(
+    door: &dyn Door,
+    blocks: &mut [wire::RoomBlock],
+    dates: &BTreeMap<String, RowDate>,
+) {
+    use wire::room_block::Kind;
+    for block in blocks {
+        match &mut block.kind {
+            Some(Kind::Row(row)) => {
+                if let Some(say) = dates.get(&row.selector_id) {
+                    row.meta = say(door);
+                }
+            }
+            Some(Kind::Section(section)) => update_dates(door, &mut section.blocks, dates),
+            _ => {}
+        }
+    }
+}
 
 /// What a build leaves the runtime beside the room.
 pub(super) struct Parts {
@@ -269,13 +291,37 @@ impl<'a> Build<'a> {
             watched: std::collections::BTreeSet::new(),
             read_failed: false,
             clocks: Vec::new(),
+            dated_rows: BTreeMap::new(),
         }
     }
 
     /// The room says how long ago something was. `say` puts it on the built room again each minute,
     /// from what this build read, so it must not read the vault.
     pub fn clock(&mut self, say: impl Fn(&dyn Door, &mut wire::Room) + Send + 'static) {
-        self.clocks.push(Box::new(say));
+        self.clocks
+            .push(Box::new(move |door, room| say(door, room.to_mut())));
+    }
+
+    // Keep a long list or editor borrowed on every tick except a change of local day.
+    pub(super) fn day_clock(&mut self, say: impl Fn(&dyn Door, &mut wire::Room) + Send + 'static) {
+        let mut day = self.door.today();
+        self.clocks.push(Box::new(move |door, room| {
+            let today = door.today();
+            if day != today {
+                day = today;
+                say(door, room.to_mut());
+            }
+        }));
+    }
+
+    pub(super) fn dated_meta(
+        &mut self,
+        key: &str,
+        say: impl Fn(&dyn Door) -> String + Send + 'static,
+    ) -> String {
+        let meta = say(self.door);
+        self.dated_rows.insert(key.to_owned(), Box::new(say));
+        meta
     }
 
     /// What the back key names: the page below this one, else `fallback` (a page opened alone).
@@ -405,7 +451,15 @@ impl<'a> Build<'a> {
         self.watched.extend(tables.iter().copied());
     }
 
-    pub(super) fn into_parts(self) -> Parts {
+    pub(super) fn into_parts(mut self) -> Parts {
+        if !self.dated_rows.is_empty() {
+            let dates = std::mem::take(&mut self.dated_rows);
+            self.day_clock(move |door, room| {
+                if let Some(wire::room::State::Ready(ready)) = &mut room.state {
+                    update_dates(door, &mut ready.blocks, &dates);
+                }
+            });
+        }
         Parts {
             sel: self.sel,
             reads: self.reads,
