@@ -198,7 +198,7 @@ final class RoomStore: ObservableObject {
     #endif
     private var healthWatchQueries: [HKObserverQuery] = []
     private var healthWatchGate = HealthWatchGate()
-    private var filesWatchers: [String: RoomFileWatch] = [:]
+    private let filesWatchers = FolderWatches()
     private var roomFilesWalks: [String: FileFollowWalk] = [:]
     private var fileTriggerScheduled = false
     private var cameraRollTriggerScheduled = false
@@ -357,8 +357,7 @@ final class RoomStore: ObservableObject {
         healthWatchStore = nil
         #endif
         healthWatchQueries.removeAll()
-        filesWatchers.values.forEach { $0.cancel() }
-        filesWatchers.removeAll()
+        filesWatchers.cancel()
         #if os(iOS)
         activeShareController?.dismiss(animated: false)
         activeShareController = nil
@@ -1105,27 +1104,26 @@ final class RoomStore: ObservableObject {
         switch effect.kind {
         case .storeRead(let read)?:
             if read.system == "health" { healthWatchGate.readStarted() }
+            let pending = PendingStoreRead(core: core, system: read.system, id: effect.effectID)
             let result: (Centraid_Core_V1_FollowGrant, String)
             if let nativeFollowReader {
                 result = await nativeFollowReader(read)
             } else {
-                let pending = PendingStoreRead(core: core, system: read.system, id: effect.effectID)
                 result = await Self.checkedStoreRead(read, access: Self.currentStoreGrant) { attempt in
                     guard await pending.check() else { return (.cancelled, "") }
                     return await self.nativeSnapshot(read: attempt, pending: pending)
                 }
-                guard !pending.stale else { return }
-                if read.system == "camera_roll", result.0 == .limited || result.0 == .refused || result.0 == .restricted {
+                if !pending.stale, read.system == "camera_roll", result.0 == .limited || result.0 == .refused || result.0 == .restricted {
                     cameraRollRemoved.removeAll()
                 }
             }
-            guard !Task.isCancelled else { return }
             let grant = result.0
             let inputJSON = result.1
-            guard let request = Self.followAnswer(effect, grant: grant, inputJSON: inputJSON) else { return }
-            do {
-                let response = try await core.call(request)
-                if case .follow(let answer)? = response.kind {
+            await pending.finish(grant: grant) {
+                guard let request = Self.followAnswer(effect, grant: grant, inputJSON: inputJSON) else { return nil }
+                do {
+                    let response = try await core.call(request)
+                    guard case .follow(let answer)? = response.kind else { return nil }
                     if !answer.sentence.isEmpty {
                         Self.logger.notice("follow \(read.system, privacy: .public): \(answer.sentence, privacy: .public)")
                     }
@@ -1135,9 +1133,13 @@ final class RoomStore: ObservableObject {
                        let removed = payload["gone"] as? [String] {
                         cameraRollRemoved.subtract(removed)
                     }
+                    return answer
+                } catch {
+                    Self.log("follow \(read.system)", error)
+                    return nil
                 }
-            } catch {
-                Self.log("follow \(read.system)", error)
+            } discard: { ref in
+                _ = await self.deviceDelete("grant.\(ref)")
             }
         case .phoneWatch(let watch)?:
             _ = await setPhoneWatch(watch.system, on: watch.on, folderRefs: watch.folderRefs)
@@ -1156,11 +1158,32 @@ final class RoomStore: ObservableObject {
         private let system: String
         private let id: UInt64
         private(set) var stale = false
+        private var newFileRefs: Set<String> = []
 
         init(core: any ScreenCore, system: String, id: UInt64) {
             self.core = core
             self.system = system
             self.id = id
+        }
+
+        func stagedFileGrant(_ ref: String) {
+            newFileRefs.insert(ref)
+        }
+
+        func finish(
+            grant: Centraid_Core_V1_FollowGrant,
+            submit: () async -> Centraid_Core_V1_FollowResponse?,
+            discard: @escaping @MainActor (String) async -> Void
+        ) async {
+            let answer = stale || Task.isCancelled ? nil : await submit()
+            guard !newFileRefs.isEmpty else { return }
+            let staged = newFileRefs
+            newFileRefs.removeAll()
+            if grant == .granted, let answer, !answer.stale, !answer.declined { return }
+            // A cancelled reader must still release uncommitted bookmarks.
+            await Task { @MainActor in
+                for ref in staged { await discard(ref) }
+            }.value
         }
 
         func check() async -> Bool {
@@ -1242,6 +1265,36 @@ final class RoomStore: ObservableObject {
         }
     }
 
+    @MainActor
+    final class FolderWatches {
+        private var generation: UInt64 = 0
+        private var stops: [() -> Void] = []
+
+        func cancel() {
+            generation &+= 1
+            stops.forEach { $0() }
+            stops.removeAll()
+        }
+
+        func replace(_ refs: [String], start: (String) async -> (() -> Void)?) async -> Bool {
+            generation &+= 1
+            let current = generation
+            let requested = Set(refs)
+            var next: [() -> Void] = []
+            for ref in requested.sorted() {
+                if let stop = await start(ref) { next.append(stop) }
+                guard current == generation, !Task.isCancelled else {
+                    next.forEach { $0() }
+                    return false
+                }
+            }
+            // One missing bookmark must not stop changes from every accessible folder.
+            stops.forEach { $0() }
+            stops = next
+            return next.count == requested.count
+        }
+    }
+
     @discardableResult
     private func setPhoneWatch(_ system: String, on: Bool, folderRefs: [String] = []) async -> Bool {
         if system == "camera_roll" {
@@ -1270,39 +1323,33 @@ final class RoomStore: ObservableObject {
         }
         if system == "files" {
             if !on {
-                filesWatchers.values.forEach { $0.cancel() }
-                filesWatchers.removeAll()
+                filesWatchers.cancel()
                 return true
             }
-            var replacements: [String: RoomFileWatch] = [:]
-            for ref in Set(folderRefs).sorted() {
+            return await filesWatchers.replace(folderRefs) { ref in
                 guard let value = await deviceGet("grant.\(ref)"),
-                      let grant = FileGrantStore.decode(ref: ref, value: value) else { continue }
+                      let grant = FileGrantStore.decode(ref: ref, value: value) else { return nil }
                 guard let resolved = try? FileGrantStore.resolve(grant),
-                      resolved.url.startAccessingSecurityScopedResource() else {
-                    replacements.values.forEach { $0.cancel() }
-                    return false
+                      resolved.url.startAccessingSecurityScopedResource() else { return nil }
+                if resolved.refreshed.bookmark != grant.bookmark {
+                    guard let stored = FileGrantStore.encode(resolved.refreshed),
+                          await devicePut("grant.\(ref)", value: stored) else {
+                        resolved.url.stopAccessingSecurityScopedResource()
+                        return nil
+                    }
                 }
-                if resolved.refreshed.bookmark != grant.bookmark,
-                   let stored = FileGrantStore.encode(resolved.refreshed),
-                   !(await devicePut("grant.\(ref)", value: stored)) {
-                    resolved.url.stopAccessingSecurityScopedResource()
-                    replacements.values.forEach { $0.cancel() }
-                    return false
+                // Only the core's committed refs arrive here. This also indexes
+                // active bookmarks created before folder reconnect was supported.
+                // A later release deletes its own credential, never this new one.
+                if let key = FileGrantStore.rootKey(resolved.url), await deviceGet(key) != ref {
+                    _ = await devicePut(key, value: ref)
                 }
                 let watcher = RoomFileWatch(root: resolved.url, onChange: { [weak self] in
                     Task { @MainActor in self?.scheduleFilesTrigger() }
                 })
                 NSFileCoordinator.addFilePresenter(watcher)
-                replacements[ref] = watcher
+                return { watcher.cancel() }
             }
-            guard replacements.count == Set(folderRefs).count else {
-                replacements.values.forEach { $0.cancel() }
-                return folderRefs.isEmpty
-            }
-            filesWatchers.values.forEach { $0.cancel() }
-            filesWatchers = replacements
-            return true
         }
         if system == "health" {
             guard HKHealthStore.isHealthDataAvailable() else { return false }
@@ -2049,29 +2096,27 @@ final class RoomStore: ObservableObject {
             }
             guard await pending.check() else { return (.cancelled, "") }
             if picked.isEmpty { return (.cancelled, "") }
+            var selection = FileGrantStore.Selection(active: read.folderRefs)
             for url in picked {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                guard let grant = try? FileGrantStore.make(url: url),
-                      let stored = FileGrantStore.encode(grant),
-                      await pending.check(),
-                      await devicePut("grant.\(grant.ref)", value: stored)
-                else {
-                    for addedGrant in added {
-                        _ = await deviceDelete("grant.\(addedGrant.ref)")
-                    }
+                do {
+                    guard let grant = try await selection.pick(url, lookup: deviceGet) else { continue }
+                    guard let stored = FileGrantStore.encode(grant),
+                          await pending.check(),
+                          await devicePut("grant.\(grant.ref)", value: stored)
+                    else { throw CocoaError(.fileWriteUnknown) }
+                    pending.stagedFileGrant(grant.ref)
+                    added.append(grant)
+                } catch {
                     return (.unavailable, "")
                 }
-                added.append(grant)
             }
         }
         var snapshots: [[String: Any]] = []
         if let cursor = read.folderCursors.first {
             guard read.folderRefs.contains(cursor.ref),
                   let snapshot = await existingFileFolderSnapshot(cursor, pending: pending) else {
-                for grant in added {
-                    _ = await deviceDelete("grant.\(grant.ref)")
-                }
                 return (Task.isCancelled ? .cancelled : .unavailable, "")
             }
             snapshots.append(snapshot)
@@ -2080,9 +2125,6 @@ final class RoomStore: ObservableObject {
             guard await pending.check(),
                   let snapshot = await newFileFolderSnapshot(grant, pending: pending),
                   await pending.check() else {
-                for addedGrant in added {
-                    _ = await deviceDelete("grant.\(addedGrant.ref)")
-                }
                 return (Task.isCancelled ? .cancelled : .unavailable, "")
             }
             snapshots.append(snapshot)
@@ -2162,19 +2204,27 @@ final class RoomStore: ObservableObject {
         guard let walk = await enumerateFileWalk(root: root, grant: resolved.refreshed),
               Self.fileWalkWeight(walk) <= 8 * 1024 * 1024,
               let page = await importFilePage(walk: walk, sourceCursor: "") else { return nil }
-        return [
-            "origin": ["ref": grant.ref, "label": grant.label, "cursor": page.cursor],
-            "records": page.records,
-            "complete": page.complete,
-        ]
+        return page.pickedSnapshot(for: grant)
     }
 
-    private struct FileImportPage {
+    struct FileImportPage {
         let records: [[String: Any]]
         let cursor: String
         let hasMore: Bool
         let complete: Bool
         let walkComplete: Bool
+
+        func pickedSnapshot(for grant: FileGrantStore.Grant) -> [String: Any] {
+            var snapshot: [String: Any] = [
+                "origin": grant.pickedOrigin(cursor: cursor),
+                "records": records,
+                "complete": complete,
+            ]
+            if hasMore, !complete, FileFollowCursor.decode(cursor)?.afterExternalID.isEmpty == false {
+                snapshot["has_more"] = true
+            }
+            return snapshot
+        }
     }
 
     private func importFilePage(walk: FileFollowWalk, sourceCursor: String) async -> FileImportPage? {

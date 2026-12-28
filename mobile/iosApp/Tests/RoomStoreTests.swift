@@ -427,6 +427,85 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(finalCount, 1)
     }
 
+    func testMissingFolderStillWatchesAvailableSiblingsAndReleasesOldOnes() async {
+        let watches = RoomStore.FolderWatches()
+        var active: Set<String> = []
+        let initial = await watches.replace(["old"]) { ref in
+            active.insert(ref)
+            return { active.remove(ref) }
+        }
+        XCTAssertTrue(initial)
+        let complete = await watches.replace(["a", "b", "c", "c"]) { ref in
+            if ref == "b" { return nil }
+            XCTAssertTrue(active.insert(ref).inserted)
+            return { XCTAssertNotNil(active.remove(ref)) }
+        }
+        XCTAssertFalse(complete)
+        XCTAssertEqual(active, ["a", "c"])
+        watches.cancel()
+        XCTAssertTrue(active.isEmpty)
+    }
+
+    func testStoppingDuringFolderResolutionCannotReinstallTheOldWatch() async {
+        let watches = RoomStore.FolderWatches()
+        var released: [String] = []
+        let finished = await watches.replace(["a", "b", "c"]) { ref in
+            if ref == "b" { watches.cancel() }
+            return { released.append(ref) }
+        }
+        XCTAssertFalse(finished)
+        XCTAssertEqual(released, ["a", "b"])
+        watches.cancel()
+        XCTAssertEqual(released, ["a", "b"])
+    }
+
+    func testFolderCredentialsAreRetainedOnlyAfterAnAcceptedPass() async {
+        typealias Answer = Centraid_Core_V1_FollowResponse
+        let outcomes: [(Centraid_Core_V1_FollowGrant, Answer?, Bool)] = [
+            (.granted, Answer(), true),
+            (.granted, Answer.with { $0.declined = true }, false),
+            (.granted, Answer.with { $0.stale = true }, false),
+            (.granted, nil, false),
+            (.unavailable, Answer(), false),
+            (.cancelled, Answer(), false),
+        ]
+        for (grant, answer, accepted) in outcomes {
+            let pending = RoomStore.PendingStoreRead(core: RoomEffectTestCore(), system: "files", id: 42)
+            var retained: Set<String> = ["existing", "newA", "newB"]
+            pending.stagedFileGrant("newA")
+            pending.stagedFileGrant("newB")
+            await pending.finish(grant: grant) { answer } discard: { ref in
+                XCTAssertNotNil(retained.remove(ref))
+            }
+            XCTAssertEqual(retained, accepted ? ["existing", "newA", "newB"] : ["existing"])
+            await pending.finish(grant: .cancelled) { nil } discard: { _ in XCTFail("Already resolved") }
+        }
+    }
+
+    func testStaleOrCancelledFolderReadDiscardsGrantsWithoutSendingAPass() async {
+        for stale in [true, false] {
+            let task = Task { @MainActor in
+                let pending = RoomStore.PendingStoreRead(core: RoomEffectTestCore(), system: "files", id: 42)
+                pending.stagedFileGrant("new")
+                if stale {
+                    _ = await pending.check()
+                    XCTAssertTrue(pending.stale)
+                }
+                var discarded: [String] = []
+                await pending.finish(grant: .granted) {
+                    XCTFail("No answer should reach the old read")
+                    return nil
+                } discard: { ref in
+                    XCTAssertFalse(Task.isCancelled)
+                    discarded.append(ref)
+                }
+                XCTAssertEqual(discarded, ["new"])
+            }
+            if !stale { task.cancel() }
+            await task.value
+        }
+    }
+
     func testPendingReadChecksItsExactIDBeforeAccessAndAfterAPrompt() async {
         let core = RoomEffectTestCore()
         await core.setCurrentRead(42)
@@ -1667,6 +1746,72 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(first.lastPathComponent, "private.txt")
         XCTAssertNotEqual(first.deletingLastPathComponent(), second.deletingLastPathComponent())
         XCTAssertEqual(first.deletingLastPathComponent().deletingLastPathComponent(), FileManager.default.temporaryDirectory)
+    }
+
+    func testFolderKeyTracksTheDirectoryAndNeverItsNameOrContents() throws {
+        let files = FileManager.default
+        let base = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: base) }
+        let root = base.appendingPathComponent("First/Receipts", isDirectory: true)
+        let sibling = base.appendingPathComponent("Second/Receipts", isDirectory: true)
+        for url in [root, sibling] { try files.createDirectory(at: url, withIntermediateDirectories: true) }
+        let key = try XCTUnwrap(FileGrantStore.rootKey(root))
+        XCTAssertNotEqual(key, try XCTUnwrap(FileGrantStore.rootKey(sibling)))
+        XCTAssertFalse(key.contains("Receipts"))
+        let file = root.appendingPathComponent("invoice.txt")
+        try Data("one".utf8).write(to: file)
+        XCTAssertNil(FileGrantStore.rootKey(file))
+        XCTAssertEqual(key, FileGrantStore.rootKey(root))
+        let moved = base.appendingPathComponent("Moved", isDirectory: true)
+        try files.moveItem(at: root, to: moved)
+        XCTAssertEqual(key, FileGrantStore.rootKey(moved))
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        XCTAssertNotEqual(key, try XCTUnwrap(FileGrantStore.rootKey(root)))
+    }
+
+    func testRepickingFolderRotatesItsCredentialAndLinksOnlyTheInitialSnapshot() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: root) }
+        let prior = try FileGrantStore.make(url: root)
+        let index = [try XCTUnwrap(FileGrantStore.rootKey(root)): prior.ref]
+        var active = FileGrantStore.Selection(active: [prior.ref])
+        let alreadyConnected = try await active.pick(root) { index[$0] }
+        XCTAssertNil(alreadyConnected)
+        var selection = FileGrantStore.Selection(active: [])
+        let picked = try await selection.pick(root) { index[$0] }
+        let grant = try XCTUnwrap(picked)
+        let repeated = try await selection.pick(root) { index[$0] }
+        XCTAssertNil(repeated)
+        XCTAssertNotEqual(grant.ref, prior.ref)
+        XCTAssertEqual(grant.pickedOrigin(cursor: "")["previous_ref"], prior.ref)
+        let persisted = try XCTUnwrap(FileGrantStore.encode(grant))
+        let decoded = try XCTUnwrap(FileGrantStore.decode(ref: grant.ref, value: persisted))
+        XCTAssertNil(decoded.pickedOrigin(cursor: "")["previous_ref"])
+        XCTAssertEqual(decoded.ref, grant.ref)
+        var otherVault = FileGrantStore.Selection(active: [])
+        let first = try await otherVault.pick(root) { _ in nil }
+        XCTAssertNil(try XCTUnwrap(first).previousRef)
+    }
+
+    func testPickedFolderRequestsAnotherPageOnlyWithProgress() throws {
+        let grant = FileGrantStore.Grant(ref: "new", label: "Receipts", bookmark: Data(), previousRef: "retired")
+        let cursor = try XCTUnwrap(FileFollowCursor(afterExternalID: "file-064", fingerprint: "walk").encoded)
+        let records = (1...FileFollowPaging.recordLimit).map { ["id": "\($0)"] }
+        func snapshot(_ token: String, more: Bool, complete: Bool = false) -> [String: Any] {
+            RoomStore.FileImportPage(records: records, cursor: token, hasMore: more, complete: complete,
+                                     walkComplete: true).pickedSnapshot(for: grant)
+        }
+        let page = snapshot(cursor, more: true)
+        XCTAssertEqual(page["has_more"] as? Bool, true)
+        XCTAssertEqual((page["origin"] as? [String: String])?["cursor"], cursor)
+        XCTAssertEqual((page["origin"] as? [String: String])?["previous_ref"], "retired")
+        XCTAssertNil(snapshot(cursor, more: false, complete: true)["has_more"])
+        XCTAssertNil(snapshot(cursor, more: false)["has_more"])
+        XCTAssertNil(snapshot("", more: true)["has_more"])
+        XCTAssertNil(snapshot("iosfiles1:?", more: true)["has_more"])
+        XCTAssertNil(snapshot(try XCTUnwrap(FileFollowCursor().encoded), more: true)["has_more"])
     }
 
     func testStaleFolderBookmarkRefreshKeepsGrantIdentity() throws {

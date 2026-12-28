@@ -3,6 +3,7 @@ import LocalAuthentication
 
 #if os(iOS)
 import AVFoundation
+import CryptoKit
 import ImageIO
 import PDFKit
 import UIKit
@@ -558,18 +559,67 @@ enum FilePerformer {
 
 @MainActor
 enum FileGrantStore {
+    /// A folder's identity outlives one grant. Neither this key nor its stored UUID
+    /// can reopen it. The volume, inode and birth time distinguish renames from
+    /// replacements at the same path. Without all three, decline to identify it.
+    static func rootKey(_ url: URL) -> String? {
+        guard url.isFileURL,
+              let volume = try? url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString,
+              let uuid = UUID(uuidString: volume),
+              let metadata = try? FileManager.default.attributesOfItem(atPath: url.path),
+              metadata[.type] as? FileAttributeType == .typeDirectory,
+              let inode = metadata[.systemFileNumber] as? NSNumber, inode.uint64Value != 0,
+              let birth = metadata[.creationDate] as? Date else { return nil }
+        let identity = "\(uuid.uuidString):\(inode.uint64Value):\(birth.timeIntervalSinceReferenceDate.bitPattern)"
+        let digest = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+        return "grant.ios.root.v1.\(digest)"
+    }
+
+    struct Selection {
+        private var roots: Set<String> = []
+        private var references: Set<String>
+
+        init(active: [String]) {
+            references = Set(active)
+        }
+
+        /// The picker supports multiple folders. An active or repeated root is
+        /// already covered. A retired one gets a new, independently revocable grant.
+        @MainActor
+        mutating func pick(_ url: URL, lookup: (String) async -> String?) async throws -> Grant? {
+            var previous: String?
+            if let key = FileGrantStore.rootKey(url) {
+                guard roots.insert(key).inserted else { return nil }
+                if let ref = await lookup(key), UUID(uuidString: ref)?.uuidString.lowercased() == ref {
+                    guard references.insert(ref).inserted else { return nil }
+                    previous = ref
+                }
+            }
+            return try FileGrantStore.make(url: url, previousRef: previous)
+        }
+    }
+
     struct Grant {
         let ref: String
         let label: String
         let bookmark: Data
+        /// Sent only in the initial picker snapshot. Never part of a saved credential.
+        var previousRef: String?
+
+        func pickedOrigin(cursor: String) -> [String: String] {
+            var origin = ["ref": ref, "label": label, "cursor": cursor]
+            origin["previous_ref"] = previousRef
+            return origin
+        }
     }
     private struct Persisted: Codable {
         let v: Int
         let label: String
         let bookmark: String
     }
-    static func make(url: URL) throws -> Grant {
-        Grant(ref: UUID().uuidString.lowercased(), label: url.lastPathComponent, bookmark: try url.bookmarkData())
+    static func make(url: URL, previousRef: String? = nil) throws -> Grant {
+        Grant(ref: UUID().uuidString.lowercased(), label: url.lastPathComponent,
+              bookmark: try url.bookmarkData(), previousRef: previousRef)
     }
     static func encode(_ grant: Grant) -> String? {
         let persisted = Persisted(v: 1, label: grant.label, bookmark: grant.bookmark.base64EncodedString())
