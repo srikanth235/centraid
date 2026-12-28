@@ -58,7 +58,7 @@ pub(crate) fn sheet(
         .into_iter()
         .map(|mut item| {
             item.icon = follow_icon(&item).to_owned();
-            item.chevron = true;
+            item.chevron = item.enabled;
             item
         })
         .chain(rows)

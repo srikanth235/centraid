@@ -1086,12 +1086,18 @@ fn a_forwarded_permission_prompt_expires_when_the_vault_changes_even_if_both_ask
     use wire::FollowVerb::{Enrol, Status};
     use wire::shell_effect::Kind::StoreRead;
 
-    let dir = scratch();
-    let a = lay_down(&dir, "a", "A");
-    let b = lay_down(&dir, "b", "B");
-    let mut phone = Phone::on(&dir, None);
+    // Found through the running shelf so both vaults use the platform's
+    // normal file protection and the second one is in front.
+    let mut phone = Phone::new();
+    phone.keep_seed();
     phone.launch();
-    assert_eq!(phone.holdings().foreground, a);
+    let first = phone.shelf.found(None, "B");
+    phone.apply(&first.writes);
+    let b = phone.holdings().foreground;
+    let second = phone.shelf.found(None, "A");
+    phone.apply(&second.writes);
+    let a = phone.holdings().foreground;
+    assert!(!a.is_empty() && !b.is_empty() && a != b);
     let front = &phone.driver.handle;
     let request = |verb: wire::FollowVerb, ask_id| {
         let response = front

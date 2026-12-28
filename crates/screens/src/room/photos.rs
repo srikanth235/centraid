@@ -1021,7 +1021,8 @@ fn utilities(b: &mut Build<'_>) -> wire::RoomBlock {
             title: item.label,
             meta: item.secondary,
             mark: Some(blocks::glyph_mark(key, "photos")),
-            chevron: true,
+            chevron: item.enabled,
+            informational: !item.enabled,
             ..wire::RoomRow::default()
         })))
     };

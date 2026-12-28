@@ -307,19 +307,24 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
     let mut rows = Vec::new();
     let blocked = wire::FollowGrant::try_from(status.blocked).unwrap_or_default();
     if blocked == wire::FollowGrant::Unavailable {
-        let mut row = blocks::menu_item(
-            &mut b.sel,
-            &format!("more/follow-{slug}"),
-            &with_store(words::unavailable_row(EN)),
-            tag("note"),
-        );
-        row.secondary = String::new();
-        rows.push(row);
+        rows.push(wire::RoomMenuItem {
+            selector_id: b.sel.anchor(format!("more/follow-{slug}")),
+            label: if system == "files" {
+                words::files_unavailable_row(EN)
+            } else {
+                with_store(words::unavailable_row(EN))
+            },
+            ..wire::RoomMenuItem::default()
+        });
     } else if let Some(state) = blocked_state(blocked) {
         let mut row = blocks::menu_item(
             &mut b.sel,
             &format!("more/follow-{slug}"),
-            &with_store(words::off_row(EN)),
+            &if system == "files" {
+                words::files_off_row(EN)
+            } else {
+                with_store(words::off_row(EN))
+            },
             if state == State::Refused {
                 tag("settings")
             } else {
@@ -336,16 +341,7 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
                 tag("settings"),
             ));
         }
-    } else if status.enrolled && system == "files" {
-        let mut row = blocks::menu_item(
-            &mut b.sel,
-            &format!("more/follow-{slug}"),
-            &words::following_files_row(EN),
-            tag("note"),
-        );
-        row.secondary = partial(&status, system).unwrap_or_else(|| words::following_meta(EN));
-        rows.push(row);
-    } else if status.enrolled {
+    } else if status.enrolled && system != "files" {
         let mut row = blocks::menu_item(
             &mut b.sel,
             &format!("more/follow-{slug}"),
@@ -370,7 +366,11 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
             },
         );
         row.secondary = if system == "files" {
-            fill(&words::connect_meta(EN), &[("items", &items_word(system))])
+            // Docs has a separate Connected folders row. Keep this one as
+            // the picker, even after a folder has been connected.
+            partial(&status, system).unwrap_or_else(|| {
+                fill(&words::connect_meta(EN), &[("items", &items_word(system))])
+            })
         } else {
             words::not_connected(EN)
         };
@@ -792,11 +792,13 @@ impl RoomScreen for StopConfirm {
                 ..Default::default()
             })),
         };
+        // Disconnecting removes the folder from the list used to resolve its name.
+        let name = self.name(e.door);
         match e.door.call(&request) {
             Ok(_) => Outcome {
                 nav: Nav::Pop,
                 status: Some(Status {
-                    sentence: fill(&words::stopped_status(EN), &[("store", &self.name(e.door))]),
+                    sentence: fill(&words::stopped_status(EN), &[("store", &name)]),
                     undo: false,
                     refused: false,
                     seq: 0,

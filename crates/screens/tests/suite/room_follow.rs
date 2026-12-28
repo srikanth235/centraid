@@ -1378,6 +1378,86 @@ fn reminders_that_the_phone_does_not_have_say_so_and_are_never_read() {
 }
 
 #[test]
+fn unavailable_sources_are_status_rows_in_more_and_photos_collections() {
+    use wire::room_block::Kind;
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    for (root, system) in [
+        ("people", "contacts"),
+        ("calendar", "calendar"),
+        ("reminders", "reminders"),
+        ("health", "health"),
+        ("docs", "files"),
+        ("photos/collections", "camera_roll"),
+    ] {
+        assert_eq!(shell.verb(wire::FollowVerb::Enrol, system).asked, 1);
+        let ask = shell.pump().remove(0);
+        shell.answer(
+            &ask,
+            wire::FollowGrant::Unavailable,
+            serde_json::Value::Null,
+        );
+        shell.pump();
+        shell.open(root);
+        let room = shell.room.as_ref().unwrap().room.as_ref().unwrap();
+        let id = format!("more/follow-{}", system.replace('_', "-"));
+        if let Some(menu) = room.band.as_ref().and_then(|band| band.more.as_ref()) {
+            let item = menu
+                .sections
+                .iter()
+                .flat_map(|s| &s.items)
+                .find(|item| item.selector_id == id)
+                .unwrap();
+            assert!(!item.enabled && !item.chevron, "{root} {item:?}");
+            if system == "files" {
+                assert_eq!(item.label, "Can’t read folders right now");
+            } else {
+                assert!(
+                    item.label.ends_with("isn’t on this phone"),
+                    "{root} {item:?}"
+                );
+            }
+        } else {
+            assert_eq!(root, "photos/collections");
+            let Some(wire::room::State::Ready(ready)) = &room.state else {
+                panic!("expected the Collections page")
+            };
+            assert!(ready.blocks.iter().any(|block| matches!(&block.kind,
+                Some(Kind::Section(section)) if section.blocks.iter().any(|entry| matches!(
+                    &entry.kind, Some(Kind::Row(row)) if row.selector_id == id && row.informational && !row.chevron
+                ))
+            )), "{}", shell.rendered());
+        }
+    }
+}
+
+#[test]
+fn refused_and_restricted_folders_name_the_permission_and_keep_the_settings_action_distinct() {
+    use wire::FollowGrant::{Refused, Restricted};
+    for grant in [Refused, Restricted] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        shell.open("docs");
+        shell.tap("Choose a folder");
+        let ask = shell.pump().remove(0);
+        shell.answer(&ask, grant, serde_json::Value::Null);
+        assert!(shell.pump().is_empty());
+        shell.open("docs");
+        let labels = shell.labels();
+        assert!(
+            labels.iter().any(|label| label == "Folder access is off"),
+            "{labels:?}"
+        );
+        assert_eq!(
+            labels.iter().any(|label| label == "Open Settings"),
+            grant == Refused
+        );
+    }
+}
+
+#[test]
 fn the_more_of_each_owning_app_or_photos_collections_offers_its_store() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
@@ -1398,6 +1478,265 @@ fn the_more_of_each_owning_app_or_photos_collections_offers_its_store() {
             shell.rendered()
         );
     }
+}
+
+#[test]
+fn docs_keeps_one_folder_list_and_a_separate_picker_after_connecting() {
+    use wire::FollowGrant::{Cancelled, Granted};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("docs");
+    shell.tap("Choose a folder");
+    let first = shell.pump().remove(0);
+    let done = shell.answer(
+        &first,
+        Granted,
+        json!({ "origin": { "ref": "/Documents/Taxes", "label": "Taxes" }, "records": [], "complete": true }),
+    );
+    assert!(!done.declined && !done.stale, "{done:?}");
+    assert!(shell.pump().is_empty());
+    for tab in ["docs", "docs/folders", "docs/starred"] {
+        shell.open(tab);
+        let labels = shell.labels();
+        for expected in ["Connected folders", "Choose a folder"] {
+            assert_eq!(
+                labels.iter().filter(|label| *label == expected).count(),
+                1,
+                "{tab} {labels:?}"
+            );
+        }
+        assert!(
+            shell
+                .rendered()
+                .contains("Brings in files. Nothing is sent back.")
+        );
+        shell.tap("Connected folders");
+        assert!(shell.rendered().contains("Taxes"), "{}", shell.rendered());
+        assert!(shell.pump().is_empty());
+    }
+    shell.open("docs");
+    shell.tap("Choose a folder");
+    let sent = shell.pump();
+    assert_eq!(sent.len(), 1);
+    assert!(read_of(&sent[0]).ask_permission);
+    assert_eq!(read_of(&sent[0]).folder_refs, ["/Documents/Taxes"]);
+    shell.answer(&sent[0], Cancelled, serde_json::Value::Null);
+    assert!(shell.pump().is_empty());
+    shell.tap("Connected folders");
+    assert!(shell.rendered().contains("Taxes"), "{}", shell.rendered());
+    assert!(shell.forgotten.is_empty());
+}
+
+#[test]
+fn choosing_another_folder_keeps_the_first_and_finishes_its_pending_read() {
+    use wire::FollowGrant::Granted;
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    let folder = |name: &str| json!({"ref":format!("/Documents/{name}"),"label":name});
+    shell.open("docs");
+    shell.tap("Choose a folder");
+    let first = shell.pump().remove(0);
+    let partial = shell.answer(
+        &first,
+        Granted,
+        json!({"origin":folder("Taxes"),"records":[],"complete":false}),
+    );
+    assert!(!partial.declined && !partial.stale, "{partial:?}");
+    assert!(shell.pump().is_empty());
+    assert!(
+        shell
+            .rendered()
+            .contains("Only part of the folder was readable")
+    );
+
+    // The picker returns the new folder alongside the existing folder's metadata walk.
+    shell.tap("Choose a folder");
+    let picker = shell.pump().remove(0);
+    let cursor = &read_of(&picker).folder_cursors[0];
+    let existing = |complete: bool| {
+        json!({
+            "origin":folder("Taxes"), "records":[], "complete":complete,
+            "walk_id":cursor.walk_id, "walk_complete":true, "walk_fingerprint":"unchanged",
+            "has_more":false, "gone":[]
+        })
+    };
+    let added = shell.answer(
+        &picker,
+        Granted,
+        json!({"snapshots":[
+            existing(false), {"origin":folder("Books"), "records":[], "complete":true}
+        ]}),
+    );
+    assert!(!added.declined && !added.stale, "{added:?}");
+    let pass = shell.pump().remove(0);
+    assert!(!read_of(&pass).ask_permission);
+    assert_eq!(read_of(&pass).folder_cursors[0].walk_id, cursor.walk_id);
+    let done = shell.answer(&pass, Granted, json!({"snapshots":[existing(true)]}));
+    assert!(!done.declined && !done.stale, "{done:?}");
+    assert!(shell.pump().is_empty());
+    assert!(
+        !shell
+            .rendered()
+            .contains("Only part of the folder was readable")
+    );
+    shell.tap("Connected folders");
+    let drawn = shell.rendered();
+    assert!(
+        drawn.contains("Taxes") && drawn.contains("Books"),
+        "{drawn}"
+    );
+    assert_eq!(shell.permission_asks, 2);
+}
+
+#[test]
+fn a_new_folder_finishes_its_second_page_without_leaving_docs() {
+    check_picked_folder(None);
+}
+
+#[test]
+fn a_second_folder_finishes_its_second_page_alongside_an_existing_read() {
+    check_picked_folder(Some("archive"));
+}
+
+#[test]
+fn a_reconnected_folder_finishes_its_second_page_and_reuses_existing_documents() {
+    check_picked_folder(Some("previous"));
+}
+
+fn check_picked_folder(previous: Option<&str>) {
+    use super::promise_support::{phone, stage_bytes};
+    use centraid_domain::apps::entity;
+    use wire::FollowGrant::Granted;
+    use wire::ShellFolderReadPhase::{Import, ProveGone};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "paged-folder");
+    let mut shell = Shell::new(&handle);
+    let file = |n: u32| {
+        let payload = stage_bytes(&handle, "text/plain", format!("File {n:04}\n").as_bytes());
+        json!({
+            "external_id":format!("file/{n:04}.txt"), "size":payload.byte_size,
+            "fields":{"title":format!("File {n:04}"), "blob":payload.content_hash,
+                      "media_type":"text/plain", "stat":format!("{}:1",payload.byte_size)}
+        })
+    };
+    let home = |reference: &str, cursor: &str| {
+        json!({
+            "ref":reference, "label":if reference == "archive" {"Archive"} else {"Reports"},
+            "cursor":cursor
+        })
+    };
+    let first = if let Some(reference) = previous {
+        let existing = if reference == "archive" { 90 } else { 1 };
+        shell.open("docs");
+        shell.tap("Choose a folder");
+        let ask = shell.pump().remove(0);
+        let done = shell.answer(
+            &ask,
+            Granted,
+            json!({"snapshots":[{
+                "origin":home(reference,"seed"), "records":[file(existing)], "complete":true
+            }]}),
+        );
+        assert!(!done.declined && !done.stale, "{done:?}");
+        assert!(shell.pump().is_empty());
+        let saved = source_id(&handle, "files", &format!("file/{existing:04}.txt"));
+        if reference == "previous" {
+            shell.verb(wire::FollowVerb::Stop, "files");
+            assert!(shell.pump().is_empty());
+        }
+        Some(saved)
+    } else {
+        None
+    };
+
+    // The picker supplies only 64 files. No watch, lifecycle event or manual
+    // refresh can rescue a missing continuation in this test.
+    shell.open("docs");
+    shell.tap("Choose a folder");
+    let mut imported_last = false;
+    for round in 0..8 {
+        let sent = shell.pump();
+        if sent.is_empty() {
+            break;
+        }
+        assert_eq!(sent.len(), 1);
+        let request = read_of(&sent[0]);
+        assert_eq!(request.ask_permission, round == 0);
+        let mut snapshots = Vec::new();
+        for cursor in &request.folder_cursors {
+            let importing = cursor.phase() == Import;
+            let mut records = Vec::new();
+            let mut next = cursor.cursor.as_str();
+            if cursor.r#ref == "reports" && importing {
+                assert!(!imported_last);
+                assert_eq!(next, "after64");
+                next = "after65";
+                records.push(file(65));
+                imported_last = true;
+            }
+            assert!(matches!(cursor.phase(), ProveGone | Import));
+            snapshots.push(json!({
+                "origin":home(&cursor.r#ref,next), "records":records, "complete":importing,
+                "walk_id":cursor.walk_id, "walk_complete":true, "has_more":false,
+                "walk_fingerprint":format!("{}-tree",cursor.r#ref), "gone":[]
+            }));
+        }
+        if request.ask_permission {
+            let mut picked = home("reports", "after64");
+            if previous == Some("previous") {
+                picked["previous_ref"] = json!("previous");
+            }
+            snapshots.push(json!({
+                "origin":picked, "records":(1..=64).map(file).collect::<Vec<_>>(),
+                "complete":false, "has_more":true
+            }));
+        }
+        let done = shell.answer(&sent[0], Granted, json!({"snapshots":snapshots}));
+        assert!(!done.stale && !done.declined, "{done:?}");
+    }
+    assert!(imported_last, "stopped after file 64 with {previous:?}");
+    assert!(shell.pump().is_empty());
+    let status = shell
+        .verb(wire::FollowVerb::Status, "files")
+        .status
+        .unwrap();
+    assert!(
+        !status.asking && !status.more && !status.incomplete,
+        "{status:?}"
+    );
+    let origins = read(&handle, &entity::FILES_FOLLOWED, &Args::new());
+    let archive = previous == Some("archive");
+    assert_eq!(origins.len(), if archive { 2 } else { 1 });
+    let document = |name: &str, n: u32| {
+        let origin = origins.iter().find(|o| o.r#ref == name).unwrap();
+        let args = Args::new()
+            .text("origin", &origin.id)
+            .text("external_id", format!("file/{n:04}.txt"));
+        let matched = read(&handle, &entity::SOURCE_ENTITY, &args);
+        assert_eq!(matched.len(), 1, "{name} #{n}");
+        matched[0].entity_id.clone()
+    };
+    let ids = (1..=65)
+        .map(|n| document("reports", n))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ids.len(), 65);
+    if let Some(saved) = first {
+        assert_eq!(
+            saved,
+            if archive {
+                document("archive", 90)
+            } else {
+                document("reports", 1)
+            }
+        );
+    }
+    let args = Args::new().text("system", "files").text("kind", "document");
+    assert_eq!(
+        read(&handle, &entity::STORE_HELD, &args)[0].count,
+        if archive { 66 } else { 65 }
+    );
 }
 
 #[test]
@@ -1436,13 +1775,20 @@ fn a_followed_folder_is_stopped_from_its_page_and_its_grant_is_released() {
 
     shell.open("docs/followed");
     assert!(shell.rendered().contains("Taxes"), "{}", shell.rendered());
-    shell.open("follow/stop/files:/Documents/Taxes");
+    let folders = read(
+        &handle,
+        &centraid_domain::apps::entity::FILES_FOLLOWED,
+        &Args::new(),
+    );
+    shell.tap_id(&format!("followed/{}", folders[0].id));
     assert!(
         shell.rendered().contains("Disconnect Taxes?"),
         "{}",
         shell.rendered()
     );
     shell.tap_id("confirm/yes");
+    let status = super::room_support::status_of(shell.room.as_ref().unwrap()).unwrap();
+    assert_eq!(status.sentence, "Taxes disconnected. What’s here stays.");
     shell.pump();
     assert_eq!(
         shell.forgotten,

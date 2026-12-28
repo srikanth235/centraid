@@ -28,7 +28,6 @@ catalog! {
     plain held_reminders = ("Reminders", "Reminders");
     plain held_lists = ("Lists", "Lists");
     plain held_workouts = ("Workouts", "Workouts");
-    plain following_meta = ("Changes on your phone come in.", "Changes on your phone come in.");
     plain stop_row = ("Disconnect {store}", "Disconnect {store}");
     plain stopped_status = ("{store} disconnected. What’s here stays.", "{store} disconnected. What’s here stays.");
     plain stop_title = ("Disconnect {store}?", "Disconnect {store}?");
@@ -39,8 +38,10 @@ catalog! {
     plain stop_folder_body = ("Docs stops reading {store} on this phone. The documents already here stay.", "Docs stops reading {store} on this phone. The documents already here stay.");
     plain stop_confirm = ("Disconnect", "Disconnect");
     plain off_row = ("{store} is off", "{store} is off");
+    plain files_off_row = ("Folder access is off", "Folder access is off");
     plain open_settings_row = ("Open Settings", "Open Settings");
     plain unavailable_row = ("{store} isn’t on this phone", "{store} isn’t on this phone");
+    plain files_unavailable_row = ("Can’t read folders right now", "Can’t read folders right now");
     plain restricted_row = ("Your phone doesn’t allow {store}", "Your phone doesn’t allow {store}");
     plain follow_files_row = ("Choose a folder", "Choose a folder");
     plain following_files_row = ("Connected folders", "Connected folders");
