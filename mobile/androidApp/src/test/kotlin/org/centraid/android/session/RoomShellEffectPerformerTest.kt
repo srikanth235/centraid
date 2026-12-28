@@ -76,7 +76,7 @@ class RoomShellEffectPerformerTest {
                 else -> ShellEffectResult(done = ShellDone())
             }).copy(effect_id = effect.effect_id)
         }
-        client.followReadPerformer = { effect ->
+        client.followReadPerformer = { effect, _ ->
             FollowRequest(
                 verb = FollowVerb.FOLLOW_VERB_PASS,
                 system = effect.store_read!!.system,

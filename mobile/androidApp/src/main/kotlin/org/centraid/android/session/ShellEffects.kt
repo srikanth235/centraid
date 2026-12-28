@@ -169,7 +169,7 @@ internal class ShellEffects(
 
     suspend fun performShell(effect: ShellEffect): ShellEffectResult = roomShellEffectPerformer.perform(effect)
 
-    suspend fun performFollow(effect: ShellEffect): FollowRequest {
+    suspend fun performFollow(effect: ShellEffect, pending: PendingFolderGrant): FollowRequest {
         val read = requireNotNull(effect.store_read)
         suspend fun current() = effect.isCurrentRead { query ->
             val outcome = core.call(centraid.core.v1.Envelope(request = centraid.core.v1.Request(follow = query)))
@@ -185,6 +185,7 @@ internal class ShellEffects(
         var healthRefused = emptyList<String>()
         var healthBackgroundRefused = false
         var folderRefs = read.folder_refs
+        var previousFolder: String? = null
         val pickedFolder = if (read.system == "files" && read.ask_permission) activeUi?.pickFollowFolder()
             ?: FollowFolderPick(FollowGrant.FOLLOW_GRANT_UNAVAILABLE) else null
         val grant = when (read.system) {
@@ -213,9 +214,24 @@ internal class ShellEffects(
                     pickedFolder?.grant ?: FollowGrant.FOLLOW_GRANT_UNAVAILABLE
                 read.ask_permission -> {
                     val pickedUri = pickedFolder!!.uri.takeIf(String::isNotBlank)?.let(Uri::parse)
-                    val ref = pickedUri?.let { FollowFolderGrants.create(context, core, it, ::current) }
-                    if (ref == null) FollowGrant.FOLLOW_GRANT_UNAVAILABLE else {
-                        folderRefs = listOf(ref)
+                    val picked = pickedUri?.let { uri ->
+                        currentCoroutineContext().ensureActive()
+                        withContext(NonCancellable) {
+                            FollowFolderGrants.create(context, core, uri, read.folder_refs, ::current)?.also { selection ->
+                                pending.track(selection.ref, read.folder_refs) { ref ->
+                                    val discarded = effectAttempt {
+                                        FollowFolderGrants.release(context, core, ref, remember = false)
+                                    }.getOrDefault(false)
+                                    if (!discarded) {
+                                        android.util.Log.w("Centraid", "Unable to discard a provisional folder grant")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (picked == null) FollowGrant.FOLLOW_GRANT_UNAVAILABLE else {
+                        folderRefs = listOfNotNull(picked.ref.takeUnless { it in read.folder_refs })
+                        previousFolder = picked.previousRef
                         FollowGrant.FOLLOW_GRANT_GRANTED
                     }
                 }
@@ -261,7 +277,9 @@ internal class ShellEffects(
                 read.system == "calendar" -> withContext(Dispatchers.IO) {
                     FollowReaders.calendar(context, read, java.time.ZoneId.systemDefault())
                 }
-                read.system == "files" -> withContext(Dispatchers.IO) { FollowReaders.files(context, core, read, folderRefs) }
+                read.system == "files" -> withContext(Dispatchers.IO) {
+                    FollowReaders.files(context, core, read, folderRefs, previousFolder)
+                }
                 read.system == "camera_roll" -> withContext(Dispatchers.IO) {
                     val gone = rollScan.gone(
                         ask = effect.effect_id,
@@ -510,16 +528,19 @@ internal class ShellEffects(
                     android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                     android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                 )
-                "files" -> folderRefs.map { ref ->
-                    FollowFolderGrants.resolve(core, ref)
-                        ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+                "files" -> {
+                    val held = context.contentResolver.persistedUriPermissions
+                        .filter { it.isReadPermission }.mapTo(mutableSetOf()) { it.uri }
+                    folderRefs.mapNotNull { ref ->
+                        effectAttempt { FollowFolderGrants.resolve(core, ref) }.getOrNull()?.takeIf { it in held }
+                    }
                 }
                 // Health Connect 1.1 has no shell notification registration API; the core still
                 // requests a fresh read whenever the app comes forward.
                 else -> return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
             }
             if (uris.isEmpty()) return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
-            val watching = watches.start(system, uris) {
+            val watching = watches.start(system, uris, independent = system == "files") {
                 if (system == "camera_roll") {
                     rollScan.changed()
                     observedReset.ask()
@@ -859,7 +880,7 @@ internal class PhoneWatches(
     }
 
     @Synchronized
-    fun start(system: String, uris: List<Uri>, changed: () -> Unit): Boolean {
+    fun start(system: String, uris: List<Uri>, independent: Boolean = false, changed: () -> Unit): Boolean {
         if (closed) return false
         val observer = object : ContentObserver(null) {
             override fun onChange(selfChange: Boolean) {
@@ -867,7 +888,18 @@ internal class PhoneWatches(
             }
         }
         return try {
-            uris.distinct().forEach { register(it, observer) }
+            // A folder has its own grant. A provider failure for one must not
+            // unregister the other folders or disable media permission checks.
+            var registered = false
+            for (uri in uris.distinct()) {
+                if (independent) {
+                    if (effectAttempt { register(uri, observer) }.isFailure) continue
+                } else {
+                    register(uri, observer)
+                }
+                registered = true
+            }
+            if (!registered) return false
             active[system] = observer
             true
         } finally {

@@ -63,6 +63,40 @@ internal object FileFollowPaging {
         return encoded
     }
 
+    // Up to 32 deferred names and the last path can each be as long as the
+    // entire cursor. Positions are valid only in the same complete, sorted walk.
+    fun checkpoint(walk: FolderWalk, cursor: FileImportCursor): String {
+        require(walk.complete && cursor.fingerprint == walk.fingerprint)
+        fun position(id: String): String {
+            require(safeRelativePath(id))
+            val index = walk.files.binarySearchBy(id, selector = FolderEntry::externalId)
+            require(index >= 0) { "file cursor path is outside the walk" }
+            return index.toString()
+        }
+        return encode(cursor.copy(
+            fingerprint = "positions:" + walk.fingerprint,
+            after = cursor.after.takeIf(String::isNotEmpty)?.let(::position).orEmpty(),
+            deferred = cursor.deferred.map(::position),
+        ))
+    }
+
+    fun resume(walk: FolderWalk, token: String): FileImportCursor {
+        val cursor = decode(token)
+        if (!walk.complete || cursor.fingerprint != "positions:" + walk.fingerprint) {
+            return FileImportCursor(fingerprint = walk.fingerprint)
+        }
+        fun path(position: String): String {
+            val entry = position.toIntOrNull()?.let(walk.files::getOrNull)
+            require(entry != null && safeRelativePath(entry.externalId)) { "invalid file cursor position" }
+            return entry.externalId
+        }
+        return cursor.copy(
+            fingerprint = walk.fingerprint,
+            after = cursor.after.takeIf(String::isNotEmpty)?.let(::path).orEmpty(),
+            deferred = cursor.deferred.map(::path),
+        )
+    }
+
     fun gonePage(knownIds: List<String>, currentIds: Set<String>, walkComplete: Boolean): List<String> =
         if (walkComplete) knownIds.filter { it !in currentIds } else emptyList()
 

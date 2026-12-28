@@ -34,6 +34,7 @@ import centraid.core.v1.FollowRequest
 import centraid.core.v1.ShareInRequest
 import centraid.core.v1.ShareInResponse
 import org.centraid.android.kit.EffectReason
+import org.centraid.android.session.PendingFolderGrant
 import org.centraid.android.session.RoomShellEffectPerformer
 import org.centraid.android.share.ShareInboxWriter
 import org.centraid.core.CentraidCore
@@ -44,6 +45,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -103,7 +105,7 @@ internal class RoomClient internal constructor(
     @Volatile var onChatRoomShown: (() -> Unit)? = null
     private val chatRoomsShown = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
     @Volatile var shellEffectPerformer: (suspend (ShellEffect) -> ShellEffectResult)? = null
-    @Volatile var followReadPerformer: (suspend (ShellEffect) -> FollowRequest)? = null
+    @Volatile var followReadPerformer: (suspend (ShellEffect, PendingFolderGrant) -> FollowRequest)? = null
     @Volatile var followPassAccepted: ((FollowRequest) -> Unit)? = null
     private val roomEffectDispatcher = RoomShellEffectPerformer(::performShellEffect)
 
@@ -587,28 +589,7 @@ internal class RoomClient internal constructor(
                     ownerRevisionAtResponse != ownerPromptCancellationRevision.get()
                 ) return@forEach
                 if (effect.store_read != null) {
-                    val answer = try {
-                        followReadPerformer?.invoke(effect)
-                            ?: FollowRequest(
-                                verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_PASS,
-                                system = effect.store_read!!.system,
-                                ask_id = effect.effect_id,
-                                grant = centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE,
-                            )
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        FollowRequest(
-                            verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_PASS,
-                            system = effect.store_read!!.system,
-                            ask_id = effect.effect_id,
-                            grant = centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE,
-                        )
-                    }
-                    val outcome = callCore(Envelope(request_id = 0, request = Request(follow = answer)))
-                    val followed = (outcome as? CoreOutcome.Answered)?.value?.response?.follow
-                    if (followed != null && !followed.stale && !followed.declined) followPassAccepted?.invoke(answer)
-                    logFollow(answer.system, outcome)
+                    answerStoreRead(effect)
                 } else {
                     answerRoomEffect(instance, effect, ownerRevisionAtResponse)
                 }
@@ -675,28 +656,42 @@ internal class RoomClient internal constructor(
                 }
                 return@launch
             }
+            answerStoreRead(effect)
+        }
+    }
+
+    private suspend fun answerStoreRead(effect: ShellEffect) {
+        val read = requireNotNull(effect.store_read)
+        val pending = PendingFolderGrant()
+        fun unavailable() = FollowRequest(
+            verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_PASS,
+            system = read.system,
+            ask_id = effect.effect_id,
+            grant = centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE,
+        )
+        try {
             val answer = try {
-                followReadPerformer?.invoke(effect)
-                    ?: FollowRequest(
-                        verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_PASS,
-                        system = effect.store_read!!.system,
-                        ask_id = effect.effect_id,
-                        grant = centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE,
-                    )
+                followReadPerformer?.invoke(effect, pending) ?: unavailable()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                FollowRequest(
-                    verb = centraid.core.v1.FollowVerb.FOLLOW_VERB_PASS,
-                    system = effect.store_read!!.system,
-                    ask_id = effect.effect_id,
-                    grant = centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE,
-                )
+                unavailable()
             }
-            val outcome = callCore(Envelope(request_id = 0, request = Request(follow = answer)))
-                    val followed = (outcome as? CoreOutcome.Answered)?.value?.response?.follow
-                    if (followed != null && !followed.stale && !followed.declined) followPassAccepted?.invoke(answer)
-            logFollow(answer.system, outcome)
+            suspend fun submit() {
+                val outcome = callCore(Envelope(request_id = 0, request = Request(follow = answer)))
+                val followed = (outcome as? CoreOutcome.Answered)?.value?.response?.follow
+                if (followed != null && !followed.stale && !followed.declined) {
+                    if (answer.grant == centraid.core.v1.FollowGrant.FOLLOW_GRANT_GRANTED) pending.accept()
+                    followPassAccepted?.invoke(answer)
+                }
+                logFollow(answer.system, outcome)
+            }
+            currentCoroutineContext().ensureActive()
+            // A cancellation between committing a folder and receiving the answer
+            // must not revoke the grant the core just accepted.
+            if (pending.active) withContext(NonCancellable) { submit() } else submit()
+        } finally {
+            if (pending.active) withContext(NonCancellable) { pending.discard() }
         }
     }
 

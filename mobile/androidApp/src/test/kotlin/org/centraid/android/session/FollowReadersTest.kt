@@ -66,6 +66,35 @@ class FollowReadersTest {
     }
 
     @Test
+    fun independentFolderWatchesKeepHealthyPeersAndReleaseThemOnStop() {
+        val first = Uri.parse("content://example/first")
+        val second = Uri.parse("content://example/second")
+        val denied = Uri.parse("content://example/denied")
+        val registered = mutableMapOf<Uri, ContentObserver>()
+        val watches = PhoneWatches(
+            register = { uri, observer ->
+                if (uri == denied) throw SecurityException()
+                registered[uri] = observer
+            },
+            unregister = { observer -> registered.entries.removeAll { it.value === observer } },
+        )
+        var changes = 0
+        for (index in 0..2) {
+            val roots = mutableListOf(first, second).apply { add(index, denied) }
+            assertTrue(watches.start("files", roots, independent = true) { changes++ })
+            assertEquals(setOf(first, second), registered.keys)
+            val observer = registered.getValue(first)
+            observer.onChange(false)
+            watches.remove("files")
+            assertTrue(registered.isEmpty())
+            observer.onChange(false)
+        }
+        assertEquals(3, changes)
+        assertFalse(watches.start("files", listOf(denied), independent = true) { changes++ })
+        assertTrue(registered.isEmpty())
+    }
+
+    @Test
     fun failedStoreQueryCannotBecomeAnEmptyCompleteSnapshot() {
         assertThrows(IllegalStateException::class.java) {
             (null as List<String>?).requireStoreRead()

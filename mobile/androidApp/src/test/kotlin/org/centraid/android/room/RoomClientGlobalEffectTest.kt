@@ -4,6 +4,7 @@ import centraid.core.v1.Envelope
 import centraid.core.v1.Event
 import centraid.core.v1.FollowGrant
 import centraid.core.v1.FollowRequest
+import centraid.core.v1.FollowResponse
 import centraid.core.v1.FollowVerb
 import centraid.core.v1.Request
 import centraid.core.v1.Response
@@ -32,6 +33,44 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RoomClientGlobalEffectTest {
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun onlyANewUncommittedFolderLosesItsGrant() = runTest {
+        val events = MutableSharedFlow<Event>(extraBufferCapacity = 16)
+        val discarded = mutableListOf<String>()
+        val client = RoomClient(events, { request ->
+            val id = requireNotNull(request.request?.follow).ask_id
+            val reply = when (id) {
+                2L -> FollowResponse(stale = true)
+                3L, 7L -> FollowResponse(declined = true)
+                4L -> null
+                else -> FollowResponse()
+            }
+            CoreOutcome.Answered(Envelope(response = Response(follow = reply)))
+        }, this)
+        client.followReadPerformer = { effect, pending ->
+            val id = effect.effect_id
+            pending.track("folder-$id", effect.store_read!!.folder_refs) { discarded.add(it) }
+            if (id == 5L) error("folder became unreadable")
+            if (id == 8L) throw kotlinx.coroutines.CancellationException("picker closed")
+            FollowRequest(
+                verb = FollowVerb.FOLLOW_VERB_PASS,
+                system = "files",
+                ask_id = id,
+                grant = if (id == 6L) FollowGrant.FOLLOW_GRANT_CANCELLED else FollowGrant.FOLLOW_GRANT_GRANTED,
+            )
+        }
+        val attach = client.attach()
+        runCurrent()
+        for (id in 1L..8L) {
+            val read = ShellStoreRead(system = "files", folder_refs = listOf("folder-7"), ask_permission = true)
+            events.emit(Event(effect = ShellEffect(effect_id = id, store_read = read)))
+            advanceUntilIdle()
+        }
+        attach.cancel()
+        assertEquals(listOf(2, 3, 4, 5, 6, 8).map { "folder-$it" }, discarded)
+    }
+
     @Test
     @OptIn(ExperimentalCoroutinesApi::class)
     fun globalOwnerCancelAndOwnedClipboardClearAreOneWayAndIdempotent() = runTest {
@@ -92,7 +131,7 @@ class RoomClientGlobalEffectTest {
             }
             CoreOutcome.Answered(Envelope(response = Response(room = response)))
         }, this)
-        client.followReadPerformer = {
+        client.followReadPerformer = { it, _ ->
             readStarted.complete(Unit)
             readRelease.await()
             FollowRequest(
