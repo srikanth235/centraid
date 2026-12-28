@@ -1432,11 +1432,16 @@ impl RoomHost for RoomRuntime {
                 } else {
                     &open.tab
                 };
-                let mut shown = vec![
-                    rooms
-                        .open(&door, &open.key, tab, open.root)
-                        .map_err(|r| refused(&r))?,
-                ];
+                let first = if open.key == "backup"
+                    && !open.owner_vault_id.is_empty()
+                    && open.owner_vault_id == ctx.vault_id()
+                    && ctx.founded()
+                {
+                    rooms.open_backup_notice(&door, tab)
+                } else {
+                    rooms.open(&door, &open.key, tab, open.root)
+                };
+                let mut shown = vec![first.map_err(|r| refused(&r))?];
                 shown.extend(rooms.take_transitions());
                 shown
             }

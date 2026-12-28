@@ -390,6 +390,28 @@ impl Rooms {
         Ok(shown)
     }
 
+    pub(super) fn open_backup_notice(
+        &mut self,
+        door: &dyn Door,
+        tab: &str,
+    ) -> Result<Shown, Refusal> {
+        let tab = self.active_tab.clone().unwrap_or_else(|| tab.to_owned());
+        let opened = if self.depth(&tab) == 0 {
+            Some(self.open(door, super::shell::HOME, &tab, true)?)
+        } else {
+            None
+        };
+        let entry = self
+            .stacks
+            .get_mut(&tab)
+            .and_then(|stack| stack.last_mut())
+            .ok_or_else(|| Refusal::NoRoom(super::shell::HOME.to_owned()))?;
+        if finish_inline(entry, door)? {
+            take_outcome(entry, super::shell::open_backup(), door);
+        }
+        Ok(opened.unwrap_or_else(|| self.shown(&tab, Move::Reload)))
+    }
+
     fn open_with_term(
         &mut self,
         door: &dyn Door,

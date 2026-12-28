@@ -830,7 +830,7 @@ fn screen_notify_bridge_offers_asks_and_reads_os_facts_from_core_scheduler() {
             fire_at_ms: NOW + HOUR,
             title: "Backup is behind".to_owned(),
             body: "Open Backup".to_owned(),
-            open_url: centraid_core::device::open_url::backup_home_owned(&owner),
+            opens_backup: true,
         }],
         wanted: vec!["backup-stale:bridge-test".to_owned()],
     };
@@ -1088,7 +1088,7 @@ fn the_backups_stale_notice_rides_its_own_channel_and_the_permission_is_asked_on
                 fire_at_ms: NOW + 3 * DAY,
                 title: "Your backup is a week old".into(),
                 body: "Open Centraid to back up.".into(),
-                open_url: String::new(),
+                opens_backup: true,
             }],
             wanted: vec!["backup|stale|g0".into()],
         },

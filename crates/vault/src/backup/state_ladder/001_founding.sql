@@ -143,6 +143,8 @@ CREATE TABLE blob_owner (
  PRIMARY KEY(owner_id,slot,hash)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX blob_owner_by_hash ON blob_owner(hash);
+CREATE INDEX blob_owner_photo_parts ON blob_owner(owner_id,hash)
+ WHERE owner_kind=2 AND slot IN ('motion','companion');
 
 CREATE TABLE blob_state (
  hash BLOB PRIMARY KEY CHECK (length(hash) = 32),

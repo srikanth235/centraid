@@ -77,6 +77,13 @@ pub fn lay_down(dir: &Path, stem: &str, name: &str) -> String {
     found.vault_id
 }
 
+pub fn protect(dir: &Path) {
+    centraid_vault::file::protection::Protection::mount(dir, [7; 32])
+        .unwrap()
+        .encrypt_samples()
+        .unwrap();
+}
+
 /// A phone: the door a shell opens over a directory, the shelf behind it, the
 /// secret stores the shell keeps, and the cache the screens share.
 pub struct Phone {

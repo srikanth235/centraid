@@ -1051,6 +1051,55 @@ fn a_photo_is_counted_once_whatever_it_is_made_of() {
     assert_eq!(photos(), (2, 0));
     state.mark_blob_confirmed(&still, true).expect("held");
     assert_eq!(photos(), (2, 2));
+    state
+        .mark_blob_confirmed(&motion, false)
+        .expect("lost motion");
+    assert_eq!(photos(), (2, 1), "only the ordinary photo is complete");
+    state
+        .mark_blob_confirmed(&still, false)
+        .expect("lost still");
+    assert_eq!(photos(), (2, 0));
+}
+
+#[test]
+fn a_photo_with_multiple_pending_or_missing_parts_is_counted_once() {
+    let (_dir, state) = open();
+    let still = PlaintextHash::of(b"still");
+    let motion = PlaintextHash::of(b"motion");
+    let raw = PlaintextHash::of(b"raw");
+    insert_original(&state, &still, 1, 2, false);
+    for (slot, hash) in [("motion", motion), ("companion", raw)] {
+        insert_blob(&state, &hash, 12, 2, 100);
+        state.connection().execute(
+            "INSERT INTO blob_owner(owner_id,slot,hash,owner_kind,media_type,is_video,is_sealed,priority_ts_ms)
+             VALUES(?1,?2,?3,2,'image/live-photo',0,0,100)",
+            rusqlite::params![[1_u8; 16].as_slice(), slot, hash.as_bytes().as_slice()],
+        ).expect("a component of the same photo");
+    }
+    let photos = || {
+        let counts = state.blob_status().expect("status").without_absent();
+        let primary = counts.tiers[1];
+        (primary.photos_held, primary.photos, counts.absent.photos)
+    };
+    state.mark_blob_confirmed(&still, true).expect("held");
+    assert_eq!(photos(), (0, 1, 0));
+    state.mark_blob_confirmed(&motion, true).expect("held");
+    assert_eq!(photos(), (0, 1, 0), "the RAW component is pending");
+    state.mark_blob_confirmed(&raw, true).expect("held");
+    assert_eq!(photos(), (1, 1, 0));
+    for hash in [&motion, &raw, &still] {
+        state.mark_blob_confirmed(hash, false).expect("unconfirmed");
+        state.mark_bytestore_missing(hash).expect("no local copy");
+        assert_eq!(photos(), (0, 0, 1));
+    }
+    for hash in [&raw, &still] {
+        state.mark_blob_confirmed(hash, true).expect("held again");
+        assert_eq!(photos(), (0, 0, 1));
+    }
+    state
+        .mark_blob_confirmed(&motion, true)
+        .expect("held again");
+    assert_eq!(photos(), (1, 1, 0));
 }
 
 #[test]

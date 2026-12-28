@@ -73,7 +73,7 @@ pub struct Extra {
     pub fire_at_ms: i64,
     pub title: String,
     pub body: String,
-    pub open_url: String,
+    pub opens_backup: bool,
 }
 
 pub struct Inputs<'a> {
@@ -250,7 +250,11 @@ fn extra_of(extra: &Extra, zone: &FireZone, owner_vault_id: &str) -> wire::Pendi
         }
         .to_owned(),
         channel_id: if extra.backup { CHANNEL_BACKUP } else { "" }.to_owned(),
-        open_url: extra.open_url.clone(),
+        open_url: if extra.opens_backup {
+            open_url::backup_home_owned(owner_vault_id)
+        } else {
+            String::new()
+        },
         ..wire::PendingNotification::default()
     }
 }

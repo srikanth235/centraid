@@ -341,7 +341,9 @@ impl AlertBoard {
     /// wanted (an empty offer withdraws it). The service hears of a change and speaks again.
     pub fn offer(&self, ctx: &crate::screen::Ctx, producer: &str, offer: Offer) {
         self.hold(producer, offer.clone());
-        let owner = ctx.foreground_vault_id();
+        let vault = ctx.vaults().and_then(|shelf| shelf.foreground_core());
+        let target: &dyn centraid_core::screens::ScreenCtx =
+            vault.as_deref().map_or(ctx.core(), |active| active);
         let core_offer = centraid_core::notify::Offer {
             notices: offer
                 .notices
@@ -352,17 +354,17 @@ impl AlertBoard {
                     fire_at_ms: notice.fire_at_ms,
                     title: notice.title,
                     body: notice.body,
-                    open_url: if notice.opens.screen == crate::backup::HOME {
-                        centraid_core::device::open_url::backup_home_owned(&owner)
+                    opens_backup: if notice.opens.screen == crate::backup::HOME {
+                        true
                     } else {
                         tracing::warn!(screen = %notice.opens.screen, "notification route has no Core deep-link mapping");
-                        String::new()
+                        false
                     },
                 })
                 .collect(),
             wanted: offer.wanted,
         };
-        if let Err(error) = ctx.core().notify_offer(producer, core_offer) {
+        if let Err(error) = target.notify_offer(producer, core_offer) {
             tracing::warn!(%error, "notification offer could not reach Core scheduler");
         }
     }

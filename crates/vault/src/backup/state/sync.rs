@@ -804,6 +804,25 @@ impl DeviceState {
             [], |row| Ok((unsigned(row.get(0)?), unsigned(row.get(1)?))),
         )?;
         out.absent = self.absent()?;
+        let pending = out.tiers.iter().any(|t| t.held < t.total);
+        if (pending && out.tiers.iter().any(|t| t.photos_held > 0))
+            || out.absent.photos > 0
+            || out.absent.videos > 0
+        {
+            // The counters credit each primary still once. Only a photo with
+            // an outstanding part can change that answer. A shared still may
+            // also belong to other, complete photos.
+            let mut parts = self.connection.prepare(INCOMPLETE_PHOTOS_SQL)?;
+            let mut rows = parts.query([])?;
+            while let Some(row) = rows.next()? {
+                let tier = usize::from(row.get::<_, u8>(0)?);
+                let Some(counts) = out.tiers.get_mut(tier) else {
+                    return Err(invariant("an invalid backup tier"));
+                };
+                counts.photos_held = counts.photos_held.saturating_sub(unsigned(row.get(1)?));
+                out.absent.tiers[tier].photos += unsigned(row.get(2)?);
+            }
+        }
         Ok(out)
     }
 
@@ -2173,6 +2192,22 @@ fn bounded_blob(
 pub const EXCLUDED_UNASKED_SQL: &str = "SELECT hash,size FROM blob_state
  WHERE source_kind=2 AND restore_pending=1 AND must_backup=0 AND gateway_confirmed=0 AND attempts=0 AND tier>0 ORDER BY hash LIMIT 500";
 pub const EXCLUDED_UNASKED_PAGE: usize = 500;
+// Group the unconfirmed parts before joining their primary so a Live Photo
+// with a RAW companion loses one credit even when both parts are missing.
+// A missing primary is already in ABSENT_TIERS_SQL.
+const INCOMPLETE_PHOTOS_SQL: &str = "SELECT b.tier,
+ count(*) FILTER(WHERE b.gateway_confirmed=1),
+ count(*) FILTER(WHERE p.absent AND NOT (b.gateway_confirmed=0 AND b.source_kind=2 AND b.wait_reason=5))
+ FROM (
+  SELECT o.owner_id,max(s.source_kind=2 AND s.wait_reason=5) AS absent
+  FROM blob_owner o CROSS JOIN blob_state s ON s.hash=o.hash
+  WHERE o.owner_kind=2 AND o.slot IN ('motion','companion')
+    AND s.gateway_confirmed=0 AND s.must_backup=1
+  GROUP BY o.owner_id
+ ) p
+ JOIN blob_owner o ON o.owner_id=p.owner_id AND o.slot='blob' AND o.owner_kind=2
+ JOIN blob_state b ON b.hash=o.hash AND b.must_backup=1
+ GROUP BY b.tier";
 pub const ABSENT_TIERS_SQL: &str =
     "SELECT tier,sum(must_backup),sum(size*must_backup),sum(photos*must_backup),sum(forbid_metered*must_backup),
  sum(1-must_backup),sum(size*(1-must_backup)) FROM blob_state

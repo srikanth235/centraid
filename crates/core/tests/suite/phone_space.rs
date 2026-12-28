@@ -111,6 +111,8 @@ fn check_shared_still(references: [&str; 2], check_page: bool) {
             .entity_complete(&live)
             .expect("Live Photo incomplete")
     );
+    let incomplete = status(&phone);
+    assert_eq!((incomplete.photos_held, incomplete.photos_total), (1, 2));
     let held = releasable(&phone);
     assert!(
         held.items.is_empty(),
@@ -127,6 +129,8 @@ fn check_shared_still(references: [&str; 2], check_page: bool) {
     ledger
         .mark_blob_confirmed(&motion_hash, true)
         .expect("verified motion receipt");
+    let complete = status(&phone);
+    assert_eq!((complete.photos_held, complete.photos_total), (2, 2));
     let released = releasable(&phone);
     let references: BTreeSet<_> = released
         .items

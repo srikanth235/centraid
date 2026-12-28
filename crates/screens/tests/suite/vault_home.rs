@@ -344,13 +344,6 @@ fn restore_is_open(phone: &Phone) -> bool {
     })
 }
 
-fn protect(dir: &std::path::Path) {
-    centraid_vault::file::protection::Protection::mount(dir, [7; 32])
-        .unwrap()
-        .encrypt_samples()
-        .unwrap();
-}
-
 fn launch_protected(dir: &std::path::Path, seed: Option<&str>) -> Phone {
     let mut phone = Phone::on(dir, seed);
     phone
