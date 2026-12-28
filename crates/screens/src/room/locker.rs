@@ -680,7 +680,9 @@ impl LockerKindRoom {
         b: &mut Build<'_>,
     ) -> Result<Answer<reads::LockerItemSummary>, super::door::Refused> {
         match self.code {
-            "codes" => b.reload(&reads::ITEMS, &only("", true), self.loaded),
+            "codes" => b.selectable(&reads::ITEMS, &only("", true), self.loaded, |row| {
+                (&row.id, row.starred_at.is_some())
+            }),
             "shared" => {
                 let mut shared: BTreeSet<_> =
                     b.door.locker_shared_password_items()?.into_iter().collect();
@@ -706,7 +708,9 @@ impl LockerKindRoom {
                 }
                 Ok(Answer { rows, next: None })
             }
-            item_type => b.reload(&reads::ITEMS, &only(item_type, false), self.loaded),
+            item_type => b.selectable(&reads::ITEMS, &only(item_type, false), self.loaded, |row| {
+                (&row.id, row.starred_at.is_some())
+            }),
         }
     }
 
@@ -744,7 +748,7 @@ impl RoomScreen for LockerKindRoom {
                     .build();
             }
         };
-        b.ui.list(page.rows.iter().map(|item| item.id.clone()));
+        b.list(page.rows.iter().map(|item| item.id.clone()));
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let add = match self.code {
             "card" | "wifi" => Some(format!("{NEW_ITEM}/{}", self.code)),
@@ -917,8 +921,10 @@ impl RoomScreen for LockerItemsRoom {
                 next: None,
             })
         } else {
-            b.reload(&reads::ITEMS, &only("", false), self.page_size())
-                .map_err(|refused| refused.0)
+            b.selectable(&reads::ITEMS, &only("", false), self.page_size(), |row| {
+                (&row.id, row.starred_at.is_some())
+            })
+            .map_err(|refused| refused.0)
         };
         let mut page = match page {
             Ok(ans) => ans,
@@ -934,10 +940,10 @@ impl RoomScreen for LockerItemsRoom {
         };
 
         if searching {
-            b.ui.list(super::search_view::selectable_ids(b.ui));
+            b.list(super::search_view::selectable_ids(b.ui));
         } else {
             keep_picked_stars(b, &mut page);
-            b.ui.list(page.rows.iter().map(|item| item.id.clone()));
+            b.list(page.rows.iter().map(|item| item.id.clone()));
         }
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
@@ -980,6 +986,7 @@ impl RoomScreen for LockerItemsRoom {
 
         let selected_count = words::selected_count(EN, picked.len() as u64);
         let unstar = !searching
+            && b.off_page_starred()
             && !picked.is_empty()
             && page
                 .rows

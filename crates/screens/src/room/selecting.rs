@@ -117,7 +117,7 @@ pub(super) fn dress(room: &mut wire::Room, sel: &Sel, ui: &Ui) {
     if !room.selection.as_ref().is_some_and(|bar| bar.on) {
         return;
     }
-    let mut more = ui.search_pending || ui.search_indexing || ui.search_next().is_some();
+    let mut more = ui.search_pending || ui.search_indexing || ui.has_more_search_hits();
     if let Some(wire::room::State::Ready(ready)) = room.state.as_mut() {
         ready
             .blocks

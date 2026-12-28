@@ -2470,7 +2470,7 @@ impl RoomScreen for WorkoutsRoom {
                     .iter()
                     .map(|target| target.id.clone())
                     .collect();
-            b.ui.list(ids);
+            b.list(ids);
             let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
             let unstar = workout_search_unstar(b, &picked);
             let actions = workout_selection_actions(&mut b.sel, &picked, unstar);
@@ -2496,7 +2496,10 @@ impl RoomScreen for WorkoutsRoom {
             .run(&reads::WORKOUT_KINDS, &Args::new())
             .and_then(|kinds| {
                 let args = workout_filter_args(b.ui, &kinds.rows);
-                let page = b.reload(&reads::WORKOUTS_FILTERED, &args, self.page_size())?;
+                let page =
+                    b.selectable(&reads::WORKOUTS_FILTERED, &args, self.page_size(), |row| {
+                        (&row.id, row.starred_at.is_some())
+                    })?;
                 Ok((page, kinds.rows))
             });
         let (page, kinds) = match read {
@@ -2510,10 +2513,11 @@ impl RoomScreen for WorkoutsRoom {
                     .build();
             }
         };
-        b.ui.list(page.rows.iter().map(|workout| workout.id.clone()));
+        b.list(page.rows.iter().map(|workout| workout.id.clone()));
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let unstar = !picked.is_empty()
+            && b.off_page_starred()
             && page
                 .rows
                 .iter()

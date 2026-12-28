@@ -1289,7 +1289,9 @@ impl RoomScreen for ActivityRoom {
         } else {
             &reads::TXN_ACTIVITY_FILTERED
         };
-        let answer = b.reload(activity, &query_args, self.page_size());
+        let answer = b.selectable(activity, &query_args, self.page_size(), |row| {
+            (&row.id, row.starred_at.is_some())
+        });
 
         let answer = match answer {
             Ok(ans) => ans,
@@ -1314,7 +1316,7 @@ impl RoomScreen for ActivityRoom {
         }
         let selecting = b.ui.selecting();
         let all_ids: Vec<String> = filtered.iter().map(|t| t.id.clone()).collect();
-        b.ui.list(all_ids);
+        b.list(all_ids);
 
         let mut account_items = vec![{
             let mut item = blocks::menu_item(

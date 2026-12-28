@@ -285,14 +285,44 @@ fn handle_more_or_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
 }
 
 pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
-    match stored(e, id) {
-        Ok(doc) => super::export::share(
-            &doc.title,
-            "document",
-            doc.body_text.as_deref(),
-            &words::shared(EN),
-        ),
-        Err(why) => Outcome::refuse(&why),
+    let doc = match stored(e, id) {
+        Ok(doc) => doc,
+        Err(why) => return Outcome::refuse(&why),
+    };
+    let Some(path) = super::attachments::original_path(e.door, document_ref(id, doc.blob)) else {
+        return Outcome::refuse(&shared::original_unavailable(EN));
+    };
+    let source = doc
+        .original_name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(&doc.title);
+    let mut name = centraid_vault::commands::note_portable::file_name(source);
+    if std::path::Path::new(&name).extension().is_none()
+        && let Some(ext) = super::doc_kind::extension_for(&doc.media_type)
+    {
+        name = centraid_vault::commands::note_portable::file_name(&format!("{name}.{ext}"));
+    }
+    super::export::share_items(
+        vec![wire::ShellShareItem {
+            name,
+            media_type: doc.media_type,
+            path,
+            ..Default::default()
+        }],
+        &doc.title,
+        &words::shared(EN),
+        &[],
+        false,
+    )
+}
+
+fn document_ref(id: &str, content_id: String) -> wire::ContentRef {
+    wire::ContentRef {
+        content_id,
+        owner_type: "document".to_owned(),
+        owner_id: id.to_owned(),
+        ..Default::default()
     }
 }
 
@@ -318,13 +348,7 @@ fn stored(e: &Event<'_>, id: &str) -> Result<reads::DocDetail, String> {
 fn not_on_this_phone(door: &dyn Door, id: &str, blob: &str) -> bool {
     let located = door.call(&wire::Request {
         kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
-            refs: vec![wire::ContentRef {
-                content_id: blob.to_owned(),
-                owner_type: "document".to_owned(),
-                owner_id: id.to_owned(),
-                picture: false,
-                tile: false,
-            }],
+            refs: vec![document_ref(id, blob.to_owned())],
         })),
     });
     matches!(
@@ -346,17 +370,7 @@ fn preview_doc(e: &mut Event<'_>, id: &str) -> Outcome {
     else {
         return Outcome::refuse(&words::not_found(EN));
     };
-    super::attachments::preview_file(
-        e,
-        wire::ContentRef {
-            content_id: doc.blob,
-            owner_type: "document".to_owned(),
-            owner_id: id.to_owned(),
-            ..Default::default()
-        },
-        doc.title,
-        doc.media_type,
-    )
+    super::attachments::preview_file(e, document_ref(id, doc.blob), doc.title, doc.media_type)
 }
 
 fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomMenu {
@@ -817,12 +831,9 @@ impl RoomScreen for DocsList {
                 .find(|(id, _)| b.ui.is_filtered(&format!("{LABEL_FILTER}{id}")))
                 .map(|(id, _)| id.clone())
                 .unwrap_or_default();
-            match b.pages(
-                self.sort.read(),
-                &filters.args(),
-                self.loaded,
-                LastPage::Trim,
-            ) {
+            match b.selectable(self.sort.read(), &filters.args(), self.loaded, |row| {
+                (&row.id, row.starred)
+            }) {
                 Ok(answer) => (answer.rows, answer.next.is_some()),
                 Err(err) => {
                     return room(wire::RoomKind::AppPlace, DOCS)
@@ -858,7 +869,7 @@ impl RoomScreen for DocsList {
         } else {
             search_view::selectable_ids(b.ui)
         };
-        b.ui.list(ids);
+        b.list(ids);
 
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
@@ -992,7 +1003,9 @@ impl RoomScreen for StarredList {
         if let Some(found) = search_results(b, STARRED) {
             return found;
         }
-        let answer = match b.pages(&reads::STARRED, &Args::new(), self.loaded, LastPage::Trim) {
+        let answer = match b.selectable(&reads::STARRED, &Args::new(), self.loaded, |row| {
+            (&row.id, row.starred)
+        }) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, STARRED)
@@ -1003,7 +1016,7 @@ impl RoomScreen for StarredList {
                     .build();
             }
         };
-        b.ui.list(answer.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        b.list(answer.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
         let total = b
             .run(&reads::STARRED_COUNT, &Args::new())
             .ok()
@@ -1211,7 +1224,9 @@ impl RoomScreen for FoldersList {
                     .build();
             }
         };
-        let loose = match b.pages(&reads::TOP_LEVEL, &Args::new(), self.loaded, LastPage::Trim) {
+        let loose = match b.selectable(&reads::TOP_LEVEL, &Args::new(), self.loaded, |row| {
+            (&row.id, row.starred)
+        }) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, FOLDERS)
@@ -1222,7 +1237,7 @@ impl RoomScreen for FoldersList {
                     .build();
             }
         };
-        b.ui.list(loose.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        b.list(loose.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let mut content = Vec::new();
@@ -1365,7 +1380,9 @@ impl RoomScreen for FolderDetail {
                 LastPage::Keep,
             )
             .and_then(|folders| {
-                let docs = b.pages(&reads::IN_FOLDER, &home, self.loaded, LastPage::Trim)?;
+                let docs = b.selectable(&reads::IN_FOLDER, &home, self.loaded, |row| {
+                    (&row.id, row.starred)
+                })?;
                 Ok((folders, docs))
             });
         let (subfolders, docs) = match read {
@@ -1379,7 +1396,7 @@ impl RoomScreen for FolderDetail {
             }
         };
 
-        b.ui.list(docs.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        b.list(docs.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let add_in_folder = format!("docs/add/in/{}", self.id);

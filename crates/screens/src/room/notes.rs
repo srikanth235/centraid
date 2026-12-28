@@ -913,32 +913,30 @@ impl RoomScreen for NotesList {
 
         let (rows, more) = if term.is_empty() {
             let answer = if let Some(kind) = about_kind {
-                b.pages(
+                b.selectable(
                     &reads::ABOUT_KIND,
                     &Args::new().text("kind", kind),
                     self.loaded,
-                    LastPage::Trim,
+                    |row| (&row.id, row.starred),
                 )
             } else if only_starred {
                 if self.sort == SORT_TITLE {
-                    b.pages(
-                        &reads::STARRED_BY_TITLE,
-                        &Args::new(),
-                        self.loaded,
-                        LastPage::Trim,
-                    )
+                    b.selectable(&reads::STARRED_BY_TITLE, &Args::new(), self.loaded, |row| {
+                        (&row.id, row.starred)
+                    })
                 } else {
-                    b.pages(&reads::STARRED, &Args::new(), self.loaded, LastPage::Trim)
+                    b.selectable(&reads::STARRED, &Args::new(), self.loaded, |row| {
+                        (&row.id, row.starred)
+                    })
                 }
             } else if self.sort == SORT_TITLE {
-                b.pages(
-                    &reads::LIST_BY_TITLE,
-                    &Args::new(),
-                    self.loaded,
-                    LastPage::Trim,
-                )
+                b.selectable(&reads::LIST_BY_TITLE, &Args::new(), self.loaded, |row| {
+                    (&row.id, row.starred)
+                })
             } else {
-                b.pages(&reads::LIST, &Args::new(), self.loaded, LastPage::Trim)
+                b.selectable(&reads::LIST, &Args::new(), self.loaded, |row| {
+                    (&row.id, row.starred)
+                })
             };
             match answer {
                 Ok(answer) => (answer.rows, answer.next.is_some()),
@@ -972,7 +970,7 @@ impl RoomScreen for NotesList {
             search_view::selectable_ids(b.ui)
         };
         let listed = ids.len();
-        b.ui.list(ids);
+        b.list(ids);
 
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
@@ -1336,11 +1334,11 @@ impl RoomScreen for NotebookDetail {
                 .build();
         };
 
-        let answer = match b.pages(
+        let answer = match b.selectable(
             &reads::IN_NOTEBOOK,
             &Args::new().text("notebook", &self.id),
             self.loaded,
-            LastPage::Trim,
+            |row| (&row.id, row.starred),
         ) {
             Ok(answer) => answer,
             Err(err) => {
@@ -1352,7 +1350,7 @@ impl RoomScreen for NotebookDetail {
             }
         };
 
-        b.ui.list(answer.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        b.list(answer.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let new_in_book = format!("notes/new/in/{}", self.id);
@@ -1560,7 +1558,9 @@ impl RoomScreen for JournalList {
             return found;
         }
         let notebooks = notebook_titles(b);
-        let answer = match b.pages(&reads::JOURNAL, &Args::new(), self.loaded, LastPage::Trim) {
+        let answer = match b.selectable(&reads::JOURNAL, &Args::new(), self.loaded, |row| {
+            (&row.id, row.starred)
+        }) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, JOURNAL)
@@ -1574,7 +1574,7 @@ impl RoomScreen for JournalList {
 
         let today = b.door.today();
         let new_today = format!("notes/new/journal/{today}");
-        b.ui.list(answer.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        b.list(answer.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let bare = answer.rows.is_empty();

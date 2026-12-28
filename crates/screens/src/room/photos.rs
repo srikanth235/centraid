@@ -779,6 +779,39 @@ struct Listed {
     grid: Option<wire::RoomBlock>,
 }
 
+fn gallery_picks(b: &Build<'_>, tiles: &[reads::PhotoTile], others: &[String]) -> Vec<String> {
+    let count = b.ui.picked_count();
+    if count == 0 || others.is_empty() {
+        return Vec::new();
+    }
+    let shown = tiles.iter().filter(|tile| b.ui.is_picked(&tile.id)).count();
+    others
+        .iter()
+        .filter(|id| b.ui.is_picked(id))
+        .take(count.saturating_sub(shown))
+        .cloned()
+        .collect()
+}
+
+fn library_picks(
+    b: &mut Build<'_>,
+    tiles: &[reads::PhotoTile],
+) -> Result<Vec<String>, super::door::Refused> {
+    let mut listed_elsewhere = Vec::new();
+    if b.ui.selecting() && b.ui.picked_count() != 0 {
+        let visible = tiles.iter().map(|t| t.id.as_str()).collect::<BTreeSet<_>>();
+        let other =
+            b.ui.picked()
+                .filter(|id| !visible.contains(id))
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+        for ids in other.chunks(reads::TILES_AT_ONCE) {
+            listed_elsewhere.extend(b.run(&reads::LIBRARY_MEMBERS, &reads::tiles_of(ids))?.rows);
+        }
+    }
+    Ok(listed_elsewhere)
+}
+
 /// The first `loaded` photos of a list, and how many it holds.
 fn listed(
     b: &mut Build<'_>,
@@ -789,7 +822,8 @@ fn listed(
     let photos = gallery.list(b, scope)?;
     let shown = &photos.ids[..photos.ids.len().min(loaded)];
     let tiles = gallery::tiles(b, shown)?;
-    b.ui.list(tiles.iter().map(|tile| tile.id.clone()));
+    let retained = gallery_picks(b, &tiles, &photos.ids[shown.len()..]);
+    b.ui.list_window(tiles.iter().map(|tile| tile.id.clone()), retained);
     let next = if shown.len() < photos.ids.len() {
         b.sel.next_page("grid/more", "grid")
     } else {
@@ -892,7 +926,17 @@ fn search_content(
     let ids: Vec<String> = photos.into_iter().map(|hit| hit.id).collect();
     let mut tiles = gallery::tiles(b, &ids)?;
     tiles.retain(|tile| !only_starred || tile.starred);
-    b.ui.list(tiles.iter().map(|tile| tile.id.clone()));
+    let picked =
+        b.ui.buffered_picks()
+            .filter(|hit| hit.entity == "photo" && !hit.in_earlier_version)
+            .map(|hit| hit.id.clone())
+            .collect::<Vec<_>>();
+    let retained = gallery::tiles(b, &picked)?
+        .into_iter()
+        .filter(|tile| !only_starred || tile.starred)
+        .map(|tile| tile.id)
+        .collect();
+    b.ui.list_window(tiles.iter().map(|tile| tile.id.clone()), retained);
     gallery.found(tiles.iter().map(|tile| tile.id.clone()).collect());
 
     let mut content = Vec::new();
@@ -926,7 +970,7 @@ fn search_content(
             blocks::block(wire::room_block::Kind::Row(Box::new(row)))
         })
         .collect();
-    let more = b.ui.search_next().is_some();
+    let more = b.ui.has_more_search_hits();
     if more || !rows.is_empty() {
         let mut section = blocks::section(&mut b.sel, "search/section/rows", "").blocks(rows);
         if more {
@@ -1190,19 +1234,7 @@ impl LibraryPage {
             )?
             .rows;
         tiles.reverse();
-        let mut listed_elsewhere = Vec::new();
-        if b.ui.selecting() && b.ui.picked_count() != 0 {
-            let visible = tiles.iter().map(|t| t.id.as_str()).collect::<BTreeSet<_>>();
-            let other =
-                b.ui.picked()
-                    .filter(|id| !visible.contains(id))
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>();
-            for ids in other.chunks(reads::TILES_AT_ONCE) {
-                listed_elsewhere
-                    .extend(b.run(&reads::LIBRARY_MEMBERS, &reads::tiles_of(ids))?.rows);
-            }
-        }
+        let listed_elsewhere = library_picks(b, &tiles)?;
         Ok(Newest {
             newer_count: Some(u32::try_from(start).unwrap_or(0)),
             listed_elsewhere,
@@ -1221,10 +1253,11 @@ impl LibraryPage {
         if only_starred {
             let starred = self.gallery.list(b, &Scope::Starred)?;
             let from = starred.ids.len().saturating_sub(self.loaded);
+            let tiles = gallery::tiles(b, &starred.ids[from..])?;
             return Ok(Newest {
                 newer_count: None,
-                listed_elsewhere: Vec::new(),
-                tiles: gallery::tiles(b, &starred.ids[from..])?,
+                listed_elsewhere: gallery_picks(b, &tiles, &starred.ids[..from]),
+                tiles,
                 more: from > 0,
                 total: starred.ids.len(),
                 videos: starred.videos,
@@ -1254,7 +1287,11 @@ impl LibraryPage {
         };
         Ok(Newest {
             newer_count: None,
-            listed_elsewhere: Vec::new(),
+            listed_elsewhere: if more {
+                library_picks(b, &tiles)?
+            } else {
+                Vec::new()
+            },
             tiles,
             more,
             total,

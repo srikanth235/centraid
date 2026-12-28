@@ -70,6 +70,8 @@ pub struct Ui {
     search_page_loaded: bool,
     pub search_page_failed: bool,
     search_hits: Vec<Target>,
+    search_buffered: Vec<Target>,
+    search_refresh_limit: usize,
     search_corrected: String,
     selecting: bool,
     picked: BTreeSet<String>,
@@ -215,8 +217,14 @@ impl Ui {
         self.search_after.as_ref()
     }
 
-    pub fn search_next(&self) -> Option<&PageCursor> {
-        self.search_next.as_ref()
+    pub fn has_more_search_hits(&self) -> bool {
+        self.search_next.is_some() || !self.search_buffered.is_empty()
+    }
+
+    pub(super) fn buffered_picks(&self) -> impl Iterator<Item = &Target> {
+        self.search_buffered
+            .iter()
+            .filter(|hit| self.is_picked(&hit.id))
     }
 
     pub fn search_page_loaded(&self) -> bool {
@@ -247,11 +255,20 @@ impl Ui {
         self.search_page_loaded = false;
         self.search_page_failed = false;
         self.search_hits.clear();
+        self.search_buffered.clear();
     }
 
     /// The search this room is waiting for, or the one it has to ask for now. `None` when the
     /// results shown are those of the last finished search and nothing it covers has changed.
     pub fn next_search(&mut self, home: bool, kinds: &[&str], page: usize) -> Option<Job> {
+        if !self.picked.is_empty()
+            && self.search_job.as_ref().is_some_and(|job| {
+                job.refresh && job.request.page.limit == self.search_refresh_limit
+            })
+        {
+            self.search_job = None;
+            self.search_stale = true;
+        }
         if self.search_job.is_none() && (!self.search_page_loaded || self.search_stale) {
             let refresh = self.search_page_loaded;
             if refresh {
@@ -260,8 +277,11 @@ impl Ui {
             self.search_stale = false;
             self.search_kinds = kinds.iter().map(|kind| (*kind).to_owned()).collect();
             self.search_run += 1;
-            let limit = if refresh {
-                page.max(self.search_hits.len())
+            self.search_refresh_limit = page.max(self.search_hits.len());
+            let limit = if refresh && !self.picked.is_empty() {
+                self.search_refresh_limit.saturating_add(page)
+            } else if refresh {
+                self.search_refresh_limit
             } else {
                 page
             };
@@ -299,11 +319,15 @@ impl Ui {
         let shown = self.finish_search();
         if self.search_after.is_none() {
             self.search_hits.clear();
+            self.search_buffered.clear();
         }
         self.search_indexing = batch.indexing && (self.search_indexing || !shown);
         self.search_scope = batch.scope;
         self.search_corrected = batch.corrected;
         self.append_search_page(batch.page.rows, batch.page.next);
+        if shown && self.search_hits.len() > self.search_refresh_limit {
+            self.search_buffered = self.search_hits.split_off(self.search_refresh_limit);
+        }
     }
 
     pub fn append_search_page(&mut self, hits: Vec<Target>, next: Option<PageCursor>) {
@@ -317,6 +341,11 @@ impl Ui {
     }
 
     pub fn advance_search_page(&mut self) -> bool {
+        if !self.search_buffered.is_empty() {
+            self.search_hits.append(&mut self.search_buffered);
+            self.search_stale |= self.search_job.take().is_some();
+            return true;
+        }
         let Some(next) = self.search_next.take() else {
             return false;
         };
@@ -351,6 +380,7 @@ impl Ui {
         self.search_page_loaded = false;
         self.search_page_failed = false;
         self.search_hits.clear();
+        self.search_buffered.clear();
         self.search_corrected.clear();
         self.search_pending = false;
         self.search_indexing = false;
@@ -432,7 +462,8 @@ impl Ui {
 
     /// What the room lists now: what "select all" takes. The builder says it on each build.
     pub fn list(&mut self, ids: impl IntoIterator<Item = String>) {
-        self.list_window(ids, Vec::new());
+        let retained = self.buffered_picks().map(|hit| hit.id.clone()).collect();
+        self.list_window(ids, retained);
     }
 
     pub(super) fn list_window(
@@ -440,10 +471,24 @@ impl Ui {
         ids: impl IntoIterator<Item = String>,
         retained: Vec<String>,
     ) {
+        self.checked_list(ids, retained, self.search_next.is_some());
+    }
+
+    pub(super) fn checked_list(
+        &mut self,
+        ids: impl IntoIterator<Item = String>,
+        retained: Vec<String>,
+        unchecked_tail: bool,
+    ) {
         self.listed = ids.into_iter().collect();
         self.listed_here = self.listed.len();
         self.listed.extend(retained);
+        let before = self.picked.len();
         self.picked.retain(|id| self.listed.contains(id));
+        if unchecked_tail && self.picked.len() != before {
+            self.picked.clear();
+            self.listed.truncate(self.listed_here);
+        }
     }
 
     pub(super) fn pick_all_limit(&self) -> Option<usize> {

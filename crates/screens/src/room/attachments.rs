@@ -61,19 +61,16 @@ fn preview_kind(media_type: &str, name: &str) -> wire::ShellPreviewKind {
     }
 }
 
-/// Ask the shell to open only the original bytes held by this vault.
-pub(super) fn preview_file(
-    e: &Event<'_>,
+pub(super) fn original_path(
+    door: &dyn super::door::Door,
     reference: wire::ContentRef,
-    name: String,
-    media_type: String,
-) -> Outcome {
-    let located = e.door.call(&wire::Request {
+) -> Option<String> {
+    let located = door.call(&wire::Request {
         kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
             refs: vec![reference],
         })),
     });
-    let path = match located.map(|response| response.kind) {
+    match located.map(|response| response.kind) {
         Ok(Some(wire::response::Kind::ContentUrls(urls))) => urls
             .urls
             .into_iter()
@@ -82,7 +79,17 @@ pub(super) fn preview_file(
             .and_then(|url| url.path)
             .filter(|path| !path.is_empty()),
         _ => None,
-    };
+    }
+}
+
+/// Ask the shell to open only the original bytes held by this vault.
+pub(super) fn preview_file(
+    e: &Event<'_>,
+    reference: wire::ContentRef,
+    name: String,
+    media_type: String,
+) -> Outcome {
+    let path = original_path(e.door, reference);
     let Some(path) = path else {
         return Outcome::refuse(&shared::preview_unavailable(EN));
     };

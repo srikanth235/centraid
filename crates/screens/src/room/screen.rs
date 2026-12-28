@@ -204,6 +204,8 @@ pub struct Build<'a> {
     read_failed: bool,
     clocks: Vec<Clock>,
     dated_rows: BTreeMap<String, RowDate>,
+    off_page_picks: BTreeMap<String, bool>,
+    unchecked_tail: bool,
 }
 
 /// Says one time on a built room again, as of the door's now.
@@ -292,6 +294,8 @@ impl<'a> Build<'a> {
             read_failed: false,
             clocks: Vec::new(),
             dated_rows: BTreeMap::new(),
+            off_page_picks: BTreeMap::new(),
+            unchecked_tail: false,
         }
     }
 
@@ -388,6 +392,75 @@ impl<'a> Build<'a> {
             LastPage::Keep,
             Some(target.min(RELOAD_CAP)),
         )
+    }
+
+    pub(super) fn selectable<R: 'static>(
+        &mut self,
+        read: &Read<R>,
+        args: &Args,
+        loaded: usize,
+        key: impl Fn(&R) -> (&str, bool),
+    ) -> Result<Answer<R>, super::door::Refused> {
+        self.selectable_when(read, args, loaded, key, |_| true)
+    }
+
+    pub(super) fn selectable_when<R: 'static>(
+        &mut self,
+        read: &Read<R>,
+        args: &Args,
+        loaded: usize,
+        key: impl Fn(&R) -> (&str, bool),
+        eligible: impl Fn(&R) -> bool,
+    ) -> Result<Answer<R>, super::door::Refused> {
+        let visible = self.reload(read, args, loaded)?;
+        if self.ui.picked_count() == 0 || visible.next.is_none() {
+            return Ok(visible);
+        }
+        let mut missing = self.ui.picked().map(str::to_owned).collect::<BTreeSet<_>>();
+        for row in &visible.rows {
+            missing.remove(key(row).0);
+            if missing.is_empty() {
+                return Ok(visible);
+            }
+        }
+        let mut cursor = visible.next.clone();
+        let mut remaining = centraid_domain::action::MAX_TARGETS;
+        while remaining > 0
+            && !missing.is_empty()
+            && let Some(after) = cursor.take()
+        {
+            let page = self.run(read, &args.clone().after(after))?;
+            remaining = remaining.saturating_sub(page.rows.len().max(1));
+            cursor = page.next;
+            for row in &page.rows {
+                let (id, starred) = key(row);
+                if let Some(picked) = missing.take(id)
+                    && eligible(row)
+                {
+                    self.off_page_picks.insert(picked, starred);
+                }
+            }
+        }
+        self.unchecked_tail |= cursor.is_some() && !missing.is_empty();
+        Ok(visible)
+    }
+
+    pub(super) fn list(&mut self, ids: impl IntoIterator<Item = String>) {
+        if self.off_page_picks.is_empty() && !self.unchecked_tail {
+            self.ui.list(ids);
+            return;
+        }
+        let ids = ids.into_iter().collect::<Vec<_>>();
+        self.off_page_picks.retain(|id, _| !ids.contains(id));
+        self.ui.checked_list(
+            ids,
+            self.off_page_picks.keys().cloned().collect(),
+            self.unchecked_tail,
+        );
+    }
+
+    pub(super) fn off_page_starred(&self) -> bool {
+        self.off_page_picks.values().all(|starred| *starred)
     }
 
     pub(super) fn pages<R: 'static>(

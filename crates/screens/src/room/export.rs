@@ -38,7 +38,7 @@ pub fn share(title: &str, noun: &str, text: Option<&str>, done_words: &str) -> O
     share_items(vec![item], title, done_words, &[], false)
 }
 
-fn share_items(
+pub(super) fn share_items(
     mut items: Vec<wire::ShellShareItem>,
     subject: &str,
     done_words: &str,

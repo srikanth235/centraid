@@ -952,6 +952,74 @@ fn an_empty_library_has_nothing_to_filter_or_select_and_one_way_to_add_a_photo()
 }
 
 #[test]
+fn a_photo_pushed_past_the_loaded_edge_stays_selected_only_while_in_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "pushed-photo");
+    let album = made(
+        &h,
+        "container.create",
+        json!({"title":"Walk","kind":"album"}),
+        "album",
+    );
+    let add = |minute: usize| {
+        let at = format!("2026-11-20T07:{minute:02}:00.000Z");
+        let id = photo(&h, &format!("Walk {minute}"), &at, json!({}));
+        command(
+            &h,
+            "flag.set",
+            json!({"flag":"starred","ids":[id]}),
+            &format!("star-{minute}"),
+        );
+        command(
+            &h,
+            "edge.add",
+            json!({"from":album,"rel":"contains","to":id}),
+            &format!("add-{minute}"),
+        );
+        id
+    };
+    for minute in 2..=53 {
+        add(minute);
+    }
+    for (route, filtered, arrival) in [
+        ("photos", false, 54),
+        ("photos", true, 55),
+        ("photos/shelf/starred", false, 1),
+        (&format!("photos/album/{album}"), false, 0),
+    ] {
+        let mut page = open(&h, route);
+        if filtered {
+            page = last(send(&h, &page, tap("filter/starred")));
+        }
+        let select = if route == "photos" {
+            "filter/select"
+        } else {
+            "header/select"
+        };
+        let picking = last(send(&h, &page, tap(select)));
+        let shown = tiles(&picking);
+        let picked = last(send(&h, &picking, tap("selection/all")));
+        assert_eq!(selection_count(&picked), 50);
+        let added = add(arrival);
+        let toggle = format!("tile/{}", shown[20]);
+        let moved = last(send(&h, &picked, tap(&toggle)));
+        let visible = tiles(&moved);
+        assert_eq!(visible.len(), 50);
+        assert!(visible.contains(&added));
+        assert_eq!(selection_count(&moved), 49, "{route}");
+        let displaced = shown.iter().find(|id| !visible.contains(id)).unwrap();
+        command(
+            &h,
+            "entity.trash",
+            json!({"ids":[displaced]}),
+            &format!("drop-{arrival}"),
+        );
+        let repicked = last(send(&h, &moved, tap(&toggle)));
+        assert_eq!(selection_count(&repicked), 49, "{route}");
+    }
+}
+
+#[test]
 fn select_all_in_an_album_uses_loaded_tiles_and_retains_picks_when_paging() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "album-select-all");

@@ -71,7 +71,7 @@ fn has_around(kind: &str) -> bool {
 }
 
 /// A civil day's start and end in the vault's zone, in milliseconds.
-fn day_bounds(b: &Build<'_>, day: &str) -> Option<(i64, i64)> {
+pub(super) fn day_bounds(b: &Build<'_>, day: &str) -> Option<(i64, i64)> {
     use centraid_vault::time::zone::parse_wall_iso;
     let zone = b
         .door

@@ -11,24 +11,233 @@ use super::promise_support::{
 
 const FAILED: &str = "Couldn’t load the rest. Try again.";
 
+fn document(handle: &Handle, number: usize) -> String {
+    let name = format!("Page {number:03}.txt");
+    command(
+        handle,
+        "document.create_text",
+        json!({"title":name,"body_text":"A","media_type":"text/plain"}),
+        &name,
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn a_new_earlier_document_keeps_a_pick_beyond_the_loaded_page_until_undo() {
+    use super::promise_support::read;
+    use centraid_domain::apps::docs::STARRED;
+    use centraid_domain::read::Args;
+    use std::collections::BTreeSet;
+
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "shifted-doc");
+    let ids: Vec<_> = (1..=52).map(|i| document(&h, i)).collect();
+    let sorted = last(send(&h, &open(&h, "docs"), tap("sort/name-az")));
+    let selecting = last(send(&h, &sorted, tap("filter/select")));
+    let edge = format!("doc/{}", ids[49]);
+    let picked = last(send(&h, &selecting, tap(&edge)));
+    let added = document(&h, 0);
+    let moved = last(send(&h, &picked, tap(&format!("doc/{}", ids[0]))));
+    assert_eq!(
+        moved
+            .room
+            .as_ref()
+            .unwrap()
+            .selection
+            .as_ref()
+            .unwrap()
+            .count,
+        2
+    );
+    let visible = rendered(&moved);
+    assert!(visible.contains(&added));
+    assert!(!visible.contains(&edge));
+    let more = next_page(&moved).expect("the previously picked row is on the next page");
+    let starred = last(send(&h, &moved, tap("selection/star")));
+    let stars = || {
+        read(&h, &STARRED, &Args::new())
+            .into_iter()
+            .map(|d| d.id)
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(stars(), BTreeSet::from([ids[0].clone(), ids[49].clone()]));
+    let undone = last(send(&h, &starred, tap("status/undo")));
+    assert!(stars().is_empty());
+    let full = last(send(&h, &undone, tap(&more)));
+    let text = rendered(&full);
+    let positions = std::iter::once(&added)
+        .chain(&ids)
+        .map(|id| text.find(&format!("doc/{id}")).unwrap());
+    assert!(positions.is_sorted());
+    assert!(next_page(&full).is_none());
+}
+
+#[test]
+fn a_trashed_pick_is_not_kept_just_because_more_pages_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "removed-doc");
+    let docs: Vec<_> = (1..=52).map(|i| document(&h, i)).collect();
+    let sorted = last(send(&h, &open(&h, "docs"), tap("sort/name-az")));
+    let selecting = last(send(&h, &sorted, tap("filter/select")));
+    let picked = last(send(&h, &selecting, tap(&format!("doc/{}", docs[49]))));
+    command(
+        &h,
+        "entity.trash",
+        json!({"ids":[docs[49]]}),
+        "outside-trash",
+    );
+    let kept = last(send(&h, &picked, tap(&format!("doc/{}", docs[0]))));
+    assert!(next_page(&kept).is_some());
+    assert_eq!(kept.room.unwrap().selection.unwrap().count, 1);
+}
+
+#[test]
+fn a_queued_bulk_action_never_applies_only_to_the_pick_that_can_still_be_checked() {
+    use super::promise_support::read;
+    use centraid_domain::apps::docs::STARRED;
+    use centraid_domain::read::Args;
+
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "moved-beyond-check");
+    let ids: Vec<_> = (1..=551).map(|i| document(&h, i)).collect();
+    let sorted = last(send(&h, &open(&h, "docs"), tap("sort/name-az")));
+    let selecting = last(send(&h, &sorted, tap("filter/select")));
+    let first = format!("doc/{}", ids[0]);
+    let one = last(send(&h, &selecting, tap(&first)));
+    let both = last(send(&h, &one, tap(&format!("doc/{}", ids[49]))));
+    assert_eq!(
+        both.room
+            .as_ref()
+            .unwrap()
+            .selection
+            .as_ref()
+            .unwrap()
+            .count,
+        2
+    );
+    command(
+        &h,
+        "document.edit",
+        json!({"id":ids[49],"title":"Zebra.txt"}),
+        "move",
+    );
+    let mut current = both.clone();
+    for _ in 0..2000 {
+        if rendered(&current).contains(&format!("doc/{}", ids[50])) {
+            break;
+        }
+        match h.next_event(std::time::Duration::from_secs(5)) {
+            Ok(Some(wire::Event {
+                kind: Some(wire::event::Kind::Room(next)),
+            })) if next.instance == both.instance => current = *next,
+            Ok(Some(_)) => {}
+            _ => break,
+        }
+    }
+    assert!(rendered(&current).contains(&first));
+    assert_eq!(
+        current
+            .room
+            .as_ref()
+            .unwrap()
+            .selection
+            .as_ref()
+            .unwrap()
+            .count,
+        0
+    );
+    let _ = send(&h, &both, tap("selection/star"));
+    assert!(read(&h, &STARRED, &Args::new()).is_empty());
+    let chosen = last(send(&h, &current, tap(&first)));
+    let _ = send(&h, &chosen, tap("selection/star"));
+    let starred = read(&h, &STARRED, &Args::new());
+    assert_eq!(starred.len(), 1);
+    assert_eq!(starred[0].id, ids[0]);
+}
+
+#[test]
+fn a_new_best_search_result_does_not_replace_an_existing_pick() {
+    use super::promise_support::{clock, phone_at, read};
+    use centraid_domain::{apps::docs::STARRED, read::Args};
+    use std::collections::BTreeSet;
+
+    let dir = tempfile::tempdir().unwrap();
+    let time = clock();
+    let h = phone_at(dir.path(), "search-shift", time.clone());
+    let make = |title: &str| {
+        time.advance_ms(1500);
+        command(
+            &h,
+            "document.create_text",
+            json!({"title":title,"body_text":"Maps","media_type":"text/plain"}),
+            title,
+        )["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let ids: Vec<_> = (1..=16)
+        .map(|i| make(&format!("Harbour north {i}")))
+        .collect();
+    let first = super::search_rows::results_from(&h, &open(&h, "docs"), "harbour");
+    let choosing = last(send(&h, &first, tap("filter/select")));
+    let mut shown = last(send(&h, &choosing, tap("selection/all")));
+    let visible = |s: &wire::RoomShown| {
+        let text = rendered(s);
+        ids.iter()
+            .filter(|id| text.contains(&format!("search/hit/{id}")))
+            .cloned()
+            .collect::<BTreeSet<_>>()
+    };
+    let picks = visible(&shown);
+    assert_eq!(picks.len(), 10);
+    let added = make("Harbour");
+    for _ in 0..200 {
+        if rendered(&shown).contains(&format!("search/hit/{added}")) {
+            break;
+        }
+        match h.next_event(std::time::Duration::from_secs(5)) {
+            Ok(Some(wire::Event {
+                kind: Some(wire::event::Kind::Room(next)),
+            })) if next.instance == shown.instance => shown = *next,
+            Ok(Some(_)) => {}
+            _ => break,
+        }
+    }
+    assert!(rendered(&shown).contains(&format!("search/hit/{added}")));
+    assert_eq!(visible(&shown).len(), 9);
+    assert_eq!(
+        shown
+            .room
+            .as_ref()
+            .unwrap()
+            .selection
+            .as_ref()
+            .unwrap()
+            .count,
+        10
+    );
+    let more = next_page(&shown).unwrap();
+    let loaded = last(send(&h, &shown, tap(&more)));
+    assert_eq!(visible(&loaded).len(), 16);
+    assert!(next_page(&loaded).is_none());
+    let starred = last(send(&h, &loaded, tap("selection/star")));
+    let actual = read(&h, &STARRED, &Args::new())
+        .into_iter()
+        .map(|row| row.id)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(actual, picks);
+    last(send(&h, &starred, tap("status/undo")));
+    assert!(read(&h, &STARRED, &Args::new()).is_empty());
+}
+
 #[test]
 fn late_sort_and_filter_taps_do_not_drop_a_selection_from_a_later_page() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path(), "stale-sort");
-    let docs: Vec<_> = (0..52)
-        .map(|i| {
-            let name = format!("Page {i:03}.txt");
-            command(
-                &handle,
-                "document.create_text",
-                json!({"title":name,"body_text":"A","media_type":"text/plain"}),
-                &name,
-            )["id"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        })
-        .collect();
+    let docs: Vec<_> = (0..52).map(|i| document(&handle, i)).collect();
     let list = open(&handle, "docs");
     let sorted = last(send(&handle, &list, tap("sort/name-az")));
     let mut view = last(send(&handle, &sorted, tap("filter/select")));

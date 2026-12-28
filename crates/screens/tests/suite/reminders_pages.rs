@@ -623,6 +623,41 @@ fn a_list_keeps_visible_subtasks_selected_and_excludes_hidden_completed_ones() {
 }
 
 #[test]
+fn a_pick_moved_past_the_today_page_must_still_match_the_starred_filter() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "moved-reminder");
+    let first = add(&h, json!({"title":"Rent","due":"2026-11-12"}));
+    let edge = add(&h, json!({"title":"Bills","due":"2026-11-21"}));
+    command(
+        &h,
+        "flag.set",
+        json!({"ids":[first,edge],"flag":"starred"}),
+        "stars",
+    );
+    let shown = open(&h, "reminders/smart/today");
+    let filtered = last(send(&h, &shown, tap("reminders-filter-show-starred")));
+    let choosing = last(send(&h, &filtered, tap("filter/select")));
+    let picked = last(send(&h, &choosing, tap(&format!("task/{edge}"))));
+    for i in 0..51 {
+        add(
+            &h,
+            json!({"title":format!("Arrival {i}"),"due":"2026-11-18"}),
+        );
+    }
+    let shifted = last(send(&h, &picked, tap(&format!("task/{first}"))));
+    assert!(!rendered(&shifted).contains(&edge));
+    assert_eq!(selection(&shifted).count, 2);
+    command(
+        &h,
+        "flag.clear",
+        json!({"id":edge,"flag":"starred"}),
+        "clear",
+    );
+    let none = last(send(&h, &shifted, tap(&format!("task/{first}"))));
+    assert_eq!(selection(&none).count, 0);
+}
+
+#[test]
 fn today_selects_completed_rows_and_never_selects_filtered_out_tasks() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "today-select-completed");

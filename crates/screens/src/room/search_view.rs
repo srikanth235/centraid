@@ -217,7 +217,7 @@ pub fn rows(b: &mut Build<'_>, selecting: bool) -> Vec<wire::RoomBlock> {
             .or_insert_with(Vec::new)
             .push(target);
     }
-    let more = b.ui.search_next().is_some();
+    let more = b.ui.has_more_search_hits();
     let sections = by_kind.len();
     if sections == 0 && more {
         return vec![

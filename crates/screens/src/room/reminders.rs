@@ -46,6 +46,10 @@ pub(super) fn due_parts(
     )
 }
 
+fn task_pick(task: &reads::TaskSummary) -> (&str, bool) {
+    (&task.id, task.starred_at.is_some())
+}
+
 /// Today's open reminders: overdue, due today, or scheduled for today. Home's Reminders widget
 /// reads the same rows so its titles never name a different set.
 pub(super) fn today_tasks(
@@ -53,14 +57,30 @@ pub(super) fn today_tasks(
     today: &str,
     loaded: usize,
 ) -> Result<(Vec<reads::TaskSummary>, bool), super::door::Refused> {
+    today_filtered(b, today, loaded, false)
+}
+
+fn today_filtered(
+    b: &mut Build<'_>,
+    today: &str,
+    loaded: usize,
+    starred: bool,
+) -> Result<(Vec<reads::TaskSummary>, bool), super::door::Refused> {
+    let matches = |task: &reads::TaskSummary| !starred || task.starred_at.is_some();
     let tomorrow = b.door.shift_day(today, 1);
     let window = Args::new()
         .text("day_end", b.door.day_start(&tomorrow))
         .day("tomorrow", tomorrow);
-    let due = b.reload(&reads::TODAY_OPEN_DUE, &window, loaded)?;
+    let due = b.selectable_when(&reads::TODAY_OPEN_DUE, &window, loaded, task_pick, matches)?;
     let more_due = due.next.is_some();
     let mut rows = due.rows;
-    let planned = b.reload(&reads::TODAY_PLANNED, &window.day("day", today), loaded)?;
+    let planned = b.selectable_when(
+        &reads::TODAY_PLANNED,
+        &window.day("day", today),
+        loaded,
+        task_pick,
+        matches,
+    )?;
     rows.extend(planned.rows);
     rows.sort_by_cached_key(|task| {
         (
@@ -102,8 +122,23 @@ fn done_today(
     b: &mut Build<'_>,
     today: &str,
     loaded: usize,
+    shown: view::View,
 ) -> Result<(Vec<reads::TaskSummary>, bool), super::door::Refused> {
-    let answer = b.reload(&reads::COMPLETED, &Args::new(), loaded)?;
+    let door = b.door;
+    let answer = if shown.completed {
+        b.selectable_when(&reads::COMPLETED, &Args::new(), loaded, task_pick, |task| {
+            (!shown.starred || task.starred_at.is_some())
+                && task
+                    .done_at
+                    .as_deref()
+                    .and_then(|at| door.wall_time(at))
+                    .as_deref()
+                    .and_then(|wall| wall.get(..10))
+                    == Some(today)
+        })?
+    } else {
+        b.reload(&reads::COMPLETED, &Args::new(), loaded)?
+    };
     let mut more = answer.next.is_some();
     let rows = answer
         .rows
@@ -975,27 +1010,38 @@ impl RoomScreen for SmartListPage {
         if searching(b) {
             return found(b, page);
         }
+        let today_view = (smart == "today").then(|| view::load(b.door, TODAY_VIEW, true));
         let tasks_result: Result<(Vec<reads::TaskSummary>, bool), super::door::Refused> =
             match smart.as_str() {
                 "completed" => b
-                    .reload(&reads::COMPLETED, &Args::new(), self.loaded)
+                    .selectable(&reads::COMPLETED, &Args::new(), self.loaded, task_pick)
                     .map(|a| (a.rows, a.next.is_some())),
                 "starred" => b
-                    .reload(&reads::STARRED, &Args::new(), self.loaded)
+                    .selectable(&reads::STARRED, &Args::new(), self.loaded, task_pick)
                     .map(|a| (a.rows, a.next.is_some())),
                 "scheduled" => b
-                    .reload(&reads::OPEN_BY_DUE, &Args::new(), self.loaded)
+                    .selectable(&reads::OPEN_BY_DUE, &Args::new(), self.loaded, task_pick)
                     .map(|a| (a.rows, a.next.is_some())),
                 "all" => b
-                    .reload(&reads::OPEN_BY_DUE, &Args::new(), self.loaded)
+                    .selectable(&reads::OPEN_BY_DUE, &Args::new(), self.loaded, task_pick)
                     .and_then(|a| {
                         let more_due = a.next.is_some();
                         let mut rows = a.rows;
-                        let undated = b.reload(&reads::OPEN_UNDATED, &Args::new(), self.loaded)?;
+                        let undated = b.selectable(
+                            &reads::OPEN_UNDATED,
+                            &Args::new(),
+                            self.loaded,
+                            task_pick,
+                        )?;
                         rows.extend(undated.rows);
                         Ok((rows, more_due || undated.next.is_some()))
                     }),
-                _ => today_tasks(b, &today, self.loaded),
+                _ => today_filtered(
+                    b,
+                    &today,
+                    self.loaded,
+                    today_view.is_some_and(|view| view.starred),
+                ),
             };
 
         let (tasks, tasks_more) = match tasks_result {
@@ -1013,8 +1059,8 @@ impl RoomScreen for SmartListPage {
         let mut subtitle = String::new();
         let mut funnel = None;
         let mut today_shown = None;
-        let (done_today, more_done) = if smart == "today" {
-            match done_today(b, &today, self.loaded) {
+        let (done_today, more_done) = if let Some(view) = today_view {
+            match done_today(b, &today, self.loaded, view) {
                 Ok(done) => done,
                 Err(err) => {
                     return page
@@ -1044,8 +1090,7 @@ impl RoomScreen for SmartListPage {
                     )
                 }),
             ));
-        } else if smart == "today" {
-            let today_view = view::load(b.door, TODAY_VIEW, true);
+        } else if let Some(today_view) = today_view {
             let lists: BTreeMap<String, String> = b
                 .all(&reads::LISTS, &Args::new())
                 .map(|lists| {
@@ -1192,9 +1237,10 @@ impl RoomScreen for SmartListPage {
             content.push(section.into_block());
         }
 
-        b.ui.list(filtered.iter().map(|task| task.id.clone()));
+        b.list(filtered.iter().map(|task| task.id.clone()));
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let unstar = !picked.is_empty()
+            && b.off_page_starred()
             && filtered
                 .iter()
                 .filter(|task| picked.contains(&task.id))
@@ -1294,7 +1340,7 @@ impl RoomScreen for InboxList {
         if searching(b) {
             return found(b, page);
         }
-        let answer = match b.reload(&reads::INBOX, &Args::new(), self.loaded) {
+        let answer = match b.selectable(&reads::INBOX, &Args::new(), self.loaded, task_pick) {
             Ok(answer) => answer,
             Err(_) => {
                 return page
@@ -1303,10 +1349,11 @@ impl RoomScreen for InboxList {
             }
         };
         let today = b.door.today();
-        b.ui.list(answer.rows.iter().map(|task| task.id.clone()));
+        b.list(answer.rows.iter().map(|task| task.id.clone()));
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let unstar = !picked.is_empty()
+            && b.off_page_starred()
             && answer
                 .rows
                 .iter()
@@ -1714,8 +1761,12 @@ impl RoomScreen for TaskListDetail {
         }
         let list_args = Args::new().text("list_id", &self.id);
         let limit = self.loaded.max(50);
+        let shown = view::load(b.door, &self.id, false);
         let read = (|| {
-            let page = b.reload(&reads::IN_LIST, &list_args, limit)?;
+            let page =
+                b.selectable_when(&reads::IN_LIST, &list_args, limit, task_pick, |task| {
+                    !shown.starred || task.starred_at.is_some()
+                })?;
             let sections = b.all(&reads::SECTIONS, &list_args)?;
             let parents: Vec<_> = page.rows.iter().map(|task| task.id.clone()).collect();
             let mut subtasks = Vec::new();
@@ -1728,7 +1779,10 @@ impl RoomScreen for TaskListDetail {
                 .first()
                 .copied()
                 .unwrap_or_default();
-            let done = if done_count > 0 {
+            let done = if done_count > 0 && shown.completed {
+                b.selectable(&reads::IN_LIST_DONE, &list_args, limit, task_pick)?
+                    .rows
+            } else if done_count > 0 {
                 b.reload(&reads::IN_LIST_DONE, &list_args, limit)?.rows
             } else {
                 Vec::new()
@@ -1745,7 +1799,6 @@ impl RoomScreen for TaskListDetail {
         };
         let more_tasks = page.next.is_some();
         let tasks = page.rows;
-        let shown = view::load(b.door, &self.id, false);
         let starred_only = shown.starred;
         self.done_ids = done.iter().map(|task| task.id.clone()).collect();
         let today = b.door.today();
@@ -1787,10 +1840,11 @@ impl RoomScreen for TaskListDetail {
             })
             .chain(drawn_done.iter().copied())
             .collect();
-        b.ui.list(listed.iter().map(|task| task.id.clone()));
+        b.list(listed.iter().map(|task| task.id.clone()));
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let unstar = !picked.is_empty()
+            && b.off_page_starred()
             && listed
                 .iter()
                 .filter(|task| b.ui.is_picked(&task.id))

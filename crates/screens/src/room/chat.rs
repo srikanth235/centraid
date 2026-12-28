@@ -581,7 +581,7 @@ fn thread_hits(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
         });
     }
     let mut section = blocks::section(&mut b.sel, "search/section/rows", "").blocks(rows);
-    if b.ui.search_next().is_some() {
+    if b.ui.has_more_search_hits() {
         section = section.next_page(&mut b.sel, "search/more");
     }
     vec![section.into_block()]
