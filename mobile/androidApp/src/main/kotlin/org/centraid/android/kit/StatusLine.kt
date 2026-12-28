@@ -1,6 +1,5 @@
 package org.centraid.android.kit
 
-import android.content.Context
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -33,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -101,9 +101,12 @@ public fun statusLineFades(kind: StatusKind, screenReaderOn: Boolean): Boolean =
  */
 @Composable
 private fun rememberGoneMessage(message: String, kind: StatusKind): MutableState<String?> {
-    val context = LocalContext.current
-    val screenReaderOn = remember(context) {
-        (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager)?.isTouchExplorationEnabled == true
+    val manager = LocalContext.current.getSystemService(AccessibilityManager::class.java)
+    val screenReaderOn by produceState(manager?.isTouchExplorationEnabled == true, manager) {
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { value = it }
+        manager?.addTouchExplorationStateChangeListener(listener)
+        value = manager?.isTouchExplorationEnabled == true
+        awaitDispose { manager?.removeTouchExplorationStateChangeListener(listener) }
     }
     val gone = rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(message, kind, screenReaderOn) {
