@@ -17,11 +17,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomCalendarDay
@@ -207,6 +214,38 @@ class RoomCardPressTest {
             },
             check = { rows.forEach { quickTaps(it.selector_id, "card/${it.selector_id}") } },
         )
+    }
+
+    @Test
+    fun documentCardsAnnounceSelectionOnTheClickableItemOnlyWhilePicking() {
+        val picking = mutableStateOf(false)
+        val picked = mutableStateOf("doc/one")
+        val ids = listOf("doc/one", "doc/two")
+        rule.setContent {
+            CentraidTheme {
+                val cards = ids.map { id ->
+                    RoomDocCard(
+                        selector_id = id,
+                        title = "Guide",
+                        a11y_label = "Guide, Today",
+                        picking = picking.value,
+                        selected = picked.value == id,
+                    )
+                }
+                RoomDocCardsBlock(RoomDocCards(cards = cards), onTap = { picked.value = it })
+            }
+        }
+        val first = rule.onNodeWithTag(ids.first())
+        val second = rule.onNodeWithTag(ids.last())
+        val noSelection = SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected)
+        first.assert(noSelection).assertContentDescriptionEquals("Guide, Today")
+        rule.runOnIdle { picking.value = true }
+        first.assertIsSelected()
+        second.assertIsNotSelected().performClick()
+        first.assertIsNotSelected()
+        second.assertIsSelected().assertContentDescriptionEquals("Guide, Today")
+        rule.runOnIdle { picking.value = false }
+        second.assert(noSelection)
     }
 
     @Test

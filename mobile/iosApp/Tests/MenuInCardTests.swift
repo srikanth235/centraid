@@ -48,6 +48,32 @@ final class MenuInCardTests: XCTestCase {
         )
     }
 
+    func testDocumentCardAnnouncesSelectionOnTheButtonWithTheFileName() throws {
+        let cards = Centraid_Core_V1_RoomDocCards.with { group in
+            group.cards = ["a", "b"].map { id in
+                .with { card in
+                    card.selectorID = "doc/\(id)"
+                    card.title = "Ticket.pdf"
+                    card.a11YLabel = card.title
+                    card.picking = true
+                    card.selected = id == "b"
+                }
+            }
+        }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 400))
+        window.rootViewController = UIHostingController(rootView: RoomDocCardsBlock(cards: cards, callbacks: callbacks))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        for card in cards.cards {
+            let button = try XCTUnwrap(AccessibilityTree.element(card.selectorID, in: window))
+            XCTAssertEqual(button.accessibilityLabel, card.title)
+            XCTAssertTrue(button.accessibilityTraits.contains(.button))
+            XCTAssertEqual(button.accessibilityTraits.contains(.selected), card.selected, card.selectorID)
+        }
+    }
+
     private func assertCardWidth(_ ids: [String], in content: some View) throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 400))
         window.rootViewController = UIHostingController(rootView: content)

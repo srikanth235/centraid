@@ -3403,6 +3403,7 @@ private struct RoomDocCardView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(card.a11YLabel)
+        .accessibilityAddTraits(card.picking && card.selected ? .isSelected : [])
         .accessibilityIdentifier(card.selectorID)
         .modifier(RoomContextMenuModifier(menu: card.hasMenu ? card.menu : nil, onTap: callbacks.tap))
         .task(id: card.thumb.ref) {
