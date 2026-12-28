@@ -1079,3 +1079,60 @@ fn a_vault_file_outside_the_shelfs_own_directories_loses_its_holding_and_not_its
     assert!(!files::delete_vault(&dir, &dir.join(files::VAULT_FILE)));
     assert!(dir.exists());
 }
+
+#[test]
+fn a_forwarded_permission_prompt_expires_when_the_vault_changes_even_if_both_ask() {
+    use std::time::Duration;
+    use wire::FollowVerb::{Enrol, Status};
+    use wire::shell_effect::Kind::StoreRead;
+
+    let dir = scratch();
+    let a = lay_down(&dir, "a", "A");
+    let b = lay_down(&dir, "b", "B");
+    let mut phone = Phone::on(&dir, None);
+    phone.launch();
+    assert_eq!(phone.holdings().foreground, a);
+    let front = &phone.driver.handle;
+    let request = |verb: wire::FollowVerb, ask_id| {
+        let response = front
+            .call(&wire::Request {
+                kind: Some(wire::request::Kind::Follow(wire::FollowRequest {
+                    verb: verb as i32,
+                    system: "contacts".to_owned(),
+                    ask_id,
+                    ..Default::default()
+                })),
+            })
+            .unwrap();
+        let Some(wire::response::Kind::Follow(answer)) = response.kind else {
+            panic!("expected a response for Contacts");
+        };
+        answer
+    };
+    let prompt = || loop {
+        let event = front
+            .next_event(Duration::from_secs(2))
+            .unwrap()
+            .expect("forwarded permission prompt");
+        if let Some(wire::event::Kind::Effect(effect)) = event.kind
+            && matches!(&effect.kind, Some(StoreRead(read)) if read.system == "contacts" && read.ask_permission)
+        {
+            break effect;
+        }
+    };
+
+    assert_eq!(request(Enrol, 0).asked, 1);
+    let first = prompt();
+    let old_id = first.effect_id;
+    // Put A's real forwarded effect back in the shell queue to reproduce the
+    // switch after forwarding and before delivery without a timing race.
+    assert!(front.events().push(wire::Event {
+        kind: Some(wire::event::Kind::Effect(first))
+    }));
+    assert!(phone.shelf.bring_to_front(&b));
+    assert_eq!(request(Enrol, 0).asked, 1);
+    let second = prompt();
+    assert_ne!(second.effect_id, old_id, "A's prompt reached B");
+    assert!(request(Status, old_id).stale);
+    assert!(request(Status, second.effect_id).status.unwrap().asking);
+}

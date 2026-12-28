@@ -1255,6 +1255,10 @@ impl HandleState {
         kind: RequestKind,
     ) -> Result<wire::Response> {
         match self.dispatch(request, request_id, kind) {
+            Err(error @ CoreError::VaultMoved { .. }) => {
+                self.follow_vault_moved();
+                Err(error)
+            }
             Err(error) if self.plane.blames_the_record(&error) => Err(match request.kind {
                 Some(wire::request::Kind::Drain(_)) => CoreError::Unpaired,
                 _ => CoreError::Refused {
@@ -1550,6 +1554,11 @@ impl HandleState {
             let (next, tables) = self.events.next_announcing(left);
             match next {
                 Next::Event(event) => {
+                    if let Some(wire::event::Kind::Effect(effect)) = &event.kind
+                        && !self.follow_effect_current(effect)
+                    {
+                        continue;
+                    }
                     let host = self.screens.get();
                     match (&event.kind, host) {
                         // A wake is the runtime's own marker: it is handled
@@ -2443,9 +2452,11 @@ impl HandleState {
                         });
                     }
                 }
-                Ok(response(wire::response::Kind::Room(
-                    host.call(self, &request)?,
-                )))
+                let answer = host.call(self, &request)?;
+                if let Some(wire::room_request::Kind::Lifecycle(lifecycle)) = &request.kind {
+                    self.follow_lifecycle(lifecycle);
+                }
+                Ok(response(wire::response::Kind::Room(answer)))
             }
             K::Device(request) => Ok(response(wire::response::Kind::Device(
                 self.device_call(request)?,

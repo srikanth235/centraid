@@ -1014,20 +1014,178 @@ fn one_pass_draws_the_open_room_once() {
     assert_eq!(drawn, 1);
 }
 
+fn lifecycle(handle: &Handle, phase: wire::room_lifecycle::Phase) {
+    super::promise_support::call(
+        handle,
+        wire::room_request::Kind::Lifecycle(wire::RoomLifecycle {
+            phase: phase as i32,
+        }),
+    );
+}
+
 #[test]
-fn a_shell_that_never_answers_is_asked_again_on_the_next_trigger_after_the_queued_one() {
+fn a_real_app_return_refreshes_connected_stores_once_without_a_permission_prompt() {
+    use wire::room_lifecycle::Phase::{Background, Foreground, Idle};
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     people_enrolled(&mut shell);
+    let asks = shell.permission_asks;
+    lifecycle(&handle, Foreground);
+    lifecycle(&handle, Idle);
+    assert!(shell.pump().is_empty());
+
+    lifecycle(&handle, Background);
+    assert_eq!(
+        observe(&shell, "contacts", wire::FollowGrant::Granted).asked,
+        0
+    );
+    lifecycle(&handle, Foreground);
+    lifecycle(&handle, Foreground);
+    let reads = shell.pump();
+    assert_eq!(reads.len(), 1);
+    let done = shell.answer(
+        &reads[0],
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Changed while away"), ("c2", "Alan Turing")]),
+    );
+    assert!(!done.declined && !done.stale);
+    assert_eq!(done.asked, 0);
+    assert!(shell.pump().is_empty());
+    assert!(shell.rendered().contains("Changed while away"));
+
+    lifecycle(&handle, Background);
+    assert_eq!(
+        observe(&shell, "contacts", wire::FollowGrant::Refused).asked,
+        0
+    );
+    lifecycle(&handle, Foreground);
+    assert!(shell.pump().is_empty());
+
+    lifecycle(&handle, Background);
+    assert_eq!(
+        observe(&shell, "contacts", wire::FollowGrant::Granted).asked,
+        1
+    );
+    lifecycle(&handle, Foreground);
+    let resumed = shell.pump();
+    assert_eq!(resumed.len(), 1);
+    let restored = shell.answer(
+        &resumed[0],
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Restored"), ("c2", "Alan Turing")]),
+    );
+    assert_eq!(restored.asked, 0);
+    assert!(shell.pump().is_empty());
+    assert_eq!(shell.permission_asks, asks);
+}
+
+#[test]
+fn a_watch_while_away_cannot_hide_a_later_silent_change() {
+    use wire::room_lifecycle::Phase::{Background, Foreground};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    people_enrolled(&mut shell);
+    lifecycle(&handle, Background);
+    assert_eq!(shell.verb(wire::FollowVerb::Trigger, "contacts").asked, 1);
+    let watcher = shell.pump().remove(0);
+    shell.answer(
+        &watcher,
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Earlier"), ("c2", "Alan Turing")]),
+    );
+    assert!(shell.pump().is_empty());
+
+    lifecycle(&handle, Foreground);
+    let reads = shell.pump();
+    assert_eq!(reads.len(), 1);
+    assert!(!read_of(&reads[0]).ask_permission);
+    let update = shell.answer(
+        &reads[0],
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Later"), ("c2", "Alan Turing")]),
+    );
+    assert_eq!(update.asked, 0);
+    assert!(shell.pump().is_empty());
+    assert!(shell.rendered().contains("Later"));
+}
+
+#[test]
+fn a_read_from_before_background_needs_a_followup_but_the_previous_vault_does_not() {
+    use wire::room_lifecycle::Phase::{Background, Foreground};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    people_enrolled(&mut shell);
+    assert_eq!(shell.verb(wire::FollowVerb::Trigger, "contacts").asked, 1);
+    let first = shell.pump().remove(0);
+    lifecycle(&handle, Background);
+    lifecycle(&handle, Foreground);
+    assert!(shell.pump().is_empty());
+    let answer = shell.answer(
+        &first,
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Before"), ("c2", "Alan Turing")]),
+    );
+    assert_eq!(answer.asked, 1);
+    let second = shell.pump().remove(0);
+    lifecycle(&handle, Background);
+    let _ = handle.suspend_follow();
+    lifecycle(&handle, Foreground);
+    assert!(shell.pump().is_empty());
+    assert!(
+        shell
+            .answer(
+                &second,
+                wire::FollowGrant::Granted,
+                contacts(&[("c1", "Late")])
+            )
+            .stale
+    );
+}
+
+#[test]
+fn a_burst_waits_for_one_read_and_a_lost_reply_can_still_be_retried() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = super::promise_support::clock();
+    let handle = super::promise_support::phone_at(dir.path(), "unanswered", clock.clone());
+    let mut shell = Shell::new(&handle);
+    people_enrolled(&mut shell);
+    let asks = shell.permission_asks;
 
     assert_eq!(shell.verb(wire::FollowVerb::Trigger, "contacts").asked, 1);
+    let first = shell.pump().remove(0);
+    for _ in 0..6 {
+        assert_eq!(shell.verb(wire::FollowVerb::Trigger, "contacts").asked, 0);
+    }
+    clock.advance_ms(59_999);
     assert_eq!(shell.verb(wire::FollowVerb::Trigger, "contacts").asked, 0);
-    assert_eq!(
-        shell.verb(wire::FollowVerb::Trigger, "contacts").asked,
-        1,
-        "the third trigger replaces an ask nobody answered"
+    assert!(shell.pump().is_empty());
+
+    clock.advance_ms(1);
+    assert_eq!(shell.verb(wire::FollowVerb::Trigger, "contacts").asked, 1);
+    let mut sent = shell.pump();
+    assert_eq!(sent.len(), 1);
+    let retry = sent.remove(0);
+    assert_eq!(shell.permission_asks, asks);
+    assert!(
+        shell
+            .answer(
+                &first,
+                wire::FollowGrant::Granted,
+                contacts(&[("c1", "Late")])
+            )
+            .stale
     );
+    let accepted = shell.answer(
+        &retry,
+        wire::FollowGrant::Granted,
+        contacts(&[("c1", "Current")]),
+    );
+    assert!(!accepted.stale && !accepted.declined);
+    assert_eq!(accepted.asked, 0);
+    assert!(shell.pump().is_empty());
 }
 
 #[test]
@@ -1989,4 +2147,405 @@ fn a_metric_follows_access_changes_without_asking_for_another_read() {
     shell.open("health/metric/steps");
     check(&shell, true, false);
     assert_eq!(shell.permission_asks, 1);
+}
+
+fn read_one_source(
+    shell: &mut Shell<'_>,
+    system: &str,
+    grant: wire::FollowGrant,
+    records: serde_json::Value,
+    gone: &[&str],
+) {
+    use wire::FollowVerb::{Enrol, Status, Trigger};
+    let enrolled = shell.verb(Status, system).status.unwrap().enrolled;
+    assert_eq!(
+        shell
+            .verb(if enrolled { Trigger } else { Enrol }, system)
+            .asked,
+        1
+    );
+    let requests = shell.pump();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(read_of(&requests[0]).ask_permission, !enrolled);
+    let mut input = json!({
+        "origin":{"ref":system,"label":"Phone"},
+        "records":records, "complete":system!="calendar",
+    });
+    if !gone.is_empty() {
+        input["gone"] = json!(gone);
+    }
+    let result = shell.answer(&requests[0], grant, input);
+    assert!(!result.stale && !result.declined, "{system} {result:?}");
+    assert!(shell.pump().is_empty());
+}
+
+fn source_id(handle: &Handle, system: &str, external: &str) -> String {
+    use centraid_domain::apps::entity;
+    let key = if system == "reminders" {
+        "phone_reminders"
+    } else {
+        system
+    };
+    let origins = read(
+        handle,
+        &entity::FOLLOWED_STORES,
+        &Args::new().text("system", key),
+    );
+    assert_eq!(origins.len(), 1);
+    let rows = read(
+        handle,
+        &entity::SOURCE_ENTITY,
+        &Args::new()
+            .text("origin", &origins[0].id)
+            .text("external_id", external),
+    );
+    assert_eq!(rows.len(), 1);
+    rows[0].entity_id.clone()
+}
+
+#[test]
+fn a_local_clear_and_a_local_change_stand_while_other_phone_fields_keep_updating() {
+    use super::promise_support::command;
+    use centraid_domain::apps::{calendar, entity};
+    use wire::FollowGrant::{Granted, Limited};
+    for (system, route, command_name, field) in [
+        ("contacts", "person", "person.edit", "org"),
+        ("calendar", "calendar/event", "event.edit", "location"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        let records = |n: i32| {
+            let title = format!("Record {n}");
+            let fields = if system == "contacts" {
+                json!({"title":title,"org":format!("Team {n}"),"role":format!("Role {n}")})
+            } else {
+                json!({
+                    "title": title, "location": format!("Hall {n}"),
+                    "starts": format!("2026-12-0{n}T10:00:00"),
+                    "ends": format!("2026-12-0{n}T11:00:00"),
+                    "zone": "Europe/Paris"
+                })
+            };
+            json!([{"external_id":"one","fields":fields}])
+        };
+        read_one_source(&mut shell, system, Granted, records(1), &[]);
+        let id = source_id(&handle, system, "one");
+        let args = Args::new().text("id", &id);
+        let changes = if system == "contacts" {
+            json!({"id":id,"org":null})
+        } else {
+            json!({"id":id,"location":"My hall"})
+        };
+        command(&handle, command_name, changes, "local");
+        for (n, grant) in [(2, Limited), (3, Granted), (3, Granted)] {
+            read_one_source(&mut shell, system, grant, records(n), &[]);
+            assert_eq!(source_id(&handle, system, "one"), id);
+            assert_eq!(
+                read(&handle, &entity::META_BY_ID, &args)[0].title,
+                format!("Record {n}")
+            );
+            if system == "contacts" {
+                let person = read(&handle, &people_reads::BY_ID, &args).remove(0);
+                assert_eq!(person.org, None);
+                assert_eq!(person.role, Some(format!("Role {n}")));
+            } else {
+                let event = read(&handle, &calendar::BY_ID, &args).remove(0);
+                assert_eq!(event.location.as_deref(), Some("My hall"));
+                assert_eq!(event.starts, format!("2026-12-0{n}T09:00:00.000Z"));
+            }
+            let current = read(&handle, &entity::PHONE_DIFFERENCES, &args).remove(0);
+            let selector = format!("phone-says/{}/{field}", current.id);
+            shell.open(&format!("{route}/{id}"));
+            assert!(shell.rendered().contains(&selector), "{}", shell.rendered());
+            shell.open(if system == "contacts" {
+                "people"
+            } else {
+                "calendar"
+            });
+        }
+        let source = read(&handle, &entity::PHONE_DIFFERENCES, &args).remove(0);
+        shell.open(&format!("{route}/{id}"));
+        shell.tap_id(&format!("phone-says/{}/{field}", source.id));
+        let latest = if system == "contacts" {
+            read(&handle, &people_reads::BY_ID, &args).remove(0).org
+        } else {
+            read(&handle, &calendar::BY_ID, &args).remove(0).location
+        };
+        assert_eq!(
+            latest.as_deref(),
+            Some(if system == "contacts" {
+                "Team 3"
+            } else {
+                "Hall 3"
+            })
+        );
+        assert_eq!(
+            read(&handle, &entity::PHONE_DIFFERENCES, &args)[0].stated,
+            source.stated
+        );
+        assert_eq!(shell.permission_asks, 1);
+    }
+}
+
+#[test]
+fn a_local_completion_and_a_local_due_date_each_survive_the_other_field_changing() {
+    use super::promise_support::command;
+    use centraid_domain::apps::reminders;
+    use wire::FollowGrant::Granted;
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    let items = |due: &str, done: bool| {
+        json!([
+            {"external_id":"date", "fields":{
+                "title":"Date", "due":due,
+                "status": if done { "done" } else { "open" },
+                "done_at": done.then_some("2026-11-26T09:30:00Z")
+            }},
+            {"external_id":"completion","fields":{"title":"Completion","due":due,"status":"open","done_at":null}}
+        ])
+    };
+    read_one_source(
+        &mut shell,
+        "reminders",
+        Granted,
+        items("2026-11-27", false),
+        &[],
+    );
+    let date = source_id(&handle, "reminders", "date");
+    let completion = source_id(&handle, "reminders", "completion");
+    command(
+        &handle,
+        "task.edit",
+        json!({"id":date,"due":"2026-11-30"}),
+        "date",
+    );
+    command(&handle, "task.complete", json!({"id":completion}), "done");
+    for due in ["2026-11-28", "2026-11-29", "2026-11-29"] {
+        read_one_source(&mut shell, "reminders", Granted, items(due, true), &[]);
+        for (external, id, want) in [
+            ("date", &date, "2026-11-30"),
+            ("completion", &completion, due),
+        ] {
+            assert_eq!(source_id(&handle, "reminders", external), *id);
+            let task = read(&handle, &reminders::BY_ID, &Args::new().text("id", id)).remove(0);
+            assert_eq!(task.status, "done");
+            assert_eq!(task.due.as_deref(), Some(want));
+        }
+    }
+}
+
+#[test]
+fn confirmed_gone_retains_edits_and_restores_only_the_untouched_copy_on_return() {
+    use super::promise_support::command;
+    use centraid_domain::apps::entity;
+    use wire::FollowGrant::{Granted, Limited};
+    for system in ["contacts", "calendar", "reminders"] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        let item = |external: &str, title: &str| {
+            let mut fields = json!({"title": title});
+            if system == "calendar" {
+                fields["starts"] = json!("2026-12-04T10:00:00");
+                fields["ends"] = json!("2026-12-04T11:00:00");
+                fields["zone"] = json!("Europe/Paris");
+            }
+            json!({"external_id":external,"fields":fields})
+        };
+        let clean = item("b", "Clean");
+        read_one_source(
+            &mut shell,
+            system,
+            Granted,
+            json!([item("a", "First"), clean]),
+            &[],
+        );
+        let edited = source_id(&handle, system, "a");
+        let original = source_id(&handle, system, "b");
+        let edited_args = Args::new().text("id", &edited);
+        let clean_args = Args::new().text("id", &original);
+        command(
+            &handle,
+            "entity.retitle",
+            json!({"id":edited,"title":"Local name"}),
+            "mine",
+        );
+        let gone = if system == "calendar" {
+            &["a", "b"][..]
+        } else {
+            &[]
+        };
+        read_one_source(&mut shell, system, Limited, json!([]), gone);
+        assert_eq!(source_id(&handle, system, "a"), edited);
+        assert_eq!(source_id(&handle, system, "b"), original);
+        assert_eq!(
+            read(&handle, &entity::META_BY_ID, &clean_args)[0].title,
+            "Clean"
+        );
+        read_one_source(&mut shell, system, Granted, json!([]), gone);
+        assert!(read(&handle, &entity::PHONE_DIFFERENCES, &edited_args).is_empty());
+        assert_eq!(
+            read(&handle, &entity::META_BY_ID, &edited_args)[0].title,
+            "Local name"
+        );
+        assert!(read(&handle, &entity::META_BY_ID, &clean_args).is_empty());
+        read_one_source(&mut shell, system, Granted, json!([clean]), &[]);
+        assert_eq!(source_id(&handle, system, "b"), original);
+        assert_eq!(
+            read(&handle, &entity::META_BY_ID, &clean_args)[0].title,
+            "Clean"
+        );
+        assert_eq!(
+            read(&handle, &entity::META_BY_ID, &edited_args)[0].title,
+            "Local name"
+        );
+    }
+}
+
+fn phone_steps(cursor: &str, value: i32) -> serde_json::Value {
+    json!({
+        "workouts": {
+            "origin": {"ref":"health:workouts", "label":"Health", "cursor":cursor},
+            "records": [], "complete": false, "gone": []
+        },
+        "readings": {
+            "origin": {"ref":"health:readings", "label":"Health"},
+            "records": [], "complete": false
+        },
+        "totals": {
+            "origin": {"system":"health", "ref":"health:totals"},
+            "days": [{"day":"2026-11-26", "metric":"steps", "value":value}]
+        }
+    })
+}
+
+#[test]
+fn grants_alone_do_not_reconnect_and_a_late_reply_cannot_undo_disconnection() {
+    use wire::FollowGrant::{Granted, Refused};
+    use wire::FollowVerb::{Enrol, Status, Stop, Trigger};
+    use wire::room_lifecycle::Phase::{Background, Foreground};
+    for system in [
+        "contacts",
+        "calendar",
+        "reminders",
+        "camera_roll",
+        "files",
+        "health",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        let snapshot = match system {
+            "camera_roll" => json!({
+                "origin":{"ref":"camera","label":"Library","cursor":"next"},
+                "records":[], "complete":true, "has_more":false
+            }),
+            "health" => phone_steps("first", 125),
+            "files" => {
+                json!({"origin":{"ref":"/Documents/Local","label":"Local"},"records":[],"complete":true})
+            }
+            _ => json!({"origin":{"ref":system,"label":"Phone"},"records":[],"complete":false}),
+        };
+        for _ in 0..2 {
+            if system != "files" {
+                assert_eq!(observe(&shell, system, Granted).asked, 0);
+            }
+            assert_eq!(shell.verb(Trigger, system).asked, 0);
+            assert_eq!(shell.verb(Enrol, system).asked, 1);
+            let asked = shell.pump().remove(0);
+            assert!(read_of(&asked).ask_permission);
+            shell.answer(&asked, Refused, serde_json::Value::Null);
+            assert!(shell.answer(&asked, Granted, snapshot.clone()).stale);
+            lifecycle(&handle, Background);
+            lifecycle(&handle, Foreground);
+            assert!(shell.pump().is_empty(), "{system}");
+            assert!(!shell.verb(Status, system).status.unwrap().enrolled);
+            assert_eq!(shell.verb(Enrol, system).asked, 1);
+            let asked = shell.pump().remove(0);
+            let accepted = shell.answer(&asked, Granted, snapshot.clone());
+            assert!(
+                !accepted.declined && !accepted.stale,
+                "{system} {accepted:?}"
+            );
+            let sent = shell.pump();
+            assert!(sent.is_empty(), "{system} {sent:?}");
+            lifecycle(&handle, Background);
+            lifecycle(&handle, Foreground);
+            let mut sent = shell.pump();
+            assert_eq!(sent.len(), 1, "{system}");
+            let pending = sent.remove(0);
+            assert_eq!(read_of(&pending).system, system);
+            assert!(!read_of(&pending).ask_permission);
+            if system == "files" {
+                assert_eq!(read_of(&pending).folder_refs, ["/Documents/Local"]);
+            }
+            let stopped = shell.verb(Stop, system);
+            assert!(!stopped.declined, "{system} {stopped:?}");
+            assert!(shell.answer(&pending, Granted, snapshot.clone()).stale);
+            assert!(!shell.verb(Status, system).status.unwrap().enrolled);
+            let sent = shell.pump();
+            assert!(sent.is_empty(), "{system} {sent:?}");
+        }
+    }
+}
+
+#[test]
+fn a_health_correction_stands_until_cleared_even_if_the_source_once_agreed() {
+    use super::promise_support::command;
+    use centraid_domain::apps::{entity, health};
+    use wire::FollowGrant::Granted;
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    let owner = read(&handle, &entity::VAULT_INFO, &Args::new())
+        .remove(0)
+        .self_id;
+    let day = "2026-11-26";
+    let latest = || {
+        read(
+            &handle,
+            &health::DAY_TOTALS,
+            &Args::new().text("person", &owner).day("day", day),
+        )
+        .remove(0)
+    };
+    for (index, value) in [1000, 1200, 1300, 1400].into_iter().enumerate() {
+        if index == 0 {
+            shell.verb(wire::FollowVerb::Enrol, "health");
+        } else {
+            lifecycle(&handle, wire::room_lifecycle::Phase::Background);
+            lifecycle(&handle, wire::room_lifecycle::Phase::Foreground);
+        }
+        let request = shell.pump().remove(0);
+        let result = shell.answer(&request, Granted, phone_steps(&format!("p{index}"), value));
+        assert!(!result.stale && !result.declined);
+        assert!(shell.pump().is_empty());
+        let total = latest();
+        assert_eq!(total.stated, Some(f64::from(value)));
+        if index == 0 {
+            command(
+                &handle,
+                "measurement.log",
+                json!({"day":day,"metric":"steps","value":1200}),
+                "mine",
+            );
+        } else if index <= 2 {
+            assert_eq!(total.value, 1200.0);
+            assert!(!total.from_store);
+            if index == 2 {
+                command(
+                    &handle,
+                    "measurement.clear",
+                    json!({"day":day,"metric":"steps"}),
+                    "take",
+                );
+                assert_eq!(latest().value, 1300.0);
+            }
+        } else {
+            assert!(total.from_store);
+            assert_eq!(total.value, 1400.0);
+        }
+    }
 }

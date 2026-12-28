@@ -530,7 +530,9 @@ fn a_reopened_enrollment_resumes_once_and_coalesces_triggers_while_reading() {
     );
 
     // Repeated app-return/store triggers during a pending read coalesce to one follow-up.
-    handle.resume_follow();
+    for _ in 0..6 {
+        handle.resume_follow();
+    }
     assert!(
         handle
             .next_event(Duration::ZERO)
@@ -549,11 +551,14 @@ fn a_reopened_enrollment_resumes_once_and_coalesces_triggers_while_reading() {
         "one queued refresh is sent after the pass"
     );
     let queued = next_store_read(&handle, "contacts");
-    let Some(wire::shell_effect::Kind::StoreRead(queued_read)) = queued.kind else {
+    let Some(wire::shell_effect::Kind::StoreRead(queued_read)) = &queued.kind else {
         panic!("the coalesced follow-up is a store read");
     };
     assert!(!queued_read.ask_permission);
     assert_eq!(title(&handle).as_deref(), Some("Updated Name"));
+    let settled = pass(&handle, &queued, snapshot("Updated Name"));
+    assert!(!settled.stale && !settled.declined);
+    assert_eq!(settled.asked, 0);
 }
 
 #[test]
@@ -1678,11 +1683,8 @@ fn files_restart_between_proof_and_import_discards_cleanup_authority() {
     assert_eq!(read_file_sources(&reopened, "/Documents").len(), 1);
 }
 
-#[test]
-fn a_retired_files_origin_drops_its_pending_proof_before_the_next_folder_runs() {
-    let dir = tempfile::tempdir().expect("a vault directory");
-    let handle = open(&dir.path().join("vault.sqlite3"));
-    let documents = file_folder(&handle);
+fn two_followed_folders(handle: &Handle) -> (String, String) {
+    let documents = file_folder(handle);
     let archive = handle
         .command(
             "container.create",
@@ -1694,10 +1696,10 @@ fn a_retired_files_origin_drops_its_pending_proof_before_the_next_folder_runs() 
         .as_str()
         .expect("the second folder has an ID")
         .to_owned();
-    drain_events(&handle);
-    let enroll = enrol_store(&handle, "files");
+    drain_events(handle);
+    let enroll = enrol_store(handle, "files");
     let enrolled = call(
-        &handle,
+        handle,
         wire::FollowRequest {
             verb: wire::FollowVerb::Pass as i32,
             system: "files".to_owned(),
@@ -1714,6 +1716,14 @@ fn a_retired_files_origin_drops_its_pending_proof_before_the_next_folder_runs() 
     );
     assert!(!enrolled.declined, "{}", enrolled.sentence);
 
+    (documents, archive)
+}
+
+#[test]
+fn a_retired_files_origin_drops_its_pending_proof_before_the_next_folder_runs() {
+    let dir = tempfile::tempdir().expect("a vault directory");
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let (documents, archive) = two_followed_folders(&handle);
     drain_events(&handle);
     assert_eq!(
         call(
@@ -2493,4 +2503,258 @@ fn a_launch_that_finds_nothing_new_in_any_phone_store_is_no_edit_of_the_vault() 
         assert_eq!(cursor.as_deref(), Some("second"), "{system}");
         assert!(read_at.is_some(), "{system}");
     }
+}
+
+fn assert_read_current(handle: &Handle, system: &str, ask_id: u64, expected: bool) {
+    assert_ne!(ask_id, 0);
+    let response = call(
+        handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Status as i32,
+            system: system.to_owned(),
+            ask_id,
+            ..Default::default()
+        },
+    );
+    assert_eq!(response.stale, !expected, "{system} ask {ask_id}");
+    assert_eq!(
+        response.status.unwrap().asking,
+        expected,
+        "{system} ask {ask_id}"
+    );
+}
+
+fn pending_effects(handle: &Handle) -> Vec<wire::ShellEffect> {
+    let mut effects = Vec::new();
+    while let Some(event) = handle.next_event(Duration::ZERO).unwrap() {
+        if let Some(wire::event::Kind::Effect(effect)) = event.kind {
+            effects.push(effect);
+        }
+    }
+    effects
+}
+
+#[test]
+fn permission_preflight_is_exact_non_consuming_and_invalidated_before_delivery() {
+    use wire::FollowVerb::{Enrol, Status, Stop};
+    use wire::shell_effect::Kind::StoreRead;
+
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    for system in PHONE_STORES.into_iter().chain(["files"]) {
+        drain_events(&handle);
+        let request = |verb: wire::FollowVerb| {
+            call(
+                &handle,
+                wire::FollowRequest {
+                    verb: verb as i32,
+                    system: system.to_owned(),
+                    ..Default::default()
+                },
+            )
+        };
+        let first = enrol_store(&handle, system);
+        let status = request(Status).status.unwrap();
+        assert!(status.asking && !status.enrolled);
+        // Both sides of the permission sheet must validate before the first grant exists.
+        assert_read_current(&handle, system, first.effect_id, true);
+        let other = if system == "contacts" {
+            "calendar"
+        } else {
+            "contacts"
+        };
+        assert_read_current(&handle, other, first.effect_id, false);
+        assert_read_current(&handle, system, first.effect_id, true);
+        assert_eq!(request(Enrol).asked, 1);
+        assert_read_current(&handle, system, first.effect_id, false);
+        assert_eq!(request(Enrol).asked, 1);
+        let reads: Vec<_> = pending_effects(&handle)
+            .into_iter()
+            .filter(|e| matches!(e.kind, Some(StoreRead(_))))
+            .collect();
+        assert_eq!(reads.len(), 1, "{system} delivered an obsolete prompt");
+        assert_read_current(&handle, system, reads[0].effect_id, true);
+        assert!(!request(Stop).declined);
+        assert_read_current(&handle, system, reads[0].effect_id, false);
+        assert_eq!(request(Enrol).asked, 1);
+        assert!(!request(Stop).declined);
+        assert!(
+            !pending_effects(&handle)
+                .iter()
+                .any(|e| matches!(e.kind, Some(StoreRead(_))))
+        );
+    }
+}
+
+#[test]
+fn blocking_access_disarms_observers_and_regrant_starts_one_fresh_read_and_watch() {
+    use wire::FollowGrant::{Granted, Refused, Restricted};
+    use wire::FollowVerb::{ObserveAccess, Pass, Trigger};
+    use wire::shell_effect::Kind::{PhoneWatch, StoreRead};
+
+    for system in PHONE_STORES {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.sqlite3");
+        {
+            let handle = open(&path);
+            let first = enrol_store(&handle, system);
+            assert!(!pass_store(&handle, system, &first, store_answer(system, "first")).declined);
+        }
+
+        // On a denied launch the native observer may have failed to register.
+        let handle = open(&path);
+        let trigger = || {
+            call(
+                &handle,
+                wire::FollowRequest {
+                    verb: Trigger as i32,
+                    system: system.to_owned(),
+                    ..Default::default()
+                },
+            )
+        };
+        let access = |grant: wire::FollowGrant| {
+            call(
+                &handle,
+                wire::FollowRequest {
+                    verb: ObserveAccess as i32,
+                    access: [(system.to_owned(), grant as i32)].into_iter().collect(),
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(trigger().asked, 1);
+        let initial = next_store_read(&handle, system);
+        assert!(
+            !call(
+                &handle,
+                wire::FollowRequest {
+                    verb: Pass as i32,
+                    system: system.to_owned(),
+                    ask_id: initial.effect_id,
+                    grant: Refused as i32,
+                    ..Default::default()
+                }
+            )
+            .stale
+        );
+        assert_eq!(trigger().asked, 0);
+        let off = pending_effects(&handle);
+        assert!(
+            matches!(off.as_slice(), [wire::ShellEffect { kind: Some(PhoneWatch(w)), .. }] if !w.on && w.system == system),
+            "{system}"
+        );
+        // Revoke again before either queued effect can reach the OS, then regrant.
+        assert_eq!(access(Granted).asked, 1);
+        assert_eq!(access(Restricted).asked, 0);
+        assert_eq!(access(Granted).asked, 1);
+        assert_eq!(access(Granted).asked, 0);
+        let fresh = pending_effects(&handle);
+        let [stop, start, read] = fresh.as_slice() else {
+            panic!("{system} should deliver just one stop, start and read. Got {fresh:?}");
+        };
+        assert!(matches!(&stop.kind, Some(PhoneWatch(w)) if !w.on && w.system == system));
+        assert!(matches!(&start.kind, Some(PhoneWatch(w)) if w.on && w.system == system));
+        assert!(
+            matches!(&read.kind, Some(StoreRead(r)) if !r.ask_permission && r.system == system)
+        );
+        assert_read_current(&handle, system, initial.effect_id, false);
+        assert_read_current(&handle, system, read.effect_id, true);
+        let answer = pass_store(&handle, system, read, store_answer(system, "second"));
+        assert!(!answer.declined && !answer.stale, "{system}");
+        assert_read_current(&handle, system, read.effect_id, false);
+        assert!(
+            pending_effects(&handle).is_empty(),
+            "{system} registered twice"
+        );
+    }
+}
+
+#[test]
+fn disconnecting_one_folder_replaces_queued_reads_and_watches_with_only_live_grants() {
+    use wire::shell_effect::Kind::{PhoneWatch, ReleaseGrant, StoreRead};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    two_followed_folders(&handle);
+    let request = |verb: wire::FollowVerb, input_json: String| {
+        call(
+            &handle,
+            wire::FollowRequest {
+                verb: verb as i32,
+                system: "files".to_owned(),
+                input_json,
+                ..Default::default()
+            },
+        )
+    };
+    assert_eq!(request(wire::FollowVerb::Trigger, String::new()).asked, 1);
+    assert!(
+        !request(
+            wire::FollowVerb::Stop,
+            json!({"ref":"/Archive"}).to_string()
+        )
+        .declined
+    );
+    let effects = pending_effects(&handle);
+    let [release, watch, read] = effects.as_slice() else {
+        panic!("only the live folder's watch and read survive the release. Got {effects:?}");
+    };
+    assert!(matches!(&release.kind, Some(ReleaseGrant(g)) if g.r#ref == "/Archive"));
+    assert!(matches!(&watch.kind, Some(PhoneWatch(w)) if w.on && w.folder_refs == ["/Documents"]));
+    assert!(
+        matches!(&read.kind, Some(StoreRead(r)) if !r.ask_permission && r.folder_refs == ["/Documents"] && r.folder_cursors[0].r#ref == "/Documents")
+    );
+    assert_read_current(&handle, "files", read.effect_id, true);
+}
+
+#[test]
+fn a_superseded_phone_stops_reads_and_cannot_restart_them_by_reopening_its_vault() {
+    use crate::common as backup;
+    use wire::shell_effect::Kind::PhoneWatch;
+
+    let remote = backup::gateway();
+    let old = tempfile::tempdir().unwrap();
+    let handle = backup::phone(old.path());
+    backup::pair(&handle, &remote);
+    drain_events(&handle);
+    let first = enrol(&handle);
+    assert!(!pass(&handle, &first, snapshot("First Name")).declined);
+    backup::drain(&handle, backup::at_home());
+    drain_events(&handle);
+    handle.resume_follow();
+    let pending = next_store_read(&handle, "contacts");
+    assert_read_current(&handle, "contacts", pending.effect_id, true);
+
+    let new = tempfile::tempdir().unwrap();
+    assert_eq!(backup::restore(new.path(), &remote).vaults.len(), 1);
+    let refused = backup::try_drain(&handle, backup::at_home()).unwrap_err();
+    assert_eq!(refused.code(), wire::ErrorCode::VaultMoved);
+    assert!(backup::status(&handle).frozen);
+    let stopped = pending_effects(&handle);
+    assert!(
+        matches!(stopped.as_slice(), [wire::ShellEffect { kind: Some(PhoneWatch(w)), .. }] if !w.on && w.system == "contacts")
+    );
+    assert_read_current(&handle, "contacts", pending.effect_id, false);
+    assert!(pass(&handle, &pending, snapshot("Updated Name")).stale);
+    handle.resume_follow();
+    assert!(pending_effects(&handle).is_empty());
+    handle.close();
+
+    let fresh = backup::reopen(&old.path().join("vault.db"));
+    fresh.resume_follow();
+    for grant in [wire::FollowGrant::Restricted, wire::FollowGrant::Granted] {
+        let response = call(
+            &fresh,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::ObserveAccess as i32,
+                access: [("contacts".to_owned(), grant as i32)]
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(response.asked, 0);
+    }
+    assert!(pending_effects(&fresh).is_empty());
+    assert_eq!(title(&fresh).as_deref(), Some("First Name"));
 }

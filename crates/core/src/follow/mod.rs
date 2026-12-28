@@ -41,8 +41,9 @@ pub const CALENDAR_DAYS_ON: u32 = 62;
 /// The Health window: a year of day totals and 90 days of workouts.
 pub const HEALTH_DAYS_BACK: u32 = 365;
 const DAY_MS: i64 = 86_400_000;
-static NEXT_FOLLOW_ASK_ID: AtomicU64 = AtomicU64::new(1);
+static NEXT_FOLLOW_EFFECT_ID: AtomicU64 = AtomicU64::new(1);
 const WORKOUT_DAYS: i64 = 90;
+const UNANSWERED_READ_MS: u64 = 60_000;
 const FILES_GONE_PLAN_MAX_BYTES: usize = 1_048_576;
 const FILE_SOURCE_ID_MAX_BYTES: usize = 4096;
 const FILES_READ_MAX_BYTES: usize = 512 * 1024;
@@ -117,11 +118,18 @@ struct Report {
     camera_roll_pages: Option<u32>,
 }
 
+#[derive(Clone, Copy)]
+struct PendingRead {
+    id: u64,
+    sent_ms: i64,
+}
+
 struct Inner {
     launch_nonce: u64,
-    current: BTreeMap<Store, u64>,
+    current: BTreeMap<Store, PendingRead>,
     queued: BTreeSet<Store>,
-    watching: BTreeSet<Store>,
+    refresh_on_return: Option<BTreeSet<Store>>,
+    watching: BTreeMap<Store, u64>,
     reports: BTreeMap<Store, Report>,
     files_plans: BTreeMap<String, FilesPlan>,
     files_pending: BTreeMap<u64, PendingFilesRead>,
@@ -138,7 +146,8 @@ impl Default for Follower {
             launch_nonce: rand::random(),
             current: BTreeMap::new(),
             queued: BTreeSet::new(),
-            watching: BTreeSet::new(),
+            refresh_on_return: None,
+            watching: BTreeMap::new(),
             reports: BTreeMap::new(),
             files_plans: BTreeMap::new(),
             files_pending: BTreeMap::new(),
@@ -309,7 +318,7 @@ impl crate::handle::HandleState {
     }
 
     fn follow_ask(&self, store: Store, ask_permission: bool) -> Result<wire::ShellEffect> {
-        let id = NEXT_FOLLOW_ASK_ID.fetch_add(1, Ordering::SeqCst);
+        let id = NEXT_FOLLOW_EFFECT_ID.fetch_add(1, Ordering::SeqCst);
         let mut read = wire::ShellStoreRead {
             system: store.key().to_owned(),
             ask_permission,
@@ -350,9 +359,10 @@ impl crate::handle::HandleState {
             }
             _ => {}
         }
+        let sent_ms = self.room_now_ms();
         {
             let mut inner = self.follower.lock();
-            inner.current.insert(store, id);
+            inner.current.insert(store, PendingRead { id, sent_ms });
             if store == Store::CameraRoll {
                 inner.library_from_start = read.cursor.is_empty().then_some(id);
             }
@@ -919,19 +929,26 @@ impl crate::handle::HandleState {
     }
 
     fn follow_watch(&self, store: Store, on: bool) {
+        let effect_id = NEXT_FOLLOW_EFFECT_ID.fetch_add(1, Ordering::SeqCst);
         {
             let mut inner = self.follower.lock();
-            let changed = if on {
-                inner.watching.insert(store)
-            } else {
-                inner.watching.remove(&store)
-            };
-            if !changed && store != Store::Files {
+            if on {
+                if (store != Store::Files && inner.watching.contains_key(&store))
+                    || inner
+                        .reports
+                        .get(&store)
+                        .and_then(|report| report.blocked)
+                        .is_some_and(is_blocking)
+                {
+                    return;
+                }
+                inner.watching.insert(store, effect_id);
+            } else if inner.watching.remove(&store).is_none() && store != Store::Files {
                 return;
             }
         }
         self.follow_push(wire::ShellEffect {
-            effect_id: 0,
+            effect_id,
             kind: Some(wire::shell_effect::Kind::PhoneWatch(
                 wire::ShellPhoneWatch {
                     system: store.key().to_owned(),
@@ -966,6 +983,40 @@ impl crate::handle::HandleState {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    fn with_active_follower(&self, check: impl FnOnce(&Inner) -> bool) -> bool {
+        let front = self.foreground_if_shelved();
+        if front.is_none() && self.vaults().is_some() {
+            return false;
+        }
+        let core = front.as_deref().unwrap_or(self);
+        check(&core.follower.lock())
+    }
+
+    fn follow_read_current(&self, system: &str, ask_id: u64) -> bool {
+        self.with_active_follower(|inner| {
+            inner
+                .current
+                .iter()
+                .any(|(store, read)| read.id == ask_id && store.key() == system)
+        })
+    }
+
+    /// A queued read or observer can outlive its permission or vault. Check the
+    /// exact effect, even if a new connection now watches the same store.
+    pub(crate) fn follow_effect_current(&self, effect: &wire::ShellEffect) -> bool {
+        use wire::shell_effect::Kind;
+        match &effect.kind {
+            Some(Kind::StoreRead(read)) => self.follow_read_current(&read.system, effect.effect_id),
+            Some(Kind::PhoneWatch(watch)) if watch.on => self.with_active_follower(|inner| {
+                inner
+                    .watching
+                    .iter()
+                    .any(|(store, id)| *id == effect.effect_id && store.key() == watch.system)
+            }),
+            _ => true,
+        }
     }
 
     fn follow_status(&self, store: Store) -> wire::FollowStatus {
@@ -1009,18 +1060,11 @@ impl crate::handle::HandleState {
                 .find(|store| store.key() == system)
                 .ok_or_else(|| refused(format!("`{system}` is not a followed store")))
         };
-        if verb != wire::FollowVerb::Status
-            && self.is_read_only()
-            && matches!(
-                verb,
-                wire::FollowVerb::Enrol
-                    | wire::FollowVerb::Trigger
-                    | wire::FollowVerb::Pass
-                    | wire::FollowVerb::Stop
-                    | wire::FollowVerb::Settle
-            )
-        {
-            return Ok(wire::FollowResponse::default());
+        if verb != wire::FollowVerb::Status && self.is_read_only() {
+            return Ok(wire::FollowResponse {
+                stale: verb == wire::FollowVerb::Pass,
+                ..Default::default()
+            });
         }
         let _camera = (request.system == "camera_roll"
             && matches!(
@@ -1068,6 +1112,20 @@ impl crate::handle::HandleState {
             }
             wire::FollowVerb::Pass => self.follow_answer(store(&request.system)?, request),
             wire::FollowVerb::Stop => self.follow_stop(store(&request.system)?, request),
+            // Native workers recheck after a permission sheet or an asynchronous wait.
+            // The scoped answer needs no device reads and never consumes the ask.
+            wire::FollowVerb::Status if request.ask_id != 0 => {
+                let system = store(&request.system)?;
+                let asking = self.follow_read_current(system.key(), request.ask_id);
+                Ok(wire::FollowResponse {
+                    stale: !asking,
+                    status: Some(wire::FollowStatus {
+                        asking,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+            }
             wire::FollowVerb::Status => Ok(wire::FollowResponse {
                 status: Some(self.follow_status(store(&request.system)?)),
                 ..Default::default()
@@ -1084,13 +1142,14 @@ impl crate::handle::HandleState {
         let watched = {
             let mut inner = self.follower.lock();
             inner.current.clear();
+            inner.refresh_on_return = None;
             inner.queued.clear();
             inner.files_pending.clear();
             inner.files_plans.clear();
             std::mem::take(&mut inner.watching)
         };
         watched
-            .into_iter()
+            .into_keys()
             .map(|store| wire::ShellEffect {
                 effect_id: 0,
                 kind: Some(wire::shell_effect::Kind::PhoneWatch(
@@ -1108,10 +1167,47 @@ impl crate::handle::HandleState {
             .collect()
     }
 
+    /// A superseded phone must neither finish a pending read nor keep observing.
+    pub(crate) fn follow_vault_moved(&self) {
+        for effect in self.suspend_follow() {
+            self.follow_push(effect);
+        }
+    }
+
+    /// Refresh an enrolled store on app return even if its native watcher missed a change.
+    /// An access change observed on return already starts a replacement read for that store.
+    pub(crate) fn follow_lifecycle(&self, lifecycle: &wire::RoomLifecycle) {
+        use wire::room_lifecycle::Phase;
+        let phase = lifecycle.phase();
+        if !matches!(phase, Phase::Background | Phase::Foreground) {
+            return;
+        }
+        let front = self.foreground_if_shelved();
+        if front.is_none() && self.vaults().is_some() {
+            return;
+        }
+        let core = front.as_deref().unwrap_or(self);
+        if phase == Phase::Background {
+            core.follower
+                .lock()
+                .refresh_on_return
+                .get_or_insert_with(|| Store::ALL.into_iter().collect());
+            return;
+        }
+        let due = core.follower.lock().refresh_on_return.take();
+        if let Some(due) = due
+            && core.refuse_if_read_only().is_ok()
+        {
+            let _ = core.follow_trigger(&due.into_iter().collect::<Vec<_>>());
+        }
+    }
+
     /// Resume enrolled reads and native watches after this vault becomes the
     /// foreground. These are permission-free refreshes, as on an app return.
     pub fn resume_follow(&self) {
-        let _ = self.follow_trigger(&Store::ALL);
+        if self.refuse_if_read_only().is_ok() {
+            let _ = self.follow_trigger(&Store::ALL);
+        }
     }
 
     fn observe_access(
@@ -1121,6 +1217,7 @@ impl crate::handle::HandleState {
         use wire::FollowGrant as Grant;
         let mut changed = false;
         let mut resume = Vec::new();
+        let mut disarm = Vec::new();
         let waiting: Vec<Store> = access
             .iter()
             .map(|(store, _)| *store)
@@ -1168,12 +1265,21 @@ impl crate::handle::HandleState {
                 if blocked.is_some() {
                     inner.current.remove(&store);
                     inner.queued.remove(&store);
+                    disarm.push(store);
                 } else if grant != Grant::Unspecified && !inner.current.contains_key(&store) {
                     resume.push(store);
                 }
                 inner.reports.entry(store).or_default().blocked = blocked;
                 changed = true;
             }
+            if let Some(due) = &mut inner.refresh_on_return {
+                for store in resume.iter().chain(&enrol) {
+                    due.remove(store);
+                }
+            }
+        }
+        for store in disarm {
+            self.follow_watch(store, false);
         }
         if changed {
             self.follow_changed();
@@ -1214,6 +1320,7 @@ impl crate::handle::HandleState {
             if !self.follow_enrolled(store) {
                 continue;
             }
+            let now_ms = self.room_now_ms();
             let ask = {
                 let mut inner = self.follower.lock();
                 if inner
@@ -1224,8 +1331,13 @@ impl crate::handle::HandleState {
                 {
                     continue;
                 }
-                if inner.current.contains_key(&store) && inner.queued.insert(store) {
-                    continue;
+                if let Some(read) = inner.current.get(&store).copied() {
+                    // A burst of changes during a slow read is not evidence that the shell lost it.
+                    let first_change = inner.queued.insert(store);
+                    if first_change || now_ms.abs_diff(read.sent_ms) < UNANSWERED_READ_MS {
+                        continue;
+                    }
+                    inner.files_pending.remove(&read.id);
                 }
                 inner.queued.remove(&store);
                 drop(inner);
@@ -1248,7 +1360,7 @@ impl crate::handle::HandleState {
     ) -> Result<wire::FollowResponse> {
         {
             let mut inner = self.follower.lock();
-            if inner.current.get(&store) != Some(&request.ask_id) {
+            if inner.current.get(&store).map(|read| read.id) != Some(request.ask_id) {
                 return Ok(wire::FollowResponse {
                     stale: true,
                     output_json: "{}".to_owned(),
@@ -1292,6 +1404,10 @@ impl crate::handle::HandleState {
                 if store == Store::Files {
                     inner.files_pending.remove(&request.ask_id);
                     inner.files_plans.clear();
+                }
+                drop(inner);
+                if is_blocking(blocked) {
+                    self.follow_watch(store, false);
                 }
             }
             granted => {
@@ -1376,7 +1492,13 @@ impl crate::handle::HandleState {
         }
         // A Files enrol/read may have added new folder origins. Refresh the shell watch with the
         // exact current-vault refs after the merge has committed them.
-        if matches!(store, Store::Files | Store::CameraRoll) && !response.declined {
+        if matches!(store, Store::Files | Store::CameraRoll)
+            && matches!(
+                grant,
+                wire::FollowGrant::Granted | wire::FollowGrant::Limited
+            )
+            && !response.declined
+        {
             self.follow_watch(store, true);
         }
         if landed && store == Store::CameraRoll {
@@ -1858,8 +1980,21 @@ impl crate::handle::HandleState {
                 inner.files_plans.clear();
                 inner.files_pending.clear();
             }
-        } else if store == Store::Files {
-            self.follow_watch(store, true);
+        } else if store == Store::Files && stopped != 0 {
+            // An old plan may still name the disconnected folder. Issue a new
+            // read against just the remaining origins if one was in flight.
+            let reading = {
+                let mut inner = self.follower.lock();
+                inner.files_pending.clear();
+                inner.files_plans.clear();
+                inner.queued.remove(&store);
+                inner.current.remove(&store).is_some()
+            };
+            if reading {
+                self.follow_trigger(&[store])?;
+            } else {
+                self.follow_watch(store, true);
+            }
         }
         self.follow_changed();
         if store == Store::CameraRoll {
