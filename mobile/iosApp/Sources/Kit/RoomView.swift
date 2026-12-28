@@ -114,15 +114,13 @@ struct EdgeSwipeHome: View {
     }
 
     var body: some View {
-        Color.clear
-            .frame(width: Self.width)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 24).onEnded { drag in
-                    if Self.accepts(drag.translation, rightToLeft: direction == .rightToLeft) { navigate() }
-                }
-            )
-            .accessibilityHidden(true)
+        let rtl = direction == .rightToLeft
+        SidewaysPan(inwardFromRight: rtl) { translation in
+            if Self.accepts(translation, rightToLeft: rtl) { navigate() }
+        }
+        .frame(width: Self.width)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

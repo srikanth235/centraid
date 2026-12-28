@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 import XCTest
 
@@ -7,6 +8,30 @@ import XCTest
 /// chevron, and UIKit puts the interactive pop gesture away with the system button.
 @MainActor
 final class PopGestureTests: XCTestCase {
+    private struct FullWidthTarget: UIViewRepresentable {
+        let target: UIView
+        func makeUIView(context: Context) -> UIView { target }
+        func updateUIView(_ view: UIView, context: Context) {}
+    }
+
+    func testLeadingSwipeDoesNotInterceptTapsOnTheFirstPhoto() throws {
+        let target = UIView()
+        let view = FullWidthTarget(target: target)
+            .overlay(alignment: .leading) { EdgeSwipeHome { XCTFail("Unexpected navigation") } }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 400))
+        window.rootViewController = UIHostingController(rootView: view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        let bounds = target.convert(target.bounds, to: window)
+        XCTAssertGreaterThan(bounds.width, EdgeSwipeHome.width)
+        for x: CGFloat in [2, 12, 22] {
+            let point = CGPoint(x: bounds.minX + x, y: bounds.midY)
+            let hit = try XCTUnwrap(window.hitTest(point, with: nil))
+            XCTAssertTrue(hit === target)
+        }
+    }
+
     func testTheNavigationControllerIsTheDelegateOfTheEdgeSwipe() {
         let nav = UINavigationController(rootViewController: UIViewController())
         nav.loadViewIfNeeded()

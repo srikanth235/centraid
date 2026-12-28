@@ -15,10 +15,28 @@ extension EnvironmentValues {
 /// A drag that claims the finger only once it moves clearly sideways and leaves every other drag to the page.
 /// A SwiftUI `DragGesture` on a row takes the touch from the scroll view before its direction is known.
 struct SidewaysPan: UIViewRepresentable {
-    var mayBegin: (CGFloat) -> Bool = { _ in true }
-    var onMove: (CGFloat) -> Void = { _ in }
-    /// The distance when the finger lifts, or nil when the drag was taken away.
-    let onEnd: (CGFloat?) -> Void
+    private let accepts: (CGPoint) -> Bool
+    private let onMove: (CGFloat) -> Void
+    private let finish: (CGPoint?) -> Void
+
+    init(
+        mayBegin: @escaping (CGFloat) -> Bool = { _ in true },
+        onMove: @escaping (CGFloat) -> Void = { _ in },
+        onEnd: @escaping (CGFloat?) -> Void
+    ) {
+        accepts = { Self.isSideways($0) && mayBegin($0.x) }
+        self.onMove = onMove
+        finish = { onEnd($0?.x) }
+    }
+
+    init(inwardFromRight: Bool, onEnd: @escaping (CGSize) -> Void) {
+        accepts = { (inwardFromRight ? -$0.x : $0.x) > abs($0.y) }
+        onMove = { _ in }
+        finish = { move in
+            guard let move else { return }
+            onEnd(CGSize(width: move.x, height: move.y))
+        }
+    }
 
     static func isSideways(_ move: CGPoint) -> Bool { abs(move.x) > abs(move.y) * 1.5 }
 
@@ -72,18 +90,17 @@ struct SidewaysPan: UIViewRepresentable {
         }
 
         @objc private func moved() {
-            let distance = recognizer.translation(in: self).x
+            let move = recognizer.translation(in: self)
             switch recognizer.state {
-            case .began, .changed: pan?.onMove(distance)
-            case .ended: pan?.onEnd(distance)
-            case .cancelled, .failed: pan?.onEnd(nil)
+            case .began, .changed: pan?.onMove(move.x)
+            case .ended: pan?.finish(move)
+            case .cancelled, .failed: pan?.finish(nil)
             default: break
             }
         }
 
         override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-            let move = recognizer.translation(in: self)
-            return SidewaysPan.isSideways(move) && pan?.mayBegin(move.x) == true
+            pan?.accepts(recognizer.translation(in: self)) == true
         }
 
         func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
