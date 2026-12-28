@@ -316,6 +316,10 @@ impl Ui {
     }
 
     pub fn accept_search(&mut self, batch: Batch) {
+        // Home asks for a limit per app. Its grouped results have no next page
+        // on which to show a match buffered past a single app's limit.
+        let grouped_home =
+            self.search_job.as_ref().is_some_and(|job| job.home) && batch.scope.is_empty();
         let shown = self.finish_search();
         if self.search_after.is_none() {
             self.search_hits.clear();
@@ -325,7 +329,7 @@ impl Ui {
         self.search_scope = batch.scope;
         self.search_corrected = batch.corrected;
         self.append_search_page(batch.page.rows, batch.page.next);
-        if shown && self.search_hits.len() > self.search_refresh_limit {
+        if shown && !grouped_home && self.search_hits.len() > self.search_refresh_limit {
             self.search_buffered = self.search_hits.split_off(self.search_refresh_limit);
         }
     }
