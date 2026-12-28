@@ -253,10 +253,24 @@ fn a_notes_first_version_says_nothing_about_a_version_before_it() {
 fn a_history_longer_than_fifty_keeps_the_current_state_and_fifty_earlier_versions() {
     let phone = Phone::new("long-history");
     let note = phone.made("note.create", json!({"title":"Harbour","body":"Before"}));
+    // Ordinary edits can be compacted by the idle worker while the fixture is being built.
+    // Explicitly kept drafts guarantee more than a page even after that pass.
+    for i in 1..=51 {
+        phone.clock.advance_ms(A_SITTING);
+        let kept = phone.save(
+            "history.keep_version",
+            json!({"id":note,"fields":{"note.body":format!("Draft {i}")}}),
+        );
+        assert_eq!(kept["kept"], true);
+    }
     for i in 1..=56 {
         phone.clock.advance_ms(A_SITTING);
         phone.save("note.edit", json!({"id":note,"body":format!("Entry {i}")}));
     }
+    phone
+        .handle
+        .with_vault(|vault| Ok(vault.compact_revisions(1)?))
+        .expect("compact older revisions before opening History");
     let key = format!("notes/note/{note}");
     let history = rendered(&push(&phone.handle, &format!("{key}/versions")));
     assert_eq!(history.matches("row #version/").count(), 51);
