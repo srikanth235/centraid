@@ -1538,10 +1538,24 @@ impl RoomHost for RoomRuntime {
         }
     }
 
-    fn environment_changed(&self, ctx: &dyn RoomCtx) {
+    fn environment_changed(&self, ctx: &dyn RoomCtx, zone: Option<&str>, clock_changed: bool) {
         let door = CtxDoor { ctx, runtime: self };
         let shown = {
             let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);
+            let zone_changed = zone.is_some_and(|name| {
+                let mut current = self
+                    .time_zone
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if current.as_deref() == Some(name) {
+                    return false;
+                }
+                *current = Some(name.to_owned());
+                true
+            });
+            if !zone_changed && !clock_changed {
+                return;
+            }
             let mut shown = rooms.redraw(&door);
             rooms.retire_expired_locker(&door, &mut shown);
             shown

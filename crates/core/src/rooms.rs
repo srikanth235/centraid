@@ -312,8 +312,7 @@ pub trait RoomHost: Send + Sync {
         let _ = (ctx, event);
     }
 
-    /// The phone's 12 or 24 hour setting changed: every open room is built again and shown.
-    fn environment_changed(&self, ctx: &dyn RoomCtx) {
-        let _ = ctx;
+    fn environment_changed(&self, ctx: &dyn RoomCtx, zone: Option<&str>, clock_changed: bool) {
+        let _ = (ctx, zone, clock_changed);
     }
 }

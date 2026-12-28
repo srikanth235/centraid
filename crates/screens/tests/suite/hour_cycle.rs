@@ -11,12 +11,16 @@ use serde_json::{Value, json};
 use super::room_support::{NOW, change_text, key_of, open, phone, text};
 
 fn say_environment(handle: &Handle, twelve: bool) {
+    say_clock(handle, twelve, "UTC");
+}
+
+fn say_clock(handle: &Handle, twelve: bool, zone: &str) {
     handle
         .call(&wire::Request {
             kind: Some(wire::request::Kind::Screen(Box::new(wire::ScreenRequest {
                 kind: Some(wire::screen_request::Kind::Environment(wire::Environment {
                     locale: "en".to_owned(),
-                    zone: "UTC".to_owned(),
+                    zone: zone.to_owned(),
                     platform: "android".to_owned(),
                     hour_cycle_12: twelve,
                     ..wire::Environment::default()
@@ -247,6 +251,50 @@ fn next_room_for(handle: &Handle, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[test]
+fn changing_zone_updates_the_open_note_and_regroups_history_without_a_restart() {
+    use centraid_vault::clock::FixedClock;
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().expect("dir");
+    let clock = Arc::new(FixedClock::at(NOW - 3_600_000));
+    let handle = super::room_support::phone_at(dir.path(), "zone-note", clock.clone());
+    say_clock(&handle, false, "UTC");
+    let id = id_of(&run(
+        &handle,
+        "note.create",
+        json!({"title":"Mint","body":"Leaves"}),
+    ));
+    clock.set_ms(NOW);
+    let key = format!("notes/note/{id}");
+    let note = open(&handle, &key, false);
+    assert!(text(&note).contains("Edited today"));
+    let change = |path: &str, zone: &str| {
+        while let Ok(Some(_)) = handle.next_event(Duration::ZERO) {}
+        say_clock(&handle, false, zone);
+        next_room_for(&handle, path).expect("time zone redrew the open page")
+    };
+    let west = change(&key, "Pacific/Honolulu");
+    assert!(west.contains("Edited yesterday"), "{west}");
+    assert!(west.contains("Leaves"), "{west}");
+    let versions = format!("{key}/versions");
+    let history = text(&open(&handle, &versions, false));
+    assert!(
+        history.contains("Yesterday") && history.contains("23:00"),
+        "{history}"
+    );
+    let home = change(&versions, "UTC");
+    assert!(home.contains("Today") && home.contains("09:00"), "{home}");
+    let shifted = change(&versions, "Asia/Kolkata");
+    assert!(
+        shifted.contains("Today") && shifted.contains("14:30"),
+        "{shifted}"
+    );
+    for zone in ["Asia/Kolkata", "", "Unknown/Zone"] {
+        say_clock(&handle, false, zone);
+        assert!(next_room_for(&handle, &versions).is_none());
+    }
 }
 
 #[test]

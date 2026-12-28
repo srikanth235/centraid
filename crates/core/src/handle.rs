@@ -2389,7 +2389,7 @@ impl HandleState {
             // events. A core with no runtime attached refuses by name.
             K::Screen(request) => {
                 if let Some(wire::screen_request::Kind::Environment(environment)) = &request.kind {
-                    self.hear_hour_cycle(environment.hour_cycle_12);
+                    self.hear_clock(environment);
                 }
                 let host = self.screens.get().ok_or_else(|| CoreError::Unsupported {
                     type_url: "centraid.core.v1.ScreenRequest".to_owned(),

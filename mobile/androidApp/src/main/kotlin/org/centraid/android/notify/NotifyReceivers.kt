@@ -10,6 +10,7 @@ import centraid.core.v1.NotificationAnswered
 import centraid.core.v1.NotificationVerb
 import centraid.core.v1.ShellFact
 import org.centraid.android.room.RoomClient
+import org.centraid.android.session.AppSession
 import org.centraid.core.Screens
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,11 @@ public class NotifyActionReceiver : BroadcastReceiver() {
 
 public class NotifyBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
+            AppSession.current.value?.let { session ->
+                session.scope.launch { session.environment() }
+            }
+        }
         Notify.rearm(context)
     }
 }

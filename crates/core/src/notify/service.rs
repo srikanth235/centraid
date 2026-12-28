@@ -242,20 +242,22 @@ impl HandleState {
             .is_some_and(|service| service.scheduler.hour_cycle_12())
     }
 
-    /// The shell reported the phone's 12 or 24 hour setting (`Environment.hour_cycle_12`). When it
-    /// changed, what words a time is written again: the widgets, the pending notifications and
-    /// every open room.
-    pub(crate) fn hear_hour_cycle(&self, twelve: bool) {
-        let Some(service) = self.notify.get() else {
-            return;
-        };
-        if !service.scheduler.hear_hour_cycle(twelve) {
-            return;
+    pub(crate) fn hear_clock(&self, environment: &wire::Environment) {
+        let zone = environment.zone.as_str();
+        let zone = (!zone.is_empty() && centraid_vault::time::FireZone::named(zone).is_ok())
+            .then_some(zone);
+        let mut changed = false;
+        if let Some(service) = self.notify.get() {
+            changed = service
+                .scheduler
+                .hear_clock(environment.hour_cycle_12, zone);
+            if changed {
+                self.widget_refresh(service);
+                self.events().refresh_notifications();
+            }
         }
-        self.widget_refresh(service);
-        self.events().refresh_notifications();
         if let Some(rooms) = self.rooms.get() {
-            rooms.environment_changed(self);
+            rooms.environment_changed(self, zone, changed);
         }
     }
 

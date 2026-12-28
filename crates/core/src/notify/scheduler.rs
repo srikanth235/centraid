@@ -159,10 +159,18 @@ impl Scheduler {
         self.said.lock().twelve
     }
 
-    /// The phone's 12 or 24 hour setting, as the shell reports it. True when it changed, and the
-    /// next set is then whole again.
-    pub fn hear_hour_cycle(&self, twelve: bool) -> bool {
-        let changed = std::mem::replace(&mut self.said.lock().twelve, twelve) != twelve;
+    pub(super) fn hear_clock(&self, twelve: bool, zone: Option<&str>) -> bool {
+        let changed = {
+            let mut phone = self.said.lock();
+            let mut changed = std::mem::replace(&mut phone.twelve, twelve) != twelve;
+            if let Some(zone) = zone
+                && phone.zone != zone
+            {
+                zone.clone_into(&mut phone.zone);
+                changed = true;
+            }
+            changed
+        };
         if changed {
             self.lock().last = None;
         }
