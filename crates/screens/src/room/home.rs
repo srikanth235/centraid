@@ -152,7 +152,7 @@ impl Home {
             self.reminders_widget(b, has("task")),
             self.photos_widget(b, live_counts),
             self.money_widget(b, has("txn") || has("account")),
-            self.health_widget(b, has("workout") || has("reading")),
+            self.health_widget(b, live_counts),
             self.people_widget(b, has("person"), live_counts),
             self.locker_widget(b, has("locker_item")),
             self.notes_widget(b, has("note")),
@@ -647,7 +647,11 @@ impl Home {
         }
     }
 
-    fn health_widget(&self, b: &mut Build<'_>, has: bool) -> wire::RoomWidget {
+    fn health_widget(
+        &self,
+        b: &mut Build<'_>,
+        live_counts: Option<&BTreeMap<String, usize>>,
+    ) -> wire::RoomWidget {
         let handler = Handler::Open(HEALTH.to_owned());
         let widget = self.widget(
             b,
@@ -667,16 +671,32 @@ impl Home {
             .ok()
             .and_then(|answer| answer.rows.into_iter().find(|row| row.metric == "steps"))
         });
-        let (figure, caption) = steps
+        let mut glance = steps
             .map(|row| {
                 (
                     crate::kit::quantity::grouped(crate::kit::quantity::round(row.value)),
                     crate::strings::quantity::unit_steps(EN),
                 )
             })
-            .or_else(|| health::newest_reading(b, owner.as_deref()?))
-            .unwrap_or_default();
-        if figure.is_empty() && !has {
+            .or_else(|| health::newest_reading(b, owner.as_deref()?));
+        let has_workout = first::holds_count(live_counts, "workout");
+        if glance.is_none() && has_workout {
+            let Some((from, to)) = super::around::day_bounds(b, &day) else {
+                return self.unknown(widget);
+            };
+            let args = Args::new().int("from_iso", from).int("to_iso", to);
+            let Ok(workouts) = b.run(&health_reads::WORKOUTS_IN_RANGE, &args) else {
+                return self.unknown(widget);
+            };
+            if let Some(workout) = workouts.rows.into_iter().next() {
+                let Some(start) = b.door.wall_time(&workout.starts) else {
+                    return self.unknown(widget);
+                };
+                glance = Some((b.door.clock_at(&start), workout.type_title));
+            }
+        }
+        let (figure, caption) = glance.unwrap_or_default();
+        if figure.is_empty() && !has_workout && !first::holds_count(live_counts, "reading") {
             let teach = if b.door.reminders_source() {
                 home_words::tile_empty_health(EN)
             } else {

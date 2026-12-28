@@ -6,7 +6,7 @@ use centraid_vault::Principal;
 use centraid_vault::commands::Registry;
 use serde_json::json;
 
-use super::room_support::{command, first, key_of, open, phone, tap};
+use super::room_support::{command, first, key_of, open, phone, room_call, tap};
 
 fn home(handle: &Handle) -> wire::RoomShown {
     let shown = open(handle, "home", true);
@@ -240,6 +240,56 @@ fn a_health_card_with_nothing_of_today_says_so() {
     let health = card(&home(&handle), "health");
     assert_eq!(health.invite, "Nothing yet today", "{health:?}");
     assert_eq!(health.a11y_label, "Open Health, Nothing yet today");
+}
+
+#[test]
+fn health_shows_the_latest_workout_on_the_members_day_until_steps_are_available() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "cards-workout");
+    home(&handle);
+    let health = || {
+        let shown = room_call(
+            &handle,
+            wire::room_request::Kind::Open(wire::RoomOpen {
+                key: "home".to_owned(),
+                tab: "home".to_owned(),
+                root: true,
+                time_zone: "Asia/Kolkata".to_owned(),
+                ..Default::default()
+            }),
+        );
+        card(&shown.shown[0], "health")
+    };
+    let run = |starts: &str| {
+        command(
+            &handle,
+            "workout.log",
+            json!({ "type": "run", "starts": starts, "moving_s": 1_500 }),
+            starts,
+        );
+    };
+    run("2026-11-25T18:29:59.000Z");
+    run("2026-11-26T18:30:00.000Z");
+    assert_eq!(health().invite, "Nothing yet today");
+    run("2026-11-25T18:30:00.000Z");
+    assert_eq!(health().a11y_label, "Open Health, 00:00 Run");
+    run("2026-11-26T04:12:00.000Z");
+    let latest = health();
+    let Some(wire::room_widget::Face::Glance(glance)) = latest.face else {
+        panic!("missing workout on the Health card");
+    };
+    assert_eq!(
+        (glance.figure.as_str(), glance.caption.as_str()),
+        ("09:42", "Run")
+    );
+    assert_eq!(latest.a11y_label, "Open Health, 09:42 Run");
+    command(
+        &handle,
+        "measurement.log",
+        json!({ "day": "2026-11-26", "metric": "steps", "value": 980 }),
+        "steps",
+    );
+    assert_eq!(health().a11y_label, "Open Health, 980 steps");
 }
 
 #[test]
