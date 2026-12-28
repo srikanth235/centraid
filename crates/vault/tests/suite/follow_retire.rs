@@ -448,3 +448,75 @@ fn a_finished_pass_stamps_its_live_origins_and_stopping_forgets_when_it_was_read
             .contains("account")
     );
 }
+
+#[test]
+fn a_new_files_grant_can_only_replace_a_retired_one_for_this_device_and_folder() {
+    let f = Follow::new("retire_files_grant");
+    let original = f.pass(
+        FILES,
+        folder_origin(),
+        &[("old", file("First.pdf", 'c'))],
+        true,
+    );
+    let first = f.by_title("document", "First.pdf");
+    let folder: String = f.one("SELECT parent_id FROM entity WHERE id = ?1", &[&first]);
+    let rotated = json!({"ref":"new-grant", "previous_ref":"/Documents", "label":"Documents", "device_id":"phone-1"});
+    let refuse = |origin| {
+        assert!(matches!(
+            f.try_run(FILES, f.pass_input(origin, &[], false)),
+            Err(centraid_vault::VaultError::Refused { .. })
+        ));
+    };
+
+    refuse(rotated.clone());
+    f.ok("follow.stop", json!({"system":"files","ref":"/Documents"}));
+    for (key, value) in [
+        ("ref", "/Documents"),
+        ("device_id", "phone-2"),
+        ("previous_ref", "unknown"),
+        ("fills", folder.as_str()),
+    ] {
+        let mut invalid = rotated.clone();
+        invalid[key] = json!(value);
+        refuse(invalid);
+    }
+    assert_eq!(
+        f.count(
+            "SELECT count(*) FROM origin WHERE ref='/Documents' AND retired_at IS NOT NULL",
+            &[]
+        ),
+        1
+    );
+    f.ok("entity.retitle", json!({"id":first,"title":"My name"}));
+    let reconnected = f.pass(
+        FILES,
+        rotated.clone(),
+        &[
+            ("old", file("First.pdf", 'c')),
+            ("new", file("Second.pdf", 'b')),
+        ],
+        false,
+    );
+    assert_eq!(reconnected["origin"], original["origin"]);
+    assert_eq!(reconnected["added"], 1);
+    assert_eq!(f.by_title("document", "My name"), first);
+    let new_file = f.by_title("document", "Second.pdf");
+    for id in [&first, &new_file] {
+        assert_eq!(
+            f.one::<String>("SELECT parent_id FROM entity WHERE id = ?1", &[id]),
+            folder
+        );
+    }
+    assert_eq!(
+        f.count(
+            "SELECT count(*) FROM origin WHERE ref='new-grant' AND retired_at IS NULL",
+            &[]
+        ),
+        1
+    );
+    assert_eq!(
+        f.count("SELECT count(*) FROM entity WHERE kind = 'folder'", &[]),
+        1
+    );
+    refuse(rotated);
+}

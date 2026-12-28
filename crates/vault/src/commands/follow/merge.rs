@@ -320,6 +320,27 @@ fn upsert_origin(ctx: &CommandCtx<'_, '_>, map: &SystemMap, input: &Json) -> Res
     } else {
         None
     };
+    // A new grant is a new capability, even for the very same folder.
+    // Rotate the token inside the merge transaction, retaining the home,
+    // source links and any member edits. A repeat or competing claim fails.
+    if let Some(previous) = text("previous_ref")
+        && (map.system != "files"
+            || fills.is_some()
+            || device.as_deref().is_none_or(|id| id.trim().is_empty())
+            || connection.execute(
+                "UPDATE origin SET ref = ?2
+                  WHERE system = 'files' AND ref = ?1 AND retired_at IS NOT NULL
+                    AND device_id = ?3
+                    AND EXISTS (SELECT 1 FROM entity WHERE id = origin.fills
+                                AND kind = 'folder' AND deleted_at IS NULL)
+                    AND NOT EXISTS (SELECT 1 FROM origin WHERE system = 'files' AND ref = ?2)",
+                rusqlite::params![previous, reference, device],
+            )? != 1)
+    {
+        return Err(crate::error::VaultError::Refused {
+            sentence: "That folder can’t be reconnected. Choose it again.".to_owned(),
+        });
+    }
     let known = known_origin(connection, map.system, &reference, fills.as_deref())?;
     // A retired origin is reused by the same `ref`. It keeps its source links when the home stays
     // the same; choosing a new home below starts the mapping there and leaves old entities alone.

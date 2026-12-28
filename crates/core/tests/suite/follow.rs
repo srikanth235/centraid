@@ -2758,3 +2758,569 @@ fn a_superseded_phone_stops_reads_and_cannot_restart_them_by_reopening_its_vault
     assert!(pending_effects(&fresh).is_empty());
     assert_eq!(title(&fresh).as_deref(), Some("First Name"));
 }
+
+fn picked_folder(reference: &str, previous: Option<&str>, records: Vec<Value>) -> Value {
+    let mut origin = json!({"ref":reference, "label":"Documents", "cursor":"picked"});
+    if let Some(previous) = previous {
+        origin["previous_ref"] = json!(previous);
+    }
+    json!({"origin":origin, "records":records, "complete":true, "walk_id":"",
+           "walk_complete":true, "walk_fingerprint":"picked", "has_more":false, "gone":[]})
+}
+
+fn choose_folders(handle: &Handle, snapshots: Vec<Value>) -> wire::FollowResponse {
+    drain_events(handle);
+    let ask = enrol_store(handle, "files");
+    pass_store(handle, "files", &ask, json!({"snapshots": snapshots}))
+}
+
+fn stop_folders(handle: &Handle) {
+    let response = call(
+        handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Stop as i32,
+            system: "files".to_owned(),
+            ..Default::default()
+        },
+    );
+    assert!(!response.declined, "{}", response.sentence);
+}
+
+fn file_origins(handle: &Handle) -> Vec<centraid_domain::apps::entity::FollowedStoreRow> {
+    centraid_domain::read::Reader::open(handle.path())
+        .unwrap()
+        .run(
+            &centraid_domain::apps::entity::FILES_FOLLOWED,
+            &centraid_domain::read::Args::new(),
+        )
+        .unwrap()
+        .rows
+}
+
+#[test]
+fn reconnecting_files_rotates_the_grant_and_keeps_the_folder_document_and_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.sqlite3");
+    let handle = open(&path);
+    let blob = stage_pdf(&handle);
+    let first = picked_folder("folder-A", None, file_records(2, &blob));
+    assert!(!choose_folders(&handle, vec![first]).declined);
+    let original = file_origins(&handle).remove(0);
+    let docs = |handle: &Handle, kind: &str| {
+        centraid_domain::read::Reader::open(handle.path())
+            .unwrap()
+            .run(
+                &centraid_domain::apps::entity::BY_KIND_RECENT,
+                &centraid_domain::read::Args::new().text("kind", kind),
+            )
+            .unwrap()
+            .rows
+    };
+    let documents = docs(&handle, "document");
+    let file = documents
+        .iter()
+        .find(|d| d.title == "File 0000")
+        .unwrap()
+        .id
+        .clone();
+    let discarded = &documents
+        .iter()
+        .find(|d| d.title == "File 0001")
+        .unwrap()
+        .id;
+    stop_folders(&handle);
+    let trash = handle
+        .command("entity.trash", &json!({"id":discarded}), "discard")
+        .unwrap();
+    assert_eq!(trash.status, centraid_vault::CommandStatus::Executed);
+    for (id, title) in [
+        (&file, "My title"),
+        (original.fills.as_ref().unwrap(), "My folder"),
+    ] {
+        let edit = handle
+            .command("entity.retitle", &json!({"id":id,"title":title}), title)
+            .unwrap();
+        assert_eq!(
+            edit.status,
+            centraid_vault::CommandStatus::Executed,
+            "{:?}",
+            edit.reason
+        );
+    }
+    handle.close();
+
+    let handle = open(&path);
+    for (old, new) in [("folder-A", "folder-B"), ("folder-B", "folder-C")] {
+        let files = if new == "folder-B" {
+            file_records(3, &blob)
+        } else {
+            // A complete picker page cannot stand in for the deletion proof.
+            vec![]
+        };
+        let answer = choose_folders(&handle, vec![picked_folder(new, Some(old), files)]);
+        assert!(!answer.declined && !answer.stale, "{answer:?}");
+        let origins = file_origins(&handle);
+        assert_eq!(origins.len(), 1);
+        assert_eq!(origins[0].id, original.id);
+        assert_eq!(origins[0].fills, original.fills);
+        assert_eq!(origins[0].r#ref, new);
+        assert!(origins[0].retired_at.is_none());
+        assert_eq!(docs(&handle, "folder").len(), 1);
+        assert_eq!(docs(&handle, "folder")[0].title, "My folder");
+        let documents = docs(&handle, "document");
+        assert_eq!(documents.len(), 2);
+        assert!(
+            documents
+                .iter()
+                .any(|d| d.id == file && d.title == "My title")
+        );
+        assert!(documents.iter().any(|d| d.title == "File 0002"));
+        assert!(
+            !documents
+                .iter()
+                .any(|d| &d.id == discarded || d.title == "File 0001")
+        );
+        assert_eq!(read_file_sources(&handle, new).len(), 3);
+        assert!(read_file_sources(&handle, old).is_empty());
+        handle.resume_follow();
+        let read = next_store_read(&handle, "files");
+        assert!(
+            matches!(read.kind,Some(wire::shell_effect::Kind::StoreRead(r)) if r.folder_refs == [new] && r.folder_cursors[0].r#ref==new)
+        );
+        stop_folders(&handle);
+        assert!(file_origins(&handle)[0].retired_at.is_some());
+        assert_read_current(&handle, "files", read.effect_id, false);
+    }
+}
+
+#[test]
+fn reconnecting_files_never_guesses_by_name_or_reuses_invalid_or_repeated_grants() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let pick = |new: &str, old: Option<&str>| picked_folder(new, old, vec![]);
+    assert!(!choose_folders(&handle, vec![pick("old", None)]).declined);
+    stop_folders(&handle);
+    let before = file_origins(&handle);
+    let mut unsafe_page = pick("new", Some("old"));
+    unsafe_page["gone"] = json!(["prior-file"]);
+    for attempts in [
+        vec![unsafe_page],
+        vec![pick("new", Some("missing"))],
+        vec![pick("old", Some("old"))],
+        vec![pick("new", Some(""))],
+        vec![pick("new", Some("old")), pick("other", Some("old"))],
+        vec![pick("new", Some("old")), pick("old", None)],
+    ] {
+        let answer = choose_folders(&handle, attempts);
+        assert!(answer.declined, "{answer:?}");
+        assert_eq!(file_origins(&handle), before);
+        assert!(
+            !call(
+                &handle,
+                wire::FollowRequest {
+                    verb: wire::FollowVerb::Status as i32,
+                    system: "files".to_owned(),
+                    ..Default::default()
+                }
+            )
+            .status
+            .unwrap()
+            .enrolled
+        );
+    }
+    let accepted = choose_folders(
+        &handle,
+        vec![pick("fixed", Some("old")), pick("other", None)],
+    );
+    assert!(!accepted.declined, "{accepted:?}");
+    let rows = file_origins(&handle);
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0].fills, rows[1].fills);
+    assert_eq!(rows[0].fills, before[0].fills);
+    assert_eq!(rows[0].label, rows[1].label);
+    stop_folders(&handle);
+    let stopped = file_origins(&handle);
+    assert!(choose_folders(&handle, vec![pick("new", Some("old"))]).declined);
+    assert!(choose_folders(&handle, vec![pick("other", Some("fixed"))]).declined);
+    put_device(&handle, "install-id", "other-install");
+    assert!(choose_folders(&handle, vec![pick("new", Some("fixed"))]).declined);
+    assert_eq!(file_origins(&handle), stopped);
+}
+
+#[test]
+fn reconnecting_files_alongside_another_folder_requires_a_fresh_manual_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let (documents, archive) = two_followed_folders(&handle);
+    assert!(
+        !call(
+            &handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::Stop as i32,
+                system: "files".to_owned(),
+                input_json: json!({"ref":"/Archive"}).to_string(),
+                ..Default::default()
+            }
+        )
+        .declined
+    );
+    let before = file_origins(&handle);
+    for manual in [false, true] {
+        drain_events(&handle);
+        let ask = if manual {
+            enrol_store(&handle, "files")
+        } else {
+            handle.resume_follow();
+            next_store_read(&handle, "files")
+        };
+        let Some(wire::shell_effect::Kind::StoreRead(read)) = &ask.kind else {
+            panic!("a Files read")
+        };
+        let cursor = &read.folder_cursors[0];
+        assert_eq!(cursor.r#ref, "/Documents");
+        let mut reply = files_answer!(
+            cursor,
+            &[],
+            true,
+            "docs-tree",
+            Vec::new(),
+            false,
+            false,
+            &cursor.cursor,
+            &documents
+        );
+        reply["snapshots"]
+            .as_array_mut()
+            .unwrap()
+            .push(picked_folder("new-archive", Some("/Archive"), vec![]));
+        let answer = pass_store(&handle, "files", &ask, reply);
+        if !manual {
+            assert!(answer.declined);
+            assert_eq!(file_origins(&handle), before);
+            continue;
+        }
+        assert!(!answer.declined, "{answer:?}");
+        let rows = file_origins(&handle);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].r#ref, "/Documents");
+        assert_eq!(rows[0].fills.as_ref(), Some(&documents));
+        assert_eq!(rows[1].r#ref, "new-archive");
+        assert_eq!(rows[1].fills.as_ref(), Some(&archive));
+        assert!(rows.iter().all(|r| r.retired_at.is_none()));
+    }
+}
+
+#[test]
+fn files_picker_requires_progress_before_it_schedules_another_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    for (cursor, complete, more) in [
+        ("", false, json!(true)),
+        ("   ", false, json!(true)),
+        ("after", true, json!(true)),
+        ("after", false, json!("yes")),
+    ] {
+        let mut first = picked_folder("page", None, vec![]);
+        first["has_more"] = more;
+        first["origin"]["cursor"] = json!(cursor);
+        first["complete"] = json!(complete);
+        let reply = choose_folders(&handle, vec![first]);
+        assert!(reply.declined && reply.asked == 0, "{reply:?}");
+        assert!(file_origins(&handle).is_empty());
+        assert!(pending_effects(&handle).is_empty());
+    }
+}
+
+#[test]
+fn two_picked_folders_continue_their_own_walks_and_a_stuck_cursor_stops() {
+    use wire::ShellFolderReadPhase::{Import, ProveGone};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let folders = ["A", "B"].map(|reference| {
+        let mut picked = picked_folder(reference, None, vec![]);
+        picked["origin"]["cursor"] = json!(format!("after-{reference}"));
+        picked["complete"] = json!(false);
+        picked["has_more"] = json!(true);
+        picked
+    });
+    let started = choose_folders(&handle, folders.to_vec());
+    assert!(!started.declined && started.asked == 1, "{started:?}");
+    for origin in file_origins(&handle) {
+        for phase in [ProveGone, Import] {
+            let ask = next_store_read(&handle, "files");
+            let Some(wire::shell_effect::Kind::StoreRead(read)) = &ask.kind else {
+                panic!("a folder page")
+            };
+            assert!(!read.ask_permission);
+            let [cursor] = read.folder_cursors.as_slice() else {
+                panic!("one cursor for each read")
+            };
+            assert_eq!(cursor.r#ref, origin.r#ref);
+            assert_eq!(cursor.cursor, format!("after-{}", origin.r#ref));
+            assert_eq!(cursor.phase(), phase);
+            let stuck = origin.r#ref == "B" && phase == Import;
+            let page = files_answer!(
+                cursor,
+                &[],
+                true,
+                "same-tree",
+                Vec::new(),
+                false,
+                stuck,
+                &cursor.cursor,
+                origin.fills.as_ref().unwrap()
+            );
+            let reply = pass_store(&handle, "files", &ask, page);
+            assert_eq!(reply.declined, stuck, "{reply:?}");
+            assert_eq!(reply.asked, u32::from(!stuck), "{reply:?}");
+        }
+    }
+    assert!(
+        !pending_effects(&handle)
+            .iter()
+            .any(|e| matches!(e.kind, Some(wire::shell_effect::Kind::StoreRead(_))))
+    );
+}
+
+#[test]
+fn disconnecting_an_unrelated_folder_restarts_the_interrupted_live_walk() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let picks = ["A", "B", "C"].map(|reference| {
+        let mut page = picked_folder(reference, None, vec![]);
+        page["complete"] = json!(false);
+        page["has_more"] = json!(true);
+        page
+    });
+    assert_eq!(choose_folders(&handle, picks.to_vec()).asked, 1);
+    let cursor = |effect: wire::ShellEffect| {
+        let Some(wire::shell_effect::Kind::StoreRead(read)) = effect.kind else {
+            panic!("a Files read")
+        };
+        read.folder_cursors.into_iter().next().unwrap()
+    };
+    let first = next_store_read(&handle, "files");
+    let before = cursor(first.clone());
+    assert_eq!(before.r#ref, "A");
+    let stop = call(
+        &handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Stop as i32,
+            system: "files".into(),
+            input_json: json!({"ref":"B"}).to_string(),
+            ..Default::default()
+        },
+    );
+    assert!(!stop.declined);
+    assert!(pass_store(&handle, "files", &first, json!({})).stale);
+    let after = cursor(next_store_read(&handle, "files"));
+    assert_eq!(after.r#ref, before.r#ref);
+    assert_ne!(after.walk_id, before.walk_id);
+    assert_eq!(after.phase(), wire::ShellFolderReadPhase::ProveGone);
+}
+
+#[test]
+fn one_change_refreshes_all_connected_folders() {
+    check_folder_refresh(None, false);
+}
+
+#[test]
+fn a_burst_during_a_folder_walk_causes_one_more_complete_refresh() {
+    check_folder_refresh(None, true);
+}
+
+#[test]
+fn an_unavailable_folder_does_not_hide_updates_in_other_connected_folders() {
+    check_folder_refresh(Some(wire::FollowGrant::Unavailable), false);
+}
+
+#[test]
+fn refusing_access_stops_the_whole_folder_refresh() {
+    check_folder_refresh(Some(wire::FollowGrant::Refused), true);
+    check_folder_refresh(Some(wire::FollowGrant::Restricted), true);
+}
+
+fn check_folder_refresh(failed: Option<wire::FollowGrant>, burst: bool) {
+    use wire::FollowGrant::{Refused, Restricted, Unavailable};
+    use wire::ShellFolderReadPhase::{Import, ProveGone};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let names = ["Archive", "Documents", "Saffron"];
+    let roots = names.map(|r| picked_folder(r, None, vec![]));
+    let first = choose_folders(&handle, roots.to_vec());
+    assert!(!first.declined && first.asked == 0);
+    let blob = stage_pdf(&handle);
+    let files = file_records(65, &blob);
+    let request = |verb| {
+        call(
+            &handle,
+            wire::FollowRequest {
+                verb: verb as i32,
+                system: "files".into(),
+                ..Default::default()
+            },
+        )
+    };
+    assert_eq!(request(wire::FollowVerb::Trigger).asked, 1);
+    let mut proofs = Vec::new();
+    let mut landed = 0;
+    for step in 0..24 {
+        let ask = next_store_read(&handle, "files");
+        let Some(wire::shell_effect::Kind::StoreRead(read)) = &ask.kind else {
+            panic!("a Files request")
+        };
+        assert!(!read.ask_permission);
+        let [cursor] = read.folder_cursors.as_slice() else {
+            panic!("one folder at a time")
+        };
+        if cursor.phase() == ProveGone && !cursor.known_external_ids_more {
+            proofs.push(cursor.r#ref.clone());
+        }
+        if burst && step == 0 {
+            for _ in 0..12 {
+                assert_eq!(request(wire::FollowVerb::Trigger).asked, 0);
+            }
+        }
+        let answer = if let Some(grant) = failed.filter(|_| step == 0) {
+            call(
+                &handle,
+                wire::FollowRequest {
+                    verb: wire::FollowVerb::Pass as i32,
+                    system: "files".into(),
+                    ask_id: ask.effect_id,
+                    grant: grant as i32,
+                    ..Default::default()
+                },
+            )
+        } else {
+            let import = cursor.phase() == Import;
+            let start = landed;
+            if import && cursor.r#ref == "Saffron" {
+                landed = (start + 64).min(files.len());
+            }
+            let more = start < landed && landed < files.len();
+            let next = if start < landed {
+                format!("after-{landed}")
+            } else {
+                cursor.cursor.clone()
+            };
+            let origin = file_origins(&handle)
+                .into_iter()
+                .find(|o| o.r#ref == cursor.r#ref)
+                .unwrap();
+            let page = files_answer!(
+                cursor,
+                &[],
+                true,
+                "unchanged",
+                files[start..landed].to_vec(),
+                import && !more,
+                more,
+                next,
+                origin.fills.unwrap()
+            );
+            pass_store(&handle, "files", &ask, page)
+        };
+        assert!(!answer.declined && !answer.stale, "{answer:?}");
+        if answer.asked == 0 {
+            break;
+        }
+    }
+    let status = request(wire::FollowVerb::Status).status.unwrap();
+    assert!(!status.asking && !status.more, "{status:?}");
+    if matches!(failed, Some(Refused | Restricted)) {
+        assert_eq!(proofs, ["Archive"]);
+        assert_eq!(request(wire::FollowVerb::Trigger).asked, 0);
+        return;
+    }
+    assert_eq!(proofs, names.repeat(if burst { 2 } else { 1 }));
+    assert_eq!(read_file_sources(&handle, "Saffron").len(), 65);
+    assert_eq!(status.incomplete, failed == Some(Unavailable), "{status:?}");
+}
+
+#[test]
+fn temporary_folder_failures_report_partial_access_in_every_order() {
+    use wire::FollowGrant::{Refused, Restricted, Unavailable, Unspecified};
+    use wire::ShellFolderReadPhase::Import;
+    for denied in [Refused, Restricted] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = open(&dir.path().join("vault.sqlite3"));
+        let roots = ["A", "B", "C"].map(|name| picked_folder(name, None, vec![]));
+        assert!(!choose_folders(&handle, roots.to_vec()).declined);
+        let origins = file_origins(&handle);
+        let request = |verb| {
+            call(
+                &handle,
+                wire::FollowRequest {
+                    verb: verb as i32,
+                    system: "files".into(),
+                    ..Default::default()
+                },
+            )
+        };
+        for (failed, grant) in [
+            ("A", Unavailable),
+            ("B", Unavailable),
+            ("C", Unavailable),
+            ("ABC", Unavailable),
+            ("", Unavailable),
+            ("C", denied),
+        ] {
+            assert_eq!(request(wire::FollowVerb::Trigger).asked, 1);
+            for _ in 0..6 {
+                let ask = next_store_read(&handle, "files");
+                let Some(wire::shell_effect::Kind::StoreRead(read)) = &ask.kind else {
+                    panic!("a Files read")
+                };
+                let cursor = &read.folder_cursors[0];
+                let reply = if failed.contains(cursor.r#ref.as_str()) {
+                    call(
+                        &handle,
+                        wire::FollowRequest {
+                            verb: wire::FollowVerb::Pass as i32,
+                            system: "files".into(),
+                            grant: grant as i32,
+                            ask_id: ask.effect_id,
+                            ..Default::default()
+                        },
+                    )
+                } else {
+                    let origin = origins.iter().find(|o| o.r#ref == cursor.r#ref).unwrap();
+                    let data = files_answer!(
+                        cursor,
+                        &[],
+                        true,
+                        "same-tree",
+                        Vec::new(),
+                        cursor.phase() == Import,
+                        false,
+                        &cursor.cursor,
+                        origin.fills.as_ref().unwrap()
+                    );
+                    pass_store(&handle, "files", &ask, data)
+                };
+                assert!(!reply.declined && !reply.stale, "{reply:?}");
+                if reply.asked == 0 {
+                    break;
+                }
+            }
+            let status = request(wire::FollowVerb::Status).status.unwrap();
+            assert!(!status.asking && !status.more, "{status:?}");
+            if grant == Unavailable {
+                assert_eq!(status.incomplete, !failed.is_empty(), "{failed} {status:?}");
+                assert_eq!(
+                    status.blocked(),
+                    if failed == "ABC" {
+                        Unavailable
+                    } else {
+                        Unspecified
+                    },
+                    "{failed} {status:?}"
+                );
+            } else {
+                assert_eq!(status.blocked(), denied);
+                assert_eq!(request(wire::FollowVerb::Trigger).asked, 0);
+            }
+        }
+    }
+}

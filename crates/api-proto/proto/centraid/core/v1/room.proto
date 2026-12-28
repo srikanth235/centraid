@@ -2832,7 +2832,9 @@ message FollowRequest {
   // Health `{"workouts": …, "readings": …, "totals":{"origin":…,"days":[…]}}`). STOP: `{"ref": …}` to stop one origin, empty for all.
   string input_json = 3;
   string invoke_key = 4;
-  // PASS: the ask this answers. An answer to an ask that is no longer the store's current one is stale.
+  // PASS answers this ask. STATUS with a nonzero ask_id checks this exact
+  // request before OS work and returns only status.asking and stale. Zero
+  // continues to request the full status for a store.
   uint64 ask_id = 5;
   // PASS: what the OS said.
   FollowGrant grant = 6;
@@ -2852,7 +2854,7 @@ message FollowResponse {
   string sentence = 3;
   // ENROL, TRIGGER: how many asks were pushed.
   uint32 asked = 4;
-  // PASS: it answered an ask that is no longer current and changed nothing.
+  // PASS or scoped STATUS named a request that is no longer current.
   bool stale = 5;
   // STATUS.
   FollowStatus status = 6;

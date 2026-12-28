@@ -426,6 +426,8 @@ const SCHEMA: &str = r#"{
       "additionalProperties": false,
       "properties": {
         "ref": { "type": "string" },
+        "previous_ref": { "type": "string", "minLength": 1, "maxLength": 1024,
+          "description": "Files only. The retired grant for this same folder on this installation." },
         "label": { "type": "string" },
         "device_id": { "type": ["string", "null"] },
         "fills": { "type": ["string", "null"] },
