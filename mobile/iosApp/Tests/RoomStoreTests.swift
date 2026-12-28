@@ -427,6 +427,103 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(finalCount, 1)
     }
 
+    func testPendingReadChecksItsExactIDBeforeAccessAndAfterAPrompt() async {
+        let core = RoomEffectTestCore()
+        await core.setCurrentRead(42)
+        let pending = RoomStore.PendingStoreRead(core: core, system: "calendar", id: 42)
+        let initial = await pending.check()
+        XCTAssertTrue(initial)
+        await core.setCurrentRead(43)
+        let resumed = await pending.check()
+        XCTAssertFalse(resumed)
+        XCTAssertTrue(pending.stale)
+        await core.setCurrentRead(42)
+        let reused = await pending.check()
+        XCTAssertFalse(reused)
+        let invalid = RoomStore.PendingStoreRead(core: core, system: "calendar", id: 0)
+        let zero = await invalid.check()
+        XCTAssertFalse(zero)
+        let failed = RoomStore.PendingStoreRead(core: RoomEffectTestCore(failsEveryCall: true), system: "files", id: 1)
+        let unavailable = await failed.check()
+        XCTAssertFalse(unavailable)
+    }
+
+    func testQueuedReadWithoutAnActiveRequestStopsAtStatus() async {
+        let core = RoomEffectTestCore()
+        await core.setCurrentRead(0)
+        let store = RoomStore(core: core)
+        var requests = core.requests.makeAsyncIterator()
+        await store.answerCoreEffect(.with {
+            $0.effectID = 42
+            $0.kind = .storeRead(.with { $0.system = "contacts" })
+        })
+        guard case .follow(let check)? = await requests.next()?.kind else { return XCTFail("Missing read status") }
+        XCTAssertEqual(check.system, "contacts")
+        XCTAssertEqual(check.askID, 42)
+        XCTAssertEqual(check.verb, .status)
+        let submitted = await core.followPassCount()
+        XCTAssertEqual(submitted, 0)
+    }
+
+    func testAStoreReadCannotSubmitItsPreviousScopeAfterRevocation() async {
+        let revoked: [Centraid_Core_V1_FollowGrant] = [.refused, .restricted, .unspecified]
+        for system in ["contacts", "calendar", "reminders", "camera_roll"] {
+            for current in revoked {
+                let answer = await RoomStore.checkedStoreRead(
+                    .with { $0.system = system },
+                    access: { XCTAssertEqual($0, system); return current },
+                    snapshot: { _ in (.granted, #"{"complete":true,"records":[],"gone":["secret"]}"#) }
+                )
+                XCTAssertEqual(answer.0, current == .unspecified ? .unavailable : current)
+                XCTAssertTrue(answer.1.isEmpty)
+            }
+        }
+    }
+
+    func testAReadNarrowedToLimitedStartsOverWithoutAPromptOrRemovalHints() async {
+        for system in ["contacts", "camera_roll"] {
+            var attempts: [Centraid_Core_V1_ShellStoreRead] = []
+            let answer = await RoomStore.checkedStoreRead(
+                .with {
+                    $0.system = system
+                    $0.askPermission = true
+                    $0.cursor = "previous-scope"
+                },
+                access: { _ in .limited },
+                snapshot: { read in
+                    attempts.append(read)
+                    return attempts.count == 1 ? (.granted, "previous") : (.limited, "selected")
+                }
+            )
+            XCTAssertEqual(attempts.map(\.askPermission), [true, false])
+            XCTAssertEqual(attempts.map(\.cursor), ["previous-scope", ""])
+            XCTAssertEqual(answer.0, .limited)
+            XCTAssertEqual(answer.1, "selected")
+        }
+    }
+
+    func testUnstableAccessDiscardsBothAttemptsAndHealthKeepsItsOwnReadResult() async {
+        var attempts = 0
+        let uncertain = await RoomStore.checkedStoreRead(
+            .with { $0.system = "camera_roll" },
+            access: { _ in attempts == 1 ? .limited : .granted },
+            snapshot: { _ in
+                attempts += 1
+                return (attempts == 1 ? .granted : .limited, "stale")
+            }
+        )
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(uncertain.0, .unavailable)
+        XCTAssertTrue(uncertain.1.isEmpty)
+        let health = await RoomStore.checkedStoreRead(
+            .with { $0.system = "health" },
+            access: { _ in nil },
+            snapshot: { _ in (.granted, "sample") }
+        )
+        XCTAssertEqual(health.0, .granted)
+        XCTAssertEqual(health.1, "sample")
+    }
+
     @available(iOS 18.0, *)
     func testContactsInitialLimitedChoiceNeverReportsACompleteRead() async {
         var status = CNAuthorizationStatus.notDetermined
@@ -764,6 +861,42 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(performed, [502, 503, 504])
         let replies = await core.roomEffectAnswerCount()
         XCTAssertEqual(replies, 0)
+    }
+
+    func testEventKitWatchLivesUntilBothSourcesDisconnectOrTheVaultCloses() async throws {
+        let core = RoomEffectTestCore()
+        let store = RoomStore(core: core)
+        func watch(_ system: String, _ on: Bool) async {
+            await store.answerCoreEffect(.with {
+                $0.kind = .phoneWatch(.with {
+                    $0.system = system
+                    $0.on = on
+                })
+            })
+        }
+        await watch("contacts", true)
+        XCTAssertNil(store.eventWatchStore)
+        await watch("calendar", true)
+        let observed = try XCTUnwrap(store.eventWatchStore)
+        await watch("reminders", true)
+        await watch("calendar", true)
+        XCTAssertTrue(store.eventWatchStore === observed)
+        await watch("calendar", false)
+        XCTAssertTrue(store.eventWatchStore === observed)
+        NotificationCenter.default.post(name: .EKEventStoreChanged, object: observed)
+        for _ in 0..<100 {
+            if await core.followTriggerCount() > 0 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let count = await core.followTriggerCount()
+        XCTAssertEqual(count, 1)
+        await watch("reminders", false)
+        XCTAssertNil(store.eventWatchStore)
+        await watch("reminders", true)
+        XCTAssertNotNil(store.eventWatchStore)
+        XCTAssertFalse(store.eventWatchStore === observed)
+        store.stop()
+        XCTAssertNil(store.eventWatchStore)
     }
 
     func testWorkThePhoneDoesByItselfIsNeverSaidOverThePage() async throws {
@@ -2198,6 +2331,31 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(structured["lon"] as? Double, -122.4194)
     }
 
+    func testReminderKeepsWallTimeSeparateFromZonedInstantsAndDays() throws {
+        let store = EKEventStore()
+        func fields(_ components: DateComponents) throws -> [String: Any] {
+            let reminder = EKReminder(eventStore: store)
+            reminder.title = "Stationery"
+            reminder.dueDateComponents = components
+            return try XCTUnwrap(RoomStore.reminderRecord(reminder)?["fields"] as? [String: Any])
+        }
+        var due = DateComponents(year: 2026, month: 12, day: 28)
+        let day = try fields(due)
+        XCTAssertEqual(day["due"] as? String, "2026-12-28")
+        XCTAssertEqual(day["due_timing"] as? String, "all-day")
+        due.hour = 12
+        due.minute = 51
+        let floating = try fields(due)
+        XCTAssertEqual(floating["due"] as? String, "2026-12-28T12:51")
+        XCTAssertEqual(floating["due_timing"] as? String, "floating")
+        XCTAssertTrue(floating["zone"] is NSNull)
+        due.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Kolkata"))
+        let zoned = try fields(due)
+        XCTAssertEqual(zoned["due"] as? String, "2026-12-28T12:51:00+05:30")
+        XCTAssertEqual(zoned["due_timing"] as? String, "zoned")
+        XCTAssertEqual(zoned["zone"] as? String, due.timeZone?.identifier)
+    }
+
     func testReminderStage2ExternalIdScheduledOnMultiRuleAndGeofence() throws {
         let store = EKEventStore()
         let reminder = EKReminder(eventStore: store)
@@ -2341,6 +2499,8 @@ private actor RoomEffectTestCore: ScreenCore {
     private var stageCount = 0
     private var stageVerbs: [String] = []
     private var followTriggers = 0
+    private var currentRead: UInt64?
+    private var followPasses = 0
     private var roomAnswers = 0
     private var shareInCount = 0
     private var holdShareIn = false
@@ -2416,6 +2576,15 @@ private actor RoomEffectTestCore: ScreenCore {
         if case .follow(let follow)? = request.kind, follow.verb == .trigger {
             followTriggers += 1
         }
+        if case .follow(let follow)? = request.kind {
+            if follow.verb == .pass { followPasses += 1 }
+            if follow.verb == .status, let currentRead {
+                var status = Centraid_Core_V1_FollowResponse()
+                status.stale = follow.askID != currentRead
+                status.status.asking = currentRead != 0
+                return .with { $0.kind = .follow(status) }
+            }
+        }
         if case .device(let device)? = request.kind, case .get(let get)? = device.kind, get.key == "settings.appearance" {
             if vaultClosed { throw RoomTestBridgeFailure.failed }
             var answer = Centraid_Core_V1_DeviceResponse()
@@ -2453,6 +2622,10 @@ private actor RoomEffectTestCore: ScreenCore {
     func stageRequestVerbs() -> [String] { stageVerbs }
 
     func followTriggerCount() -> Int { followTriggers }
+
+    func setCurrentRead(_ id: UInt64) { currentRead = id }
+
+    func followPassCount() -> Int { followPasses }
 
     func roomEffectAnswerCount() -> Int { roomAnswers }
 

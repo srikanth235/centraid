@@ -189,6 +189,9 @@ final class RoomStore: ObservableObject {
     private var backgrounded = false
     private var phoneWatchTokens: [String: NSObjectProtocol] = [:]
     #if os(iOS)
+    // EventKit posts changes through live stores. The snapshot readers release theirs
+    // after each pass, so both connected sources share one store for notifications.
+    private(set) var eventWatchStore: EKEventStore?
     private var cameraRollWatcher: RoomPhotoLibraryWatch?
     private var healthWatchStore: HKHealthStore?
     private weak var activeShareController: UIActivityViewController?
@@ -343,6 +346,7 @@ final class RoomStore: ObservableObject {
         phoneWatchTokens.values.forEach(NotificationCenter.default.removeObserver)
         phoneWatchTokens.removeAll()
         #if os(iOS)
+        eventWatchStore = nil
         if let cameraRollWatcher {
             PHPhotoLibrary.shared().unregisterChangeObserver(cameraRollWatcher)
         }
@@ -451,7 +455,6 @@ final class RoomStore: ObservableObject {
         } else {
             backgrounded = false
         }
-        if foreground, !filesWatchers.isEmpty { scheduleFilesTrigger() }
         let roomReq = Self.lifecycleRequest(foreground ? .foreground : .background)
         Task { [weak self] in
             if foreground { await self?.observeStoreAccess() }
@@ -492,16 +495,30 @@ final class RoomStore: ObservableObject {
         } while (try? await waitForMinute()) != nil && !Task.isCancelled
     }
 
+    // HealthKit deliberately does not reveal read access. Never infer it from
+    // write authorization or an empty query.
+    private static func currentStoreGrant(_ system: String) -> Centraid_Core_V1_FollowGrant? {
+        #if os(iOS)
+        switch system {
+        case "contacts": return followGrant(CNContactStore.authorizationStatus(for: .contacts))
+        case "calendar": return followGrant(EKEventStore.authorizationStatus(for: .event))
+        case "reminders": return followGrant(EKEventStore.authorizationStatus(for: .reminder))
+        case "camera_roll": return followGrant(PHPhotoLibrary.authorizationStatus(for: .readWrite))
+        default: return nil
+        }
+        #else
+        return nil
+        #endif
+    }
+
     private func observeStoreAccess() async {
         #if os(iOS)
         var follow = Centraid_Core_V1_FollowRequest()
         follow.verb = .observeAccess
-        follow.access = [
-            "contacts": Self.followGrant(CNContactStore.authorizationStatus(for: .contacts)),
-            "calendar": Self.followGrant(EKEventStore.authorizationStatus(for: .event)),
-            "reminders": Self.followGrant(EKEventStore.authorizationStatus(for: .reminder)),
-            "camera_roll": Self.followGrant(PHPhotoLibrary.authorizationStatus(for: .readWrite)),
-        ]
+        for system in ["contacts", "calendar", "reminders", "camera_roll"] {
+            follow.access[system] = Self.currentStoreGrant(system)
+        }
+        if follow.access["camera_roll"] != .granted { cameraRollRemoved.removeAll() }
         var request = Centraid_Core_V1_Request()
         request.kind = .follow(follow)
         _ = try? await core.call(request)
@@ -1092,7 +1109,15 @@ final class RoomStore: ObservableObject {
             if let nativeFollowReader {
                 result = await nativeFollowReader(read)
             } else {
-                result = await nativeSnapshot(read: read)
+                let pending = PendingStoreRead(core: core, system: read.system, id: effect.effectID)
+                result = await Self.checkedStoreRead(read, access: Self.currentStoreGrant) { attempt in
+                    guard await pending.check() else { return (.cancelled, "") }
+                    return await self.nativeSnapshot(read: attempt, pending: pending)
+                }
+                guard !pending.stale else { return }
+                if read.system == "camera_roll", result.0 == .limited || result.0 == .refused || result.0 == .restricted {
+                    cameraRollRemoved.removeAll()
+                }
             }
             guard !Task.isCancelled else { return }
             let grant = result.0
@@ -1123,14 +1148,77 @@ final class RoomStore: ObservableObject {
         }
     }
 
-    private func nativeSnapshot(read: Centraid_Core_V1_ShellStoreRead) async -> (Centraid_Core_V1_FollowGrant, String) {
+    /// A queued read can outlive its connection or vault. Once the core can no longer
+    /// confirm this exact request, do not touch the provider or answer the old request.
+    @MainActor
+    final class PendingStoreRead {
+        private let core: any ScreenCore
+        private let system: String
+        private let id: UInt64
+        private(set) var stale = false
+
+        init(core: any ScreenCore, system: String, id: UInt64) {
+            self.core = core
+            self.system = system
+            self.id = id
+        }
+
+        func check() async -> Bool {
+            guard !stale, !Task.isCancelled, id != 0 else {
+                stale = true
+                return false
+            }
+            var follow = Centraid_Core_V1_FollowRequest()
+            follow.verb = .status
+            follow.system = system
+            follow.askID = id
+            let response = try? await core.call(.with { $0.kind = .follow(follow) })
+            guard !Task.isCancelled, case .follow(let answer)? = response?.kind,
+                  !answer.declined, !answer.stale, answer.status.asking else {
+                stale = true
+                return false
+            }
+            return true
+        }
+    }
+
+    /// Access can change while a read is suspended. Never submit an old scope's data,
+    /// including an empty complete snapshot or a list of apparent removals.
+    static func checkedStoreRead(
+        _ read: Centraid_Core_V1_ShellStoreRead,
+        access: (String) -> Centraid_Core_V1_FollowGrant?,
+        snapshot: (Centraid_Core_V1_ShellStoreRead) async -> (Centraid_Core_V1_FollowGrant, String)
+    ) async -> (Centraid_Core_V1_FollowGrant, String) {
+        var attempt = read
+        for _ in 0..<2 {
+            let result = await snapshot(attempt)
+            guard !Task.isCancelled else { return (.cancelled, "") }
+            guard result.0 == .granted || result.0 == .limited,
+                  let current = access(read.system), current != result.0 else { return result }
+            switch current {
+            case .refused, .restricted: return (current, "")
+            case .limited, .granted:
+                // A limited photo page must be read again under the new grant. The
+                // previous cursor and any removal hints belong to the old scope.
+                attempt.askPermission = false
+                attempt.cursor = ""
+            default: return (.unavailable, "")
+            }
+        }
+        return (.unavailable, "")
+    }
+
+    private func nativeSnapshot(
+        read: Centraid_Core_V1_ShellStoreRead, pending: PendingStoreRead
+    ) async -> (Centraid_Core_V1_FollowGrant, String) {
         switch read.system {
-        case "camera_roll": return await cameraRollSnapshot(read: read)
+        case "camera_roll": return await cameraRollSnapshot(read: read, pending: pending)
         case "contacts":
-            let result = await Self.contactsSnapshot(askPermission: read.askPermission, core: core)
+            let result = await Self.contactsSnapshot(askPermission: read.askPermission, core: core, pending: pending)
             return (result.grant, result.inputJSON)
         case "calendar":
             let result = await Self.calendarSnapshot(
+                pending: pending,
                 askPermission: read.askPermission,
                 daysBack: Int(read.daysBack),
                 daysOn: Int(read.daysOn),
@@ -1138,11 +1226,12 @@ final class RoomStore: ObservableObject {
             )
             return (result.grant, result.inputJSON)
         case "reminders":
-            let result = await Self.remindersSnapshot(askPermission: read.askPermission)
+            let result = await Self.remindersSnapshot(askPermission: read.askPermission, pending: pending)
             return (result.grant, result.inputJSON)
-        case "files": return await filesSnapshot(read: read)
+        case "files": return await filesSnapshot(read: read, pending: pending)
         case "health":
             return await Self.healthSnapshot(
+                pending: pending,
                 askPermission: read.askPermission,
                 chosen: read.chosen,
                 cursor: read.cursor,
@@ -1157,6 +1246,7 @@ final class RoomStore: ObservableObject {
     private func setPhoneWatch(_ system: String, on: Bool, folderRefs: [String] = []) async -> Bool {
         if system == "camera_roll" {
             if !on {
+                cameraRollRemoved.removeAll()
                 if let watcher = cameraRollWatcher {
                     PHPhotoLibrary.shared().unregisterChangeObserver(watcher)
                     cameraRollWatcher = nil
@@ -1166,7 +1256,11 @@ final class RoomStore: ObservableObject {
             guard cameraRollWatcher == nil else { return true }
             let watcher = RoomPhotoLibraryWatch { [weak self] removed in
                 Task { @MainActor in
-                    self?.cameraRollRemoved.formUnion(removed)
+                    if Self.currentStoreGrant("camera_roll") == .granted {
+                        self?.cameraRollRemoved.formUnion(removed)
+                    } else {
+                        self?.cameraRollRemoved.removeAll()
+                    }
                     _ = self?.scheduleCameraRollTrigger()
                 }
             }
@@ -1245,21 +1339,34 @@ final class RoomStore: ObservableObject {
             if let token = phoneWatchTokens.removeValue(forKey: system) {
                 NotificationCenter.default.removeObserver(token)
             }
+            if phoneWatchTokens["calendar"] == nil && phoneWatchTokens["reminders"] == nil {
+                eventWatchStore = nil
+            }
             return true
         }
         guard phoneWatchTokens[system] == nil else { return true }
         let name: Notification.Name
+        let sender: EKEventStore?
         switch system {
-        case "contacts": name = .CNContactStoreDidChange
-        case "calendar", "reminders": name = .EKEventStoreChanged
+        case "contacts":
+            name = .CNContactStoreDidChange
+            sender = nil
+        case "calendar", "reminders":
+            name = .EKEventStoreChanged
+            let store = eventWatchStore ?? EKEventStore()
+            eventWatchStore = store
+            sender = store
         default: return false
         }
         phoneWatchTokens[system] = NotificationCenter.default.addObserver(
             forName: name,
-            object: nil,
+            object: sender,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in await self?.triggerFollow(system) }
+            Task { @MainActor in
+                guard let self, self.phoneWatchTokens[system] != nil else { return }
+                await self.triggerFollow(system)
+            }
         }
         return true
     }
@@ -1336,11 +1443,12 @@ final class RoomStore: ObservableObject {
 
     #if os(iOS)
     private func cameraRollSnapshot(
-        read: Centraid_Core_V1_ShellStoreRead
+        read: Centraid_Core_V1_ShellStoreRead, pending: PendingStoreRead
     ) async -> (Centraid_Core_V1_FollowGrant, String) {
         let status: PHAuthorizationStatus
         if read.askPermission {
             status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            guard await pending.check() else { return (.cancelled, "") }
         } else {
             status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         }
@@ -1431,16 +1539,19 @@ final class RoomStore: ObservableObject {
 
     private static func contactsSnapshot(
         askPermission: Bool,
-        core: any ScreenCore
+        core: any ScreenCore,
+        pending: PendingStoreRead
     ) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
         await checkedContactsSnapshot(
             askPermission: askPermission,
             authorization: { CNContactStore.authorizationStatus(for: .contacts) },
             request: {
                 _ = try? await CNContactStore().requestAccess(for: .contacts)
+                _ = await pending.check()
             },
             read: { complete in
-                await contactsRecordsJSON(core: core, complete: complete, on: snapshots)
+                guard !pending.stale else { return nil }
+                return await contactsRecordsJSON(core: core, complete: complete, on: snapshots)
             }
         )
     }
@@ -1594,7 +1705,9 @@ final class RoomStore: ObservableObject {
         return full?.isEmpty == false ? full : nil
     }
 
-    private static func calendarSnapshot(askPermission: Bool, daysBack: Int, daysOn: Int, known: [String: [String]]) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
+    private static func calendarSnapshot(
+        pending: PendingStoreRead, askPermission: Bool, daysBack: Int, daysOn: Int, known: [String: [String]]
+    ) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
         let store = EKEventStore()
         var status = EKEventStore.authorizationStatus(for: .event)
         if askPermission && status == .notDetermined {
@@ -1606,6 +1719,7 @@ final class RoomStore: ObservableObject {
                 }
                 if !granted { return (.refused, "") }
             }
+            guard await pending.check() else { return (.cancelled, "") }
             status = EKEventStore.authorizationStatus(for: .event)
         }
         guard status == .fullAccess || status == .authorized else { return (followGrant(status), "") }
@@ -1891,7 +2005,9 @@ final class RoomStore: ObservableObject {
         return fields
     }
 
-    private static func remindersSnapshot(askPermission: Bool) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
+    private static func remindersSnapshot(
+        askPermission: Bool, pending: PendingStoreRead
+    ) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
         let store = EKEventStore()
         var status = EKEventStore.authorizationStatus(for: .reminder)
         if askPermission && status == .notDetermined {
@@ -1903,6 +2019,7 @@ final class RoomStore: ObservableObject {
                 }
                 if !granted { return (.refused, "") }
             }
+            guard await pending.check() else { return (.cancelled, "") }
             status = EKEventStore.authorizationStatus(for: .reminder)
         }
         guard status == .fullAccess || status == .authorized else { return (followGrant(status), "") }
@@ -1922,18 +2039,22 @@ final class RoomStore: ObservableObject {
         return encodeSnapshots(snapshots)
     }
 
-    private func filesSnapshot(read: Centraid_Core_V1_ShellStoreRead) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
+    private func filesSnapshot(
+        read: Centraid_Core_V1_ShellStoreRead, pending: PendingStoreRead
+    ) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
         var added: [FileGrantStore.Grant] = []
         if read.askPermission {
             let picked = await withCheckedContinuation { continuation in
                 FilePerformer.pickFolders { continuation.resume(returning: $0) }
             }
+            guard await pending.check() else { return (.cancelled, "") }
             if picked.isEmpty { return (.cancelled, "") }
             for url in picked {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 guard let grant = try? FileGrantStore.make(url: url),
                       let stored = FileGrantStore.encode(grant),
+                      await pending.check(),
                       await devicePut("grant.\(grant.ref)", value: stored)
                 else {
                     for addedGrant in added {
@@ -1947,7 +2068,7 @@ final class RoomStore: ObservableObject {
         var snapshots: [[String: Any]] = []
         if let cursor = read.folderCursors.first {
             guard read.folderRefs.contains(cursor.ref),
-                  let snapshot = await existingFileFolderSnapshot(cursor) else {
+                  let snapshot = await existingFileFolderSnapshot(cursor, pending: pending) else {
                 for grant in added {
                     _ = await deviceDelete("grant.\(grant.ref)")
                 }
@@ -1956,7 +2077,9 @@ final class RoomStore: ObservableObject {
             snapshots.append(snapshot)
         }
         for grant in added {
-            guard let snapshot = await newFileFolderSnapshot(grant) else {
+            guard await pending.check(),
+                  let snapshot = await newFileFolderSnapshot(grant, pending: pending),
+                  await pending.check() else {
                 for addedGrant in added {
                     _ = await deviceDelete("grant.\(addedGrant.ref)")
                 }
@@ -1968,8 +2091,11 @@ final class RoomStore: ObservableObject {
         return Self.encodeSnapshots(snapshots)
     }
 
-    private func existingFileFolderSnapshot(_ cursor: Centraid_Core_V1_ShellFolderCursor) async -> [String: Any]? {
+    private func existingFileFolderSnapshot(
+        _ cursor: Centraid_Core_V1_ShellFolderCursor, pending: PendingStoreRead
+    ) async -> [String: Any]? {
         guard let persisted = await deviceGet("grant.\(cursor.ref)"),
+              await pending.check(),
               let grant = FileGrantStore.decode(ref: cursor.ref, value: persisted),
               let resolved = try? FileGrantStore.resolve(grant) else {
             return nil
@@ -1979,6 +2105,7 @@ final class RoomStore: ObservableObject {
         defer { root.stopAccessingSecurityScopedResource() }
         if resolved.refreshed.bookmark != grant.bookmark {
             guard let value = FileGrantStore.encode(resolved.refreshed),
+                  await pending.check(),
                   await devicePut("grant.\(grant.ref)", value: value) else { return nil }
         }
         let walk: FileFollowWalk
@@ -2022,13 +2149,14 @@ final class RoomStore: ObservableObject {
         ]
     }
 
-    private func newFileFolderSnapshot(_ grant: FileGrantStore.Grant) async -> [String: Any]? {
+    private func newFileFolderSnapshot(_ grant: FileGrantStore.Grant, pending: PendingStoreRead) async -> [String: Any]? {
         guard let resolved = try? FileGrantStore.resolve(grant) else { return nil }
         let root = resolved.url
         guard root.startAccessingSecurityScopedResource() else { return nil }
         defer { root.stopAccessingSecurityScopedResource() }
         if resolved.refreshed.bookmark != grant.bookmark {
             guard let value = FileGrantStore.encode(resolved.refreshed),
+                  await pending.check(),
                   await devicePut("grant.\(grant.ref)", value: value) else { return nil }
         }
         guard let walk = await enumerateFileWalk(root: root, grant: resolved.refreshed),
@@ -2213,6 +2341,11 @@ final class RoomStore: ObservableObject {
         if let due = task.dueDateComponents, let date = Calendar.current.date(from: due) {
             if due.hour == nil, let year = due.year, let month = due.month, let day = due.day {
                 fields["due"] = String(format: "%04d-%02d-%02d", year, month, day)
+            } else if due.timeZone == nil, let year = due.year, let month = due.month,
+                      let day = due.day, let hour = due.hour {
+                // A floating reminder keeps the same wall clock when travelling. Adding
+                // an offset here would make the core treat it as an instant instead.
+                fields["due"] = String(format: "%04d-%02d-%02dT%02d:%02d", year, month, day, hour, due.minute ?? 0)
             } else {
                 let formatter = ISO8601DateFormatter()
                 formatter.timeZone = due.timeZone ?? TimeZone.current
@@ -3404,6 +3537,7 @@ final class RoomStore: ObservableObject {
     }
 
     private static func healthSnapshot(
+        pending: PendingStoreRead,
         askPermission: Bool,
         chosen: [String],
         cursor: String,
@@ -3443,6 +3577,7 @@ final class RoomStore: ObservableObject {
                     continuation.resume(returning: success && error == nil)
                 }
             }
+            guard await pending.check() else { return (.cancelled, "") }
             guard authorized else { return (.unavailable, "") }
         }
 
