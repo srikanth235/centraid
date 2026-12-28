@@ -366,6 +366,95 @@ fn a_device_zone_change_moves_only_the_floating_alert() {
 }
 
 #[test]
+fn a_pending_snooze_stays_fixed_after_reopen_and_travel_while_local_alerts_move() {
+    use wire::NotifyPressOutcome as O;
+
+    let mut world = World::new();
+    let owner = world.vault_id();
+    let current = world.task(501, "2026-11-26T10:00:00.000Z");
+    let done = world.task(502, "2026-11-26T10:00:00.000Z");
+    let fixed = world.event(503, "2026-11-27T10:00:00.000Z");
+    world.remind(&fixed, 0);
+    let local = id(504);
+    world.run(
+        "task.add",
+        json!({"id":local,"title":"Local pickup","due":"2026-11-27T10:00","reminders":[0]}),
+    );
+    let before = world.set_in(&Scheduler::new(), NOW - 1, "UTC");
+    assert_eq!(before.all.len(), 4);
+    let presses = [
+        press(
+            "delay",
+            &owner,
+            wire::NotificationVerb::SnoozeHour,
+            &current,
+            NOW,
+        ),
+        press("finish", &owner, wire::NotificationVerb::Done, &done, NOW),
+    ];
+    let ledger = MemoryLedger::default();
+    let apply = |world: &World, now| {
+        outcomes(&replay(
+            &presses,
+            &owner,
+            now,
+            &Real(&world.handle),
+            &ledger,
+        ))
+    };
+    assert_eq!(apply(&world, NOW), [O::Applied as i32; 2]);
+    let queued = world.set_in(&Scheduler::new(), NOW + 1, "UTC");
+    assert_eq!(queued.all.len(), 3);
+
+    world.handle.close();
+    world.clock.advance_ms(HOUR / 2);
+    world.handle = Core::open(
+        CoreConfig::new(world._dir.path().join("vault.db"))
+            .with_seed(common::seed(), 0)
+            .with_clock(world.clock.clone(), Arc::new(SeededIds::new("return"))),
+    )
+    .expect("reopen after a zone change");
+    assert_eq!(world.vault_id(), owner);
+    assert_eq!(apply(&world, NOW + HOUR / 2), [O::Already as i32; 2]);
+    let scheduler = Scheduler::new();
+    for (zone, offset) in [
+        ("Asia/Kolkata", 11 * HOUR / 2),
+        ("America/New_York", -5 * HOUR),
+    ] {
+        let after = world.set_in(&scheduler, NOW + HOUR / 2, zone);
+        assert_eq!(after.all.len(), 3);
+        for (entity, at) in [
+            (&current, NOW + HOUR),
+            (&fixed, NOW + DAY),
+            (&local, NOW + DAY - offset),
+        ] {
+            let notice = after
+                .all
+                .iter()
+                .find(|n| &n.entity_id == entity)
+                .expect("pending");
+            assert_eq!(notice.fire_at_ms, at);
+            assert_eq!(notice.follows_device_zone, entity == &local);
+            assert!(
+                queued
+                    .all
+                    .iter()
+                    .any(|old| old.notification_id == notice.notification_id)
+            );
+        }
+    }
+    world.run("task.complete", json!({"id":current}));
+    let remaining = world.set(&scheduler, NOW + HOUR / 2);
+    assert_eq!(remaining.all.len(), 2);
+    assert!(
+        remaining
+            .all
+            .iter()
+            .all(|n| n.entity_id == fixed || n.entity_id == local)
+    );
+}
+
+#[test]
 fn a_floating_alert_moves_forward_by_the_gap_and_fires_once_at_the_earlier_fold() {
     for (due, local, instant, earlier_by) in [
         (

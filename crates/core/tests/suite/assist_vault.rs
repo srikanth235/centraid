@@ -61,25 +61,24 @@ fn answer(sent: &wire::AssistSent) -> &wire::AssistAnswer {
     }
 }
 fn confirm(s: &Sample, session_id: u64, pending: &wire::AssistPending) -> wire::AssistSettled {
-    match s
-        .assist(wire::assist_request::Kind::Confirm(
-            wire::AssistConfirmRequest {
-                session_id,
-                pending_id: pending.pending_id.clone(),
-            },
-        ))
-        .unwrap()
-        .kind
-    {
-        Some(wire::assist_response::Kind::Settled(settled)) => {
-            assert_eq!(
-                settled.outcome,
-                wire::AssistSettleOutcome::Applied as i32,
-                "{settled:?}"
-            );
-            settled
-        }
-        other => panic!("expected confirmation: {other:?}"),
+    let settled = settle(
+        s,
+        wire::assist_request::Kind::Confirm(wire::AssistConfirmRequest {
+            session_id,
+            pending_id: pending.pending_id.clone(),
+        }),
+    );
+    assert_eq!(
+        settled.outcome,
+        wire::AssistSettleOutcome::Applied as i32,
+        "{settled:?}"
+    );
+    settled
+}
+fn settle(s: &Sample, request: wire::assist_request::Kind) -> wire::AssistSettled {
+    match s.assist(request).unwrap().kind {
+        Some(wire::assist_response::Kind::Settled(settled)) => settled,
+        other => panic!("expected settlement: {other:?}"),
     }
 }
 fn title_count(s: &Sample, title: &str) -> i64 {
@@ -495,4 +494,101 @@ fn composable_bulk_do_find_calc_find_chat_find_and_open_locker_wall() {
         Some("locker.wall")
     );
     assert!(locker_ans.pending.is_none());
+}
+
+#[test]
+fn stale_cancelled_and_replayed_chat_actions_only_affect_confirmed_reminders() {
+    use centraid_domain::{
+        apps::reminders,
+        read::{Args, Reader},
+    };
+    use serde_json::json;
+    use wire::AssistSettleOutcome as O;
+    use wire::assist_request::Kind;
+
+    let s = common::chat::sample();
+    let add = |n| {
+        common::command(
+            &s.handle,
+            "task.add",
+            &json!({"title":format!("Harborrun {n}"),"due":"2026-01-01"}),
+            &format!("task-{n}"),
+        )["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let a = add(1);
+    let b = add(2);
+    let status = |id: &str| {
+        Reader::open(s.handle.path())
+            .unwrap()
+            .run(&reminders::BY_ID, &Args::new().text("id", id))
+            .unwrap()
+            .rows
+            .remove(0)
+            .status
+    };
+    let decision = r#"do(task.complete(id=find(task, title="Harborrun", status=open)))"#;
+    install(&s, &[decision, decision, decision, "undo()"]);
+    let session_id = s.start("");
+    let propose = |turn| {
+        let sent = s.send(session_id, turn, "Complete all my open Harborrun tasks");
+        let pending = answer(&sent)
+            .pending
+            .clone()
+            .expect("review before writing");
+        assert!(pending.ready);
+        pending
+    };
+    let try_confirm = |pending: &wire::AssistPending| {
+        settle(
+            &s,
+            Kind::Confirm(wire::AssistConfirmRequest {
+                session_id,
+                pending_id: pending.pending_id.clone(),
+            }),
+        )
+        .outcome
+    };
+    let one = propose(1);
+    assert_eq!(one.steps.len(), 2);
+    common::command(
+        &s.handle,
+        "task.edit",
+        &json!({"id":b,"description":"Updated from another screen"}),
+        "outside-edit",
+    );
+    assert_eq!(try_confirm(&one), O::Stale as i32);
+    assert_eq!(status(&a), "open");
+    assert_eq!(status(&b), "open");
+    let two = propose(2);
+    assert_eq!(
+        settle(
+            &s,
+            Kind::Dismiss(wire::AssistDismissRequest {
+                session_id,
+                pending_id: two.pending_id.clone()
+            })
+        )
+        .outcome,
+        O::Dismissed as i32
+    );
+    assert_eq!(try_confirm(&two), O::NothingWaiting as i32);
+    assert_eq!(status(&a), "open");
+    assert_eq!(status(&b), "open");
+    let confirmed = propose(3);
+    assert_eq!(confirmed.steps.len(), 2);
+    let later = add(3);
+    confirm(&s, session_id, &confirmed);
+    assert_eq!(try_confirm(&confirmed), O::NothingWaiting as i32);
+    assert_eq!(status(&a), "done");
+    assert_eq!(status(&b), "done");
+    assert_eq!(status(&later), "open");
+    let undo = s.send(session_id, 4, "Undo the last completion");
+    let reverse = answer(&undo).pending.as_ref().unwrap();
+    confirm(&s, session_id, reverse);
+    assert_eq!(status(&a), "open");
+    assert_eq!(status(&b), "open");
+    assert_eq!(status(&later), "open");
 }
