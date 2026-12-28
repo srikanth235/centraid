@@ -284,7 +284,10 @@ struct ShareInboxWriter: Sendable {
 
     private func fileSize(at url: URL) throws -> Int64 {
         do {
-            if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+            // A provider may replace the file between attempts while reusing the same URL.
+            var current = url
+            current.removeCachedResourceValue(forKey: .fileSizeKey)
+            if let size = try current.resourceValues(forKeys: [.fileSizeKey]).fileSize {
                 return Int64(size)
             }
             let attributes = try FileManager.default.attributesOfItem(atPath: url.path)

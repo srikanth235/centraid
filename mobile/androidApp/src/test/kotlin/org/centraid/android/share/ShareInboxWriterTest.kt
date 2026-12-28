@@ -314,6 +314,50 @@ class ShareInboxWriterTest {
     }
 
     @Test
+    fun repeatingAUriRetriesAFailedOpenButDoesNotChargeOrSaveItTwice() {
+        val app = RuntimeEnvironment.getApplication()
+        val inbox = tempInbox()
+        val first = Uri.parse("content://sender/one/guide.pdf")
+        val other = Uri.parse("content://sender/two/guide.pdf")
+        var attempts = 0
+        val resolver = shadowOf(app.contentResolver)
+        resolver.registerInputStreamSupplier(first) {
+            attempts++
+            if (attempts == 1) throw IOException("source temporarily unavailable")
+            ByteArrayInputStream("abc".toByteArray())
+        }
+        resolver.registerInputStreamSupplier(other) { ByteArrayInputStream("abc".toByteArray()) }
+        try {
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE)
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(first, first, first, other, first))
+            val result = ShareInReceiverActivity.ingestMultiple(app, intent, "", inbox, byteLimit = 6L)
+            assertEquals(ShareInIngestResult(2, 0), result)
+            assertEquals(2, attempts)
+            assertEquals(listOf("abc", "abc"), inbox.listFiles().orEmpty().map { File(it, ShareInboxWriter.PAYLOAD_FILE).readText() })
+
+            val next = Intent(Intent.ACTION_SEND_MULTIPLE)
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(first))
+            assertEquals(ShareInIngestResult(1, 0), ShareInReceiverActivity.ingestResult(app, next, inboxDir = inbox))
+            assertEquals(3, attempts)
+        } finally {
+            inbox.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun repeatedTextRemainsTwoItems() {
+        val inbox = tempInbox()
+        try {
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE)
+                .putStringArrayListExtra(Intent.EXTRA_TEXT, arrayListOf("same", "same"))
+            val result = ShareInReceiverActivity.ingestResult(RuntimeEnvironment.getApplication(), intent, inboxDir = inbox)
+            assertEquals(ShareInIngestResult(2, 0), result)
+        } finally {
+            inbox.deleteRecursively()
+        }
+    }
+
+    @Test
     fun failedItemsDoNotConsumeTheRemainingShareBudget() {
         val app = RuntimeEnvironment.getApplication()
         val inbox = tempInbox()

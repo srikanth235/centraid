@@ -33,6 +33,26 @@ final class ShareInboxWriterTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: last.directory.path))
     }
 
+    func testRetryReadsCurrentSizeWhenProviderReusesAFileURL() throws {
+        let dir = try makeTempDir()
+        let source = dir.appendingPathComponent("updated.bin")
+        var writer = ShareInboxWriter(inboxDirectory: dir.appendingPathComponent("inbox"), byteLimit: 3)
+        try Data([1, 2, 3, 4]).write(to: source)
+        XCTAssertEqual(try source.resourceValues(forKeys: [.fileSizeKey]).fileSize, 4)
+        XCTAssertThrowsError(try writer.writeFile(at: source, utiOrMime: "public.data")) {
+            XCTAssertEqual($0 as? ShareInboxWriter.Failure, .payloadTooLarge)
+        }
+        XCTAssertEqual(writer.remainingBytes, 3)
+
+        let update = Data([5, 6, 7])
+        try update.write(to: source, options: .atomic)
+        let item = try writer.writeFile(at: source, utiOrMime: "public.data")
+        writer.record(item)
+        XCTAssertEqual(try Data(contentsOf: item.directory.appendingPathComponent("payload")), update)
+        XCTAssertEqual(writer.savedCount, 1)
+        XCTAssertEqual(writer.remainingBytes, 0)
+    }
+
     func testWriteTextAndURLFollowD2ManifestContract() throws {
         let inbox = try makeTempDir()
         let writer = ShareInboxWriter(inboxDirectory: inbox)
