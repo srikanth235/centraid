@@ -123,8 +123,7 @@ final class FieldTypingTests: XCTestCase {
         let check = try drawn { AccessibilityTree.element("task/done", in: window) }
         XCTAssertEqual(check.accessibilityFrame.midY, key.accessibilityFrame.midY, accuracy: 1)
         XCTAssertTrue(key.accessibilityActivate())
-        let input = try drawn { find(UITextField.self, in: window) }
-        turn()
+        let input = try drawn { find(UITextField.self, in: window).flatMap { $0.isFirstResponder ? $0 : nil } }
         let editingCheck = try drawn { AccessibilityTree.element("task/done", in: window) }
         XCTAssertEqual(editingCheck.accessibilityFrame.midY, input.convert(input.bounds, to: window).midY, accuracy: 1)
         XCTAssertTrue(input.isFirstResponder)
@@ -625,6 +624,33 @@ final class FieldTypingTests: XCTestCase {
         try tap("info", in: window)
         XCTAssertEqual(actions, ["date", "info"])
         XCTAssertFalse(input.isFirstResponder)
+    }
+
+    func testAReplacementFieldDoesNotInheritTypingFocusOrUnacknowledgedText() throws {
+        var edits: [String] = []
+        func field(_ id: String, focused: Bool) -> RoomFieldView {
+            let row = Centraid_Core_V1_RoomField.with {
+                $0.selectorID = id
+                $0.focused = focused
+                $0.text.kind = .line
+                $0.text.row = true
+            }
+            return RoomFieldView(field: row, callbacks: .typing { seq, text in
+                edits.append("\(id) \(seq) \(text)")
+            })
+        }
+        let window = try host(field("field/org", focused: true))
+        defer { window.isHidden = true }
+        let input = try drawn { find(UITextField.self, in: window).flatMap { $0.isFirstResponder ? $0 : nil } }
+        input.insertText("K")
+        let controller = try XCTUnwrap(window.rootViewController as? UIHostingController<RoomFieldView>)
+        controller.rootView = field("field/role", focused: false)
+        let replacement = try drawn { find(UITextField.self, in: window).flatMap { $0 === input ? nil : $0 } }
+        XCTAssertFalse(replacement.isFirstResponder)
+        XCTAssertEqual(replacement.text, "")
+        replacement.becomeFirstResponder()
+        replacement.insertText("Pilot")
+        XCTAssertEqual(edits, ["field/org 1 K", "field/role 1 Pilot"])
     }
 
     func testEveryLetterTypedReachesTheCoreAtOnce() throws {

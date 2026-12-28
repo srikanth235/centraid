@@ -40,6 +40,7 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -215,7 +216,7 @@ internal fun RoomFormBlock(
                 if (run.carded) {
                     CompositionLocalProvider(LocalRowsCard provides true) {
                         Column(Modifier.fillMaxWidth().kitCard()) {
-                            run.indices.forEachIndexed { at, index ->
+                            run.indices.forEachField(form) { at, index ->
                                 framed(index) { tap, body ->
                                     Box(tap.padding(horizontal = KitGeometry.CARD_INSET, vertical = 6.dp)) { body() }
                                 }
@@ -225,7 +226,7 @@ internal fun RoomFormBlock(
                     }
                     run.indices.map { form.fields[it] }.filter { it.isAnswered() }.forEach { RoomFieldAnswer(it, onTap) }
                 } else {
-                    run.indices.forEach { shown(it) }
+                    run.indices.forEachField(form) { _, index -> shown(index) }
                 }
             }
         }
@@ -234,7 +235,7 @@ internal fun RoomFormBlock(
         } else {
             iconCards(lines) { form.fields[it].starts_group }.forEach { card ->
                 Column(Modifier.fillMaxWidth().kitCard()) {
-                    card.forEachIndexed { at, index ->
+                    card.forEachField(form) { at, index ->
                         val field = form.fields[index]
                         val inset = if ((field.text != null && !field.text!!.row) || field.moment != null) 10.dp else 2.dp
                         framed(index) { tap, body ->
@@ -264,6 +265,14 @@ internal fun RoomFormBlock(
         form.explicit?.takeUnless { LocalSaveInHeader.current }?.let { explicit ->
             RoomExplicitSaveBar(explicit = explicit, onTap = onTap)
         }
+    }
+}
+
+@Composable
+private fun List<Int>.forEachField(form: RoomForm, content: @Composable (Int, Int) -> Unit) {
+    forEachIndexed { at, index ->
+        val selector = form.fields[index].selector_id
+        key(if (selector.isEmpty()) index else selector) { content(at, index) }
     }
 }
 

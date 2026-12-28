@@ -1,5 +1,37 @@
 import SwiftUI
 
+struct RoomFieldFrame: ViewModifier {
+    var horizontal: CGFloat = 0
+    var vertical: CGFloat = 0
+    var icon: Centraid_Core_V1_RoomGlyph?
+    var topAligned = false
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let icon {
+            let layout = dynamicTypeSize >= Theme.reflowSize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                : AnyLayout(HStackLayout(alignment: topAligned ? .top : .center, spacing: 12))
+            layout {
+                RoomMarkView(mark: mark(icon), onTap: { _ in }, size: 32)
+                content
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, horizontal)
+            .padding(.vertical, vertical)
+        } else {
+            content.padding(.horizontal, horizontal).padding(.vertical, vertical)
+        }
+    }
+
+    private func mark(_ glyph: Centraid_Core_V1_RoomGlyph) -> Centraid_Core_V1_RoomMark {
+        var mark = Centraid_Core_V1_RoomMark()
+        mark.glyph = glyph
+        return mark
+    }
+}
+
 struct RoomFormBlock: View {
     let form: Centraid_Core_V1_RoomForm
     let callbacks: RoomCallbacks
@@ -8,12 +40,6 @@ struct RoomFormBlock: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.roomReveal) private var reveal
     @Environment(\.roomPageHeight) private var pageHeight
-
-    private func iconRowLayout(_ field: Centraid_Core_V1_RoomField) -> AnyLayout {
-        dynamicTypeSize >= Theme.reflowSize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(alignment: field.text.kind == .paragraph ? .top : .center, spacing: 12))
-    }
 
     /// THE INLINE ADD ROW: a row of the list, its note line under the title, no form around it.
     private var isCaptureRow: Bool { form.fields.first?.infoSelectorID.isEmpty == false }
@@ -41,17 +67,13 @@ struct RoomFormBlock: View {
                 ForEach(Array(Self.iconCards(form.fields).enumerated()), id: \.offset) { _, card in
                     VStack(spacing: 0) {
                         ForEach(Array(card.enumerated()), id: \.offset) { at, index in
-                            let layout = iconRowLayout(form.fields[index])
-                            layout {
-                                if form.fields[index].hasIcon {
-                                    RoomMarkView(mark: mark(form.fields[index].icon), onTap: callbacks.tap, size: 32)
-                                }
-                                line(index)
-                                    .environment(\.roomCardField, true)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, form.fields[index].hasIcon ? 10 : 2)
+                            let field = form.fields[index]
+                            cardLine(index, frame: RoomFieldFrame(
+                                horizontal: 12,
+                                vertical: field.hasIcon ? 10 : 2,
+                                icon: field.hasIcon ? field.icon : nil,
+                                topAligned: field.text.kind == .paragraph
+                            ))
                             if at < card.count - 1 { KitHairline(inset: 0).padding(.leading, dynamicTypeSize >= Theme.reflowSize || !form.fields[card[at + 1]].hasIcon ? 12 : 56) }
                         }
                     }
@@ -85,10 +107,7 @@ struct RoomFormBlock: View {
             if run.carded {
                 VStack(spacing: 0) {
                     ForEach(Array(run.indices.enumerated()), id: \.offset) { at, index in
-                        line(index)
-                            .environment(\.roomCardField, true)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 6)
+                        cardLine(index, frame: RoomFieldFrame(horizontal: 16, vertical: 6))
                         if at < run.indices.count - 1 { KitHairline(inset: 16) }
                     }
                 }
@@ -140,10 +159,25 @@ struct RoomFormBlock: View {
             .environment(\.choiceInline, inside(index))
     }
 
-    private func mark(_ glyph: Centraid_Core_V1_RoomGlyph) -> Centraid_Core_V1_RoomMark {
-        var mark = Centraid_Core_V1_RoomMark()
-        mark.glyph = glyph
-        return mark
+    private func cardLine(_ index: Int, frame: RoomFieldFrame) -> some View {
+        let single = Self.hasSingleTarget(form.fields, at: index)
+        return RoomFieldView(field: form.fields[index], callbacks: callbacks, buttonFrame: single ? frame : RoomFieldFrame())
+            .environment(\.choiceInline, inside(index))
+            .environment(\.roomCardField, true)
+            .modifier(single ? RoomFieldFrame() : frame)
+    }
+
+    static func hasSingleTarget(_ fields: [Centraid_Core_V1_RoomField], at index: Int) -> Bool {
+        let field = fields[index]
+        guard !field.hasAccessory, field.infoSelectorID.isEmpty, !field.inlineWithPrevious,
+              index + 1 == fields.count || !fields[index + 1].inlineWithPrevious else { return false }
+        switch field.input {
+        case .choice(let choice)?: return choice.style == .menu && field.hint.isEmpty
+        case .toggle(let toggle)?: return toggle.disclosure
+        case .item(let pick)?: return pick.clearSelectorID_p.isEmpty
+        case .file(let pick)?: return pick.clearSelectorID_p.isEmpty
+        default: return false
+        }
     }
 
     /// The fields' cards: each one that starts a group opens the next.
@@ -283,6 +317,7 @@ struct RoomFieldAnswer: View {
 struct RoomFieldView: View {
     let field: Centraid_Core_V1_RoomField
     let callbacks: RoomCallbacks
+    var buttonFrame = RoomFieldFrame()
 
     @State private var seq: UInt64 = 0
     @Environment(\.roomCardField) private var inCard
@@ -393,6 +428,7 @@ struct RoomFieldView: View {
                     onTap: callbacks.tap,
                     onSend: { callbacks.send(text.submitSelectorID, field.selectorID, $0) }
                 )
+                .id(field.selectorID)
                 .padding(.leading, captureNote ? 14 + 32 + 12 : margin)
                 .padding(.trailing, margin)
                 .padding(.bottom, captureNote ? 12 : 0)
@@ -408,6 +444,7 @@ struct RoomFieldView: View {
                         callbacks.change(field.selectorID, nextSeq, .text(entry))
                     }
                 )
+                .id(field.selectorID)
                 .padding(.horizontal, margin)
 
             case .moment(let moment)?:
@@ -425,7 +462,7 @@ struct RoomFieldView: View {
                 .onChange(of: field.focused, initial: true, revealIfFocused)
 
             case .choice(let choice)?:
-                RoomChoiceBlock(choice: choice, callbacks: callbacks)
+                RoomChoiceBlock(choice: choice, callbacks: callbacks, buttonFrame: buttonFrame)
                     .id(field.selectorID)
                     .onChange(of: field.focused, initial: true, revealIfFocused)
                 fieldHint
@@ -444,9 +481,10 @@ struct RoomFieldView: View {
                     }
                     .padding(.horizontal, margin)
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                    .modifier(buttonFrame)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KitRowPress())
                 .accessibilityAddTraits(.isButton)
                 .accessibilityIdentifier(field.selectorID)
 
@@ -500,7 +538,8 @@ struct RoomFieldView: View {
             display: display.isEmpty ? field.hint : display,
             clearSelectorID: clear,
             error: field.error,
-            onTap: callbacks.tap
+            onTap: callbacks.tap,
+            buttonFrame: buttonFrame
         )
         .padding(.horizontal, margin)
     }
@@ -767,6 +806,7 @@ private struct RoomPickField: View {
     let clearSelectorID: String
     let error: String
     let onTap: (String) -> Void
+    let buttonFrame: RoomFieldFrame
 
     @Environment(\.roomCardField) private var inCard
     @Environment(\.roomStacked) private var stacked
@@ -810,9 +850,10 @@ private struct RoomPickField: View {
                 CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
             }
             .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+            .modifier(buttonFrame)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KitRowPress())
         .accessibilityIdentifier(selectorID)
     }
 

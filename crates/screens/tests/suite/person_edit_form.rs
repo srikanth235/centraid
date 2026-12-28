@@ -71,6 +71,76 @@ fn editing_a_person_saves_only_on_save_and_asks_before_discarding() {
 }
 
 #[test]
+fn more_details_keeps_each_text_field_in_place_while_typing() {
+    use super::room_support::{change_flag, change_text_seq, first};
+    use centraid_api_proto::core_v1 as wire;
+
+    fn fields(page: &wire::RoomShown) -> Vec<&str> {
+        let Some(wire::room::State::Ready(ready)) = &page.room.as_ref().expect("room").state else {
+            panic!("person form not ready");
+        };
+        ready
+            .blocks
+            .iter()
+            .find_map(|block| match &block.kind {
+                Some(wire::room_block::Kind::Form(form)) => Some(form),
+                _ => None,
+            })
+            .expect("a person form")
+            .fields
+            .iter()
+            .map(|field| field.selector_id.as_str())
+            .collect()
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "person-field-order");
+    let id = open(&handle, "people/new").instance;
+    let expanded = first(change_flag(&handle, id, "field/more", true));
+    for (selector, value) in [
+        ("field/org", "Kite Works"),
+        ("field/role", "Pilot"),
+        ("field/nickname", "Jo"),
+        ("field/met", "Fair"),
+    ] {
+        for (seq, text) in [(1, &value[..1]), (2, value)] {
+            let changed = first(change_text_seq(&handle, id, selector, seq, text));
+            assert_eq!(fields(&changed), fields(&expanded), "{selector}: {text}");
+        }
+    }
+    let collapsed = first(change_flag(&handle, id, "field/more", false));
+    let lead = [
+        "field/name",
+        "field/role",
+        "field/org",
+        "field/nickname",
+        "field/met",
+    ];
+    assert!(fields(&collapsed).starts_with(&lead));
+    let reopened = first(change_flag(&handle, id, "field/more", true));
+    assert!(fields(&reopened).starts_with(&lead));
+
+    let contact = command(
+        &handle,
+        "person.add",
+        json!({"title": "Jo", "org": "Kite Works", "department": "Testing"}),
+        "expanded-edit",
+    );
+    let person = contact["id"].as_str().expect("contact id");
+    let edit = open(&handle, &format!("person/{person}/edit"));
+    assert!(fields(&edit).starts_with(&["field/name", "field/org"]));
+    assert!(fields(&edit).contains(&"field/department"));
+    let changed = first(change_text_seq(
+        &handle,
+        edit.instance,
+        "field/role",
+        1,
+        "Pilot",
+    ));
+    assert_eq!(fields(&changed), fields(&edit));
+}
+
+#[test]
 fn people_pickers_page_everyone_and_tick_every_existing_member() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "person-pickers");

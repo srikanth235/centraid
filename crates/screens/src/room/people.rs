@@ -3432,6 +3432,7 @@ impl RoomScreen for PersonForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let first_build = !self.initialized;
         self.load_initial(b);
         let title = if self.editing.is_some() {
             words::edit_person_title(EN)
@@ -3460,13 +3461,15 @@ impl RoomScreen for PersonForm {
             name_field = name_field.error(&self.name_error);
         }
 
-        for name in TOP_FIELDS {
-            if b.ui
-                .fields
-                .get(name)
-                .is_some_and(|f| !f.value().trim().is_empty())
-            {
-                self.top.insert(name.to_owned());
+        if first_build || !self.more {
+            for name in TOP_FIELDS {
+                if b.ui
+                    .fields
+                    .get(name)
+                    .is_some_and(|f| !f.value().trim().is_empty())
+                {
+                    self.top.insert(name.to_owned());
+                }
             }
         }
         let text = |b: &mut Build<'_>, name: &str, label: String, max: usize| {
