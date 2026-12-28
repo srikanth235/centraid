@@ -2008,12 +2008,13 @@ private struct RoomMenuCard: View {
     @Environment(\.blockInCard) private var blockInCard
 
     var body: some View {
-        let menu = RoomChoiceBlock(choice: choice, callbacks: callbacks).environment(\.roomCardField, true)
+        let inset: CGFloat = blockInCard || choice.hasMark ? 14 : 16
+        let menu = RoomChoiceBlock(choice: choice, callbacks: callbacks, buttonFrame: RoomFieldFrame(horizontal: inset))
+            .environment(\.roomCardField, true)
         if blockInCard {
-            menu.padding(.horizontal, 14)
+            menu
         } else {
             menu
-                .padding(.horizontal, choice.hasMark ? 14 : 16)
                 .kitCard()
                 .padding(.horizontal, CentraidGeometry.pageMargin)
         }
@@ -2025,6 +2026,7 @@ struct RoomChoiceBlock: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let choice: Centraid_Core_V1_RoomChoice
     let callbacks: RoomCallbacks
+    var buttonFrame = RoomFieldFrame()
 
     @Environment(\.appAccent) private var accent
     @Environment(\.roomCardField) private var inCard
@@ -2102,9 +2104,10 @@ struct RoomChoiceBlock: View {
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
                     .background(inCard ? Color.clear : Surface.card, in: Surface.cardShape)
                     .padding(.horizontal, inCard ? 0 : 16)
+                    .modifier(buttonFrame)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KitRowPress())
                 .accessibilityLabel([choice.label, current].filter { !$0.isEmpty }.joined(separator: ", "))
                 .accessibilityIdentifier(choice.selectorID)
 

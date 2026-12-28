@@ -41,25 +41,52 @@ final class MenuInCardTests: XCTestCase {
         XCTAssertEqual(calls, ["docs/attachments"])
     }
 
+    private var callbacks: RoomCallbacks {
+        RoomCallbacks(
+            tap: { _ in }, send: { _, _, _ in }, change: { _, _, _ in }, canvas: { _ in },
+            photoPaths: nil, photoTilePaths: nil, videoSource: nil, documentFile: nil, photoScope: ""
+        )
+    }
+
+    private func assertCardWidth(_ ids: [String], in content: some View) throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 400))
+        window.rootViewController = UIHostingController(rootView: content)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        for id in ids {
+            let frame = try XCTUnwrap(AccessibilityTree.element(id, in: window), id).accessibilityFrame
+            XCTAssertEqual(frame.minX, CentraidGeometry.pageMargin, accuracy: 0.5, id)
+            XCTAssertEqual(frame.maxX, window.bounds.width - CentraidGeometry.pageMargin, accuracy: 0.5, id)
+        }
+    }
+
     func testAMenuInACardStartsAndEndsWhereItsRowsDo() throws {
         let section = Centraid_Core_V1_RoomSection.with { section in
             section.heading = "File"
             section.style = .card
             section.blocks = [menu("csv/account", "Into"), menu("csv/date", "Date")]
         }
-        let callbacks = RoomCallbacks(
-            tap: { _ in }, send: { _, _, _ in }, change: { _, _, _ in }, canvas: { _ in },
-            photoPaths: nil, photoTilePaths: nil, videoSource: nil, documentFile: nil, photoScope: ""
-        )
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 400))
-        window.rootViewController = UIHostingController(rootView: RoomSectionBlock(section: section, callbacks: callbacks))
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        window.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        let account = try XCTUnwrap(AccessibilityTree.element("csv/account", in: window)).accessibilityFrame
-        XCTAssertEqual(account.minX, CentraidGeometry.pageMargin + 14, accuracy: 0.5)
-        XCTAssertEqual(account.maxX, 402 - CentraidGeometry.pageMargin - 14, accuracy: 0.5)
+        try assertCardWidth(["csv/account", "csv/date"], in: RoomSectionBlock(section: section, callbacks: callbacks))
+    }
+
+    func testSingleActionFieldsIncludeTheCardInsetsWithAndWithoutAnIcon() throws {
+        let ids = ["field/list", "field/more", "field/category", "field/file"]
+        var form = Centraid_Core_V1_RoomForm()
+        form.fields = ids.map { name in
+            .with { field in
+                field.selectorID = name
+                field.label = name
+            }
+        }
+        form.fields[0].choice = menu(ids[0], "List").choice
+        form.fields[1].toggle.disclosure = true
+        form.fields[2].item.display = "Travel"
+        form.fields[3].file.display = "Receipt"
+        try assertCardWidth(ids, in: RoomFormBlock(form: form, callbacks: callbacks))
+        for i in form.fields.indices { form.fields[i].icon.icon = "Calendar" }
+        try assertCardWidth(ids, in: RoomFormBlock(form: form, callbacks: callbacks))
     }
 
     func testAMenuInACardIsPartedFromTheNextRowAndASegmentedChoiceIsNot() {

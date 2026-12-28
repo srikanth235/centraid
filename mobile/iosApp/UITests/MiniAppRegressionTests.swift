@@ -394,7 +394,12 @@ final class MiniAppRegressionTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         let original = row.label
         let frame = row.frame
-        row.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
+        let card = app.buttons["row/apps"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertEqual(frame.minX, card.frame.minX, accuracy: 1)
+        XCTAssertEqual(frame.maxX, card.frame.maxX, accuracy: 1)
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: card.frame.minX + 2, dy: frame.midY)).tap()
         let option = app.buttons["minute"].firstMatch
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         if UIView.userInterfaceLayoutDirection(for: .unspecified) == .rightToLeft {
@@ -426,6 +431,64 @@ final class MiniAppRegressionTests: XCTestCase {
         menu.tap()
         filter.tap()
         XCTAssertTrue(app.el("filter/sheet").waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testPersonCardInsetsOpenTheChoiceAndDisclosureSeparately() {
+        continueAfterFailure = false
+        launch()
+        open("people")
+        app.buttons["key/add"].firstMatch.tap()
+        let menu = app.buttons["field/cadence_every/choice"].firstMatch
+        let more = app.buttons["field/more"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        let cancel = app.buttons["form/cancel"].firstMatch.frame
+        let save = app.buttons["form/save"].firstMatch.frame
+        let left = min(cancel.minX, save.minX)
+        let right = max(cancel.maxX, save.maxX)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: left + 2, dy: menu.frame.midY)).tap()
+        let current = app.buttons["never"].firstMatch
+        XCTAssertTrue(current.waitForExistence(timeout: 5))
+        current.tap()
+        XCTAssertTrue(current.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.el("field/org").exists)
+        origin.withOffset(CGVector(dx: right - 2, dy: more.frame.midY)).tap()
+        XCTAssertTrue(app.el("field/org").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["form/save"].firstMatch.isEnabled)
+        app.buttons["form/cancel"].firstMatch.tap()
+    }
+
+    @MainActor func testTypingAnOrganizationLeavesTheNextPersonFieldsUntouched() {
+        continueAfterFailure = false
+        launch()
+        open("people")
+        add()
+        let more = app.buttons["field/more"].firstMatch
+        more.tap()
+        let organization = app.textFields["field/org"].firstMatch
+        let role = app.textFields["field/role"].firstMatch
+        let department = app.textFields["field/department"].firstMatch
+        XCTAssertTrue(organization.waitForExistence(timeout: 5))
+        let originalRole = role.value as? String
+        let originalDepartment = department.value as? String
+        organization.tap()
+        app.typeText("K")
+        XCTAssertEqual(organization.value as? String, "K")
+        XCTAssertGreaterThan(organization.frame.minY, more.frame.maxY)
+        app.typeText("ite Works")
+        XCTAssertEqual(organization.value as? String, "Kite Works")
+        XCTAssertEqual(role.value as? String, originalRole)
+        XCTAssertEqual(department.value as? String, originalDepartment)
+        more.tap()
+        XCTAssertTrue(waitFor { organization.frame.maxY < more.frame.minY })
+        XCTAssertEqual(organization.value as? String, "Kite Works")
+        more.tap()
+        XCTAssertTrue(role.waitForExistence(timeout: 5))
+        XCTAssertEqual(role.value as? String, originalRole)
+        XCTAssertEqual(department.value as? String, originalDepartment)
+        app.buttons["form/cancel"].firstMatch.tap()
+        app.buttons["confirm/yes"].firstMatch.tap()
     }
 
     @MainActor func testMoneyTransactionSurvivesRelaunch() {
