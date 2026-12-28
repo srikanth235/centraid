@@ -1471,6 +1471,13 @@ fn a_terminal_restore_attempt_keeps_unavailable_bytes_unconfirmed() {
             .expect("finished attempt")
             .is_empty()
     );
+    assert!(
+        state
+            .originals_not_back(&[hash])
+            .expect("still coming")
+            .is_empty(),
+        "an unavailable original is not on its way"
+    );
     let row = state.blob_row(&hash).expect("row").expect("retained debt");
     assert_eq!(row.source_kind, 2);
     assert!(!row.gateway_confirmed);

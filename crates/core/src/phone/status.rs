@@ -105,8 +105,8 @@ pub(crate) fn restore_progress(
     progress_of(plane, &*plane.state()?, Some(bytes), library_unread)
 }
 
-pub(super) fn needs_space(plane: &Plane, bytes: &ByteStore, next: &BlobRow) -> bool {
-    let Some(free) = plane.available_bytes(bytes.root()) else {
+pub(super) fn needs_space(free: Option<u64>, bytes: &ByteStore, next: &BlobRow) -> bool {
+    let Some(free) = free else {
         return false;
     };
     if next.size <= free {
@@ -131,7 +131,8 @@ fn progress_of(
     };
     let counts = counts_of(state, library_unread)?;
     Ok(Some(wire::RestoreProgress {
-        needs_space: bytes.is_some_and(|store| needs_space(plane, store, next)),
+        needs_space: bytes
+            .is_some_and(|store| needs_space(plane.available_bytes(store.root()), store, next)),
         previews_total: counts.tiers[0].total,
         previews_back: counts.tiers[0].local_count,
         originals_total: counts.tiers[1].total.saturating_add(counts.tiers[2].total),

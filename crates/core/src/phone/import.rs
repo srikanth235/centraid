@@ -126,12 +126,12 @@ impl HandleState {
                     *original.hash.as_bytes(),
                 ))
                 .unwrap_or(false)
-        }) || self
-            .plane()
-            .state()?
-            .local(&original.hash)
-            .map_err(plane_error)?
-            .is_some();
+        }) || centraid_blobs::ContentBytes::library_reference(
+            &*self.plane().state()?,
+            &original.hash,
+        )
+        .map_err(plane_error)?
+        .is_some();
         let mut held = self.tiers_held(self.with_vault(|vault| Ok(vault.derivatives_of(&hash)?))?);
         {
             let imports = self.imports();

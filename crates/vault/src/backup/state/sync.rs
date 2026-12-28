@@ -307,6 +307,10 @@ fn refresh_source(connection: &Connection, hash: &PlaintextHash) -> Result<()> {
 }
 
 fn clear_store_ingest(connection: &Connection, hash: &PlaintextHash) -> Result<()> {
+    connection.execute(
+        "DELETE FROM local_bytes WHERE hash=?1 AND source='store'",
+        [hash.as_bytes().as_slice()],
+    )?;
     let source = format!("store:{hash}");
     for table in ["partial_ingest", "native_pause", "ingest_pending_name"] {
         connection.execute(
@@ -381,6 +385,14 @@ impl DeviceState {
     }
 
     pub fn apply_backup_delta(&self, delta: &CommitBackupDelta) -> Result<()> {
+        self.apply_backup_delta_with_store(delta, None)
+    }
+
+    pub(crate) fn apply_backup_delta_with_store(
+        &self,
+        delta: &CommitBackupDelta,
+        store: Option<&(dyn crate::bytes::BlobStore + Send + Sync)>,
+    ) -> Result<()> {
         let tx = self.connection.unchecked_transaction()?;
         let applied: i64 = tx.query_row(
             "SELECT applied_vault_writes FROM sync_meta WHERE id=1",
@@ -430,6 +442,12 @@ impl DeviceState {
             )?;
         }
         for (hash, _) in &delta.blobs_added {
+            if store.is_some_and(|store| store.has(&hash.to_hex()).unwrap_or(false)) {
+                tx.execute(
+                    "INSERT INTO local_bytes(hash,source) VALUES(?1,'store') ON CONFLICT DO NOTHING",
+                    [hash.as_bytes().as_slice()],
+                )?;
+            }
             refresh_source(&tx, hash)?;
         }
         for hash in &delta.refreshed_hashes {
@@ -631,7 +649,7 @@ impl DeviceState {
 
     pub fn originals_not_back(&self, hashes: &[PlaintextHash]) -> Result<Vec<PlaintextHash>> {
         let mut statement = self.connection.prepare(
-            "SELECT 1 FROM blob_state WHERE hash=?1 AND tier>0 AND must_backup=1 AND source_kind=2 AND NOT (gateway_confirmed=0 AND wait_reason=5)",
+            "SELECT 1 FROM blob_state WHERE hash=?1 AND tier>0 AND must_backup=1 AND source_kind=2 AND restore_pending=1 AND NOT (gateway_confirmed=0 AND wait_reason=5)",
         )?;
         let mut seen = BTreeSet::new();
         let mut out = Vec::new();

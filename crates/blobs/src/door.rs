@@ -84,6 +84,25 @@ impl ContentBytes {
         self.ledger.as_ref()
     }
 
+    /// Called after the file lookup misses. A store receipt can outlive the file,
+    /// and an import may already have library references before a command claims it.
+    ///
+    /// # Errors
+    /// Returns the ledger error if the source or library references cannot be read.
+    pub fn library_reference(
+        ledger: &DeviceState,
+        hash: &PlaintextHash,
+    ) -> centraid_vault::backup::Result<Option<String>> {
+        if let Some(row) = ledger.blob_row(hash)? {
+            return Ok(row.os_locator);
+        }
+        Ok(ledger
+            .local_all(hash)?
+            .into_iter()
+            .find(|row| row.source == LocalSource::Os)
+            .and_then(|row| row.os_ref))
+    }
+
     /// The trait speaks hex; this crate speaks [`ContentHash`]. A value that is
     /// not 64 lowercase hex is the trait's own `InvalidId` and never a lookup.
     fn parse(id: &str) -> Result<ContentHash> {
@@ -178,18 +197,11 @@ impl BlobStore for ContentBytes {
         };
         let hash = PlaintextHash::from_bytes(*Self::parse(id)?.as_bytes());
         let ledger = ledger.lock().unwrap_or_else(PoisonError::into_inner);
-        let local = ledger.local(&hash).map_err(|error| BlobError::Io {
+        let reference = Self::library_reference(&ledger, &hash).map_err(|error| BlobError::Io {
             path: ledger.path().to_path_buf(),
             source: std::io::Error::other(error.to_string()),
         })?;
-        Ok(match local {
-            Some(row) if row.source == LocalSource::Os => {
-                row.os_ref.map_or(Located::Nowhere, Located::OsLibrary)
-            }
-            // A STORE ROW WITH NO FILE is bytes that left the store — evicted,
-            // or never written — and the file is the truth, not the row.
-            Some(_) | None => Located::Nowhere,
-        })
+        Ok(reference.map_or(Located::Nowhere, Located::OsLibrary))
     }
 }
 

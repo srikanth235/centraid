@@ -645,7 +645,8 @@ impl Vault {
                 // The index file is written from what the commit queued. The hook is off, so
                 // none of it is a screen's change, and it never fails a commit that is durable.
                 if let Ok(state) = self.ledgers.take()
-                    && let Err(error) = state.apply_backup_delta(&backup_delta)
+                    && let Err(error) =
+                        state.apply_backup_delta_with_store(&backup_delta, self.blobs())
                 {
                     tracing::warn!(%error,"backup ledger will reconcile");
                 }

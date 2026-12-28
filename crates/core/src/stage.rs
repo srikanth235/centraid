@@ -752,9 +752,9 @@ impl Staging {
     /// Open a session.
     ///
     /// # Errors
-    /// [`CoreError::InvalidRequest`] for a `begin` that contradicts itself or
-    /// a fifth open session; [`CoreError::Unavailable`] for owned bytes on a
-    /// core with no content store.
+    /// [`CoreError::InvalidRequest`] for an inconsistent request or too many sessions.
+    /// [`CoreError::Unavailable`] for owned bytes without a content store.
+    /// [`CoreError::Vault`] if opening the staging file fails, including a full disk.
     pub fn begin(&self, begin: &wire::StageBegin, doors: Doors) -> Result<wire::StageBegun> {
         self.begin_at(begin, doors, Instant::now())
     }
@@ -858,9 +858,7 @@ impl Staging {
                 .write(true)
                 .create_new(true)
                 .open(&path)
-                .map_err(|error| CoreError::Unavailable {
-                    reason: format!("the original could not be staged: {error}"),
-                })?;
+                .map_err(stage_io_error)?;
             Holding::ExportArchive {
                 file: ExportTemp {
                     file: Some(file),
@@ -879,9 +877,7 @@ impl Staging {
                 reason: "this core has no content store, so it cannot keep staged bytes".to_owned(),
             })?;
             Holding::Owned {
-                writer: Box::new(store.writer().map_err(|error| CoreError::Unavailable {
-                    reason: format!("the content store would not take a write: {error}"),
-                })?),
+                writer: Box::new(store.writer().map_err(stage_store_error)?),
                 derivative: source.derivative,
             }
         };
@@ -916,10 +912,10 @@ impl Staging {
     /// Take one chunk.
     ///
     /// # Errors
-    /// [`CoreError::InvalidRequest`] for an unknown session, a chunk out of
-    /// order or over the ceiling, or bytes past the declared size;
-    /// [`CoreError::Unavailable`] when the store will not take them. A session
-    /// that refused a write is closed.
+    /// [`CoreError::InvalidRequest`] for an unknown session, an out-of-order or
+    /// oversized chunk, or bytes past the declared size. A local write failure
+    /// returns [`CoreError::Vault`] and preserves the disk-full error.
+    /// A refused write closes the session.
     pub fn chunk(&self, staging_id: &str, seq: u64, payload: &[u8]) -> Result<wire::StageChunked> {
         let mut sessions = self.lock_sessions()?;
         let answer = {
@@ -980,13 +976,7 @@ impl Staging {
             )));
         }
         let written = match &mut session.holding {
-            Holding::Owned { writer, .. } => {
-                writer
-                    .write(payload)
-                    .map_err(|error| CoreError::Unavailable {
-                        reason: format!("the content store would not take the bytes: {error}"),
-                    })
-            }
+            Holding::Owned { writer, .. } => writer.write(payload).map_err(stage_store_error),
             Holding::Library { reading, .. } => match reading {
                 Reading::Hashed(hasher) => {
                     hasher.update(payload);
@@ -1010,11 +1000,7 @@ impl Staging {
                 let output = file.file.as_mut().ok_or_else(|| CoreError::Unavailable {
                     reason: "the staged export original is already closed".to_owned(),
                 })?;
-                output
-                    .write_all(payload)
-                    .map_err(|error| CoreError::Unavailable {
-                        reason: format!("the export original could not be staged: {error}"),
-                    })?;
+                output.write_all(payload).map_err(stage_io_error)?;
                 hasher.update(payload);
                 Ok(())
             }
@@ -1063,8 +1049,8 @@ impl Staging {
     /// failed must not leave bytes behind for a second attempt to append to.
     ///
     /// # Errors
-    /// [`CoreError::InvalidRequest`] for an unknown session or a short one;
-    /// [`CoreError::Unavailable`] when the store will not keep the bytes.
+    /// [`CoreError::InvalidRequest`] for an unknown session or a short one.
+    /// [`CoreError::Vault`] if finishing the file fails, including a full disk.
     pub fn end(&self, staging_id: &str) -> Result<Staged> {
         let session = self
             .lock_sessions()?
@@ -1086,9 +1072,7 @@ impl Staging {
         }
         Ok(match session.holding {
             Holding::Owned { writer, derivative } => Staged::Owned {
-                stored: (*writer).finish().map_err(|error| CoreError::Unavailable {
-                    reason: format!("the staged bytes could not be kept: {error}"),
-                })?,
+                stored: (*writer).finish().map_err(stage_store_error)?,
                 media_type: session.media_type,
                 derivative,
             },
@@ -1155,12 +1139,8 @@ impl Staging {
                 ..
             } => {
                 if let Some(output) = file.file.as_mut() {
-                    output.flush().map_err(|error| CoreError::Unavailable {
-                        reason: format!("the export original could not be closed: {error}"),
-                    })?;
-                    output.sync_all().map_err(|error| CoreError::Unavailable {
-                        reason: format!("the export original could not be closed: {error}"),
-                    })?;
+                    output.flush().map_err(stage_io_error)?;
+                    output.sync_all().map_err(stage_io_error)?;
                 }
                 file.file.take();
                 file.keep = true;
@@ -1189,6 +1169,19 @@ impl Staging {
     }
 }
 
+fn stage_store_error(error: centraid_blobs::StoreError) -> CoreError {
+    match error {
+        centraid_blobs::StoreError::Io { source, .. } => stage_io_error(source),
+        other => CoreError::Invariant {
+            context: format!("staging content: {other}"),
+        },
+    }
+}
+
+fn stage_io_error(error: std::io::Error) -> CoreError {
+    centraid_vault::VaultError::from(error).into()
+}
+
 fn unknown_session(staging_id: &str) -> CoreError {
     invalid(format!("`{staging_id}` is not an open staging session"))
 }
@@ -1203,6 +1196,20 @@ fn poisoned() -> CoreError {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn a_full_content_store_and_export_volume_ask_for_space() {
+        let full = || std::io::Error::from(std::io::ErrorKind::StorageFull);
+        let owned = stage_store_error(centraid_blobs::StoreError::Io {
+            path: PathBuf::from("vault.bytes"),
+            source: full(),
+        });
+        for error in [owned, stage_io_error(full())] {
+            assert_eq!(error.code(), wire::ErrorCode::DiskFull);
+        }
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert_ne!(stage_io_error(denied).code(), wire::ErrorCode::DiskFull);
+    }
 
     fn payload(size: usize) -> Vec<u8> {
         // Not zeroes: a digest over a run of zeroes would pass an assembler

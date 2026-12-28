@@ -182,9 +182,14 @@ fn an_old_phone_learns_it_moved_at_its_first_contact() {
     assert_eq!(again.code(), wire::ErrorCode::VaultMoved, "{again}");
 }
 
+fn block_swap_journal(shelf: &std::path::Path) -> PathBuf {
+    let path = shelf.join(keys().home_name()).join("vault.db.swap.tmp");
+    std::fs::create_dir_all(&path).expect("a directory where the swap must write a file");
+    path
+}
+
 /// **A CLAIM THAT LANDED AND AN INSTALL THAT FAILED IS SAID AS BOTH, AND THE NEXT RESTORE FINISHES
-/// IT** (`RestoreUnfinished`, `.agents/skills/backup/harness.md`). The debug-only marker file in the
-/// shelf fails the install on the phone's own disk; the claim on the gateway is real.
+/// IT** (`RestoreUnfinished`, `.agents/skills/backup/harness.md`).
 #[test]
 fn a_claim_that_landed_with_the_install_refused_is_unfinished_and_a_second_restore_finishes_it() {
     let _guard = backup_memory_lock();
@@ -195,20 +200,49 @@ fn a_claim_that_landed_with_the_install_refused_is_unfinished_and_a_second_resto
     note(&old, "Before", "written before the move");
     drain(&old, at_home());
     let new_dir = tempfile::tempdir().expect("a directory");
-    let marker = new_dir.path().join("centraid-dev-restore-adopt-fail");
-    std::fs::write(&marker, b"").expect("the marker is written");
+    let blocked = block_swap_journal(new_dir.path());
 
     let unfinished = restore(new_dir.path(), &gateway);
     assert!(unfinished.vaults.is_empty(), "{unfinished:?}");
     assert_eq!(unfinished.unclaimed.len(), 1, "{unfinished:?}");
     assert!(unfinished.unclaimed[0].claimed, "{unfinished:?}");
+    assert!(
+        unfinished.unclaimed[0].reason.contains("vault.db.swap.tmp"),
+        "{unfinished:?}"
+    );
     assert_eq!(gateway.writer(&vault_id()).0, 2, "the claim landed");
     assert!(published_vaults(new_dir.path()).is_empty());
 
-    std::fs::remove_file(&marker).expect("the marker goes");
+    std::fs::remove_dir(blocked).expect("unblock the journal");
     let finished = restore(new_dir.path(), &gateway);
     assert_eq!(finished.vaults.len(), 1, "{finished:?}");
     assert!(finished.unclaimed.is_empty(), "{finished:?}");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_development_marker_refuses_the_install_only_after_the_claim() {
+    let _guard = backup_memory_lock();
+    let gateway = gateway();
+    let source = tempfile::tempdir().expect("a directory");
+    let old = phone(source.path());
+    pair(&old, &gateway);
+    drain(&old, at_home());
+    let shelf = tempfile::tempdir().expect("a directory");
+    let marker = shelf.path().join("centraid-dev-restore-adopt-fail");
+    std::fs::write(&marker, b"").expect("the marker is written");
+    let refused = restore(shelf.path(), &gateway);
+    assert!(refused.vaults.is_empty(), "{refused:?}");
+    assert_eq!(refused.unclaimed.len(), 1, "{refused:?}");
+    assert!(refused.unclaimed[0].claimed, "{refused:?}");
+    assert!(
+        refused.unclaimed[0]
+            .reason
+            .contains("installing the restored vault"),
+        "{refused:?}"
+    );
+    std::fs::remove_file(marker).expect("the marker goes");
+    assert_eq!(restore(shelf.path(), &gateway).vaults.len(), 1);
 }
 
 fn published_vaults(dir: &std::path::Path) -> Vec<String> {
@@ -1120,6 +1154,210 @@ fn restore_state(phone: &centraid_core::Handle, hash: &str) -> wire::RestoreStat
         panic!("a restore state answers");
     };
     state
+}
+
+#[test]
+fn a_missing_store_file_still_opens_from_the_library() {
+    use centraid_media::sealed::PlaintextHash;
+    use centraid_vault::backup::state::{LocalBytes, LocalSource};
+    use centraid_vault::bytes::{BlobStore, Located};
+
+    let dir = tempfile::tempdir().expect("phone");
+    let phone = phone(dir.path());
+    let data = bytes_of("one photograph, two sources", 4096);
+    let staged = stage(&phone, owned("image/jpeg", &data), &data);
+    add_asset(&phone, &staged, "photo");
+    let store = phone.bytes().expect("store");
+    let hash = PlaintextHash::of(&data);
+    let id = &staged.content_hash;
+    let ledger = state(phone.path());
+    let fetch = || {
+        let wire::response::Kind::FetchOriginal(answer) = ask(
+            &phone,
+            wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+                content_hash: hash.as_bytes().to_vec(),
+            }),
+        ) else {
+            panic!("an original answers");
+        };
+        answer
+    };
+    for reference in ["first", "second"] {
+        ledger
+            .put_local(&LocalBytes {
+                hash,
+                source: LocalSource::Os,
+                os_ref: Some(reference.to_owned()),
+                edited: false,
+            })
+            .expect("library reference");
+    }
+    let path = store.path_of(id).expect("lookup").expect("file");
+    assert_eq!(
+        store.locate(id).expect("location"),
+        Located::Store(path.clone())
+    );
+    assert_eq!(PathBuf::from(fetch().path), path);
+    std::fs::remove_file(path).expect("the store copy goes");
+    for reference in ["second", "first"] {
+        assert_eq!(
+            store.locate(id).expect("location"),
+            Located::OsLibrary(reference.to_owned())
+        );
+        let held = fetch();
+        assert_eq!(held.outcome, wire::FetchOutcome::AlreadyHeld as i32);
+        assert!(held.path.is_empty());
+        assert!(
+            ledger
+                .forget_local_ref(&hash, LocalSource::Os, Some(reference))
+                .expect("release")
+        );
+    }
+    assert_eq!(store.locate(id).expect("location"), Located::Nowhere);
+    assert_eq!(fetch().outcome, wire::FetchOutcome::NotInBackup as i32);
+    let imported = stage(&phone, library("image/jpeg", "new", &data, false), &data);
+    assert!(!imported.already_held);
+}
+
+#[test]
+fn a_ledger_read_error_is_not_a_missing_original() {
+    use centraid_media::sealed::PlaintextHash;
+    use centraid_vault::bytes::{BlobError, BlobStore, Located};
+
+    let dir = tempfile::tempdir().expect("phone");
+    let phone = phone(dir.path());
+    let store = phone.bytes().expect("store");
+    let fetch = |content_hash| {
+        try_ask(
+            &phone,
+            wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest { content_hash }),
+        )
+    };
+    assert!(matches!(store.locate("bad"), Err(BlobError::InvalidId(_))));
+    assert_eq!(
+        fetch(vec![0; 31]).expect_err("invalid hash").code(),
+        wire::ErrorCode::InvalidRequest
+    );
+
+    let data = bytes_of("no longer in the store", 2048);
+    let photo = stage(&phone, owned("image/jpeg", &data), &data);
+    add_asset(&phone, &photo, "photo");
+    let hash = PlaintextHash::of(&data);
+    let id = hash.to_hex();
+    assert!(store.remove(&id).expect("evict the store copy"));
+    assert_eq!(store.locate(&id).expect("lookup"), Located::Nowhere);
+    let ledger = state(phone.path());
+    let db = rusqlite::Connection::open(ledger.path()).expect("ledger");
+    db.execute_batch("ALTER TABLE blob_state RENAME TO blocked_blob_state")
+        .expect("interrupt the lookup");
+    assert!(matches!(store.locate(&id), Err(BlobError::Io { .. })));
+    let error = fetch(hash.as_bytes().to_vec()).expect_err("the ledger could not be read");
+    assert_eq!(error.code(), wire::ErrorCode::Internal, "{error}");
+    db.execute_batch("ALTER TABLE blocked_blob_state RENAME TO blob_state")
+        .expect("repair the ledger");
+    assert_eq!(store.locate(&id).expect("lookup"), Located::Nowhere);
+    let wire::response::Kind::FetchOriginal(answer) =
+        fetch(hash.as_bytes().to_vec()).expect("fetch")
+    else {
+        panic!("an original answers");
+    };
+    assert_eq!(answer.outcome, wire::FetchOutcome::NotInBackup as i32);
+}
+
+#[test]
+fn a_new_photo_during_a_restore_is_not_an_original_still_owed() {
+    let home = gateway();
+    let first = tempfile::tempdir().expect("first phone");
+    let old = phone(first.path());
+    pair(&old, &home);
+    let old_data = bytes_of("original", 8_000);
+    let pending = stage(&old, owned("image/jpeg", &old_data), &old_data);
+    add_asset(&old, &pending, "photo");
+    drain(&old, at_home());
+    old.close();
+
+    let fresh = tempfile::tempdir().expect("replacement phone");
+    let path = PathBuf::from(&restore(fresh.path(), &home).vaults[0].path);
+    let phone = reopen(&path);
+    let data = bytes_of("local", 4_000);
+    let local = stage(&phone, owned("image/jpeg", &data), &data);
+    add_asset(&phone, &local, "photo");
+    phone.close();
+
+    let phone = reopen(&path);
+    let reply = restore_state(&phone, &local.content_hash);
+    let progress = reply.progress.expect("one original still owed");
+    assert!(reply.not_back.is_empty(), "{progress:?}");
+    assert_eq!((progress.originals_total, progress.originals_back), (2, 1));
+    assert_eq!(
+        restore_state(&phone, &pending.content_hash).not_back,
+        [hex::decode(&pending.content_hash).expect("hex")]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn restore_stops_at_the_first_original_that_does_not_fit() {
+    use std::sync::Arc;
+
+    use centraid_vault::bytes::BlobStore;
+    use centraid_vault::clock::{FixedClock, SeededIds};
+
+    let home = gateway();
+    let source = tempfile::tempdir().expect("source phone");
+    let clock = Arc::new(FixedClock::at(1_760_000_000_000));
+    let old = phone_with(source.path(), |config| {
+        config.with_clock(clock.clone(), Arc::new(SeededIds::new("restore-space")))
+    });
+    pair(&old, &home);
+    let older = bytes_of("older", 80_000);
+    let large = stage(&old, owned("image/jpeg", &older), &older);
+    add_asset(&old, &large, "photo");
+    clock.advance_days(1);
+    let newer = bytes_of("newer", 40_000);
+    let small = stage(&old, owned("image/jpeg", &newer), &newer);
+    add_asset(&old, &small, "photo");
+    let preview = bytes_of("thumbnail", 4_000);
+    let thumb = stage(&old, thumb_of(&small, &preview), &preview);
+    drain(&old, at_home());
+    old.close();
+
+    let fresh = tempfile::tempdir().expect("replacement phone");
+    let path = PathBuf::from(&restore(fresh.path(), &home).vaults[0].path);
+    for (free, originals) in [(4_000, 0), (40_000, 1)] {
+        let restored = reopen(&path);
+        restored.pretend_free_bytes(Some(free));
+        let pass = drain(&restored, at_home());
+        let restoring = status(&restored).restoring;
+        assert!(
+            pass.restore_waiting && !pass.restore_more,
+            "free: {free}, progress: {restoring:?}"
+        );
+        let progress = restoring.expect("originals pending");
+        assert!(progress.needs_space);
+        assert_eq!(progress.previews_back, 1);
+        assert_eq!(progress.originals_back, originals);
+        assert!(
+            !restored
+                .bytes()
+                .expect("store")
+                .has(&large.content_hash)
+                .expect("lookup")
+        );
+        restored.close();
+    }
+    let restored = reopen(&path);
+    drain(&restored, at_home());
+    assert!(status(&restored).restoring.is_none());
+    for (item, expected) in [(thumb, preview), (small, newer), (large, older)] {
+        let landed = restored
+            .bytes()
+            .expect("store")
+            .path_of(&item.content_hash)
+            .expect("lookup")
+            .expect("restored");
+        assert_eq!(std::fs::read(landed).expect("bytes"), expected);
+    }
 }
 
 #[cfg(unix)]
@@ -2718,19 +2956,20 @@ fn a_failure_after_the_tap_keeps_the_old_copy_and_restoring_again_asks_again() {
     let (a_path, _b) = frozen_with_unsent(&gateway, a_dir.path(), b_dir.path(), 1);
     let consent = consent_of(&try_restore_replacing(a_dir.path(), &gateway, Vec::new()).unwrap());
     let before = dir_bytes(a_dir.path());
-    let marker = a_dir.path().join("centraid-dev-restore-adopt-fail");
-    std::fs::write(&marker, b"").expect("the marker is written");
+    let blocked = block_swap_journal(a_dir.path());
 
     let failed = try_restore_replacing(a_dir.path(), &gateway, vec![consent]).expect("answers");
     assert!(failed.vaults.is_empty(), "{failed:?}");
     assert!(
-        failed.unclaimed.iter().any(|vault| vault.claimed),
+        failed
+            .unclaimed
+            .iter()
+            .any(|vault| vault.claimed && vault.reason.contains("vault.db.swap.tmp")),
         "{failed:?}"
     );
     assert_eq!(gateway.writer(&vault_id()).0, 4, "the claim landed");
-    std::fs::remove_file(&marker).expect("the marker goes");
-    let mut after = dir_bytes(a_dir.path());
-    after.retain(|(path, _)| !path.ends_with("centraid-dev-restore-adopt-fail"));
+    std::fs::remove_dir(blocked).expect("unblock the journal");
+    let after = dir_bytes(a_dir.path());
     assert_same_files(&before, &after, "after the failure");
     assert!(status(&reopen(&a_path)).frozen, "read-only, as it was");
     assert_eq!(titles(&a_path).len(), 1, "its data is intact");

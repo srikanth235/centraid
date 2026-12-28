@@ -3,7 +3,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_blobs::{ByteStore, ContentHash};
+use centraid_blobs::{ByteStore, ContentBytes, ContentHash};
 use centraid_media::sealed::{self, BackupKeys, Name, PlaintextHash};
 use centraid_vault::backup::content::{MemoryBudget, SEAL_RESERVATION_BYTES};
 use centraid_vault::backup::engine::{BUNDLE_MAX_FRAMES, BUNDLE_TARGET_BYTES};
@@ -171,10 +171,9 @@ pub(crate) fn fetch_original_cancellable(
         return Ok(answer(wire::FetchOutcome::AlreadyHeld, Some(path)));
     }
     let ledger = handle.plane().state()?;
-    if ledger
-        .local(&hash)
+    if ContentBytes::library_reference(&ledger, &hash)
         .map_err(plane_error)?
-        .is_some_and(|local| local.source == LocalSource::Os)
+        .is_some()
     {
         return Ok(answer(wire::FetchOutcome::AlreadyHeld, None));
     }
@@ -230,10 +229,9 @@ fn have_local(state: &DeviceState, bytes: &ByteStore, hash: &PlaintextHash) -> R
         state.put_local(&local_copy(*hash)).map_err(plane_error)?;
         return Ok(true);
     }
-    Ok(state
-        .local(hash)
+    Ok(ContentBytes::library_reference(state, hash)
         .map_err(plane_error)?
-        .is_some_and(|local| local.source == LocalSource::Os))
+        .is_some())
 }
 
 fn local_copy(hash: PlaintextHash) -> LocalBytes {
@@ -454,10 +452,7 @@ pub(crate) fn bring_originals(
             .map_err(plane_error)
     };
     let page = batch(u32::try_from(limit).unwrap_or(500))?;
-    let Some(next) = page.first() else {
-        return Ok(false);
-    };
-    if super::status::needs_space(plane, bytes, next) {
+    if page.is_empty() {
         return Ok(false);
     }
     let Some(gateway) = state.paired_gateway().map_err(plane_error)? else {
@@ -482,7 +477,12 @@ pub(crate) fn bring_originals(
             state.finish_restore_blob(&row.hash).map_err(plane_error)?;
             continue;
         }
+        let free = plane.available_bytes(bytes.root());
+        if super::status::needs_space(free, bytes, row) {
+            return Ok(false);
+        }
         if can_batch(bytes, row)? {
+            let target = free.unwrap_or(u64::MAX).min(BUNDLE_TARGET_BYTES);
             let mut group = vec![row];
             let mut size = row.size;
             while let Some(&next) = remaining.peek() {
@@ -491,7 +491,7 @@ pub(crate) fn bring_originals(
                 }
                 if next.tier != row.tier
                     || group.len() >= BUNDLE_MAX_FRAMES
-                    || next.size > BUNDLE_TARGET_BYTES - size
+                    || next.size > target.saturating_sub(size)
                     || !can_batch(bytes, next)?
                 {
                     break;
