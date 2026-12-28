@@ -239,6 +239,41 @@ fn a_member_rename_is_kept_and_what_the_phone_said_stays_readable() {
 }
 
 #[test]
+fn a_followed_file_takes_new_bytes_but_keeps_its_local_name_after_a_partial_walk() {
+    let w = world("partial_rename");
+    let taxes = folder(&w, "Taxes");
+    let path = "/return.pdf";
+    files(&w, &taxes, true, vec![file(path, "Original.pdf", "first")]);
+    let id = entity_of(&w, path);
+    w.ok(
+        "entity.retitle",
+        json!({ "id": id, "title": "My return.pdf" }),
+    );
+    files(&w, &taxes, false, Vec::new());
+    assert!(!trashed(&w, &id));
+    for bytes in ["second", "third", "third"] {
+        files(&w, &taxes, true, vec![file(path, "Revised.pdf", bytes)]);
+        assert_eq!(entity_of(&w, path), id);
+        assert_eq!(
+            w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&id]),
+            "My return.pdf"
+        );
+        assert_eq!(
+            w.one::<String>("SELECT blob FROM document WHERE id = ?1", &[&id]),
+            hash(bytes)
+        );
+    }
+    w.ok(
+        "follow.take_stated",
+        json!({ "entity": id, "field": "title" }),
+    );
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&id]),
+        "Revised.pdf"
+    );
+}
+
+#[test]
 fn a_file_gone_from_the_phone_goes_to_the_trash_and_comes_back_with_it() {
     let w = world("dpf_gone");
     let taxes = folder(&w, "Taxes");

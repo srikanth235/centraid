@@ -154,6 +154,43 @@ fn a_figure_the_member_overrode_survives_the_next_read_and_clear_gives_the_store
 }
 
 #[test]
+fn an_override_survives_a_disconnect_and_a_second_store_correcting_the_same_day() {
+    let f = Follow::new("totals_reconnect");
+    let phone = origin(&f, "health", "Phone");
+    assert_eq!(
+        write(&f, &phone, &[("steps", 1200.0), ("sleep_min", 400.0)]),
+        Ok(2)
+    );
+    f.ok(
+        "measurement.log",
+        json!({ "day": DAY, "metric": "steps", "value": 1250 }),
+    );
+    f.ok("follow.stop", json!({ "system": "health", "ref": "Phone" }));
+    assert!(write(&f, &phone, &[("steps", 0.0), ("sleep_min", 0.0)]).is_err());
+    assert_eq!(figure(&f), (1250.0, Some(1200.0), Some(phone)));
+    let sleep = || {
+        f.one::<f64>(
+            "SELECT value FROM measurement WHERE metric = 'sleep_min'",
+            &[],
+        )
+    };
+    assert_eq!(sleep(), 400.0);
+
+    let watch = origin(&f, "health", "Watch");
+    for (steps, minutes) in [(1250.0, 410.0), (1300.0, 425.0), (1300.0, 425.0)] {
+        write(&f, &watch, &[("steps", steps), ("sleep_min", minutes)]).expect("watch pass");
+        assert_eq!(figure(&f), (1250.0, Some(steps), Some(watch.clone())));
+        assert_eq!(sleep(), minutes);
+    }
+    assert_eq!(f.count("SELECT COUNT(*) FROM measurement", &[]), 2);
+    f.ok(
+        "measurement.clear",
+        json!({ "day": DAY, "metric": "steps" }),
+    );
+    assert_eq!(figure(&f), (1300.0, Some(1300.0), Some(watch)));
+}
+
+#[test]
 fn a_hand_figure_typed_before_the_store_states_the_day_becomes_an_override() {
     let f = Follow::new("totals_hand_first");
     f.ok(
