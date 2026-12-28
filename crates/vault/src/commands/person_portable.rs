@@ -250,6 +250,11 @@ fn label_of(params: &[String]) -> Option<String> {
 /// Every card in a file's text.
 #[must_use]
 pub fn parse(text: &str) -> Vec<Card> {
+    parse_with_skips(text).0
+}
+
+pub(super) fn parse_with_skips(text: &str) -> (Vec<Card>, usize) {
+    let mut started = 0;
     let mut cards = Vec::new();
     let mut current: Option<Card> = None;
     let mut structured: Option<Vec<String>> = None;
@@ -257,6 +262,7 @@ pub fn parse(text: &str) -> Vec<Card> {
     for line in unfold(text.strip_prefix('\u{feff}').unwrap_or(text)) {
         let upper = line.trim().to_ascii_uppercase();
         if upper == "BEGIN:VCARD" {
+            started += 1;
             current = Some(Card::default());
             structured = None;
             sound = (None, None);
@@ -413,7 +419,8 @@ pub fn parse(text: &str) -> Vec<Card> {
             _ => {}
         }
     }
-    cards
+    let unreadable = started - cards.len();
+    (cards, unreadable)
 }
 
 // ---------------------------------------------------------------------------
@@ -768,9 +775,14 @@ fn csv_field(header: &str) -> Option<&'static str> {
 /// given or family name to make one) is no person.
 #[must_use]
 pub fn csv_parse(text: &str) -> Vec<Card> {
+    csv_parse_with_skips(text).0
+}
+
+pub(super) fn csv_parse_with_skips(text: &str) -> (Vec<Card>, usize) {
+    let mut unreadable = 0;
     let mut rows = csv_rows(text).into_iter();
     let Some(header) = rows.next() else {
-        return Vec::new();
+        return (Vec::new(), 0);
     };
     let columns: Vec<Option<&'static str>> = header.iter().map(|h| csv_field(h)).collect();
     let mut cards = Vec::new();
@@ -887,9 +899,11 @@ pub fn csv_parse(text: &str) -> Vec<Card> {
         card.dates.truncate(MAX_DATES);
         if !card.name.trim().is_empty() {
             cards.push(card);
+        } else if row.iter().any(|cell| !cell.trim().is_empty()) {
+            unreadable += 1;
         }
     }
-    cards
+    (cards, unreadable)
 }
 
 #[cfg(test)]

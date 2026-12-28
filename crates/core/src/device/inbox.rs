@@ -398,15 +398,18 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
             let (command, input) = if route == Route::Vcard {
                 (
                     "person.import_vcf",
-                    json!({ "cards": text, "arrived_via": "vcard", "arrived_label": named }),
+                    json!({ "cards": text, "require_complete": true, "arrived_via": "vcard", "arrived_label": named }),
                 )
             } else {
                 (
                     "person.import_csv",
-                    json!({ "csv": text, "arrived_via": "csv", "arrived_label": named }),
+                    json!({ "csv": text, "require_complete": true, "arrived_via": "csv", "arrived_label": named }),
                 )
             };
             let result = filer.command(command, &input, &key)?;
+            if result["unreadable"].as_u64().is_some_and(|n| n > 0) {
+                return Err(crate::words::share_in_people_unreadable().to_owned());
+            }
             if result["cards"].as_u64() == Some(0)
                 || result["truncated"].as_u64().is_some_and(|n| n > 0)
             {
@@ -437,6 +440,7 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
                 "event.import_ics",
                 &json!({
                     "events": calendar.events,
+                    "require_complete": true,
                     "arrived_via": "ics",
                     "arrived_label": named
                 }),
@@ -603,6 +607,9 @@ pub fn parse_ics_calendar(text: &str) -> IcsCalendar {
 
     for line in unfold_ics(text) {
         if line.eq_ignore_ascii_case("BEGIN:VEVENT") {
+            if in_event {
+                calendar.invalid_event_count += 1;
+            }
             in_event = true;
             in_alarm = false;
             title.clear();

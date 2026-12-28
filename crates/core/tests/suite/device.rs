@@ -767,3 +767,112 @@ fn invalid_contact_files_are_kept_alongside_rejected_events() {
         assert_eq!(dir.join(&item.uuid).join("payload").exists(), i >= 4);
     }
 }
+
+#[test]
+fn partial_contact_files_and_interrupted_events_survive_retry_after_reopen() {
+    use centraid_api_proto::core_v1 as wire;
+    use centraid_domain::apps::entity;
+    use centraid_domain::read::{Args, Reader};
+
+    let temp = tempfile::tempdir().expect("temporary phone");
+    let database = temp.path().join("data/vault.db");
+    let phone = crate::common::phone(&temp.path().join("data"));
+    let inbox = temp.path().join("inbox");
+    const NEIGHBOR: &str = "0192f0a0-0000-7000-8000-000000000004";
+    share(
+        &inbox,
+        NEIGHBOR,
+        "file",
+        "text/vcard",
+        "separate.vcf",
+        0,
+        b"BEGIN:VCARD\r\nFN:Meadow Stand\r\nEND:VCARD\r\n",
+    );
+    let files = [
+        (
+            U1,
+            "text/vcard",
+            "contacts.vcf",
+            concat!(
+                "\u{feff}BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Lake P\r\n lace\r\nEMAIL:lake@sample.invalid\r\nEND:VCARD\r\n",
+                "BEGIN:VCARD\r\nFN:Missing End\r\n",
+            ),
+        ),
+        (
+            U2,
+            "text/csv",
+            "contacts.csv",
+            "Name,Email\nBrook Falls,\n,orphan@sample.invalid\n",
+        ),
+        (
+            U3,
+            "text/calendar",
+            "weekly.ics",
+            concat!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:lost@sample.invalid\r\nSUMMARY:Missing End\r\n",
+                "BEGIN:VEVENT\r\nUID:visit@sample.invalid\r\nSUMMARY:Weekly Visit\r\nDTSTART:20270321T120000Z\r\n",
+                "RRULE:FREQ=WEEKLY;COUNT=3\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            ),
+        ),
+    ];
+    for (id, mime, name, body) in files {
+        share(&inbox, id, "file", mime, name, 1, body.as_bytes());
+    }
+    let check = |handle: &centraid_core::Handle, first: bool| {
+        let response = crate::common::ask(
+            handle,
+            wire::request::Kind::ShareIn(wire::ShareInRequest {
+                inbox_dir: inbox.display().to_string(),
+            }),
+        );
+        let wire::response::Kind::ShareIn(report) = response else {
+            panic!("share report")
+        };
+        assert_eq!(report.items.len(), files.len() + usize::from(first));
+        if first {
+            let item = report
+                .items
+                .iter()
+                .find(|i| i.uuid == NEIGHBOR)
+                .expect("separate file");
+            assert_eq!(item.fate(), wire::ShareInFate::Filed);
+            assert!(!inbox.join(NEIGHBOR).exists());
+        }
+        for (id, _, _, body) in files {
+            let item = report.items.iter().find(|i| i.uuid == id).expect("receipt");
+            assert_eq!(item.fate(), wire::ShareInFate::Kept, "{item:?}");
+            if id != U3 {
+                assert!(item.detail.contains("contacts"), "{item:?}");
+            }
+            assert_eq!(
+                std::fs::read(inbox.join(id).join("payload")).unwrap(),
+                body.as_bytes()
+            );
+        }
+        let reader = Reader::open(handle.path()).expect("inbox vault");
+        let rows = |kind| {
+            reader
+                .run(&entity::BY_KIND_RECENT, &Args::new().text("kind", kind))
+                .unwrap()
+                .rows
+        };
+        assert!(rows("event").is_empty());
+        let people = rows("person");
+        assert!(
+            people
+                .iter()
+                .all(|person| person.title != "Lake Place" && person.title != "Brook Falls")
+        );
+        people
+            .into_iter()
+            .filter(|person| person.title == "Meadow Stand")
+            .map(|person| person.id)
+            .collect::<Vec<_>>()
+    };
+    let ids = check(&phone, true);
+    assert_eq!(ids.len(), 1);
+    drop(phone);
+    let other = crate::common::phone(&temp.path().join("other"));
+    assert!(check(&other, false).is_empty());
+    assert_eq!(check(&crate::common::reopen(&database), false), ids);
+}

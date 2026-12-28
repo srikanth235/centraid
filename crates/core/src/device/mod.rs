@@ -189,7 +189,9 @@ impl crate::handle::HandleState {
                         Fate::Already => (wire::ShareInFate::Already, String::new()),
                         Fate::Kept(why) => (
                             wire::ShareInFate::Kept,
-                            if why == crate::words::share_in_needs_mapping() {
+                            if why == crate::words::share_in_needs_mapping()
+                                || why == crate::words::share_in_people_unreadable()
+                            {
                                 why
                             } else {
                                 crate::words::share_in_kept().to_owned()

@@ -1325,8 +1325,9 @@ fn handle_people_import(
                             (words::import_merge_into(EN), count("merged")),
                             (words::import_already_here(EN), count("unchanged")),
                         ];
-                        if n("declined") > 0 {
-                            counts.push((words::import_skipped(EN), count("declined")));
+                        let skipped = n("declined") + n("unreadable");
+                        if skipped > 0 {
+                            counts.push((words::import_skipped(EN), skipped.to_string()));
                         }
                         let merges: Vec<String> = preview_result
                             .get("proposals")

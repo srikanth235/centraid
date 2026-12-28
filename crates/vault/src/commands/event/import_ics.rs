@@ -37,6 +37,8 @@ struct Input {
     arrived_via: String,
     #[serde(default)]
     rejected: usize,
+    #[serde(default)]
+    require_complete: bool,
 }
 
 struct Prepared {
@@ -238,6 +240,13 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }
     }
 
+    if input.require_complete && (input.rejected > 0 || !skipped.is_empty()) {
+        skipped.extend(
+            prepared
+                .drain(..)
+                .map(|(index, _)| (index, "incomplete_file")),
+        );
+    }
     let home = home_id(&input).to_owned();
     let mut created_items = Vec::new();
     let mut imported = 0usize;
@@ -292,7 +301,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             "calendar_id":{"type":"string","minLength":1,"maxLength":96},
             "arrived_label":{"type":"string","minLength":1,"maxLength":200},
             "arrived_via":{"type":"string","const":"ics"},
-            "rejected":{"type":"integer","minimum":0,"maximum":10000}
+            "rejected":{"type":"integer","minimum":0,"maximum":10000},
+            "require_complete":{"type":"boolean"}
           }
         }"#,
         Idempotency::Idempotent,

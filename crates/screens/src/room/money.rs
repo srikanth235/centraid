@@ -4777,6 +4777,7 @@ struct CsvImportRoom {
     ofx_statement: Option<usize>,
     file_label: String,
     import_rows: Vec<ImportRow>,
+    unreadable: usize,
     import_source: String,
     import_checkpoint: Option<statement_import::Checkpoint>,
     import_layout: Option<statement_csv::SavedProfile>,
@@ -4803,6 +4804,7 @@ impl Default for CsvImportRoom {
             ofx_statement: None,
             file_label: "statement.csv".to_owned(),
             import_rows: Vec::new(),
+            unreadable: 0,
             import_source: "csv".to_owned(),
             import_checkpoint: None,
             import_layout: None,
@@ -4984,7 +4986,7 @@ impl CsvImportRoom {
             .max_by_key(|home| home.held);
         Ok(other.map(|home| {
             let whole = usize::try_from(home.held).unwrap_or_default() >= sampled(rows).len();
-            let sentence = if whole {
+            let sentence = if whole && self.unreadable == 0 {
                 words::csv_file_already_in(EN)
             } else {
                 words::csv_rows_already_in(EN)
@@ -5009,6 +5011,7 @@ impl RoomScreen for CsvImportRoom {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         self.import_rows.clear();
+        self.unreadable = 0;
         self.import_checkpoint = None;
         self.import_layout = None;
         let accounts = match read_all_app_pages(b, &reads::ACCOUNTS) {
@@ -5317,6 +5320,7 @@ impl RoomScreen for CsvImportRoom {
                     .map_or("", |account| account.title.as_str());
                 self.import_into = (account_title.to_owned(), currency.clone());
                 let rows = Self::preview_rows(&parsed);
+                self.unreadable = parsed.rows.len() - rows.len();
                 let known = match known_lines(b, &self.account_id, &rows) {
                     Ok(known) => known,
                     Err(refused) => {
@@ -5674,6 +5678,7 @@ impl RoomScreen for CsvImportRoom {
                         });
                         let changed = done.supersedes_undo;
                         self.import_result = Some(ImportDone {
+                            unreadable: self.unreadable,
                             changed,
                             tally,
                             account: self.import_into.0.clone(),
@@ -5692,6 +5697,7 @@ impl RoomScreen for CsvImportRoom {
 
 /// What the import did, as `MoneyImportDone` and `MoneyImportUnchanged` draw it.
 struct ImportDone {
+    unreadable: usize,
     changed: bool,
     tally: [u64; 4],
     account: String,
@@ -5703,13 +5709,15 @@ impl ImportDone {
     fn sentence(&self, file: &str) -> String {
         let [added, matched, updated, unchanged] = self.tally;
         let account = &self.account;
-        if added > 0 {
+        let summary = if added > 0 {
             fill(&words::csv_done_added(EN, added), &[("account", account)])
         } else if self.changed {
             fill(
                 &words::csv_done_updated(EN, matched + updated),
                 &[("account", account)],
             )
+        } else if self.unreadable > 0 {
+            fill(&words::csv_rows_already_in(EN), &[("account", account)])
         } else if unchanged > 0 {
             fill(
                 &words::csv_done_duplicate(EN),
@@ -5717,7 +5725,15 @@ impl ImportDone {
             )
         } else {
             fill(&words::csv_done_unchanged(EN), &[("account", account)])
+        };
+        if self.unreadable == 0 {
+            return summary;
         }
+        let skipped = fill(
+            &words::csv_cant_read_count(EN),
+            &[("n", &self.unreadable.to_string())],
+        );
+        format!("{summary} {skipped}.")
     }
 
     fn page(&self, b: &mut Build<'_>, file: &str) -> wire::Room {

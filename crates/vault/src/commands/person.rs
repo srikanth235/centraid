@@ -2494,6 +2494,8 @@ struct ImportInput {
     csv: Option<String>,
     dry_run: Option<bool>,
     merge: Option<bool>,
+    #[serde(default)]
+    require_complete: bool,
 }
 
 /// Read cards as people. A card that names someone the vault already has (by name, or by a number
@@ -2503,12 +2505,19 @@ struct ImportInput {
 /// matches are left alone and only new people are added. Importing a file twice adds nothing: the
 /// second time every card is the person the first made. A person this makes **arrived** (their
 /// `arrived_via` and file name); nothing follows the file.
-fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
+fn import_cards(
+    ctx: &CommandCtx<'_, '_>,
+    (parsed, unreadable): (Vec<Card>, usize),
+) -> Result<Json> {
     let input: ImportInput = ctx.parse_input()?;
     let dry_run = input.dry_run.unwrap_or(false);
     let merge = input.merge.unwrap_or(true);
     let truncated = parsed.len().saturating_sub(CARD_MAX);
-    let (cards, repeated) = merge_repeats(parsed.into_iter().take(CARD_MAX).collect());
+    let (cards, repeated) = if input.require_complete && (unreadable > 0 || truncated > 0) {
+        (Vec::new(), 0)
+    } else {
+        merge_repeats(parsed.into_iter().take(CARD_MAX).collect())
+    };
     // MATCHED AGAINST THE VAULT AS IT WAS, never against what this file has written, so the
     // preview and the write agree card for card.
     let mut known = known_people(ctx)?;
@@ -2629,6 +2638,7 @@ fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
         "declined": declined,
         "repeated": repeated,
         "truncated": truncated,
+        "unreadable": unreadable,
         "proposals": proposals,
         "dry_run": dry_run,
         "created_ids": created_ids,
@@ -2641,7 +2651,7 @@ fn import_vcf(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: ImportInput = ctx.parse_input()?;
     import_cards(
         ctx,
-        portable::parse(input.cards.as_deref().unwrap_or_default()),
+        portable::parse_with_skips(input.cards.as_deref().unwrap_or_default()),
     )
 }
 
@@ -2649,7 +2659,7 @@ fn import_csv(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: ImportInput = ctx.parse_input()?;
     import_cards(
         ctx,
-        portable::csv_parse(input.csv.as_deref().unwrap_or_default()),
+        portable::csv_parse_with_skips(input.csv.as_deref().unwrap_or_default()),
     )
 }
 
@@ -3031,6 +3041,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "cards": { "type": "string", "maxLength": 20971520 },
                 "dry_run": { "type": "boolean" },
                 "merge": { "type": "boolean" },
+                "require_complete": { "type": "boolean" },
                 "#,
                 arrival::arrived_property!(),
                 r#"
@@ -3053,6 +3064,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "csv": { "type": "string", "maxLength": 20971520 },
                 "dry_run": { "type": "boolean" },
                 "merge": { "type": "boolean" },
+                "require_complete": { "type": "boolean" },
                 "#,
                 arrival::arrived_property!(),
                 r#"
