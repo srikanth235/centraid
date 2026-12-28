@@ -85,11 +85,21 @@ internal object FollowReaders {
             read.folder_cursors
         }
         val snapshots = JSONArray()
+        val trees = mutableSetOf<Uri>()
         for (cursor in cursors) {
             val ref = cursor.ref
             require(read.ask_permission || ref in refs) { "Core selected a folder outside this vault's active refs" }
             val tree = FollowFolderGrants.resolve(core, ref) ?: error("the folder grant is unavailable")
+            trees += tree
+            require(context.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission }) {
+                "the folder is no longer shared"
+            }
             snapshots.put(fileSnapshot(context, core, tree, cursor))
+        }
+        // A cached walk can finish after a grant is withdrawn, without opening another file.
+        if (trees.isNotEmpty()) {
+            val held = context.contentResolver.persistedUriPermissions.filter { it.isReadPermission }.map { it.uri }
+            require(held.containsAll(trees)) { "a folder was disconnected during the read" }
         }
         JSONObject().put("snapshots", snapshots).toString()
     }
@@ -1458,13 +1468,20 @@ internal object FollowFolderGrants {
 
     private fun ownershipIndex(context: Context) = UriGrantOwnershipIndex(File(context.filesDir, URI_OWNERS_FILE))
 
-    suspend fun create(context: Context, core: CentraidCore, uri: Uri): String? {
+    suspend fun create(context: Context, core: CentraidCore, uri: Uri, current: suspend () -> Boolean): String? {
         val ref = "folder-${java.util.UUID.randomUUID()}"
         return ownershipLock.withLock {
+            // The picker or a previous grant change may have suspended this request.
+            if (!current()) return@withLock null
             val uriKey = uri.toString()
             val index = ownershipIndex(context)
             val existing = index.load()
             val owners = index.addOwner(existing, uriKey, ref)
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                return@withLock null
+            }
             try {
                 index.save(owners)
             } catch (_: Exception) {

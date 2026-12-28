@@ -45,6 +45,7 @@ import centraid.core.v1.ShellPhotoDelete
 import centraid.core.v1.ShellPhotoDeleted
 import centraid.core.v1.ShellOpenScreen
 import android.provider.MediaStore
+import org.centraid.android.session.existingStoreGrant
 import org.centraid.android.session.has
 import org.centraid.android.backup.LibraryDeletion
 import centraid.core.v1.OwnerCheck
@@ -140,26 +141,13 @@ internal fun HostScreenEffects(
 
         override suspend fun followCameraRoll(askPermission: Boolean): centraid.core.v1.FollowGrant {
             if (askPermission) askMedia()
-            val imagePermission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
-            val granted = context.has(imagePermission)
-            if (granted) return centraid.core.v1.FollowGrant.FOLLOW_GRANT_GRANTED
-            val selectedOnly = Build.VERSION.SDK_INT >= 34 &&
-                context.has(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-            return if (selectedOnly) centraid.core.v1.FollowGrant.FOLLOW_GRANT_LIMITED else centraid.core.v1.FollowGrant.FOLLOW_GRANT_REFUSED
+            return existingStoreGrant(context, "camera_roll")
         }
 
         override suspend fun pickFollowFolder(): org.centraid.android.session.FollowFolderPick {
             val tree = withContext(Dispatchers.Main) { asks.folder.ask(null) }
                 ?: return org.centraid.android.session.FollowFolderPick(centraid.core.v1.FollowGrant.FOLLOW_GRANT_CANCELLED)
-            return try {
-                context.contentResolver.takePersistableUriPermission(
-                    tree,
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-                org.centraid.android.session.FollowFolderPick(centraid.core.v1.FollowGrant.FOLLOW_GRANT_GRANTED, tree.toString())
-            } catch (_: SecurityException) {
-                org.centraid.android.session.FollowFolderPick(centraid.core.v1.FollowGrant.FOLLOW_GRANT_UNAVAILABLE)
-            }
+            return org.centraid.android.session.FollowFolderPick(centraid.core.v1.FollowGrant.FOLLOW_GRANT_GRANTED, tree.toString())
         }
 
         override suspend fun askHealthPermissions(permissions: Set<String>): Set<String> = withContext(Dispatchers.Main) {

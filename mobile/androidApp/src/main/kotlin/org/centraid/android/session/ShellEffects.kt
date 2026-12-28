@@ -50,6 +50,7 @@ import org.centraid.android.screens.ShareCopyFailed
 import org.centraid.android.screens.shareCopy
 import org.centraid.android.notify.Notify
 import org.centraid.core.CentraidCore
+import org.centraid.core.CoreOutcome
 import org.centraid.core.Screens
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -169,8 +170,17 @@ internal class ShellEffects(
     suspend fun performShell(effect: ShellEffect): ShellEffectResult = roomShellEffectPerformer.perform(effect)
 
     suspend fun performFollow(effect: ShellEffect): FollowRequest {
-        val activeUi = ui
         val read = requireNotNull(effect.store_read)
+        suspend fun current() = effect.isCurrentRead { query ->
+            val outcome = core.call(centraid.core.v1.Envelope(request = centraid.core.v1.Request(follow = query)))
+            (outcome as? CoreOutcome.Answered)?.value?.response?.follow
+        }
+        fun cancelled() = FollowRequest(
+            verb = FollowVerb.FOLLOW_VERB_PASS, system = read.system, ask_id = effect.effect_id,
+            grant = FollowGrant.FOLLOW_GRANT_CANCELLED,
+        )
+        if (!current()) return cancelled()
+        val activeUi = ui
         var healthGranted: Set<String>? = null
         var healthRefused = emptyList<String>()
         var healthBackgroundRefused = false
@@ -203,7 +213,7 @@ internal class ShellEffects(
                     pickedFolder?.grant ?: FollowGrant.FOLLOW_GRANT_UNAVAILABLE
                 read.ask_permission -> {
                     val pickedUri = pickedFolder!!.uri.takeIf(String::isNotBlank)?.let(Uri::parse)
-                    val ref = pickedUri?.let { FollowFolderGrants.create(context, core, it) }
+                    val ref = pickedUri?.let { FollowFolderGrants.create(context, core, it, ::current) }
                     if (ref == null) FollowGrant.FOLLOW_GRANT_UNAVAILABLE else {
                         folderRefs = listOf(ref)
                         FollowGrant.FOLLOW_GRANT_GRANTED
@@ -240,6 +250,9 @@ internal class ShellEffects(
             "reminders" -> FollowGrant.FOLLOW_GRANT_UNAVAILABLE
             else -> FollowGrant.FOLLOW_GRANT_UNAVAILABLE
         }
+        // The permission sheet may have outlived the connection or its owner.
+        if (read.ask_permission && grantAllowsSnapshot(read.system, grant) && !current()) return cancelled()
+        val mediaAtStart = if (read.system == "camera_roll") context.grantedMedia() else emptySet()
         var answerGrant = grant
         val snapshot = try {
             when {
@@ -272,18 +285,31 @@ internal class ShellEffects(
             answerGrant = FollowGrant.FOLLOW_GRANT_UNAVAILABLE
             ""
         }
-        return org.centraid.core.ShellEffectAnswers.coreAnswer(
-            effect,
-            FollowRequest(
-                verb = FollowVerb.FOLLOW_VERB_PASS,
-                system = read.system,
-                ask_id = effect.effect_id,
-                grant = answerGrant,
-                input_json = snapshot,
-                refused = healthRefused,
-                background_refused = healthBackgroundRefused,
-            ),
+        val answer = FollowRequest(
+            verb = FollowVerb.FOLLOW_VERB_PASS,
+            system = read.system,
+            ask_id = effect.effect_id,
+            grant = answerGrant,
+            input_json = snapshot,
+            refused = healthRefused,
+            background_refused = healthBackgroundRefused,
         )
+        val checked = when {
+            !grantAllowsSnapshot(read.system, answerGrant) -> answer
+            read.system == "contacts" || read.system == "calendar" ->
+                answer.checkedAgainst(existingStoreGrant(context, read.system))
+            read.system == "camera_roll" -> {
+                val now = context.grantedMedia()
+                answer.checkedAgainst(mediaGrant(now), lostPermission = !now.containsAll(mediaAtStart))
+            }
+            read.system == "health" -> {
+                val used = requireNotNull(healthGranted).intersect(HealthFollowReader.permissions(read))
+                val now = HealthFollowReader.granted(context)
+                answer.checkedAgainst(answerGrant, lostPermission = now == null || !now.containsAll(used))
+            }
+            else -> answer
+        }
+        return org.centraid.core.ShellEffectAnswers.coreAnswer(effect, checked)
     }
 
     fun followAccepted(answer: FollowRequest) {
@@ -470,25 +496,8 @@ internal class ShellEffects(
         return ShellEffectResult(done = ShellDone())
     }
 
-    private fun permissionStatus(kind: String): ShellEffectResult {
-        val permission = when (kind) {
-            "contacts" -> Manifest.permission.READ_CONTACTS
-            "calendar" -> Manifest.permission.READ_CALENDAR
-            "camera" -> Manifest.permission.CAMERA
-            "photos", "camera_roll" -> if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
-            "notifications" -> if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null
-            else -> null
-        }
-        val grant = when {
-            kind == "reminders" || permission == null -> FollowGrant.FOLLOW_GRANT_UNAVAILABLE
-            context.has(permission) -> FollowGrant.FOLLOW_GRANT_GRANTED
-            (kind == "photos" || kind == "camera_roll") && Build.VERSION.SDK_INT >= 34 &&
-                context.has(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ->
-                FollowGrant.FOLLOW_GRANT_LIMITED
-            else -> FollowGrant.FOLLOW_GRANT_REFUSED
-        }
-        return ShellEffectResult(grant = ShellGrant(grant = grant))
-    }
+    private fun permissionStatus(kind: String): ShellEffectResult =
+        ShellEffectResult(grant = ShellGrant(grant = existingStoreGrant(context, kind)))
 
     private suspend fun phoneWatch(system: String, on: Boolean, folderRefs: List<String>): ShellEffectResult = watchChanges.withLock {
         if (!on && system == "camera_roll") resetThumbnails()
