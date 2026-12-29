@@ -603,6 +603,9 @@ fn an_empty_photo_library_waits_for_the_first_inventory_before_showing_connectio
         let mut shell = Shell::new(&handle);
         shell.open("photos");
         shell.tap_id("first/photos/action");
+        let on_tap = shell.rendered();
+        assert!(on_tap.contains("loading"), "{on_tap}");
+        assert!(!on_tap.contains("#first/photos/action"), "{on_tap}");
         let mut ask = shell.pump().remove(0);
         let waiting = open_text(&handle, "photos");
         assert!(waiting.contains("loading"), "{waiting}");

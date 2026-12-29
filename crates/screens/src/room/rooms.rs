@@ -2808,7 +2808,7 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         parent.clone_into(&mut back.label);
     }
     let loading = matches!(room.state, Some(wire::room::State::Loading(_)));
-    if loading && entry.last.is_some() {
+    if loading && opening && entry.last.is_some() {
         return Ok(());
     }
     if !loading && let Some(place) = entry.restore.take() {
