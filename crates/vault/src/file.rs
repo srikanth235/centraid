@@ -22,6 +22,7 @@
 //! `tests/log_plane.rs` asserts both halves, and the receipt carries the grep
 //! that shows no other public function returns a `Connection`.
 
+pub mod handoff;
 pub mod protection;
 
 use std::cell::{Cell, Ref, RefCell};
@@ -810,6 +811,22 @@ impl Vault {
         vault.attach_index()?;
         remove_pre_migration_copies(vault.path());
         Ok(vault)
+    }
+
+    /// A connection that can only read the vault at `path`, for a process of this phone that is not
+    /// its writer.
+    ///
+    /// # Errors
+    /// SQLite's refusal, or storage that is not open.
+    pub fn read_only(path: impl AsRef<Path>) -> Result<Connection> {
+        let path = path.as_ref();
+        let connection = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        protection::unlock_reader(&connection, path)?;
+        connection.pragma_update(None, "query_only", "ON")?;
+        Ok(connection)
     }
 
     /// Lightweight read-only shelf probe: verifies the SQLite header, Centraid `application_id`,
