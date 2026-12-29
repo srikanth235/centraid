@@ -720,7 +720,10 @@ fn marks_are_undone_one_by_one_and_saved_together() {
 
 fn signed(handle: &Handle, id: &str) -> wire::RoomShown {
     use wire::room_canvas_event::Kind as Canvas;
-    let sheet = push(handle, &format!("docs/doc/{id}/mark"));
+    let route = format!("docs/doc/{id}/mark/sign");
+    let sheet = push(handle, &route);
+    assert_eq!(sheet.room.as_ref().expect("a room").key, route);
+    assert_eq!(self::sheet(&sheet).tool(), wire::RoomPdfTool::Place);
     let pad = work(handle, sheet, &["marks/tool/sign"]);
     let line = canvas(
         "pad",

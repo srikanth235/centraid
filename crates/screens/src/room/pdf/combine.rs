@@ -178,8 +178,18 @@ impl Combine {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
-        if name.is_empty() || !self.ready() {
-            return Outcome::default();
+        if name.is_empty() {
+            return Outcome::refuse(&docs::field_name_required(EN));
+        }
+        if let Some(why) = self
+            .parts
+            .iter()
+            .find_map(|(_, piece)| piece.pages.as_ref().err())
+        {
+            return Outcome::refuse(why);
+        }
+        if self.parts.is_empty() {
+            return Outcome::refuse(&words::not_found(EN));
         }
         let id = super::super::mint_uuid_v7(e.door.now_ms());
         let sources: Vec<Source> = self

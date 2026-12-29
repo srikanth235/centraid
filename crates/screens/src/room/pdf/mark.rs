@@ -63,6 +63,7 @@ struct Typing {
 
 pub(super) struct Marks {
     id: String,
+    sign: bool,
     open: Option<Open>,
     tool: Tool,
     colours: [Colour; 3],
@@ -324,6 +325,7 @@ impl Marks {
     pub(super) fn new(id: String, sign: bool) -> Self {
         Self {
             id,
+            sign,
             open: None,
             tool: if sign { Tool::Sign } else { Tool::Highlight },
             colours: [Colour::Yellow, Colour::Red, Colour::Black],
@@ -824,7 +826,7 @@ const WAYS: [Way; 6] = [
 
 impl RoomScreen for Marks {
     fn key(&self) -> String {
-        super::route(&self.id, "mark")
+        super::route(&self.id, if self.sign { "mark/sign" } else { "mark" })
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
