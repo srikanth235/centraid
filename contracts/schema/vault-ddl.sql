@@ -508,6 +508,12 @@ CREATE INDEX txn_match_dismissal_by_statement ON txn_match_dismissal(statement_i
 -- index txn_split_by_category on txn_split
 CREATE INDEX txn_split_by_category ON txn_split(category_id, txn_id);
 
+-- index water_by_day on reading
+CREATE INDEX water_by_day ON reading(person_id, water_day, at, id) WHERE metric = 'water_ml';
+
+-- index water_by_size on reading
+CREATE INDEX water_by_size ON reading(person_id, context, at, id) WHERE metric = 'water_ml';
+
 -- index workout_running on activity
 CREATE INDEX workout_running ON activity(kind, starts DESC, id DESC) WHERE ends IS NULL;
 
@@ -1394,6 +1400,7 @@ CREATE TABLE reading (
   cadence    TEXT GENERATED ALWAYS AS ('reading') VIRTUAL,
   at         INTEGER NOT NULL,
   offset_min INTEGER CHECK (offset_min IS NULL OR offset_min BETWEEN -1080 AND 1080),
+  water_day  TEXT GENERATED ALWAYS AS (CASE WHEN metric = 'water_ml' THEN date(at / 1000.0 + offset_min * 60, 'unixepoch') END) VIRTUAL,
   sleep_on   TEXT CHECK (sleep_on IS NULL OR date(sleep_on) IS sleep_on),
   value      REAL NOT NULL,
   value2     REAL,

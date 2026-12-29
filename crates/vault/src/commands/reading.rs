@@ -102,6 +102,11 @@ fn shape(
         .and_then(Json::as_str)
         .ok_or("a reading states its metric")?
         .to_owned();
+    if metric == super::water::MANUAL {
+        return Err(
+            "Report daily water totals from the phone instead of individual drinks.".to_owned(),
+        );
+    }
     if !fields.get("value").is_some_and(Json::is_number) {
         return Err("Enter a value.".to_owned());
     }
@@ -264,6 +269,11 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     )? {
         return Ok(Some(sentence));
     }
+    if ctx.required_str("metric")? == super::water::MANUAL
+        && let Some(reason) = super::water::invalid(ctx, true)?
+    {
+        return Ok(Some(reason));
+    }
     match lookup_live(connection, &subject(ctx)?)? {
         Err(sentence) => return Ok(Some(sentence)),
         Ok(found) if found.kind != Kind::Person => {
@@ -368,6 +378,11 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         [crate::id::parse_id_bytes(id)?],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
+    if metric == super::water::MANUAL
+        && let Some(reason) = super::water::invalid(ctx, false)?
+    {
+        return Ok(Some(reason));
+    }
     let second = match ctx.input.get("value2") {
         Some(value) => !value.is_null(),
         None => second,

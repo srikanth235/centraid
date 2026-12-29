@@ -4,6 +4,7 @@ pub mod cycle;
 pub mod food;
 pub mod gym;
 pub mod medicine;
+pub mod water;
 
 use rusqlite::Row;
 
@@ -767,6 +768,9 @@ pub const READS: &[ReadDecl] = &[
     medicine::DAY.decl,
     cycle::DAYS.decl,
     cycle::PERIODS.decl,
+    water::DAY.decl,
+    water::WEEK.decl,
+    water::SIZES.decl,
     food::DAY.decl,
     food::MEALS.decl,
     food::HISTORY.decl,

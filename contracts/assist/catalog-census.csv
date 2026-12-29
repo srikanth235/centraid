@@ -155,6 +155,9 @@ cycle_day.add,cycle_day,add,,cycle_day.add,one,,pair:entity.trash,none,handoff:o
 cycle_day.edit,cycle_day,edit,,cycle_day.edit,one,,restore,none,handoff:open
 food_entry.add,food_entry,add,,food_entry.add,one,,pair:entity.trash,none,handoff:open
 food_entry.edit,food_entry,edit,,food_entry.edit,one,,restore,none,handoff:open
+reading.log,reading,log,,reading.log,one,,pair:entity.trash,none,handoff:open
+reading.remove,reading,remove,,reading.remove,one,,pair:reading.restore,none,handoff:open
+reading.restore,reading,restore,,reading.restore,one,,pair:reading.remove,none,handoff:open
 workout.add,workout,add,,workout.add,one,,pair:entity.trash,none,handoff:open
 workout.save,workout,save,,workout.save,one,,restore,none,handoff:open
 health.import,health,import,,health.import,one,,pair:entity.trash,none,handoff:pick_file

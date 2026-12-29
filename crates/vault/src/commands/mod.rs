@@ -109,6 +109,7 @@ pub mod txn_import;
 pub mod txn_portable;
 pub mod vault;
 pub mod vault_export;
+pub mod water;
 pub mod workout;
 
 use std::collections::BTreeMap;
@@ -562,6 +563,7 @@ impl Registry {
             history::definitions,
             medicine::definitions,
             cycle::definitions,
+            water::definitions,
             food::definitions,
             measurement::definitions,
             locker::definitions,
@@ -705,6 +707,7 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "txn.add",
     "txn.add_repeat",
     "txn.transfer",
+    "reading.log",
     "workout.log",
 ];
 

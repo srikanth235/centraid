@@ -53,6 +53,7 @@ mod follow_totals;
 mod format_identity;
 mod graph;
 mod health;
+mod health_log;
 mod history;
 mod homed_captures;
 mod index_event_guests;

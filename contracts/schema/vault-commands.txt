@@ -136,6 +136,9 @@ place.locate
 place.merge
 reading.add
 reading.edit
+reading.log
+reading.remove
+reading.restore
 reminder.add
 reminder.remove
 rule.add

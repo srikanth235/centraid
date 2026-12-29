@@ -158,13 +158,6 @@ fn seed_scoped_page_boundaries(
     tx.commit().expect("commit scoped document fixture rows");
 
     let mut scoped_notes = Vec::new();
-    world.ok("workout.add",json!({"id":world.vault.ids().next(),"starts":"2026-06-10T11:00:00Z","ends":"2026-06-10T12:00:00Z","exercises":[{"name":"Audit press","muscle":"Chest","rest_s":90,"sets":[{"reps":8,"done":true}]}]}));
-    world.ok("workout.add",json!({"id":world.vault.ids().next(),"starts":"2026-06-15T11:00:00Z","exercises":[{"name":"Audit press","muscle":"Chest","rest_s":90,"sets":[{"done":false}]}]}));
-    world.ok("medicine.add",json!({"id":world.vault.ids().next(),"name":"Audit tablets","plan":{"starts_on":"2026-01-01","dose":"1 tablet","rule":"FREQ=DAILY","times":["08:00"]}}));
-    world.ok("cycle_day.add",json!({"id":world.vault.ids().next(),"day":"2026-06-15","bleeding":"light","note":"Audit marker"}));
-    for day in ["2026-06-14", "2026-06-15"] {
-        world.ok("food_entry.add", json!({"id":world.vault.ids().next(),"day":day,"meal":"lunch","name":"Audit rice","amount":"1 bowl","kcal":200}));
-    }
     let mut bills = Vec::new();
     for index in 0..55 {
         let note = world.made(
@@ -227,6 +220,17 @@ fn seed_scoped_page_boundaries(
 }
 
 // Bind each detail read to a live parent after the audit has trashed part of the corpus.
+fn seed_health_rows(world: &World) {
+    world.ok("workout.add",json!({"id":world.vault.ids().next(),"starts":"2026-06-10T11:00:00Z","ends":"2026-06-10T12:00:00Z","exercises":[{"name":"Audit press","muscle":"Chest","rest_s":90,"sets":[{"reps":8,"done":true}]}]}));
+    world.ok("workout.add",json!({"id":world.vault.ids().next(),"starts":"2026-06-15T11:00:00Z","exercises":[{"name":"Audit press","muscle":"Chest","rest_s":90,"sets":[{"done":false}]}]}));
+    world.ok("medicine.add",json!({"id":world.vault.ids().next(),"name":"Audit tablets","plan":{"starts_on":"2026-01-01","dose":"1 tablet","rule":"FREQ=DAILY","times":["08:00"]}}));
+    world.ok("cycle_day.add",json!({"id":world.vault.ids().next(),"day":"2026-06-15","bleeding":"light","note":"Audit marker"}));
+    for day in ["2026-06-14", "2026-06-15"] {
+        world.ok("food_entry.add", json!({"id":world.vault.ids().next(),"day":day,"meal":"lunch","name":"Audit rice","amount":"1 bowl","kcal":200}));
+    }
+    world.ok("reading.log", json!({"id":world.vault.ids().next(),"at":"2026-06-15T11:00:00Z","offset_min":0,"size":"glass"}));
+}
+
 fn seed_detail_rows(world: &World) {
     let person = id_for(world, "person");
     let document = id_for(world, "document");
@@ -1121,6 +1125,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         .expect("seed a camera roll source the phone no longer holds");
     drop(fixture_db);
     seed_detail_rows(&world);
+    seed_health_rows(&world);
     world.ok(
         "task.add",
         json!({ "title": "Plan today for tomorrow", "scheduled_on": "2026-06-15", "due": "2026-06-16" }),

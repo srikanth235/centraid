@@ -2353,6 +2353,39 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        "reading",
+        "log",
+        "reading.log",
+        &[
+            mint_req("id"),
+            req("at", Ty::Text),
+            req("offset_min", Ty::Int),
+            req("size", Ty::OneOf(&["glass", "bottle", "other"])),
+            opt("ml", Ty::Int),
+        ],
+    )
+    .pair("entity.trash")
+    .with(&["reading.add"])
+    .hand(Handoff::Open),
+    act(
+        "reading",
+        "remove",
+        "reading.remove",
+        &[req("id", Ty::Text), req("expected_rev", Ty::Int)],
+    )
+    .pair("reading.restore")
+    .with(&["entity.trash"])
+    .hand(Handoff::Open),
+    act(
+        "reading",
+        "restore",
+        "reading.restore",
+        &[req("id", Ty::Text), req("expected_rev", Ty::Int)],
+    )
+    .pair("reading.remove")
+    .with(&["entity.restore"])
+    .hand(Handoff::Open),
+    act(
         "workout",
         "add",
         "workout.add",
@@ -2386,7 +2419,10 @@ pub const ACTIONS: &[ActionDecl] = &[
         "import",
         "health.import",
         &[
-            req("kind", Ty::OneOf(&["gym", "medicine", "cycle", "food"])),
+            req(
+                "kind",
+                Ty::OneOf(&["gym", "medicine", "cycle", "food", "water"]),
+            ),
             req("input", Ty::Object),
         ],
     )

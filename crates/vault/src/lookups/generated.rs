@@ -129,7 +129,7 @@ codes! { PersonDateKind, 3;
     Other => "other",
 }
 
-pub const HEALTH_METRICS: [&str; 28] = [
+pub const HEALTH_METRICS: [&str; 30] = [
     "steps",
     "sleep_min",
     "sleep_core_min",
@@ -158,6 +158,8 @@ pub const HEALTH_METRICS: [&str; 28] = [
     "blood_pressure",
     "glucose_mmol",
     "body_temp_c",
+    "water_ml",
+    "water_total_ml",
 ];
 
 codes! { DeviceStore, 6;

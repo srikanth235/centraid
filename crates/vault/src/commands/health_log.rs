@@ -169,6 +169,27 @@ pub(crate) fn export(connection: &Connection) -> Result<Vec<u8>> {
     while let Some(row) = rows.next()? {
         write_record(&mut bytes, "food", json!(super::food::Entry::of(row)?))?;
     }
+
+    let mut statement = connection.prepare(
+        "SELECT r.id,r.at,r.offset_min,r.context,CAST(r.value AS INTEGER)
+         FROM reading r JOIN entity e ON e.id=r.id
+         WHERE r.person_id=(SELECT self_id FROM vault WHERE id=1) AND r.metric='water_ml'
+         AND e.deleted_at IS NULL ORDER BY r.at,r.id",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        write_record(
+            &mut bytes,
+            "water",
+            json!({
+                "id":crate::id::get_id(row,0)?,
+                "at":format_iso_ms(row.get(1)?),
+                "offset_min":row.get::<_,i64>(2)?,
+                "size":row.get::<_,String>(3)?,
+                "ml":row.get::<_,i64>(4)?
+            }),
+        )?;
+    }
     Ok(bytes)
 }
 
@@ -177,6 +198,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
         "gym" => "workout.add",
         "cycle" => "cycle_day.add",
         "food" => "food_entry.add",
+        "water" => "reading.log",
         "medicine" => return parse::<super::medicine::Record>(&ctx.input["input"])?.create(ctx),
         _ => {
             return Err(VaultError::Refused {
@@ -192,7 +214,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
         "health.import",
         "health",
         r#"{"type":"object","required":["kind","input"],"additionalProperties":false,"properties":{
-          "kind":{"enum":["gym","medicine","cycle","food"]},"input":{"type":"object"}
+          "kind":{"enum":["gym","medicine","cycle","food","water"]},"input":{"type":"object"}
         }}"#,
         Idempotency::Once,
         &[],

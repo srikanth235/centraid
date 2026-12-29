@@ -1219,6 +1219,7 @@ CREATE TABLE reading (
   cadence    TEXT GENERATED ALWAYS AS ('reading') VIRTUAL,
   at         INTEGER NOT NULL,
   offset_min INTEGER CHECK (offset_min IS NULL OR offset_min BETWEEN -1080 AND 1080),
+  water_day  TEXT GENERATED ALWAYS AS (CASE WHEN metric = 'water_ml' THEN date(at / 1000.0 + offset_min * 60, 'unixepoch') END) VIRTUAL,
   sleep_on   TEXT CHECK (sleep_on IS NULL OR date(sleep_on) IS sleep_on),
   value      REAL NOT NULL,
   value2     REAL,
@@ -1227,6 +1228,8 @@ CREATE TABLE reading (
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (metric, cadence, has_value2) REFERENCES health_metric(code, cadence, has_value2) ON DELETE NO ACTION
 ) STRICT;
+CREATE INDEX water_by_day ON reading(person_id, water_day, at, id) WHERE metric = 'water_ml';
+CREATE INDEX water_by_size ON reading(person_id, context, at, id) WHERE metric = 'water_ml';
 CREATE INDEX reading_by_person ON reading(person_id, metric, at, id);
 CREATE INDEX reading_by_metric ON reading(metric, person_id, at, id);
 CREATE TRIGGER reading_bounds_insert BEFORE INSERT ON reading
@@ -2009,7 +2012,9 @@ INSERT INTO health_metric (code, cadence, has_value2, unit, min_value, max_value
   ('lean_body_mass_kg',   'reading', 0, 'kg',          0,    NULL),
   ('blood_pressure',      'reading', 1, 'mmHg',        NULL, NULL),
   ('glucose_mmol',        'reading', 0, 'mmol/L',      NULL, NULL),
-  ('body_temp_c',         'reading', 0, 'degC',        NULL, NULL);
+  ('body_temp_c',         'reading', 0, 'degC',        NULL, NULL),
+  ('water_ml',            'reading', 0, 'ml',             1, 1000000),
+  ('water_total_ml',      'total',   0, 'ml',             0, NULL);
 
 -- `*` is any linkable kind.
 INSERT INTO edge_shape (rel, from_kind, to_kind, label_kind, ordered, anchored) VALUES

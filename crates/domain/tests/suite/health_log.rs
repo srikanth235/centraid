@@ -455,3 +455,297 @@ fn food_search_and_frequent_choices_follow_undo_and_trash() {
     world.ok("entity.restore", json!({"id":id}));
     assert_eq!(recent().len(), 1);
 }
+
+#[test]
+fn water_respects_each_local_day_and_keeps_missing_days_empty() {
+    use centraid_domain::apps::health::water::{DAY, SIZES, WEEK};
+    let world = World::new("water-week");
+    let reader = world.reader();
+    let args = Args::new().day("day", "2026-06-15");
+    let week = || reader.run(&WEEK, &args).unwrap().rows;
+    let today = || reader.run(&DAY, &args).unwrap().rows;
+    let sizes = || reader.run(&SIZES, &Args::new()).unwrap().rows.remove(0);
+    assert!(week().is_empty());
+    assert_eq!(sizes().glass_ml, 250);
+    assert_eq!(sizes().bottle_ml, 500);
+    let glass =
+        |at: &str| json!({"id":world.vault.ids().next(),"at":at,"offset_min":330,"size":"glass"});
+    let old = glass("2026-06-08T18:29:59Z");
+    world.ok("reading.log", old);
+    assert!(week().is_empty());
+    let mut first = glass("2026-06-08T18:30:00Z");
+    first["ml"] = json!(300);
+    world.ok("reading.log", first.clone());
+    refused(&world, "reading.log", first);
+    assert_eq!(week()[0].day, "2026-06-09");
+    assert_eq!(sizes().glass_ml, 300);
+    let saved = world.ok("reading.log", glass("2026-06-14T23:45:00Z"));
+    assert_eq!(saved["ml"], 300);
+    let mut bottle = glass("2026-06-15T09:30:00Z");
+    bottle["size"] = json!("bottle");
+    bottle["ml"] = json!(650);
+    world.ok("reading.log", bottle);
+    assert_eq!(sizes().bottle_ml, 650);
+    let mut other = glass("2026-06-15T10:00:00Z");
+    other["size"] = json!("other");
+    refused(&world, "reading.log", other.clone());
+    other["ml"] = json!(0);
+    refused(&world, "reading.log", other.clone());
+    other["ml"] = json!(125);
+    let answer = world.ok("reading.log", other);
+    assert_eq!(week().len(), 2);
+    assert_eq!(week()[1].ml, 1075);
+    assert_eq!(week()[1].drinks, 3);
+    assert_eq!(today()[0].id, answer["id"]);
+    let rev = today()[0].rev;
+    refused(
+        &world,
+        "reading.remove",
+        json!({"id":answer["id"],"expected_rev":rev+1}),
+    );
+    let remove = json!({"id":answer["id"],"expected_rev":rev});
+    let removed = world.ok("reading.remove", remove.clone());
+    refused(&world, "reading.remove", remove);
+    assert_eq!(week()[1].ml, 950);
+    world.ok(
+        "reading.restore",
+        json!({"id":answer["id"],"expected_rev":removed["rev"]}),
+    );
+    assert_eq!(week()[1].ml, 1075);
+    let weight = world.made(
+        "reading.add",
+        json!({"metric":"weight_kg","at":"2026-06-15T09:00:00Z","value":70}),
+    );
+    refused(
+        &world,
+        "reading.remove",
+        json!({"id":weight,"expected_rev":1}),
+    );
+    refused(
+        &world,
+        "reading.add",
+        json!({"metric":"water_ml","at":"2026-06-15T09:00:00Z","value":25}),
+    );
+    assert_eq!(today().len(), 3);
+}
+
+#[test]
+fn water_drinks_and_corrected_store_totals_never_merge() {
+    use centraid_domain::apps::{
+        entity,
+        health::{MEASUREMENT_STATE, water::WEEK},
+    };
+    let world = World::new("water-store");
+    let reader = world.reader();
+    let owner = reader
+        .run(&entity::VAULT_INFO, &Args::new())
+        .unwrap()
+        .rows
+        .remove(0)
+        .self_id;
+    let day = "2026-06-15";
+    let metric = "water_total_ml";
+    let args = Args::new()
+        .text("person", owner)
+        .day("day", day)
+        .text("metric", metric);
+    let total = || {
+        reader
+            .run(&MEASUREMENT_STATE, &args)
+            .unwrap()
+            .rows
+            .remove(0)
+    };
+    let drinks = || {
+        reader
+            .run(&WEEK, &Args::new().day("day", day))
+            .unwrap()
+            .rows
+    };
+    let phone = |value: i64| {
+        world.ok(
+            "measurement.record",
+            json!({
+                "origin":{"system":"health","ref":"store:apple-health","device_id":"phone-a","cursor":value.to_string()},
+                "days":[{"day":day,"metric":metric,"value":value}]
+            }),
+        );
+    };
+    phone(1400);
+    let rejected=world.ok("follow.health_readings",json!({
+        "origin":{"ref":"store:apple-health","label":"Health","device_id":"phone-a"},
+        "records":[{"external_id":"a-store-drink","device_id":"phone-a",
+            "fields":{"metric":"water_ml","value":200,"context":"glass","at":"2026-06-15T10:00:00Z","offset_min":0}}],
+        "complete":false
+    }));
+    assert_eq!(rejected["refused"], 1);
+    assert!(drinks().is_empty());
+    world.ok("reading.log",json!({"id":world.vault.ids().next(),"size":"glass","at":"2026-06-15T12:00:00Z","offset_min":0}));
+    assert_eq!(total().value, Some(1400.));
+    world.ok(
+        "measurement.log",
+        json!({"metric":metric,"day":day,"value":1500}),
+    );
+    phone(1500);
+    phone(1800);
+    assert_eq!(total().manual_value, Some(1500.));
+    assert_eq!(total().stated_value, Some(1800.));
+    assert_eq!(total().value, Some(1500.));
+    assert_eq!(drinks()[0].ml, 250);
+    world.ok("measurement.clear", json!({"metric":metric,"day":day}));
+    assert_eq!(total().value, Some(1800.));
+    assert_eq!(drinks()[0].ml, 250);
+}
+
+#[test]
+fn three_years_of_health_history_use_the_registered_indexes() {
+    use centraid_domain::apps::health::{cycle, food, medicine, water};
+    use centraid_domain::civil::shift_day;
+    use centraid_vault::id::parse_id_bytes;
+    use rusqlite::params;
+    let world = World::new("health-year-three");
+    let mut writer = rusqlite::Connection::open(world.vault.path()).unwrap();
+    writer.pragma_update(None, "foreign_keys", "ON").unwrap();
+    let tx = writer.transaction().unwrap();
+    let make = |kind: &str, title: &str| {
+        let id = world.vault.ids().next();
+        let key = parse_id_bytes(&id).unwrap();
+        tx.prepare_cached(
+            "INSERT INTO entity(id,kind,title,created_at,updated_at) VALUES (?1,?2,?3,0,0)",
+        )
+        .unwrap()
+        .execute(params![key, kind, title])
+        .unwrap();
+        key
+    };
+    let medicine = make("medicine", "Daily");
+    tx.execute(
+        "INSERT INTO medicine(id,low_at) VALUES (?1,500)",
+        [medicine],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO medicine_plan(medicine_id,starts_on,dose,rule,times,supply)
+        VALUES (?1,'2024-01-01','One','FREQ=DAILY','[\"10:00\"]',1500)",
+        [medicine],
+    )
+    .unwrap();
+    let workout_type: Vec<u8> = tx
+        .query_row(
+            "SELECT id FROM grouping WHERE kind='workout_kind' ORDER BY id LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let at = centraid_vault::clock::parse_iso_ms("2024-01-01T10:00:00.000Z").unwrap();
+    for index in 0..1096 {
+        let day = shift_day("2024-01-01", index).unwrap();
+        let stamp = at + 86_400_000 * index;
+        tx.prepare_cached("INSERT INTO medicine_dose(medicine_id,day,slot,status,at) VALUES (?1,?2,'10:00','taken',?3)").unwrap()
+            .execute(params![medicine,day,stamp]).unwrap();
+        if index % 28 < 4 {
+            tx.prepare_cached(
+                "INSERT INTO cycle_day(id,day,bleeding,feelings) VALUES (?1,?2,'light','[]')",
+            )
+            .unwrap()
+            .execute(params![make("cycle_day", ""), day])
+            .unwrap();
+        }
+        for meal in ["breakfast", "lunch", "dinner", "snacks"] {
+            tx.prepare_cached("INSERT INTO food_entry(id,day,meal,kcal) VALUES (?1,?2,?3,100)")
+                .unwrap()
+                .execute(params![make("food_entry", "Rice"), day, meal])
+                .unwrap();
+        }
+        for offset in 0..3 {
+            tx.prepare_cached(
+                "INSERT INTO reading(id,person_id,metric,at,offset_min,value,context)
+                VALUES (?1,(SELECT self_id FROM vault WHERE id=1),'water_ml',?2,0,275,'glass')",
+            )
+            .unwrap()
+            .execute(params![make("reading", ""), stamp + offset])
+            .unwrap();
+        }
+        if index % 3 == 0 {
+            let id = make("workout", "Strength");
+            tx.prepare_cached(
+                "INSERT INTO activity(id,kind,is_exercise,type_id,starts,ends)
+                VALUES (?1,'workout',1,?2,?3,?4)",
+            )
+            .unwrap()
+            .execute(params![
+                id,
+                workout_type,
+                stamp,
+                (index < 1095).then_some(stamp + 5_000)
+            ])
+            .unwrap();
+            for position in 0..8 {
+                tx.prepare_cached(
+                    "INSERT INTO workout_exercise(workout_id,position,name,muscle,rest_s,sets)
+                    VALUES (?1,?2,?3,'Back',30,'[{\"done\":true,\"reps\":5}]')",
+                )
+                .unwrap()
+                .execute(params![id, position, format!("Row {position}")])
+                .unwrap();
+            }
+        }
+    }
+    tx.commit().unwrap();
+    writer.execute_batch("ANALYZE").unwrap();
+    drop(writer);
+    let reader = world.reader();
+    for read in [
+        gym::SESSION.decl,
+        gym::RUNNING.decl,
+        gym::USED.decl,
+        medicine::DAY.decl,
+        cycle::DAYS.decl,
+        cycle::PERIODS.decl,
+        food::DAY.decl,
+        food::MEALS.decl,
+        food::HISTORY.decl,
+        water::DAY.decl,
+        water::WEEK.decl,
+        water::SIZES.decl,
+    ] {
+        let result = reader.inspect(&read).expect("Health read");
+        assert!(
+            result.findings.is_empty(),
+            "{} {:?}",
+            read.name,
+            result.findings
+        );
+    }
+    let today = "2026-12-31";
+    let day = Args::new().day("day", today);
+    let week = reader.run(&water::WEEK, &day).unwrap().rows;
+    assert_eq!(week.len(), 7);
+    assert!(week.iter().all(|row| row.ml == 825));
+    let meals = reader.run(&food::MEALS, &day).unwrap().rows;
+    assert_eq!(food::total(&meals).unwrap().kcal.amount, Some(400.));
+    let rows = reader
+        .run(&food::HISTORY, &day.clone().text("query", "ric"))
+        .unwrap();
+    assert_eq!(rows.rows.len(), 200);
+    assert!(rows.next.is_some());
+    let doses = reader
+        .run(&medicine::DAY, &day.text("query", ""))
+        .unwrap()
+        .rows;
+    assert_eq!(doses[0].supply, Some(404));
+    assert_eq!(doses[0].low(), Some(true));
+    let periods = reader
+        .run(&cycle::PERIODS, &Args::new().day("today", today))
+        .unwrap()
+        .rows;
+    assert_eq!(cycle::estimate(&periods, today).unwrap().usual_days, 28);
+    let active = reader.run(&gym::RUNNING, &Args::new()).unwrap().rows;
+    assert_eq!(active.len(), 1);
+    let exercises = reader
+        .run(&gym::SESSION, &Args::new().text("id", &active[0].id))
+        .unwrap()
+        .rows;
+    assert_eq!(exercises.len(), 8);
+    assert!(exercises.iter().all(|row| row.previous.len() == 1));
+}
