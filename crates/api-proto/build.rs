@@ -16,9 +16,10 @@ use std::path::PathBuf;
 /// Every file in the tree, named rather than globbed: a `.proto` that is not on
 /// this list is a file nothing generates from, and a glob would hide that.
 /// `tests/tree.rs` asserts the list and the directory agree.
-const PROTOS: [&str; 28] = [
+const PROTOS: [&str; 29] = [
     "proto/centraid/core/v1/value.proto",
     "proto/centraid/core/v1/room.proto",
+    "proto/centraid/core/v1/locker_fill.proto",
     "proto/centraid/core/v1/query.proto",
     "proto/centraid/core/v1/content.proto",
     "proto/centraid/core/v1/change.proto",
@@ -79,6 +80,17 @@ const PROTOS: [&str; 28] = [
     "proto/centraid/core/v1/assist.proto",
 ];
 
+/// Messages that carry a secret out of Locker or into it: `src/lib.rs` says what each may print.
+const HELD_BACK: [&str; 7] = [
+    ".centraid.core.v1.LockerSaveAsk",
+    ".centraid.core.v1.LockerPasskeyClient",
+    ".centraid.core.v1.ShellFillLogin",
+    ".centraid.core.v1.ShellPasskeyMade",
+    ".centraid.core.v1.ShellPasskeySigned",
+    ".centraid.core.v1.ShellShowSealedFile",
+    ".centraid.core.v1.ShellScanned",
+];
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     for proto in PROTOS {
         println!("cargo:rerun-if-changed={proto}");
@@ -125,6 +137,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .boxed(".centraid.core.v1.Response.kind.notify")
         .boxed(".centraid.core.v1.AssistSent.outcome.answered")
         .boxed(".centraid.core.v1.AssistEvent.kind.answer")
+        .skip_debug(HELD_BACK)
         .compile_fds(descriptors)?;
     Ok(())
 }
