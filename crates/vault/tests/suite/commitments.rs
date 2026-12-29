@@ -1195,7 +1195,11 @@ const TEXT: &[(&str, &str, Text)] = &[
         "algorithm",
         Text::Not("a signature algorithm name"),
     ),
-    ("money_repeat_term", "rrule", Text::Not("a calendar recurrence rule")),
+    (
+        "money_repeat_term",
+        "rrule",
+        Text::Not("a calendar recurrence rule"),
+    ),
     ("money_repeat_term", "title", Text::Found),
     ("money_repeat_term", "memo", Text::Found),
     (
