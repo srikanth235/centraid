@@ -166,6 +166,9 @@ impl World {
             Kind::CycleDay => {
                 "INSERT INTO cycle_day(id,day,bleeding,feelings) SELECT ?1,date('2026-01-01','+'||count(*)||' days'),'light','[]' FROM cycle_day"
             }
+            Kind::FoodEntry => {
+                "INSERT INTO food_entry(id,day,meal) VALUES (?1,'2026-06-15','snacks')"
+            }
             Kind::Reading => {
                 "INSERT INTO reading (id, person_id, metric, at, value) VALUES (?1, (SELECT self_id FROM vault WHERE id = 1), 'weight_kg', 0, 60)"
             }

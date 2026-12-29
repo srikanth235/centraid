@@ -69,6 +69,7 @@ pub mod event;
 pub mod event_portable;
 pub mod flag;
 pub mod follow;
+pub mod food;
 pub mod goal;
 pub mod gym;
 pub mod health_log;
@@ -561,6 +562,7 @@ impl Registry {
             history::definitions,
             medicine::definitions,
             cycle::definitions,
+            food::definitions,
             measurement::definitions,
             locker::definitions,
             goal::definitions,
@@ -689,6 +691,7 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "document.create_text",
     "event.propose",
     "goal.add",
+    "food_entry.add",
     "workout.add",
     "medicine.add",
     "note.create",

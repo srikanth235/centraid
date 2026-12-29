@@ -363,3 +363,95 @@ fn cycle_data_is_confined_to_health_when_there_is_no_explicit_question() {
         .rows;
     assert!(cycle::estimate(&periods, "2026-03-01").is_some());
 }
+
+#[test]
+fn food_totals_count_omissions_and_keep_reported_zero() {
+    use centraid_domain::apps::health::food::{self, DAY, MEALS};
+    let world = World::new("food-totals");
+    let reader = world.reader();
+    let day = Args::new().day("day", "2026-06-14");
+    let meals = || reader.run(&MEALS, &day).unwrap().rows;
+    assert!(food::total(&meals()).is_none());
+    for item in [
+        json!({"meal":"snacks","name":"Samosa"}),
+        json!({"meal":"breakfast","name":"Tea","kcal":0}),
+        json!({"meal":"dinner","name":"Dal","kcal":420,"protein_g":20}),
+        json!({"meal":"lunch","name":"Rice","kcal":100.5,"fat_g":0}),
+        json!({"meal":"lunch","name":"Curd","protein_g":5}),
+    ] {
+        let mut input = item;
+        input["day"] = json!("2026-06-14");
+        input["id"] = json!(world.vault.ids().next());
+        world.ok("food_entry.add", input);
+    }
+    let summary = meals();
+    assert_eq!(summary.len(), 4);
+    assert_eq!(summary[0].totals.kcal.amount, Some(0.));
+    assert_eq!(summary[3].totals.kcal.amount, None);
+    let total = food::total(&summary).unwrap();
+    assert_eq!(total.items, 5);
+    assert_eq!(total.no_figures, 1);
+    assert_eq!(total.kcal.amount, Some(520.5));
+    assert_eq!(total.kcal.missing, 2);
+    assert_eq!(total.protein_g.amount, Some(25.));
+    assert_eq!(total.protein_g.missing, 3);
+    assert_eq!(total.carbs_g.amount, None);
+    assert_eq!(total.carbs_g.missing, 5);
+    assert_eq!(total.fat_g.amount, Some(0.));
+    assert_eq!(total.fat_g.missing, 4);
+    let yesterday = reader
+        .run(&DAY, &food::yesterday("2026-06-15").unwrap())
+        .unwrap()
+        .rows;
+    assert_eq!(yesterday.len(), 5);
+    assert_eq!(yesterday[0].entry.name, "Tea");
+    assert_eq!(yesterday[4].entry.name, "Samosa");
+}
+
+#[test]
+fn food_search_and_frequent_choices_follow_undo_and_trash() {
+    use centraid_domain::apps::health::food::{HISTORY, often};
+    let world = World::new("food-often");
+    let reader = world.reader();
+    let id = world.vault.ids().next();
+    let initial = json!({"id":id,"meal":"snacks","day":"2026-06-15","name":" Curd ","amount":"one small bowl","kcal":90});
+    for (field, bad) in [
+        ("name", json!(" ")),
+        ("kcal", json!(-1)),
+        ("day", json!("2026-06-31")),
+    ] {
+        let mut item = initial.clone();
+        item[field] = bad;
+        refused(&world, "food_entry.add", item);
+    }
+    world.ok(
+        "food_entry.add",
+        json!({"id":world.vault.ids().next(),"name":"curd","day":"2026-06-14","meal":"lunch"}),
+    );
+    let current = world.ok("food_entry.add", initial.clone());
+    refused(&world, "food_entry.add", initial);
+    let recent = || often(&reader, "2026-06-15").unwrap();
+    assert_eq!(recent()[0].times, 2);
+    assert_eq!(recent()[0].last.amount.as_deref(), Some("one small bowl"));
+    let search = || {
+        reader
+            .run(
+                &HISTORY,
+                &Args::new().day("day", "2026-06-15").text("query", "URD"),
+            )
+            .unwrap()
+            .rows
+    };
+    assert_eq!(search().len(), 2);
+    let edit = json!({"id":id,"expected_rev":current["rev"],"meal":"lunch","day":"2026-06-15","name":"Soup"});
+    world.ok("food_entry.edit", edit.clone());
+    refused(&world, "food_entry.edit", edit);
+    assert_eq!(search().len(), 1);
+    assert!(recent().is_empty());
+    world.ok("history.undo", json!({"id":id}));
+    assert_eq!(recent()[0].last.kcal, Some(90.));
+    world.ok("entity.trash", json!({"id":id}));
+    assert!(recent().is_empty());
+    world.ok("entity.restore", json!({"id":id}));
+    assert_eq!(recent().len(), 1);
+}

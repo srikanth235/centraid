@@ -153,6 +153,8 @@ medicine.edit,medicine,edit,,medicine.edit,one,,restore,none,handoff:open
 medicine.record,medicine,record,,medicine.record,one,,restore,none,handoff:open
 cycle_day.add,cycle_day,add,,cycle_day.add,one,,pair:entity.trash,none,handoff:open
 cycle_day.edit,cycle_day,edit,,cycle_day.edit,one,,restore,none,handoff:open
+food_entry.add,food_entry,add,,food_entry.add,one,,pair:entity.trash,none,handoff:open
+food_entry.edit,food_entry,edit,,food_entry.edit,one,,restore,none,handoff:open
 workout.add,workout,add,,workout.add,one,,pair:entity.trash,none,handoff:open
 workout.save,workout,save,,workout.save,one,,restore,none,handoff:open
 health.import,health,import,,health.import,one,,pair:entity.trash,none,handoff:pick_file

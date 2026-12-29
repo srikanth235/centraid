@@ -1,6 +1,7 @@
 //! Health: workouts and readings.
 
 pub mod cycle;
+pub mod food;
 pub mod gym;
 pub mod medicine;
 
@@ -608,7 +609,7 @@ pub const TRASH_NAMES: Read<TrashedHealth> = read(
               LEFT JOIN cycle_day c INDEXED BY sqlite_autoindex_cycle_day_1 ON c.id = e.id \
               LEFT JOIN activity a ON a.id = e.id LEFT JOIN entity k ON k.id = a.type_id \
               WHERE e.deleted_at IS NOT NULL AND e.trashed_by IS NULL \
-                AND e.kind IN ('reading', 'cycle_day', 'medicine', 'workout') AND (e.deleted_at, e.n) < (:a, :b) \
+                AND e.kind IN ('reading', 'food_entry', 'cycle_day', 'medicine', 'workout') AND (e.deleted_at, e.n) < (:a, :b) \
               ORDER BY e.deleted_at DESC, e.n DESC LIMIT :n",
         params: &[],
         reads: &["reading", "health_metric", "activity", "cycle_day"],
@@ -679,7 +680,7 @@ pub const WORKOUT_KIND_USE: Read<WorkoutKindUse> = read(
 
 pub const TRASH: Read<Trashed> = trash!(
     "health.trash",
-    "'workout', 'cycle_day', 'medicine', 'reading'"
+    "'workout', 'food_entry', 'cycle_day', 'medicine', 'reading'"
 );
 
 /// One day's figure of one metric as an assistant preview keeps it.
@@ -766,6 +767,9 @@ pub const READS: &[ReadDecl] = &[
     medicine::DAY.decl,
     cycle::DAYS.decl,
     cycle::PERIODS.decl,
+    food::DAY.decl,
+    food::MEALS.decl,
+    food::HISTORY.decl,
     gym::SESSION.decl,
     gym::RUNNING.decl,
     gym::USED.decl,
@@ -820,6 +824,14 @@ pub const KINDS: &[KindDecl] = &[
         "health",
         "cycle day",
         "cycle days",
+        Trash::Listed("health.trash"),
+    )
+    .exports(Export::Within("workout")),
+    KindDecl::new(
+        "food_entry",
+        "health",
+        "food entry",
+        "food entries",
         Trash::Listed("health.trash"),
     )
     .exports(Export::Within("workout")),

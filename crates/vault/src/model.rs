@@ -52,7 +52,10 @@ impl KindSpec {
             may_be_unnamed,
             has_trash: member_item,
             searchable: member_item
-                && !matches!(kind, Kind::Reading | Kind::CycleDay | Kind::Medicine),
+                && !matches!(
+                    kind,
+                    Kind::Reading | Kind::FoodEntry | Kind::CycleDay | Kind::Medicine
+                ),
         }
     }
 
@@ -130,8 +133,8 @@ const fn const_str_eq(a: &str, b: &str) -> bool {
     true
 }
 
-const fn collect_host_tables() -> [&'static str; 17] {
-    let mut out = [""; 17];
+const fn collect_host_tables() -> [&'static str; 18] {
+    let mut out = [""; 18];
     let mut write = 0;
     let mut i = 0;
     while i < KIND_SPECS.len() {
@@ -151,12 +154,12 @@ const fn collect_host_tables() -> [&'static str; 17] {
         }
         i += 1;
     }
-    assert!(write == 17, "distinct host table count mismatch");
+    assert!(write == 18, "distinct host table count mismatch");
     out
 }
 
-/// The 17 distinct host tables across [`KIND_SPECS`], matching `history::shape::TABLES`'s `Role::Host` entries.
-pub const HOST_TABLES: [&str; 17] = collect_host_tables();
+/// The 18 distinct host tables across [`KIND_SPECS`], matching `history::shape::TABLES`'s `Role::Host` entries.
+pub const HOST_TABLES: [&str; 18] = collect_host_tables();
 
 impl Kind {
     /// The kinds a general link (`links`) may end at: the linkable items defined by the model,

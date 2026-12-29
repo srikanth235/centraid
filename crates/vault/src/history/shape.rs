@@ -86,6 +86,7 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
     ("grouping", Role::Host),
     ("medicine", Role::Host),
     ("cycle_day", Role::Host),
+    ("food_entry", Role::Host),
     // The rows a kind row owns. Order matters to a restore: a row is written after the rows it
     // points at (a reminder after the date or field it names).
     (

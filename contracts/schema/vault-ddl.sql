@@ -179,6 +179,15 @@ CREATE INDEX exercise_by_name ON workout_exercise(name, muscle, workout_id);
 -- index field_code_items on locker_item_field
 CREATE INDEX field_code_items ON locker_item_field(kind, item_id) WHERE kind = 'otp';
 
+-- index food_by_day on food_entry
+CREATE INDEX food_by_day ON food_entry(day, id);
+
+-- index food_by_meal on food_entry
+CREATE INDEX food_by_meal ON food_entry(day, meal_order, id);
+
+-- index food_meal_code on food_entry
+CREATE INDEX food_meal_code ON food_entry(meal, meal_domain);
+
 -- index goal_entry_by_day on goal_entry
 CREATE INDEX goal_entry_by_day ON goal_entry(goal_id, day, entry_id);
 
@@ -813,6 +822,23 @@ CREATE TABLE event_guest (
   FOREIGN KEY (role, role_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   FOREIGN KEY (status, status_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   CHECK (address IS NOT NULL OR person_id IS NOT NULL)
+) STRICT;
+
+-- table food_entry on food_entry
+CREATE TABLE food_entry (
+  id         BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind       TEXT GENERATED ALWAYS AS ('food_entry') VIRTUAL,
+  day        TEXT NOT NULL CHECK (date(day) IS day),
+  meal       TEXT NOT NULL,
+  meal_domain TEXT GENERATED ALWAYS AS ('meal') VIRTUAL,
+  meal_order INTEGER GENERATED ALWAYS AS (CASE meal WHEN 'breakfast' THEN 1 WHEN 'lunch' THEN 2 WHEN 'dinner' THEN 3 ELSE 4 END) VIRTUAL,
+  amount     TEXT CHECK (amount IS NULL OR length(trim(amount)) BETWEEN 1 AND 200),
+  kcal       REAL CHECK (kcal BETWEEN 0 AND 1000000),
+  protein_g  REAL CHECK (protein_g BETWEEN 0 AND 1000000),
+  carbs_g    REAL CHECK (carbs_g BETWEEN 0 AND 1000000),
+  fat_g      REAL CHECK (fat_g BETWEEN 0 AND 1000000),
+  FOREIGN KEY (meal, meal_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 
 -- table goal on goal

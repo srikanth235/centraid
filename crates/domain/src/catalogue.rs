@@ -2311,6 +2311,48 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        "food_entry",
+        "add",
+        "food_entry.add",
+        &[
+            mint_req("id"),
+            req("day", Ty::Text),
+            req(
+                "meal",
+                Ty::OneOf(&["breakfast", "lunch", "dinner", "snacks"]),
+            ),
+            req("name", Ty::Text),
+            opt("amount", Ty::NullableText),
+            opt("kcal", Ty::Num),
+            opt("protein_g", Ty::Num),
+            opt("carbs_g", Ty::Num),
+            opt("fat_g", Ty::Num),
+        ],
+    )
+    .pair("entity.trash")
+    .hand(Handoff::Open),
+    act(
+        "food_entry",
+        "edit",
+        "food_entry.edit",
+        &[
+            req("id", Ty::Text),
+            req("expected_rev", Ty::Int),
+            req("day", Ty::Text),
+            req(
+                "meal",
+                Ty::OneOf(&["breakfast", "lunch", "dinner", "snacks"]),
+            ),
+            req("name", Ty::Text),
+            opt("amount", Ty::NullableText),
+            opt("kcal", Ty::Num),
+            opt("protein_g", Ty::Num),
+            opt("carbs_g", Ty::Num),
+            opt("fat_g", Ty::Num),
+        ],
+    )
+    .hand(Handoff::Open),
+    act(
         "workout",
         "add",
         "workout.add",
@@ -2344,7 +2386,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "import",
         "health.import",
         &[
-            req("kind", Ty::OneOf(&["gym", "medicine", "cycle"])),
+            req("kind", Ty::OneOf(&["gym", "medicine", "cycle", "food"])),
             req("input", Ty::Object),
         ],
     )

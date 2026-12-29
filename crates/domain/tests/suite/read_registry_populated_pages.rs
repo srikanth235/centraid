@@ -162,6 +162,9 @@ fn seed_scoped_page_boundaries(
     world.ok("workout.add",json!({"id":world.vault.ids().next(),"starts":"2026-06-15T11:00:00Z","exercises":[{"name":"Audit press","muscle":"Chest","rest_s":90,"sets":[{"done":false}]}]}));
     world.ok("medicine.add",json!({"id":world.vault.ids().next(),"name":"Audit tablets","plan":{"starts_on":"2026-01-01","dose":"1 tablet","rule":"FREQ=DAILY","times":["08:00"]}}));
     world.ok("cycle_day.add",json!({"id":world.vault.ids().next(),"day":"2026-06-15","bleeding":"light","note":"Audit marker"}));
+    for day in ["2026-06-14", "2026-06-15"] {
+        world.ok("food_entry.add", json!({"id":world.vault.ids().next(),"day":day,"meal":"lunch","name":"Audit rice","amount":"1 bowl","kcal":200}));
+    }
     let mut bills = Vec::new();
     for index in 0..55 {
         let note = world.made(

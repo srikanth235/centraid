@@ -1149,6 +1149,25 @@ CREATE INDEX cycle_by_bleeding ON cycle_day(bleeding, bleeding_domain);
 CREATE INDEX cycle_bleeding ON cycle_day(ordinal) WHERE bleeding <> 'none';
 CREATE INDEX period_days ON cycle_day(day) WHERE bleeding <> 'none';
 
+CREATE TABLE food_entry (
+  id         BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind       TEXT GENERATED ALWAYS AS ('food_entry') VIRTUAL,
+  day        TEXT NOT NULL CHECK (date(day) IS day),
+  meal       TEXT NOT NULL,
+  meal_domain TEXT GENERATED ALWAYS AS ('meal') VIRTUAL,
+  meal_order INTEGER GENERATED ALWAYS AS (CASE meal WHEN 'breakfast' THEN 1 WHEN 'lunch' THEN 2 WHEN 'dinner' THEN 3 ELSE 4 END) VIRTUAL,
+  amount     TEXT CHECK (amount IS NULL OR length(trim(amount)) BETWEEN 1 AND 200),
+  kcal       REAL CHECK (kcal BETWEEN 0 AND 1000000),
+  protein_g  REAL CHECK (protein_g BETWEEN 0 AND 1000000),
+  carbs_g    REAL CHECK (carbs_g BETWEEN 0 AND 1000000),
+  fat_g      REAL CHECK (fat_g BETWEEN 0 AND 1000000),
+  FOREIGN KEY (meal, meal_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX food_meal_code ON food_entry(meal, meal_domain);
+CREATE INDEX food_by_meal ON food_entry(day, meal_order, id);
+CREATE INDEX food_by_day ON food_entry(day, id);
+
 -- One figure per person, day and metric. `stated_value` is what the health store last reported;
 -- `manual_value` is an explicit member override ("Set daily total") that stays until cleared
 -- ("Use phone's value"). `value` is `COALESCE(manual_value, stated_value)`.
@@ -1863,6 +1882,7 @@ INSERT INTO entity_kind (code, linkable, may_be_top, may_be_named, may_be_unname
   ('notebook',0,1,1,1), ('folder',0,1,1,0), ('album',0,1,1,0), ('list',0,1,1,1), ('task_list',0,1,1,1),
   ('medicine',0,1,1,0),
   ('cycle_day',0,1,0,1),
+  ('food_entry',0,1,1,0),
   ('calendar',0,1,1,1);
 
 -- Where each kind may sit. A concept's parent is of its own kind.
@@ -1893,6 +1913,7 @@ INSERT INTO vocab (domain, code) VALUES
   ('exercise_muscle','core'), ('exercise_muscle','legs'), ('exercise_muscle','shoulders'), ('exercise_muscle','full_body'),
   ('dose_status','taken'), ('dose_status','skipped'),
   ('cycle_bleeding','none'), ('cycle_bleeding','light'), ('cycle_bleeding','medium'), ('cycle_bleeding','heavy'),
+  ('meal','breakfast'), ('meal','lunch'), ('meal','dinner'), ('meal','snacks'),
   ('container_kind','notebook'), ('container_kind','folder'), ('container_kind','album'),
   ('container_kind','list'), ('container_kind','task_list'), ('container_kind','calendar'),
   ('palette','blue'), ('palette','mustard'), ('palette','violet'), ('palette','petrol'),

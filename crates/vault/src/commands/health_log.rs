@@ -160,6 +160,15 @@ pub(crate) fn export(connection: &Connection) -> Result<Vec<u8>> {
             }),
         )?;
     }
+
+    let mut statement = connection.prepare(
+        "SELECT f.id,e.title,f.day,f.meal,f.amount,f.kcal,f.protein_g,f.carbs_g,f.fat_g
+         FROM food_entry f JOIN entity e ON e.id=f.id WHERE e.deleted_at IS NULL ORDER BY f.day,f.id",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        write_record(&mut bytes, "food", json!(super::food::Entry::of(row)?))?;
+    }
     Ok(bytes)
 }
 
@@ -167,6 +176,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let command = match ctx.required_str("kind")? {
         "gym" => "workout.add",
         "cycle" => "cycle_day.add",
+        "food" => "food_entry.add",
         "medicine" => return parse::<super::medicine::Record>(&ctx.input["input"])?.create(ctx),
         _ => {
             return Err(VaultError::Refused {
@@ -182,7 +192,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
         "health.import",
         "health",
         r#"{"type":"object","required":["kind","input"],"additionalProperties":false,"properties":{
-          "kind":{"enum":["gym","medicine","cycle"]},"input":{"type":"object"}
+          "kind":{"enum":["gym","medicine","cycle","food"]},"input":{"type":"object"}
         }}"#,
         Idempotency::Once,
         &[],

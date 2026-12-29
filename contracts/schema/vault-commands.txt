@@ -58,6 +58,8 @@ follow.reminders
 follow.statement
 follow.stop
 follow.take_stated
+food_entry.add
+food_entry.edit
 goal.add
 goal.edit
 goal.record

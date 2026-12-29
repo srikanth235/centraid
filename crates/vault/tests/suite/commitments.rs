@@ -1228,6 +1228,11 @@ const TEXT: &[(&str, &str, Text)] = &[
         "note",
         Text::Not("the member searches private notes only in Health"),
     ),
+    (
+        "food_entry",
+        "amount",
+        Text::Not("a portion shown with its food in Health"),
+    ),
     ("txn", "memo", Text::Found),
     ("txn", "check_number", Text::Found),
     ("txn_split", "memo", Text::Found),

@@ -41,6 +41,7 @@ fn every_caller_minted_create_id_refuses_as_a_sentence() {
         ("workout.add", "id", json!({"id": "x"})),
         ("medicine.add", "id", json!({"id": "x"})),
         ("cycle_day.add", "id", json!({"id": "x"})),
+        ("food_entry.add", "id", json!({"id": "x"})),
         ("reading.add", "id", json!({"id": "x"})),
         ("txn.add_repeat", "id", json!({"id": "x"})),
         ("rule.add", "id", json!({"id": "x"})),
