@@ -1405,6 +1405,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "note.asset_add",
         &[
             req("blob", Ty::Text),
+            opt("expected_rev", Ty::Int),
             req("id", Ty::Text),
             req("media_type", Ty::Text),
             req("name", Ty::Text),
