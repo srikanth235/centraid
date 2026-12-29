@@ -129,10 +129,13 @@ private class PdfHand(private val files: PdfFiles, private val scope: CoroutineS
     lateinit var onCanvas: (RoomCanvasEvent) -> Unit
     lateinit var leaveField: () -> Unit
     var path: String? = null
+    var rightToLeft = false
     var ownSize by mutableStateOf<Size?>(null)
     var view by mutableStateOf(PdfView(Size.Zero, 1f))
     var sight by mutableStateOf(PdfSight())
     var resting: PdfSight? = null
+    /** Where the page is moving to by itself, until a finger takes it. */
+    var goal: PdfSight? = null
     var stroke by mutableStateOf(emptyList<Offset>())
     var wash by mutableStateOf(PdfWords())
     var held by mutableStateOf<PdfHeld?>(null)
@@ -189,6 +192,7 @@ private class PdfHand(private val files: PdfFiles, private val scope: CoroutineS
             Grip.None -> Unit
             Grip.Page -> {
                 resting = null
+                goal = null
                 sight = sight.moved(step, size, view)
             }
             Grip.Draw -> {
@@ -221,6 +225,7 @@ private class PdfHand(private val files: PdfFiles, private val scope: CoroutineS
 
     override fun pinch(from: Offset, to: Offset, by: Float) {
         resting = null
+        goal = null
         sight = sight.pinched(from, to, by, size, view)
     }
 
@@ -248,7 +253,7 @@ private class PdfHand(private val files: PdfFiles, private val scope: CoroutineS
     /** A swipe across a page that is not enlarged goes to the next one. */
     private fun turn(way: Offset) {
         if (sight.zoom >= 1.05f || abs(way.x) < 60f * view.dp || abs(way.x) < abs(way.y) * 2f) return
-        (if (way.x < 0) page.next_page else page.previous_page)?.let { onTap(it.selector_id) }
+        (if ((way.x < 0) != rightToLeft) page.next_page else page.previous_page)?.let { onTap(it.selector_id) }
     }
 
     private fun tap(at: Offset) {
@@ -348,6 +353,7 @@ internal fun PdfPageCanvas(
     hand.onTap = onTap
     hand.onCanvas = onCanvas
     hand.leaveField = { focus.clearFocus() }
+    hand.rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
     val hash = page.file_?.content_hash.orEmpty()
     val resolver = LocalRoomPhotoContentResolver.current
     var path by remember(hash) { mutableStateOf<String?>(null) }
@@ -368,6 +374,7 @@ internal fun PdfPageCanvas(
     LaunchedEffect(page.page) {
         hand.sight = PdfSight()
         hand.resting = null
+        hand.goal = null
     }
     Follow(hand, focusOf(page, found))
     Column(modifier.fillMaxSize().padding(bottom = LocalCanvasFoot.current)) {
@@ -403,7 +410,7 @@ private fun Follow(hand: PdfHand, focus: PdfFocus?) {
     var typed by remember { mutableStateOf(false) }
     LaunchedEffect(focus, hand.view) {
         if (hand.view.size.width <= 0f) return@LaunchedEffect
-        val from = hand.sight
+        val from = hand.goal ?: hand.sight
         val rest = hand.resting
         val to = when {
             focus?.size != null -> {
@@ -418,7 +425,11 @@ private fun Follow(hand: PdfHand, focus: PdfFocus?) {
             else -> from
         }
         typed = focus?.size != null
-        if (to != from) animate(0f, 1f) { part, _ -> hand.sight = PdfSight.between(from, to, part) }
+        val start = hand.sight
+        if (to == start) return@LaunchedEffect
+        hand.goal = to
+        animate(0f, 1f) { part, _ -> if (hand.goal != null) hand.sight = PdfSight.between(start, to, part) }
+        hand.goal = null
     }
 }
 
@@ -563,12 +574,14 @@ private fun RemoveKey(mark: RoomPdfMark, hand: PdfHand, onTap: (String) -> Unit)
     val remove = mark.remove ?: return
     val shown = hand.place.screen(boxOf(mark, hand.held))
     val dp = hand.view.dp
+    // Beside a short mark, so that it covers neither the words nor the corner.
+    val clear = if (shown.height < 40f * dp) 12f * dp else 0f
     Box(
         Modifier
             .offset {
                 IntOffset(
-                    (minOf(shown.right, hand.view.size.width - 14f * dp) - 24f * dp).roundToInt(),
-                    (maxOf(shown.top, 14f * dp) - 24f * dp).roundToInt(),
+                    (minOf(shown.right + clear, hand.view.size.width - 14f * dp) - 24f * dp).roundToInt(),
+                    (maxOf(shown.top - clear, 14f * dp) - 24f * dp).roundToInt(),
                 )
             }
             .size(48.dp)

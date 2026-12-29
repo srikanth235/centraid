@@ -30,6 +30,9 @@ internal data class PdfWords(val washes: List<RectF> = emptyList(), val words: S
 
 /** How tall a band is where the page has no words of its own, as on a scan. */
 private const val BAND = 14f
+
+/** How far a finger may be from the words it means. */
+private const val NEAR = 10f
 private const val MOST_FOUND = 500
 
 internal fun pdfBand(fromX: Float, fromY: Float, toX: Float, toY: Float): PdfWords {
@@ -98,11 +101,17 @@ internal class PdfPageWords(private val page: PdfRendererPreV.Page) {
 
     /** The lines of words between two points, or a plain band where there are none. */
     fun between(fromX: Float, fromY: Float, toX: Float, toY: Float): PdfWords {
+        if (text.isBlank()) return pdfBand(fromX, fromY, toX, toY)
         val found = words(page.selectContent(boundary(fromX, fromY), boundary(toX, toY))?.selectedTextContents)
-        return if (found.washes.isEmpty() && text.isBlank()) pdfBand(fromX, fromY, toX, toY) else found
+        val way = RectF(min(fromX, toX) - NEAR, min(fromY, toY) - NEAR, max(fromX, toX) + NEAR, max(fromY, toY) + NEAR)
+        return if (found.washes.any { RectF.intersects(it, way) }) found else PdfWords()
     }
 
-    fun word(x: Float, y: Float): PdfWords = boundary(x, y).let { words(page.selectContent(it, it)?.selectedTextContents) }
+    fun word(x: Float, y: Float): PdfWords {
+        val at = boundary(x, y)
+        val found = words(page.selectContent(at, at)?.selectedTextContents)
+        return if (found.washes.any { RectF(it).apply { inset(-NEAR, -NEAR) }.contains(x, y) }) found else PdfWords()
+    }
 
     /** Every line of the page, for a screen reader to highlight one at a time. */
     fun lines(): List<PdfWords> {

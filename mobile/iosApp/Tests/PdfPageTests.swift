@@ -44,6 +44,8 @@ final class PdfPageTests: XCTestCase {
         let line = words.between(CGPoint(x: 41, y: 111), CGPoint(x: 160, y: 111))
         XCTAssertTrue(line.words.contains("is due"), line.words)
         XCTAssertEqual(words.lines().count, 1)
+        XCTAssertEqual(words.between(CGPoint(x: 40, y: 400), CGPoint(x: 200, y: 420)), PdfWords())
+        XCTAssertEqual(words.word(at: CGPoint(x: 50, y: 400)), PdfWords())
         let scan = PdfPageWords(try page([]))
         let band = try XCTUnwrap(scan.between(CGPoint(x: 90, y: 200), CGPoint(x: 30, y: 204)).washes.first)
         XCTAssertEqual(band, CGRect(x: 30, y: 195, width: 60, height: 14))

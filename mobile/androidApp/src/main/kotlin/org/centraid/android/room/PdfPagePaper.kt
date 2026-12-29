@@ -55,13 +55,13 @@ internal class PdfPagePaper(
     private val page: RoomPdfPage,
     private val image: ImageBitmap?,
     private val place: PdfPlace,
-    private val size: Size,
+    private val pageSize: Size,
     private val held: PdfHeld?,
     private val found: List<List<Rect>>,
     private val accent: Color,
 ) {
     fun DrawScope.paper() {
-        val sheet = place.screen(Rect(Offset.Zero, size))
+        val sheet = place.screen(Rect(Offset.Zero, pageSize))
         val edge = Path().apply { addRoundRect(RoundRect(sheet, CornerRadius(4.dp.toPx()))) }
         clipPath(edge) {
             drawRect(Color.White, sheet.topLeft, sheet.size)

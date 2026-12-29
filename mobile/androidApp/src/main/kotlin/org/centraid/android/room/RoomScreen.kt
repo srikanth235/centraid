@@ -961,7 +961,16 @@ internal fun RoomSheetBody(
             (blocks.firstOrNull()?.hero != null && sheetSave == null)
         val title = if (selfTitled) "" else room.header_?.title.orEmpty()
         val dismissSelector = room.header_?.back?.selector_id.orEmpty()
-        val close = room.header_?.back?.let { RoomExplicitSave(cancel_selector_id = it.selector_id, cancel_label = it.label) }
+        val verb = room.header_?.keys?.firstOrNull { it.role == RoomKeyRole.ROOM_KEY_ROLE_VERB }
+        val close = room.header_?.back?.let {
+            RoomExplicitSave(
+                cancel_selector_id = it.selector_id,
+                cancel_label = it.label,
+                save_label = verb?.label.orEmpty(),
+                save_selector_id = verb?.selector_id.orEmpty(),
+                save_enabled = verb?.enabled == true,
+            )
+        }
         val headerSave = sheetSave ?: close
         if (headerSave != null) {
             RoomSheetHeader(title, headerSave, dismissSelector, onTap, room.header_?.mark)

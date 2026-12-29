@@ -10,6 +10,8 @@ struct PdfWords: Sendable, Equatable {
 struct PdfPageWords {
     /// How tall a band is where the page has no words of its own, as on a scan.
     private static let band: CGFloat = 14
+    /// How far a finger may be from the words it means.
+    private static let near: CGFloat = 10
 
     let page: PDFPage
     private let height: CGFloat
@@ -39,7 +41,8 @@ struct PdfPageWords {
     func between(_ from: CGPoint, _ to: CGPoint) -> PdfWords {
         if let selection = page.selection(from: pdf(from), to: pdf(to)) {
             let found = words(in: selection)
-            if !found.washes.isEmpty { return found }
+            let way = CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(to.x - from.x), height: abs(to.y - from.y))
+            if found.washes.contains(where: { $0.intersects(way.insetBy(dx: -Self.near, dy: -Self.near)) }) { return found }
         }
         guard (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return PdfWords() }
         let tall = max(Self.band, abs(to.y - from.y))
@@ -48,7 +51,9 @@ struct PdfPageWords {
     }
 
     func word(at point: CGPoint) -> PdfWords {
-        page.selectionForWord(at: pdf(point)).map(words(in:)) ?? PdfWords()
+        guard let found = page.selectionForWord(at: pdf(point)).map(words(in:)),
+              found.washes.contains(where: { $0.insetBy(dx: -Self.near, dy: -Self.near).contains(point) }) else { return PdfWords() }
+        return found
     }
 
     /// Every line of the page, for a screen reader to highlight one at a time.

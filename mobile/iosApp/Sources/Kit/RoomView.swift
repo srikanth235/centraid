@@ -605,9 +605,14 @@ struct RoomView: View {
         }
     }
 
-    private var closeOnlyHeader: Centraid_Core_V1_RoomExplicitSave? {
+    private var sheetHeader: Centraid_Core_V1_RoomExplicitSave? {
         guard room.header.hasBack else { return nil }
         return .with {
+            if let verb = room.header.keys.first(where: { $0.role == .verb }) {
+                $0.saveLabel = verb.label
+                $0.saveSelectorID = verb.selectorID
+                $0.saveEnabled = verb.enabled
+            }
             $0.cancelLabel = room.header.back.label
             $0.cancelSelectorID = room.header.back.selectorID
         }
@@ -708,7 +713,7 @@ struct RoomView: View {
 
     private var sheetRoom: some View {
         VStack(spacing: 0) {
-            if let save = headerSave ?? closeOnlyHeader {
+            if let save = headerSave ?? sheetHeader {
                 RoomSheetHeader(
                     title: room.header.title,
                     save: save,

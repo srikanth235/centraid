@@ -28,6 +28,7 @@ struct PdfPageCanvasView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.keyboardRaised) private var keyboardRaised
+    @Environment(\.layoutDirection) private var direction
 
     private enum Grip: Equatable {
         case none, page, draw, wash
@@ -82,28 +83,34 @@ struct PdfPageCanvasView: View {
         .onChange(of: view) { _, _ in follow(focus, focus) }
     }
 
-    @ViewBuilder private var stage: some View {
-        ZStack(alignment: .topLeading) {
-            Color.clear
-            if view.width > 0 {
-                PdfPagePaper(
-                    page: page,
-                    image: picture?.source == source ? picture?.image : nil,
-                    place: place,
-                    size: size,
-                    held: held,
-                    found: found,
-                    accent: accent.fill
-                )
-                .accessibilityHidden(true)
-                live
-                touches
-                spoken
-                ForEach(page.marks.filter { $0.picked && $0.hasRemove }, id: \.selectorID) { removeKey($0) }
-                entry
+    /// The page lies over the room it is given, which must not grow with it.
+    private var stage: some View {
+        Color.clear
+            .overlay(alignment: .topLeading) {
+                if view.width > 0 { onStage }
             }
+            .clipped()
+    }
+
+    private var onStage: some View {
+        ZStack(alignment: .topLeading) {
+            PdfPagePaper(
+                page: page,
+                image: picture?.source == source ? picture?.image : nil,
+                place: place,
+                size: size,
+                held: held,
+                found: found,
+                accent: accent.fill
+            )
+            .accessibilityHidden(true)
+            live
+            touches
+            spoken
+            ForEach(page.marks.filter { $0.picked && $0.hasRemove }, id: \.selectorID) { removeKey($0) }
+            entry
         }
-        .clipped()
+        .frame(width: view.width, height: view.height, alignment: .topLeading)
     }
 
     private var live: some View {
@@ -183,6 +190,8 @@ struct PdfPageCanvasView: View {
     private func removeKey(_ mark: Centraid_Core_V1_RoomPdfMark) -> some View {
         let box = held?.mover == mark.moveSelectorID ? held?.box ?? mark.box.frame : mark.box.frame
         let shown = place.screen(box)
+        // Beside a short mark, so that it covers neither the words nor the corner.
+        let clear: CGFloat = shown.height < 40 ? 12 : 0
         return Button { callbacks.tap(mark.remove.selectorID) } label: {
             CentraidIconView(iconKey: "X", tint: .white, size: 12)
                 .frame(width: 24, height: 24)
@@ -193,13 +202,14 @@ struct PdfPageCanvasView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(mark.remove.label)
         .accessibilityIdentifier(mark.remove.selectorID)
-        .offset(x: min(shown.maxX, view.width - 14) - 22, y: max(shown.minY, 14) - 22)
+        .offset(x: min(shown.maxX + clear, view.width - 14) - 22, y: max(shown.minY - clear, 14) - 22)
     }
 
     @ViewBuilder private var entry: some View {
         if let field = page.fields.first(where: \.hasEntry) {
             let shown = place.screen(field.box.frame)
             PdfPageEntry(field: field.entry, size: field.size * place.scale, baseline: field.baseline * place.scale, ink: .black, callbacks: callbacks)
+                .id(field.entry.selectorID)
                 .frame(width: shown.width, height: shown.height, alignment: .topLeading)
                 .background(.white)
                 .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(accent.fill, lineWidth: 2).padding(-2) }
@@ -208,6 +218,7 @@ struct PdfPageCanvasView: View {
             let shown = place.screen(mark.box.frame)
             let size = mark.text.size * place.scale
             PdfPageEntry(field: mark.text.entry, size: size, baseline: size, ink: mark.ink.color, callbacks: callbacks)
+                .id(mark.text.entry.selectorID)
                 .frame(width: shown.width, alignment: .topLeading)
                 .frame(minHeight: shown.height, alignment: .topLeading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -308,9 +319,10 @@ struct PdfPageCanvasView: View {
     /// A swipe across a page that is not enlarged goes to the next one.
     private func turn(_ way: CGSize) {
         guard sight.zoom < 1.05, abs(way.width) > 60, abs(way.width) > abs(way.height) * 2 else { return }
-        if way.width < 0, page.hasNextPage {
+        let onward = (way.width < 0) == (direction == .leftToRight)
+        if onward, page.hasNextPage {
             callbacks.tap(page.nextPage.selectorID)
-        } else if way.width > 0, page.hasPreviousPage {
+        } else if !onward, page.hasPreviousPage {
             callbacks.tap(page.previousPage.selectorID)
         }
     }
@@ -613,9 +625,7 @@ private struct PdfPageEntry: View {
         .accessibilityLabel(field.label)
         .accessibilityHint(field.error)
         .accessibilityIdentifier(field.selectorID)
-        .id(field.selectorID)
         .onAppear(perform: take)
-        .onChange(of: field.selectorID) { _, _ in take() }
         .onChange(of: text.value) { _, remote in adopt(remote) }
         .onChange(of: text.acceptedSeq) { _, _ in adopt(text.value) }
     }
