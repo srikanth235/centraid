@@ -495,7 +495,13 @@ impl RoomScreen for StorePage {
                 };
                 content.push(blocks::prose(&guidance));
             }
-            content.push(access_off.unwrap_or_else(|| blocks::prose(&words::follow_meta(EN))));
+            content.push(access_off.unwrap_or_else(|| {
+                if system == "calendar" {
+                    blocks::prose(&words::calendar_meta(EN))
+                } else {
+                    blocks::prose(&words::follow_meta(EN))
+                }
+            }));
             let stop = blocks::row(
                 &mut b.sel,
                 "store/stop",

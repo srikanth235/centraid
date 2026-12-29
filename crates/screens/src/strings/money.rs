@@ -42,7 +42,18 @@ catalog! {
     plain export_open_note = ("The file you save is not protected. Anyone who opens it can read it.", "The file you save is not protected. Anyone who opens it can read it.");
     plain more_export = ("Export", "Export");
 
-    plain recurring_basis = ("Patterns from statement lines in the last 90 days.", "Patterns from statement lines in the last 90 days.");
+    plain bill_new = ("Add bill reminder", "Add bill reminder");
+    plain bill_title = ("Bill reminder", "Bill reminder");
+    plain bill_pay = ("Pay {name}", "Pay {name}");
+    plain bill_due = ("Due {day}", "Due {day}");
+    plain bill_no_due = ("No due date", "No due date");
+    plain bill_no_alert = ("No alert", "No alert");
+    plain bill_tip = ("Confirm the due date. Reminders will alert you at {time}. Saving adds a #bill reminder and leaves your transactions unchanged.", "Confirm the due date. Reminders will alert you at {time}. Saving adds a #bill reminder and leaves your transactions unchanged.");
+    plain bill_estimate = ("Estimated from past payments", "Estimated from past payments");
+    plain bill_past = ("Choose a later due date or a shorter lead time.", "Choose a later due date or a shorter lead time.");
+    plain bill_duplicate = ("This bill already has a reminder for that day. Open it to change the alert.", "This bill already has a reminder for that day. Open it to change the alert.");
+    plain bill_saved = ("Bill reminder added", "Bill reminder added");
+    plain recurring_basis = ("Choose a payment from the last 90 days to confirm a due date.", "Choose a payment from the last 90 days to confirm a due date.");
     plain recurring_empty_body = ("No repeating statement charges were found in the last 90 days.", "No repeating statement charges were found in the last 90 days.");
     plain recurring_weekly = ("Weekly", "Weekly");
     plain recurring_monthly = ("Monthly", "Monthly");

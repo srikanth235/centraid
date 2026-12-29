@@ -335,6 +335,9 @@ CREATE INDEX reading_by_metric ON reading(metric, person_id, at, id);
 -- index reading_by_person on reading
 CREATE INDEX reading_by_person ON reading(person_id, metric, at, id);
 
+-- index reminder_by_cadence on reminder
+CREATE INDEX reminder_by_cadence ON reminder(entity_id) WHERE cadence_from IS NOT NULL;
+
 -- index reminder_by_date on reminder
 CREATE INDEX reminder_by_date  ON reminder(date_id)  WHERE date_id  IS NOT NULL;
 
@@ -1179,7 +1182,9 @@ CREATE TABLE reminder (
   field_id      BLOB CHECK (field_id IS NULL OR length(field_id) = 16),
   offset_min    INTEGER NOT NULL,
   snoozed_until INTEGER CHECK (snoozed_until IS NULL OR snoozed_until >= 0),
-  via_child     INTEGER GENERATED ALWAYS AS (date_id IS NOT NULL OR field_id IS NOT NULL) VIRTUAL,
+  cadence_from  INTEGER CHECK (cadence_from IS NULL OR (cadence_from >= 0 AND entity_kind = 'person'
+                  AND offset_min = 0 AND date_id IS NULL AND field_id IS NULL)),
+  via_child     INTEGER GENERATED ALWAYS AS (date_id IS NOT NULL OR field_id IS NOT NULL OR cadence_from IS NOT NULL) VIRTUAL,
   dated_field   INTEGER GENERATED ALWAYS AS (CASE WHEN field_id IS NOT NULL THEN 1 END) VIRTUAL,
   CHECK (date_id IS NULL OR field_id IS NULL),
   FOREIGN KEY (entity_id, entity_kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
@@ -1761,6 +1766,11 @@ CREATE TRIGGER occurrence_series_and_interval_on_update BEFORE UPDATE ON occurre
          AND new.ends < COALESCE(new.starts, new.original_start));
   END;
 
+-- trigger person_cadence_edit_clears_its_snooze on person
+CREATE TRIGGER person_cadence_edit_clears_its_snooze AFTER UPDATE OF cadence_days, last_touch_at ON person
+  WHEN new.cadence_days IS NOT old.cadence_days OR new.last_touch_at IS NOT old.last_touch_at
+  BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.id AND cadence_from IS NOT NULL AND snoozed_until IS NOT NULL; END;
+
 -- trigger person_date_edit_clears_its_snooze on person_date
 CREATE TRIGGER person_date_edit_clears_its_snooze AFTER UPDATE OF date ON person_date
   WHEN new.date IS NOT old.date
@@ -1778,6 +1788,11 @@ CREATE TRIGGER person_date_single_kind_once_on_update BEFORE UPDATE OF person_id
    AND EXISTS (SELECT 1 FROM person_date_kind WHERE code = new.kind AND single = 1)
    AND EXISTS (SELECT 1 FROM person_date WHERE person_id = new.person_id AND kind = new.kind AND id <> old.id)
   BEGIN SELECT RAISE(ABORT, 'a person holds at most one date of this kind'); END;
+
+-- trigger person_without_a_cadence_has_no_cadence_reminder on person
+CREATE TRIGGER person_without_a_cadence_has_no_cadence_reminder AFTER UPDATE OF cadence_days ON person
+  WHEN new.cadence_days IS NULL AND old.cadence_days IS NOT NULL
+  BEGIN DELETE FROM reminder WHERE entity_id = new.id AND cadence_from IS NOT NULL; END;
 
 -- trigger photo_lineage_is_acyclic on photo
 CREATE TRIGGER photo_lineage_is_acyclic BEFORE UPDATE OF edited_from ON photo
@@ -1818,6 +1833,12 @@ CREATE TRIGGER reminder_lead_edit_clears_the_snooze AFTER INSERT ON reminder
 -- trigger reminder_lead_removal_clears_the_snooze on reminder
 CREATE TRIGGER reminder_lead_removal_clears_the_snooze AFTER DELETE ON reminder
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = old.entity_id AND ifnull(date_id, x'') = ifnull(old.date_id, x'') AND ifnull(field_id, x'') = ifnull(old.field_id, x'') AND snoozed_until IS NOT NULL; END;
+
+-- trigger reminder_needs_a_cadence on reminder
+CREATE TRIGGER reminder_needs_a_cadence BEFORE INSERT ON reminder
+  WHEN new.cadence_from IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM person WHERE id = new.entity_id AND cadence_days IS NOT NULL AND id IS NOT (SELECT self_id FROM vault))
+  BEGIN SELECT RAISE(ABORT, 'Choose how often to keep in touch first.'); END;
 
 -- trigger reminder_needs_a_due on reminder
 CREATE TRIGGER reminder_needs_a_due BEFORE INSERT ON reminder

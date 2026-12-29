@@ -232,3 +232,47 @@ fn an_empty_contact_value_says_what_goes_there() {
         "{rendered}"
     );
 }
+
+#[test]
+fn editing_a_birthday_through_the_date_picker_persists_the_date() {
+    use super::room_support::change_moment;
+    use centraid_domain::apps::people;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "person-birthday-picker");
+    let person = command(
+        &handle,
+        "person.add",
+        json!({"title":"Mira Vale"}),
+        "person",
+    )["id"]
+        .as_str()
+        .expect("person")
+        .to_owned();
+    command(
+        &handle,
+        "person.add_date",
+        json!({"id":person,"kind":"birthday","date":"1990-03-21"}),
+        "birthday",
+    );
+    let form = open(&handle, &format!("person/{person}/edit"));
+    let changed = last(change_moment(
+        &handle,
+        form.instance,
+        "field/dt_1_val",
+        "1990-03-24",
+    ));
+    assert!(
+        rendered(&changed).contains("1990-03-24"),
+        "{}",
+        rendered(&changed)
+    );
+    assert!(!rendered(&changed).contains("save_disabled"));
+    send(&handle, &changed, tap("form/save"));
+    let dates = read(
+        &handle,
+        &people::DATES,
+        &Args::new().text("person", &person),
+    );
+    assert_eq!(dates[0].date, "1990-03-24");
+}

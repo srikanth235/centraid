@@ -1,7 +1,7 @@
 //! ALERTS: the index of "what fires next" (#1188, A5; #1214 D2), kept by the index writer.
 //!
 //! THE ONE NOTIFICATION RULE: every alert comes from a `reminder` row with its own id. An event or a
-//! task takes one directly; a person only through a named `person_date`; a Locker item only through
+//! task takes one directly; a person through their cadence or a named `person_date`; a Locker item only through
 //! a named `date` field (`reminder_target` and the composite keys say so, the commands say it in a
 //! sentence). `alert` (the index file, schema `ix`) holds each reminder's NEXT firing:
 //!
@@ -26,6 +26,9 @@
 //! instant text, 'floating' a wall clock `YYYY-MM-DDTHH:MM` compared by the reader with the member's
 //! own now; the vault knows its own zone at most, so a floating row is worked out against that and
 //! the reader leaves [`FLOATING_SLACK_MS`] of room.
+
+mod reconnect;
+pub use reconnect::contact_due_day;
 
 use std::collections::HashSet;
 
@@ -265,7 +268,16 @@ pub fn sync(connection: &Connection, n: i64, now: i64) -> Result<()> {
         "person" => date_fires(connection, &reminders, refs, DateOf::Person)?,
         _ => date_fires(connection, &reminders, refs, DateOf::Field)?,
     };
-    let fires = snoozed(connection, &id, &reminders, fires, refs)?;
+    let mut fires = snoozed(connection, &id, &reminders, fires, refs)?;
+    if kind == "person" && reminders.iter().any(|r| r.date_id.is_none()) {
+        for (_, reminder, fire) in
+            reconnect::changes(connection, Some(crate::id::parse_id_bytes(&id)?), refs, 1)?
+        {
+            if let Some(fire) = fire {
+                fires.push((reminder, fire));
+            }
+        }
+    }
     let mut insert = connection.prepare_cached(
         "INSERT INTO alert (reminder_id, n, timing, fire_key, repeats) VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
@@ -305,7 +317,7 @@ fn snoozed(
         .prepare_cached(
             "SELECT DISTINCT date_id, field_id, snoozed_until
                FROM reminder
-              WHERE entity_id = ?1 AND snoozed_until IS NOT NULL",
+              WHERE entity_id = ?1 AND snoozed_until IS NOT NULL AND cadence_from IS NULL",
         )?
         .query_map([id_bytes], |row| {
             Ok((
@@ -915,7 +927,7 @@ pub fn has_stale(connection: &Connection, now: i64) -> Result<bool> {
             return Ok(true);
         }
     }
-    Ok(false)
+    Ok(!reconnect::changes(connection, None, refs, 1)?.is_empty())
 }
 
 /// Move on the repeating rows whose firing has passed (the entity's rows are written again), and
@@ -927,7 +939,10 @@ pub fn has_stale(connection: &Connection, now: i64) -> Result<bool> {
 /// SQLite's refusal.
 pub fn advance(connection: &Connection, now: i64) -> Result<usize> {
     let refs = Refs::read(connection, now);
-    let mut stale: Vec<i64> = Vec::new();
+    let mut stale: Vec<i64> = reconnect::changes(connection, None, refs, ADVANCE_BATCH)?
+        .into_iter()
+        .map(|(n, _, _)| n)
+        .collect();
     for timing in [Timing::Fixed, Timing::Floating] {
         let reference = refs.of(timing);
         stale.extend(

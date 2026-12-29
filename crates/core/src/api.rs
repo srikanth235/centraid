@@ -8,6 +8,44 @@ use centraid_vault::{Principal, Vault};
 use crate::convert::value_from_wire;
 use crate::error::{CoreError, Result};
 
+pub(crate) fn document_text(
+    vault: &Vault,
+    ask: &wire::DocumentTextRequest,
+    changes: &crate::events::ChangeFeed,
+) -> Result<wire::DocumentTextResponse> {
+    let Some(owner) = vault.vault_id()? else {
+        return Ok(wire::DocumentTextResponse::default());
+    };
+    if ask.owner_vault_id != owner
+        && (!ask.owner_vault_id.is_empty() || ask.result.is_some() || ask.before_row != 0)
+    {
+        return Ok(wire::DocumentTextResponse::default());
+    }
+    let mut answer = wire::DocumentTextResponse {
+        owner_vault_id: owner,
+        ..Default::default()
+    };
+    if let Some(result) = &ask.result {
+        let tables = vault.accept_document_text(&result.content_id, &result.text)?;
+        changes.committed(&tables);
+    } else {
+        let page = vault.documents_without_text(ask.before_row)?;
+        answer.next_before_row = page.next_before_row;
+        answer.files = page
+            .files
+            .into_iter()
+            .filter_map(|file| {
+                Some(wire::DocumentTextFile {
+                    content_id: file.hash,
+                    path: file.path.into_os_string().into_string().ok()?,
+                    pdf: file.pdf,
+                })
+            })
+            .collect();
+    }
+    Ok(answer)
+}
+
 /// THE BYTE DOOR'S READ HALF, as the wire spells it (D-1020-DC1).
 ///
 /// One answer per ref, in the order they were asked, **including the ones that

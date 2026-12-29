@@ -122,7 +122,7 @@ fn seed_scoped_page_boundaries(
     people_list: &str,
     task_list: &str,
     album: &str,
-) {
+) -> Vec<String> {
     // Exercise list-specific keysets beyond one page, not just broad library reads. The document
     // rows use the same valid schema-level setup as the year-three corpus; the test measures
     // read pagination and does not claim to exercise content-store writes.
@@ -158,6 +158,7 @@ fn seed_scoped_page_boundaries(
     tx.commit().expect("commit scoped document fixture rows");
 
     let mut scoped_notes = Vec::new();
+    let mut bills = Vec::new();
     for index in 0..55 {
         let note = world.made(
             "note.create",
@@ -167,11 +168,11 @@ fn seed_scoped_page_boundaries(
         world.ok("tag.add", json!({ "id": note, "label": "audit-pages" }));
         scoped_notes.push(note);
 
-        world.made(
+        bills.push(world.made(
             "task.add",
             json!({ "title": format!("Scoped list task {index:02}"),
                     "parent_id": task_list }),
-        );
+        ));
     }
 
     let people = world
@@ -215,6 +216,7 @@ fn seed_scoped_page_boundaries(
             json!({ "from": album, "rel": "contains", "to": photo }),
         );
     }
+    bills
 }
 
 // Bind each detail read to a live parent after the audit has trashed part of the corpus.
@@ -420,6 +422,12 @@ fn parameter_value(
                 ) =>
         {
             Bound::Text(id_for(world, "task"))
+        }
+        ParamTy::OptId if decl.name == "photos.selection_people" && name == "i0" => {
+            Bound::Text(id_at(world, "photo", 1))
+        }
+        ParamTy::OptId if decl.name == "photos.selection_people" && name == "i1" => {
+            Bound::Text(id_at(world, "photo", 2))
         }
         ParamTy::OptId => Bound::Text(String::new()),
         ParamTy::Text => {
@@ -644,7 +652,8 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         json!({ "kind": "album", "title": "Audit photos" }),
     );
     let ids = world.seed_year3();
-    seed_scoped_page_boundaries(&world, &folder, &notebook, &people_list, &task_list, &album);
+    let mut bills =
+        seed_scoped_page_boundaries(&world, &folder, &notebook, &people_list, &task_list, &album);
     let person = ids.first_person.clone();
     world.ok("person.edit", json!({ "id": person, "cadence_days": 30 }));
     let document = id_for(&world, "document");
@@ -736,6 +745,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         json!({ "title": "Audit completed task", "due":"2026-05-12" }),
     );
     world.ok("task.complete", json!({ "id": done_task }));
+    bills.push(done_task);
     let done_in_list = world.made(
         "task.add",
         json!({ "title": "Audit completed list task", "parent_id": task_list }),
@@ -1102,6 +1112,14 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         json!({ "title": "Plan today for tomorrow", "scheduled_on": "2026-06-15", "due": "2026-06-16" }),
     );
     assert!(!timed_event.is_empty());
+    world.ok("tag.add", json!({ "ids": bills, "label": "bill" }));
+    let selected = [id_at(&world, "photo", 1), id_at(&world, "photo", 2)];
+    for (index, person) in participants.iter().enumerate() {
+        world.ok(
+            "edge.add",
+            json!({ "from": selected[index % 2], "rel": "depicts", "to": person }),
+        );
+    }
     let reader = world.reader();
     let path = world.vault.path();
     let connection = Connection::open_with_flags(
@@ -1125,6 +1143,12 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
             .unwrap_or_else(|error| panic!("reference {}: {error}", decl.name));
         let read = centraid_domain::read::read(*decl, cell_values);
         let rows = walk_rows(&reader, &read, &args, &reference);
+        if matches!(
+            decl.name,
+            "photos.selection_people" | "reminders.open_bills"
+        ) {
+            assert_eq!(rows.len(), 55, "{} fixture membership", decl.name);
+        }
         if rows.is_empty() {
             empty_reads.push(decl.name);
         }
@@ -1195,11 +1219,13 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "people.list_members",
                 "people.picks",
                 "people.with_notes",
+                "photos.selection_people",
                 "photos.library",
                 "photos.library_grid",
                 "photos.library_window",
                 "photos.by_taken",
                 "photos.taken_between",
+                "reminders.open_bills",
                 "reminders.open_undated",
                 "reminders.inbox",
                 "reminders.in_list",

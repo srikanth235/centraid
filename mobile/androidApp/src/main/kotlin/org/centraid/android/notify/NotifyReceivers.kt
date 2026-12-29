@@ -15,7 +15,11 @@ import org.centraid.core.Screens
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 public class NotifyAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -54,6 +58,21 @@ public class NotifyBootReceiver : BroadcastReceiver() {
     }
 }
 
+internal class NotifyOwner(private val launched: suspend () -> String?) {
+    private val refreshLock = Mutex()
+    private val owner = MutableStateFlow("")
+    val current: String get() = owner.value
+
+    suspend fun refresh(): String = refreshLock.withLock { read() }
+
+    suspend fun awaitOwner(): String {
+        val ready = refreshLock.withLock { current.ifEmpty { read() } }
+        return ready.ifEmpty { owner.first { it.isNotEmpty() } }
+    }
+
+    private suspend fun read(): String = launched().orEmpty().also { owner.value = it }
+}
+
 internal object NotifyTaps {
     internal data class OwnedDeepLink(
         val url: String,
@@ -65,6 +84,7 @@ internal object NotifyTaps {
 
     private val deepLinks = ArrayDeque<OwnedDeepLink>()
     private val waiting = ArrayDeque<NotificationAnswered>()
+    private val delivery = Mutex()
 
     internal fun mayOpen(tap: OwnedDeepLink, activeVaultOwnerId: String): Boolean = when {
         tap.notificationId.isNotEmpty() ->
@@ -133,15 +153,33 @@ internal object NotifyTaps {
     internal fun takeDeepLink(): OwnedDeepLink? = deepLinks.removeFirstOrNull()
 
     @Synchronized
+    private fun nextDeepLink(): OwnedDeepLink? = deepLinks.firstOrNull()
+
+    @Synchronized
     private fun take(): NotificationAnswered? = waiting.removeFirstOrNull()
 
-    suspend fun flush(rooms: RoomClient, screens: Screens, activeVaultOwnerId: String) {
+    internal suspend fun flushLinks(
+        rooms: RoomClient,
+        owner: NotifyOwner,
+        bringHome: suspend () -> Unit,
+    ) = delivery.withLock {
+        if (nextDeepLink() == null) return@withLock
+        rooms.tabs.first { tabs -> tabs[RoomClient.DEFAULT_TAB]?.room?.let { it.loading == null } == true }
         while (true) {
-            val tap = takeDeepLink() ?: break
+            val tap = nextDeepLink() ?: break
+            val activeVaultOwnerId = if (tap.ownerVaultId.isEmpty()) "" else owner.awaitOwner()
             if (mayOpen(tap, activeVaultOwnerId)) {
-                // Rooms draw under the Backup place, so one opened from there needs Home in front.
-                screens.navigate(NavEvent(select_tab = NavSelectTab(tab = "home")))
+                bringHome()
                 rooms.openDeepLink(tap.url, ownerVaultId = tap.ownerVaultId)
+            }
+            takeDeepLink()
+        }
+    }
+
+    suspend fun flush(rooms: RoomClient, screens: Screens, owner: NotifyOwner) {
+        flushLinks(rooms, owner) {
+            if (screens.navigation.value?.selected_tab != RoomClient.DEFAULT_TAB) {
+                screens.navigate(NavEvent(select_tab = NavSelectTab(tab = RoomClient.DEFAULT_TAB)))
             }
         }
         while (true) {

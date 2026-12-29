@@ -238,7 +238,7 @@ struct DocumentViewer: View {
             }
             content = playback.map(Content.media) ?? .message(KitWords.VIEWER_UNREADABLE)
             if showing.playOnOpen { playback?.toggle() }
-        case .unspecified:
+        case .office, .unspecified:
             content = QLPreviewController.canPreview(url as QLPreviewItem)
                 ? .quickLook(url) : .message(KitWords.VIEWER_CANT_DRAW)
         case .unsupported, .UNRECOGNIZED:

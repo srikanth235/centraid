@@ -1853,6 +1853,39 @@ impl PersonDetail {
     }
 }
 
+fn cadence_line(
+    door: &dyn Door,
+    person: &reads::PersonDetail,
+    days: i64,
+    last_touch: Option<&str>,
+    cadence_from: Option<i64>,
+) -> (String, Option<String>) {
+    use centraid_vault::time::zone::{wall_epoch, wall_from_epoch, wall_iso};
+    let zone = door.time_zone();
+    let local = |at| zone.as_ref().map_or(at, |z| wall_epoch(z.zoned_parts(at)));
+    let now = local(door.now_ms());
+    let enabled = cadence_from.map_or(now, local);
+    let last = centraid_vault::time::recurrence::parse_instant_ms(
+        last_touch.unwrap_or(&person.created_at),
+    )
+    .map(local);
+    let Some(day) = centraid_vault::alerts::contact_due_day(enabled, last, days) else {
+        return (String::new(), None);
+    };
+    let time = centraid_vault::alerts::DAY_ALERT_TIME;
+    if format!("{day}T{time}") <= wall_iso(wall_from_epoch(now), true) {
+        return (words::cadence_due(EN), None);
+    }
+    let line = fill(
+        &words::cadence_next(EN),
+        &[
+            ("day", &crate::kit::civil::short(EN, &day, &door.today())),
+            ("time", &door.time_at(time)),
+        ],
+    );
+    (line, super::notify_words::window_hint(door, &day))
+}
+
 impl RoomScreen for PersonDetail {
     fn key(&self) -> String {
         match &self.touch {
@@ -2042,6 +2075,44 @@ impl RoomScreen for PersonDetail {
         log.primary = true;
         actions.push(log);
         blocks_out.push(blocks::round_actions(actions));
+        if !is_self
+            && let Some(days) = person.cadence_days
+            && let Ok(held) = b.run(&reads::CADENCE_REMINDER, &person_arg)
+        {
+            let reminder = held.rows.first();
+            let tag = reminder.map_or_else(
+                || "cadence:on".to_owned(),
+                |(id, _)| format!("rem:off:{id}"),
+            );
+            let on = reminder.is_some();
+            let (line, horizon) = cadence_line(
+                b.door,
+                &person,
+                days,
+                contact.last_touch.as_deref(),
+                reminder.map(|(_, at)| *at),
+            );
+            let choice = blocks::row(
+                &mut b.sel,
+                "cadence/notify",
+                &words::cadence_prompt(EN),
+                Handler::Tag(tag),
+            )
+            .meta(&line)
+            .toggle(on)
+            .into_block();
+            blocks_out.push(
+                blocks::section(&mut b.sel, "section/cadence", "")
+                    .block(choice)
+                    .into_block(),
+            );
+            if on {
+                if let Some(hint) = horizon {
+                    blocks_out.push(blocks::footnote(&hint));
+                }
+                blocks_out.extend(super::notify_words::alert_off(b));
+            }
+        }
         if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
             blocks_out.push(block);
         }
@@ -2571,6 +2642,24 @@ impl RoomScreen for PersonDetail {
             };
             return super::export::copy(value, &words::copied(EN));
         }
+        if let Some(outcome) = super::notify_words::alert_settings(tag) {
+            return outcome;
+        }
+        if tag == "cadence:on" {
+            let act = Act::new(
+                "reminder.add",
+                json!({
+                    "entity_id": &self.id, "cadence": true, "offset_min": 0
+                }),
+            );
+            return match e.door.act(&act) {
+                Ok(done) => {
+                    e.door.want_alerts();
+                    Outcome::done(&words::reminder_added(EN), done.undo)
+                }
+                Err(refused) => Outcome::refuse(&refused.0),
+            };
+        }
         if let Some(date_id) = tag.strip_prefix("rem:on:") {
             let act = Act::new(
                 "reminder.add",
@@ -2726,9 +2815,7 @@ impl TouchForm {
             .map_or(0, |head| head.seq);
         self.was_kind = touch.kind_title.unwrap_or_default();
         self.kind.clone_from(&self.was_kind);
-        self.was_when =
-            crate::kit::civil::editor_wall(&touch.starts, "zoned", None, b.door.time_zone())
-                .unwrap_or(touch.starts);
+        self.was_when = b.door.wall_time(&touch.starts).unwrap_or(touch.starts);
         self.was_note = touch.notes.unwrap_or_default();
         b.ui.fields.get_or("when", &self.was_when);
         b.ui.fields.get_or("note", &self.was_note);
@@ -2882,6 +2969,12 @@ impl RoomScreen for TouchForm {
                     },
                     Err(refused) => Outcome::refuse(&refused.0),
                 };
+            }
+            ("when", Input::Moment(value)) => {
+                e.ui.fields.reset(tag, value);
+                self.dirty = value != &self.was_when
+                    || self.kind != self.was_kind
+                    || e.ui.fields.value("note").unwrap_or_default() != self.was_note;
             }
             ("touch:kind", Input::Option(id)) => {
                 if let Some(kind) = self.kinds.iter().find(|kind| kind.id == *id) {

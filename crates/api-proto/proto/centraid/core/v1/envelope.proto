@@ -148,6 +148,7 @@ message Request {
     RollRefsRequest roll_refs = 56;
     // WHAT A RESTORE STILL OWES THESE PHOTOS: Photos' header and its down arrows. See `phone.proto`.
     RestoreStateRequest restore_state = 57;
+    DocumentTextRequest document_text = 58;
   }
 }
 
@@ -199,6 +200,7 @@ message Response {
     LibraryRefsResponse library_refs = 55;
     RollRefsResponse roll_refs = 56;
     RestoreStateResponse restore_state = 57;
+    DocumentTextResponse document_text = 58;
   }
 }
 

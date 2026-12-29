@@ -4140,8 +4140,9 @@ pub(super) fn alert_label(minutes: i64, day_only: bool, cycle: civil::HourCycle)
             )],
         ),
         0 => words::alert_at_due_time(EN),
-        60 => words::alert_1_hour(EN),
-        1440 => words::alert_1_day(EN),
+        n if n > 0 && n % 10_080 == 0 => words::alert_weeks_before(EN, n.unsigned_abs() / 10_080),
+        n if n > 0 && n % 1440 == 0 => words::alert_days_before(EN, n.unsigned_abs() / 1440),
+        n if n > 0 && n % 60 == 0 => words::alert_hours_before(EN, n.unsigned_abs() / 60),
         n => words::alert_minutes_before(EN, u64::try_from(n).unwrap_or(0)),
     }
 }
@@ -5387,6 +5388,12 @@ mod day_alert_tests {
         );
         assert_eq!(alert_label(0, false, h24), "At due time");
         assert_eq!(alert_label(60, true, h24), "1 hour before");
+        assert_eq!(alert_label(90, false, h24), "90 min before");
+        assert_eq!(alert_label(120, false, h24), "2 hours before");
+        assert_eq!(alert_label(1440, true, h24), "1 day before");
+        assert_eq!(alert_label(4320, true, h24), "3 days before");
+        assert_eq!(alert_label(10_080, true, h24), "1 week before");
+        assert_eq!(alert_label(20_160, true, h24), "2 weeks before");
         let labels: Vec<String> = alert_options("0", true, civil::HourCycle::H24)
             .into_iter()
             .filter(|option| option.selected)

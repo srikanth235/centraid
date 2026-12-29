@@ -35,9 +35,9 @@ pub const HEALTH_TYPES: [&str; 10] = [
     "workouts",
 ];
 
-/// The calendar window an ask places around the shell's clock.
-pub const CALENDAR_DAYS_BACK: u32 = 7;
-pub const CALENDAR_DAYS_ON: u32 = 62;
+/// The initial read around today. Browsing requests other dates independently.
+pub const CALENDAR_DAYS_BACK: u32 = 90;
+pub const CALENDAR_DAYS_ON: u32 = 90;
 /// The Health window: a year of day totals and 90 days of workouts.
 pub const HEALTH_DAYS_BACK: u32 = 365;
 const DAY_MS: i64 = 86_400_000;
@@ -127,6 +127,79 @@ struct PendingRead {
     from_start: bool,
     ask_permission: bool,
     folder: Option<wire::ShellFolderCursor>,
+    calendar_known: Vec<wire::ShellCalendarKnown>,
+}
+
+fn limit_calendar_evidence(
+    input: &mut Value,
+    grant: wire::FollowGrant,
+    known: &[wire::ShellCalendarKnown],
+) {
+    let Some(object) = input.as_object_mut() else {
+        return;
+    };
+    // A complete range never establishes absence elsewhere in a calendar.
+    if object.get("complete").and_then(Value::as_bool) == Some(true) {
+        object.remove("complete");
+    }
+    if grant != wire::FollowGrant::Granted {
+        object.remove("gone");
+        return;
+    }
+    let origin = object
+        .get("origin")
+        .and_then(|origin| origin.get("ref"))
+        .and_then(Value::as_str);
+    let ids = known
+        .iter()
+        .find(|entry| Some(entry.r#ref.as_str()) == origin);
+    if let Some(gone) = object.get_mut("gone").and_then(Value::as_array_mut) {
+        gone.retain(|id| {
+            ids.zip(id.as_str()).is_some_and(|(entry, id)| {
+                entry
+                    .external_ids
+                    .binary_search_by(|known| known.as_str().cmp(id))
+                    .is_ok()
+            })
+        });
+    }
+}
+
+/// Keep today's events fresh for the rest of the app, plus the dates on screen.
+/// Rapid navigation replaces the destination, never queues every intermediate page.
+#[derive(Default)]
+struct CalendarReads {
+    visible: Option<wire::ShellCalendarWindow>,
+    home: Option<wire::ShellCalendarWindow>,
+    recent: Option<wire::ShellCalendarWindow>,
+}
+
+impl CalendarReads {
+    fn next(&self) -> Option<wire::ShellCalendarWindow> {
+        let view = self.visible.as_ref()?;
+        if [&self.home, &self.recent]
+            .into_iter()
+            .flatten()
+            .any(|read| {
+                read.zone == view.zone
+                    && read.first_day <= view.first_day
+                    && read.last_day >= view.last_day
+            })
+        {
+            return None;
+        }
+        Some(wire::ShellCalendarWindow {
+            first_day: calendar_day(&view.first_day, -14),
+            last_day: calendar_day(&view.last_day, 14),
+            zone: view.zone.clone(),
+        })
+    }
+}
+
+fn calendar_day(date: &str, offset: i64) -> String {
+    centraid_domain::civil::shift_day(date, offset)
+        .filter(|day| day.len() == 10)
+        .unwrap_or_else(|| date.to_owned())
 }
 
 struct Inner {
@@ -136,6 +209,7 @@ struct Inner {
     refresh_on_return: Option<BTreeSet<Store>>,
     watching: BTreeMap<Store, u64>,
     reports: BTreeMap<Store, Report>,
+    calendar: CalendarReads,
     files_plans: BTreeMap<String, FilesPlan>,
     // Folders waiting for their own proof and import once the current walk finishes.
     files_due: BTreeSet<String>,
@@ -156,6 +230,7 @@ impl Default for Follower {
             refresh_on_return: None,
             watching: BTreeMap::new(),
             reports: BTreeMap::new(),
+            calendar: CalendarReads::default(),
             files_plans: BTreeMap::new(),
             files_due: BTreeSet::new(),
             files_unavailable: false,
@@ -336,6 +411,15 @@ impl crate::handle::HandleState {
     }
 
     fn follow_ask(&self, store: Store, ask_permission: bool) -> Result<wire::ShellEffect> {
+        self.follow_ask_window(store, ask_permission, None)
+    }
+
+    fn follow_ask_window(
+        &self,
+        store: Store,
+        ask_permission: bool,
+        visible: Option<wire::ShellCalendarWindow>,
+    ) -> Result<wire::ShellEffect> {
         let id = NEXT_FOLLOW_EFFECT_ID.fetch_add(1, Ordering::SeqCst);
         let mut read = wire::ShellStoreRead {
             system: store.key().to_owned(),
@@ -346,7 +430,9 @@ impl crate::handle::HandleState {
             Store::Calendar => {
                 read.days_back = CALENDAR_DAYS_BACK;
                 read.days_on = CALENDAR_DAYS_ON;
-                read.calendar_known = self.follow_calendar_known()?;
+                let window = visible.clone().unwrap_or_else(|| self.calendar_home());
+                read.calendar_known = self.follow_calendar_known(&window)?;
+                read.calendar_window = Some(window);
             }
             Store::Health => {
                 read.days_back = HEALTH_DAYS_BACK;
@@ -381,24 +467,57 @@ impl crate::handle::HandleState {
             from_start: read.cursor.is_empty(),
             ask_permission,
             folder: read.folder_cursors.first().cloned(),
+            calendar_known: read.calendar_known.clone(),
         };
-        self.follower.lock().current.insert(store, pending);
+        {
+            let mut inner = self.follower.lock();
+            if let Some(window) = &read.calendar_window {
+                if visible.is_some() {
+                    inner.calendar.recent = Some(window.clone());
+                } else {
+                    inner.calendar.home = Some(window.clone());
+                    inner.calendar.recent = None;
+                }
+            }
+            inner.current.insert(store, pending);
+        }
         Ok(wire::ShellEffect {
             effect_id: id,
-            kind: Some(wire::shell_effect::Kind::StoreRead(read)),
+            kind: Some(wire::shell_effect::Kind::StoreRead(Box::new(read))),
         })
     }
 
-    fn follow_calendar_known(&self) -> Result<Vec<wire::ShellCalendarKnown>> {
-        let reader = self.reader_for_follow()?;
+    fn calendar_home(&self) -> wire::ShellCalendarWindow {
         let now = crate::rooms::RoomCtx::now_ms(self);
-        let day = |offset: i64| {
-            let mut text = centraid_vault::clock::format_iso_ms(now + offset * DAY_MS);
-            text.truncate(10);
-            text
-        };
-        let from = day(-i64::from(CALENDAR_DAYS_BACK));
-        let to = day(i64::from(CALENDAR_DAYS_ON));
+        let zone = self
+            .notify
+            .get()
+            .map(|service| service.scheduler.zone())
+            .filter(|zone| !zone.is_empty())
+            .or_else(|| {
+                self.follower
+                    .lock()
+                    .calendar
+                    .visible
+                    .as_ref()
+                    .map(|view| view.zone.clone())
+            })
+            .unwrap_or_else(|| "UTC".to_owned());
+        let today = centraid_vault::time::FireZone::named(&zone)
+            .map(|clock| centraid_domain::civil::civil_day(clock.zoned_parts(now)))
+            .unwrap_or_else(|_| centraid_vault::clock::format_iso_ms(now)[..10].to_owned());
+        wire::ShellCalendarWindow {
+            first_day: calendar_day(&today, -i64::from(CALENDAR_DAYS_BACK)),
+            last_day: calendar_day(&today, i64::from(CALENDAR_DAYS_ON)),
+            zone,
+        }
+    }
+
+    fn follow_calendar_known(
+        &self,
+        window: &wire::ShellCalendarWindow,
+    ) -> Result<Vec<wire::ShellCalendarKnown>> {
+        let reader = self.reader_for_follow()?;
         let origins = reader
             .run(
                 &centraid_domain::apps::entity::FOLLOWED_STORES,
@@ -415,8 +534,8 @@ impl crate::handle::HandleState {
             loop {
                 let mut args = centraid_domain::read::Args::new()
                     .text("ref", &origin.r#ref)
-                    .text("from", &from)
-                    .text("to", &to);
+                    .text("from", &window.first_day)
+                    .text("to", &window.last_day);
                 if let Some(cursor) = after.take() {
                     args = args.after(cursor);
                 }
@@ -1088,6 +1207,12 @@ impl crate::handle::HandleState {
                 self.follow_enrol(store, false)
             }
             wire::FollowVerb::Trigger => {
+                if let Some(window) = &request.calendar_window {
+                    if request.system != "calendar" {
+                        return Err(refused("only Calendar reads a visible date range"));
+                    }
+                    return self.follow_visible_calendar(window);
+                }
                 let stores: Vec<Store> = if request.system.is_empty() {
                     Store::ALL.to_vec()
                 } else {
@@ -1127,6 +1252,7 @@ impl crate::handle::HandleState {
         let watched = {
             let mut inner = self.follower.lock();
             inner.current.clear();
+            inner.calendar = CalendarReads::default();
             inner.refresh_on_return = None;
             inner.queued.clear();
             inner.drop_files_walk();
@@ -1287,6 +1413,52 @@ impl crate::handle::HandleState {
         let ask = self.follow_ask(store, ask_permission)?;
         self.follow_push(ask);
         self.follow_changed();
+        Ok(wire::FollowResponse {
+            asked: 1,
+            ..Default::default()
+        })
+    }
+
+    fn follow_visible_calendar(
+        &self,
+        window: &wire::ShellCalendarWindow,
+    ) -> Result<wire::FollowResponse> {
+        let valid_day = |day: &str| {
+            day.len() == 10 && centraid_domain::civil::shift_day(day, 0).as_deref() == Some(day)
+        };
+        if !valid_day(&window.first_day)
+            || !valid_day(&window.last_day)
+            || window.first_day > window.last_day
+            || window.last_day > calendar_day(&window.first_day, 365)
+            || centraid_vault::time::FireZone::named(&window.zone).is_err()
+        {
+            return Err(refused("Calendar needs a visible range of up to one year"));
+        }
+        let store = Store::Calendar;
+        let now = self.room_now_ms();
+        let next = {
+            let mut inner = self.follower.lock();
+            inner.calendar.visible = Some(window.clone());
+            if inner
+                .reports
+                .get(&store)
+                .and_then(|report| report.blocked)
+                .is_some_and(is_blocking)
+                || inner
+                    .current
+                    .get(&store)
+                    .is_some_and(|pending| now.abs_diff(pending.sent_ms) < UNANSWERED_READ_MS)
+            {
+                return Ok(wire::FollowResponse::default());
+            }
+            inner.calendar.next()
+        };
+        let Some(next) = next.filter(|_| self.follow_enrolled(store)) else {
+            return Ok(wire::FollowResponse::default());
+        };
+        let ask = self.follow_ask_window(store, false, Some(next))?;
+        self.follow_watch(store, true);
+        self.follow_push(ask);
         Ok(wire::FollowResponse {
             asked: 1,
             ..Default::default()
@@ -1456,7 +1628,13 @@ impl crate::handle::HandleState {
                 if !response.declined
                     && should_merge
                     && self
-                        .follow_merge(store, &merge_request, granted, &mut response)
+                        .follow_merge(
+                            store,
+                            &merge_request,
+                            granted,
+                            &pending.calendar_known,
+                            &mut response,
+                        )
                         .is_err()
                 {
                     response.declined = true;
@@ -1535,8 +1713,13 @@ impl crate::handle::HandleState {
                 inner.queued.remove(&store) || more
             }
         };
-        if queued && self.follow_enrolled(store) {
-            let ask = self.follow_ask(store, false)?;
+        let next_calendar = if store == Store::Calendar && landed && !queued {
+            self.follower.lock().calendar.next()
+        } else {
+            None
+        };
+        if (queued || next_calendar.is_some()) && self.follow_enrolled(store) {
+            let ask = self.follow_ask_window(store, false, next_calendar)?;
             self.follow_push(ask);
             response.asked = 1;
         }
@@ -1705,6 +1888,7 @@ impl crate::handle::HandleState {
         store: Store,
         request: &wire::FollowRequest,
         grant: wire::FollowGrant,
+        calendar_known: &[wire::ShellCalendarKnown],
         response: &mut wire::FollowResponse,
     ) -> Result<()> {
         let mut snapshot = if request.input_json.is_empty() {
@@ -1809,11 +1993,8 @@ impl crate::handle::HandleState {
                 }
                 origin.insert("device_id".to_owned(), Value::String(install.clone()));
             }
-            if store == Store::Calendar
-                && grant != wire::FollowGrant::Granted
-                && let Some(object) = input.as_object_mut()
-            {
-                object.remove("gone");
+            if store == Store::Calendar {
+                limit_calendar_evidence(&mut input, grant, calendar_known);
             }
             if matches!(
                 store,
@@ -1998,6 +2179,9 @@ impl crate::handle::HandleState {
             inner.current.remove(&store);
             inner.queued.remove(&store);
             inner.reports.remove(&store);
+            if store == Store::Calendar {
+                inner.calendar = CalendarReads::default();
+            }
             if store == Store::Files {
                 inner.drop_files_walk();
             }

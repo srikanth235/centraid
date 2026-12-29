@@ -1074,6 +1074,94 @@ fn past_floating_alerts_do_not_consume_the_future_pending_cap() {
 }
 
 #[test]
+fn the_first_bill_requests_permission_on_opt_in_even_before_the_scheduling_window() {
+    let world = World::new();
+    let bill = id(81);
+    world.run(
+        "task.add",
+        json!({
+            "id": bill, "title": "Pay power", "due": "2027-03-26",
+            "reminders": [1440], "capture": {"tags": ["bill"]}
+        }),
+    );
+    let scheduler = Scheduler::new();
+    let passive = world.set(&scheduler, NOW);
+    assert!(passive.all.is_empty());
+    assert!(!passive.ask_permission);
+    scheduler.scheduled(
+        &wire::NotificationsScheduled {
+            permission: wire::NotificationPermission::NotAsked as i32,
+            ..Default::default()
+        },
+        &world.vault_id(),
+    );
+    scheduler.ask_permission();
+    let prompt = world.set(&scheduler, NOW);
+    assert!(prompt.ask_permission);
+    assert!(prompt.all.is_empty());
+    scheduler.scheduled(
+        &wire::NotificationsScheduled {
+            permission: wire::NotificationPermission::Granted as i32,
+            ..Default::default()
+        },
+        &world.vault_id(),
+    );
+    scheduler.ask_permission();
+    assert!(!world.set(&scheduler, NOW).ask_permission);
+    let after_restart = world.set(&Scheduler::new(), NOW + 40 * DAY);
+    assert!(!after_restart.ask_permission);
+    assert_eq!(after_restart.all.len(), 1);
+    assert_eq!(after_restart.all[0].entity_id, bill);
+    assert_eq!(after_restart.all[0].fire_local, "2027-03-25T09:00");
+}
+
+#[test]
+fn a_long_contact_cadence_asks_only_on_opt_in_and_respects_a_refusal() {
+    let world = World::new();
+    let person = id(82);
+    world.run(
+        "person.add",
+        json!({"id": person, "title": "Rosa", "cadence_days": 180}),
+    );
+    world.run(
+        "reminder.add",
+        json!({"entity_id": person, "cadence": true, "offset_min": 0}),
+    );
+    let scheduler = Scheduler::new();
+    assert!(!world.set(&scheduler, NOW).ask_permission);
+    scheduler.ask_permission();
+    let prompt = world.set(&scheduler, NOW);
+    assert!(prompt.ask_permission);
+    assert!(prompt.all.is_empty());
+    let denied = wire::NotificationsScheduled {
+        permission: wire::NotificationPermission::Denied as i32,
+        ..Default::default()
+    };
+    scheduler.scheduled(&denied, &world.vault_id());
+    assert!(!world.set(&scheduler, NOW).ask_permission);
+    scheduler.ask_permission();
+    assert!(world.again(&scheduler, NOW).is_none());
+    let later = world.set(&scheduler, NOW + 100 * DAY);
+    assert!(!later.ask_permission);
+    assert_eq!(later.all.len(), 1);
+    assert_eq!(later.all[0].entity_id, person);
+    let reopened = Scheduler::new();
+    reopened.scheduled(&denied, &world.vault_id());
+    reopened.ask_permission();
+    assert!(!world.set(&reopened, NOW).ask_permission);
+}
+
+#[test]
+fn asking_without_a_future_alert_does_not_prompt() {
+    let world = World::new();
+    let scheduler = Scheduler::new();
+    scheduler.ask_permission();
+    let empty = world.set(&scheduler, NOW);
+    assert!(!empty.ask_permission);
+    assert!(empty.all.is_empty());
+}
+
+#[test]
 fn the_backups_stale_notice_rides_its_own_channel_and_the_permission_is_asked_once() {
     let world = World::new();
     let event = world.event(40, "2026-11-27T15:00:00.000Z");

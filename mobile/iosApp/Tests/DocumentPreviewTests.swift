@@ -5,6 +5,40 @@ import XCTest
 
 final class DocumentPreviewTests: XCTestCase {
     @MainActor
+    func testDocumentTextReadsMixedPDFAndPictureWithoutChangingOriginal() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let bounds = CGRect(x: 0, y: 0, width: 920, height: 640)
+        let font = UIFont.systemFont(ofSize: 64)
+        let scan = UIGraphicsImageRenderer(bounds: bounds).image { context in
+            UIColor.white.setFill()
+            context.fill(bounds)
+            ("ORCHARD RECEIPT" as NSString).draw(at: CGPoint(x: 32, y: 180), withAttributes: [.font: font])
+        }
+        var file = Centraid_Core_V1_DocumentTextFile()
+        file.path = url.path
+        try XCTUnwrap(scan.pngData()).write(to: url)
+        let imageText = try XCTUnwrap(DocumentTextIndex.extract(file))
+        XCTAssertTrue(imageText.localizedCaseInsensitiveContains("orchard"), imageText)
+        let bytes = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            context.beginPage()
+            ("Pelican lighthouse" as NSString).draw(at: CGPoint(x: 24, y: 84), withAttributes: [.font: font])
+            context.beginPage()
+            context.beginPage()
+            scan.draw(in: bounds)
+        }
+        try bytes.write(to: url, options: .atomic)
+        file.pdf = true
+        let pages = try XCTUnwrap(DocumentTextIndex.extract(file)).components(separatedBy: "\u{c}")
+        XCTAssertEqual(pages.count, 3)
+        XCTAssertTrue(pages.first?.contains("Pelican lighthouse") == true)
+        XCTAssertTrue(pages.last?.localizedCaseInsensitiveContains("orchard") == true)
+        XCTAssertEqual(try Data(contentsOf: url), bytes)
+        try Data("malformed".utf8).write(to: url, options: .atomic)
+        XCTAssertNil(DocumentTextIndex.extract(file))
+    }
+
+    @MainActor
     func testDetailsClosesOnlyItsDirectPlayerAndCannotReuseAStaleReply() throws {
         let original = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: original) }

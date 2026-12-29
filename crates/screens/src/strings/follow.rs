@@ -6,6 +6,10 @@
 catalog! {
     plain connection_details = ("Connection details", "Connection details");
     plain follow_row = ("Connect {store}", "Connect {store}");
+    plain calendar_meta = (
+        "Events load as you browse dates. Changes on your phone come in. Nothing is sent back.",
+        "Events load as you browse dates. Changes on your phone come in. Nothing is sent back."
+    );
     plain follow_meta = (
         "Changes on your phone come in. Nothing is sent back.",
         "Changes on your phone come in. Nothing is sent back."

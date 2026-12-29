@@ -125,7 +125,7 @@ public class MainActivity : FragmentActivity() {
         open.scope.launch {
             if (intent.action == ShareInReceiverActivity.SHARE_READY) open.drainShareInbox()
             deliverShareFailure(open)
-            NotifyTaps.flush(open.rooms, open.screens, open.awaitCurrentVaultOwnerId())
+            NotifyTaps.flush(open.rooms, open.screens, open.notificationOwner)
         }
     }
 
@@ -199,7 +199,7 @@ public class MainActivity : FragmentActivity() {
                         rust.attach(opened, scope)
                         deliverShareFailure(opened)
                         value = opened
-                        NotifyTaps.flush(opened.rooms, opened.screens, opened.awaitCurrentVaultOwnerId())
+                        opened.scope.launch { NotifyTaps.flush(opened.rooms, opened.screens, opened.notificationOwner) }
                         opened.scope.launch { Notify.drain(applicationContext) }
                         awaitCancellation()
                     } finally {

@@ -7,21 +7,6 @@ import android.graphics.Matrix
 import android.graphics.pdf.PdfDocument
 import android.media.ExifInterface
 import android.net.Uri
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import centraid.core.v1.ShellEffectResult
 import centraid.core.v1.ShellFailed
@@ -34,122 +19,82 @@ import org.centraid.design.KitWords
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal enum class ScanNextAction {
     ADD_PAGE,
+    RETAKE,
     FINISH,
     CANCEL,
 }
 
 internal const val MAX_SCAN_PAGES: Int = 32
 
-internal class ScanNextPageDoor {
-    private class Asking(val pageCount: Int, val choice: CompletableDeferred<ScanNextAction>)
-
-    private var current by mutableStateOf<Asking?>(null)
-
-    suspend fun ask(pageCount: Int): ScanNextAction {
-        val next = Asking(pageCount, CompletableDeferred())
-        current?.choice?.complete(ScanNextAction.CANCEL)
-        current = next
-        return try {
-            next.choice.await()
-        } finally {
-            if (current === next) current = null
-        }
-    }
-
-    @Composable
-    fun Host() {
-        val asking = current ?: return
-        val answer = { action: ScanNextAction -> asking.choice.complete(action); Unit }
-        Dialog(onDismissRequest = { answer(ScanNextAction.FINISH) }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Surface.sheetCard)
-                    .padding(20.dp)
-                    .testTag("scan-next-page-dialog"),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                KitText(
-                    text = "${KitWords.PHOTO_KIND_SCAN} (${asking.pageCount})",
-                    rung = KitType.Section,
-                    color = Surface.ink,
-                )
-                InkButton(
-                    label = KitWords.SAVE,
-                    testTag = "scan-finish-pdf",
-                    onPress = { answer(ScanNextAction.FINISH) },
-                )
-                OutlineButton(
-                    label = KitWords.NEXT,
-                    testTag = "scan-add-page",
-                    onPress = { answer(ScanNextAction.ADD_PAGE) },
-                )
-                OutlineButton(
-                    label = KitWords.CANCEL,
-                    ink = "destructive",
-                    testTag = "scan-cancel",
-                    onPress = { answer(ScanNextAction.CANCEL) },
-                )
-            }
-        }
-    }
-}
-
-/** Capture one or more camera images, package them as a multi-page PDF, then hand bytes to core-owned staging. */
 internal suspend fun captureDocument(
     context: Context,
     core: CentraidCore,
     capture: suspend (Uri) -> Boolean,
-    askNextPage: suspend (pageCount: Int) -> ScanNextAction = { ScanNextAction.FINISH },
+    askNextPage: suspend (Int, ScanReview) -> ScanNextAction,
 ): ShellEffectResult {
     val directory = ShareCopyCache.captures(context)
     if (!directory.exists() && !directory.mkdirs()) {
         return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNWRITABLE))
     }
     val photos = mutableListOf<File>()
-    val pdf = runCatching { File.createTempFile("scan-doc-", ".pdf", directory) }.getOrNull()
-        ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNWRITABLE))
+    val pdf = try {
+        File.createTempFile("scan-doc-", ".pdf", directory)
+    } catch (failure: IOException) {
+        return scanFailure(failure.writeFailureReason(EffectReason.UNWRITABLE))
+    }
     try {
-        while (photos.size < MAX_SCAN_PAGES) {
-            val photo = runCatching { File.createTempFile("scan-page-", ".jpg", directory) }.getOrNull()
-                ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNWRITABLE))
+        val frames = mutableListOf<ScanFrame?>()
+        var retake: ScanReview? = null
+        while (frames.size < MAX_SCAN_PAGES) {
+            val photo = File.createTempFile("scan-page-", ".jpg", directory)
             photos.add(photo)
             val photoUri = FileProvider.getUriForFile(context, context.packageName + ".photocopies", photo)
-            if (!capture(photoUri)) {
-                photos.removeAt(photos.lastIndex).delete()
-                if (photos.isEmpty()) {
-                    return ShellEffectResult(
-                        failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true),
-                    )
+            val taken = capture(photoUri)
+            val candidate = if (taken) withContext(Dispatchers.IO) {
+                try {
+                    scanReview(photo)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
                 }
-                break
+            } else null
+            val review = if (candidate != null) {
+                if (retake != null) photos.removeAt(photos.lastIndex - 1).delete()
+                candidate
+            } else {
+                photos.removeAt(photos.lastIndex).delete()
+                if (photos.isEmpty()) return if (taken) scanFailure(EffectReason.UNREADABLE) else cancelledScan()
+                retake ?: withContext(Dispatchers.IO) {
+                    val previous = frames.removeAt(frames.lastIndex)
+                    scanReview(photos.last()).apply {
+                        clean = previous != null
+                        if (previous != null) frame = previous
+                    }
+                }
             }
-            if (photos.size >= MAX_SCAN_PAGES) break
-            when (askNextPage(photos.size)) {
-                ScanNextAction.ADD_PAGE -> continue
-                ScanNextAction.FINISH -> break
-                ScanNextAction.CANCEL -> return ShellEffectResult(
-                    failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true),
-                )
+            val action = askNextPage(photos.size, review)
+            if (action == ScanNextAction.CANCEL) return cancelledScan()
+            if (action == ScanNextAction.RETAKE) {
+                retake = review
+                continue
             }
+            retake = null
+            frames.add(review.frame.takeIf { review.clean })
+            if (action == ScanNextAction.FINISH) break
         }
         return withContext(Dispatchers.IO) {
             try {
-                createMultiPagePdf(photos, pdf)
+                createMultiPagePdf(photos, pdf, frames)
                 val staged = FileInputStream(pdf).use { input ->
-                    Stage.stage(core, "application/pdf", pdf.length()) { max ->
-                        val bytes = ByteArray(max)
-                        val count = input.read(bytes)
-                        if (count <= 0) ByteArray(0) else bytes.copyOf(count)
-                    }
+                    Stage.stage(core, "application/pdf", pdf.length(), read = Stage.slices(input))
                 }
                 when (staged) {
                     is Stage.Outcome.Staged -> ShellEffectResult(
@@ -162,18 +107,18 @@ internal suspend fun captureDocument(
                             ),
                         )),
                     )
-                    is Stage.Outcome.Refused -> ShellEffectResult(
-                        failed = ShellFailed(reason = if (staged.full) EffectReason.TOO_LARGE else EffectReason.UNWRITABLE),
-                    )
+                    is Stage.Outcome.Refused -> scanStageFailure(staged)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: OutOfMemoryError) {
-                ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
+            } catch (failure: PdfWriteFailure) {
+                scanFailure(failure.writeFailureReason(EffectReason.UNWRITABLE))
             } catch (_: Exception) {
-                ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
+                scanFailure(EffectReason.UNREADABLE)
             }
         }
+    } catch (failure: IOException) {
+        return scanFailure(failure.writeFailureReason(EffectReason.UNWRITABLE))
     } catch (_: OutOfMemoryError) {
         return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
     } catch (cancelled: CancellationException) {
@@ -216,9 +161,7 @@ internal suspend fun capturePhoto(
                     ),
                 )),
             )
-            is Stage.Outcome.Refused -> ShellEffectResult(
-                failed = ShellFailed(reason = if (staged.full) EffectReason.STORAGE_FULL else EffectReason.UNWRITABLE),
-            )
+            is Stage.Outcome.Refused -> scanStageFailure(staged)
         }
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -229,30 +172,57 @@ internal suspend fun capturePhoto(
     }
 }
 
-/** Decode a bounded camera bitmap and write an honest one-page PDF without auto-cropping. */
+private class PdfWriteFailure(cause: IOException) : IOException(cause)
+
+private fun scanFailure(reason: String) = ShellEffectResult(failed = ShellFailed(reason = reason))
+
+internal fun scanStageFailure(refusal: Stage.Outcome.Refused) =
+    scanFailure(if (refusal.full) EffectReason.STORAGE_FULL else EffectReason.UNWRITABLE)
+
+private fun cancelledScan() = ShellEffectResult(
+    failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true),
+)
+
+private fun scanReview(photo: File): ScanReview {
+    val source = renderOrientedPageBitmap(photo, 1_200_000L)
+    return ScanReview(source, detectScanFrame(source))
+}
+
 internal fun createSinglePagePdf(photo: File, pdf: File) =
     createMultiPagePdf(listOf(photo), pdf)
 
 /** Render each scanned camera image onto its own bounded PDF page, recycling each page bitmap immediately. */
-internal fun createMultiPagePdf(photos: List<File>, pdf: File) {
+internal fun createMultiPagePdf(photos: List<File>, pdf: File, edits: List<ScanFrame?>? = null) {
+    require(edits == null || edits.size == photos.size)
     require(photos.isNotEmpty()) { "at least one page is required" }
     val document = PdfDocument()
     try {
         photos.forEachIndexed { index, photo ->
-            val oriented = renderOrientedPageBitmap(photo)
-            try {
-                writeBitmapPage(document, index + 1, oriented)
-            } finally {
+            val oriented = renderOrientedPageBitmap(photo, 4_000_000L)
+            val page = try {
+                val frame = if (edits == null) detectScanFrame(oriented) else edits[index]
+                if (frame == null) oriented else cleanScanPage(oriented, frame).also { oriented.recycle() }
+            } catch (failure: Throwable) {
                 oriented.recycle()
+                throw failure
+            }
+            try {
+                writeBitmapPage(document, index + 1, page)
+            } finally {
+                page.recycle()
             }
         }
-        FileOutputStream(pdf).use(document::writeTo)
+        try {
+            FileOutputStream(pdf).use(document::writeTo)
+        } catch (failure: IOException) {
+            throw PdfWriteFailure(failure)
+        }
     } finally {
         document.close()
     }
 }
 
-internal fun renderOrientedPageBitmap(photo: File, maxPixels: Long = MAX_DECODE_PIXELS.toLong()): Bitmap {
+internal fun renderOrientedPageBitmap(photo: File, maxPixels: Long = MAX_DECODE_PIXELS): Bitmap {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(photo.absolutePath, bounds)
     require(bounds.outWidth > 0 && bounds.outHeight > 0) { "camera returned no image" }
@@ -283,7 +253,7 @@ internal fun renderOrientedPageBitmap(photo: File, maxPixels: Long = MAX_DECODE_
 internal fun renderOrientedPageBitmap(
     resolver: android.content.ContentResolver,
     uri: Uri,
-    maxPixels: Long = MAX_DECODE_PIXELS.toLong(),
+    maxPixels: Long = MAX_DECODE_PIXELS,
 ): Bitmap {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     requireNotNull(resolver.openInputStream(uri)) { "library photo is unavailable" }.use {
@@ -334,7 +304,7 @@ private fun writeBitmapPage(document: PdfDocument, pageNumber: Int, oriented: Bi
     document.finishPage(page)
 }
 
-internal fun boundedDecodeSampleSize(width: Int, height: Int, maxPixels: Long = MAX_DECODE_PIXELS.toLong()): Int {
+internal fun boundedDecodeSampleSize(width: Int, height: Int, maxPixels: Long = MAX_DECODE_PIXELS): Int {
     require(width > 0 && height > 0)
     var sample = 1
     while ((width.toLong() / sample) * (height.toLong() / sample) > maxPixels) sample *= 2

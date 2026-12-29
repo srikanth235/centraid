@@ -1129,6 +1129,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "reminder.add",
         &[
+            screen("cadence", Ty::Bool),
             opt("date_id", Ty::Text),
             req("entity_id", Ty::Text),
             opt("field_id", Ty::Text),

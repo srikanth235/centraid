@@ -373,6 +373,7 @@
             {"name": "MoneyCategoryDelete", "title": "2 · Delete a category"},
             {"name": "MoneyRules", "title": "3 · Rules"},
             {"name": "MoneyRecurring", "title": "4 · Recurring"},
+            {"name": "MoneyBill", "title": "Confirm a bill reminder"},
             {"name": "MoneyBudget", "title": "5 · Budget"},
             {"name": "MoneyImport", "title": "6 · Import statement"},
             {"name": "MoneyImportUnchanged", "title": "Import statement · unchanged result"},
@@ -599,7 +600,8 @@
             {"name": "AndroidPhotos", "title": "6 · Photos on Android"},
             {"name": "AndroidChat", "title": "7 · Chat on Android"},
             {"name": "AndroidRecoveryKey", "title": "8 · Recovery key on Android"},
-            {"name": "AndroidScanCapture", "title": "3 · One-page scan on Android"},
+            {"name": "AndroidScanCapture", "title": "3 · Review a scan on Android"},
+            {"name": "AndroidOffice", "title": "Office files on Android"},
             {"name": "BackupHeld", "title": "4 · Old backup files waiting to go, with Undo (#1191)"}
           ]
         },
@@ -840,6 +842,7 @@
             {"name": "BackupDiscovery", "title": "Backup while finding photos"},
             {"name": "PhotosScrubber", "title": "Photos, scrub by date (proposal)"},
             {"name": "PhotosSelectDrag", "title": "Photos, selecting, a drag picks a run"},
+            {"name": "PhotosSelectionMenu", "title": "Photos, edit selected items"},
             {"name": "PhotoViewerStrip", "title": "Photos viewer, strip of neighbours (proposal)"},
             {"name": "PhotosOnThisDay", "title": "Photos, on this day (proposal)"},
             {"name": "PhotoViewerCamera", "title": "Photos viewer, camera and file details (proposal)"},

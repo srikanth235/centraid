@@ -381,6 +381,12 @@ impl Writer<'_, '_, '_> {
                 crate::log::quoted(column),
                 values.len()
             ));
+            if part.name == "photo" && column == "taken_at" {
+                sets.push(format!(
+                    "effective_at = COALESCE(?{}, (SELECT created_at FROM entity WHERE id = photo.id))",
+                    values.len()
+                ));
+            }
         }
         if sets.is_empty() {
             return Ok(());

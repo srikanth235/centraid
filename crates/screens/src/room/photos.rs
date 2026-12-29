@@ -169,7 +169,7 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/place") {
                     return Some(Box::new(PickPlaceForPhoto {
                         photo_id: id.to_owned(),
-                        present: None,
+                        present: Vec::new(),
                         loaded: PAGE,
                     }));
                 }
@@ -1123,15 +1123,50 @@ fn handle_nav(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
     }
 }
 
-fn selection_actions(b: &mut Build<'_>, ids: &[String]) -> Vec<wire::RoomMenuItem> {
-    let tiles = gallery::tiles(b, ids).unwrap_or_default();
-    let (starred, plain): (Vec<_>, Vec<_>) = tiles.iter().partition(|tile| tile.starred);
-    let remove = !starred.is_empty() && plain.is_empty();
-    let targets: Vec<_> = if remove { starred } else { plain }
-        .into_iter()
-        .map(|tile| &tile.id)
+fn selected_photos(b: &mut Build<'_>, ids: &[String]) -> Result<Vec<reads::SelectedPhoto>, String> {
+    if ids.len() > centraid_domain::action::MAX_TARGETS {
+        return Err(shared::selection_limit(EN));
+    }
+    let mut photos = Vec::with_capacity(ids.len());
+    for page in ids.chunks(reads::TILES_AT_ONCE) {
+        let answer = b
+            .run(&reads::SELECTION, &reads::tiles_of(page))
+            .map_err(|error| error.0)?;
+        photos.extend(answer.rows);
+    }
+    if photos.len() != ids.len() {
+        return Err(words::not_found(EN));
+    }
+    Ok(photos)
+}
+
+/// A sheet edits the exact set it opened on, never a subset of the surviving photos.
+pub(super) fn edit_targets(
+    b: &mut Build<'_>,
+    route: &str,
+) -> Result<Vec<reads::SelectedPhoto>, String> {
+    let ids: Vec<_> = route
+        .split(',')
+        .take(centraid_domain::action::MAX_TARGETS + 1)
+        .map(str::to_owned)
         .collect();
-    let (key, label, command) = if remove {
+    if ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+        return Err(words::not_found(EN));
+    }
+    selected_photos(b, &ids)
+}
+
+fn selection_actions(
+    b: &mut Build<'_>,
+    ids: &[String],
+    archived_shelf: bool,
+) -> Vec<wire::RoomMenuItem> {
+    if !b.ui.selecting() {
+        return Vec::new();
+    }
+    let photos = selected_photos(b, ids).unwrap_or_default();
+    let starred = !photos.is_empty() && photos.iter().all(|photo| photo.starred);
+    let (key, label, command) = if starred {
         (
             "selection/unstar",
             words::menu_unstar(EN),
@@ -1140,6 +1175,11 @@ fn selection_actions(b: &mut Build<'_>, ids: &[String]) -> Vec<wire::RoomMenuIte
     } else {
         ("selection/star", words::menu_star(EN), "flag.set/starred")
     };
+    let targets: Vec<_> = photos
+        .iter()
+        .filter(|photo| photo.starred == starred)
+        .map(|photo| &photo.id)
+        .collect();
     let sel = &mut b.sel;
     let mut trash = blocks::menu_item(
         sel,
@@ -1148,7 +1188,7 @@ fn selection_actions(b: &mut Build<'_>, ids: &[String]) -> Vec<wire::RoomMenuIte
         Handler::Tag("selection/trash".to_owned()),
     );
     trash.destructive = true;
-    vec![
+    let mut actions = vec![
         blocks::menu_item(
             sel,
             "selection/album",
@@ -1170,8 +1210,60 @@ fn selection_actions(b: &mut Build<'_>, ids: &[String]) -> Vec<wire::RoomMenuIte
             &shared::organize(EN),
             super::selecting::page(ids, super::organize::route),
         ),
+        blocks::menu_item(
+            sel,
+            "selection/when",
+            &words::when_title(EN),
+            super::selecting::page(ids, |ids| format!("photos/photo/{}/when", ids.join(","))),
+        ),
+        blocks::menu_item(
+            sel,
+            "selection/place",
+            &words::menu_set_place(EN),
+            super::selecting::page(ids, |ids| format!("photos/photo/{}/place", ids.join(","))),
+        ),
+        blocks::menu_item(
+            sel,
+            "selection/people",
+            &words::edit_people(EN),
+            super::selecting::page(ids, |ids| {
+                super::person_links::picker_route(super::person_links::Tie::Depicts, &ids.join(","))
+            }),
+        ),
         trash,
-    ]
+    ];
+    for (archived, key, label, command) in [
+        (
+            false,
+            "selection/archive",
+            words::verb_archive(EN),
+            "flag.set/archived",
+        ),
+        (
+            true,
+            "selection/unarchive",
+            words::verb_unarchive(EN),
+            "flag.clear/archived",
+        ),
+    ] {
+        let targets: Vec<_> = photos
+            .iter()
+            .filter(|photo| photo.archived == archived)
+            .map(|photo| &photo.id)
+            .collect();
+        if !targets.is_empty() || (archived == archived_shelf && ids.is_empty()) {
+            actions.push(blocks::menu_item(
+                sel,
+                key,
+                &label,
+                super::selecting::act(
+                    ids,
+                    Act::new(command, json!({ "flag": "archived", "ids": targets })),
+                ),
+            ));
+        }
+    }
+    actions
 }
 
 fn grid_action(e: &mut Event<'_>, tag: &str, loaded: &mut usize) -> Outcome {
@@ -1378,7 +1470,12 @@ impl RoomScreen for LibraryPage {
         }
 
         let selecting = b.ui.selecting();
-        let connected = first::following(b.door, "photos") && !first::refused(b.door, "photos");
+        let (coming, pending) = if !selecting && term.is_empty() && !only_starred {
+            super::shell::photos_coming(b)
+        } else {
+            (None, false)
+        };
+        let mut importing = false;
 
         let mut f_all = blocks::menu_item(
             &mut b.sel,
@@ -1436,13 +1533,19 @@ impl RoomScreen for LibraryPage {
                     &words::empty_filtered_photos(EN),
                     Some(clear_filters),
                 ));
-            } else if connected {
-                content.push(first::connected_empty(
-                    b,
-                    "photos",
-                    glyph("Image", "photos"),
-                    &words::empty_library_title(EN),
-                ));
+            } else if let Some(status) = super::follow::status(b.door, first::system("photos"))
+                .filter(|s| s.enrolled && super::follow::blocked(s).is_none())
+            {
+                // The phone can deliver the inventory before the first image is ready.
+                importing = pending || status.asking || status.more;
+                if !importing {
+                    content.push(first::connected_empty(
+                        b,
+                        "photos",
+                        glyph("Image", "photos"),
+                        &words::empty_library_title(EN),
+                    ));
+                }
             } else {
                 content.push(first::first_open_local(
                     b,
@@ -1536,10 +1639,7 @@ impl RoomScreen for LibraryPage {
 
         let count_line = if let Some(sentence) = restore_line.filter(|_| !selecting) {
             sentence
-        } else if let Some(coming) = (!selecting && term.is_empty() && !only_starred)
-            .then(|| super::shell::photos_coming(b))
-            .flatten()
-        {
+        } else if let Some(coming) = coming {
             coming
         } else if newest.total > 0 && !selecting {
             gallery::counted(newest.total, newest.videos)
@@ -1553,7 +1653,7 @@ impl RoomScreen for LibraryPage {
             String::new()
         };
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let mut sel_actions = selection_actions(b, &picked);
+        let mut sel_actions = selection_actions(b, &picked, false);
         sel_actions.insert(
             0,
             blocks::menu_item(
@@ -1594,12 +1694,15 @@ impl RoomScreen for LibraryPage {
             let add = add_menu(&mut b.sel, camera);
             frame = frame.add_menu(&mut b.sel, "header/add", &words::add_photo(EN), add);
         }
-        frame
+        let frame = frame
             .band(band)
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-            .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
-            .ready(content)
-            .build()
+            .selection(&mut b.sel, b.ui, &sel_label, sel_actions);
+        if importing && content.is_empty() {
+            frame.loading().build()
+        } else {
+            frame.ready(content).build()
+        }
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
@@ -2548,41 +2651,14 @@ impl RoomScreen for PickAlbumForPhoto {
     }
 }
 
-/// The place a photo is said to be at: the present one marked, none, or a new one.
+/// Only a location shared by the whole selection gets a checkmark.
 struct PickPlaceForPhoto {
     photo_id: String,
-    /// The revision the choice is made on, and the place then.
-    present: Option<(i64, Option<String>)>,
+    present: Vec<reads::SelectedPhoto>,
     loaded: usize,
 }
 
 const NO_PLACE: &str = "none";
-
-impl PickPlaceForPhoto {
-    fn read(&mut self, b: &mut Build<'_>) -> Result<Option<String>, String> {
-        if let Some((_, place)) = &self.present {
-            return Ok(place.clone());
-        }
-        let id = Args::new().text("id", &self.photo_id);
-        let failed = |_| shared::read_failed(EN);
-        let head = b
-            .run(&entity_reads::REVISION_HEAD, &id)
-            .map_err(failed)?
-            .rows
-            .into_iter()
-            .next()
-            .ok_or_else(|| shared::read_failed(EN))?;
-        let photo = b
-            .run(&reads::BY_ID, &id)
-            .map_err(failed)?
-            .rows
-            .into_iter()
-            .next()
-            .ok_or_else(|| words::not_found(EN))?;
-        self.present = Some((head.seq, photo.place_id.clone()));
-        Ok(photo.place_id)
-    }
-}
 
 impl RoomScreen for PickPlaceForPhoto {
     fn key(&self) -> String {
@@ -2593,19 +2669,28 @@ impl RoomScreen for PickPlaceForPhoto {
         let page = room(wire::RoomKind::Sheet, &self.key())
             .title(&words::menu_set_place(EN))
             .back(&mut b.sel, &shared::kit_dismiss(EN));
-        let read = self.read(b).and_then(|present| {
-            let places = b
-                .pages(&reads::PLACES, &Args::new(), self.loaded, LastPage::Keep)
-                .map_err(|error| error.0)?;
-            Ok((present, places))
-        });
-        let (present, places) = match read {
-            Ok(read) => read,
-            Err(sentence) => {
+        if self.present.is_empty() {
+            self.present = match edit_targets(b, &self.photo_id) {
+                Ok(photos) => photos,
+                Err(error) => {
+                    return page
+                        .failed(&mut b.sel, &error, &shared::kit_retry(EN))
+                        .build();
+                }
+            };
+        }
+        let places = match b.pages(&reads::PLACES, &Args::new(), self.loaded, LastPage::Keep) {
+            Ok(places) => places,
+            Err(error) => {
                 return page
-                    .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
+                    .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
                     .build();
             }
+        };
+        let current = |id: Option<&str>| {
+            self.present
+                .iter()
+                .all(|photo| photo.place_id.as_deref() == id)
         };
         let mut row = |id: &str, title: &str, shape: &str, here: bool| {
             blocks::row(
@@ -2626,7 +2711,7 @@ impl RoomScreen for PickPlaceForPhoto {
             .rows
             .iter()
             .map(|place| {
-                let here = present.as_deref() == Some(place.id.as_str());
+                let here = current(Some(&place.id));
                 row(&place.id, &place.title, "MapPin", here)
             })
             .collect();
@@ -2634,7 +2719,7 @@ impl RoomScreen for PickPlaceForPhoto {
             NO_PLACE,
             &words::unplaced_title(EN),
             "Image",
-            present.is_none(),
+            current(None),
         ));
         let mut section = blocks::section(&mut b.sel, "section/places", "").blocks(rows);
         if places.next.is_some() {
@@ -2663,25 +2748,7 @@ impl RoomScreen for PickPlaceForPhoto {
         let Some(place) = tag.strip_prefix("set:") else {
             return Outcome::default();
         };
-        let Some((expected_rev, _)) = self.present else {
-            return Outcome::refuse(&shared::read_failed(EN));
-        };
-        let act = Act::new(
-            "photo.set_place",
-            json!({
-                "id": self.photo_id,
-                "place_id": (place != NO_PLACE).then_some(place),
-                "expected_rev": expected_rev,
-            }),
-        );
-        match e.door.act(&act) {
-            Ok(done) => {
-                let mut out = Outcome::done(&done.sentence, done.undo);
-                out.nav = super::screen::Nav::Pop;
-                out
-            }
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
+        put_at(e, None, &self.present, (place != NO_PLACE).then_some(place))
     }
 }
 
@@ -2758,7 +2825,7 @@ impl RoomScreen for AlbumDetail {
             .build();
 
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let actions = selection_actions(b, &picked);
+        let actions = selection_actions(b, &picked, false);
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&album.title)
@@ -3331,7 +3398,7 @@ impl RoomScreen for ShelfPage {
                 .build();
         };
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
-        let actions = selection_actions(b, &picked);
+        let actions = selection_actions(b, &picked, matches!(self.scope, Scope::Archived));
         let label = words::selected_count(EN, picked.len() as u64);
         page.subtitle(&shelf.count)
             .key(
@@ -3702,25 +3769,56 @@ impl RoomScreen for PlaceDetail {
 
 #[derive(Default)]
 struct NewPlaceForm {
-    /// The photo that is at the new place.
     photo: Option<String>,
+    targets: Vec<reads::SelectedPhoto>,
     loaded: bool,
     drafted: bool,
     error: Option<String>,
 }
 
-/// Put a photo at a place, making the place first with `made`; one Undo takes back both.
-fn put_at(e: &mut Event<'_>, made: Option<Act>, photo: &str, place: &str) -> Outcome {
-    let set = Act::new("photo.set_place", json!({ "id": photo, "place_id": place }));
-    let acts: Vec<Act> = made.into_iter().chain([set]).collect();
-    match e.door.act_together(&acts) {
-        Ok(undo) => {
-            let mut out = Outcome::done(&words::place_set(EN), undo);
-            out.nav = super::screen::Nav::Pop;
-            out
-        }
+fn commit_selection(e: &Event<'_>, acts: &[Act], sentence: &str) -> Outcome {
+    if acts.is_empty() {
+        return Outcome::pop();
+    }
+    match e.door.act_together(acts) {
+        Ok(undo) => Outcome {
+            nav: super::screen::Nav::Pop,
+            ..Outcome::done(sentence, undo)
+        },
         Err(refused) => Outcome::refuse(&refused.0),
     }
+}
+
+/// Place creation and the changed assignments share one Undo. Do not change file coordinates.
+fn put_at(
+    e: &Event<'_>,
+    made: Option<Act>,
+    photos: &[reads::SelectedPhoto],
+    place: Option<&str>,
+) -> Outcome {
+    if photos.is_empty() {
+        return Outcome::refuse(&words::not_found(EN));
+    }
+    let mut assignments = photos
+        .iter()
+        .filter(|photo| photo.place_id.as_deref() != place)
+        .map(|photo| {
+            Act::new(
+                "photo.set_place",
+                json!({
+                    "id": photo.id, "place_id": place, "expected_rev": photo.revision,
+                }),
+            )
+        });
+    if made.is_none() && photos.len() == 1 {
+        return assignments.next().map_or_else(Outcome::pop, |act| {
+            e.door
+                .act(&act)
+                .map_or_else(|error| Outcome::refuse(&error.0), committed_pop)
+        });
+    }
+    let acts: Vec<_> = made.into_iter().chain(assignments).collect();
+    commit_selection(e, &acts, &words::place_set(EN))
 }
 
 impl NewPlaceForm {
@@ -3761,6 +3859,20 @@ impl RoomScreen for NewPlaceForm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if self.targets.is_empty()
+            && let Some(ids) = &self.photo
+        {
+            self.targets = match edit_targets(b, ids) {
+                Ok(targets) => targets,
+                Err(error) => {
+                    return room(wire::RoomKind::Sheet, &self.key())
+                        .title(&words::new_place_title(EN))
+                        .back(&mut b.sel, &shared::kit_dismiss(EN))
+                        .failed(&mut b.sel, &error, &shared::kit_retry(EN))
+                        .build();
+                }
+            };
+        }
         if !self.loaded {
             self.loaded = true;
             if let Some(key) = draft_key(b.door, "place")
@@ -3850,7 +3962,7 @@ impl RoomScreen for NewPlaceForm {
         if let Some(id) = tag.strip_prefix("use:") {
             self.clear_draft(e.door);
             return match &self.photo {
-                Some(photo) => put_at(e, None, photo, id),
+                Some(_) => put_at(e, None, &self.targets, Some(id)),
                 None => Outcome::swap(&format!("photos/place/{id}")),
             };
         }
@@ -3868,7 +3980,7 @@ impl RoomScreen for NewPlaceForm {
             }
             let act = Act::new("place.add", input);
             let out = match &self.photo {
-                Some(photo) => put_at(e, Some(act), photo, &id),
+                Some(_) => put_at(e, Some(act), &self.targets, Some(&id)),
                 None => e
                     .door
                     .act(&act)

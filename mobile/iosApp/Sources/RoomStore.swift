@@ -178,6 +178,7 @@ final class RoomStore: ObservableObject {
     private var effectTask: Task<Void, Never>?
     private var coreEffectTasks: [UUID: Task<Void, Never>] = [:]
     private var changeTask: Task<Void, Never>?
+    private let documentText = DocumentTextIndex()
     private var widgetSyncGeneration: UInt64 = 0
     private var started = false
     private var starting = false
@@ -250,6 +251,10 @@ final class RoomStore: ObservableObject {
         changeTask = Task { [weak self] in
             for await change in changes {
                 if Task.isCancelled { break }
+                if let self, self.started, !self.backgrounded,
+                   ["document", "shelf", "vault"].contains(change.table) {
+                    self.documentText.refresh(core: self.core, switched: change.table != "document")
+                }
                 if change.table == "vault" { self?.resetPhotoContent() }
                 if change.table == "appearance" || change.table == "shelf" { await self?.refreshAppearance() }
                 if change.table == "shelf" || change.table == "vault" {
@@ -269,6 +274,7 @@ final class RoomStore: ObservableObject {
         await open(key: "home", tab: RustScreens.homeTab, root: true)
         started = true
         starting = false
+        if !backgrounded { documentText.refresh(core: core) }
         let deepLinks = pendingDeepLinks
         pendingDeepLinks.removeAll()
         for link in deepLinks { await open(deepLink: link.url, ownerVaultId: link.ownerVaultId) }
@@ -333,6 +339,7 @@ final class RoomStore: ObservableObject {
     #endif
 
     func stop() {
+        documentText.stop()
         resetPhotoContent()
         started = false
         starting = false
@@ -431,6 +438,7 @@ final class RoomStore: ObservableObject {
 
     func lifecycle(foreground: Bool) {
         if !foreground {
+            documentText.stop()
             if !backgrounded {
                 secureEpochFloor &+= 1
                 backgrounded = true
@@ -455,6 +463,7 @@ final class RoomStore: ObservableObject {
             activeShareController = nil
         } else {
             backgrounded = false
+            if started { documentText.refresh(core: core) }
         }
         let roomReq = Self.lifecycleRequest(foreground ? .foreground : .background)
         Task { [weak self] in
@@ -1268,13 +1277,7 @@ final class RoomStore: ObservableObject {
                 }
             )
         case "calendar":
-            let result = await Self.calendarSnapshot(
-                pending: pending,
-                askPermission: read.askPermission,
-                daysBack: Int(read.daysBack),
-                daysOn: Int(read.daysOn),
-                known: Dictionary(read.calendarKnown.map { ($0.ref, $0.externalIds) }, uniquingKeysWith: +)
-            )
+            let result = await Self.calendarSnapshot(pending: pending, read: read)
             return (result.grant, result.inputJSON)
         case "reminders":
             let result = await Self.remindersSnapshot(askPermission: read.askPermission, pending: pending)
@@ -1759,11 +1762,11 @@ final class RoomStore: ObservableObject {
     }
 
     private static func calendarSnapshot(
-        pending: PendingStoreRead, askPermission: Bool, daysBack: Int, daysOn: Int, known: [String: [String]]
+        pending: PendingStoreRead, read: Centraid_Core_V1_ShellStoreRead
     ) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
         let store = EKEventStore()
         var status = EKEventStore.authorizationStatus(for: .event)
-        if askPermission && status == .notDetermined {
+        if read.askPermission && status == .notDetermined {
             if #available(iOS 17.0, *) {
                 do { _ = try await store.requestFullAccessToEvents() } catch { return (.unavailable, "") }
             } else {
@@ -1778,12 +1781,35 @@ final class RoomStore: ObservableObject {
         guard status == .fullAccess || status == .authorized else { return (followGrant(status), "") }
         let timeZoneID = TimeZone.current.identifier
         guard let inputJSON = await snapshots.run({
-            Self.calendarRecordsJSON(daysBack: daysBack, daysOn: daysOn, known: known, timeZoneID: timeZoneID)
+            Self.calendarRecordsJSON(read: read, timeZoneID: timeZoneID)
         }), !Task.isCancelled else { return (.unavailable, "") }
         return (.granted, inputJSON)
     }
 
-    private nonisolated static func calendarRecordsJSON(daysBack: Int, daysOn: Int, known: [String: [String]], timeZoneID: String) -> String? {
+    nonisolated static func calendarBounds(
+        _ read: Centraid_Core_V1_ShellStoreRead, zone: TimeZone, now: Date
+    ) -> (from: Date, until: Date)? {
+        var clock = Calendar(identifier: .gregorian)
+        clock.timeZone = zone
+        func midnight(_ day: String) -> Date? {
+            let parts = day.split(separator: "-").compactMap { Int($0) }
+            guard parts.count == 3,
+                  let date = clock.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+            else { return nil }
+            return clock.startOfDay(for: date)
+        }
+        let today = clock.startOfDay(for: now)
+        guard let from = read.hasCalendarWindow ? midnight(read.calendarWindow.firstDay)
+                    : clock.date(byAdding: .day, value: -Int(read.daysBack), to: today),
+              let last = read.hasCalendarWindow ? midnight(read.calendarWindow.lastDay)
+                    : clock.date(byAdding: .day, value: Int(read.daysOn), to: today),
+              from <= last,
+              let until = clock.date(byAdding: .day, value: 1, to: last)
+        else { return nil }
+        return (clock.startOfDay(for: from), clock.startOfDay(for: until))
+    }
+
+    private nonisolated static func calendarRecordsJSON(read: Centraid_Core_V1_ShellStoreRead, timeZoneID: String) -> String? {
         guard !Task.isCancelled else { return nil }
         let store = EKEventStore()
         let calendars = store.calendars(for: .event)
@@ -1800,11 +1826,8 @@ final class RoomStore: ObservableObject {
         floating.locale = Locale(identifier: "en_US_POSIX")
         floating.timeZone = timeZone
         floating.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-        var calendarClock = Calendar(identifier: .gregorian)
-        calendarClock.timeZone = timeZone
-        let today = calendarClock.startOfDay(for: Date())
-        let from = calendarClock.date(byAdding: .day, value: -max(daysBack, 0), to: today) ?? today
-        let until = calendarClock.date(byAdding: .day, value: max(daysOn, 1), to: today) ?? today
+        let known = Dictionary(read.calendarKnown.map { ($0.ref, $0.externalIds) }, uniquingKeysWith: +)
+        guard let (from, until) = calendarBounds(read, zone: timeZone, now: Date()) else { return nil }
         let fromISO = iso.string(from: from)
         let untilISO = iso.string(from: until)
 

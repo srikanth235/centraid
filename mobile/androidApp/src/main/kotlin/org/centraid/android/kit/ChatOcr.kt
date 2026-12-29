@@ -51,7 +51,7 @@ internal object AndroidOcrExtractor {
             emptyList()
         }
 
-    private fun decode(context: Context, uri: Uri): Bitmap? {
+    internal fun decode(context: Context, uri: Uri): Bitmap? {
         val resolver = context.contentResolver
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->

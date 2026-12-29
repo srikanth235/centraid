@@ -3,6 +3,7 @@ package org.centraid.android.session
 import android.content.Context
 import centraid.core.v1.Room
 import org.centraid.android.kit.OwnerPrompt
+import org.centraid.android.kit.DocumentTextIndex
 import android.database.ContentObserver
 import android.os.Handler
 import android.provider.Settings
@@ -13,6 +14,7 @@ import android.util.Log
 import android.Manifest
 import org.centraid.android.backup.LinkFacts
 import org.centraid.android.notify.Notify
+import org.centraid.android.notify.NotifyOwner
 import org.centraid.android.glance.GlanceSnapshot
 import org.centraid.android.glance.GlanceWidgets
 import org.centraid.android.glance.HealthSnapshot
@@ -120,8 +122,9 @@ internal object AppSession {
     ) {
         /** Prompt rendezvous survive Activity/Compose recreation while this session stays pinned. */
         val uiAsks = UiEffectAsks()
-        @Volatile private var currentVaultOwnerId: String = ""
-        private val initialOwnerReady = CompletableDeferred<Unit>()
+        val notificationOwner = NotifyOwner {
+            Notify.launched(context, core) { effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS) }
+        }
         private val presenceChanges = Channel<Presence>(Channel.UNLIMITED)
         private val presence = PresenceSteps(::leave, ::comeBack)
 
@@ -131,25 +134,14 @@ internal object AppSession {
             }
         }
 
-        suspend fun awaitCurrentVaultOwnerId(): String {
-            initialOwnerReady.await()
-            return currentVaultOwnerId
-        }
-
-        val activeVaultOwnerId: String get() = currentVaultOwnerId
+        val activeVaultOwnerId: String get() = notificationOwner.current
 
         suspend fun environment() = AppSession.environment(context, screens)
 
         fun drainShareInbox() = rooms.requestShareInboxDrain(ShareInboxWriter.inboxDir(context))
 
         suspend fun refreshWidgets(refreshNotifications: Boolean) {
-            val owner = if (refreshNotifications) {
-                val launched = Notify.launched(context, core) { effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS) }
-                val current = launched.orEmpty()
-                currentVaultOwnerId = current
-                if (launched != null) initialOwnerReady.complete(Unit)
-                current
-            } else currentVaultOwnerId
+            val owner = if (refreshNotifications) notificationOwner.refresh() else activeVaultOwnerId
             val validOwner = owner.takeIf(String::isNotEmpty)
             GlanceSnapshot.store(context, currentDeviceValue(GlanceSnapshot.KEY, validOwner))
             HealthSnapshot.store(context, currentDeviceValue(HealthSnapshot.KEY, validOwner))
@@ -472,6 +464,8 @@ internal object AppSession {
             chatFacts.stop()
         }
         val open = Open(core, screens, rooms, scope, effects, context.applicationContext)
+        val documentText = DocumentTextIndex(context.applicationContext, core)
+        scope.launch { documentText.run(OwnerPrompt.resumed) }
         effects.start()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.events.collect { event ->
@@ -482,7 +476,11 @@ internal object AppSession {
                         }
                     }
                 }
-                when (event.change?.table) {
+                val changed = event.change?.table
+                if (changed == "document" || changed == "vault" || changed == "shelf") {
+                    documentText.refresh(changed != "document")
+                }
+                when (changed) {
                     "widget.snapshots" -> open.refreshWidgets(refreshNotifications = false)
                     "shelf" -> {
                         effects.resetThumbnails()

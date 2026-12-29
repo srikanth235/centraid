@@ -595,6 +595,37 @@ fn a_permission_the_phone_forgot_can_be_asked_for_again() {
 }
 
 #[test]
+fn the_first_import_never_calls_a_library_with_pending_photos_empty() {
+    for grant in [wire::FollowGrant::Limited, wire::FollowGrant::Granted] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        shell.verb(wire::FollowVerb::Enrol, "camera_roll");
+        let ask = shell.pump();
+        shell.answer(
+            &ask[0],
+            grant,
+            json!({
+                "origin":{"ref":"camera-roll","label":"Camera roll","cursor":"first"},
+                "records":[{"external_id":"photo-1","version_token":"v1","fields":{
+                    "media_type":"image/jpeg","form":"image","paired_roles":[
+                        {"role":"original","os_ref":"photo-1","media_type":"image/jpeg"}
+                    ]}}],"metadata_only":true,"complete":true
+            }),
+        );
+        let page = open_text(&handle, "photos");
+        assert!(page.contains("0 of 1"), "{page}");
+        assert!(!page.contains("No photos yet"), "{page}");
+        assert!(!page.contains("#first/photos/connection"), "{page}");
+        if grant == wire::FollowGrant::Limited {
+            assert!(page.contains("#access/choose"), "{page}");
+        } else {
+            assert!(page.contains("loading"), "{page}");
+        }
+    }
+}
+
+#[test]
 fn a_library_that_shows_only_the_chosen_photos_offers_to_choose_more() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
@@ -1797,6 +1828,103 @@ fn check_picked_folder(previous: Option<&str>) {
 }
 
 #[test]
+fn connected_folder_text_from_images_and_pdf_pages_is_searchable_in_docs_and_home() {
+    use super::golden_apps::stage_png;
+    use super::promise_support::{phone, stage_bytes};
+    use super::search_rows::searched;
+
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "folder-text");
+    let mut shell = Shell::new(&handle);
+    shell.open("docs");
+    shell.tap("Connect a folder");
+    let [ask] = shell.pump().try_into().unwrap();
+    let files = [
+        ("Badge.png", stage_png(&handle), "Lighthouse"),
+        (
+            "Letter.pdf",
+            stage_bytes(&handle, "application/pdf", b"%PDF-letter"),
+            "Oceanside",
+        ),
+        (
+            "Paper.pdf",
+            stage_bytes(&handle, "application/pdf", b"%PDF-scan"),
+            "Pinecone",
+        ),
+    ];
+    let records = files.iter().map(|(title, file, _)| {
+        json!({
+            "external_id":format!("archive/{title}"), "size":file.byte_size,
+            "fields":{"title":title, "blob":file.content_hash,
+                "media_type": if title.ends_with(".pdf") { "application/pdf" } else { "image/png" },
+                "stat":format!("{}:1",file.byte_size)}
+        })
+    }).collect::<Vec<_>>();
+    let answer = shell.answer(
+        &ask,
+        wire::FollowGrant::Granted,
+        json!({"snapshots":[{
+            "origin":{"ref":"archive","label":"Archive"}, "records":records, "complete":true
+        }]}),
+    );
+    assert!(!answer.declined && !answer.stale, "{answer:?}");
+    assert!(shell.pump().is_empty());
+    assert!(!searched(&handle, "docs", "Lighthouse").contains("#search/hit/"));
+    let extract = |owner: &str, result| {
+        let answer = handle
+            .call(&wire::Request {
+                kind: Some(wire::request::Kind::DocumentText(
+                    wire::DocumentTextRequest {
+                        owner_vault_id: owner.to_owned(),
+                        result,
+                        ..Default::default()
+                    },
+                )),
+            })
+            .unwrap();
+        let Some(wire::response::Kind::DocumentText(page)) = answer.kind else {
+            panic!("the text reader answers");
+        };
+        page
+    };
+    let pending = extract("", None);
+    assert_eq!(pending.files.len(), files.len());
+    for (title, file, keyword) in &files {
+        let source = pending
+            .files
+            .iter()
+            .find(|entry| entry.content_id == file.content_hash)
+            .unwrap();
+        assert_eq!(source.pdf, title.ends_with(".pdf"));
+        assert!(std::path::Path::new(&source.path).is_file());
+        let saved = extract(
+            &pending.owner_vault_id,
+            Some(wire::DocumentTextResult {
+                content_id: source.content_id.clone(),
+                text: if source.pdf {
+                    format!("First page\u{c}Second page {keyword}")
+                } else {
+                    keyword.to_string()
+                },
+            }),
+        );
+        assert_eq!(saved.owner_vault_id, pending.owner_vault_id);
+    }
+    assert!(extract("", None).files.is_empty());
+    for room in ["docs", "home"] {
+        for (title, _, keyword) in &files {
+            let result = searched(&handle, room, keyword);
+            let id = source_id(&handle, "files", &format!("archive/{title}"));
+            assert!(result.contains(&id), "{room} {keyword}: {result}");
+            assert!(
+                result.contains(&format!("⟦{keyword}⟧")),
+                "{room} {keyword}: {result}"
+            );
+        }
+    }
+}
+
+#[test]
 fn settings_and_browse_manage_the_same_active_folder_and_keep_nested_documents() {
     use super::promise_support::{command, phone, stage_bytes};
     use centraid_domain::apps::{docs, entity};
@@ -2401,6 +2529,30 @@ fn the_calendar_is_usable_without_granting_phone_access() {
     shell.tap_id("first/calendar/also");
     assert!(shell.rendered().contains("key=\"calendar/quick\""));
     assert!(shell.pump().is_empty());
+}
+
+#[test]
+fn calendar_navigation_reads_other_years_without_requesting_permission_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("calendar");
+    assert!(shell.pump().is_empty());
+    shell.tap_id("first/calendar/action");
+    let ask = shell.pump().remove(0);
+    shell.answer(&ask, wire::FollowGrant::Granted, json!({"snapshots":[]}));
+    assert!(shell.pump().is_empty());
+    shell.tap_id("key/view/menu/year");
+    for year in [2026, 2027, 2028] {
+        let ask = shell.pump().remove(0);
+        let view = read_of(&ask).calendar_window.as_ref().unwrap();
+        assert!(view.first_day <= format!("{year}-01-01"));
+        assert!(view.last_day >= format!("{year}-12-31"));
+        shell.answer(&ask, wire::FollowGrant::Granted, json!({"snapshots":[]}));
+        assert!(shell.pump().is_empty());
+        shell.tap_id("cal/next");
+    }
+    assert_eq!(shell.permission_asks, 1);
 }
 
 #[test]

@@ -623,3 +623,300 @@ fn chart_ticks(blocks: &[wire::RoomBlock]) -> Option<usize> {
         _ => None,
     })
 }
+
+#[test]
+fn bill_reminder_accepts_manual_dates_checks_the_lead_and_opens_its_task() {
+    use super::room_support::change_moment;
+    use centraid_domain::apps::reminders;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "manual-bill");
+    let open_bills = || {
+        reader(&handle)
+            .run(&reminders::OPEN_BILLS, &Args::new())
+            .expect("bills")
+            .rows
+    };
+    let recurring = open(&handle, "money/recurring", true);
+    let sheet = first(tap(&handle, recurring.instance, "bill/new"));
+    assert_eq!(key_of(&sheet), "money/bill/new");
+    change_text(&handle, sheet.instance, "field/title", "Pay utilities");
+    change_text(&handle, sheet.instance, "field/notes", "Customer 805");
+    let invalid = first(change_moment(
+        &handle,
+        sheet.instance,
+        "field/due",
+        "2026-11-26",
+    ));
+    assert!(
+        text(&invalid).contains("save_disabled"),
+        "{}",
+        text(&invalid)
+    );
+    change_moment(&handle, sheet.instance, "field/due", "2026-12-16");
+    change_option(&handle, sheet.instance, "field/alert/choice", "3");
+    let returned = shown_at(
+        &tap(&handle, sheet.instance, "form/save"),
+        "money/recurring",
+    );
+    assert!(
+        text(&returned).contains("Pay utilities"),
+        "{}",
+        text(&returned)
+    );
+    let bills = open_bills();
+    assert_eq!(bills.len(), 1);
+    let bill = &bills[0];
+    assert_eq!(bill.due.as_deref(), Some("2026-12-16"));
+    assert_eq!(bill.description.as_deref(), Some("Customer 805"));
+    let alerts = reader(&handle)
+        .run(
+            &reminders::REMINDERS,
+            &Args::new().text("task_id", &bill.id),
+        )
+        .expect("alerts");
+    assert_eq!(alerts.rows[0].offset_min, 4320);
+    let task = first(tap(
+        &handle,
+        returned.instance,
+        &format!("bill/{}", bill.id),
+    ));
+    assert_eq!(key_of(&task), format!("reminders/task/{}", bill.id));
+    command(
+        &handle,
+        "task.edit",
+        json!({"id":bill.id,"due":"2026-12-20","reminders":[0]}),
+        "reschedule",
+    );
+    assert_eq!(open_bills()[0].due.as_deref(), Some("2026-12-20"));
+    command(&handle, "task.complete", json!({"id":bill.id}), "complete");
+    assert!(open_bills().is_empty());
+}
+
+#[test]
+fn bill_reminder_uses_an_imported_charge_without_posting_or_duplicating_it() {
+    use centraid_domain::apps::reminders;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "statement-bill");
+    let account = cash(&handle);
+    command(
+        &handle,
+        "follow.statement",
+        json!({
+            "origin":{"ref":"bill-ref","label":"Checking","fills":account},
+            "records":(["2026-09-24","2026-10-24","2026-11-24"].map(|day|json!({
+                 "external_id":format!("csv:{day}"),"fields":{"title":"Cloud storage","posted_on":day,"amount_minor":-1250}
+            })))
+        }),
+        "statement",
+    );
+    let bills = || {
+        reader(&handle)
+            .run(&reminders::OPEN_BILLS, &Args::new())
+            .expect("bills")
+            .rows
+    };
+    let charges = || {
+        reader(&handle)
+            .run(
+                &reads::RECURRING_OBSERVATIONS,
+                &Args::new()
+                    .text("account", &account)
+                    .day("from_day", "2026-08-30")
+                    .day("to_day", "2026-11-26"),
+            )
+            .expect("charges")
+            .rows
+    };
+    assert_eq!(charges().len(), 3);
+    let page = open(&handle, "money/recurring", true);
+    let sheet = first(tap(&handle, page.instance, "recurring/0"));
+    assert!(
+        text(&sheet).contains("Pay Cloud storage"),
+        "{}",
+        text(&sheet)
+    );
+    assert!(bills().is_empty());
+    let cancelled = shown_at(
+        &tap(&handle, sheet.instance, "form/cancel"),
+        "money/recurring",
+    );
+    assert!(bills().is_empty());
+    let sheet = first(tap(&handle, cancelled.instance, "recurring/0"));
+    let saved = shown_at(
+        &tap(&handle, sheet.instance, "form/save"),
+        "money/recurring",
+    );
+    let held = bills();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].due.as_deref(), Some("2026-12-24"));
+    let again = first(tap(&handle, saved.instance, "recurring/0"));
+    change_text(&handle, again.instance, "field/title", "Cloud subscription");
+    let refused = first(tap(&handle, again.instance, "form/save"));
+    assert!(status_of(&refused).is_some_and(|status| status.refused));
+    assert_eq!(bills().len(), 1);
+    assert_eq!(charges().len(), 3);
+}
+
+#[test]
+fn keep_in_touch_and_bill_reminders_share_the_phone_schedule_and_open_the_right_item() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "alert-targets");
+    let person = id(
+        &handle,
+        "person.add",
+        json!({"title":"Rosa Stone", "cadence_days":14}),
+        "rosa",
+    );
+    command(
+        &handle,
+        "reminder.add",
+        json!({"entity_id":person, "cadence":true,"offset_min":0}),
+        "consent",
+    );
+    let bill = id(
+        &handle,
+        "task.add",
+        json!({
+            "title":"Pay utilities","due":"2026-12-16","reminders":[4320],"capture":{"tags":["bill"]}
+        }),
+        "utilities",
+    );
+    let bills = open(&handle, "money/recurring", true);
+    let sheet = first(tap(&handle, bills.instance, "bill/new"));
+    change_text(&handle, sheet.instance, "field/title", "Pay rent");
+    super::room_support::change_moment(&handle, sheet.instance, "field/due", "2026-12-16");
+    change_option(&handle, sheet.instance, "field/alert/choice", "7");
+    tap(&handle, sheet.instance, "form/save");
+    let ask = |kind| {
+        let wire::response::Kind::Notify(answer) = handle
+            .call(&wire::Request {
+                kind: Some(wire::request::Kind::Notify(wire::NotifyRequest {
+                    kind: Some(kind),
+                })),
+            })
+            .expect("notify")
+            .kind
+            .expect("notify answer")
+        else {
+            panic!("notify answer")
+        };
+        answer
+    };
+    let schedule = ask(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
+        pending_cap: 64,
+        zone: "Asia/Kolkata".to_owned(),
+        locale: "en".to_owned(),
+    }))
+    .schedule
+    .expect("the schedule");
+    let contact = schedule
+        .all
+        .iter()
+        .find(|p| p.entity_id == person)
+        .expect("contact alert");
+    assert_eq!(contact.body, "Time to get in touch");
+    assert_eq!(contact.category_id, "alert.person");
+    assert!(contact.open_url.contains(&person));
+    assert!(
+        contact.fire_local.starts_with("2026-12-10T09:00"),
+        "{}",
+        contact.fire_local
+    );
+    let pay = schedule
+        .all
+        .iter()
+        .find(|p| p.entity_id == bill)
+        .expect("bill alert");
+    assert_eq!(pay.category_id, "alert.task");
+    assert!(pay.open_url.contains(&bill));
+    assert!(
+        pay.fire_local.starts_with("2026-12-13T09:00"),
+        "{}",
+        pay.fire_local
+    );
+    let rent = schedule
+        .all
+        .iter()
+        .find(|p| p.title == "Pay rent")
+        .expect("week-ahead bill");
+    assert_eq!(rent.fire_local, "2026-12-09T09:00");
+    assert_eq!(
+        centraid_vault::clock::format_iso_ms(rent.fire_at_ms),
+        "2026-12-09T03:30:00.000Z"
+    );
+    assert!(rent.follows_device_zone);
+    let task = text(&open(
+        &handle,
+        &format!("reminders/task/{}", rent.entity_id),
+        true,
+    ));
+    assert!(task.contains("1 week before"), "{task}");
+    assert!(!task.contains("10,080 min before"), "{task}");
+    ask(wire::notify_request::Kind::Scheduled(
+        wire::NotificationsScheduled {
+            permission: wire::NotificationPermission::Denied as i32,
+            ..Default::default()
+        },
+    ));
+    for page in ["money/recurring".to_owned(), format!("person/{person}")] {
+        let shown = text(&open(&handle, &page, true));
+        assert!(shown.contains("Notifications are off"), "{shown}");
+        assert!(shown.contains("alerts/settings"), "{shown}");
+    }
+}
+
+#[test]
+fn money_date_pickers_persist_posting_value_and_statement_balance_dates() {
+    use super::room_support::{change_flag, change_moment};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-date-pickers");
+    let account = cash(&handle);
+    let txn = paid(&handle, &account, "Dinner", "2026-11-24", -1240);
+    let form = open(&handle, &format!("money/txn/{txn}/edit"), false);
+    let changed = first(change_moment(
+        &handle,
+        form.instance,
+        "field/date",
+        "2026-11-19",
+    ));
+    assert!(text(&changed).contains("2026-11-19"));
+    assert!(!text(&changed).contains("save_disabled"));
+    change_flag(&handle, form.instance, "field/more", true);
+    let changed = first(change_moment(
+        &handle,
+        form.instance,
+        "field/value_date",
+        "2026-11-20",
+    ));
+    assert!(text(&changed).contains("2026-11-20"));
+    tap(&handle, form.instance, "form/save");
+    let held = reader(&handle)
+        .run(&reads::TXN_BY_ID, &Args::new().text("id", &txn))
+        .expect("payment")
+        .rows;
+    assert_eq!(held[0].posted_on, "2026-11-19");
+    assert_eq!(held[0].value_date.as_deref(), Some("2026-11-20"));
+
+    let checkpoint = open(
+        &handle,
+        &format!("money/account/{account}/checkpoint"),
+        false,
+    );
+    change_text(&handle, checkpoint.instance, "field/balance", "150");
+    let changed = first(change_moment(
+        &handle,
+        checkpoint.instance,
+        "field/day",
+        "2026-11-22",
+    ));
+    assert!(text(&changed).contains("2026-11-22"));
+    tap(&handle, checkpoint.instance, "form/save");
+    let held = reader(&handle)
+        .run(&reads::CHECKPOINTS, &Args::new().text("account", &account))
+        .expect("balance")
+        .rows;
+    assert_eq!(held[0].day, "2026-11-22");
+}

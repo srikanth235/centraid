@@ -18,3 +18,6 @@
 # the no-argument constructor reflectively. R8 otherwise removes/renames the constructor, so a
 # shrunk Release dies in WorkManagerInitializer before the first screen can open.
 -keep class androidx.work.impl.WorkDatabase_Impl { <init>(); }
+
+# ML Kit discovers these registrars through manifest metadata and calls their constructors by reflection.
+-keep class com.google.mlkit.** implements com.google.firebase.components.ComponentRegistrar { public <init>(); }

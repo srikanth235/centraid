@@ -379,7 +379,7 @@ pub(super) fn preview_doc(e: &Event<'_>, id: &str, play_on_open: bool) -> Outcom
         Err(why) => return Outcome::refuse(&why),
     };
     let details = || Outcome::push(&format!("docs/doc/{id}"));
-    if play_on_open && !super::attachments::playable(&doc.media_type, &doc.title) {
+    if play_on_open && !super::attachments::opens_directly(&doc.media_type, &doc.title) {
         return details();
     }
     super::attachments::preview_file(
@@ -401,7 +401,7 @@ pub(super) fn preview_doc(e: &Event<'_>, id: &str, play_on_open: bool) -> Outcom
 fn doc_tap(doc: &reads::DocRow, selecting: bool) -> Handler {
     if selecting {
         Handler::Pick(doc.id.clone())
-    } else if super::attachments::playable(&doc.media_type, &doc.title) {
+    } else if super::attachments::opens_directly(&doc.media_type, &doc.title) {
         super::attachments::play_document(&doc.id)
     } else {
         Handler::Open(format!("docs/doc/{}", doc.id))
@@ -420,7 +420,7 @@ fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomM
         false,
         edit,
     );
-    if super::attachments::playable(&doc.media_type, &doc.title) {
+    if super::attachments::opens_directly(&doc.media_type, &doc.title) {
         menu = menu.own(
             "details",
             &shared::kit_details(EN),
@@ -490,7 +490,7 @@ pub(super) fn library_look(
     tap: Handler,
 ) -> blocks::Row {
     if matches!(tap, Handler::OpenSearchResult(_))
-        && super::attachments::playable(&doc.media_type, &doc.title)
+        && super::attachments::opens_directly(&doc.media_type, &doc.title)
     {
         let row = doc_look(
             door,

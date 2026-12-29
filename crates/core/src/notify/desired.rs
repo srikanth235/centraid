@@ -92,6 +92,7 @@ pub struct Inputs<'a> {
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Desired {
+    pub has_deferred_alert: bool,
     /// Pending: soonest first, at most the cap.
     pub all: Vec<wire::PendingNotification>,
     /// Delivered ones still wanted: they fired inside the keep window and their item stands.
@@ -296,8 +297,10 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
     let mut timed: Vec<(i64, Alert)> = ahead
         .into_iter()
         .filter_map(|alert| fire_ms(&alert, &zone).map(|fire| (fire, alert)))
-        .filter(|(fire, _)| (now..=horizon).contains(fire))
+        .filter(|(fire, _)| *fire >= now)
         .collect();
+    let has_deferred_alert = timed.iter().any(|(fire, _)| *fire > horizon);
+    timed.retain(|(fire, _)| *fire <= horizon);
     timed.sort_by(|a, b| (a.0, &a.1.reminder_id).cmp(&(b.0, &b.1.reminder_id)));
     // With one slot the alert is worth more than the notice that it is the last.
     let overflows = timed.len() > room && room > 1;
@@ -358,6 +361,7 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
     live.sort_by(|a, b| b.cmp(a));
     live.truncate(LIVE_CAP);
     Ok(Desired {
+        has_deferred_alert,
         all,
         live: live.into_iter().map(|(_, id)| id).collect(),
     })

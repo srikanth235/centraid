@@ -4,6 +4,7 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.CalendarContract
 import centraid.core.v1.ShellCalendarKnown
+import centraid.core.v1.ShellCalendarWindow
 import centraid.core.v1.ShellStoreRead
 import org.centraid.android.kit.PhoneOrigins
 import java.time.LocalDate
@@ -131,6 +132,34 @@ class FollowCalendarTest {
         snapshots.getJSONObject(0).getJSONArray("records").getJSONObject(0).getJSONObject("fields")
 
     private fun allDay(row: Row, zone: String) = fields(read(Store(listOf(row)), zone = zone))
+
+    @Test
+    fun absoluteCalendarDaysUseTheViewingZoneAndIncludeTheWholeLastDay() {
+        for ((date, name, hours) in listOf(
+            Triple("2020-03-08", "America/New_York", 23L),
+            Triple("2030-11-03", "America/New_York", 25L),
+            Triple("2032-02-29", "Pacific/Kiritimati", 24L),
+        )) {
+            val zone = ZoneId.of(name)
+            val day = LocalDate.parse(date)
+            val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
+            val end = start + hours * 3_600_000L
+            val store = Store(listOf(Row(1, start, rule = "FREQ=DAILY")))
+            var instances: List<String>? = null
+            val response = FollowReaders.calendar(
+                RuntimeEnvironment.getApplication(),
+                ShellStoreRead(calendar_window = ShellCalendarWindow(first_day = date, last_day = date, zone = name)),
+                zone,
+            ) { uri, columns, selection, args, order ->
+                if (uri.toString().startsWith(CalendarContract.Instances.CONTENT_URI.toString())) {
+                    instances = uri.pathSegments.takeLast(2)
+                }
+                store.query(uri, columns, selection, args, order)
+            }
+            assertEquals(listOf(start.toString(), end.toString()), instances)
+            assertTrue(JSONObject(response).getJSONArray("snapshots").getJSONObject(0).getString("since").startsWith(date))
+        }
+    }
 
     @Test
     fun anAllDayEventSaysItsLastDayAndNoZoneEastAndWestOfUtc() {

@@ -352,6 +352,47 @@ pub const TODAY_PLANNED: Read<TaskSummary> = read(
     TaskSummary::of,
 );
 
+/// Money shows open reminders bearing the member-visible #bill tag. Walk the tag,
+/// not the entire reminder collection, then order the resulting bills by due date.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bill {
+    pub id: String,
+    pub title: String,
+    pub due: Option<String>,
+    pub description: Option<String>,
+    pub alert: bool,
+}
+
+pub const OPEN_BILLS: Read<Bill> = read(
+    ReadDecl {
+        name: "reminders.open_bills",
+        shape: Shape::PagedList,
+        sql: "SELECT x.from_id AS id, e.title, t.due, t.description, \
+                     EXISTS (SELECT 1 FROM reminder r WHERE r.entity_id = x.from_id) AS alert \
+                FROM edge x INDEXED BY edge_reverse \
+                CROSS JOIN task t ON t.id = x.from_id CROSS JOIN entity e ON e.id = t.id \
+               WHERE x.to_id = (SELECT g.id FROM grouping g JOIN entity label ON label.id = g.id \
+                    WHERE g.kind = 'tag' AND g.key = 'bill' AND label.deleted_at IS NULL) \
+                 AND x.rel = 'tagged' AND x.from_id < :before_id \
+                 AND e.deleted_at IS NULL AND t.status = 'open' \
+               ORDER BY x.from_id DESC LIMIT :n",
+        params: &[],
+        reads: &["edge", "task", "reminder"],
+        across: &["grouping", "entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_id("id", "before_id")],
+    },
+    |row| {
+        Ok(Bill {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            due: row.get("due")?,
+            description: row.get("description")?,
+            alert: row.get::<_, i64>("alert")? != 0,
+        })
+    },
+);
+
 pub const OPEN_BY_DUE: Read<TaskSummary> = read(
     ReadDecl {
         name: "reminders.open_by_due",
@@ -826,6 +867,7 @@ pub const READS: &[ReadDecl] = &[
     TODAY_OPEN_DUE.decl,
     TODAY_PLANNED.decl,
     OPEN_BY_DUE.decl,
+    OPEN_BILLS.decl,
     DONE_WINDOW.decl,
     OPEN_WINDOW.decl,
     OPEN_RULES.decl,

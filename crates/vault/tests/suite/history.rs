@@ -911,6 +911,44 @@ fn a_containers_cover_is_a_view_and_no_version_keeps_it() {
 }
 
 #[test]
+fn restoring_a_photo_keeps_its_sort_key_in_step_even_without_a_capture_date() {
+    let w = World::new("photo-date-history");
+    let file = w.blob("undated");
+    let id = w.make(
+        Kind::Photo,
+        "Original",
+        None,
+        &format!(
+            "INSERT INTO photo (id, blob, media_type, form, effective_at)
+             VALUES ('{{id}}', X'{file}', 'image/jpeg', 'photo', {})",
+            at_ms()
+        ),
+    );
+    let key = format!(
+        "SELECT effective_at FROM photo WHERE id = X'{}'",
+        id_hex(&id)
+    );
+    let adjusted = "2026-12-24T13:14:15.123Z";
+    w.ok("photo.edit", json!({"id": id, "taken_at": adjusted}));
+    let seq = w.revisions(&id)[0].seq;
+    w.ok("entity.retitle", json!({"id": id, "title": "Retitled"}));
+    w.ok("history.undo", json!({"id": id, "seq": seq}));
+    let state = w.state(&id);
+    assert_eq!(state["entity"]["title"], "Retitled");
+    assert!(state["photo"]["taken_at"].is_null());
+    assert_eq!(w.one::<i64>(&key), at_ms());
+    let undo_seq = w.revisions(&id).last().expect("undo revision").seq;
+    w.ok(
+        "history.restore_version",
+        json!({"id": id, "seq": undo_seq}),
+    );
+    assert_eq!(
+        centraid_vault::clock::format_iso_ms(w.one::<i64>(&key)),
+        adjusted
+    );
+}
+
+#[test]
 fn a_photos_motion_clip_is_a_slot() {
     let w = World::new("slot-motion");
     let (file, one, two) = (w.blob("still"), w.blob("clip one"), w.blob("clip two"));

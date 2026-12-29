@@ -5,7 +5,7 @@
 //! database enforces:
 //!
 //! - an **event** or a **task** takes a reminder directly (`offset_min` minutes before its time);
-//! - a **person** only through one of their own dated rows (`person_date`: a birthday, an
+//! - a **person** through a keep-in-touch cadence or one of their own dated rows (`person_date`: a birthday, an
 //!   anniversary, another date), named by `date_id`;
 //! - a **Locker item** only through one of its `date` fields, named by `field_id` (a notification
 //!   names the item's title and the field's label, never a value).
@@ -253,6 +253,37 @@ pub fn set_leads(ctx: &CommandCtx<'_, '_>, entity_id: &str, leads: &[i64]) -> Re
 }
 
 fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if ctx
+        .input
+        .get("cadence")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+    {
+        let id = ctx.required_str("entity_id")?;
+        if ctx.optional_str("date_id").is_some()
+            || ctx.optional_str("field_id").is_some()
+            || ctx.input["offset_min"].as_i64() != Some(0)
+        {
+            return Ok(Some(
+                "Keep-in-touch reminders use the contact’s own schedule.".to_owned(),
+            ));
+        }
+        if let Err(sentence) = lookup_live(ctx.connection(), id)? {
+            return Ok(Some(sentence));
+        }
+        let held = ctx.connection().query_row(
+            "SELECT EXISTS (SELECT 1 FROM person WHERE id = ?1 AND cadence_days IS NOT NULL
+                   AND id IS NOT (SELECT self_id FROM vault)),
+                    EXISTS (SELECT 1 FROM reminder WHERE entity_id = ?1 AND cadence_from IS NOT NULL)",
+            [crate::id::parse_id_bytes(id)?],
+            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
+        )?;
+        return Ok(match held {
+            (false, _) => Some("Choose how often to keep in touch first.".to_owned()),
+            (true, true) => Some("This person already has a keep-in-touch reminder.".to_owned()),
+            _ => None,
+        });
+    }
     refusal(
         ctx.connection(),
         ctx.required_str("entity_id")?,
@@ -266,6 +297,26 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 }
 
 fn add_command(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+    if ctx
+        .input
+        .get("cadence")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+    {
+        let entity = ctx.required_str("entity_id")?;
+        let id = ctx.next_id();
+        ctx.connection().execute(
+            "INSERT INTO reminder (id, entity_id, entity_kind, offset_min, cadence_from)
+             VALUES (?1, ?2, 'person', 0, ?3)",
+            rusqlite::params![
+                crate::id::parse_id_bytes(&id)?,
+                crate::id::parse_id_bytes(entity)?,
+                ctx.now_ms
+            ],
+        )?;
+        ctx.touch(entity)?;
+        return Ok(serde_json::json!({ "id": id }));
+    }
     let offset = ctx
         .input
         .get("offset_min")
@@ -326,6 +377,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "properties": {
                 "entity_id": { "type": "string", "minLength": 1 },
                 "date_id": { "type": "string", "minLength": 1 },
+                "cadence": { "type": "boolean" },
                 "field_id": { "type": "string", "minLength": 1 },
                 "offset_min": { "type": "integer", "minimum": -525600, "maximum": 525600 }
               }

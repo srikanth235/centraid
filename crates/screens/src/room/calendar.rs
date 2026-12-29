@@ -149,6 +149,7 @@ pub fn registry() -> Registry {
                     return Some(Box::new(EventDetailRoom {
                         id: id.to_owned(),
                         occurrence: Some(occurrence.to_owned()),
+                        directions: None,
                         reply_to: None,
                         reply_failed: String::new(),
                         attachment_urls: BTreeMap::new(),
@@ -165,6 +166,7 @@ pub fn registry() -> Registry {
                 return Some(Box::new(EventDetailRoom {
                     id: rest.to_owned(),
                     occurrence: None,
+                    directions: None,
                     reply_to: None,
                     reply_failed: String::new(),
                     attachment_urls: BTreeMap::new(),
@@ -1411,6 +1413,25 @@ impl RoomScreen for CalendarRoot {
         };
         let first_day = days.first().cloned().unwrap_or_else(|| anchor.clone());
         let last_day = days.last().cloned().unwrap_or_else(|| anchor.clone());
+        // List retains earlier pages. A page advances by at most 365 days.
+        let first_visible = days
+            .get(days.len().saturating_sub(366))
+            .unwrap_or(&first_day);
+        let _ = b.door.call(&wire::Request {
+            kind: Some(wire::request::Kind::Follow(wire::FollowRequest {
+                verb: wire::FollowVerb::Trigger as i32,
+                system: "calendar".to_owned(),
+                calendar_window: Some(wire::ShellCalendarWindow {
+                    first_day: first_visible.clone(),
+                    last_day: last_day.clone(),
+                    zone: b
+                        .door
+                        .time_zone()
+                        .map_or_else(|| "UTC".to_owned(), |zone| zone.name().to_owned()),
+                }),
+                ..Default::default()
+            })),
+        });
         let person_date_counts: std::collections::BTreeMap<String, i64> = if lens == "year" {
             let year = parse_ymd(&first_day).map_or(0, |(year, _, _)| year);
             match b.run(
@@ -3111,6 +3132,7 @@ impl RoomScreen for EventCancelConfirm {
 struct EventDetailRoom {
     id: String,
     occurrence: Option<String>,
+    directions: Option<String>,
     /// What "Reply in Calendar" opens for an invite from the phone's calendar, or "Reply in Mail"
     /// opens (the organizer's `mailto:`) for any other invite.
     reply_to: Option<String>,
@@ -3394,6 +3416,21 @@ impl RoomScreen for EventDetailRoom {
 
         facts.extend(add_notes);
         let mut content = vec![hero.block(), blocks::inline_facts(facts)];
+        self.directions = directions_url(
+            &b.door.platform(),
+            event.location.as_deref(),
+            event.lat.zip(event.lon),
+        );
+        if self.directions.is_some() {
+            let directions = blocks::action(
+                &mut b.sel,
+                "event/directions",
+                &words::directions(EN),
+                "MapPin",
+                Handler::Tag("event:directions".to_owned()),
+            );
+            content.push(blocks::action_pills(vec![directions]));
+        }
         // The event can become an invitation or be linked to a phone calendar
         // while the member types. Keep the refused draft visible without controls.
         if edit.is_none()
@@ -3779,6 +3816,14 @@ impl RoomScreen for EventDetailRoom {
                 wire::shell_effect::Kind::OpenUrl(wire::ShellOpenUrl { url }),
             );
         }
+        if tag == "event:directions"
+            && let Some(url) = self.directions.clone()
+        {
+            return Outcome::effect(
+                "event:directions-opened",
+                wire::shell_effect::Kind::OpenUrl(wire::ShellOpenUrl { url }),
+            );
+        }
         if tag == "event:reply"
             && let Some(url) = self.reply_to.clone()
         {
@@ -3787,7 +3832,7 @@ impl RoomScreen for EventDetailRoom {
                 wire::shell_effect::Kind::OpenUrl(wire::ShellOpenUrl { url }),
             );
         }
-        if tag == "event:replied" {
+        if matches!(tag, "event:replied" | "event:directions-opened") {
             return match input {
                 Input::Effect(result)
                     if !matches!(
@@ -3795,7 +3840,11 @@ impl RoomScreen for EventDetailRoom {
                         Some(wire::shell_effect_result::Outcome::Done(_))
                     ) =>
                 {
-                    Outcome::refuse(&self.reply_failed)
+                    if tag == "event:directions-opened" {
+                        Outcome::refuse(&words::directions_failed(EN))
+                    } else {
+                        Outcome::refuse(&self.reply_failed)
+                    }
                 }
                 _ => Outcome::default(),
             };
@@ -6791,6 +6840,27 @@ fn occurrence_start_ms(door: &dyn Door, event: &reads::EventDetail) -> Option<i6
     }
 }
 
+fn directions_url(
+    platform: &str,
+    location: Option<&str>,
+    coordinates: Option<(f64, f64)>,
+) -> Option<String> {
+    let destination = match location.map(str::trim) {
+        Some(text) if text.is_empty() || text.contains("://") => return None,
+        Some(text) => text.to_owned(),
+        None => {
+            let (lat, lon) = coordinates?;
+            (lat.abs() <= 90.0 && lon.abs() <= 180.0).then(|| format!("{lat},{lon}"))?
+        }
+    };
+    let base = match platform {
+        "ios" => "https://maps.apple.com/?daddr=",
+        "android" => "https://www.google.com/maps/dir/?api=1&destination=",
+        _ => return None,
+    };
+    Some(format!("{base}{}", percent_encode(&destination)))
+}
+
 /// Where the phone's own Calendar opens an event the phone stated. iOS cannot open one event, so
 /// it opens the day the occurrence starts on. Android opens the event by its row id, which a
 /// `local:` source id carries; for a `uid:` one the address names the event's iCalendar UID and
@@ -7016,7 +7086,34 @@ mod day_alert_tests {
 
 #[cfg(test)]
 mod phone_calendar_url_tests {
-    use super::phone_calendar_url;
+    use super::{directions_url, phone_calendar_url};
+
+    #[test]
+    fn directions_only_hand_off_the_destination_as_a_single_parameter() {
+        let text = Some(" 5 São + Co #2 & Gate=3 ");
+        assert_eq!(
+            directions_url("android", text, None).as_deref(),
+            Some(
+                "https://www.google.com/maps/dir/?api=1&destination=5%20S%C3%A3o%20%2B%20Co%20%232%20%26%20Gate%3D3"
+            )
+        );
+        assert_eq!(
+            directions_url("ios", text, None).as_deref(),
+            Some("https://maps.apple.com/?daddr=5%20S%C3%A3o%20%2B%20Co%20%232%20%26%20Gate%3D3")
+        );
+        assert_eq!(
+            directions_url("ios", None, Some((12.8, -80.7))).as_deref(),
+            Some("https://maps.apple.com/?daddr=12.8%2C-80.7")
+        );
+        assert_eq!(directions_url("android", Some("   "), None), None);
+        assert_eq!(directions_url("ios", Some(""), Some((12.0, 77.0))), None);
+        assert_eq!(
+            directions_url("ios", Some("https://meet.example/a"), None),
+            None
+        );
+        assert_eq!(directions_url("ios", None, Some((92.0, 0.0))), None);
+        assert_eq!(directions_url("", text, None), None);
+    }
 
     #[test]
     fn ios_opens_the_day_by_seconds_since_2001() {

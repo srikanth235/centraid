@@ -2289,6 +2289,17 @@ impl HandleState {
             K::ContentUrls(refs) => Ok(response(wire::response::Kind::ContentUrls(
                 self.with_vault(|vault| crate::api::content_urls(vault, refs))?,
             ))),
+            K::DocumentText(ask) => {
+                let changes = crate::events::ChangeFeed::new(self.events());
+                let answer = self.with_vault(|vault| {
+                    let answer = crate::api::document_text(vault, ask, &changes)?;
+                    if ask.result.is_some() {
+                        self.fold_wal_if_oversized(vault);
+                    }
+                    Ok(answer)
+                })?;
+                Ok(response(wire::response::Kind::DocumentText(answer)))
+            }
             K::Stage(frame) => Ok(response(wire::response::Kind::Stage(self.stage(frame)?))),
             // THE VAULT IS FOUNDED INSIDE THE FILE THIS HANDLE IS OPEN ON
             // (#1029 W5, hand-off 1). `with_vault` is what answers
@@ -4249,6 +4260,7 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             // A LOCATION LOOKUP IS BOUNDED: it is capped at
             // `api::MAX_CONTENT_URLS` rows of index reads and moves no bytes.
             | K::ContentUrls(_)
+            | K::DocumentText(_)
             // ONE STAGING FRAME IS BOUNDED, whatever the whole object costs:
             // a chunk is at most `stage::MAX_CHUNK_BYTES` and `end` hashes
             // what is already in memory. The UNBOUNDED thing is the shell's
@@ -5598,6 +5610,65 @@ mod tests {
             scratch.dir.join("vault.state.db").is_file(),
             "the ledger is beside the vault, where the backup plane keeps it"
         );
+    }
+
+    #[test]
+    fn document_text_wire_rejects_results_after_switching_vaults() {
+        let scratch = Scratch::founded();
+        let handle = &scratch.handle;
+        handle
+            .open_own_bytes(scratch.dir.join("vault.bytes"))
+            .expect("a byte store");
+        let bytes = b"%PDF-1.7";
+        let blob = centraid_vault::bytes::BlobStore::put(&handle.bytes().expect("a door"), bytes)
+            .expect("a staged PDF");
+        handle.command(
+            "document.add",
+            &serde_json::json!({"title":"Board", "blob":blob, "size":bytes.len(), "media_type":"application/pdf"}),
+            "document-text-test",
+        ).expect("document added");
+        let ask = |owner: &str, text: Option<&str>| {
+            let query = wire::DocumentTextRequest {
+                owner_vault_id: owner.to_owned(),
+                before_row: 0,
+                result: text.map(|words| wire::DocumentTextResult {
+                    content_id: blob.clone(),
+                    text: words.to_owned(),
+                }),
+            };
+            let request = wire::Request {
+                kind: Some(wire::request::Kind::DocumentText(query)),
+            };
+            let Some(wire::response::Kind::DocumentText(page)) =
+                handle.call(&request).expect("answer").kind
+            else {
+                panic!("missing document text page");
+            };
+            page
+        };
+        let page = ask("", None);
+        assert_eq!(page.files.len(), 1);
+        assert_eq!(page.files[0].content_id, blob);
+        assert!(ask("other", None).files.is_empty());
+        assert!(ask("other", Some("foreign")).owner_vault_id.is_empty());
+        assert!(ask("", Some("anonymous")).owner_vault_id.is_empty());
+        assert_eq!(ask("", None).files.len(), 1);
+        let changes = || {
+            let mut tables = Vec::new();
+            while let Ok(Some(event)) = handle.next_event(Duration::from_millis(20)) {
+                if let Some(wire::event::Kind::Change(change)) = event.kind {
+                    tables.push(change.table);
+                }
+            }
+            tables
+        };
+        assert!(changes().iter().any(|name| name == "document"));
+        ask(&page.owner_vault_id, Some("orchard"));
+        assert!(ask("", None).files.is_empty());
+        let updated = changes();
+        assert!(updated.iter().any(|name| name == "derivative"));
+        assert!(updated.iter().any(|name| name.starts_with("search:")));
+        assert!(!updated.iter().any(|name| name == "document"));
     }
 
     /// A PHOTOGRAPH'S BYTES, LOCATED OVER THE WIRE (#1080 ruling 6): a path for

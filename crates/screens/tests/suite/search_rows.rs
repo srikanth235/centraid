@@ -67,7 +67,10 @@ pub(super) fn results_from(handle: &Handle, root: &wire::RoomShown, term: &str) 
     ));
     for _ in 0..200 {
         let text = rendered(&shown);
-        if text.contains("tile kind") || text.contains("row #search/hit") || text.contains("empty")
+        if text.contains("tile kind")
+            || text.contains("row #search/hit")
+            || text.contains("row #search/top/")
+            || text.contains("empty")
         {
             break;
         }

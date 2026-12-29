@@ -150,6 +150,7 @@ impl Words for Catalogue {
         let when = self.when(notice, zone, fire_ms, HourCycle::of(twelve));
         let body = match notice.kind.as_str() {
             "event" | "task" => when,
+            "person" if notice.what.is_none() => crate::strings::people::keep_in_touch(self.locale),
             _ => match notice.what.as_deref() {
                 Some("birthday") => words::notify_birthday(self.locale),
                 Some("anniversary") => words::notify_anniversary(self.locale),
@@ -195,6 +196,15 @@ impl Words for Catalogue {
     fn backup_channel_name(&self) -> String {
         words::notify_backup_channel(self.locale)
     }
+}
+
+pub(super) fn window_hint(door: &dyn super::door::Door, day: &str) -> Option<String> {
+    let window = centraid_core::notify::desired::HORIZON_DAYS;
+    let end = door.shift_day(&door.today(), window);
+    (day > end.as_str()).then(|| {
+        let days = crate::strings::shared::days_count(Locale::En, window as u64);
+        fill(&words::notify_window(Locale::En), &[("days", &days)])
+    })
 }
 
 const ALERT_SETTINGS: &str = "alerts:settings";

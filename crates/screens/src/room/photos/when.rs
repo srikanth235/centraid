@@ -3,14 +3,14 @@
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::photos as reads;
-use centraid_domain::read::Args;
+use centraid_vault::clock::{format_iso_ms, parse_iso_ms};
 use serde_json::json;
 
 use super::super::form::{self, Explicit, Save};
 use super::super::frame::room;
 use super::super::screen::{Build, Event, Input, Outcome, RoomScreen};
 use super::super::selector::{Act, Handler};
-use super::{EN, capture_local, committed_pop};
+use super::{EN, committed_pop, edit_targets, taken_wall};
 use crate::kit::civil;
 use crate::strings::{photos as words, shared};
 
@@ -18,7 +18,7 @@ const FIELD: &str = "when";
 
 pub(super) struct AdjustWhen {
     id: String,
-    initialized: bool,
+    photos: Vec<reads::SelectedPhoto>,
     original: String,
     error: Option<String>,
 }
@@ -27,7 +27,7 @@ impl AdjustWhen {
     pub(super) fn new(id: String) -> Self {
         Self {
             id,
-            initialized: false,
+            photos: Vec::new(),
             original: String::new(),
             error: None,
         }
@@ -53,35 +53,39 @@ impl RoomScreen for AdjustWhen {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let photo = match b.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer.rows.into_iter().next(),
-            Err(err) => {
-                return room(wire::RoomKind::Sheet, &self.key())
-                    .title(&words::when_title(EN))
-                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
-                    .build();
+        if self.photos.is_empty() {
+            self.photos = match edit_targets(b, &self.id) {
+                Ok(photos) => photos,
+                Err(error) => {
+                    return room(wire::RoomKind::Sheet, &self.key())
+                        .title(&words::when_title(EN))
+                        .failed(&mut b.sel, &error, &shared::kit_retry(EN))
+                        .build();
+                }
+            };
+            self.photos.sort_by_key(|photo| photo.at);
+            if let Some(first) = self.photos.first() {
+                self.original = taken_wall(b.door, &format_iso_ms(first.at), first.offset_min);
+                b.ui.fields.get_or(FIELD, &self.original);
             }
-        };
-        let Some(photo) = photo else {
-            return room(wire::RoomKind::Sheet, &self.key())
-                .title(&words::when_title(EN))
-                .failed(&mut b.sel, &words::not_found(EN), &shared::kit_retry(EN))
-                .build();
-        };
-        if !self.initialized {
-            self.initialized = true;
-            let local = capture_local(b.door, &photo);
-            b.ui.fields.get_or(FIELD, &local);
-            self.original = local;
         }
+        let several = self.photos.len() > 1;
+        let label = if several {
+            words::when_first(EN)
+        } else {
+            words::when_field(EN)
+        };
         let value = b.ui.fields.value(FIELD).unwrap_or_default().to_owned();
         let mut field = form::moment(
             &mut b.sel,
             b.door,
             FIELD,
-            &words::when_field(EN),
+            &label,
             form::When::DayTime(&value),
         );
+        if several {
+            field = field.note(&words::when_shift(EN));
+        }
         if let Some(error) = &self.error {
             field = field.error(error);
         }
@@ -129,21 +133,10 @@ impl AdjustWhen {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
-        let photo = match e
-            .door
-            .reader()
-            .and_then(|reader| {
-                reader
-                    .run(&reads::BY_ID, &Args::new().text("id", &self.id))
-                    .map_err(super::super::door::Refused::unread)
-            })
-            .map(|answer| answer.rows.into_iter().next())
-        {
-            Ok(Some(photo)) => photo,
-            Ok(None) => return Outcome::refuse(&words::not_found(EN)),
-            Err(refused) => return Outcome::refuse(&refused.0),
+        let Some(first) = self.photos.first() else {
+            return Outcome::refuse(&words::not_found(EN));
         };
-        let instant = match photo.offset_min {
+        let instant = match first.offset_min {
             Some(offset) => instant_at_offset(&wall, offset),
             None => e.door.resolve_wall_time(&wall).ok().map(|at| at.instant),
         };
@@ -151,12 +144,43 @@ impl AdjustWhen {
             self.error = Some(words::when_invalid(EN));
             return Outcome::default();
         };
-        match e.door.act(&Act::new(
-            "photo.edit",
-            json!({ "id": self.id, "taken_at": instant }),
-        )) {
-            Ok(done) => committed_pop(done),
-            Err(refused) => Outcome::refuse(&refused.0),
+        let edit = |photo: &reads::SelectedPhoto, instant: String| {
+            Act::new(
+                "photo.edit",
+                json!({ "id": photo.id, "taken_at": instant, "expected_rev": photo.revision }),
+            )
+        };
+        if self.photos.len() == 1 {
+            return e
+                .door
+                .act(&edit(first, instant))
+                .map_or_else(|refused| Outcome::refuse(&refused.0), committed_pop);
         }
+        if wall == self.original {
+            return Outcome::pop();
+        }
+        // The picker only displays minutes. Keep the seconds and milliseconds of every shot.
+        let first_minute = first.at.checked_sub(first.at.rem_euclid(60_000));
+        let Some(delta) = parse_iso_ms(&instant)
+            .zip(first_minute)
+            .and_then(|(at, before)| at.checked_sub(before))
+        else {
+            self.error = Some(words::when_invalid(EN));
+            return Outcome::default();
+        };
+        let acts: Option<Vec<_>> = self
+            .photos
+            .iter()
+            .map(|photo| {
+                let at = photo.at.checked_add(delta)?;
+                let instant = format_iso_ms(at);
+                (parse_iso_ms(&instant) == Some(at)).then(|| edit(photo, instant))
+            })
+            .collect();
+        let Some(acts) = acts else {
+            self.error = Some(words::when_invalid(EN));
+            return Outcome::default();
+        };
+        super::commit_selection(e, &acts, &words::when_changed(EN))
     }
 }

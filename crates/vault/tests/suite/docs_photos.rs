@@ -1310,6 +1310,119 @@ fn flag_commands_update_search_ranking_and_place_trash_retracts_related_facets()
 }
 
 #[test]
+fn document_text_backfills_local_files_preserving_metadata_and_page_positions() {
+    let w = world("document_text_existing");
+    let original = document(&w, "Board papers", "%PDF-same", None);
+    let copy = document(&w, "Second copy", "%PDF-same", None);
+    let hash = w.one::<String>("SELECT blob FROM document WHERE id=?1", &[&original]);
+    let version = || w.one::<i64>("SELECT edit_version FROM entity WHERE id=?1", &[&original]);
+    let before = version();
+    let page = w.vault().documents_without_text(0).unwrap();
+    assert_eq!(page.files.len(), 1);
+    assert!(page.files[0].pdf);
+    assert_eq!(page.files[0].hash, hash);
+    assert_eq!(std::fs::read(&page.files[0].path).unwrap(), b"%PDF-same");
+    w.vault()
+        .accept_document_text(&hash, "harbour\u{c}\u{c}seabird")
+        .unwrap();
+    w.vault().accept_document_text(&hash, "conflict").unwrap();
+    assert_eq!(version(), before);
+    assert!(
+        w.vault()
+            .documents_without_text(0)
+            .unwrap()
+            .files
+            .is_empty()
+    );
+    for id in [original, copy] {
+        assert_eq!(hits(&w, "harbour", &id), 1);
+        assert_eq!(hits(&w, "seabird", &id), 1);
+        assert_eq!(hits(&w, "conflict", &id), 0);
+        assert_eq!(
+            w.one::<i64>("SELECT MAX(p.page) FROM search_part p JOIN search_entry e ON e.rowid=p.entity_n WHERE e.id=?1",&[&id]),
+            3
+        );
+    }
+    common::index::assert_equals_a_rebuild(w.scratch.dir(), "indexed document text");
+}
+
+#[test]
+fn document_text_skips_unrelated_and_stale_files_and_never_overwrites_supplied_words() {
+    let w = world("document_text_guard");
+    photo(&w, "not a document", json!({}));
+    let clip = bytes(&w, "movie");
+    w.ok(
+        "document.add",
+        json!({"title":"Clip","blob":clip,"media_type":"video/mp4"}),
+    );
+    let scan = bytes(&w, "receipt");
+    let id = id_of(&w.ok(
+        "document.add",
+        json!({"title":"Receipt","blob":scan,"media_type":"image/jpeg"}),
+    ));
+    let page = w.vault().documents_without_text(0).unwrap();
+    assert_eq!(page.files.len(), 1);
+    assert!(!page.files[0].pdf);
+    w.ok("entity.trash", json!({"id":id}));
+    w.vault().accept_document_text(&scan, "trashed").unwrap();
+    assert!(
+        w.vault()
+            .documents_without_text(0)
+            .unwrap()
+            .files
+            .is_empty()
+    );
+    w.ok("entity.restore", json!({"id":id}));
+    assert_eq!(w.vault().documents_without_text(0).unwrap().files.len(), 1);
+    let replacement = bytes(&w, "%PDF-new");
+    w.ok(
+        "document.replace",
+        json!({"id":id,"blob":replacement,"media_type":"application/pdf","text":"corrected"}),
+    );
+    for hash in [&scan, &replacement, &clip] {
+        w.vault().accept_document_text(hash, "stale").unwrap();
+    }
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM derivative WHERE text='stale'", &[]),
+        0
+    );
+    assert_eq!(hits(&w, "corrected", &id), 1);
+    assert!(
+        w.vault()
+            .documents_without_text(0)
+            .unwrap()
+            .files
+            .is_empty()
+    );
+}
+
+#[test]
+fn document_text_pass_ends_even_when_one_file_cannot_be_decoded() {
+    let w = world("document_text_pages");
+    for n in 0..12 {
+        document(&w, "Sheet", &format!("pages-{n}"), None);
+    }
+    let first = w.vault().documents_without_text(0).unwrap();
+    assert!(first.next_before_row > 0);
+    let second = w
+        .vault()
+        .documents_without_text(first.next_before_row)
+        .unwrap();
+    assert_eq!(second.next_before_row, 0);
+    let all: std::collections::HashSet<_> = first
+        .files
+        .into_iter()
+        .chain(second.files)
+        .map(|f| f.hash)
+        .collect();
+    assert_eq!(all.len(), 12);
+    for hash in all.iter().skip(1) {
+        w.vault().accept_document_text(hash, "").unwrap();
+    }
+    assert_eq!(w.vault().documents_without_text(0).unwrap().files.len(), 1);
+}
+
+#[test]
 fn document_changes_preserve_untouched_ocr_parts_and_their_vocabulary() {
     let w = world("search_ocr_parts");
     let id = document(&w, "Travel", "journey", None);

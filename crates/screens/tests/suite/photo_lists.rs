@@ -1348,3 +1348,450 @@ fn a_batch_of_copies_keeps_distinct_portable_names_and_strips_every_location() {
         assert!(contents.insert(std::fs::read(&item.path).expect("original")));
     }
 }
+
+fn select_photos(h: &Handle, route: &str, ids: &[String]) -> wire::RoomShown {
+    let page = open(h, route);
+    let select = if route == "photos" {
+        "filter/select"
+    } else {
+        "header/select"
+    };
+    let mut picking = last(send(h, &page, tap(select)));
+    for id in ids {
+        picking = last(send(h, &picking, tap(&format!("tile/{id}"))));
+    }
+    assert_eq!(
+        selection_count(&picking) as usize,
+        ids.len(),
+        "{}",
+        rendered(&picking)
+    );
+    picking
+}
+
+fn stored_photo(h: &Handle, id: &str) -> centraid_domain::apps::photos::PhotoDetail {
+    read(
+        h,
+        &centraid_domain::apps::photos::BY_ID,
+        &Args::new().text("id", id),
+    )
+    .pop()
+    .expect("photo")
+}
+
+#[test]
+fn date_undo_restores_the_next_selections_anchor_intervals_and_grid_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "photo-when-undo");
+    let ids = [
+        ("Rose", "2026-12-24T08:00:00.000Z"),
+        ("Green", "2026-12-25T09:00:00.000Z"),
+        ("Blue", "2026-12-26T07:00:00.000Z"),
+        ("Amber", "2026-12-27T10:00:00.000Z"),
+    ]
+    .map(|(name, at)| photo(&h, name, at, json!({"offset_min":0})));
+    let set_date = |sheet: &wire::RoomShown, wall: &str| {
+        let change = wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "field/when".to_owned(),
+            seq: 1,
+            value: Some(wire::room_change::Value::Moment(wall.to_owned())),
+        });
+        let changed = last(send(&h, sheet, change));
+        last(send(&h, &changed, tap("form/save")))
+    };
+    let one = select_photos(&h, "photos", &ids[..1]);
+    let first = last(send(&h, &one, tap("selection/when")));
+    let saved = set_date(&first, "2026-12-23T08:00");
+    assert_eq!(
+        stored_photo(&h, &ids[0]).taken_at.as_deref(),
+        Some("2026-12-23T08:00:00.000Z")
+    );
+    let undone = last(send(&h, &saved, tap("status/undo")));
+    let two = last(send(&h, &undone, tap(&format!("tile/{}", ids[1]))));
+    assert_eq!(selection_count(&two), 2);
+    let sheet = last(send(&h, &two, tap("selection/when")));
+    assert!(
+        rendered(&sheet).contains("2026-12-24T08:00"),
+        "{}",
+        rendered(&sheet)
+    );
+    let moved = set_date(&sheet, "2026-12-25T08:00");
+    assert_eq!(
+        stored_photo(&h, &ids[0]).taken_at.as_deref(),
+        Some("2026-12-25T08:00:00.000Z")
+    );
+    assert_eq!(
+        stored_photo(&h, &ids[1]).taken_at.as_deref(),
+        Some("2026-12-26T09:00:00.000Z")
+    );
+    assert_eq!(tiles(&moved), [0, 2, 1, 3].map(|index| ids[index].clone()));
+    let undone = last(send(&h, &moved, tap("status/undo")));
+    assert_eq!(tiles(&undone), ids);
+    assert_eq!(tiles(&open(&h, "photos")), ids);
+}
+
+#[test]
+fn selected_photos_shift_from_the_earliest_local_minute_and_undo_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "photos-shift");
+    let a = photo(
+        &h,
+        "Early",
+        "2026-03-01T19:32:15.345Z",
+        json!({"offset_min": 330}),
+    );
+    let b = photo(
+        &h,
+        "Late",
+        "2026-03-02T03:34:22.567Z",
+        json!({"offset_min": -300}),
+    );
+    let c = photo(&h, "Leave alone", TAKEN[3], json!({}));
+    let picked = select_photos(&h, "photos", &[b.clone(), a.clone(), c.clone()]);
+    let picked = last(send(&h, &picked, tap(&format!("tile/{c}"))));
+    let sheet = last(send(&h, &picked, tap("selection/when")));
+    let shown = rendered(&sheet);
+    assert!(
+        shown.contains("Earliest photo") && shown.contains("2026-03-02T01:02"),
+        "{shown}"
+    );
+    let change = |seq, value: &str| {
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "field/when".to_owned(),
+            seq,
+            value: Some(wire::room_change::Value::Moment(value.to_owned())),
+        })
+    };
+    let changed = last(send(&h, &sheet, change(1, "2026-02-30T01:10")));
+    let invalid = last(send(&h, &changed, tap("form/save")));
+    assert!(
+        rendered(&invalid).contains("Enter a valid date and time."),
+        "{}",
+        rendered(&invalid)
+    );
+    let changed = last(send(&h, &invalid, change(2, "2026-03-03T02:12")));
+    let saved = last(send(&h, &changed, tap("form/save")));
+    assert_eq!(key_of(&saved), "photos", "{}", rendered(&saved));
+    assert!(said(&saved).1);
+    assert_eq!(
+        stored_photo(&h, &a).taken_at.as_deref(),
+        Some("2026-03-02T20:42:15.345Z")
+    );
+    assert_eq!(
+        stored_photo(&h, &b).taken_at.as_deref(),
+        Some("2026-03-03T04:44:22.567Z")
+    );
+    assert_eq!(stored_photo(&h, &b).offset_min, Some(-300));
+    assert_eq!(stored_photo(&h, &c).taken_at.as_deref(), Some(TAKEN[3]));
+    last(send(&h, &saved, tap("status/undo")));
+    assert_eq!(
+        stored_photo(&h, &a).taken_at.as_deref(),
+        Some("2026-03-01T19:32:15.345Z")
+    );
+    assert_eq!(
+        stored_photo(&h, &b).taken_at.as_deref(),
+        Some("2026-03-02T03:34:22.567Z")
+    );
+}
+
+#[test]
+fn selected_photos_keep_coordinates_and_restore_mixed_places_with_one_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "photos-locate");
+    let goa = made(&h, "place.add", json!({"title":"Goa"}), "goa");
+    let a = photo(
+        &h,
+        "There",
+        TAKEN[0],
+        json!({"place_id": goa, "lat":15.3,"lon":73.9}),
+    );
+    let b = photo(&h, "Here", TAKEN[1], json!({}));
+    let ids = [a.clone(), b.clone()];
+    let pick = || {
+        let picked = select_photos(&h, "photos", &ids);
+        last(send(&h, &picked, tap("selection/place")))
+    };
+    let sheet = pick();
+    let drawn = rendered(&sheet);
+    assert!(
+        !drawn
+            .lines()
+            .any(|line| line.contains("#place/") && line.contains("selected")),
+        "{drawn}"
+    );
+    let saved = last(send(&h, &sheet, tap(&format!("place/{goa}"))));
+    assert!(said(&saved).1);
+    assert_eq!(stored_photo(&h, &a).place_id.as_ref(), Some(&goa));
+    assert_eq!(stored_photo(&h, &b).place_id.as_ref(), Some(&goa));
+    last(send(&h, &saved, tap("status/undo")));
+    assert_eq!(stored_photo(&h, &b).place_id, None);
+    let saved = last(send(&h, &pick(), tap("place/none")));
+    assert_eq!(stored_photo(&h, &a).place_id, None);
+    assert_eq!(stored_photo(&h, &a).lat, Some(15.3));
+    last(send(&h, &saved, tap("status/undo")));
+    let form = last(send(&h, &pick(), tap("places/new")));
+    let typed = last(send(&h, &form, text_change("field/name", 1, "Hampi")));
+    let saved = last(send(&h, &typed, tap("form/save")));
+    for id in &ids {
+        assert_eq!(stored_photo(&h, id).place_title.as_deref(), Some("Hampi"));
+    }
+    last(send(&h, &saved, tap("status/undo")));
+    assert_eq!(stored_photo(&h, &a).place_id.as_ref(), Some(&goa));
+    assert_eq!(stored_photo(&h, &b).place_id, None);
+    assert!(!rendered(&open(&h, "photos/places")).contains("Hampi"));
+}
+
+#[test]
+fn a_mixed_selection_only_changes_the_people_touched_and_undo_restores_each_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "photos-depicts");
+    let ids = four(&h);
+    let people = ["Maya", "Ravi", "Mia", "Omar", "Lin"]
+        .map(|name| made(&h, "person.add", json!({"title":name}), name));
+    for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 2), (1, 3)] {
+        command(
+            &h,
+            "edge.add",
+            json!({"from":ids[i],"rel":"depicts","to":people[j]}),
+            &format!("link-{i}-{j}"),
+        );
+    }
+    let check = |index: usize, expected: &[usize]| {
+        let actual = read(
+            &h,
+            &centraid_domain::apps::entity::PEOPLE_ON,
+            &Args::new().text("id", &ids[index]).text("rel", "depicts"),
+        );
+        assert_eq!(actual.len(), expected.len(), "{actual:?}");
+        for j in expected {
+            assert!(
+                actual.iter().any(|(person, _)| person == &people[*j]),
+                "{actual:?}"
+            );
+        }
+    };
+    let picked = select_photos(&h, "photos", &ids[..2]);
+    let sheet = last(send(&h, &picked, tap("selection/people")));
+    assert_eq!(
+        rendered(&sheet).matches("On some photos").count(),
+        3,
+        "{}",
+        rendered(&sheet)
+    );
+    let tick = |page: &wire::RoomShown, index: usize| {
+        last(send(&h, page, tap(&format!("pick/{}", people[index]))))
+    };
+    let changed = tick(&sheet, 0);
+    let changed = tick(&changed, 1);
+    let changed = tick(&tick(&changed, 2), 2);
+    assert!(rendered(&changed).contains("Remove from all"));
+    let changed = tick(&tick(&tick(&changed, 3), 3), 3);
+    let filtered = last(send(
+        &h,
+        &changed,
+        text_change("field/picker_query", 1, "Lin"),
+    ));
+    let changed = tick(&filtered, 4);
+    let saved = last(send(&h, &changed, tap("form/save")));
+    assert!(said(&saved).1);
+    check(0, &[1, 4]);
+    check(1, &[1, 3, 4]);
+    check(2, &[]);
+    last(send(&h, &saved, tap("status/undo")));
+    check(0, &[0, 1]);
+    check(1, &[0, 2, 3]);
+}
+
+#[test]
+fn archive_and_unarchive_work_from_a_mixed_album_and_the_archived_shelf() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "photos-archive");
+    let ids = four(&h);
+    let album = made(
+        &h,
+        "container.create",
+        json!({"kind":"album","title":"Trip"}),
+        "album",
+    );
+    for id in &ids[..3] {
+        command(
+            &h,
+            "edge.add",
+            json!({"from":album, "rel":"contains", "to":id}),
+            &format!("in-{id}"),
+        );
+    }
+    command(
+        &h,
+        "flag.set",
+        json!({"flag":"archived","ids":[ids[0]]}),
+        "pre-archive",
+    );
+    let picked = select_photos(&h, &format!("photos/album/{album}"), &ids[..3]);
+    let text = rendered(&picked);
+    assert!(
+        text.contains("selection/archive") && text.contains("selection/unarchive"),
+        "{text}"
+    );
+    let saved = last(send(&h, &picked, tap("selection/archive")));
+    assert!(said(&saved).1);
+    let archived = || {
+        ids.iter()
+            .map(|id| stored_photo(&h, id).archived)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(archived(), [true, true, true, false]);
+    last(send(&h, &saved, tap("status/undo")));
+    assert_eq!(archived(), [true, false, false, false]);
+    let picked = select_photos(&h, "photos", &ids[1..3]);
+    let saved = last(send(&h, &picked, tap("selection/archive")));
+    assert!(said(&saved).1);
+    let picked = select_photos(&h, "photos/shelf/archived", &ids[..3]);
+    assert!(!rendered(&picked).contains("selection/archive"));
+    let saved = last(send(&h, &picked, tap("selection/unarchive")));
+    assert_eq!(archived(), [false, false, false, false]);
+    last(send(&h, &saved, tap("status/undo")));
+    assert_eq!(archived(), [true, true, true, false]);
+}
+
+#[test]
+fn a_stale_batch_date_edit_does_not_overwrite_a_newer_photo_or_leave_half_an_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "photos-stale-shift");
+    let ids = four(&h);
+    let picked = select_photos(&h, "photos", &ids[..2]);
+    let sheet = last(send(&h, &picked, tap("selection/when")));
+    let changed = last(send(
+        &h,
+        &sheet,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: "field/when".to_owned(),
+            seq: 1,
+            value: Some(wire::room_change::Value::Moment(
+                "2026-03-05T01:10".to_owned(),
+            )),
+        }),
+    ));
+    command(
+        &h,
+        "photo.edit",
+        json!({"id":ids[1],"taken_at":TAKEN[3]}),
+        "newer",
+    );
+    let saved = last(send(&h, &changed, tap("form/save")));
+    assert!(
+        saved
+            .room
+            .as_ref()
+            .and_then(|room| room.status_line.as_ref())
+            .is_some_and(|status| status.refused),
+        "{}",
+        rendered(&saved)
+    );
+    assert_eq!(
+        stored_photo(&h, &ids[0]).taken_at.as_deref(),
+        Some(TAKEN[0])
+    );
+    assert_eq!(
+        stored_photo(&h, &ids[1]).taken_at.as_deref(),
+        Some(TAKEN[3])
+    );
+}
+
+#[test]
+fn photo_selection_reads_people_across_pages_and_can_add_a_new_person_in_one_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "photos-many-people");
+    let ids = four(&h);
+    for n in 0..26 {
+        let name = format!("Guest {n}");
+        let person = made(&h, "person.add", json!({"title":name}), &name);
+        for id in &ids[..2] {
+            command(
+                &h,
+                "edge.add",
+                json!({"from":id,"rel":"depicts","to":person}),
+                &format!("guest-{n}-{id}"),
+            );
+        }
+    }
+    let picked = select_photos(&h, "photos", &ids[..2]);
+    let sheet = last(send(&h, &picked, tap("selection/people")));
+    let text = rendered(&sheet);
+    assert_eq!(text.matches("Guest ").count(), 26, "{text}");
+    assert!(!text.contains("On some photos"), "{text}");
+    let searched = last(send(
+        &h,
+        &sheet,
+        text_change("field/picker_query", 1, "New guest"),
+    ));
+    let added = last(send(&h, &searched, tap("pick/new")));
+    let saved = last(send(&h, &added, tap("form/save")));
+    assert!(said(&saved).1);
+    let members = |id: &str| {
+        read(
+            &h,
+            &centraid_domain::apps::entity::PEOPLE_ON,
+            &Args::new().text("id", id).text("rel", "depicts"),
+        )
+    };
+    for id in &ids[..2] {
+        assert_eq!(members(id).len(), 27);
+        assert!(members(id).iter().any(|(_, name)| name == "New guest"));
+    }
+    last(send(&h, &saved, tap("status/undo")));
+    for id in &ids[..2] {
+        assert_eq!(members(id).len(), 26);
+    }
+}
+
+#[test]
+fn batch_actions_follow_each_pick_and_one_selected_photo_keeps_the_single_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "photos-selection-options");
+    let ids = four(&h);
+    let empty = select_photos(&h, "photos", &[]);
+    let enabled = |screen: &wire::RoomShown, key: &str| {
+        screen
+            .room
+            .as_ref()
+            .and_then(|room| room.header.as_ref())
+            .unwrap()
+            .keys
+            .iter()
+            .filter_map(|key| key.menu.as_ref())
+            .flat_map(|menu| &menu.sections)
+            .flat_map(|section| &section.items)
+            .find(|action| action.selector_id == key)
+            .map(|action| action.enabled)
+    };
+    let first = format!("tile/{}", ids[0]);
+    let one = last(send(&h, &empty, tap(&first)));
+    let none = last(send(&h, &one, tap(&first)));
+    for key in [
+        "selection/when",
+        "selection/place",
+        "selection/people",
+        "selection/archive",
+    ] {
+        assert_eq!(enabled(&empty, key), Some(false), "{key}");
+        assert_eq!(enabled(&one, key), Some(true), "{key}");
+        assert_eq!(enabled(&none, key), Some(false), "{key}");
+    }
+    let picked = last(send(&h, &none, tap(&first)));
+    let editor = last(send(&h, &picked, tap("selection/when")));
+    assert_eq!(key_of(&editor), format!("photos/photo/{}/when", ids[0]));
+    assert!(!rendered(&editor).contains("Earliest photo"));
+    let cancelled = last(send(&h, &editor, tap("form/cancel")));
+    assert_eq!(selection_count(&cancelled), 1);
+    assert_eq!(
+        stored_photo(&h, &ids[0]).taken_at.as_deref(),
+        Some(TAKEN[0])
+    );
+    let saved = last(send(&h, &cancelled, tap("selection/archive")));
+    assert!(said(&saved).1);
+    assert!(!tiles(&saved).contains(&ids[0]));
+    let archived = select_photos(&h, "photos/shelf/archived", &[]);
+    assert_eq!(enabled(&archived, "selection/unarchive"), Some(false));
+    assert_eq!(enabled(&archived, "selection/archive"), None);
+}

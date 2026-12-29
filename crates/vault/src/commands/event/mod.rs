@@ -70,8 +70,8 @@ pub fn definitions() -> Vec<crate::commands::CommandDefinition> {
 }
 pub use follow::CHILD_ATTACHMENTS;
 pub(crate) use follow::{
-    follow_home, overrides_canon, overrides_merge, overrides_read, overrides_take, reminders_canon,
-    reminders_merge, reminders_read, reminders_take, settle, shape,
+    follow_home, overrides_canon, overrides_merge, overrides_read, overrides_stamp, overrides_take,
+    reminders_canon, reminders_merge, reminders_read, reminders_take, settle, shape,
 };
 pub use guests::{GUEST_ADDRESS_KIND, GUESTS, GuestIn, address_key, guests_of, person_of_address};
 pub(crate) use guests::{guests_canon, guests_items, guests_merge, guests_read, guests_take};

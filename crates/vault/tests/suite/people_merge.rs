@@ -552,6 +552,78 @@ fn a_reminder_on_a_date_goes_with_it_and_the_same_lead_on_equal_dates_is_one() {
     );
 }
 
+fn enable_cadence(w: &World, person: &str, days: i64) -> String {
+    w.ok("person.edit", json!({"id": person, "cadence_days": days}));
+    id_of(
+        &w.ok(
+            "reminder.add",
+            json!({"entity_id": person, "cadence": true, "offset_min": 0}),
+        ),
+        "id",
+    )
+}
+
+#[test]
+fn a_merge_carries_the_cadence_opt_in_and_snooze_to_an_unconfigured_survivor() {
+    let w = World::new("merge_cadence");
+    let (ada, bea) = (add(&w, "Ada"), add(&w, "Bea"));
+    let before = enable_cadence(&w, &bea, 7);
+    let enabled = w.one::<i64>(
+        "SELECT cadence_from FROM reminder WHERE id = ?1",
+        &[&before],
+    );
+    w.scratch.clock.advance_days(7);
+    w.ok(
+        "alert.snooze",
+        json!({"entity_id": bea, "until": "2026-01-08T10:00:00Z"}),
+    );
+    merge(&w, &bea, &ada);
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT cadence_from FROM reminder WHERE entity_id = ?1",
+            &[&ada]
+        ),
+        enabled
+    );
+    let fired = w.strings(
+        "SELECT a.fire_key FROM alert a JOIN reminder r ON r.id = a.reminder_id
+         JOIN entity e ON e.n = a.n AND e.id = r.entity_id WHERE e.id = ?1",
+        &[&ada],
+    );
+    assert_eq!(fired, ["2026-01-08T10:00:00.000Z"]);
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM alert", &[]), 1);
+}
+
+#[test]
+fn a_merge_keeps_the_survivors_cadence_and_alert_choice_and_never_alerts_for_self() {
+    let w = World::new("merge_cadence_choice");
+    let (ada, bea, cy) = (add(&w, "Ada"), add(&w, "Bea"), add(&w, "Cy"));
+    let primary = enable_cadence(&w, &ada, 14);
+    enable_cadence(&w, &bea, 7);
+    merge(&w, &bea, &ada);
+    assert_eq!(
+        w.strings("SELECT id FROM reminder", &[]),
+        [primary.as_str()]
+    );
+    assert_eq!(
+        w.strings("SELECT fire_key FROM alert", &[]),
+        ["2026-01-15T09:00"]
+    );
+    w.ok("reminder.remove", json!({"id": primary}));
+    enable_cadence(&w, &cy, 7);
+    merge(&w, &cy, &ada);
+    assert_eq!(
+        w.one::<i64>("SELECT cadence_days FROM person WHERE id = ?1", &[&ada]),
+        14
+    );
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM reminder", &[]), 0);
+    let owner = common::self_person(w.vault()).expect("owner");
+    enable_cadence(&w, &ada, 14);
+    merge(&w, &ada, &owner);
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM reminder", &[]), 0);
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM alert", &[]), 0);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Contact points
 // ---------------------------------------------------------------------------------------------

@@ -488,7 +488,9 @@ fn a_limited_read_cannot_trash_missing_records_even_if_marked_complete() {
             json!([record("One"), record("Two"), record("Three")]),
         );
         assert_eq!(all["added"], 3, "{system}: {all}");
-        for (grant, expected) in [(Limited, 0), (Granted, 1)] {
+        // A calendar range is never an inventory of a whole calendar.
+        let complete_deletions = i32::from(system != "calendar");
+        for (grant, expected) in [(Limited, 0), (Granted, complete_deletions)] {
             call(
                 &handle,
                 wire::FollowRequest {
@@ -2275,6 +2277,181 @@ fn calendar_again(handle: &Handle) -> wire::ShellEffect {
     next_store_read(handle, "calendar")
 }
 
+fn browse_calendar(handle: &Handle, first: &str, last: &str, zone: &str) -> u32 {
+    call(
+        handle,
+        wire::FollowRequest {
+            verb: wire::FollowVerb::Trigger as i32,
+            system: "calendar".to_owned(),
+            calendar_window: Some(wire::ShellCalendarWindow {
+                first_day: first.to_owned(),
+                last_day: last.to_owned(),
+                zone: zone.to_owned(),
+            }),
+            ..Default::default()
+        },
+    )
+    .asked
+}
+
+#[test]
+fn calendar_browsing_coalesces_dates_and_refreshes_both_home_and_the_visible_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let browse = |day: &str| browse_calendar(&handle, day, day, "Asia/Kolkata");
+    assert_eq!(browse("2021-03-20"), 0);
+    let first = enrol_store(&handle, "calendar");
+    assert!(calendar_read(&first).ask_permission);
+    assert_eq!(browse("2020-07-04"), 0);
+    assert_eq!(browse("2016-01-04"), 0);
+    let pass = |ask: &wire::ShellEffect, records| {
+        let answer = calendar_pass(
+            &handle,
+            ask,
+            wire::FollowGrant::Granted,
+            calendar_answer(records, &[]),
+        );
+        assert!(!answer.declined && !answer.stale, "{answer:?}");
+        answer.asked
+    };
+    assert_eq!(pass(&first, vec![calendar_event("home", "2026-11-28")]), 1);
+    let old = next_store_read(&handle, "calendar");
+    let read = calendar_read(&old);
+    assert!(!read.ask_permission);
+    let view = read.calendar_window.as_ref().unwrap();
+    assert_eq!(
+        (&*view.first_day, &*view.last_day),
+        ("2015-12-21", "2016-01-18")
+    );
+    assert!(known(&old).is_empty());
+    assert_eq!(pass(&old, vec![calendar_event("old", "2016-01-04")]), 0);
+    assert_eq!(browse("2016-01-07"), 0);
+    assert_eq!(
+        browse_calendar(&handle, "2032-01-01", "2032-12-31", "Asia/Kolkata"),
+        1
+    );
+    let future = next_store_read(&handle, "calendar");
+    assert!(known(&future).is_empty());
+    let mut snapshot = calendar_answer(
+        vec![calendar_event("future", "2032-02-29")],
+        &["old", "home"],
+    );
+    snapshot["snapshots"][0]["complete"] = json!(true);
+    let reply = calendar_pass(&handle, &future, wire::FollowGrant::Granted, snapshot);
+    assert!(
+        !reply.declined && !reply.stale && reply.asked == 0,
+        "{reply:?}"
+    );
+    assert_eq!(live_events(&handle), ["future", "home", "old"]);
+    assert_eq!(
+        browse_calendar(&handle, "2032-02-29", "2032-02-29", "America/New_York"),
+        1
+    );
+    let shifted = next_store_read(&handle, "calendar");
+    assert_eq!(known(&shifted), ["future"]);
+    assert_eq!(pass(&shifted, Vec::new()), 0);
+    assert_eq!(
+        call(
+            &handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::Trigger as i32,
+                system: "calendar".to_owned(),
+                ..Default::default()
+            }
+        )
+        .asked,
+        1
+    );
+    let home = next_store_read(&handle, "calendar");
+    assert_eq!(known(&home), ["home"]);
+    assert_eq!(pass(&home, Vec::new()), 1);
+    let visible = next_store_read(&handle, "calendar");
+    assert_eq!(known(&visible), ["future"]);
+    assert!(!calendar_read(&visible).ask_permission);
+    assert_eq!(pass(&visible, Vec::new()), 0);
+    assert_eq!(live_events(&handle), ["future", "home", "old"]);
+}
+
+#[test]
+fn calendar_range_refresh_preserves_a_member_edit_and_rejects_a_late_revoked_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = open(&dir.path().join("vault.sqlite3"));
+    let first = enrol_store(&handle, "calendar");
+    let pass = |ask: &wire::ShellEffect, input| {
+        calendar_pass(&handle, ask, wire::FollowGrant::Granted, input)
+    };
+    pass(&first, calendar_answer(vec![], &[]));
+    let browse = |day: &str| browse_calendar(&handle, day, day, "UTC");
+    assert_eq!(browse("2001-01-01"), 1);
+    let old = next_store_read(&handle, "calendar");
+    let mut event = calendar_event("phone", "2001-01-01");
+    pass(&old, calendar_answer(vec![event.clone()], &[]));
+    let id = centraid_domain::read::Reader::open(handle.path())
+        .unwrap()
+        .run(
+            &centraid_domain::apps::entity::BY_KIND_RECENT,
+            &centraid_domain::read::Args::new().text("kind", "event"),
+        )
+        .unwrap()
+        .rows[0]
+        .id
+        .clone();
+    let edit = handle
+        .command("event.edit", &json!({"id": id, "title":"Mine"}), "edit")
+        .unwrap();
+    assert_eq!(
+        edit.status,
+        centraid_vault::CommandStatus::Executed,
+        "{:?}",
+        edit.reason
+    );
+    assert_eq!(browse("2040-10-02"), 1);
+    let later = next_store_read(&handle, "calendar");
+    assert_eq!(browse("2001-01-01"), 0);
+    assert_eq!(pass(&later, calendar_answer(vec![], &[])).asked, 1);
+    let reread = next_store_read(&handle, "calendar");
+    event["fields"]["title"] = json!("Source change");
+    event["fields"]["location"] = json!("Leeds");
+    assert!(!pass(&reread, calendar_answer(vec![event], &[])).declined);
+    assert_eq!(live_events(&handle), ["Mine"]);
+    let amended = centraid_domain::read::Reader::open(handle.path())
+        .unwrap()
+        .run(
+            &centraid_domain::apps::calendar::BY_ID,
+            &centraid_domain::read::Args::new().text("id", &id),
+        )
+        .unwrap();
+    assert_eq!(amended.rows[0].location.as_deref(), Some("Leeds"));
+    assert_eq!(browse("2031-01-01"), 1);
+    let pending = next_store_read(&handle, "calendar");
+    let observe = |grant: wire::FollowGrant| {
+        call(
+            &handle,
+            wire::FollowRequest {
+                verb: wire::FollowVerb::ObserveAccess as i32,
+                access: [("calendar".to_owned(), grant as i32)].into(),
+                ..Default::default()
+            },
+        )
+    };
+    observe(wire::FollowGrant::Refused);
+    assert!(pass(&pending, calendar_answer(vec![], &["phone"])).stale);
+    assert_eq!(browse("1999-11-15"), 0);
+    assert_eq!(live_events(&handle), ["Mine"]);
+    assert_eq!(observe(wire::FollowGrant::Granted).asked, 1);
+    let resumed = next_store_read(&handle, "calendar");
+    assert!(!calendar_read(&resumed).ask_permission);
+    assert_eq!(pass(&resumed, calendar_answer(Vec::new(), &[])).asked, 1);
+    let view = next_store_read(&handle, "calendar");
+    assert_eq!(
+        calendar_read(&view)
+            .calendar_window
+            .as_ref()
+            .unwrap()
+            .first_day,
+        "1999-11-01"
+    );
+}
 fn calendar_status(handle: &Handle) -> wire::FollowStatus {
     call(
         handle,

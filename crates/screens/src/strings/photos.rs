@@ -124,6 +124,12 @@ catalog! {
     plain spec_megapixels = ("{n} MP", "{n} MP");
     plain chip_ev = ("{n} ev", "{n} ev");
     plain when_title = ("Adjust date and time", "Adjust date and time");
+    plain when_first = ("Earliest photo", "Earliest photo");
+    plain when_shift = ("The other photos move by the same amount.", "The other photos move by the same amount.");
+    plain when_changed = ("Dates and times changed", "Dates and times changed");
+    plain edit_people = ("Edit people", "Edit people");
+    plain people_some = ("On some photos", "On some photos");
+    plain people_none = ("Remove from all", "Remove from all");
     plain when_field = ("Date and time", "Date and time");
     plain when_invalid = ("Enter a valid date and time.", "Enter a valid date and time.");
     plain fact_albums = ("Albums", "Albums");

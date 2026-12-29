@@ -11,10 +11,13 @@ internal object ShareCopyCache {
 
     private fun root(context: Context) = File(context.applicationContext.cacheDir, "shared-copies")
 
-    fun create(context: Context): File {
+    fun create(context: Context, retainUntilReturn: Boolean = false): File {
         sweep(context)
-        return File(root(context), UUID.randomUUID().toString()).apply {
-            check(mkdirs()) { "could not create a share copy directory" }
+        return synchronized(lock) {
+            File(root(context), UUID.randomUUID().toString()).apply {
+                check(mkdirs()) { "could not create a share copy directory" }
+                if (retainUntilReturn) retained += absolutePath
+            }
         }
     }
 
@@ -35,12 +38,10 @@ internal object ShareCopyCache {
 
     /** Called at shell startup and after returning from the Android share target. */
     fun sweep(context: Context, clearRetained: Boolean = false) {
-        val keep = synchronized(lock) {
+        val abandoned = synchronized(lock) {
             if (clearRetained) retained.clear()
-            retained.toSet()
+            root(context).listFiles()?.filterNot { it.absolutePath in retained }
         }
-        root(context).listFiles()?.forEach { child ->
-            if (child.absolutePath !in keep) child.deleteRecursively()
-        }
+        abandoned?.forEach { it.deleteRecursively() }
     }
 }

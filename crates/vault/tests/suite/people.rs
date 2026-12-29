@@ -1319,3 +1319,92 @@ fn social_im_points_tier2_person_fields_department_orgs_and_merge() {
     assert_eq!(cards[0].middle.as_deref(), Some("Marie"));
     assert_eq!(cards[0].suffix.as_deref(), Some("Jr."));
 }
+
+#[test]
+fn keep_in_touch_is_opt_in_and_tracks_contact_without_moving_birthday_alerts() {
+    let w = World::new("keep_in_touch");
+    let ada = add(&w, "Ada");
+    let input = json!({"entity_id":ada, "offset_min":0,"cadence":true});
+    assert!(
+        w.refused("reminder.add", input.clone())
+            .contains("how often")
+    );
+    w.ok("person.edit", json!({"id":ada, "cadence_days":7}));
+    w.ok(
+        "person.add_date",
+        json!({"id":ada,"kind":"birthday","date":"02-14","reminders":[0]}),
+    );
+    let fires = || {
+        w.vault().advance_alerts().expect("refresh");
+        w.strings(
+            "SELECT a.fire_key FROM alert a JOIN reminder r ON r.id=a.reminder_id
+            WHERE r.entity_id=?1 ORDER BY a.fire_key",
+            &[&ada],
+        )
+    };
+    assert_eq!(fires(), ["2026-02-14T09:00"]);
+    let alert = id_of(&w.ok("reminder.add", input.clone()), "id");
+    assert!(w.refused("reminder.add", input.clone()).contains("already"));
+    assert_eq!(fires(), ["2026-01-08T09:00", "2026-02-14T09:00"]);
+    w.scratch.clock.advance_days(7);
+    w.ok(
+        "alert.snooze",
+        json!({"entity_id":ada, "until":"2026-01-08T10:00:00Z"}),
+    );
+    assert!(fires()[0].starts_with("2026-01-08T10:00"));
+    w.ok(
+        "touch.log",
+        json!({"people":[ada],"kind":"Call","starts":"2026-01-08T00:00:00Z"}),
+    );
+    assert_eq!(fires(), ["2026-01-15T09:00", "2026-02-14T09:00"]);
+    w.ok("person.edit", json!({"id":ada,"cadence_days":14}));
+    assert_eq!(fires(), ["2026-01-22T09:00", "2026-02-14T09:00"]);
+    w.ok("entity.trash", json!({"id":ada}));
+    assert!(fires().is_empty());
+    w.ok("entity.restore", json!({"id":ada}));
+    assert_eq!(fires(), ["2026-01-22T09:00", "2026-02-14T09:00"]);
+    w.ok("reminder.remove", json!({"id":alert}));
+    assert_eq!(fires(), ["2026-02-14T09:00"]);
+    w.ok("reminder.add", input);
+    w.ok("person.edit", json!({"id":ada,"cadence_days":0}));
+    w.ok("person.edit", json!({"id":ada,"cadence_days":7}));
+    assert_eq!(fires(), ["2026-02-14T09:00"]);
+}
+
+#[test]
+fn keep_in_touch_is_postponed_by_a_linked_note_and_does_not_repeat_without_a_contact() {
+    let w = World::new("keep_in_touch_note");
+    let ada = add(&w, "Ada");
+    w.ok("person.edit", json!({"id":ada,"cadence_days":7}));
+    w.scratch.clock.advance_days(11);
+    w.scratch.clock.advance_ms(11 * 60 * 60 * 1000);
+    w.ok(
+        "reminder.add",
+        json!({"entity_id":ada,"cadence":true,"offset_min":0}),
+    );
+    let fires = || {
+        w.vault().advance_alerts().expect("refresh");
+        w.strings("SELECT a.fire_key FROM alert a JOIN reminder r ON r.id=a.reminder_id WHERE r.entity_id=?1", &[&ada])
+    };
+    assert_eq!(fires(), ["2026-01-13T09:00"]);
+    let note = id_of(
+        &w.ok(
+            "note.create",
+            json!({"title":"Coffee","body":"Mornings suit us."}),
+        ),
+        "id",
+    );
+    w.ok("edge.add", json!({"from":note,"rel":"about","to":ada}));
+    assert!(
+        w.vault()
+            .read(|c| centraid_vault::alerts::has_stale(c, w.vault().clock().now_ms()))
+            .expect("stale")
+    );
+    assert_eq!(fires(), ["2026-01-19T09:00"]);
+    w.vault().rebuild_index().expect("rebuild");
+    assert_eq!(fires(), ["2026-01-19T09:00"]);
+    w.scratch.clock.advance_days(12);
+    assert!(fires().is_empty());
+    w.vault().rebuild_index().expect("rebuild");
+    assert!(fires().is_empty());
+}

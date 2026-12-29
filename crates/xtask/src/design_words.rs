@@ -40,7 +40,7 @@ pub const OTHER_SOURCES: [(&str, &str); 10] = [
 
 /// Member name to the Rust key. Exactly the words a native kit view reads; a
 /// word nothing native draws stays Rust's alone.
-const CONSTANTS: [(&str, &str); 101] = [
+const CONSTANTS: [(&str, &str); 113] = [
     ("ADD_ATTACHMENT", "kit_add_attachment"),
     ("ALL_DAY", "all_day"),
     ("BACK", "back"),
@@ -65,6 +65,18 @@ const CONSTANTS: [(&str, &str); 101] = [
     ("DETAILS", "kit_details"),
     ("DISMISS", "kit_dismiss"),
     ("DOC_EDITOR_BODY", "docs::field_body"),
+    ("SCAN_CLEAN", "docs::scan_clean"),
+    ("SCAN_ORIGINAL", "docs::scan_original"),
+    ("SCAN_EDGES", "docs::scan_edges"),
+    ("SCAN_ADD", "docs::scan_add"),
+    ("SCAN_RETAKE", "docs::scan_retake"),
+    ("SCAN_DRAG", "docs::scan_drag"),
+    ("OFFICE_TEXT", "docs::office_text"),
+    ("OFFICE_LAYOUT", "docs::office_layout"),
+    ("OFFICE_EXTERNAL", "docs::office_external"),
+    ("OFFICE_OPEN", "docs::office_open"),
+    ("OFFICE_MISSING", "docs::office_missing"),
+    ("OFFICE_FAILED", "docs::office_failed"),
     ("DOC_SCAN_DEFAULT_FILENAME", "docs::scan_default_filename"),
     ("DONE", "kit_done"),
     ("FLAG", "kit_flag"),

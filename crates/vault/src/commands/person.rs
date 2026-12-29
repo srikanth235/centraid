@@ -2017,6 +2017,14 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let loser_bytes = crate::id::parse_id_bytes(loser)?;
     let winner_bytes = crate::id::parse_id_bytes(winner)?;
 
+    let inherit_cadence_alert: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM reminder r JOIN person p ON p.id = ?2
+                         WHERE r.entity_id = ?1 AND r.cadence_from IS NOT NULL
+                           AND p.cadence_days IS NULL AND p.id IS NOT (SELECT self_id FROM vault))",
+        rusqlite::params![loser_bytes, winner_bytes],
+        |row| row.get(0),
+    )?;
+
     // Blanks are filled from the person who goes; what the survivor says stands.
     connection.execute(
         "UPDATE person SET
@@ -2117,6 +2125,15 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }
     }
 
+    if inherit_cadence_alert {
+        // The old notification opens the purged card. Give the new target its own firing ID.
+        let new_id = crate::id::parse_id_bytes(&ctx.next_id())?;
+        connection.execute(
+            "UPDATE reminder SET entity_id = ?2, id = ?3
+              WHERE entity_id = ?1 AND cadence_from IS NOT NULL",
+            rusqlite::params![loser_bytes, winner_bytes, new_id],
+        )?;
+    }
     let mut purged = Vec::new();
     purge_one(ctx, loser, &mut purged)?;
     ctx.touch(winner)?;

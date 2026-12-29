@@ -409,6 +409,58 @@ fn a_birthday_from_the_phone_and_from_people_is_one_line() {
 }
 
 #[test]
+fn directions_handoff_uses_only_the_event_location_on_both_phones() {
+    for (platform, prefix) in [
+        ("ios", "https://maps.apple.com/?daddr="),
+        (
+            "android",
+            "https://www.google.com/maps/dir/?api=1&destination=",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path(), "calendar-directions");
+        let detail = |id: &str| {
+            let answer = super::room_support::room_call(
+                &handle,
+                wire::room_request::Kind::Open(wire::RoomOpen {
+                    key: format!("calendar/event/{id}"),
+                    platform: platform.to_owned(),
+                    tab: "home".to_owned(),
+                    ..Default::default()
+                }),
+            );
+            assert!(answer.effects.is_empty());
+            super::room_support::first(answer)
+        };
+        let id = event(
+            &handle,
+            json!({
+                "title": "Private meeting", "location": "City Hall & Park #9",
+                "starts": "2026-11-26T09:00", "ends": "2026-11-26T09:30", "timing": "floating",
+                "description": "Confidential"
+            }),
+        );
+        let page = detail(&id);
+        assert!(text(&page).contains("event/directions"), "{}", text(&page));
+        let answer = tap(&handle, page.instance, "event/directions");
+        let addresses: Vec<_> = answer
+            .effects
+            .into_iter()
+            .filter_map(|effect| match effect.kind {
+                Some(wire::shell_effect::Kind::OpenUrl(open)) => Some(open.url),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            addresses,
+            [format!("{prefix}City%20Hall%20%26%20Park%20%239")]
+        );
+        let no_location = lunch(&handle);
+        assert!(!text(&detail(&no_location)).contains("event/directions"));
+    }
+}
+
+#[test]
 fn the_link_to_join_opens_and_only_a_web_address_does() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "calendar-join-opens");

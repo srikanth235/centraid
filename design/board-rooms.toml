@@ -1199,6 +1199,9 @@ reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 [AndroidRecoveryKey]
 reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake), not a launch"
 
+[AndroidOffice]
+reach = "manual: open a stored Word, Excel or PowerPoint file"
+
 [AndroidScanCapture]
 reach = "manual: needs an item id, typed text or a staged state"
 
@@ -1838,6 +1841,9 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 reach = "manual: needs an item id or a staged state"
 
 [PhotosSelectDrag]
+reach = "manual: needs an item id or a staged state"
+
+[PhotosSelectionMenu]
 reach = "manual: needs an item id or a staged state"
 
 [PhotoViewerStrip]

@@ -20,8 +20,8 @@ internal object NotifyPlan {
     /**
      * Below API 33 there is no runtime permission: notifications are on, or the member turned them
      * off in settings (denied). From 33 the grant is `POST_NOTIFICATIONS`; a grant with the app's
-     * notifications switched off is still denied. Never asked is asked only when [askPermission]
-     * (Rust: `all` holds something that would fire), and only once: after that a refusal is denied.
+     * notifications switched off is still denied. [askPermission] can accompany an empty
+     * schedule for a first alert beyond the scheduling window. A previous refusal stands.
      */
     fun gate(sdk: Int, permissionHeld: Boolean, enabled: Boolean, asked: Boolean, askPermission: Boolean): Gate = when {
         sdk < 33 -> if (enabled) Gate.GRANTED else Gate.DENIED

@@ -145,6 +145,8 @@ catalog! {
     plain reply_in_mail = ("Reply in Mail", "Reply in Mail");
     plain reply_in_mail_failed = ("Couldn’t open Mail.", "Couldn’t open Mail.");
     plain reply_in_calendar = ("Reply in Calendar", "Reply in Calendar");
+    plain directions = ("Directions", "Directions");
+    plain directions_failed = ("Couldn’t open directions.", "Couldn’t open directions.");
     plain reply_in_calendar_failed = ("Couldn’t open Calendar.", "Couldn’t open Calendar.");
     plain guest_fallback = ("Guest", "Guest");
     plain guest_invited = ("Invited", "Invited");

@@ -139,11 +139,17 @@ pub(super) fn tells_ago(said: &str, (_, reading, now): &Line) -> bool {
 }
 
 /// Import progress or a read failure. Only a library with pending imports tracks ledger changes.
-pub(super) fn photos_coming(b: &mut Build<'_>) -> Option<String> {
-    let status = status_of(b.door).ok()?;
-    let sentence = line::photos_coming(EN, &reading::Reading::from_wire(&status))?;
-    b.watch(&BACKUP_TABLES);
-    Some(sentence)
+pub(super) fn photos_coming(b: &mut Build<'_>) -> (Option<String>, bool) {
+    let Ok(status) = status_of(b.door) else {
+        return (None, false);
+    };
+    let reading = reading::Reading::from_wire(&status);
+    let pending = reading.discovery_pending > reading.discovery_unreadable;
+    let sentence = line::photos_coming(EN, &reading);
+    if pending || sentence.is_some() {
+        b.watch(&BACKUP_TABLES);
+    }
+    (sentence, pending)
 }
 
 pub(super) fn tone_of(tone: i32) -> wire::RoomTone {

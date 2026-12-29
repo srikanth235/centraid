@@ -19,12 +19,18 @@ use super::desired::{self, DEFAULT_PENDING_CAP, Desired, Extra, Inputs, Words};
 use crate::error::Result;
 
 /// The tables whose commits can move the set.
-const WATCHED: [&str; 8] = [
+const WATCHED: [&str; 14] = [
     "reminder",
     "snooze",
     "task",
     "event",
     "person_date",
+    "person",
+    "edge",
+    "event_guest",
+    "txn",
+    "photo",
+    "activity",
     "locker_item_field",
     "entity",
     "vault",
@@ -70,7 +76,6 @@ impl Said {
 
 #[derive(Default)]
 struct State {
-    permission: Option<wire::NotificationPermission>,
     asking: bool,
     details: bool,
     offers: BTreeMap<String, Offer>,
@@ -79,6 +84,18 @@ struct State {
     last: Option<Pushed>,
     /// The most recent OS answer, available to screen facts without a second permission store.
     facts: Option<wire::NotificationsScheduled>,
+}
+
+impl State {
+    fn can_ask(&self) -> bool {
+        use wire::NotificationPermission::{Denied, Granted};
+        !matches!(
+            self.facts
+                .as_ref()
+                .map(wire::NotificationsScheduled::permission),
+            Some(Granted | Denied)
+        )
+    }
 }
 
 #[derive(Clone)]
@@ -195,15 +212,15 @@ impl Scheduler {
 
     /// The member said "Allow notifications": the next set asks the OS, once.
     pub fn ask_permission(&self) {
-        self.lock().asking = true;
+        let mut state = self.lock();
+        state.asking = state.can_ask();
     }
 
     /// What the OS said after it applied a set.
     pub fn scheduled(&self, scheduled: &wire::NotificationsScheduled, owner_vault_id: &str) {
         let mut state = self.lock();
         state.facts = Some(scheduled.clone());
-        state.permission = wire::NotificationPermission::try_from(scheduled.permission).ok();
-        if state.permission == Some(wire::NotificationPermission::Granted) {
+        if !state.can_ask() {
             state.asking = false;
         }
         state.delivered = scheduled
@@ -257,7 +274,11 @@ impl Scheduler {
             .flat_map(|offer| offer.wanted.clone())
             .map(|id| desired::extra_id(owner_vault_id, &id))
             .collect();
-        let Desired { all, live } = desired::desired(
+        let Desired {
+            all,
+            live,
+            has_deferred_alert,
+        } = desired::desired(
             connection,
             &Inputs {
                 now_ms,
@@ -302,7 +323,7 @@ impl Scheduler {
             known.entry(id.clone()).or_insert(fire);
         }
         state.known = known;
-        let ask = state.asking && !all.is_empty();
+        let ask = state.asking && (!all.is_empty() || has_deferred_alert);
         let pushed = Pushed {
             owner_vault_id: owner_vault_id.to_owned(),
             all,

@@ -61,6 +61,7 @@ pub struct PersonDetail {
     pub arrived_label: Option<String>,
     pub updated_at: String,
     pub last_touch: Option<String>,
+    pub created_at: String,
 }
 
 impl PersonDetail {
@@ -87,6 +88,7 @@ impl PersonDetail {
             arrived_label: row.get("arrived_label")?,
             updated_at: instant(row, "updated_at")?,
             last_touch: opt_instant(row, "last_touch")?,
+            created_at: instant(row, "created_at")?,
         })
     }
 }
@@ -370,44 +372,7 @@ impl DerivedContact {
     }
 }
 
-macro_rules! contact_event {
-    ($timing:literal) => {
-        concat!(
-            "(SELECT MAX(v.starts) \
-                        FROM event_guest g INDEXED BY event_guest_by_person \
-                        CROSS JOIN event v ON v.id = g.event_id \
-                        JOIN entity ve ON ve.id = v.id AND ve.deleted_at IS NULL \
-                       WHERE g.person_id = e.id AND g.role <> 'non-participant' \
-                         AND g.status <> 'declined' AND v.status <> 'cancelled' AND ",
-            $timing,
-            ")"
-        )
-    };
-}
-
-macro_rules! contact_dates {
-    () => {
-        concat!(
-            contact_event!("v.timing <> 'zoned' AND v.starts <= :now_text"),
-            " AS event_at, ",
-            contact_event!("v.timing = 'zoned' AND v.starts <= :now_utc"),
-            " AS zoned_event_at, \
-                     (SELECT MAX(t.posted_on) \
-                        FROM edge x INDEXED BY edge_reverse CROSS JOIN txn t ON t.id = x.from_id \
-                        JOIN entity te ON te.id = t.id AND te.deleted_at IS NULL \
-                       WHERE x.to_id = e.id AND x.rel = 'with' AND t.posted_on <= :today) AS payment_on, \
-                     (SELECT MAX(h.effective_at) \
-                        FROM edge x INDEXED BY edge_reverse CROSS JOIN photo h ON h.id = x.from_id \
-                        JOIN entity he ON he.id = h.id AND he.deleted_at IS NULL \
-                       WHERE x.to_id = e.id AND x.rel = 'depicts' \
-                         AND h.effective_at <= :now) AS photo_at, \
-                     (SELECT MAX(ne.created_at) FILTER (WHERE ne.kind = 'note') \
-                        FROM edge x INDEXED BY edge_reverse CROSS JOIN entity ne ON ne.id = x.from_id \
-                       WHERE x.to_id = e.id AND x.rel = 'about' \
-                         AND ne.deleted_at IS NULL AND ne.created_at <= :now) AS note_at"
-        )
-    };
-}
+use centraid_vault::contact_dates;
 
 pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
     ReadDecl {
@@ -608,7 +573,8 @@ pub const BY_ID: Read<PersonDetail> = read(
                      person.met AS met, person.notes AS notes, person.avatar AS avatar, \
                      person.cadence_days AS cadence_days, entity.starred_at AS starred_at, \
                      entity.arrived_via AS arrived_via, entity.arrived_label AS arrived_label, \
-                     entity.updated_at AS updated_at, person.last_touch_at AS last_touch \
+                     entity.updated_at AS updated_at, person.last_touch_at AS last_touch, \
+                     entity.created_at AS created_at \
               FROM entity JOIN person ON person.id = entity.id \
               WHERE entity.id = :id AND entity.deleted_at IS NULL",
         params: BY_ID_PARAM,
@@ -669,6 +635,22 @@ pub const DATES: Read<PersonDate> = read(
         cursor: &[asc("position_key", "a"), asc_id("id", "b")],
     },
     PersonDate::of,
+);
+
+/// The person’s opt-in, independent of any birthday or anniversary alerts.
+pub const CADENCE_REMINDER: Read<(String, i64)> = read(
+    ReadDecl {
+        name: "people.cadence_reminder",
+        shape: Shape::BoundedChild,
+        sql: "SELECT id, cadence_from FROM reminder INDEXED BY reminder_by_cadence \
+              WHERE entity_id = :person AND cadence_from IS NOT NULL LIMIT 2",
+        params: PERSON,
+        reads: &["reminder"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| Ok((id(row, "id")?, row.get("cadence_from")?)),
 );
 
 pub const DATE_REMINDERS: Read<PersonDateReminder> = read(
@@ -1142,6 +1124,7 @@ pub const READS: &[ReadDecl] = &[
     CONTACT_VALUE.decl,
     DATES.decl,
     DATE_REMINDERS.decl,
+    CADENCE_REMINDER.decl,
     RELATIONS.decl,
     ORGS.decl,
     LISTS.decl,

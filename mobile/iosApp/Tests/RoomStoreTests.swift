@@ -3041,6 +3041,24 @@ private actor HeldPhotoCore: ScreenCore {
 final class CalendarFollowReadTests: XCTestCase {
     private let ref = "calendar:home"
 
+    func testCalendarWindowUsesLocalMidnightsAndIncludesItsLastDay() throws {
+        let now = Date(timeIntervalSince1970: 0)
+        let iso = ISO8601DateFormatter()
+        for (date, name, start, hours) in [
+            ("2020-03-08", "America/New_York", "2020-03-08T05:00:00Z", 23),
+            ("2030-11-03", "America/New_York", "2030-11-03T04:00:00Z", 25),
+            ("2032-02-29", "Pacific/Kiritimati", "2032-02-28T10:00:00Z", 24)
+        ] {
+            var read = Centraid_Core_V1_ShellStoreRead()
+            read.calendarWindow.firstDay = date
+            read.calendarWindow.lastDay = date
+            let zone = try XCTUnwrap(TimeZone(identifier: name))
+            let bounds = try XCTUnwrap(RoomStore.calendarBounds(read, zone: zone, now: now))
+            XCTAssertEqual(iso.string(from: bounds.from), start)
+            XCTAssertEqual(bounds.until.timeIntervalSince(bounds.from), Double(hours * 3600))
+        }
+    }
+
     private func gone(
         known: [String],
         listed: Set<String> = [],

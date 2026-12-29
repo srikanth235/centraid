@@ -777,7 +777,7 @@ CREATE INDEX event_attachment_by_event ON event_attachment(event_id, position, i
 -- field (plain, never sealed: a notification names the item and the field's label, nothing else, I8).
 -- Amendment 3: a reminder goes only where there is a time to fire at. It carries its entity's kind
 -- (a key into `entity(id, kind)`) and `via_child` (whether it names a child row), and `reminder_target`
--- says which pairs exist: an event or a task names no child, a person or a Locker item must name one.
+-- says which pairs exist: an event or a task names no child, a person names a date or their cadence, a Locker item names a field.
 CREATE TABLE reminder (
   id            BLOB PRIMARY KEY CHECK (length(id) = 16),
   entity_id     BLOB NOT NULL CHECK (length(entity_id) = 16),
@@ -786,7 +786,9 @@ CREATE TABLE reminder (
   field_id      BLOB CHECK (field_id IS NULL OR length(field_id) = 16),
   offset_min    INTEGER NOT NULL,
   snoozed_until INTEGER CHECK (snoozed_until IS NULL OR snoozed_until >= 0),
-  via_child     INTEGER GENERATED ALWAYS AS (date_id IS NOT NULL OR field_id IS NOT NULL) VIRTUAL,
+  cadence_from  INTEGER CHECK (cadence_from IS NULL OR (cadence_from >= 0 AND entity_kind = 'person'
+                  AND offset_min = 0 AND date_id IS NULL AND field_id IS NULL)),
+  via_child     INTEGER GENERATED ALWAYS AS (date_id IS NOT NULL OR field_id IS NOT NULL OR cadence_from IS NOT NULL) VIRTUAL,
   dated_field   INTEGER GENERATED ALWAYS AS (CASE WHEN field_id IS NOT NULL THEN 1 END) VIRTUAL,
   CHECK (date_id IS NULL OR field_id IS NULL),
   FOREIGN KEY (entity_id, entity_kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
@@ -804,6 +806,17 @@ CREATE TRIGGER event_edit_clears_its_snooze AFTER UPDATE OF starts, ends, timing
   WHEN new.starts IS NOT old.starts OR new.ends IS NOT old.ends OR new.timing IS NOT old.timing
     OR new.zone IS NOT old.zone OR new.rule IS NOT old.rule
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.id AND snoozed_until IS NOT NULL; END;
+CREATE INDEX reminder_by_cadence ON reminder(entity_id) WHERE cadence_from IS NOT NULL;
+CREATE TRIGGER reminder_needs_a_cadence BEFORE INSERT ON reminder
+  WHEN new.cadence_from IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM person WHERE id = new.entity_id AND cadence_days IS NOT NULL AND id IS NOT (SELECT self_id FROM vault))
+  BEGIN SELECT RAISE(ABORT, 'Choose how often to keep in touch first.'); END;
+CREATE TRIGGER person_without_a_cadence_has_no_cadence_reminder AFTER UPDATE OF cadence_days ON person
+  WHEN new.cadence_days IS NULL AND old.cadence_days IS NOT NULL
+  BEGIN DELETE FROM reminder WHERE entity_id = new.id AND cadence_from IS NOT NULL; END;
+CREATE TRIGGER person_cadence_edit_clears_its_snooze AFTER UPDATE OF cadence_days, last_touch_at ON person
+  WHEN new.cadence_days IS NOT old.cadence_days OR new.last_touch_at IS NOT old.last_touch_at
+  BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.id AND cadence_from IS NOT NULL AND snoozed_until IS NOT NULL; END;
 CREATE TRIGGER person_date_edit_clears_its_snooze AFTER UPDATE OF date ON person_date
   WHEN new.date IS NOT old.date
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE date_id = new.id AND snoozed_until IS NOT NULL; END;

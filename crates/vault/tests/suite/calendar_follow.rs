@@ -1107,6 +1107,115 @@ fn read_with_gone(w: &World, records: Vec<Value>, gone: &[&str]) -> Value {
     )
 }
 
+fn read_standup_window(w: &World, view: Value) {
+    let series = json!({ "external_id": "uid:standup", "device_id": "phone-1", "fields": series_fields(view) });
+    read_with_gone(w, vec![series], &[]);
+}
+
+fn april() -> Value {
+    json!({
+        "from": "2026-04-01T00:00:00Z", "to": "2026-04-08T00:00:00Z",
+        "shown": ["2026-04-06T09:00:00"], "moved": []
+    })
+}
+
+#[test]
+fn browsing_another_month_does_not_hide_a_local_exception_from_deletion() {
+    let w = World::new("cal_local_month");
+    read_standup_window(&w, window(&WEEKS, json!([])));
+    let id = event_of(&w, "uid:standup");
+    w.ok(
+        "event.edit_occurrence",
+        json!({ "id": &id, "original_start": WEEKS[0], "action": "skip" }),
+    );
+    read_standup_window(&w, april());
+    let told = read_with_gone(&w, vec![], &["uid:standup"]);
+    assert_eq!(told["forgotten"], 1, "{told}");
+    assert!(!deleted(&w, &id));
+    assert_eq!(days(&w, &id), [(WEEKS[0].to_owned(), 1, None)]);
+}
+
+#[test]
+fn browsing_another_month_keeps_phone_exceptions_distinct_from_local_edits() {
+    let w = World::new("cal_source_month");
+    read_standup_window(&w, window(&WEEKS[1..], json!([])));
+    let id = event_of(&w, "uid:standup");
+    read_standup_window(&w, april());
+    assert!(differences(&w, &id).is_empty());
+    read_standup_window(&w, window(&WEEKS, json!([])));
+    assert!(days(&w, &id).is_empty());
+}
+
+#[test]
+fn a_phone_exception_change_keeps_the_members_restored_week_across_windows() {
+    let w = World::new("cal_local_restore");
+    read_standup_window(&w, window(&WEEKS[1..], json!([])));
+    let id = event_of(&w, "uid:standup");
+    w.ok(
+        "event.edit_occurrence",
+        json!({ "id": &id, "original_start": WEEKS[0], "action": "restore" }),
+    );
+    read_standup_window(&w, april());
+    assert_eq!(differences(&w, &id)[0].field, "overrides");
+    read_standup_window(&w, window(&WEEKS[2..], json!([])));
+    assert_eq!(days(&w, &id), [(WEEKS[1].to_owned(), 1, None)]);
+    read_standup_window(&w, april());
+    w.ok(
+        "follow.take_stated",
+        json!({ "entity": &id, "field": "overrides" }),
+    );
+    assert_eq!(
+        days(&w, &id),
+        [
+            (WEEKS[0].to_owned(), 1, None),
+            (WEEKS[1].to_owned(), 1, None)
+        ]
+    );
+    assert!(differences(&w, &id).is_empty());
+}
+
+#[test]
+fn imported_skips_outside_the_last_window_do_not_block_a_proven_deletion() {
+    let w = World::new("cal_source_skip");
+    read_standup_window(&w, window(&WEEKS[1..], json!([])));
+    let id = event_of(&w, "uid:standup");
+    read_standup_window(&w, april());
+    read_standup_window(&w, april());
+    let told = read_with_gone(&w, vec![], &["uid:standup"]);
+    assert_eq!(told["trashed"], 1, "{told}");
+    assert!(deleted(&w, &id));
+}
+
+#[test]
+fn a_local_move_and_a_phone_skip_survive_a_read_without_instances() {
+    let w = World::new("cal_unseen_days");
+    read_standup_window(&w, window(&WEEKS[1..], json!([])));
+    let id = event_of(&w, "uid:standup");
+    w.ok(
+        "event.edit_occurrence",
+        json!({ "id": &id, "original_start": WEEKS[1], "action": "override",
+                "starts": "2026-03-09T10:30", "title": "Late standup", "location": "Room 4" }),
+    );
+    read_standup_window(&w, april());
+    read_standup_window(&w, Value::Null);
+    read_standup_window(&w, window(&[WEEKS[0], WEEKS[3], WEEKS[4]], json!([])));
+    assert_eq!(
+        days(&w, &id),
+        [
+            (
+                WEEKS[1].to_owned(),
+                0,
+                Some("2026-03-09T09:30:00.000Z".to_owned())
+            ),
+            (WEEKS[2].to_owned(), 1, None),
+        ]
+    );
+    assert_eq!(
+        w.one::<String>("SELECT title || '|' || location FROM occurrence WHERE series_id = ?1 AND original_start = ?2", &[&id, WEEKS[1]]),
+        "Late standup|Room 4"
+    );
+}
+
 #[test]
 fn a_proven_deletion_trashes_only_what_the_member_never_edited() {
     let w = World::new("cal_follow_proven");

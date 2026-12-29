@@ -94,10 +94,9 @@ message ScheduleNotifications {
   // inside ninety days; iOS keeps at most 64 pending).
   repeated PendingNotification all = 1;
   repeated NotificationCategory categories = 2;
-  // PERMISSION IS ASKED ONLY WHEN IT IS FIRST NEEDED: true when `all` holds a
-  // notification that would fire. A shell whose permission was never asked
-  // asks then, and never otherwise. Refused is a quiet state: nothing is
-  // scheduled and nothing is said.
+  // An explicit opt-in can need permission even when the first alert is
+  // beyond the scheduling window and `all` is empty. Only ask if the OS
+  // has never recorded a decision.
   bool ask_permission = 3;
   // The Android channel's name, as the member sees it in system settings.
   string channel_name = 4;

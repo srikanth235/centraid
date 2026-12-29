@@ -841,6 +841,7 @@ fn merge_children(
 fn statement_fields(
     connection: &Connection,
     map: &SystemMap,
+    id: &str,
     stated: Option<&Json>,
     fields: &Map<String, Json>,
 ) -> Result<Map<String, Json>> {
@@ -852,7 +853,7 @@ fn statement_fields(
         let before = stated.and_then(|stated| stated.get(name.as_str()));
         // The same test `merge_children` makes: a child that agrees was not merged.
         let merged = before.is_none_or(|before| !map.agree(name, Some(before), Some(value)));
-        out.insert(name.clone(), stamp(connection, before, value, merged)?);
+        out.insert(name.clone(), stamp(connection, id, before, value, merged)?);
     }
     Ok(out)
 }
@@ -873,6 +874,7 @@ fn link(
     let stated = Json::Object(statement_fields(
         ctx.connection(),
         map,
+        entity_id,
         None,
         &record.fields,
     )?);
@@ -1551,7 +1553,13 @@ fn merge_record(
             tally.added_ids.insert(id.clone());
             id
         };
-        let statement = Json::Object(statement_fields(connection, map, None, &record.fields)?);
+        let statement = Json::Object(statement_fields(
+            connection,
+            map,
+            &target,
+            None,
+            &record.fields,
+        )?);
         connection.execute(
             "UPDATE source SET entity_id=?2,stated_shape=1,stated=?3,stated_title=?4,seen_at=?5,gone_at=NULL WHERE id=?1",
             rusqlite::params![crate::id::parse_id_bytes(&source_id)?.as_slice(),crate::id::parse_id_bytes(&target)?.as_slice(),statement.to_string(),stated_title(&statement),ctx.now_ms],
@@ -1576,7 +1584,7 @@ fn merge_record(
     write_fields(ctx, map, &entity_id, &writes)?;
     let rows_changed = merge_children(ctx, map, &entity_id, Some(&stated), &record.fields)?;
     let mut statement = stated.as_object().cloned().unwrap_or_default();
-    let fields = statement_fields(connection, map, Some(&stated), &record.fields)?;
+    let fields = statement_fields(connection, map, &entity_id, Some(&stated), &record.fields)?;
     for (name, value) in &fields {
         // A field written once and never after keeps the source's first words:
         // a statement line's payee is the bank's, whatever a later import (its

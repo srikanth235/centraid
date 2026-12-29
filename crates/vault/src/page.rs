@@ -22,7 +22,7 @@ fn is_instant_column(table: &str, column: &str) -> bool {
             | ("revision", "at" | "touched_at")
             | ("action_key" | "reading", "at")
             | ("person", "last_touch_at")
-            | ("reminder", "snoozed_until")
+            | ("reminder", "snoozed_until" | "cadence_from")
             | ("task", "done_at")
             | ("activity", "starts" | "ends")
             | ("photo", "taken_at" | "effective_at")

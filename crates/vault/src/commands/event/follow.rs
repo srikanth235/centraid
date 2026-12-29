@@ -47,7 +47,7 @@ pub(crate) fn settle(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
 }
 
 /// What happened to one day of a series, as the row holds it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Day {
     cancelled: bool,
     starts: Option<String>,
@@ -261,6 +261,52 @@ fn held(connection: &Connection, id: &str) -> Result<std::collections::BTreeMap<
         .map_err(Into::into)
 }
 
+type Days = BTreeMap<String, Day>;
+
+fn source_days(connection: &Connection, id: &str, said: &Json) -> Result<Days> {
+    let mut days = match said.get("other_days") {
+        Some(value) => serde_json::from_value::<Days>(value.clone()).map_err(|source| {
+            crate::error::VaultError::Json {
+                context: "calendar exceptions outside the latest window".to_owned(),
+                source,
+            }
+        })?,
+        None => Days::new(),
+    };
+    if let Some(seen) = observed(said) {
+        days.extend(derive(connection, id, &seen)?.rows);
+    }
+    Ok(days)
+}
+
+pub(crate) fn overrides_stamp(
+    connection: &Connection,
+    id: &str,
+    before: Option<&Json>,
+    new: &Json,
+    merged: bool,
+) -> Result<Json> {
+    let Some(before) = before else {
+        return Ok(new.clone());
+    };
+    if !merged || (new.as_object().is_some_and(serde_json::Map::is_empty) && !before.is_null()) {
+        return Ok(before.clone());
+    }
+    let Some(now) = observed(new) else {
+        return Ok(new.clone());
+    };
+    let mut other = source_days(connection, id, before)?;
+    if !other.is_empty() {
+        let window = derive(connection, id, &now)?.window;
+        other.retain(|key, _| !window.contains(key));
+    }
+    let mut stamped = new.clone();
+    if !other.is_empty() {
+        stamped["other_days"] = json!(other);
+    }
+    Ok(stamped)
+}
+
 /// The statement a source made last, when the vault's rows are still what it
 /// implies; otherwise the rows as they stand, which is a different thing. So an
 /// untouched series reads as what its source said, and one whose days the
@@ -279,25 +325,20 @@ pub(crate) fn overrides_read(connection: &Connection, id: &str) -> Result<Json> 
     let Some(said) = said.filter(|said| !said.is_null()) else {
         return Ok(Json::Null);
     };
-    let Some(seen) = observed(&said) else {
-        return Ok(said);
-    };
-    let (derived, rows) = (derive(connection, id, &seen)?, held(connection, id)?);
-    let inside = |rows: &std::collections::BTreeMap<String, Day>| -> Vec<(String, Day)> {
-        rows.iter()
-            .filter(|(key, _)| derived.window.contains(*key))
-            .map(|(key, day)| (key.clone(), day.clone()))
-            .collect()
-    };
-    Ok(if inside(&derived.rows) == inside(&rows) {
+    let rows = held(connection, id)?;
+    Ok(if source_days(connection, id, &said)? == rows {
         said
     } else {
-        json!({ "held": inside(&rows).iter().map(|(key, day)| json!([key, day.cancelled, day.starts, day.title, day.timing, day.url, day.location])).collect::<Vec<_>>() })
+        json!({ "held": rows })
     })
 }
 
 pub(crate) fn overrides_canon(statement: &Json) -> Json {
-    statement.clone()
+    let mut value = statement.clone();
+    if let Some(object) = value.as_object_mut() {
+        object.remove("other_days");
+    }
+    value
 }
 
 /// Make one day of a series what the rule and a statement imply (`None`: no row of its own).
@@ -339,8 +380,7 @@ fn write_day(ctx: &CommandCtx<'_, '_>, id: &str, key: &str, wanted: Option<&Day>
     Ok(())
 }
 
-/// Put a series' days back to what its source's statement implies, every day of the window the
-/// statement covers: the member's skips and changes there are undone. Returns whether a day changed.
+/// Restore the source's exceptions across all the windows it has read.
 pub(crate) fn overrides_take(
     ctx: &CommandCtx<'_, '_>,
     id: &str,
@@ -348,13 +388,10 @@ pub(crate) fn overrides_take(
     stated: &Json,
 ) -> Result<bool> {
     let connection = ctx.connection();
-    let Some(said) = observed(stated) else {
-        return Ok(false);
-    };
-    let (after, rows) = (derive(connection, id, &said)?, held(connection, id)?);
+    let (after, rows) = (source_days(connection, id, stated)?, held(connection, id)?);
     let mut changed = false;
-    for key in &after.window {
-        let wanted = after.rows.get(key);
+    for key in after.keys().chain(rows.keys()).collect::<BTreeSet<_>>() {
+        let wanted = after.get(key);
         if wanted != rows.get(key) {
             write_day(ctx, id, key, wanted)?;
             changed = true;
@@ -382,20 +419,13 @@ pub(crate) fn overrides_merge(
     };
     let (after, rows) = (derive(connection, id, &now)?, held(connection, id)?);
     let before = stated
-        .and_then(observed)
-        .map(|said| derive(connection, id, &said))
-        .transpose()?;
+        .map(|said| source_days(connection, id, said))
+        .transpose()?
+        .unwrap_or_default();
     let mut changed = false;
     for key in &after.window {
         let (wanted, have) = (after.rows.get(key), rows.get(key));
-        if wanted == have {
-            continue;
-        }
-        let ours = match &before {
-            Some(before) if before.window.contains(key) => have == before.rows.get(key),
-            _ => have.is_none(),
-        };
-        if !ours {
+        if wanted == have || have != before.get(key) {
             continue;
         }
         write_day(ctx, id, key, wanted)?;
@@ -416,6 +446,14 @@ pub(crate) fn shape(
     _: &CommandCtx<'_, '_>,
     fields: &mut serde_json::Map<String, Json>,
 ) -> std::result::Result<(), String> {
+    if let Some(days) = fields.get_mut("overrides").and_then(Json::as_object_mut) {
+        days.remove("other_days");
+    }
+    if fields.get("rule").is_some_and(Json::is_string)
+        && fields.get("overrides").is_none_or(Json::is_null)
+    {
+        fields.insert("overrides".to_owned(), json!({}));
+    }
     if let Some(busy) = fields.remove("busy")
         && !fields.contains_key("availability")
     {

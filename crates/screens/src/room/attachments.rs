@@ -19,10 +19,12 @@ const PREVIEWED: &str = "previewed";
 const PREVIEWED_DOCUMENT: &str = "previewed-document:";
 const PLAY_DOCUMENT: &str = "play-document:";
 
-pub(super) fn playable(media_type: &str, name: &str) -> bool {
+pub(super) fn opens_directly(media_type: &str, name: &str) -> bool {
     matches!(
         preview_kind(media_type, name),
-        wire::ShellPreviewKind::Audio | wire::ShellPreviewKind::Video
+        wire::ShellPreviewKind::Audio
+            | wire::ShellPreviewKind::Video
+            | wire::ShellPreviewKind::Office
     )
 }
 
@@ -51,7 +53,38 @@ pub(super) fn handle_preview(e: &Event<'_>, tag: &str, input: &Input) -> Option<
     Some(super::docs::preview_doc(e, id, true))
 }
 
+fn office_type(bare: &str, extension: Option<&str>) -> Option<&'static str> {
+    const TYPES: [(&str, &str); 6] = [
+        ("doc", "application/msword"),
+        ("xls", "application/vnd.ms-excel"),
+        ("ppt", "application/vnd.ms-powerpoint"),
+        (
+            "docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
+        (
+            "xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ),
+        (
+            "pptx",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ),
+    ];
+    let generic = matches!(
+        bare,
+        "" | "application/octet-stream" | "binary/octet-stream" | "application/zip"
+    );
+    TYPES.into_iter().find_map(|(suffix, mime)| {
+        (bare == mime || (generic && extension == Some(suffix))).then_some(mime)
+    })
+}
+
 fn preview_kind(media_type: &str, name: &str) -> wire::ShellPreviewKind {
+    preview_format(media_type, name).0
+}
+
+fn preview_format(media_type: &str, name: &str) -> (wire::ShellPreviewKind, Option<&'static str>) {
     use super::doc_kind::{self, Kind};
     use wire::ShellPreviewKind as Preview;
 
@@ -73,10 +106,13 @@ fn preview_kind(media_type: &str, name: &str) -> wire::ShellPreviewKind {
         "application/dash+xml" | "application/xspf+xml" | "audio/x-scpls" | "video/x-ms-asf-plugin"
     ) || bare.ends_with("mpegurl")
     {
-        return Preview::Unsupported;
+        return (Preview::Unsupported, None);
     }
 
-    match bare.as_str() {
+    if let Some(mime) = office_type(&bare, extension.as_deref()) {
+        return (Preview::Office, Some(mime));
+    }
+    let kind = match bare.as_str() {
         "application/pdf" => Preview::Pdf,
         "application/ogg" => Preview::Audio,
         "application/mp4" => Preview::Video,
@@ -93,7 +129,8 @@ fn preview_kind(media_type: &str, name: &str) -> wire::ShellPreviewKind {
         t if t.starts_with("audio/") => Preview::Audio,
         t if t.starts_with("video/") => Preview::Video,
         _ => Preview::Unspecified,
-    }
+    };
+    (kind, None)
 }
 
 pub(super) fn original_path(
@@ -131,10 +168,12 @@ pub(super) fn preview_file(
         PREVIEWED.to_owned()
     };
     let path = original_path(e.door, reference)?;
+    let (kind, office) = preview_format(&media_type, &name);
+    let media_type = office.map_or(media_type, str::to_owned);
     Some(Outcome::effect(
         &tag,
         wire::shell_effect::Kind::PreviewFile(wire::ShellPreviewFile {
-            kind: preview_kind(&media_type, &name) as i32,
+            kind: kind as i32,
             path,
             name,
             media_type,
@@ -453,8 +492,15 @@ mod tests {
             (
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 "a",
-                Unspecified,
+                Office,
             ),
+            ("application/octet-stream", "Budget.XLSX", Office),
+            ("application/zip", "Slides.pptx", Office),
+            ("application/msword", "Minutes", Office),
+            ("", "summary.doc", Office),
+            ("application/pdf", "slides.ppt", Pdf),
+            ("text/plain", "a.xls", Text),
+            ("application/zip", "secret.zip", Unspecified),
             ("", "a", Unspecified),
             ("audio/mpeg", "a.mp4", Audio),
             (" Video/Quicktime ; codecs=abc", "a", Video),

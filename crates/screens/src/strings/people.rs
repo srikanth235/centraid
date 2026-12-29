@@ -106,6 +106,10 @@ catalog! {
     plain preferred = ("preferred", "preferred");
     plain show_all = ("Show all", "Show all");
 
+    plain keep_in_touch = ("Time to get in touch", "Time to get in touch");
+    plain cadence_prompt = ("Remind me to keep in touch", "Remind me to keep in touch");
+    plain cadence_next = ("{day} at {time} · Resets after contact", "{day} at {time} · Resets after contact");
+    plain cadence_due = ("Due now · Resets after contact", "Due now · Resets after contact");
     plain remind_me = ("Remind me", "Remind me");
     plain reminder_on = ("Reminder on", "Reminder on");
     plain reminder_added = ("Reminder set", "Reminder set");

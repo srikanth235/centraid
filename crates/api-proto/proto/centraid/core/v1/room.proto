@@ -2711,6 +2711,7 @@ enum ShellPreviewKind {
   SHELL_PREVIEW_KIND_AUDIO = 4;
   SHELL_PREVIEW_KIND_VIDEO = 5;
   SHELL_PREVIEW_KIND_UNSUPPORTED = 6;
+  SHELL_PREVIEW_KIND_OFFICE = 7;
 }
 
 // Open an address in the phone's own app (browser, Mail, Calendar). The shell opens only `https`,
@@ -2744,6 +2745,14 @@ message ShellStoreRead {
   // Calendar: the followed events the window should hold. One the read does not list and the
   // store no longer holds by id goes back as that snapshot's `gone`.
   repeated ShellCalendarKnown calendar_known = 12;
+  // Absolute local dates take precedence over the relative launch window.
+  ShellCalendarWindow calendar_window = 13;
+}
+
+message ShellCalendarWindow {
+  string first_day = 1;
+  string last_day = 2; // Inclusive, both dates are YYYY-MM-DD in this zone.
+  string zone = 3;
 }
 
 message ShellCalendarKnown {
@@ -3019,6 +3028,8 @@ message FollowRequest {
   bool background_refused = 8;
   // Observing the current OS grants must never enrol a store or request permission.
   map<string, FollowGrant> access = 9;
+  // Calendar TRIGGER from a visible room. Never requests permission.
+  ShellCalendarWindow calendar_window = 10;
 }
 
 message FollowResponse {

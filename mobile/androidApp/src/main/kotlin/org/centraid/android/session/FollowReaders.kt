@@ -660,10 +660,14 @@ internal object FollowReaders {
 
     internal fun calendar(context: Context, read: ShellStoreRead, zone: ZoneId, query: PhoneStoreQuery): String {
         val today = LocalDate.now(zone)
-        val sinceDay = today.minusDays(read.days_back.toLong())
-        val throughDay = today.plusDays(read.days_on.toLong())
+        val sinceDay = read.calendar_window?.let { LocalDate.parse(it.first_day) } ?: today.minusDays(read.days_back.toLong())
+        val throughDay = read.calendar_window?.let { LocalDate.parse(it.last_day) } ?: today.plusDays(read.days_on.toLong())
+        require(!throughDay.isBefore(sinceDay))
         val start = sinceDay.atStartOfDay(zone).toInstant().toEpochMilli()
         val end = throughDay.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        // Android stores all-day dates at UTC midnight, even west of the date line.
+        val earliest = minOf(start, sinceDay.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()).toString()
+        val latest = maxOf(end, throughDay.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()).toString()
         val since = sinceDay.atStartOfDay().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
         val fromIso = Instant.ofEpochMilli(start).toString()
         val toIso = Instant.ofEpochMilli(end).toString()
@@ -693,12 +697,14 @@ internal object FollowReaders {
                 if (PhoneBirthdays.isBirthdays(accountType, syncId)) continue
                 val paletteColor = if (calendars.isNull(5)) null else paletteColorOfArgb(calendars.getInt(5))
                 val originRef = "calendar:" + PhoneOrigins.calendarKey(accountType, accountName, null, calendarId)
-                val recurring = "${CalendarContract.Events.RRULE} IS NOT NULL"
+                val recurring = "${CalendarContract.Events.RRULE} IS NOT NULL AND " +
+                    "(${CalendarContract.Events.LAST_DATE} IS NULL OR ${CalendarContract.Events.LAST_DATE} >= ?)"
                 val exceptionRow = "(${CalendarContract.Events.ORIGINAL_ID} IS NOT NULL OR ${CalendarContract.Events.ORIGINAL_SYNC_ID} IS NOT NULL)"
-                val window = "${CalendarContract.Events.DTSTART} >= ? AND ${CalendarContract.Events.DTSTART} < ?"
+                val window = "${CalendarContract.Events.DTSTART} < ? AND " +
+                    "(${CalendarContract.Events.DTSTART} >= ? OR ${CalendarContract.Events.DTEND} > ? OR ($recurring))"
                 val origWindow = "${CalendarContract.Events.ORIGINAL_INSTANCE_TIME} >= ? AND ${CalendarContract.Events.ORIGINAL_INSTANCE_TIME} < ?"
-                val selection = "${CalendarContract.Events.CALENDAR_ID} = ? AND ($window OR $recurring OR ($exceptionRow AND $origWindow)) AND ${CalendarContract.Events.DELETED} = 0"
-                val args = arrayOf(calendarId.toString(), start.toString(), end.toString(), start.toString(), end.toString())
+                val selection = "${CalendarContract.Events.CALENDAR_ID} = ? AND ($window OR ($exceptionRow AND $origWindow)) AND ${CalendarContract.Events.DELETED} = 0"
+                val args = arrayOf(calendarId.toString(), latest, earliest, earliest, earliest, earliest, latest)
                 val masters = mutableListOf<CalendarEventRow>()
                 val byOriginalId = linkedMapOf<Long, MutableList<CalendarEventRow>>()
                 val byOriginalSyncId = linkedMapOf<String, MutableList<CalendarEventRow>>()

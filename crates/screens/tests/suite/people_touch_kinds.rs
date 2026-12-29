@@ -173,10 +173,11 @@ fn a_touch_opens_to_change_its_type_its_time_and_its_note_and_to_remove_it() {
         sheet.room.as_ref().expect("a room").key,
         format!("people/touch/{touch}")
     );
-    let sheet = last(send(
+    let sheet = last(super::room_support::change_moment(
         &handle,
-        &sheet,
-        text_change("field/when", 1, "2026-11-24T18:30"),
+        sheet.instance,
+        "field/when",
+        "2026-11-24T18:30",
     ));
     let sheet = last(send(
         &handle,
@@ -198,4 +199,95 @@ fn a_touch_opens_to_change_its_type_its_time_and_its_note_and_to_remove_it() {
     assert!(!rendered(&page).contains(&format!("#with/{touch}")));
     let page = last(send(&handle, &page, tap("status/undo")));
     assert!(rendered(&page).contains(&format!("#with/{touch}")));
+}
+
+#[test]
+fn keep_in_touch_switch_requires_a_cadence_and_preserves_the_contact_setting() {
+    use super::promise_support::read;
+    use centraid_domain::{apps::people, read::Args};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "contact-opt-in");
+    let person = command(&handle, "person.add", json!({"title":"Rosa Stone"}), "rosa")["id"]
+        .as_str()
+        .expect("person")
+        .to_owned();
+    let key = format!("person/{person}");
+    let page = open(&handle, &key);
+    assert!(!rendered(&page).contains("cadence/notify"));
+    command(
+        &handle,
+        "person.edit",
+        json!({"id":person,"cadence_days":14}),
+        "cadence",
+    );
+    let page = open(&handle, &key);
+    let held = || {
+        read(
+            &handle,
+            &people::CADENCE_REMINDER,
+            &Args::new().text("person", &person),
+        )
+    };
+    assert!(rendered(&page).contains("Remind me to keep in touch"));
+    assert!(held().is_empty());
+    let enabled = last(send(&handle, &page, tap("cadence/notify")));
+    assert_eq!(held().len(), 1);
+    last(send(&handle, &enabled, tap("cadence/notify")));
+    assert!(held().is_empty());
+    let detail = read(&handle, &people::BY_ID, &Args::new().text("id", &person));
+    assert_eq!(detail[0].cadence_days, Some(14));
+}
+
+#[test]
+fn changing_only_a_saved_interactions_date_updates_the_picker_and_survives_reopening() {
+    use super::promise_support::read;
+    use super::room_support::change_moment;
+    use centraid_domain::{apps::people, read::Args};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "touch-date-only");
+    let person = command(
+        &handle,
+        "person.add",
+        json!({"title":"Mira Vale", "cadence_days":14}),
+        "person",
+    )["id"]
+        .as_str()
+        .expect("person")
+        .to_owned();
+    let touch = command(
+        &handle,
+        "touch.log",
+        json!({"people":[person],"kind":"Call","starts":"2026-11-26T09:00:00.000Z"}),
+        "touch",
+    )["id"]
+        .as_str()
+        .expect("touch")
+        .to_owned();
+    let page = push(&handle, &format!("person/{person}"));
+    let row = tap(&format!("with/{touch}"));
+    let sheet = last(send(&handle, &page, row.clone()));
+    assert!(rendered(&sheet).contains("save_disabled"));
+    let change = |value| last(change_moment(&handle, sheet.instance, "field/when", value));
+    let previous = change("2026-11-01T09:00");
+    assert!(rendered(&previous).contains("2026-11-01T09:00"));
+    assert!(!rendered(&previous).contains("save_disabled"));
+    let original = change("2026-11-26T09:00");
+    assert!(rendered(&original).contains("save_disabled"));
+    let edited = change("2026-11-01T09:00");
+    let saved = last(send(&handle, &edited, tap("form/save")));
+    let held = read(
+        &handle,
+        &people::TOUCH_BY_ID,
+        &Args::new().text("id", &touch),
+    );
+    assert_eq!(held[0].starts, "2026-11-01T09:00:00.000Z");
+    let reopened = last(send(&handle, &saved, row));
+    assert!(
+        rendered(&reopened).contains("2026-11-01T09:00"),
+        "{}",
+        rendered(&reopened)
+    );
+    assert!(rendered(&reopened).contains("save_disabled"));
 }

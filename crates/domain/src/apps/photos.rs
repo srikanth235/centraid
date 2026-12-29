@@ -728,6 +728,66 @@ pub const LIBRARY_MEMBERS: Read<String> = read(
     |row| id(row, "id"),
 );
 
+/// The current values a selection can change. No image, EXIF or coordinates are needed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedPhoto {
+    pub id: String,
+    pub revision: i64,
+    pub starred: bool,
+    pub archived: bool,
+    pub place_id: Option<String>,
+    pub at: i64,
+    pub offset_min: Option<i64>,
+}
+
+pub const SELECTION: Read<SelectedPhoto> = read(
+    ReadDecl {
+        name: "photos.selection",
+        sql: concat!(
+            "SELECT p.id, e.edit_version, e.starred_at IS NOT NULL AS starred, \
+                    e.archived_at IS NOT NULL AS archived, p.place_id, p.effective_at, p.offset_min",
+            requested_photos!(),
+            " LIMIT 51"
+        ),
+        ..TILES.decl
+    },
+    |row| {
+        Ok(SelectedPhoto {
+            id: id(row, "id")?,
+            revision: row.get("edit_version")?,
+            starred: row.get("starred")?,
+            archived: row.get("archived")?,
+            place_id: opt_id(row, "place_id")?,
+            at: row.get("effective_at")?,
+            offset_min: row.get("offset_min")?,
+        })
+    },
+);
+
+pub const SELECTION_PEOPLE: Read<(String, String)> = read(
+    ReadDecl {
+        name: "photos.selection_people",
+        shape: Shape::PagedList,
+        sql: concat!(
+            "SELECT x.from_id, x.to_id FROM edge x CROSS JOIN entity person ON person.id = x.to_id \
+             WHERE x.from_id IN (SELECT p.id",
+            requested_photos!(),
+            ") AND x.rel = 'depicts' AND person.kind = 'person' AND person.deleted_at IS NULL \
+               AND (x.from_id, x.to_id) > (:after_photo, :after_person) \
+             ORDER BY x.from_id, x.to_id LIMIT :n"
+        ),
+        params: TILES.decl.params,
+        reads: &["photo", "entity", "edge"],
+        across: &[],
+        bound: DEFAULT_PAGE,
+        cursor: &[
+            asc_id("from_id", "after_photo"),
+            asc_id("to_id", "after_person"),
+        ],
+    },
+    |row| Ok((id(row, "from_id")?, id(row, "to_id")?)),
+);
+
 /// The tiles of up to [`TILES_AT_ONCE`] photos named by id, in no order of their own. An id left
 /// empty names nothing.
 pub const TILES: Read<PhotoTile> = read(
@@ -1237,6 +1297,8 @@ pub const READS: &[ReadDecl] = &[
     TAG_ORDER.decl,
     TILES.decl,
     LIBRARY_MEMBERS.decl,
+    SELECTION.decl,
+    SELECTION_PEOPLE.decl,
     LIBRARY.decl,
     LIBRARY_GRID.decl,
     LIBRARY_WINDOW.decl,

@@ -1456,6 +1456,18 @@ fn a_tap_plays_local_media_from_the_document_list_and_keeps_details_and_selectio
             true,
         ),
         (
+            "Books.xlsx",
+            "application/octet-stream",
+            wire::ShellPreviewKind::Office,
+            true,
+        ),
+        (
+            "Notes.doc",
+            "application/msword",
+            wire::ShellPreviewKind::Office,
+            false,
+        ),
+        (
             "Practice.WAV",
             "application/octet-stream",
             wire::ShellPreviewKind::Audio,
@@ -1490,6 +1502,12 @@ fn a_tap_plays_local_media_from_the_document_list_and_keeps_details_and_selectio
             assert_eq!(file.kind(), kind);
             assert_eq!(file.name, title);
             assert!(file.play_on_open);
+            if title == "Books.xlsx" {
+                assert_eq!(
+                    file.media_type,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                );
+            }
             assert_eq!(std::fs::read(&file.path).unwrap(), bytes);
             assert!(
                 response

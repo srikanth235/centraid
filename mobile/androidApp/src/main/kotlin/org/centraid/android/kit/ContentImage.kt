@@ -460,16 +460,19 @@ internal fun renderPdfPage(file: File, index: Int, scaleOf: (Int, Int) -> Float)
         PdfRenderer(fd).use { renderer ->
             if (index !in 0 until renderer.pageCount) return@use null
             renderer.openPage(index).use { page ->
-                val scale = scaleOf(page.width, page.height)
-                val bitmap = Bitmap.createBitmap(
-                    (page.width * scale).toInt().coerceAtLeast(1),
-                    (page.height * scale).toInt().coerceAtLeast(1),
-                    Bitmap.Config.ARGB_8888,
-                )
-                bitmap.eraseColor(android.graphics.Color.WHITE)
-                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                bitmap
+                page.onWhite(scaleOf(page.width, page.height))
             }
         }
     }
 }.getOrNull()
+
+internal fun PdfRenderer.Page.onWhite(scale: Float): Bitmap {
+    val bitmap = Bitmap.createBitmap(
+        (width * scale).toInt().coerceAtLeast(1),
+        (height * scale).toInt().coerceAtLeast(1),
+        Bitmap.Config.ARGB_8888,
+    )
+    bitmap.eraseColor(android.graphics.Color.WHITE)
+    render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+    return bitmap
+}

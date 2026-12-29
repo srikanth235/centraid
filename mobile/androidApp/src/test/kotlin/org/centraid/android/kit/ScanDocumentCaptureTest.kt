@@ -1,5 +1,6 @@
 package org.centraid.android.kit
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -62,12 +63,34 @@ class ScanDocumentDialogTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun lastPageCanBeReviewedAdjustedOrRetakenBeforeSaving() {
+        val asks = UiEffectAsks()
+        val review = ScanReview(Bitmap.createBitmap(140, 210, Bitmap.Config.ARGB_8888), ScanFrame.full)
+        var answer: ScanNextAction? = null
+        rule.setContent {
+            LaunchedEffect(Unit) { answer = asks.scanNextPage.ask(MAX_SCAN_PAGES, review) }
+            CentraidTheme(dark = false) { asks.scanNextPage.Host() }
+        }
+        rule.onNodeWithTag("scan-add-page").assertDoesNotExist()
+        rule.onNodeWithTag("scan-mode-original").performClick()
+        rule.runOnIdle { assertEquals(false, review.clean) }
+        rule.onNodeWithTag("scan-edges").performClick()
+        rule.onNodeWithTag("scan-corners").assertIsDisplayed()
+        rule.onNodeWithTag("scan-finish-pdf").assertDoesNotExist()
+        rule.onNodeWithTag("scan-apply-edges").performClick()
+        rule.runOnIdle { assertEquals(true, review.clean) }
+        rule.onNodeWithTag("scan-retake").performClick()
+        rule.runOnIdle { assertEquals(ScanNextAction.RETAKE, answer) }
+    }
+
+    @Test
     fun replacementHostCanAnswerThePendingPagePrompt() {
         val asks = UiEffectAsks()
         val attached = mutableStateOf(true)
         var answer: ScanNextAction? = null
+        val review = ScanReview(Bitmap.createBitmap(80, 120, Bitmap.Config.ARGB_8888), ScanFrame.full)
         rule.setContent {
-            LaunchedEffect(Unit) { answer = asks.scanNextPage.ask(1) }
+            LaunchedEffect(Unit) { answer = asks.scanNextPage.ask(1, review) }
             CentraidTheme(dark = false) {
                 if (attached.value) asks.scanNextPage.Host()
             }

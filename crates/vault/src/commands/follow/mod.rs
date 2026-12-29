@@ -165,7 +165,7 @@ pub struct Child {
 }
 
 /// See [`Child::stamp`].
-pub type Stamp = fn(&Connection, Option<&Json>, &Json, bool) -> Result<Json>;
+pub type Stamp = fn(&Connection, &str, Option<&Json>, &Json, bool) -> Result<Json>;
 
 /// See [`Child::take`].
 pub type Take = fn(&CommandCtx<'_, '_>, &str, Option<&str>, &Json) -> Result<bool>;

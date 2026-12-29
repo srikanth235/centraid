@@ -32,6 +32,7 @@ pub mod clock;
 pub mod commands;
 pub mod custody;
 pub mod decode;
+pub mod document_text;
 pub mod error;
 pub mod file;
 pub mod first_item;

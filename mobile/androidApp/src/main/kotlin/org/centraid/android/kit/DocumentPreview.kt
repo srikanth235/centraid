@@ -71,6 +71,7 @@ import kotlinx.coroutines.withContext
 
 internal sealed interface PreviewView {
     data class Media(val audioOnly: Boolean) : PreviewView
+    data class Office(val preview: OfficeText?) : PreviewView
     data class Pages(val count: Int) : PreviewView
     data class Picture(val width: Int, val height: Int) : PreviewView
     data class Written(val text: String, val cut: Boolean) : PreviewView
@@ -115,7 +116,7 @@ internal fun readWrittenText(file: File, limit: Int): Pair<String, Boolean> {
     return out.toString() to cut
 }
 
-private fun previewView(file: File, kind: ShellPreviewKind): PreviewView? {
+private fun previewView(file: File, kind: ShellPreviewKind, type: String): PreviewView? {
     if (!file.isFile || !file.canRead()) return null
     return when (kind) {
         ShellPreviewKind.SHELL_PREVIEW_KIND_PDF -> pdfPageCount(file).takeIf { it > 0 }?.let(PreviewView::Pages) ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
@@ -124,6 +125,7 @@ private fun previewView(file: File, kind: ShellPreviewKind): PreviewView? {
             ?.let { (text, cut) -> PreviewView.Written(text, cut) } ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
         ShellPreviewKind.SHELL_PREVIEW_KIND_AUDIO -> PreviewView.Media(audioOnly = true)
         ShellPreviewKind.SHELL_PREVIEW_KIND_VIDEO -> PreviewView.Media(audioOnly = false)
+        ShellPreviewKind.SHELL_PREVIEW_KIND_OFFICE -> PreviewView.Office(readOfficeText(file, type))
         ShellPreviewKind.SHELL_PREVIEW_KIND_UNSPECIFIED,
         ShellPreviewKind.SHELL_PREVIEW_KIND_UNSUPPORTED -> PreviewView.Message(KitWords.VIEWER_CANT_DRAW)
     }
@@ -152,7 +154,7 @@ internal class DocumentPreviewDoor {
     suspend fun show(file: ShellPreviewFile): ShellEffectResult {
         val request = ++generation
         val behind = background
-        val view = withContext(Dispatchers.IO) { previewView(File(file.path), file.kind) }
+        val view = withContext(Dispatchers.IO) { previewView(File(file.path), file.kind, file.media_type) }
             ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
         if (view is PreviewView.Media && (behind || background || request != generation)) {
             return ShellEffectResult(done = ShellDone())
@@ -240,6 +242,14 @@ internal class DocumentPreviewDoor {
                 when (val view = current.view) {
                     is PreviewView.Media -> key(current) {
                         DocumentMedia(file, view.audioOnly, current.file.play_on_open, body.navigationBarsPadding())
+                    }
+                    is PreviewView.Office -> key(current) {
+                        OfficePreview(view.preview, body.navigationBarsPadding()) { context ->
+                            val request = generation
+                            openOfficeCopy(context, current.file) {
+                                showing === current && !background && generation == request
+                            }
+                        }
                     }
                     is PreviewView.Pages -> DocumentPages(file, view.count, listState, body)
                     is PreviewView.Picture -> DocumentPicture(file, view, body.navigationBarsPadding())
@@ -339,7 +349,7 @@ private fun DocumentPicture(file: File, picture: PreviewView.Picture, modifier: 
 }
 
 @Composable
-private fun DocumentWritten(text: String, cut: Boolean, modifier: Modifier) {
+internal fun DocumentWritten(text: String, cut: Boolean, modifier: Modifier) {
     Column(
         modifier
             .verticalScroll(rememberScrollState())

@@ -127,6 +127,7 @@ impl MatchCandidate {
 /// A derived recurring-payment candidate. It is never persisted as a fact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecurringCandidate {
+    pub source_id: String,
     pub normalized_payee: String,
     pub display_payee: String,
     pub currency: String,
@@ -146,6 +147,7 @@ pub enum RecurringCadence {
 /// One statement line used as input to the derived recurrence detector.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecurringObservation {
+    pub id: String,
     pub payee: String,
     pub currency: String,
     pub amount_minor: i64,
@@ -155,6 +157,7 @@ pub struct RecurringObservation {
 impl RecurringObservation {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
+            id: id(row, "id")?,
             payee: row.get("payee")?,
             currency: row.get("currency")?,
             amount_minor: row.get("amount_minor")?,
@@ -172,6 +175,7 @@ pub struct RecurringAccumulator {
 
 #[derive(Debug, Default)]
 struct RecurringGroup {
+    source_id: String,
     display_payee: Option<String>,
     occurrences: usize,
     first_day: Option<String>,
@@ -204,6 +208,7 @@ impl RecurringAccumulator {
                 .or_default();
             if group.display_payee.is_none() {
                 group.display_payee = Some(row.payee.trim().to_owned());
+                group.source_id.clone_from(&row.id);
             }
             if group.previous_day.as_deref() == Some(&row.day) {
                 continue;
@@ -261,6 +266,7 @@ impl RecurringAccumulator {
                     && group.regular
                     && day_distance(last_day, first_day).is_some_and(|span| span <= 90))
                 .then(|| RecurringCandidate {
+                    source_id: group.source_id.clone(),
                     normalized_payee: normalized_payee.clone(),
                     display_payee: display_payee.clone(),
                     currency: currency.clone(),
@@ -2215,6 +2221,7 @@ mod recurrence_tests {
         day: &str,
     ) -> RecurringObservation {
         RecurringObservation {
+            id: day.to_owned(),
             payee: payee.to_owned(),
             currency: currency.to_owned(),
             amount_minor,

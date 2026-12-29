@@ -196,8 +196,9 @@ catalog! {
     plain repeat_says_next_done = ("{repeat}. If you do it today, next: {day}.", "{repeat}. If you do it today, next: {day}.");
     plain repeat_says_last = ("{repeat}. This is the last one.", "{repeat}. This is the last one.");
     plain alert_none = ("None", "None");
-    plain alert_1_hour = ("1 hour before", "1 hour before");
-    plain alert_1_day = ("1 day before", "1 day before");
+    counted alert_hours_before = ("1 hour before", "{n} hours before");
+    counted alert_days_before = ("1 day before", "{n} days before");
+    counted alert_weeks_before = ("1 week before", "{n} weeks before");
     plain row_star = ("Star", "Star");
     plain field_color = ("Color", "Color");
     plain field_icon = ("Icon", "Icon");
