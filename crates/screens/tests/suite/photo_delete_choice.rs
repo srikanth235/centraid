@@ -225,6 +225,20 @@ fn the_question_follows_the_access_the_core_holds_when_the_shell_said_yes_at_lau
 }
 
 #[test]
+fn a_downgrade_to_limited_access_stops_phone_deletion_before_the_next_scan() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "delete-choice-limited");
+    let photo = add_photo(&handle, Some("library-visible"), "from-roll");
+    camera_roll_access(&handle, wire::FollowGrant::Granted);
+    let viewer = viewer_of(&handle, &photo, true);
+    camera_roll_access(&handle, wire::FollowGrant::Limited);
+    let moved = last(send(&handle, &viewer, tap("viewer/verb/trash")));
+    let text = rendered(&moved);
+    assert!(!text.contains("delete/both"), "{text}");
+    assert!(text.contains("Undo"), "{text}");
+}
+
+#[test]
 fn a_shell_that_cannot_delete_from_the_phone_never_asks() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "delete-choice-unsupported");
