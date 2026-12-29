@@ -253,7 +253,12 @@ struct NoteInlineReader {
     }
 
     private func starts(_ lead: [UInt16], _ at: Int, _ to: Int) -> Bool {
-        at + lead.count <= to && zip(lead, text[at...]).allSatisfy { $0 == ($1 >= 65 && $1 <= 90 ? $1 + 32 : $1) }
+        at + lead.count <= to && zip(lead, text[at...]).allSatisfy { $0 == Self.lowercased($1) }
+    }
+
+    private static func lowercased(_ unit: UInt16) -> UInt16 {
+        let capitals = UInt16(ascii: "A") ... UInt16(ascii: "Z")
+        return capitals.contains(unit) ? unit + 32 : unit
     }
 
     private static func isWord(_ unit: UInt16) -> Bool {
