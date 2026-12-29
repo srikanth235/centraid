@@ -107,7 +107,7 @@ internal fun mediaProgress(positionMs: Long, durationMs: Long): Float =
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun rememberMediaPlayback(path: String): MediaPlayback {
+internal fun rememberMediaPlayback(path: String, playOnOpen: Boolean = false): MediaPlayback {
     val context = LocalContext.current
     val state = remember(context, path) {
         MediaPlayback(
@@ -127,6 +127,7 @@ internal fun rememberMediaPlayback(path: String): MediaPlayback {
         state.player.addListener(listener)
         state.player.setMediaSource(source)
         state.player.prepare()
+        if (playOnOpen) state.player.play()
         onDispose {
             state.player.removeListener(listener)
             state.player.release()

@@ -237,6 +237,7 @@
             {"name": "DocsFolder", "title": "2 · A folder"},
             {"name": "DocViewer", "title": "2 · A document"},
             {"name": "DocPreview", "title": "2 · A document, full screen"},
+            {"name": "DocMedia", "title": "2 · Playing a file from Docs"},
             {"name": "DocsTextEditing", "title": "Docs · Text document, editing"},
             {"name": "BackupCheckNotRun", "title": "4 · Check my backup, not checked (#1188)"}
           ]

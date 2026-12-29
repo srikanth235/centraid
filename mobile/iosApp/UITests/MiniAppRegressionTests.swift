@@ -575,13 +575,13 @@ final class MiniAppRegressionTests: XCTestCase {
         pdf.tap()
         XCTAssertTrue(app.el("doc/preview").waitForExistence(timeout: 10))
         app.el("doc/preview").tap()
-        let done = app.buttons.matching(identifier: "doc-preview-done").firstMatch
-        XCTAssertTrue(done.waitForExistence(timeout: 10), "PDF opens in the reader")
+        let readerBack = app.buttons.matching(identifier: "doc-preview-back").firstMatch
+        XCTAssertTrue(readerBack.waitForExistence(timeout: 10), "PDF opens in the reader")
         XCTAssertTrue(app.staticTexts["Lease agreement"].exists, "The reader names the document")
         XCTAssertTrue(app.el("doc-preview-share").exists, "The reader shares the document")
         capture("docs-reader")
-        done.tap()
-        XCTAssertTrue(waitFor { !done.exists && self.app.el("doc/preview").exists }, "Done returns to the document")
+        readerBack.tap()
+        XCTAssertTrue(waitFor { !readerBack.exists && self.app.el("doc/preview").exists }, "Back returns to the document")
         launch(); open("people")
         let ana = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "row/", "Ana Díaz")).firstMatch
         XCTAssertTrue(ana.exists)

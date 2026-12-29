@@ -375,7 +375,11 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
     rows
 }
 
-fn ask(door: &dyn Door, verb: wire::FollowVerb, system: &str) -> Result<(), super::door::Refused> {
+pub(super) fn ask(
+    door: &dyn Door,
+    verb: wire::FollowVerb,
+    system: &str,
+) -> Result<(), super::door::Refused> {
     door.call(&wire::Request {
         kind: Some(wire::request::Kind::Follow(wire::FollowRequest {
             verb: verb as i32,

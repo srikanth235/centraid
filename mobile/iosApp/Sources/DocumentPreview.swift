@@ -20,6 +20,7 @@ final class DocumentPreview: ObservableObject {
         let name: String
         let mediaType: String
         let kind: Centraid_Core_V1_ShellPreviewKind
+        let playOnOpen: Bool
     }
 
     @Published var showing: Showing?
@@ -38,7 +39,10 @@ final class DocumentPreview: ObservableObject {
             return
         }
         folder = named.deletingLastPathComponent()
-        showing = Showing(instance: instance, url: named, name: file.name, mediaType: file.mediaType, kind: file.kind)
+        showing = Showing(
+            instance: instance, url: named, name: file.name, mediaType: file.mediaType,
+            kind: file.kind, playOnOpen: file.playOnOpen
+        )
         done(.done(Centraid_Core_V1_EffectDone()))
     }
 
@@ -111,7 +115,8 @@ struct DocumentViewer: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                ToolbarVerb(label: KitWords.DONE, identifier: "doc-preview-done", action: close)
+                KitIconKey(iconKey: "ChevronLeft", label: KitWords.BACK, identifier: "doc-preview-back", action: close)
+                    .flipsForRightToLeftLayoutDirection(true)
                 VStack(spacing: 2) {
                     Text(showing.name).kitType(.key).foregroundStyle(Surface.ink).lineLimit(1)
                     if pages > 1 {
@@ -212,6 +217,7 @@ struct DocumentViewer: View {
                 return
             }
             content = playback.map(Content.media) ?? .message(KitWords.VIEWER_UNREADABLE)
+            if showing.playOnOpen { playback?.toggle() }
         case .unspecified:
             content = QLPreviewController.canPreview(url as QLPreviewItem)
                 ? .quickLook(url) : .message(KitWords.VIEWER_CANT_DRAW)

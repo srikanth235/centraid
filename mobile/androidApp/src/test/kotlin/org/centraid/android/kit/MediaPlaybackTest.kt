@@ -64,6 +64,7 @@ class MediaPlaybackTest {
         val shown = CoroutineScope(Dispatchers.Main).async { door.show(file) }
         rule.waitUntil(5_000) { rule.onAllNodes(androidx.compose.ui.test.hasTestTag("doc-preview")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("doc-preview").assertIsDisplayed()
+        rule.onNodeWithTag("doc-preview-back").assertContentDescriptionEquals("Back")
         rule.runOnIdle { door.setBackground(true) }
         rule.waitUntil(5_000) {
             shadowOf(Looper.getMainLooper()).idle()
@@ -128,6 +129,17 @@ class MediaPlaybackTest {
         } finally {
             rule.runOnUiThread { media.player.release() }
         }
+    }
+
+    @Test
+    fun aDirectFileTapPlaysOnceAndStaysPausedAfterBackgrounding() {
+        lateinit var media: MediaPlayback
+        val clip = File("../../crates/demo/assets/clip.mp4").absolutePath
+        rule.setContent { media = rememberMediaPlayback(clip, playOnOpen = true) }
+        rule.runOnIdle { assertTrue(media.player.playWhenReady) }
+        rule.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        rule.runOnIdle { assertFalse(media.player.playWhenReady) }
     }
 
     @Test

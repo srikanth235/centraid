@@ -2535,6 +2535,7 @@ message ShellPreviewFile {
   string name = 2;
   string media_type = 3;
   ShellPreviewKind kind = 4;
+  bool play_on_open = 5;
 }
 
 enum ShellPreviewKind {

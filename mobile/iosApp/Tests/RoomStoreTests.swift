@@ -2018,7 +2018,7 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertNotNil(store.sheet)
         XCTAssertNotNil(store.stage)
         DocumentPreview.shared.showing = .init(
-            instance: 7, url: URL(fileURLWithPath: "/clip.mp4"), name: "clip.mp4", mediaType: "video/mp4", kind: .video
+            instance: 7, url: URL(fileURLWithPath: "/clip.mp4"), name: "clip.mp4", mediaType: "video/mp4", kind: .video, playOnOpen: true
         )
         store.lifecycle(foreground: false)
         XCTAssertNil(store.sheet)

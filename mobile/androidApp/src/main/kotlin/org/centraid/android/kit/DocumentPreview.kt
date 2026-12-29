@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -27,7 +26,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -205,12 +203,7 @@ internal class DocumentPreviewDoor {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    OutlineButton(
-                        label = KitWords.DONE,
-                        modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp),
-                        testTag = "doc-preview-done",
-                        onPress = close,
-                    )
+                    BackKey(label = KitWords.BACK, testTag = "doc-preview-back", onPress = close)
                     Column(Modifier.weight(1f).semantics { heading() }, horizontalAlignment = Alignment.CenterHorizontally) {
                         KitText(current.file.name, KitType.Key, Surface.ink, maxLines = 1)
                         if (pages != null && pages > 1) {
@@ -233,7 +226,7 @@ internal class DocumentPreviewDoor {
                 val body = Modifier.weight(1f).fillMaxWidth()
                 when (val view = current.view) {
                     is PreviewView.Media -> key(current) {
-                        DocumentMedia(file, view.audioOnly, body.navigationBarsPadding())
+                        DocumentMedia(file, view.audioOnly, current.file.play_on_open, body.navigationBarsPadding())
                     }
                     is PreviewView.Pages -> DocumentPages(file, view.count, listState, body)
                     is PreviewView.Picture -> DocumentPicture(file, view, body.navigationBarsPadding())
@@ -246,8 +239,8 @@ internal class DocumentPreviewDoor {
 }
 
 @Composable
-private fun DocumentMedia(file: File, audioOnly: Boolean, modifier: Modifier) {
-    val media = rememberMediaPlayback(file.absolutePath)
+private fun DocumentMedia(file: File, audioOnly: Boolean, playOnOpen: Boolean, modifier: Modifier) {
+    val media = rememberMediaPlayback(file.absolutePath, playOnOpen)
     if (media.failed) {
         DocumentMessage(KitWords.VIEWER_UNREADABLE, modifier)
         return

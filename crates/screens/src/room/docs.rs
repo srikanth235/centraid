@@ -358,37 +358,65 @@ fn not_on_this_phone(door: &dyn Door, id: &str, blob: &str) -> bool {
     )
 }
 
-/// The document itself in the phone's own viewer, from the path the vault keeps its bytes at.
-fn preview_doc(e: &mut Event<'_>, id: &str) -> Outcome {
-    let Ok(reader) = e.door.reader() else {
-        return Outcome::refuse(&shared::read_failed(EN));
+pub(super) fn preview_doc(e: &Event<'_>, id: &str, play_on_open: bool) -> Outcome {
+    let doc = match stored(e, id) {
+        Ok(doc) => doc,
+        Err(why) => return Outcome::refuse(&why),
     };
-    let Some(doc) = reader
-        .run(&reads::BY_ID, &Args::new().text("id", id))
-        .ok()
-        .and_then(|answer| answer.rows.into_iter().next())
-    else {
-        return Outcome::refuse(&words::not_found(EN));
-    };
-    super::attachments::preview_file(e, document_ref(id, doc.blob), doc.title, doc.media_type)
+    let details = || Outcome::push(&format!("docs/doc/{id}"));
+    if play_on_open && !super::attachments::playable(&doc.media_type, &doc.title) {
+        return details();
+    }
+    super::attachments::preview_file(
+        e,
+        document_ref(id, doc.blob),
+        doc.title,
+        doc.media_type,
+        play_on_open,
+    )
+    .unwrap_or_else(|| {
+        if play_on_open {
+            details()
+        } else {
+            Outcome::refuse(&shared::preview_unavailable(EN))
+        }
+    })
+}
+
+fn doc_tap(doc: &reads::DocRow, selecting: bool) -> Handler {
+    if selecting {
+        Handler::Pick(doc.id.clone())
+    } else if super::attachments::playable(&doc.media_type, &doc.title) {
+        super::attachments::play_document(&doc.id)
+    } else {
+        Handler::Open(format!("docs/doc/{}", doc.id))
+    }
 }
 
 fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomMenu {
     let id = &doc.id;
     let edit = editable_text(&doc.media_type, doc.size, doc.lead_text.as_deref())
         .then(|| Handler::Open(format!("docs/doc/{id}/edit")));
-    doc_menu(
+    let mut menu = doc_menu(
         sel,
         &format!("{prefix}/{id}/menu"),
         id,
         doc.starred,
         false,
         edit,
-    )
-    .share()
-    .select(id)
-    .trash(item_menu::to_trash(id, false))
-    .build()
+    );
+    if super::attachments::playable(&doc.media_type, &doc.title) {
+        menu = menu.own(
+            "details",
+            &shared::kit_details(EN),
+            "Info",
+            Handler::Open(format!("docs/doc/{id}")),
+        );
+    }
+    menu.share()
+        .select(id)
+        .trash(item_menu::to_trash(id, false))
+        .build()
 }
 
 fn name_of(title: &str) -> &str {
@@ -424,11 +452,7 @@ fn build_doc_row(
 ) -> wire::RoomBlock {
     let prefix = "doc";
     let id = &doc.id;
-    let tap = if selecting {
-        Handler::Pick(id.clone())
-    } else {
-        Handler::Open(format!("docs/doc/{id}"))
-    };
+    let tap = doc_tap(doc, selecting);
     let mut row =
         doc_look(door, sel, &format!("{prefix}/{id}"), doc, style, tap).selected(selected);
     if !selecting {
@@ -450,6 +474,19 @@ pub(super) fn library_look(
     doc: &reads::DocRow,
     tap: Handler,
 ) -> blocks::Row {
+    if matches!(tap, Handler::OpenSearchResult(_))
+        && super::attachments::playable(&doc.media_type, &doc.title)
+    {
+        let row = doc_look(
+            door,
+            sel,
+            key,
+            doc,
+            RowStyle::Library,
+            super::attachments::play_document(&doc.id),
+        );
+        return row.menu(doc_row_menu(sel, "doc", doc));
+    }
     doc_look(door, sel, key, doc, RowStyle::Library, tap)
 }
 
@@ -494,11 +531,7 @@ fn build_doc_card(
 ) -> wire::RoomDocCard {
     let prefix = "doc";
     let id = &doc.id;
-    let tap = if selecting {
-        Handler::Pick(id.clone())
-    } else {
-        Handler::Open(format!("docs/doc/{id}"))
-    };
+    let tap = doc_tap(doc, selecting);
     let badge = badge(&doc.media_type, &doc.title);
     let day = super::said::day(EN, door, &doc.at);
     let meta = match said_size(doc.size) {
@@ -1089,6 +1122,9 @@ impl RoomScreen for AddDocSheet {
             None => NEW_TEXT.to_owned(),
         };
         let camera = b.door.has_camera();
+        b.watch(&[super::follow::WATCH]);
+        let can_connect = super::follow::status(b.door, "files")
+            .is_none_or(|status| super::follow::blocked(&status).is_none());
         let mut item = |id: &str, label: String, icon: &str, handler: Handler| {
             blocks::iconed_item(blocks::menu_item(&mut b.sel, id, &label, handler), icon)
         };
@@ -1101,13 +1137,21 @@ impl RoomScreen for AddDocSheet {
                 Handler::Tag("scan".to_owned()),
             ));
         }
+        items.push(item(
+            "add/file",
+            words::add_choose_file(EN),
+            "FileText",
+            Handler::Tag("file".to_owned()),
+        ));
+        if can_connect {
+            items.push(item(
+                "add/connect-folder",
+                words::add_connect_folder(EN),
+                "Refresh",
+                Handler::Tag("connect-folder".to_owned()),
+            ));
+        }
         items.extend([
-            item(
-                "add/file",
-                words::add_choose_file(EN),
-                "FileText",
-                Handler::Tag("file".to_owned()),
-            ),
             item(
                 "add/text",
                 words::add_text_doc(EN),
@@ -1146,6 +1190,8 @@ impl RoomScreen for AddDocSheet {
         match tag {
             "scan" => super::attachments::ask("scan", self.folder_id.as_deref().unwrap_or("")),
             "file" => super::attachments::ask("file", self.folder_id.as_deref().unwrap_or("")),
+            "connect-folder" => super::follow::ask(e.door, wire::FollowVerb::Enrol, "files")
+                .map_or_else(|refused| Outcome::refuse(&refused.0), |()| Outcome::pop()),
             "folder" => Outcome::swap(&match &self.folder_id {
                 Some(id) => format!("docs/folders/new/in/{id}"),
                 None => NEW_FOLDER.to_owned(),
@@ -2545,8 +2591,7 @@ impl RoomScreen for DocDetail {
             return self.toggle(e, line);
         }
         match tag {
-            "preview" => preview_doc(e, &self.id),
-            super::attachments::PREVIEWED => super::attachments::previewed(input),
+            "preview" => preview_doc(e, &self.id, false),
             "trash" => {
                 let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
                 match e.door.act(&act) {

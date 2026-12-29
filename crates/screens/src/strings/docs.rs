@@ -24,6 +24,7 @@ catalog! {
     plain add_scan = ("Scan", "Scan");
     plain scan_default_filename = ("Scanned page.pdf", "Scanned page.pdf");
     plain add_choose_file = ("Choose file", "Choose file");
+    plain add_connect_folder = ("Connect a folder", "Connect a folder");
     plain add_text_doc = ("New text document", "New text document");
     plain add_folder = ("New folder", "New folder");
 

@@ -1456,7 +1456,58 @@ fn refused_and_restricted_folders_name_the_permission_and_keep_the_settings_acti
             labels.iter().any(|label| label == "Open Settings"),
             grant == Refused
         );
+        shell.tap_id("header/add");
+        assert!(shell.rendered().contains("Choose file"));
+        assert!(!shell.rendered().contains("Connect a folder"));
+        assert!(shell.pump().is_empty());
     }
+}
+
+#[test]
+fn docs_add_asks_before_connecting_and_keeps_more_for_managing_folders() {
+    use wire::FollowGrant::{Cancelled, Granted};
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    for tab in ["docs", "docs/folders", "docs/starred"] {
+        shell.open(tab);
+        shell.tap_id("header/add");
+        assert!(shell.rendered().contains("Connect a folder"));
+        assert!(shell.pump().is_empty());
+        shell.tap_id("add/connect-folder");
+        let sent = shell.pump();
+        assert_eq!(sent.len(), 1);
+        let request = read_of(&sent[0]);
+        assert!(request.ask_permission);
+        assert!(request.folder_refs.is_empty());
+        shell.answer(&sent[0], Cancelled, serde_json::Value::Null);
+        assert!(shell.pump().is_empty());
+        assert!(
+            shell
+                .labels()
+                .iter()
+                .any(|label| label == "Choose a folder")
+        );
+    }
+    shell.open("docs");
+    shell.tap_id("header/add");
+    shell.tap_id("add/connect-folder");
+    let ask = shell.pump().remove(0);
+    let done = shell.answer(
+        &ask,
+        Granted,
+        json!({"origin":{"ref":"/Documents/Taxes", "label":"Taxes"}, "records":[], "complete":true}),
+    );
+    assert!(!done.declined && !done.stale);
+    assert!(shell.pump().is_empty());
+    shell.tap("Connected folders");
+    assert!(shell.rendered().contains("Taxes"));
+    shell.open("docs");
+    shell.tap_id("header/add");
+    shell.tap_id("add/connect-folder");
+    let again = shell.pump();
+    assert_eq!(again.len(), 1);
+    assert_eq!(read_of(&again[0]).folder_refs, ["/Documents/Taxes"]);
 }
 
 #[test]

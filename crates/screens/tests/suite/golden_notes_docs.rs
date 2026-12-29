@@ -1308,3 +1308,141 @@ fn note_files_must_still_belong_to_the_open_live_note() {
     );
     assert!(assets(&note).is_empty());
 }
+
+#[test]
+fn a_tap_plays_local_media_from_the_document_list_and_keeps_details_and_selection_separate() {
+    use wire::shell_effect::Kind::PreviewFile;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "docs-direct");
+    let folder = command(
+        &handle,
+        "container.create",
+        json!({"kind":"folder","title":"Studio"}),
+        "studio",
+    )["id"]
+        .as_str()
+        .expect("folder")
+        .to_owned();
+    for (title, media_type, kind, nested) in [
+        (
+            "Workshop.mp3",
+            "audio/mpeg",
+            wire::ShellPreviewKind::Audio,
+            false,
+        ),
+        (
+            "Movie.mp4",
+            "video/mp4",
+            wire::ShellPreviewKind::Video,
+            true,
+        ),
+        (
+            "Practice.WAV",
+            "application/octet-stream",
+            wire::ShellPreviewKind::Audio,
+            true,
+        ),
+    ] {
+        let bytes = [b"\x00\xff\x80\x00".as_slice(), title.as_bytes()].concat();
+        let staged = stage_bytes(&handle, media_type, &bytes);
+        let mut input = json!({"title":title,"media_type":media_type,"blob":staged.content_hash,"size":staged.byte_size});
+        if nested {
+            input["folder_id"] = json!(folder);
+        }
+        let id = command(&handle, "document.add", input, title)["id"]
+            .as_str()
+            .expect("doc")
+            .to_owned();
+        command(
+            &handle,
+            "flag.set",
+            json!({"flag":"starred","ids":[id]}),
+            &format!("star {title}"),
+        );
+        let row = format!("doc/{id}");
+        let check = |page: &wire::RoomShown, selector: &str| {
+            let response = send(&handle, page, tap(selector));
+            let [effect] = response.effects.as_slice() else {
+                panic!("expected one effect for {selector} on {}", rendered(page))
+            };
+            let Some(PreviewFile(file)) = &effect.kind else {
+                panic!("expected file preview")
+            };
+            assert_eq!(file.kind(), kind);
+            assert_eq!(file.name, title);
+            assert!(file.play_on_open);
+            assert_eq!(std::fs::read(&file.path).unwrap(), bytes);
+            assert!(
+                response
+                    .shown
+                    .iter()
+                    .all(|shown| shown.instance == page.instance)
+            );
+            let answer = send(
+                &handle,
+                page,
+                wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+                    effect_id: effect.effect_id,
+                    outcome: Some(wire::shell_effect_result::Outcome::Done(wire::ShellDone {})),
+                }),
+            );
+            assert!(answer.effects.is_empty());
+            assert!(
+                answer
+                    .shown
+                    .iter()
+                    .all(|shown| shown.instance == page.instance)
+            );
+        };
+        let docs = open(&handle, "docs");
+        check(&docs, &row);
+        let list = last(send(&handle, &docs, tap("view/list")));
+        check(&list, &row);
+        let grid = last(send(&handle, &list, tap("view/grid")));
+        let page = last(send(&handle, &grid, tap(&format!("{row}/menu/details"))));
+        assert_eq!(
+            page.room.as_ref().expect("details").key,
+            format!("docs/doc/{id}")
+        );
+        assert!(rendered(&page).contains("#doc/open"));
+        check(&open(&handle, "docs/starred"), &row);
+        let browse = if nested {
+            format!("docs/folder/{folder}")
+        } else {
+            "docs/folders".to_owned()
+        };
+        check(&open(&handle, &browse), &row);
+        let results = super::search_rows::results_from(
+            &handle,
+            &open(&handle, "docs"),
+            title.split('.').next().unwrap(),
+        );
+        check(&results, &format!("search/hit/{id}"));
+        let picking = last(send(
+            &handle,
+            &open(&handle, "docs"),
+            tap(&format!("{row}/menu/select")),
+        ));
+        let picked = send(&handle, &picking, tap(&row));
+        assert!(picked.effects.is_empty());
+    }
+}
+
+#[test]
+fn unavailable_media_still_opens_its_download_action() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone_without_bytes(dir.path(), "docs-away");
+    let id = command(
+        &handle,
+        "document.add",
+        json!({"title":"Away.mp4","media_type":"video/mp4","size":1024,"blob":"a".repeat(64)}),
+        "away",
+    )["id"]
+        .as_str()
+        .expect("doc")
+        .to_owned();
+    let response = send(&handle, &open(&handle, "docs"), tap(&format!("doc/{id}")));
+    assert!(response.effects.is_empty());
+    assert!(rendered(&last(response)).contains("#bar/download"));
+}

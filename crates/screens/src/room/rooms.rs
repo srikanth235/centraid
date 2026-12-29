@@ -2544,6 +2544,7 @@ fn own(entry: &mut Entry, tag: &str, input: &Input, door: &dyn Door) -> Then {
         };
         super::inline::on(&mut event, tag, input)
             .or_else(|| super::follow::handle(&mut event, tag))
+            .or_else(|| super::attachments::handle_preview(&event, tag, input))
             .or_else(|| super::item_menu::handle(&mut event, tag))
             .or_else(|| super::export::handle(&mut event, tag, input))
             .unwrap_or_else(|| entry.screen.on(&mut event, tag, input))

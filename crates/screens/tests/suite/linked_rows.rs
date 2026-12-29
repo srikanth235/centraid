@@ -306,6 +306,7 @@ fn docs_linked_files_and_both_note_rows_preview_the_saved_media() {
                 panic!("a preview for {selector}")
             };
             assert_eq!(preview.name, name);
+            assert!(!preview.play_on_open);
             assert_eq!(preview.media_type, media);
             assert_eq!(
                 preview.kind(),

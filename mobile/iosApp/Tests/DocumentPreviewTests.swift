@@ -30,11 +30,13 @@ final class DocumentPreviewTests: XCTestCase {
         let preview = DocumentPreview()
         preview.show(.with {
             $0.kind = .audio
+            $0.playOnOpen = true
             $0.name = "Speech.wav"
             $0.mediaType = "audio/wav"
             $0.path = original.path
         }, in: 5) { _ in }
         XCTAssertEqual(preview.showing?.kind, .audio)
+        XCTAssertEqual(preview.showing?.playOnOpen, true)
         let link = try XCTUnwrap(preview.showing?.url)
         let opened = await MediaPlayback.attachment(at: link, mediaType: "audio/wav")
         let playback = try XCTUnwrap(opened)
@@ -56,7 +58,7 @@ final class DocumentPreviewTests: XCTestCase {
         let editor = preview.binding(for: 1)
         let sheet = preview.binding(for: 2)
         let file = DocumentPreview.Showing(
-            instance: 2, url: URL(fileURLWithPath: "/example.txt"), name: "example.txt", mediaType: "text/plain", kind: .text
+            instance: 2, url: URL(fileURLWithPath: "/example.txt"), name: "example.txt", mediaType: "text/plain", kind: .text, playOnOpen: false
         )
         preview.showing = file
         XCTAssertNil(editor.wrappedValue)

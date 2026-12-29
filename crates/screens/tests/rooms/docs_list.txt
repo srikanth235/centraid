@@ -54,6 +54,7 @@ room app_place key="docs"
               item "Link to…" sym="Link" #doc/01900000-0000-7000-8000-000000002043/menu/link-to
               item "Move to…" sym="Folder" #doc/01900000-0000-7000-8000-000000002043/menu/move
               item "About a person…" sym="User" #doc/01900000-0000-7000-8000-000000002043/menu/about
+              item "Details" sym="Info" #doc/01900000-0000-7000-8000-000000002043/menu/details
               item "History" sym="History" #doc/01900000-0000-7000-8000-000000002043/menu/versions
               item "Select" sym="CheckCircle" #doc/01900000-0000-7000-8000-000000002043/menu/select
             section

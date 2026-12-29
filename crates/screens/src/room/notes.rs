@@ -2184,7 +2184,7 @@ impl RoomScreen for NoteEditor {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(id) = self.id.as_deref()
-            && let Some(outcome) = asset_action(e, id, tag, input)
+            && let Some(outcome) = asset_action(e, id, tag)
         {
             return outcome;
         }
@@ -2427,10 +2427,7 @@ fn stored_title(b: &mut Build<'_>, id: &str) -> String {
         .unwrap_or_else(|| words::title(EN))
 }
 
-fn asset_action(e: &Event<'_>, note: &str, tag: &str, input: &Input) -> Option<Outcome> {
-    if tag == super::attachments::PREVIEWED {
-        return Some(super::attachments::previewed(input));
-    }
+fn asset_action(e: &Event<'_>, note: &str, tag: &str) -> Option<Outcome> {
     let selected = tag.strip_prefix("asset:")?;
     let args = Args::new().text("id", note).text("asset", selected);
     let Some(asset) = e
@@ -2442,17 +2439,21 @@ fn asset_action(e: &Event<'_>, note: &str, tag: &str, input: &Input) -> Option<O
     else {
         return Some(Outcome::refuse(&shared::preview_unavailable(EN)));
     };
-    Some(super::attachments::preview_file(
-        e,
-        wire::ContentRef {
-            content_id: asset.blob,
-            owner_type: "note_asset".to_owned(),
-            owner_id: asset.id,
-            ..Default::default()
-        },
-        asset.name,
-        asset.media_type,
-    ))
+    Some(
+        super::attachments::preview_file(
+            e,
+            wire::ContentRef {
+                content_id: asset.blob,
+                owner_type: "note_asset".to_owned(),
+                owner_id: asset.id,
+                ..Default::default()
+            },
+            asset.name,
+            asset.media_type,
+            false,
+        )
+        .unwrap_or_else(|| Outcome::refuse(&shared::preview_unavailable(EN))),
+    )
 }
 
 /// The note menu's Attachments: what is attached, and the + menu.
@@ -2528,7 +2529,7 @@ impl RoomScreen for NoteAttachmentsSheet {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = asset_action(e, &self.id, tag, input) {
+        if let Some(outcome) = asset_action(e, &self.id, tag) {
             return outcome;
         }
         if let Some(outcome) = super::attachments::handle(e, tag, input) {

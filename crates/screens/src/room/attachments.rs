@@ -15,7 +15,30 @@ use crate::strings::{Locale, shared};
 const EN: Locale = Locale::En;
 const PREFIX: &str = "attachment:pick:";
 
-pub(super) const PREVIEWED: &str = "previewed";
+const PREVIEWED: &str = "previewed";
+const PLAY_DOCUMENT: &str = "play-document:";
+
+pub(super) fn playable(media_type: &str, name: &str) -> bool {
+    matches!(
+        preview_kind(media_type, name),
+        wire::ShellPreviewKind::Audio | wire::ShellPreviewKind::Video
+    )
+}
+
+pub(super) fn play_document(id: &str) -> Handler {
+    Handler::Tag(format!("{PLAY_DOCUMENT}{id}"))
+}
+
+pub(super) fn handle_preview(e: &Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
+    if tag == PREVIEWED {
+        return Some(previewed(input));
+    }
+    let id = tag.strip_prefix(PLAY_DOCUMENT)?;
+    if e.ui.search_open() {
+        let _ = super::search_view::remember(e.door, e.ui);
+    }
+    Some(super::docs::preview_doc(e, id, true))
+}
 
 fn preview_kind(media_type: &str, name: &str) -> wire::ShellPreviewKind {
     use super::doc_kind::{self, Kind};
@@ -88,23 +111,22 @@ pub(super) fn preview_file(
     reference: wire::ContentRef,
     name: String,
     media_type: String,
-) -> Outcome {
-    let path = original_path(e.door, reference);
-    let Some(path) = path else {
-        return Outcome::refuse(&shared::preview_unavailable(EN));
-    };
-    Outcome::effect(
+    play_on_open: bool,
+) -> Option<Outcome> {
+    let path = original_path(e.door, reference)?;
+    Some(Outcome::effect(
         PREVIEWED,
         wire::shell_effect::Kind::PreviewFile(wire::ShellPreviewFile {
             kind: preview_kind(&media_type, &name) as i32,
             path,
             name,
             media_type,
+            play_on_open,
         }),
-    )
+    ))
 }
 
-pub(super) fn previewed(input: &Input) -> Outcome {
+fn previewed(input: &Input) -> Outcome {
     match super::export::effect_outcome(input) {
         Some(wire::shell_effect_result::Outcome::Failed(failed)) if !failed.cancelled => {
             Outcome::refuse(&shared::preview_unavailable(EN))
