@@ -2138,10 +2138,10 @@ reach = "manual: on a reminder with an alert tap More, then Snooze"
 reach = "manual: not built yet (target)"
 
 [RemindersFilters]
-reach = "manual: not built yet (target)"
+reach = "manual: Reminders, once a filter is saved"
 
 [RemindersFilterNew]
-reach = "manual: not built yet (target)"
+reach = "manual: on Reminders tap New filter"
 
 [ReminderPlace]
 reach = "manual: not built yet (target)"

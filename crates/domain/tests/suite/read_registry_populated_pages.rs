@@ -435,6 +435,9 @@ fn parameter_value(
         {
             Bound::Text(id_for(world, "task"))
         }
+        ParamTy::OptId if name == "h1" && decl.name == "reminder_filters.picks" => {
+            Bound::Text(id_for(world, "task_filter"))
+        }
         ParamTy::OptId if decl.name == "money.report_category" && name == "category" => {
             Bound::Text(id_for(world, "category"))
         }
@@ -445,6 +448,7 @@ fn parameter_value(
             Bound::Text(id_at(world, "photo", 2))
         }
         ParamTy::OptId => Bound::Text(String::new()),
+        ParamTy::Ids => Bound::Blob(Vec::new()),
         ParamTy::Text => {
             let value = match name {
                 "day_end" => "2026-06-16T00:00:00.000Z".to_owned(),
@@ -504,6 +508,7 @@ fn parameter_value(
                 "ref" if decl.name == "entity.calendar_source_ids" => "audit-calendar".to_owned(),
                 "ref" => "camera-roll".to_owned(),
                 "account_id" | "category_id" => String::new(),
+                "d1" => "any".to_owned(),
                 _ => String::new(),
             };
             Bound::Text(value)
@@ -520,6 +525,9 @@ fn args_for(world: &World, ids: &common::Year3Ids, decl: &ReadDecl) -> (Args, Ve
             Bound::Text(text) => args.text(parameter.name, text.clone()),
             Bound::Int(number) => args.int(parameter.name, *number),
             Bound::RealBits(bits) => args.real(parameter.name, f64::from_bits(*bits)),
+            Bound::Blob(_) if parameter.ty == centraid_domain::read::ParamTy::Ids => {
+                args.ids(parameter.name, &[])
+            }
             Bound::Blob(bytes) => args.text(
                 parameter.name,
                 centraid_vault::id::format_label_id_bytes(bytes).expect("blob id"),
@@ -667,6 +675,10 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     let album = world.made(
         "container.create",
         json!({ "kind": "album", "title": "Audit photos" }),
+    );
+    world.ok(
+        "task_filter.create",
+        json!({ "title": "Audit filter", "lists": [task_list] }),
     );
     let ids = world.seed_year3();
     let mut bills =
@@ -1252,6 +1264,9 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "photos.library_window",
                 "photos.by_taken",
                 "photos.taken_between",
+                "reminder_filters.by_date",
+                "reminder_filters.by_priority",
+                "reminder_filters.by_name",
                 "reminders.open_bills",
                 "reminders.open_undated",
                 "reminders.inbox",

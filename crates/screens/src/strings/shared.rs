@@ -173,6 +173,7 @@ catalog! {
     plain trash_holder_line = ("{kind}, {things}", "{kind}, {things}");
     plain trash_kind_calendar = ("Calendar", "Calendar");
     plain trash_kind_list = ("List", "List");
+    plain trash_kind_filter = ("Filter", "Filter");
     plain trash_kind_place = ("Place", "Place");
     plain trash_fact_address = ("Address", "Address");
     counted held_accounts = ("1 account", "{n} accounts");
@@ -184,6 +185,7 @@ catalog! {
     counted held_folders = ("1 folder", "{n} folders");
     counted held_items = ("1 item", "{n} items");
     counted held_lists = ("1 list", "{n} lists");
+    counted held_filters = ("1 filter", "{n} filters");
     counted held_notes = ("1 note", "{n} notes");
     counted held_notebooks = ("1 notebook", "{n} notebooks");
     counted held_people = ("1 person", "{n} people");
@@ -223,6 +225,7 @@ catalog! {
     plain trash_noun_event = ("event", "event");
     plain trash_noun_item = ("item", "item");
     plain trash_noun_list = ("list", "list");
+    plain trash_noun_filter = ("filter", "filter");
     plain trash_noun_note = ("note", "note");
     plain trash_noun_person = ("person", "person");
     plain trash_noun_place = ("place", "place");

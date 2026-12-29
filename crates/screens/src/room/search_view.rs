@@ -349,6 +349,7 @@ pub(crate) fn kind_icon(kind: &str) -> &'static str {
         "notebook" => "FileText",
         "calendar" => "CalendarBlank",
         "task_list" | "list" => "CheckCircle",
+        "task_filter" => "SortFilter",
         "thread" => "MessageCircle",
         _ => "Search",
     }

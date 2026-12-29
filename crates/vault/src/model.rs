@@ -40,7 +40,8 @@ impl KindSpec {
         may_be_named: bool,
         may_be_unnamed: bool,
     ) -> Self {
-        let member_item = !matches!(group, KindGroup::Concept);
+        let kept = !matches!(group, KindGroup::Concept);
+        let member_item = kept && !matches!(kind, Kind::TaskFilter);
         Self {
             kind,
             name: kind.as_str(),
@@ -50,8 +51,8 @@ impl KindSpec {
             may_be_top,
             may_be_named,
             may_be_unnamed,
-            has_trash: member_item,
-            searchable: member_item
+            has_trash: kept,
+            searchable: kept
                 && !matches!(
                     kind,
                     Kind::Reading | Kind::FoodEntry | Kind::CycleDay | Kind::Medicine
@@ -133,8 +134,8 @@ const fn const_str_eq(a: &str, b: &str) -> bool {
     true
 }
 
-const fn collect_host_tables() -> [&'static str; 18] {
-    let mut out = [""; 18];
+const fn collect_host_tables() -> [&'static str; 19] {
+    let mut out = [""; 19];
     let mut write = 0;
     let mut i = 0;
     while i < KIND_SPECS.len() {
@@ -154,12 +155,12 @@ const fn collect_host_tables() -> [&'static str; 18] {
         }
         i += 1;
     }
-    assert!(write == 18, "distinct host table count mismatch");
+    assert!(write == 19, "distinct host table count mismatch");
     out
 }
 
-/// The 18 distinct host tables across [`KIND_SPECS`], matching `history::shape::TABLES`'s `Role::Host` entries.
-pub const HOST_TABLES: [&str; 18] = collect_host_tables();
+/// The 19 distinct host tables across [`KIND_SPECS`], matching `history::shape::TABLES`'s `Role::Host` entries.
+pub const HOST_TABLES: [&str; 19] = collect_host_tables();
 
 impl Kind {
     /// The kinds a general link (`links`) may end at: the linkable items defined by the model,

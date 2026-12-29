@@ -400,6 +400,15 @@ impl Field {
         self
     }
 
+    /// More than one option may be chosen.
+    #[must_use]
+    pub fn several(mut self) -> Self {
+        if let Some(I::Choice(choice)) = &mut self.0.input {
+            choice.multiple = true;
+        }
+        self
+    }
+
     /// A card row: the label leads and the value (or `hint`) follows on its line.
     #[must_use]
     pub fn row(mut self, hint: &str) -> Self {

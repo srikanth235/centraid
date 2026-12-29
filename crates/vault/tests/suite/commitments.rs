@@ -1250,6 +1250,11 @@ const TEXT: &[(&str, &str, Text)] = &[
         ),
     ),
     (
+        "task",
+        "due_order",
+        Text::Not("`due` again, with undated reminders last, to sort by"),
+    ),
+    (
         "alert",
         "timing",
         Text::Not("how `fire_key` reads: fixed or floating"),

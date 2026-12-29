@@ -307,10 +307,14 @@ fn vocab(db: &Connection, out: &mut String) -> Result<()> {
         "rule_match_mode",
         "rule_scope",
         "task_anchor",
+        "task_filter_due",
+        "task_filter_sort",
     ] {
         let words = read(domain)?;
         match domain {
             "task_anchor" => codes(out, "RecurrenceAnchor", &words)?,
+            "task_filter_due" => codes(out, "FilterDue", &words)?,
+            "task_filter_sort" => codes(out, "FilterSort", &words)?,
             "event_status" => codes(out, "EventStatus", &words)?,
             "event_guest_role" => codes(out, "GuestRole", &words)?,
             "event_guest_status" => codes(out, "GuestStatus", &words)?,

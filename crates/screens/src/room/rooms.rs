@@ -107,6 +107,7 @@ const RESUMABLE_DRAFTS: &[(&str, &str)] = &[
     ("rule", "money/rules/new"),
     ("list", "people/lists/new"),
     ("task_list", "reminders/lists/new"),
+    ("task_filter", super::reminders_filter::NEW_FILTER),
     ("place", "photos/places/new"),
     ("workout", "health/workouts/new"),
     ("reading", "health/reading/new"),

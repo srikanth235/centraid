@@ -1134,6 +1134,7 @@ const fn is_told_by_name(kind: Kind) -> bool {
         Kind::Place
             | Kind::List
             | Kind::TaskList
+            | Kind::TaskFilter
             | Kind::Notebook
             | Kind::WorkoutKind
             | Kind::TouchKind

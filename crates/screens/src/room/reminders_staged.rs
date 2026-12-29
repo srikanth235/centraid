@@ -359,9 +359,8 @@ pub(super) fn keys(
     landing: Landing<'_>,
 ) -> (wire::RoomBlock, Preview) {
     let home = match landing {
-        Landing::Under(id) | Landing::Section(id, _) => Some(id),
         Landing::Subtask(_) => None,
-        _ => Some(INBOX),
+        _ => Some(landing.parent().unwrap_or(INBOX)),
     };
     let mut staged = load(&mut b.ui.fields);
     if staged.linking && b.ui.fields.mention_sheet(QUICK).is_none() {
@@ -384,7 +383,7 @@ pub(super) fn keys(
     }
     let typed = b.ui.fields.value(QUICK).unwrap_or("").to_owned();
     let today = b.door.today();
-    let due = staged.schedule(&today, read, matches!(landing, Landing::Today));
+    let due = staged.schedule(&today, read, landing.today());
     let day = due
         .as_deref()
         .and_then(|due| due.get(..10))
@@ -902,8 +901,8 @@ pub(super) fn into_add(
     landing: Landing<'_>,
 ) {
     let staged = load(&mut e.ui.fields);
-    let starred = matches!(landing, Landing::Starred);
-    if let Some(due) = staged.schedule(&e.door.today(), read, matches!(landing, Landing::Today)) {
+    let starred = landing.starred();
+    if let Some(due) = staged.schedule(&e.door.today(), read, landing.today()) {
         add["due"] = json!(due);
     }
     if !matches!(landing, Landing::Subtask(_)) && !staged.list.is_empty() {

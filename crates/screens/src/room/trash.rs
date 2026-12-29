@@ -85,7 +85,7 @@ static APPS: &[App] = &[
         key: "reminders",
         title: crate::strings::home::app_reminders,
         read: &apps::reminders::TRASH,
-        kinds: &["task", "task_list"],
+        kinds: &["task", "task_list", "task_filter"],
     },
 ];
 
@@ -163,6 +163,7 @@ fn holder_name(kind: &str) -> Option<String> {
         "album" => words::search_kind_album(EN),
         "calendar" => words::trash_kind_calendar(EN),
         "task_list" | "list" => words::trash_kind_list(EN),
+        "task_filter" => words::trash_kind_filter(EN),
         "account" => words::link_kind_account(EN),
         "place" => words::trash_kind_place(EN),
         _ => return None,
@@ -178,6 +179,7 @@ pub(super) fn noun(kind: &str) -> String {
         "event" => words::trash_noun_event(EN),
         "folder" => words::trash_noun_folder(EN),
         "list" | "task_list" => words::trash_noun_list(EN),
+        "task_filter" => words::trash_noun_filter(EN),
         "note" => words::trash_noun_note(EN),
         "notebook" => words::trash_noun_notebook(EN),
         "person" => words::trash_noun_person(EN),
@@ -209,6 +211,7 @@ pub(crate) fn count_of(kind: &str, n: u64) -> String {
         "event" => words::held_events(EN, n),
         "folder" => words::held_folders(EN, n),
         "list" | "task_list" => words::held_lists(EN, n),
+        "task_filter" => words::held_filters(EN, n),
         "note" => words::held_notes(EN, n),
         "notebook" => words::held_notebooks(EN, n),
         "person" => words::held_people(EN, n),

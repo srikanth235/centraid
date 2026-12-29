@@ -255,7 +255,7 @@ impl TaskListRow {
     }
 }
 
-pub const TRASH: Read<Trashed> = trash!("reminders.trash", "'task', 'task_list'");
+pub const TRASH: Read<Trashed> = trash!("reminders.trash", "'task', 'task_list', 'task_filter'");
 
 pub const TODAY_DUE: Read<Item> = read(
     ReadDecl {
@@ -925,4 +925,11 @@ pub const KINDS: &[KindDecl] = &[
     )
     .holds(&["task"], &["entity.held_counts"])
     .exports(Export::Within("task")),
+    KindDecl::new(
+        "task_filter",
+        "reminders",
+        "filter",
+        "filters",
+        Trash::Listed("reminders.trash"),
+    ),
 ];

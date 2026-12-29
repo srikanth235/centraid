@@ -166,6 +166,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
                 "event",
                 "task",
                 "task_list",
+                "task_filter",
                 "person",
                 "touch",
                 "goal",

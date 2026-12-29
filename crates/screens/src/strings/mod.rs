@@ -143,6 +143,7 @@ pub mod people;
 pub mod permission;
 pub mod photos;
 pub mod quantity;
+pub mod reminder_filters;
 pub mod reminders;
 pub mod room;
 pub mod settings;

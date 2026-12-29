@@ -101,6 +101,7 @@ pub mod rule;
 pub mod sealed;
 pub mod tag;
 pub mod task;
+pub mod task_filter;
 pub mod task_portable;
 pub mod task_section;
 pub mod thread;
@@ -594,6 +595,7 @@ impl Registry {
             tag::definitions,
             thread::definitions,
             task::definitions,
+            task_filter::definitions,
             task_portable::definitions,
             task_section::definitions,
             touch::definitions,

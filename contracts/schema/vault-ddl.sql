@@ -480,6 +480,21 @@ CREATE INDEX task_by_section   ON task(section_id, position, id) WHERE section_i
 -- index task_by_series on task
 CREATE INDEX task_by_series    ON task(series_id, due, id) WHERE series_id IS NOT NULL;
 
+-- index task_filter_by_due on task_filter
+CREATE INDEX task_filter_by_due ON task_filter(due);
+
+-- index task_filter_by_sort on task_filter
+CREATE INDEX task_filter_by_sort ON task_filter(sort);
+
+-- index task_filter_pick_by_pick on task_filter_pick
+CREATE INDEX task_filter_pick_by_pick ON task_filter_pick(pick_id, pick_kind);
+
+-- index task_open_by_date on task
+CREATE INDEX task_open_by_date ON task(due_order, id) WHERE status = 'open';
+
+-- index task_open_by_priority on task
+CREATE INDEX task_open_by_priority ON task(priority_order, due_order, id) WHERE status = 'open';
+
 -- index task_open_rules on task
 CREATE INDEX task_open_rules ON task(due, id)
   WHERE status = 'open' AND rule IS NOT NULL AND due IS NOT NULL;
@@ -1590,6 +1605,9 @@ CREATE TABLE task (
   description        TEXT,
   position           REAL NOT NULL DEFAULT 0,
   section_id         BLOB REFERENCES task_section(id) ON DELETE SET NULL CHECK (section_id IS NULL OR length(section_id) = 16),
+  -- What a filter sorts by: no date and no priority come last.
+  due_order          TEXT GENERATED ALWAYS AS (ifnull(due, '~')) VIRTUAL,
+  priority_order     INTEGER GENERATED ALWAYS AS ((priority + 9) % 10) VIRTUAL,
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (anchor, anchor_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   CHECK (status <> 'done' OR done_at IS NOT NULL),
@@ -1601,6 +1619,33 @@ CREATE TABLE task (
   CHECK (location_proximity IS NULL OR location_lat IS NOT NULL),
   CHECK (location_radius_m IS NULL OR location_lat IS NOT NULL)
 ) STRICT;
+
+-- table task_filter on task_filter
+CREATE TABLE task_filter (
+  id      BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind    TEXT GENERATED ALWAYS AS ('task_filter') VIRTUAL,
+  inbox   INTEGER NOT NULL DEFAULT 0 CHECK (inbox IN (0,1)),
+  due     TEXT NOT NULL DEFAULT 'any',
+  due_domain TEXT GENERATED ALWAYS AS ('task_filter_due') VIRTUAL,
+  starred INTEGER NOT NULL DEFAULT 0 CHECK (starred IN (0,1)),
+  placed  INTEGER NOT NULL DEFAULT 0 CHECK (placed IN (0,1)),
+  sort    TEXT NOT NULL DEFAULT 'date',
+  sort_domain TEXT GENERATED ALWAYS AS ('task_filter_sort') VIRTUAL,
+  lists   INTEGER NOT NULL DEFAULT 0 CHECK (lists >= 0),
+  tags    INTEGER NOT NULL DEFAULT 0 CHECK (tags >= 0),
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
+  FOREIGN KEY (due, due_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (sort, sort_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
+) STRICT;
+
+-- table task_filter_pick on task_filter_pick
+CREATE TABLE task_filter_pick (
+  filter_id BLOB NOT NULL REFERENCES task_filter(id) ON DELETE CASCADE CHECK (length(filter_id) = 16),
+  pick_id   BLOB NOT NULL CHECK (length(pick_id) = 16),
+  pick_kind TEXT NOT NULL,
+  PRIMARY KEY (filter_id, pick_id),
+  FOREIGN KEY (pick_id, pick_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
 
 -- table task_section on task_section
 CREATE TABLE task_section (

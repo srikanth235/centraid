@@ -13,6 +13,7 @@ use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
 use super::item_menu::{self, ItemMenu};
+use super::reminders_filter::{self as filter, Fits};
 use super::reminders_staged as staged;
 use super::reminders_typed as typed;
 use super::reminders_view as view;
@@ -50,7 +51,7 @@ pub(super) fn due_parts(
     )
 }
 
-fn task_pick(task: &reads::TaskSummary) -> (&str, bool) {
+pub(super) fn task_pick(task: &reads::TaskSummary) -> (&str, bool) {
     (&task.id, task.starred_at.is_some())
 }
 
@@ -194,6 +195,7 @@ pub fn registry() -> Registry {
                 ..ListStyleForm::default()
             })
         })
+        .with(Box::new(super::reminders_filter::resolve))
         .exact(CATCH_UP, || Box::new(CatchUp::default()))
         .with(Box::new(|key| {
             if let Some(rest) = key.strip_prefix("reminders/list/") {
@@ -282,13 +284,13 @@ fn reminders_band(b: &mut Build<'_>) -> wire::RoomBand {
 }
 
 /// The app's bar, its More and its search, the same on the root and on every list page.
-fn barred(page: frame::Frame, b: &mut Build<'_>) -> frame::Frame {
+pub(super) fn barred(page: frame::Frame, b: &mut Build<'_>) -> frame::Frame {
     let band = reminders_band(b);
     page.band(band)
         .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
 }
 
-fn bar_on(tag: &str) -> Option<Outcome> {
+pub(super) fn bar_on(tag: &str) -> Option<Outcome> {
     match tag {
         "nav:home" => Some(Outcome::replace(super::shell::HOME)),
         "tab:tab/reminders" => Some(Outcome::replace(REMINDERS)),
@@ -301,12 +303,12 @@ fn bar_on(tag: &str) -> Option<Outcome> {
     }
 }
 
-fn searching(b: &Build<'_>) -> bool {
+pub(super) fn searching(b: &Build<'_>) -> bool {
     !b.ui.search_term().trim().is_empty()
 }
 
 /// `page` holding what the bar's search found in place of its own rows.
-fn found(b: &mut Build<'_>, page: frame::Frame) -> wire::Room {
+pub(super) fn found(b: &mut Build<'_>, page: frame::Frame) -> wire::Room {
     let term = b.ui.search_term().trim().to_owned();
     if let Err(sentence) = search_view::load(b.ui, b.door, &["task", "task_list"], &term) {
         return barred(page, b)
@@ -321,14 +323,14 @@ fn found(b: &mut Build<'_>, page: frame::Frame) -> wire::Room {
 }
 
 /// "New reminder", the last row of the card a reminder written there joins.
-fn new_row(sel: &mut Sel, id: &str, tag: &str) -> wire::RoomBlock {
+pub(super) fn new_row(sel: &mut Sel, id: &str, tag: &str) -> wire::RoomBlock {
     blocks::row(sel, id, &words::add_task(EN), Handler::Tag(tag.to_owned()))
         .mark(blocks::glyph_mark("Plus", ""))
         .into_block()
 }
 
 /// What each of `tasks` is about and tagged with.
-fn marks_of(
+pub(super) fn marks_of(
     b: &mut Build<'_>,
     tasks: &[&reads::TaskSummary],
 ) -> BTreeMap<String, Vec<reads::TaskMark>> {
@@ -729,7 +731,7 @@ pub(super) fn task_look(
     row
 }
 
-fn due_words(
+pub(super) fn due_words(
     task: &reads::TaskSummary,
     today: &str,
     in_day_group: bool,
@@ -757,7 +759,11 @@ fn funnel_key(
     }
 }
 
-fn task_selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wire::RoomMenuItem> {
+pub(super) fn task_selection_actions(
+    sel: &mut Sel,
+    ids: &[String],
+    unstar: bool,
+) -> Vec<wire::RoomMenuItem> {
     let mut trash = blocks::menu_item(
         sel,
         "selection/trash",
@@ -802,11 +808,15 @@ fn task_selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wi
 
 struct RemindersRoot {
     lists_loaded: usize,
+    filters_loaded: usize,
 }
 
 impl Default for RemindersRoot {
     fn default() -> Self {
-        Self { lists_loaded: 50 }
+        Self {
+            lists_loaded: 50,
+            filters_loaded: 50,
+        }
     }
 }
 
@@ -877,6 +887,16 @@ impl RoomScreen for RemindersRoot {
             content.push(card);
         }
         content.extend(first::access_off(b, "reminders"));
+        let filters = match filter::section(b, self.filters_loaded) {
+            Ok(filters) => filters,
+            Err(err) => {
+                return barred(page, b)
+                    .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let no_filters = filters.is_none();
+        content.extend(filters);
 
         let mut list_rows: Vec<wire::RoomBlock> = lists
             .iter()
@@ -926,6 +946,9 @@ impl RoomScreen for RemindersRoot {
             .add()
             .into_block(),
         );
+        if no_filters {
+            list_rows.push(filter::new_row(&mut b.sel));
+        }
         let mut list_section =
             blocks::section(&mut b.sel, "section/my-lists", &words::section_my_lists(EN))
                 .style(wire::RoomSectionStyle::Eyebrow)
@@ -958,6 +981,10 @@ impl RoomScreen for RemindersRoot {
         }
         if tag == "next:section/my-lists" {
             self.lists_loaded = self.lists_loaded.saturating_add(50);
+            return Outcome::default();
+        }
+        if tag == "next:section/filters" {
+            self.filters_loaded = self.filters_loaded.saturating_add(50);
             return Outcome::default();
         }
         bar_on(tag).unwrap_or_default()
@@ -1498,7 +1525,7 @@ impl TaskListDetail {
     }
 }
 
-const CAPTURE_OPEN: &str = "capture:open";
+pub(super) const CAPTURE_OPEN: &str = "capture:open";
 const CAPTURE_SECTION: &str = "capture:section:";
 const CAPTURE_DONE: &str = "capture:done";
 const CAPTURE_ADD: &str = "capture:add";
@@ -1513,12 +1540,36 @@ pub(super) enum Landing<'a> {
     Section(&'a str, &'a str),
     Today,
     Starred,
+    /// A filter's page: whatever the filter leaves one answer to.
+    Filter(&'a Fits),
+}
+
+impl<'a> Landing<'a> {
+    pub(super) fn starred(self) -> bool {
+        matches!(
+            self,
+            Self::Starred | Self::Filter(Fits { starred: true, .. })
+        )
+    }
+
+    pub(super) fn today(self) -> bool {
+        matches!(self, Self::Today | Self::Filter(Fits { today: true, .. }))
+    }
+
+    /// The list or reminder it goes under when no other is picked.
+    pub(super) fn parent(self) -> Option<&'a str> {
+        match self {
+            Self::Under(id) | Self::Subtask(id) | Self::Section(id, _) => Some(id),
+            Self::Filter(fits) => fits.list.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 /// The row + opens at the end of a list (owner, 2026-12-04): Return adds it and opens the next,
 /// (i) opens it in full, and a trailing day, time or repeat is shown before it is added. Answers the
 /// row, then what stands under the page's cards.
-fn capture_row(
+pub(super) fn capture_row(
     b: &mut Build<'_>,
     landing: Landing<'_>,
     picked_list: Option<String>,
@@ -1593,7 +1644,11 @@ fn drop_select(blocks: &mut [wire::RoomBlock]) {
     }
 }
 
-fn place_capture(b: &mut Build<'_>, content: &mut Vec<wire::RoomBlock>, row: wire::RoomBlock) {
+pub(super) fn place_capture(
+    b: &mut Build<'_>,
+    content: &mut Vec<wire::RoomBlock>,
+    row: wire::RoomBlock,
+) {
     drop_select(content);
     join(b, content, row);
 }
@@ -1621,7 +1676,7 @@ fn join(b: &mut Build<'_>, content: &mut Vec<wire::RoomBlock>, row: wire::RoomBl
 }
 
 /// The header's + while no row is open, and Done while one is.
-fn capture_key(page: frame::Frame, sel: &mut Sel, open: bool) -> frame::Frame {
+pub(super) fn capture_key(page: frame::Frame, sel: &mut Sel, open: bool) -> frame::Frame {
     if open {
         page.key(
             sel,
@@ -1644,7 +1699,7 @@ fn capture_key(page: frame::Frame, sel: &mut Sel, open: bool) -> frame::Frame {
 }
 
 /// Answers the inline row's own tags, and keeps what is written in it until it is added.
-fn capture_on(
+pub(super) fn capture_on(
     open: &mut bool,
     e: &mut Event<'_>,
     tag: &str,
@@ -1728,18 +1783,22 @@ fn capture_add(
     confirmed: bool,
 ) -> (Option<String>, Outcome) {
     let raw = e.ui.fields.value(QUICK).unwrap_or("").to_owned();
-    let (typed, tags) = staged::split_tags(&raw);
+    let (typed, mut tags) = staged::split_tags(&raw);
     let typed = typed.replace("[[", "").replace("]]", "");
     if typed.is_empty() {
         return (None, Outcome::default());
+    }
+    if let Landing::Filter(Fits { tag: Some(tag), .. }) = landing
+        && !tags.contains(tag)
+    {
+        tags.push(tag.clone());
     }
     let read = typed::read_when(&typed, &e.door.now_local(), &staged::kept(e.ui));
     let mut input = json!({ "title": read.words });
     if let Some(rule) = &read.rule {
         input["rule"] = json!(rule);
     }
-    if let Landing::Under(parent) | Landing::Subtask(parent) | Landing::Section(parent, _) = landing
-    {
+    if let Some(parent) = landing.parent() {
         input["parent_id"] = json!(parent);
     }
     staged::into_add(e, &mut input, &read, &tags, landing);

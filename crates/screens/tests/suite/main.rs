@@ -89,6 +89,7 @@ mod photo_refused;
 mod photos_selection_album;
 mod promise_support;
 mod reminders_capture;
+mod reminders_filters;
 mod reminders_history;
 mod reminders_inline;
 mod reminders_pages;

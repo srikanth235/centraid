@@ -18,6 +18,7 @@ pub mod money;
 pub mod notes;
 pub mod people;
 pub mod photos;
+pub mod reminder_filters;
 pub mod reminders;
 pub mod shared;
 pub mod tags;
@@ -248,6 +249,7 @@ pub const READS: &[ReadDecl] = crate::concat_slices!(
     notes::READS,
     people::READS,
     photos::READS,
+    reminder_filters::READS,
     reminders::READS,
     shared::READS,
     tags::READS,

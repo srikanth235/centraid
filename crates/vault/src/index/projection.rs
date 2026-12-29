@@ -21,7 +21,7 @@ pub fn app_of(kind: Kind) -> &'static str {
         Kind::Note | Kind::Notebook => "notes",
         Kind::Document | Kind::Folder => "docs",
         Kind::Event | Kind::Calendar => "calendar",
-        Kind::Task | Kind::TaskList => "reminders",
+        Kind::Task | Kind::TaskList | Kind::TaskFilter => "reminders",
         Kind::Person | Kind::Touch | Kind::List => "people",
         Kind::Account | Kind::Txn => "money",
         Kind::Workout => "health",

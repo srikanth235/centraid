@@ -57,6 +57,7 @@ mod person_links;
 mod person_picker;
 pub mod photos;
 pub mod reminders;
+mod reminders_filter;
 pub mod reminders_smart;
 mod reminders_staged;
 mod reminders_typed;

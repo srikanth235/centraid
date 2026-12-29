@@ -957,6 +957,35 @@ CREATE TABLE task_section (
 ) STRICT;
 CREATE INDEX task_section_by_list ON task_section(list_id, position, id);
 
+-- A saved filter over the open reminders. It holds none of them. `lists` and `tags` are how many the
+-- member chose, so its page can say that one is gone; `task_filter_pick` names those there still are.
+CREATE TABLE task_filter (
+  id      BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind    TEXT GENERATED ALWAYS AS ('task_filter') VIRTUAL,
+  inbox   INTEGER NOT NULL DEFAULT 0 CHECK (inbox IN (0,1)),
+  due     TEXT NOT NULL DEFAULT 'any',
+  due_domain TEXT GENERATED ALWAYS AS ('task_filter_due') VIRTUAL,
+  starred INTEGER NOT NULL DEFAULT 0 CHECK (starred IN (0,1)),
+  placed  INTEGER NOT NULL DEFAULT 0 CHECK (placed IN (0,1)),
+  sort    TEXT NOT NULL DEFAULT 'date',
+  sort_domain TEXT GENERATED ALWAYS AS ('task_filter_sort') VIRTUAL,
+  lists   INTEGER NOT NULL DEFAULT 0 CHECK (lists >= 0),
+  tags    INTEGER NOT NULL DEFAULT 0 CHECK (tags >= 0),
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
+  FOREIGN KEY (due, due_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (sort, sort_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
+) STRICT;
+CREATE INDEX task_filter_by_due ON task_filter(due);
+CREATE INDEX task_filter_by_sort ON task_filter(sort);
+CREATE TABLE task_filter_pick (
+  filter_id BLOB NOT NULL REFERENCES task_filter(id) ON DELETE CASCADE CHECK (length(filter_id) = 16),
+  pick_id   BLOB NOT NULL CHECK (length(pick_id) = 16),
+  pick_kind TEXT NOT NULL,
+  PRIMARY KEY (filter_id, pick_id),
+  FOREIGN KEY (pick_id, pick_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX task_filter_pick_by_pick ON task_filter_pick(pick_id, pick_kind);
+
 -- A task's home (`entity.parent_id`) is a task list or its parent task, one level deep. `due_timing` is set
 -- exactly when `due` is and `zone` exactly when it is zoned; `scheduled_on` is a bare date. `section_id` is a
 -- section of the list the task sits in directly (a subtask has none: it sits under its parent).
@@ -984,6 +1013,9 @@ CREATE TABLE task (
   description        TEXT,
   position           REAL NOT NULL DEFAULT 0,
   section_id         BLOB REFERENCES task_section(id) ON DELETE SET NULL CHECK (section_id IS NULL OR length(section_id) = 16),
+  -- What a filter sorts by: no date and no priority come last.
+  due_order          TEXT GENERATED ALWAYS AS (ifnull(due, '~')) VIRTUAL,
+  priority_order     INTEGER GENERATED ALWAYS AS ((priority + 9) % 10) VIRTUAL,
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (anchor, anchor_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   CHECK (status <> 'done' OR done_at IS NOT NULL),
@@ -998,6 +1030,8 @@ CREATE TABLE task (
 CREATE INDEX task_by_due       ON task(status, due, id);
 CREATE INDEX task_open_rules ON task(due, id)
   WHERE status = 'open' AND rule IS NOT NULL AND due IS NOT NULL;
+CREATE INDEX task_open_by_date ON task(due_order, id) WHERE status = 'open';
+CREATE INDEX task_open_by_priority ON task(priority_order, due_order, id) WHERE status = 'open';
 CREATE INDEX task_by_done      ON task(status, done_at, id);
 CREATE INDEX task_by_scheduled ON task(scheduled_on, id) WHERE scheduled_on IS NOT NULL;
 CREATE INDEX task_by_series    ON task(series_id, due, id) WHERE series_id IS NOT NULL;
@@ -1894,7 +1928,7 @@ INSERT INTO entity_kind (code, linkable, may_be_top, may_be_named, may_be_unname
   ('medicine',0,1,1,0),
   ('cycle_day',0,1,0,1),
   ('food_entry',0,1,1,0),
-  ('calendar',0,1,1,1);
+  ('calendar',0,1,1,1), ('task_filter',0,1,1,0);
 
 -- Where each kind may sit. A concept's parent is of its own kind.
 INSERT INTO home_shape (kind, home_kind, shallow) VALUES
@@ -1957,6 +1991,9 @@ INSERT INTO vocab (domain, code) VALUES
   ('event_guest_role','required'), ('event_guest_role','optional'), ('event_guest_role','non-participant'),
   ('event_guest_status','needs-action'), ('event_guest_status','accepted'), ('event_guest_status','declined'), ('event_guest_status','tentative'),
   ('task_anchor','scheduled'), ('task_anchor','completion'),
+  ('task_filter_due','any'), ('task_filter_due','overdue'), ('task_filter_due','today'),
+  ('task_filter_due','week'), ('task_filter_due','month'), ('task_filter_due','none'),
+  ('task_filter_sort','date'), ('task_filter_sort','priority'), ('task_filter_sort','name'),
   ('note_format','markdown'), ('note_format','plain'),
   ('txn_status','pending'), ('txn_status','posted'), ('txn_status','reconciled'),
   ('rule_match_mode','is'), ('rule_match_mode','contains'), ('rule_match_mode','matches'),

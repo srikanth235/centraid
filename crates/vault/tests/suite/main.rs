@@ -112,6 +112,7 @@ mod stale_save;
 mod statement_undo_guard;
 mod store_health;
 mod stored_rules;
+mod task_filters;
 mod tasks;
 mod tasks_portable;
 mod time_corpus;

@@ -18,7 +18,7 @@ pub const LOOKUP_TABLES: [&str; 13] = [
     "vocab",
 ];
 
-codes! { Kind, 29;
+codes! { Kind, 30;
     Person => "person",
     Place => "place",
     Event => "event",
@@ -48,6 +48,7 @@ codes! { Kind, 29;
     CycleDay => "cycle_day",
     FoodEntry => "food_entry",
     Calendar => "calendar",
+    TaskFilter => "task_filter",
 }
 
 pub const KIND_SPECS: [KindSpec; Kind::ALL.len()] = [
@@ -108,6 +109,7 @@ pub const KIND_SPECS: [KindSpec; Kind::ALL.len()] = [
         true,
         true,
     ),
+    KindSpec::new(Kind::TaskFilter, KindGroup::Own, false, true, true, false),
 ];
 
 codes! { Rel, 8;
@@ -269,6 +271,21 @@ codes! { RecurrenceAnchor, 2;
     Completion => "completion",
 }
 
+codes! { FilterDue, 6;
+    Any => "any",
+    Overdue => "overdue",
+    Today => "today",
+    Week => "week",
+    Month => "month",
+    None => "none",
+}
+
+codes! { FilterSort, 3;
+    Date => "date",
+    Priority => "priority",
+    Name => "name",
+}
+
 codes! { TxnStatus, 3;
     Pending => "pending",
     Posted => "posted",
@@ -287,6 +304,8 @@ macro_rules! vocab_json {
     (rule_match_mode) => { r#"["is", "contains", "matches"]"# };
     (rule_scope) => { r#"["txn", "note", "document", "task", "event", "photo"]"# };
     (task_anchor) => { r#"["scheduled", "completion"]"# };
+    (task_filter_due) => { r#"["any", "overdue", "today", "week", "month", "none"]"# };
+    (task_filter_sort) => { r#"["date", "priority", "name"]"# };
 }
 pub(crate) use vocab_json;
 

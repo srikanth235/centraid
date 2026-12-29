@@ -55,6 +55,7 @@ fn make(world: &World, kind: &str) -> Option<String> {
             }),
         ),
         "folder" | "album" | "notebook" | "list" | "task_list" | "calendar" => container(world, kind),
+        "task_filter" => world.made("task_filter.create", json!({ "title": "Charter filter" })),
         "photo" => world.made(
             "photo.add",
             json!({

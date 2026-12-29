@@ -49,6 +49,7 @@ impl Open {
             }
             "task" => "reminders/task",
             "task_list" => "reminders/list",
+            "task_filter" => "reminders/filter",
             "txn" => "money/txn",
             "account" => "money/account",
             "note" => "notes/note",
@@ -313,6 +314,7 @@ mod tests {
             ("calendar", "calendar/calendar"),
             ("task", "reminders/task"),
             ("task_list", "reminders/list"),
+            ("task_filter", "reminders/filter"),
             ("txn", "money/txn"),
             ("account", "money/account"),
             ("note", "notes/note"),

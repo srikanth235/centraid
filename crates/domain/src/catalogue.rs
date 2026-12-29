@@ -1543,6 +1543,41 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        "task_filter",
+        "create",
+        "task_filter.create",
+        &[
+            opt("due", Ty::OneOf(&lookups::FilterDue::CODES)),
+            mint("id"),
+            opt("inbox", Ty::Bool),
+            opt("lists", Ty::List),
+            opt("placed", Ty::Bool),
+            opt("sort", Ty::OneOf(&lookups::FilterSort::CODES)),
+            opt("starred", Ty::Bool),
+            opt("tags", Ty::List),
+            req("title", Ty::Text),
+        ],
+    )
+    .pair("entity.trash")
+    .hand(Handoff::Open),
+    act(
+        "task_filter",
+        "edit",
+        "task_filter.edit",
+        &[
+            opt("due", Ty::OneOf(&lookups::FilterDue::CODES)),
+            req("id", Ty::Text),
+            opt("inbox", Ty::Bool),
+            opt("lists", Ty::List),
+            opt("placed", Ty::Bool),
+            opt("sort", Ty::OneOf(&lookups::FilterSort::CODES)),
+            opt("starred", Ty::Bool),
+            opt("tags", Ty::List),
+            opt("title", Ty::Text),
+        ],
+    )
+    .hand(Handoff::Open),
+    act(
         "task",
         "export_ics",
         "task.export_ics",

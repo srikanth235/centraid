@@ -157,6 +157,8 @@ task.edit
 task.export_ics
 task.organize
 task.reopen
+task_filter.create
+task_filter.edit
 task_list.section_add
 task_list.section_edit
 task_list.section_remove
