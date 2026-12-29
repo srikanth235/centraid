@@ -1,5 +1,3 @@
-//! What a tap on a person's number, address or date does, and what holding it offers.
-
 use std::collections::BTreeMap;
 
 use centraid_api_proto::core_v1 as wire;
@@ -51,7 +49,6 @@ pub(super) fn kind_words(kind: &str) -> String {
     }
 }
 
-/// "Mobile", "Work", "Work email", "Home" for an address, or the member's own word.
 fn contact_words(point: &reads::ContactPoint) -> String {
     let what = kind_words(&point.kind);
     let label = point.label.as_deref().map(str::trim).unwrap_or_default();
@@ -65,7 +62,7 @@ fn contact_words(point: &reads::ContactPoint) -> String {
     }
 }
 
-/// What the phone can do with `point`, in the order drawn. The last one is what a tap on the line does.
+/// In the order drawn. The last one is what a tap on the line does.
 fn ways(door: &dyn Door, point: &reads::ContactPoint) -> Vec<Way> {
     let value = point.value.trim();
     let at = match point.label.as_deref().map(str::trim) {
@@ -136,7 +133,6 @@ fn reach(url: &str) -> Handler {
     Handler::Tag(format!("reach:{url}"))
 }
 
-/// The large keys under the name: the preferred number and the preferred email address.
 pub(super) fn reach_actions(
     door: &dyn Door,
     sel: &mut Sel,
@@ -155,7 +151,6 @@ pub(super) fn reach_actions(
         .collect()
 }
 
-/// Whether the phone opened what was tapped.
 pub(super) fn reached(input: &Input) -> Outcome {
     match input {
         Input::Effect(result)
@@ -170,8 +165,7 @@ pub(super) fn reached(input: &Input) -> Outcome {
     }
 }
 
-/// A person's numbers and addresses, one line each. Without `reachable` (the member's own card) a
-/// tap copies.
+/// Without `reachable` (the member's own card) a tap copies.
 pub(super) fn contact_lines(
     door: &dyn Door,
     sel: &mut Sel,
@@ -246,7 +240,6 @@ fn fact_kind(kind: &str) -> wire::RoomFactKind {
     }
 }
 
-/// How old someone turns on the next `MM-DD` on or after `today`. None without a year of birth.
 fn turning(date: &str, today: &str) -> Option<i64> {
     let born: i64 = date.get(..4)?.parse().ok()?;
     let days = days_until_month_day(date.get(5..)?, today)?;
@@ -256,8 +249,6 @@ fn turning(date: &str, today: &str) -> Option<i64> {
     (age > 0).then_some(age)
 }
 
-/// A person's dates, one line each. A tap turns the reminder on the day on or off. `gift` is the
-/// person a birthday's gift reminder is for, or none on the member's own card.
 pub(super) fn date_lines(
     sel: &mut Sel,
     dates: &[reads::PersonDate],
@@ -337,8 +328,6 @@ pub(super) fn date_lines(
         .collect()
 }
 
-/// Who a birthday's gift reminder is for, and when it falls: a week before, at nine, or tomorrow
-/// when that has passed. None when the person or the date is gone.
 pub(super) fn gift(
     b: &mut Build<'_>,
     person: &str,

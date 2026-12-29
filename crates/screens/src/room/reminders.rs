@@ -3940,7 +3940,6 @@ struct FromTitle {
     before: Schedule,
 }
 
-/// The new reminder about a gift for a person's birthday.
 pub(super) fn gift_route(person: &str, date: &str) -> String {
     format!("{NEW_GIFT}{person}/{date}")
 }
@@ -3948,7 +3947,6 @@ pub(super) fn gift_route(person: &str, date: &str) -> String {
 struct TaskForm {
     /// Empty for a new reminder.
     editing_id: String,
-    /// The person and the date a new gift reminder is for. It keeps no draft.
     gift: Option<(String, String)>,
     focus: Option<&'static str>,
     drafted: bool,

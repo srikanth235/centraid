@@ -558,7 +558,6 @@ fn relationships_held(
     Ok(out)
 }
 
-/// What `to` is to `from`, or none when nobody has said.
 fn relation_word(connection: &Connection, from: &str, to: &str) -> Result<Option<String>> {
     Ok(connection
         .query_row(
@@ -575,7 +574,6 @@ fn relation_word(connection: &Connection, from: &str, to: &str) -> Result<Option
         .optional()?)
 }
 
-/// Two people stop being related, from both sides.
 fn unrelate(connection: &Connection, one: &str, other: &str) -> Result<bool> {
     Ok(connection.execute(
         "DELETE FROM edge

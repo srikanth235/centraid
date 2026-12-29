@@ -865,7 +865,6 @@ pub fn fact_actions(
     fact
 }
 
-/// A fact with round keys after its value, and what holding it offers.
 #[must_use]
 pub fn fact_keys(
     mut fact: wire::RoomFact,
