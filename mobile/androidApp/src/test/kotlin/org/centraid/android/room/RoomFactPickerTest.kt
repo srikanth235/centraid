@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
@@ -178,6 +179,37 @@ class RoomFactPickerTest {
         rule.onNodeWithText("December 13", substring = true).performClick()
         rule.onNodeWithText(KitWords.DONE).assertDoesNotExist()
         assertEquals(listOf("2026-12-13"), changes.map { it.moment })
+    }
+
+    @Test
+    fun anOpenMonthKeepsTheTimeOfThePickedDayAndFollowsTheValueRustGives() {
+        val field = mutableStateOf(RoomField(
+            selector_id = "field/starts",
+            label = "Starts",
+            moment = day.copy(
+                kind = RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME,
+                value_ = "2026-12-11T18:45",
+                time_label = "18:45",
+                month_open = true,
+            ),
+        ))
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                Column(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
+                    RoomFieldView(field = field.value, onTap = taps::add, onChange = changes::add)
+                }
+            }
+        }
+        rule.onNodeWithTag("field/starts-day").assertDoesNotExist()
+        rule.onNodeWithTag("field/starts-month").assertIsDisplayed()
+        rule.onNodeWithText("December 11", substring = true).assertIsSelected()
+        rule.onNodeWithText("December 18", substring = true).performClick()
+        assertEquals(listOf("2026-12-18T18:45"), changes.map { it.moment })
+        rule.runOnIdle {
+            field.value = field.value.copy(moment = field.value.moment!!.copy(value_ = "2026-12-18T18:45"))
+        }
+        rule.onNodeWithText("December 18", substring = true).assertIsSelected()
+        rule.onNodeWithText("December 11", substring = true).assertIsNotSelected()
     }
 
     @Test

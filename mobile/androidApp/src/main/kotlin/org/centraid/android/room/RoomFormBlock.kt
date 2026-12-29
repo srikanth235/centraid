@@ -16,6 +16,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -31,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DatePickerState
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,6 +70,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.Lifecycle
@@ -91,6 +94,7 @@ import centraid.core.v1.RoomTone
 import org.centraid.android.kit.rememberLargestText
 import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.ChoiceStack
+import org.centraid.android.kit.HoldGridText
 import org.centraid.android.kit.IconKey
 import org.centraid.android.kit.InkButton
 import org.centraid.android.kit.KitGeometry
@@ -498,16 +502,15 @@ private fun Modifier.revealRequestedPicker(field: RoomField): Modifier {
     return bringIntoViewRequester(reveal).focusRequester(focus)
 }
 
-/** A fact moves just the day. The core preserves a timed reminder's wall clock and zone. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun RoomFactDayPicker(label: String, moment: RoomMoment, onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    val day = moment.value_.substringBefore('T').takeIf { it.isNotEmpty() }
+private fun rememberDayPresses(day: String?, onPick: (String) -> Unit): DatePickerState {
     val calendar = rememberDatePickerState(initialSelectedDateMillis = day?.let { dayFormat().parse(it)?.time })
+    LaunchedEffect(day) { calendar.selectedDateMillis = day?.let { dayFormat().parse(it)?.time } }
     val pick by rememberUpdatedState(onPick)
     // Intercept the user's day press, including a second press on the selected day.
     // Observing changes instead would miss a same-day tap and could submit restored state.
-    val picker = remember(calendar) {
+    return remember(calendar) {
         object : DatePickerState by calendar {
             override var selectedDateMillis: Long?
                 get() = calendar.selectedDateMillis
@@ -516,6 +519,38 @@ internal fun RoomFactDayPicker(label: String, moment: RoomMoment, onDismiss: () 
                 }
         }
     }
+}
+
+/** The month needs 360 dp of its own, so a narrower card draws it a little smaller. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OpenMonth(day: String?, modifier: Modifier, onPick: (String) -> Unit) {
+    val picker = rememberDayPresses(day, onPick)
+    HoldGridText {
+        BoxWithConstraints(modifier.fillMaxWidth()) {
+            val whole = LocalDensity.current
+            val fits = (maxWidth / 360.dp).coerceAtMost(1f)
+            CompositionLocalProvider(LocalDensity provides Density(whole.density * fits, whole.fontScale)) {
+                AccentPickers {
+                    DatePicker(
+                        state = picker,
+                        title = null,
+                        headline = null,
+                        showModeToggle = false,
+                        colors = DatePickerDefaults.colors(containerColor = Color.Transparent),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A fact moves just the day. The core preserves a timed reminder's wall clock and zone. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun RoomFactDayPicker(label: String, moment: RoomMoment, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val day = moment.value_.substringBefore('T').takeIf { it.isNotEmpty() }
+    val picker = rememberDayPresses(day, onPick)
     AccentPickers {
         DatePickerDialog(
             onDismissRequest = onDismiss,
@@ -523,7 +558,7 @@ internal fun RoomFactDayPicker(label: String, moment: RoomMoment, onDismiss: () 
                 if (moment.clearable && day != null) {
                     KitLink(
                         KitWords.REMOVE_DATE,
-                        onClick = { pick("") },
+                        onClick = { onPick("") },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("remove-date"),
                     )
                 }
@@ -575,6 +610,16 @@ private fun RoomMomentField(
     var pickedDay by remember(field.selector_id) { mutableStateOf<String?>(null) }
     val large = LocalDensity.current.fontScale >= 1.5f
 
+    val dayTime = moment.kind == RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME
+    val initial = moment.value_.ifEmpty { moment.suggested_value }
+    val initialDay = initial.take(10).takeIf { it.length == 10 && it[4] == '-' }
+    val initialTime = initial.substringAfter('T')
+    val valueDay = initialDay.takeIf { moment.value_.isNotEmpty() }
+    fun send(value: String) {
+        seq += 1L
+        onChange(RoomChange(selector_id = field.selector_id, seq = seq, moment = value))
+    }
+
     @Composable
     fun Keys() {
         FlowRow(
@@ -587,7 +632,9 @@ private fun RoomMomentField(
                     if (moment.kind == RoomMomentKind.ROOM_MOMENT_KIND_TIME) showTime = true else showDate = true
                 }
             }
-            if (moment.day_label.isNotEmpty()) {
+            if (moment.month_open) {
+                KitText(moment.day_label, KitType.Key, Surface.ink)
+            } else if (moment.day_label.isNotEmpty()) {
                 MomentKey(field.label, moment.day_label, Surface.ink, Modifier.testTag("${field.selector_id}-day")) {
                     showDate = true
                 }
@@ -620,19 +667,14 @@ private fun RoomMomentField(
                 Keys()
             }
         }
+        if (moment.month_open) {
+            OpenMonth(valueDay, Modifier.testTag("${field.selector_id}-month")) { day ->
+                send(if (dayTime) "${day}T$initialTime" else day)
+            }
+        }
         if (field.error.isNotEmpty()) {
             KitText(field.error, KitType.Meta, StateColor.Red.text)
         }
-    }
-
-    val dayTime = moment.kind == RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME
-    val initial = moment.value_.ifEmpty { moment.suggested_value }
-    val initialDay = initial.take(10).takeIf { it.length == 10 && it[4] == '-' }
-    val initialTime = initial.substringAfter('T')
-    val valueDay = initialDay.takeIf { moment.value_.isNotEmpty() }
-    fun send(value: String) {
-        seq += 1L
-        onChange(RoomChange(selector_id = field.selector_id, seq = seq, moment = value))
     }
 
     if (showDate) {

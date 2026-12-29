@@ -1189,6 +1189,8 @@ message RoomMoment {
   string time_label = 7;
   // Initial picker position for an empty field, in the same format as value.
   string suggested_value = 8;
+  // The month of the day stands open under the row, so a tap picks another day.
+  bool month_open = 9;
 }
 
 message RoomToggle {

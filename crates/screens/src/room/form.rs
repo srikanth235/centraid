@@ -283,6 +283,15 @@ impl Field {
         self
     }
 
+    /// The month of its day stands open under the row.
+    #[must_use]
+    pub fn month_open(mut self) -> Self {
+        if let Some(I::Moment(moment)) = &mut self.0.input {
+            moment.month_open = true;
+        }
+        self
+    }
+
     /// Let the member take a date away again.
     #[must_use]
     pub fn removable(mut self) -> Self {

@@ -170,6 +170,9 @@ catalog! {
     plain fact_snoozed = ("Snoozed until", "Snoozed until");
     plain action_edit = ("Edit", "Edit");
     plain event_shared = ("Event shared", "Event shared");
+    plain action_duplicate = ("Duplicate", "Duplicate");
+    plain duplicate_event = ("Duplicate event", "Duplicate event");
+    plain duplicate_note = ("Copied without its guests, attachments, links or repeat.", "Copied without its guests, attachments, links or repeat.");
     plain action_snooze = ("Snooze", "Snooze");
     plain action_split = ("Edit this and later days", "Edit this and later days");
     plain trash_days_title = ("Move which days to trash?", "Move which days to trash?");

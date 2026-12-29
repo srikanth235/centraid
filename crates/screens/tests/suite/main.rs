@@ -11,6 +11,7 @@ mod backup;
 mod backup_fake;
 mod backup_page;
 mod backup_survives_restart;
+mod calendar_duplicate;
 mod calendar_header;
 mod calendar_ics_import;
 mod calendar_inline;

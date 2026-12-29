@@ -2075,12 +2075,13 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
             money.exponent
         ),
         Some(I::Moment(moment)) => format!(
-            "{}{}{} value={} zone={}",
+            "{}{}{} value={} zone={}{}",
             q(&moment.display),
             named("day", &moment.day_label),
             named("time", &moment.time_label),
             q(&moment.value),
-            q(&moment.zone)
+            q(&moment.zone),
+            if moment.month_open { " month_open" } else { "" }
         ),
         Some(I::Toggle(toggle)) => if toggle.on { "on" } else { "off" }.to_owned(),
         Some(I::Item(pick)) => q(&pick.display),

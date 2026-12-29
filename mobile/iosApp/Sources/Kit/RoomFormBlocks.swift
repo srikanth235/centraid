@@ -679,6 +679,7 @@ private struct RoomMomentField: View {
     let onChange: (UInt64, String) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.appAccent) private var accent
     @State private var date = Date()
     @State private var sync = RoomTextSync()
 
@@ -737,7 +738,12 @@ private struct RoomMomentField: View {
             .accessibilityLabel("\(label), \(moment.display)")
             .accessibilityIdentifier(selectorID)
         }
-        if !moment.dayLabel.isEmpty {
+        if moment.monthOpen {
+            Text(moment.dayLabel)
+                .kitType(.row)
+                .kitStrong()
+                .foregroundStyle(Surface.ink)
+        } else if !moment.dayLabel.isEmpty {
             momentChip(moment.dayLabel, components: [.date], suffix: "day")
         }
         if !moment.timeLabel.isEmpty {
@@ -786,6 +792,14 @@ private struct RoomMomentField: View {
                     }
                     stacked
                 }
+            }
+            if moment.monthOpen {
+                DatePicker("", selection: selection, displayedComponents: [.date])
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                    .tint(accent.fill)
+                    .accessibilityLabel(label)
+                    .accessibilityIdentifier("\(selectorID)-month")
             }
             if !error.isEmpty {
                 Text(error)
