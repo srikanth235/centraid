@@ -557,10 +557,16 @@ impl Home {
                 ..Default::default()
             })
             .collect();
+        let counted = super::photos::gallery::counted(total, videos);
+        let said = if caption.is_empty() {
+            counted
+        } else {
+            format!("{caption}, {counted}")
+        };
         Self::content(
             widget,
             total.to_string(),
-            &super::photos::gallery::counted(total, videos),
+            &said,
             wire::room_widget::Face::Mosaic(wire::RoomWidgetMosaic {
                 thumbs,
                 caption,

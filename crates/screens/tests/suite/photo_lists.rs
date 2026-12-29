@@ -831,6 +831,8 @@ fn the_photo_on_home_opens_the_day_it_names_or_the_library_and_back_returns_home
     assert_eq!(key_of(&opened(&handle)), "photos");
 
     let then = photo(&handle, "Then", &format!("{past}T10:00:00.000Z"), json!({}));
+    let tile = super::home_cards::card(&open(&handle, "home"), "photos");
+    assert_eq!(tile.a11y_label, "Open Photos, On this day, 2024, 2 photos");
     let day = opened(&handle);
     assert_eq!(key_of(&day), format!("photos/on-this-day/{past}"));
     assert_eq!(tiles(&day), [then]);

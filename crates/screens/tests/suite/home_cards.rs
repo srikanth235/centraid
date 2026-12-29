@@ -38,7 +38,7 @@ fn has_cards(room: &wire::Room) -> bool {
         .any(|block| matches!(block.kind, Some(wire::room_block::Kind::Widgets(_)))))
 }
 
-fn card(shown: &wire::RoomShown, key: &str) -> wire::RoomWidget {
+pub fn card(shown: &wire::RoomShown, key: &str) -> wire::RoomWidget {
     blocks(shown.room.as_ref().expect("room"))
         .iter()
         .find_map(|block| match &block.kind {
