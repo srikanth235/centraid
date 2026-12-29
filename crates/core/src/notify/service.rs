@@ -157,8 +157,12 @@ impl HandleState {
         Choices::read(stored.as_deref())
     }
 
-    /// The set as it should be now, when it moved.
-    fn notify_set(&self, service: &Service) -> Result<Option<wire::ScheduleNotifications>> {
+    /// The set as it should be now: when it moved, or always when it is asked for `whole`.
+    fn notify_set(
+        &self,
+        service: &Service,
+        whole: bool,
+    ) -> Result<Option<wire::ScheduleNotifications>> {
         let now = ScreenCtx::now_ms(self).unwrap_or_default();
         let owner_vault_id = self.device_vault_id();
         let details = self.details_shown();
@@ -186,12 +190,17 @@ impl HandleState {
             }
             vault
                 .read(|connection| {
-                    Ok(service.scheduler.refresh(
-                        connection,
-                        &owner_vault_id,
-                        now,
-                        service.words.as_ref(),
-                    ))
+                    let words = service.words.as_ref();
+                    Ok(if whole {
+                        service
+                            .scheduler
+                            .whole(connection, &owner_vault_id, now, words)
+                            .map(Some)
+                    } else {
+                        service
+                            .scheduler
+                            .refresh(connection, &owner_vault_id, now, words)
+                    })
                 })
                 .map_err(Into::into)
         })?
@@ -213,6 +222,9 @@ impl HandleState {
                 type_url: "centraid.core.v1.NotifyRequest".to_owned(),
             })?;
         let mut results = Vec::new();
+        // The event stream may give the same set first. A launch learns its vault from the answer,
+        // and an app opened only for a press may be gone before it hears an event.
+        let whole = matches!(&request.kind, Some(K::Launched(_) | K::Presses(_)));
         match &request.kind {
             Some(K::Launched(launched)) => {
                 service.scheduler.launched(launched);
@@ -251,15 +263,12 @@ impl HandleState {
                     },
                     &outbox::DeviceLedger(&device),
                 );
-                // A closed app is opened only for the press, and may be gone before it hears the
-                // event that says what changed.
-                service.scheduler.whole_again();
             }
             None => {}
         }
         Ok(wire::NotifyResponse {
             results,
-            schedule: self.notify_set(service)?,
+            schedule: self.notify_set(service, whole)?,
         })
     }
 
@@ -375,9 +384,11 @@ impl HandleState {
         let Some(service) = self.notify.get() else {
             return Ok(None);
         };
-        Ok(self.notify_set(service)?.map(|schedule| wire::Event {
-            kind: Some(wire::event::Kind::Notify(Box::new(schedule))),
-        }))
+        Ok(self
+            .notify_set(service, false)?
+            .map(|schedule| wire::Event {
+                kind: Some(wire::event::Kind::Notify(Box::new(schedule))),
+            }))
     }
 
     /// The scheduler, for a producer that offers notices of its own (the backup's).

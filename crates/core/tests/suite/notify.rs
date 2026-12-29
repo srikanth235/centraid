@@ -1366,7 +1366,7 @@ fn a_place_alert_carries_its_place_and_no_moment_and_leaves_with_its_reminder() 
     assert_eq!(second.all[0].body, "left Corner Market");
     assert_eq!(
         second.cancel_delivered_ids,
-        [held.notification_id.clone()],
+        std::slice::from_ref(&held.notification_id),
         "the arrival that rang comes down"
     );
     world.run("task.complete", json!({ "id": task }));
@@ -2034,6 +2034,29 @@ fn a_late_press_from_another_vault_is_settled_without_running_after_restart() {
         )
         .expect("the task was not completed by the stale press");
     assert_eq!(still_open.status, centraid_vault::CommandStatus::Executed);
+}
+
+#[test]
+fn a_launch_is_answered_with_the_whole_set_even_when_the_event_stream_gave_it_first() {
+    let world = World::new();
+    world.handle.attach_notify(Arc::new(English));
+    world.task(883, "2026-11-27T09:00:00.000Z");
+    for _ in 0..2 {
+        let response = common::ask(
+            &world.handle,
+            wire::request::Kind::Notify(wire::NotifyRequest {
+                kind: Some(wire::notify_request::Kind::Launched(
+                    wire::NotifyLaunched::default(),
+                )),
+            }),
+        );
+        let wire::response::Kind::Notify(response) = response else {
+            panic!("a launch returns NotifyResponse");
+        };
+        let schedule = response.schedule.expect("the whole set");
+        assert_eq!(schedule.owner_vault_id, world.vault_id());
+        assert_eq!(schedule.all.len(), 1);
+    }
 }
 
 #[test]

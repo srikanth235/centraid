@@ -163,7 +163,7 @@ impl Scheduler {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A shell opened: its cap, its zone, its locale. The next set is whole again.
+    /// A shell opened: its cap, its zone, its locale.
     pub fn launched(&self, launched: &wire::NotifyLaunched) {
         {
             let mut phone = self.said.lock();
@@ -181,12 +181,6 @@ impl Scheduler {
             }
             phone.locale.clone_from(&launched.locale);
         }
-        self.whole_again();
-    }
-
-    /// The next set is given whole, even to a shell that was already sent it.
-    pub fn whole_again(&self) {
-        self.lock().last = None;
     }
 
     /// How many places the phone watches at once.
@@ -290,6 +284,31 @@ impl Scheduler {
         now_ms: i64,
         words: &dyn Words,
     ) -> Result<Option<wire::ScheduleNotifications>> {
+        let (schedule, moved) = self.read(connection, owner_vault_id, now_ms, words)?;
+        Ok(moved.then_some(schedule))
+    }
+
+    /// The set as it should be now, whether or not the event stream has given it already.
+    ///
+    /// # Errors
+    /// As [`Self::refresh`].
+    pub fn whole(
+        &self,
+        connection: &Connection,
+        owner_vault_id: &str,
+        now_ms: i64,
+        words: &dyn Words,
+    ) -> Result<wire::ScheduleNotifications> {
+        Ok(self.read(connection, owner_vault_id, now_ms, words)?.0)
+    }
+
+    fn read(
+        &self,
+        connection: &Connection,
+        owner_vault_id: &str,
+        now_ms: i64,
+        words: &dyn Words,
+    ) -> Result<(wire::ScheduleNotifications, bool)> {
         let (zone, cap, buttons, place_cap, twelve) = {
             let phone = self.said.lock();
             (
@@ -390,9 +409,7 @@ impl Scheduler {
                 && last.categories == pushed.categories
                 && last.ask == pushed.ask
         });
-        if same && pushed.cancel.is_empty() {
-            return Ok(None);
-        }
+        let moved = !same || !pushed.cancel.is_empty();
         let schedule = wire::ScheduleNotifications {
             all: pushed.all.clone(),
             categories: pushed.categories.clone(),
@@ -405,6 +422,6 @@ impl Scheduler {
             owner_vault_id: pushed.owner_vault_id.clone(),
         };
         state.last = Some(pushed);
-        Ok(Some(schedule))
+        Ok((schedule, moved))
     }
 }
