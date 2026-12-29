@@ -317,3 +317,27 @@ fn a_place_past_what_the_phone_watches_says_it_waits_its_turn() {
     command(&handle, "task.complete", json!({ "id": dated }), "done");
     assert!(!page(&undated).contains("waits its turn"));
 }
+
+#[test]
+fn only_an_android_phone_says_that_an_alert_can_come_late() {
+    for (platform, late) in [("ios", false), ("android", true)] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = phone(dir.path(), "place-late");
+        let opened = handle
+            .call(&wire::Request {
+                kind: Some(wire::request::Kind::Room(wire::RoomRequest {
+                    kind: Some(wire::room_request::Kind::Open(wire::RoomOpen {
+                        key: NEW.to_owned(),
+                        platform: platform.to_owned(),
+                        ..Default::default()
+                    })),
+                })),
+            })
+            .expect("the form opens");
+        let Some(wire::response::Kind::Room(form)) = opened.kind else {
+            panic!("a room answers");
+        };
+        let sheet = last(send(&handle, &last(form), tap("field/place")));
+        assert_eq!(rendered(&sheet).contains("about every half hour"), late);
+    }
+}

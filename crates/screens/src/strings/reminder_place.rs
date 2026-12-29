@@ -28,6 +28,7 @@ catalog! {
     plain one_kilometre = ("1 km", "1 km");
     plain remove = ("Remove place", "Remove place");
     plain about = ("The phone watches for this place by itself, even with Centraid closed, and Centraid never sends where you are anywhere. It asks for location access the first time you choose a place, and needs the precise location. For somewhere new, use “Where I am now” while you are there.", "The phone watches for this place by itself, even with Centraid closed, and Centraid never sends where you are anywhere. It asks for location access the first time you choose a place, and needs the precise location. For somewhere new, use “Where I am now” while you are there.");
+    plain android_late = ("With Centraid closed, Android looks about every half hour. An alert can come that much later, and a short visit can be missed.", "With Centraid closed, Android looks about every half hour. An alert can come that much later, and a short visit can be missed.");
     plain arrived = ("You’ve arrived at {place}", "You’ve arrived at {place}");
     plain arrived_there = ("You’ve arrived", "You’ve arrived");
     plain left = ("You’ve left {place}", "You’ve left {place}");

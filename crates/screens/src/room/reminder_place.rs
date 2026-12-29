@@ -356,6 +356,9 @@ impl PlaceSheet {
             content.extend(will_not_ring(b, None));
         }
         content.push(blocks::footnote(&words::about(EN)));
+        if b.door.platform() == "android" {
+            content.push(blocks::footnote(&words::android_late(EN)));
+        }
         if self.had_one {
             let remove = blocks::destructive(
                 &mut b.sel,
