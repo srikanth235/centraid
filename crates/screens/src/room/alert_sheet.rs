@@ -23,7 +23,7 @@ pub(super) struct AlertSheet {
 
 /// What a tag did to the open sheet.
 pub(super) enum Heard {
-    Open(Outcome),
+    Open(Box<Outcome>),
     Closed,
     Done(Vec<i64>),
 }
@@ -373,7 +373,7 @@ impl AlertSheet {
             }
             (Some("add"), _) => {
                 if let Some(lead) = sheet.typed(&e.ui.fields) {
-                    return Some(Heard::Open(sheet.add(lead)));
+                    return Some(Heard::Open(Box::new(sheet.add(lead))));
                 }
             }
             (Some(named), _) => {
@@ -382,7 +382,7 @@ impl AlertSheet {
                     if verb == "remove" {
                         sheet.leads.retain(|held| *held != lead);
                     } else {
-                        return Some(Heard::Open(sheet.add(lead)));
+                        return Some(Heard::Open(Box::new(sheet.add(lead))));
                     }
                 }
             }
@@ -398,6 +398,6 @@ impl AlertSheet {
             }
             (None, _) => {}
         }
-        Some(Heard::Open(Outcome::default()))
+        Some(Heard::Open(Box::default()))
     }
 }

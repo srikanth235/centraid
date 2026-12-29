@@ -77,7 +77,7 @@ fn a_duplicate_is_a_week_later_with_its_details_and_without_its_guests_links_or_
     );
     assert_eq!(
         titled(&handle, "Dentist"),
-        [id.clone()],
+        std::slice::from_ref(&id),
         "nothing is saved yet"
     );
 

@@ -6221,7 +6221,7 @@ impl RoomScreen for EventForm {
         }
         if let Some(heard) = AlertSheet::on(&mut self.alert_sheet, e, tag, input) {
             return match heard {
-                alert_sheet::Heard::Open(outcome) => outcome,
+                alert_sheet::Heard::Open(outcome) => *outcome,
                 alert_sheet::Heard::Closed => Outcome::default(),
                 alert_sheet::Heard::Done(leads) => {
                     if leads != self.alerts {
