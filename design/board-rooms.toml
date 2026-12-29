@@ -2135,7 +2135,7 @@ reach = "manual: in an event's editor tap Alerts"
 reach = "manual: in Calendar's More tap Alerts for new events"
 
 [EventZone]
-reach = "manual: not built yet (target)"
+reach = "manual: edit an event, open More details, then tap Time zone and search for a city"
 
 [ReminderRepeat]
 reach = "manual: on a reminder tap Repeat, then choose Custom repeat"

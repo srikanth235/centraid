@@ -21,7 +21,9 @@ use super::repeat_sheet::{Heard, RepeatSheet};
 use super::screen::{Build, Event, Input, LastPage, Nav, Outcome, Registry, RoomScreen, Sure};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
+use super::zone_sheet::{self, ZoneSheet};
 use crate::kit::civil;
+use crate::kit::zones;
 use crate::strings::{Locale, fill, home as home_words, people, reminders as words, shared};
 
 pub const REMINDERS: &str = "reminders";
@@ -3199,7 +3201,12 @@ impl RoomScreen for TaskDetailRoom {
             {
                 // "Yesterday" on the phone can still be in the future in the reminder's zone.
                 moment.day_label = civil::short(EN, day, "");
-                moment.display = format!("{} · {} · {zone}", moment.day_label, moment.time_label);
+                moment.display = format!(
+                    "{} · {} · {}",
+                    moment.day_label,
+                    moment.time_label,
+                    zones::city(zone)
+                );
                 due.value.clone_from(&moment.display);
             }
             if task.rule.is_none() {
@@ -4034,6 +4041,9 @@ struct TaskForm {
     original_instant: Option<String>,
     due_timing: Option<String>,
     due_zone: Option<String>,
+    loaded_zone: Option<String>,
+    zone_city: Option<&'static str>,
+    zone_sheet: Option<ZoneSheet>,
     all_day: bool,
     repeat: String,
     /// The rule behind "custom": loaded, or built by the Repeat sheet.
@@ -4078,6 +4088,9 @@ impl TaskForm {
             original_instant: None,
             due_timing: None,
             due_zone: None,
+            loaded_zone: None,
+            zone_city: None,
+            zone_sheet: None,
             all_day: false,
             repeat: "none".to_owned(),
             rule: None,
@@ -4336,6 +4349,7 @@ impl TaskForm {
             self.starred.to_string(),
             self.parent_id.clone().unwrap_or_default(),
             self.all_day.to_string(),
+            self.due_zone.clone().unwrap_or_default(),
             self.repeat.clone(),
             self.rule.clone().unwrap_or_default(),
             self.anchor.as_str().to_owned(),
@@ -4403,6 +4417,7 @@ impl TaskForm {
         self.original_instant.clone_from(&task.due);
         self.due_timing.clone_from(&task.due_timing);
         self.due_zone.clone_from(&task.zone);
+        self.loaded_zone.clone_from(&task.zone);
         b.ui.fields.get_or("due", &due);
         b.ui.fields.get_or("url", task.url.as_deref().unwrap_or(""));
         b.ui.fields
@@ -4486,15 +4501,42 @@ impl TaskForm {
         .build()
     }
 
+    /// The zone the time is read in: only a reminder that came with one has it.
+    fn wall_zone(&self) -> Option<&str> {
+        self.due_zone
+            .as_deref()
+            .filter(|_| !self.all_day && self.due_timing.as_deref() == Some("zoned"))
+    }
+
+    fn zone_city(&self, zone: &str) -> String {
+        self.zone_city
+            .map_or_else(|| zones::city(zone), str::to_owned)
+    }
+
     fn due_field(&self, b: &mut Build<'_>) -> wire::RoomField {
         let due_value = b.ui.fields.value("due").unwrap_or("").to_owned();
+        let away = self
+            .wall_zone()
+            .filter(|zone| b.door.time_zone().is_none_or(|phone| phone.name() != *zone))
+            .map(|zone| self.zone_city(zone));
+        let label = away.as_deref().map_or_else(
+            || words::field_date(EN),
+            |city| {
+                fill(
+                    &crate::strings::calendar::time_in_zone(EN),
+                    &[("field", &words::field_date(EN)), ("zone", city)],
+                )
+            },
+        );
         let mut due = form::moment(
             &mut b.sel,
             b.door,
             "due",
-            &words::field_date(EN),
+            &label,
             if self.all_day {
                 form::When::Day(&due_value)
+            } else if away.is_some() {
+                form::When::DatedTime(&due_value)
             } else {
                 form::When::DayTime(&due_value)
             },
@@ -4554,7 +4596,9 @@ impl TaskForm {
         }
         let mut payload = Map::new();
         payload.insert("title".to_owned(), Value::String(title));
-        if self.original_due.as_deref() != Some(due.as_str()) {
+        if self.original_due.as_deref() != Some(due.as_str())
+            || (self.due_zone != self.loaded_zone && !due.is_empty())
+        {
             if due.is_empty() {
                 payload.insert("due".to_owned(), Value::Null);
             } else if self.all_day {
@@ -4940,6 +4984,10 @@ impl RoomScreen for TaskForm {
         if let Some(sheet) = &self.sheet {
             return sheet.room(b, &self.key());
         }
+        let key = self.key();
+        if let Some(sheet) = &mut self.zone_sheet {
+            return sheet.room(b, &key);
+        }
 
         let lists = if self.is_subtask {
             Vec::new()
@@ -5002,8 +5050,18 @@ impl RoomScreen for TaskForm {
                 self.all_day,
             )
             .build(),
-            self.repeat_field(b),
         ];
+        if let Some(zone) = self.wall_zone()
+            && !b.ui.fields.value("due").unwrap_or("").is_empty()
+        {
+            let city = self.zone_city(zone);
+            fields.push(
+                form::item_pick(&mut b.sel, "zone", &words::field_zone(EN), &city, "")
+                    .value_at_end()
+                    .build(),
+            );
+        }
+        fields.push(self.repeat_field(b));
         if !b.ui.fields.value("due").unwrap_or("").is_empty() {
             let mut alert = form::choice(
                 &mut b.sel,
@@ -5142,6 +5200,13 @@ impl TaskForm {
                 }
             };
         }
+        if let Some(heard) = ZoneSheet::on(&mut self.zone_sheet, e, tag, input) {
+            if let zone_sheet::Heard::Chosen(zone, city) = heard {
+                self.due_zone = Some(zone);
+                self.zone_city = Some(city);
+            }
+            return Outcome::default();
+        }
         if let Some(phrase) = typed::kept_phrase(tag) {
             self.kept.push(phrase.to_owned());
             self.follow_title(e);
@@ -5190,6 +5255,12 @@ impl TaskForm {
                     self.more = *on;
                 }
                 Outcome::default()
+            }
+            "zone" => {
+                let due = e.ui.fields.value("due").unwrap_or("").to_owned();
+                let zone = self.due_zone.clone().unwrap_or_default();
+                let at = civil::editor_instant(&due, Some(&zone), e.door.time_zone());
+                zone_sheet::show(&mut self.zone_sheet, e, &zone, at.as_deref())
             }
             "parent_id" | "priority" | "repeat" | "alert" | "alert2" | "location_proximity" => {
                 if let Input::Option(opt) = input {

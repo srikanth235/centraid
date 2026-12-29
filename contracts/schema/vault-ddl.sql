@@ -146,6 +146,9 @@ CREATE INDEX event_by_start        ON event(starts, id);
 -- index event_by_status on event
 CREATE INDEX event_by_status       ON event(status, id);
 
+-- index event_by_zone on event
+CREATE INDEX event_by_zone         ON event(zone, starts DESC) WHERE zone IS NOT NULL;
+
 -- index event_guest_by_event on event_guest
 CREATE INDEX event_guest_by_event ON event_guest(event_id, id);
 

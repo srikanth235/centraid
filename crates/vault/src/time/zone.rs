@@ -103,6 +103,13 @@ pub fn day_in(name: Option<&str>, instant: &str) -> Option<String> {
     ))
 }
 
+/// Every name in the bundled database, the older ones too.
+pub fn names() -> impl Iterator<Item = String> {
+    jiff::tz::db()
+        .available()
+        .map(|name| name.as_str().to_owned())
+}
+
 impl FireZone {
     /// Look up an IANA name in the **bundled** zone database.
     pub fn named(name: &str) -> Result<Self, ZoneUnset> {

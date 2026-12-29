@@ -89,6 +89,7 @@ mod values;
 pub mod versions;
 pub mod widgets;
 mod writing;
+mod zone_sheet;
 
 pub use door::{Done, Door, Refused, ResolvedRoomMoment};
 pub use host::RoomRuntime;

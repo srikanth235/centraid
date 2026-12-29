@@ -129,6 +129,7 @@ mod share_items;
 mod snooze;
 mod tag_page;
 mod tag_picker;
+mod time_zone_sheet;
 mod trash_pages;
 mod vault_fetch_original;
 mod vault_home;

@@ -737,6 +737,7 @@ CREATE TABLE event (
   CHECK (ends IS NULL OR CASE timing WHEN 'zoned' THEN strftime('%Y-%m-%dT%H:%M:%fZ', ends) IS ends WHEN 'floating' THEN strftime('%Y-%m-%dT%H:%M', ends) IS ends ELSE date(ends) IS ends END)
 ) STRICT;
 CREATE INDEX event_by_start        ON event(starts, id);
+CREATE INDEX event_by_zone         ON event(zone, starts DESC) WHERE zone IS NOT NULL;
 CREATE INDEX event_by_rule         ON event(starts, id) WHERE rule IS NOT NULL;
 CREATE INDEX event_long            ON event(starts, id) WHERE long = 1;
 CREATE INDEX event_by_place        ON event(place_id, starts DESC, id DESC) WHERE place_id IS NOT NULL;

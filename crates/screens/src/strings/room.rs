@@ -34,6 +34,15 @@ catalog! {
     counted span_minutes = ("1 minute", "{n} minutes");
     counted span_hours = ("1 hour", "{n} hours");
     counted span_weeks = ("1 week", "{n} weeks");
+    plain zone_title = ("Time zone", "Time zone");
+    plain zone_search = ("City, country or time zone", "City, country or time zone");
+    plain zone_cities = ("Cities", "Cities");
+    plain zone_used = ("Used before", "Used before");
+    plain zone_moment = ("at {time} on {day}", "at {time} on {day}");
+    plain zone_this_phone = ("where this phone is", "where this phone is");
+    plain zone_same_time = ("the same time as you", "the same time as you");
+    plain zone_ahead = ("{span} ahead of you", "{span} ahead of you");
+    plain zone_behind = ("{span} behind you", "{span} behind you");
     plain notify_window = ("Open Centraid within {days} before the alert so your phone can schedule it.", "Open Centraid within {days} before the alert so your phone can schedule it.");
     plain notify_done = ("Done", "Done");
     plain notify_channel = ("Reminders and events", "Reminders and events");

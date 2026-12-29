@@ -665,6 +665,23 @@ pub const NEW_ALERTS: Read<NewAlertRow> = read(
     NewAlertRow::of,
 );
 
+/// The next zone, by name, that an event uses, and when its latest event starts. A walk over the zones
+/// seeks once for each, however many events there are.
+pub const ZONE_AFTER: Read<Option<(String, String)>> = read(
+    ReadDecl {
+        name: "calendar.zone_after",
+        shape: Shape::Aggregate,
+        sql: "SELECT zone, max(starts) FROM event \
+              WHERE zone = (SELECT min(zone) FROM event WHERE zone > :after)",
+        params: &[param("after", ParamTy::Text)],
+        reads: &["event"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| Ok(row.get::<_, Option<String>>(0)?.zip(row.get(1)?)),
+);
+
 pub const SNOOZE: Read<SnoozeRow> = read(
     ReadDecl {
         name: "calendar.snooze",
@@ -786,6 +803,7 @@ pub const READS: &[ReadDecl] = &[
     GUESTS.decl,
     REMINDERS.decl,
     NEW_ALERTS.decl,
+    ZONE_AFTER.decl,
     SNOOZE.decl,
     PERSON_DATES_ON_MD.decl,
     PERSON_DATES_FEB29.decl,

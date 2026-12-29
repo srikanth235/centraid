@@ -1,0 +1,548 @@
+Abidjan	Côte d’Ivoire	Africa/Abidjan
+Accra	Ghana	Africa/Accra
+Adak	US	America/Adak
+Addis Ababa	Ethiopia	Africa/Addis_Ababa
+Adelaide	Australia	Australia/Adelaide
+Aden	Yemen	Asia/Aden
+Algiers	Algeria	Africa/Algiers
+Almaty	Kazakhstan	Asia/Almaty
+Amman	Jordan	Asia/Amman
+Amsterdam	Netherlands	Europe/Amsterdam
+Anadyr	Russia	Asia/Anadyr
+Anchorage	US	America/Anchorage
+Andorra	Andorra	Europe/Andorra
+Anguilla	Anguilla	America/Anguilla
+Antananarivo	Madagascar	Indian/Antananarivo
+Antigua	Antigua and Barbuda	America/Antigua
+Apia	Samoa	Pacific/Apia
+Aqtau	Kazakhstan	Asia/Aqtau
+Aqtobe	Kazakhstan	Asia/Aqtobe
+Araguaína	Brazil	America/Araguaina
+Aruba	Aruba	America/Aruba
+Ashgabat	Turkmenistan	Asia/Ashgabat
+Asmara	Eritrea	Africa/Asmara
+Astrakhan	Russia	Europe/Astrakhan
+Asunción	Paraguay	America/Asuncion
+Athens	Greece	Europe/Athens
+Atikokan	Canada	America/Atikokan
+Atyrau	Kazakhstan	Asia/Atyrau
+Auckland	New Zealand	Pacific/Auckland
+Azores	Portugal	Atlantic/Azores
+Baghdad	Iraq	Asia/Baghdad
+Bahia	Brazil	America/Bahia
+Bahía Banderas	Mexico	America/Bahia_Banderas
+Bahrain	Bahrain	Asia/Bahrain
+Baku	Azerbaijan	Asia/Baku
+Bamako	Mali	Africa/Bamako
+Bangkok	Thailand	Asia/Bangkok
+Bangui	Central African Rep.	Africa/Bangui
+Banjul	Gambia	Africa/Banjul
+Barbados	Barbados	America/Barbados
+Barnaul	Russia	Asia/Barnaul
+Beirut	Lebanon	Asia/Beirut
+Belém	Brazil	America/Belem
+Belgrade	Serbia	Europe/Belgrade
+Belize	Belize	America/Belize
+Berlin	Germany	Europe/Berlin
+Beulah, North Dakota	US	America/North_Dakota/Beulah
+Bishkek	Kyrgyzstan	Asia/Bishkek
+Bissau	Guinea-Bissau	Africa/Bissau
+Blanc-Sablon	Canada	America/Blanc-Sablon
+Blantyre	Malawi	Africa/Blantyre
+Boa Vista	Brazil	America/Boa_Vista
+Bogotá	Colombia	America/Bogota
+Boise	US	America/Boise
+Bougainville	Papua New Guinea	Pacific/Bougainville
+Bratislava	Slovakia	Europe/Bratislava
+Brazzaville	Congo	Africa/Brazzaville
+Brisbane	Australia	Australia/Brisbane
+Broken Hill	Australia	Australia/Broken_Hill
+Brunei	Brunei	Asia/Brunei
+Brussels	Belgium	Europe/Brussels
+Bucharest	Romania	Europe/Bucharest
+Budapest	Hungary	Europe/Budapest
+Buenos Aires	Argentina	America/Argentina/Buenos_Aires
+Bujumbura	Burundi	Africa/Bujumbura
+Busingen	Germany	Europe/Busingen
+Cairo	Egypt	Africa/Cairo
+Cambridge Bay	Canada	America/Cambridge_Bay
+Campo Grande	Brazil	America/Campo_Grande
+Canary Islands	Spain	Atlantic/Canary
+Cancún	Mexico	America/Cancun
+Cape Verde	Cabo Verde	Atlantic/Cape_Verde
+Caracas	Venezuela	America/Caracas
+Casablanca	Morocco	Africa/Casablanca
+Casey	Antarctica	Antarctica/Casey
+Catamarca	Argentina	America/Argentina/Catamarca
+Cayenne	French Guiana	America/Cayenne
+Center, North Dakota	US	America/North_Dakota/Center
+Ceuta	Spain	Africa/Ceuta
+Chagos	British Indian Ocean Territory	Indian/Chagos
+Chatham Islands	New Zealand	Pacific/Chatham
+Chicago	US	America/Chicago
+Chihuahua	Mexico	America/Chihuahua
+Chișinău	Moldova	Europe/Chisinau
+Chita	Russia	Asia/Chita
+Christmas	Christmas Island	Indian/Christmas
+Chuuk	Micronesia	Pacific/Chuuk
+Ciudad Juárez	Mexico	America/Ciudad_Juarez
+Cocos	Cocos Islands	Indian/Cocos
+Colombo	Sri Lanka	Asia/Colombo
+Comoro	Comoros	Indian/Comoro
+Conakry	Guinea	Africa/Conakry
+Copenhagen	Denmark	Europe/Copenhagen
+Córdoba	Argentina	America/Argentina/Cordoba
+Costa Rica	Costa Rica	America/Costa_Rica
+Coyhaique	Chile	America/Coyhaique
+Creston	Canada	America/Creston
+Cuiabá	Brazil	America/Cuiaba
+Dakar	Senegal	Africa/Dakar
+Damascus	Syria	Asia/Damascus
+Danmarkshavn	Greenland	America/Danmarkshavn
+Dar es Salaam	Tanzania	Africa/Dar_es_Salaam
+Darwin	Australia	Australia/Darwin
+Davis	Antarctica	Antarctica/Davis
+Dawson	Canada	America/Dawson
+Dawson Creek	Canada	America/Dawson_Creek
+Denver	US	America/Denver
+Detroit	US	America/Detroit
+Dhaka	Bangladesh	Asia/Dhaka
+Dili	Timor-Leste	Asia/Dili
+Djibouti	Djibouti	Africa/Djibouti
+Dominica	Dominica	America/Dominica
+Douala	Cameroon	Africa/Douala
+Douglas	Isle of Man	Europe/Isle_of_Man
+Dubai	United Arab Emirates	Asia/Dubai
+Dublin	Ireland	Europe/Dublin
+Dumont d’Urville	Antarctica	Antarctica/DumontDUrville
+Dushanbe	Tajikistan	Asia/Dushanbe
+Easter Island	Chile	Pacific/Easter
+Edmonton	Canada	America/Edmonton
+Efate	Vanuatu	Pacific/Efate
+Eirunepé	Brazil	America/Eirunepe
+El Aaiún	Western Sahara	Africa/El_Aaiun
+El Salvador	El Salvador	America/El_Salvador
+Eucla	Australia	Australia/Eucla
+Fakaofo	Tokelau	Pacific/Fakaofo
+Famagusta	Cyprus	Asia/Famagusta
+Fiji	Fiji	Pacific/Fiji
+Fort Nelson	Canada	America/Fort_Nelson
+Fortaleza	Brazil	America/Fortaleza
+Freetown	Sierra Leone	Africa/Freetown
+Funafuti	Tuvalu	Pacific/Funafuti
+Gaborone	Botswana	Africa/Gaborone
+Galápagos	Ecuador	Pacific/Galapagos
+Gambier	French Polynesia	Pacific/Gambier
+Gaza	Palestine	Asia/Gaza
+George Town	Cayman Islands	America/Cayman
+Gibraltar	Gibraltar	Europe/Gibraltar
+Glace Bay	Canada	America/Glace_Bay
+Goose Bay	Canada	America/Goose_Bay
+Grand Turk	Turks and Caicos Is	America/Grand_Turk
+Grenada	Grenada	America/Grenada
+Guadalcanal	Solomon Islands	Pacific/Guadalcanal
+Guadeloupe	Guadeloupe	America/Guadeloupe
+Guam	Guam	Pacific/Guam
+Guatemala City	Guatemala	America/Guatemala
+Guayaquil	Ecuador	America/Guayaquil
+Gustavia	Saint Barthélemy	America/St_Barthelemy
+Guyana	Guyana	America/Guyana
+Halifax	Canada	America/Halifax
+Hamilton	Bermuda	Atlantic/Bermuda
+Harare	Zimbabwe	Africa/Harare
+Havana	Cuba	America/Havana
+Hebron	Palestine	Asia/Hebron
+Helsinki	Finland	Europe/Helsinki
+Hermosillo	Mexico	America/Hermosillo
+Ho Chi Minh City	Vietnam	Asia/Ho_Chi_Minh
+Hobart	Australia	Australia/Hobart
+Hong Kong	Hong Kong	Asia/Hong_Kong
+Honolulu	US	Pacific/Honolulu
+Hovd	Mongolia	Asia/Hovd
+Indianapolis	US	America/Indiana/Indianapolis
+Inuvik	Canada	America/Inuvik
+Iqaluit	Canada	America/Iqaluit
+Irkutsk	Russia	Asia/Irkutsk
+Istanbul	Türkiye	Europe/Istanbul
+Jakarta	Indonesia	Asia/Jakarta
+Jamaica	Jamaica	America/Jamaica
+Jayapura	Indonesia	Asia/Jayapura
+Jerusalem	Israel	Asia/Jerusalem
+Johannesburg	South Africa	Africa/Johannesburg
+Juba	South Sudan	Africa/Juba
+Jujuy	Argentina	America/Argentina/Jujuy
+Juneau	US	America/Juneau
+Kabul	Afghanistan	Asia/Kabul
+Kaliningrad	Russia	Europe/Kaliningrad
+Kamchatka	Russia	Asia/Kamchatka
+Kampala	Uganda	Africa/Kampala
+Kanton	Kiribati	Pacific/Kanton
+Karachi	Pakistan	Asia/Karachi
+Kathmandu	Nepal	Asia/Kathmandu
+Kerguelen	French Southern Territories	Indian/Kerguelen
+Khandyga	Russia	Asia/Khandyga
+Khartoum	Sudan	Africa/Khartoum
+Kigali	Rwanda	Africa/Kigali
+Kinshasa	DR Congo	Africa/Kinshasa
+Kiritimati	Kiribati	Pacific/Kiritimati
+Kirov	Russia	Europe/Kirov
+Knox, Indiana	US	America/Indiana/Knox
+Kolkata	India	Asia/Kolkata
+Kosrae	Micronesia	Pacific/Kosrae
+Kralendijk	Caribbean Netherlands	America/Kralendijk
+Krasnoyarsk	Russia	Asia/Krasnoyarsk
+Kuala Lumpur	Malaysia	Asia/Kuala_Lumpur
+Kuching	Malaysia	Asia/Kuching
+Kuwait City	Kuwait	Asia/Kuwait
+Kwajalein	Marshall Islands	Pacific/Kwajalein
+Kyiv	Ukraine	Europe/Kyiv
+La Paz	Bolivia	America/La_Paz
+La Rioja	Argentina	America/Argentina/La_Rioja
+Lagos	Nigeria	Africa/Lagos
+Libreville	Gabon	Africa/Libreville
+Lima	Peru	America/Lima
+Lindeman	Australia	Australia/Lindeman
+Lisbon	Portugal	Europe/Lisbon
+Ljubljana	Slovenia	Europe/Ljubljana
+Lomé	Togo	Africa/Lome
+London	UK	Europe/London
+Longyearbyen	Svalbard and Jan Mayen	Arctic/Longyearbyen
+Lord Howe	Australia	Australia/Lord_Howe
+Los Angeles	US	America/Los_Angeles
+Louisville	US	America/Kentucky/Louisville
+Lower Princes	Sint Maarten	America/Lower_Princes
+Luanda	Angola	Africa/Luanda
+Lubumbashi	DR Congo	Africa/Lubumbashi
+Lusaka	Zambia	Africa/Lusaka
+Luxembourg	Luxembourg	Europe/Luxembourg
+Macau	Macau	Asia/Macau
+Maceió	Brazil	America/Maceio
+Macquarie	Australia	Antarctica/Macquarie
+Madeira	Portugal	Atlantic/Madeira
+Madrid	Spain	Europe/Madrid
+Magadan	Russia	Asia/Magadan
+Mahe	Seychelles	Indian/Mahe
+Majuro	Marshall Islands	Pacific/Majuro
+Makassar	Indonesia	Asia/Makassar
+Malabo	Equatorial Guinea	Africa/Malabo
+Maldives	Maldives	Indian/Maldives
+Malta	Malta	Europe/Malta
+Managua	Nicaragua	America/Managua
+Manaus	Brazil	America/Manaus
+Manila	Philippines	Asia/Manila
+Maputo	Mozambique	Africa/Maputo
+Marengo, Indiana	US	America/Indiana/Marengo
+Mariehamn	Åland	Europe/Mariehamn
+Marigot	Saint Martin	America/Marigot
+Marquesas	French Polynesia	Pacific/Marquesas
+Martinique	Martinique	America/Martinique
+Maseru	Lesotho	Africa/Maseru
+Matamoros	Mexico	America/Matamoros
+Mauritius	Mauritius	Indian/Mauritius
+Mawson	Antarctica	Antarctica/Mawson
+Mayotte	Mayotte	Indian/Mayotte
+Mazatlán	Mexico	America/Mazatlan
+Mbabane	Eswatini	Africa/Mbabane
+McMurdo	Antarctica	Antarctica/McMurdo
+Melbourne	Australia	Australia/Melbourne
+Mendoza	Argentina	America/Argentina/Mendoza
+Menominee	US	America/Menominee
+Mérida	Mexico	America/Merida
+Metlakatla	US	America/Metlakatla
+Mexico City	Mexico	America/Mexico_City
+Midway	US Pacific islands	Pacific/Midway
+Minsk	Belarus	Europe/Minsk
+Miquelon	Saint Pierre and Miquelon	America/Miquelon
+Mogadishu	Somalia	Africa/Mogadishu
+Monaco	Monaco	Europe/Monaco
+Moncton	Canada	America/Moncton
+Monrovia	Liberia	Africa/Monrovia
+Monterrey	Mexico	America/Monterrey
+Montevideo	Uruguay	America/Montevideo
+Monticello, Kentucky	US	America/Kentucky/Monticello
+Montserrat	Montserrat	America/Montserrat
+Moscow	Russia	Europe/Moscow
+Muscat	Oman	Asia/Muscat
+Nairobi	Kenya	Africa/Nairobi
+Nassau	Bahamas	America/Nassau
+Nauru	Nauru	Pacific/Nauru
+New Salem, North Dakota	US	America/North_Dakota/New_Salem
+New York	US	America/New_York
+Niamey	Niger	Africa/Niamey
+Nicosia	Cyprus	Asia/Nicosia
+Niue	Niue	Pacific/Niue
+Nome	US	America/Nome
+Norfolk	Norfolk Island	Pacific/Norfolk
+Noronha	Brazil	America/Noronha
+Nouakchott	Mauritania	Africa/Nouakchott
+Nouméa	New Caledonia	Pacific/Noumea
+Novokuznetsk	Russia	Asia/Novokuznetsk
+Novosibirsk	Russia	Asia/Novosibirsk
+Nuuk	Greenland	America/Nuuk
+N’Djamena	Chad	Africa/Ndjamena
+Ojinaga	Mexico	America/Ojinaga
+Omsk	Russia	Asia/Omsk
+Oral	Kazakhstan	Asia/Oral
+Oslo	Norway	Europe/Oslo
+Ouagadougou	Burkina Faso	Africa/Ouagadougou
+Pago Pago	American Samoa	Pacific/Pago_Pago
+Palau	Palau	Pacific/Palau
+Palmer	Antarctica	Antarctica/Palmer
+Panama City	Panama	America/Panama
+Paramaribo	Suriname	America/Paramaribo
+Paris	France	Europe/Paris
+Perth	Australia	Australia/Perth
+Petersburg, Indiana	US	America/Indiana/Petersburg
+Phnom Penh	Cambodia	Asia/Phnom_Penh
+Phoenix	US	America/Phoenix
+Pitcairn	Pitcairn	Pacific/Pitcairn
+Podgorica	Montenegro	Europe/Podgorica
+Pohnpei	Micronesia	Pacific/Pohnpei
+Pontianak	Indonesia	Asia/Pontianak
+Port Moresby	Papua New Guinea	Pacific/Port_Moresby
+Port of Spain	Trinidad and Tobago	America/Port_of_Spain
+Port-au-Prince	Haiti	America/Port-au-Prince
+Porto Velho	Brazil	America/Porto_Velho
+Porto-Novo	Benin	Africa/Porto-Novo
+Prague	Czechia	Europe/Prague
+Puerto Rico	Puerto Rico	America/Puerto_Rico
+Punta Arenas	Chile	America/Punta_Arenas
+Pyongyang	North Korea	Asia/Pyongyang
+Qatar	Qatar	Asia/Qatar
+Qostanay	Kazakhstan	Asia/Qostanay
+Qyzylorda	Kazakhstan	Asia/Qyzylorda
+Rankin Inlet	Canada	America/Rankin_Inlet
+Rarotonga	Cook Islands	Pacific/Rarotonga
+Recife	Brazil	America/Recife
+Regina	Canada	America/Regina
+Resolute	Canada	America/Resolute
+Reykjavik	Iceland	Atlantic/Reykjavik
+Riga	Latvia	Europe/Riga
+Rio Branco	Brazil	America/Rio_Branco
+Río Gallegos	Argentina	America/Argentina/Rio_Gallegos
+Riyadh	Saudi Arabia	Asia/Riyadh
+Rome	Italy	Europe/Rome
+Rothera	Antarctica	Antarctica/Rothera
+Saint Helier	Jersey	Europe/Jersey
+Saint Peter Port	Guernsey	Europe/Guernsey
+Saint-Denis	Réunion	Indian/Reunion
+Saipan	Northern Mariana Islands	Pacific/Saipan
+Sakhalin	Russia	Asia/Sakhalin
+Salta	Argentina	America/Argentina/Salta
+Samara	Russia	Europe/Samara
+Samarkand	Uzbekistan	Asia/Samarkand
+San Juan	Argentina	America/Argentina/San_Juan
+San Luis	Argentina	America/Argentina/San_Luis
+San Marino	San Marino	Europe/San_Marino
+Santarém	Brazil	America/Santarem
+Santiago	Chile	America/Santiago
+Santo Domingo	Dominican Republic	America/Santo_Domingo
+São Paulo	Brazil	America/Sao_Paulo
+São Tomé	São Tomé and Príncipe	Africa/Sao_Tome
+Sarajevo	Bosnia and Herzegovina	Europe/Sarajevo
+Saratov	Russia	Europe/Saratov
+Scoresbysund	Greenland	America/Scoresbysund
+Seoul	South Korea	Asia/Seoul
+Shanghai	China	Asia/Shanghai
+Simferopol	Ukraine	Europe/Simferopol
+Singapore	Singapore	Asia/Singapore
+Sitka	US	America/Sitka
+Skopje	North Macedonia	Europe/Skopje
+Sofia	Bulgaria	Europe/Sofia
+South Georgia	South Georgia	Atlantic/South_Georgia
+Srednekolymsk	Russia	Asia/Srednekolymsk
+St Helena	Saint Helena	Atlantic/St_Helena
+St John’s	Canada	America/St_Johns
+St Kitts	Saint Kitts and Nevis	America/St_Kitts
+St Lucia	Saint Lucia	America/St_Lucia
+St Thomas	US Virgin Islands	America/St_Thomas
+St Vincent	Saint Vincent	America/St_Vincent
+Stanley	Falkland Islands	Atlantic/Stanley
+Stockholm	Sweden	Europe/Stockholm
+Swift Current	Canada	America/Swift_Current
+Sydney	Australia	Australia/Sydney
+Syowa	Antarctica	Antarctica/Syowa
+Tahiti	French Polynesia	Pacific/Tahiti
+Taipei	Taiwan	Asia/Taipei
+Tallinn	Estonia	Europe/Tallinn
+Tarawa	Kiribati	Pacific/Tarawa
+Tashkent	Uzbekistan	Asia/Tashkent
+Tbilisi	Georgia	Asia/Tbilisi
+Tegucigalpa	Honduras	America/Tegucigalpa
+Tehran	Iran	Asia/Tehran
+Tell City, Indiana	US	America/Indiana/Tell_City
+Thimphu	Bhutan	Asia/Thimphu
+Thule	Greenland	America/Thule
+Tijuana	Mexico	America/Tijuana
+Tirane	Albania	Europe/Tirane
+Tokyo	Japan	Asia/Tokyo
+Tomsk	Russia	Asia/Tomsk
+Tongatapu	Tonga	Pacific/Tongatapu
+Toronto	Canada	America/Toronto
+Tórshavn	Faroe Islands	Atlantic/Faroe
+Tortola	British Virgin Islands	America/Tortola
+Tripoli	Libya	Africa/Tripoli
+Troll	Antarctica	Antarctica/Troll
+Tucumán	Argentina	America/Argentina/Tucuman
+Tunis	Tunisia	Africa/Tunis
+Ulaanbaatar	Mongolia	Asia/Ulaanbaatar
+Ulyanovsk	Russia	Europe/Ulyanovsk
+Ürümqi	China	Asia/Urumqi
+Ushuaia	Argentina	America/Argentina/Ushuaia
+Ust-Nera	Russia	Asia/Ust-Nera
+Vaduz	Liechtenstein	Europe/Vaduz
+Vancouver	Canada	America/Vancouver
+Vatican	Vatican City	Europe/Vatican
+Vevay, Indiana	US	America/Indiana/Vevay
+Vienna	Austria	Europe/Vienna
+Vientiane	Laos	Asia/Vientiane
+Vilnius	Lithuania	Europe/Vilnius
+Vincennes, Indiana	US	America/Indiana/Vincennes
+Vladivostok	Russia	Asia/Vladivostok
+Volgograd	Russia	Europe/Volgograd
+Vostok	Antarctica	Antarctica/Vostok
+Wake	US Pacific islands	Pacific/Wake
+Wallis	Wallis and Futuna	Pacific/Wallis
+Warsaw	Poland	Europe/Warsaw
+Whitehorse	Canada	America/Whitehorse
+Willemstad	Curaçao	America/Curacao
+Winamac, Indiana	US	America/Indiana/Winamac
+Windhoek	Namibia	Africa/Windhoek
+Winnipeg	Canada	America/Winnipeg
+Yakutat	US	America/Yakutat
+Yakutsk	Russia	Asia/Yakutsk
+Yangon	Myanmar	Asia/Yangon
+Yekaterinburg	Russia	Asia/Yekaterinburg
+Yerevan	Armenia	Asia/Yerevan
+Zagreb	Croatia	Europe/Zagreb
+Zurich	Switzerland	Europe/Zurich
+Aarhus	Denmark	Europe/Copenhagen
+Abu Dhabi	United Arab Emirates	Asia/Dubai
+Abuja	Nigeria	Africa/Lagos
+Ahmedabad	India	Asia/Kolkata
+Albuquerque	US	America/Denver
+Alexandria	Egypt	Africa/Cairo
+Ankara	Türkiye	Europe/Istanbul
+Antwerp	Belgium	Europe/Brussels
+Astana	Kazakhstan	Asia/Almaty
+Atlanta	US	America/New_York
+Austin	US	America/Chicago
+Bali	Indonesia	Asia/Makassar
+Barcelona	Spain	Europe/Madrid
+Basel	Switzerland	Europe/Zurich
+Beijing	China	Asia/Shanghai
+Belfast	UK	Europe/London
+Belo Horizonte	Brazil	America/Sao_Paulo
+Bengaluru	India	Asia/Kolkata
+Bergen	Norway	Europe/Oslo
+Bern	Switzerland	Europe/Zurich
+Birmingham	UK	Europe/London
+Boston	US	America/New_York
+Brasília	Brazil	America/Sao_Paulo
+Busan	South Korea	Asia/Seoul
+Cairns	Australia	Australia/Brisbane
+Calgary	Canada	America/Edmonton
+Cali	Colombia	America/Bogota
+Canberra	Australia	Australia/Sydney
+Cape Town	South Africa	Africa/Johannesburg
+Cardiff	UK	Europe/London
+Cebu	Philippines	Asia/Manila
+Charlotte	US	America/New_York
+Chengdu	China	Asia/Shanghai
+Chennai	India	Asia/Kolkata
+Chiang Mai	Thailand	Asia/Bangkok
+Chittagong	Bangladesh	Asia/Dhaka
+Chongqing	China	Asia/Shanghai
+Christchurch	New Zealand	Pacific/Auckland
+Cleveland	US	America/New_York
+Cologne	Germany	Europe/Berlin
+Cork	Ireland	Europe/Dublin
+Cusco	Peru	America/Lima
+Da Nang	Vietnam	Asia/Ho_Chi_Minh
+Dallas	US	America/Chicago
+Delhi	India	Asia/Kolkata
+Doha	Qatar	Asia/Qatar
+Durban	South Africa	Africa/Johannesburg
+Edinburgh	UK	Europe/London
+Florence	Italy	Europe/Rome
+Frankfurt	Germany	Europe/Berlin
+Fukuoka	Japan	Asia/Tokyo
+Geneva	Switzerland	Europe/Zurich
+Glasgow	UK	Europe/London
+Gold Coast	Australia	Australia/Brisbane
+Gothenburg	Sweden	Europe/Stockholm
+Guadalajara	Mexico	America/Mexico_City
+Guangzhou	China	Asia/Shanghai
+Hamburg	Germany	Europe/Berlin
+Hangzhou	China	Asia/Shanghai
+Hanoi	Vietnam	Asia/Bangkok
+Houston	US	America/Chicago
+Hyderabad	India	Asia/Kolkata
+Islamabad	Pakistan	Asia/Karachi
+Jaipur	India	Asia/Kolkata
+Jeddah	Saudi Arabia	Asia/Riyadh
+Kandy	Sri Lanka	Asia/Colombo
+Kansas City	US	America/Chicago
+Kochi	India	Asia/Kolkata
+Kraków	Poland	Europe/Warsaw
+Kyoto	Japan	Asia/Tokyo
+Lahore	Pakistan	Asia/Karachi
+Las Vegas	US	America/Los_Angeles
+Lviv	Ukraine	Europe/Kyiv
+Lyon	France	Europe/Paris
+Manchester	UK	Europe/London
+Marrakesh	Morocco	Africa/Casablanca
+Marseille	France	Europe/Paris
+Mecca	Saudi Arabia	Asia/Riyadh
+Medellín	Colombia	America/Bogota
+Miami	US	America/New_York
+Milan	Italy	Europe/Rome
+Minneapolis	US	America/Chicago
+Mombasa	Kenya	Africa/Nairobi
+Montreal	Canada	America/Toronto
+Mumbai	India	Asia/Kolkata
+Munich	Germany	Europe/Berlin
+Nagoya	Japan	Asia/Tokyo
+Naples	Italy	Europe/Rome
+Nashville	US	America/Chicago
+New Orleans	US	America/Chicago
+Nice	France	Europe/Paris
+Orlando	US	America/New_York
+Osaka	Japan	Asia/Tokyo
+Ottawa	Canada	America/Toronto
+Philadelphia	US	America/New_York
+Pittsburgh	US	America/New_York
+Portland	US	America/Los_Angeles
+Porto	Portugal	Europe/Lisbon
+Pretoria	South Africa	Africa/Johannesburg
+Puebla	Mexico	America/Mexico_City
+Pune	India	Asia/Kolkata
+Quebec City	Canada	America/Toronto
+Quito	Ecuador	America/Guayaquil
+Rabat	Morocco	Africa/Casablanca
+Rio de Janeiro	Brazil	America/Sao_Paulo
+Rotterdam	Netherlands	Europe/Amsterdam
+Sacramento	US	America/Los_Angeles
+Saint Petersburg	Russia	Europe/Moscow
+Salt Lake City	US	America/Denver
+Salvador	Brazil	America/Bahia
+San Antonio	US	America/Chicago
+San Diego	US	America/Los_Angeles
+San Francisco	US	America/Los_Angeles
+San Jose	US	America/Los_Angeles
+Sapporo	Japan	Asia/Tokyo
+Seattle	US	America/Los_Angeles
+Seville	Spain	Europe/Madrid
+Shenzhen	China	Asia/Shanghai
+St Louis	US	America/Chicago
+Stuttgart	Germany	Europe/Berlin
+Surabaya	Indonesia	Asia/Jakarta
+Tel Aviv	Israel	Asia/Jerusalem
+The Hague	Netherlands	Europe/Amsterdam
+Turin	Italy	Europe/Rome
+Valencia	Spain	Europe/Madrid
+Valparaíso	Chile	America/Santiago
+Venice	Italy	Europe/Rome
+Washington DC	US	America/New_York
+Wellington	New Zealand	Pacific/Auckland
+Wuhan	China	Asia/Shanghai

@@ -23,7 +23,9 @@ use super::repeat_sheet::{Heard, RepeatSheet};
 use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler};
+use super::zone_sheet::{self, ZoneSheet};
 use crate::kit::civil::{self, days_to_ymd, ymd_to_days};
+use crate::kit::zones;
 use crate::strings::{Locale, calendar as words, fill, home as home_words, shared};
 use centraid_vault::alerts::longest_first;
 use centraid_vault::lookups::ListColor;
@@ -4088,64 +4090,12 @@ fn travel_options(selected: &str) -> Vec<wire::RoomOption> {
     options
 }
 
-/// The zones the Time zone row offers: the event's, the phone's, then a short world list.
-const ZONES: &[&str] = &[
-    "Pacific/Honolulu",
-    "America/Los_Angeles",
-    "America/Denver",
-    "America/Chicago",
-    "America/New_York",
-    "America/Sao_Paulo",
-    "Etc/UTC",
-    "Europe/London",
-    "Europe/Paris",
-    "Europe/Berlin",
-    "Africa/Johannesburg",
-    "Asia/Dubai",
-    "Asia/Kolkata",
-    "Asia/Singapore",
-    "Asia/Tokyo",
-    "Australia/Sydney",
-    "Pacific/Auckland",
-];
-
-fn zone_options(selected: &str, phone: Option<&str>) -> Vec<wire::RoomOption> {
-    let mut names: Vec<&str> = Vec::new();
-    for name in [Some(selected), phone]
-        .into_iter()
-        .flatten()
-        .chain(ZONES.iter().copied())
-    {
-        if !name.is_empty() && !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    names
-        .into_iter()
-        .map(|name| blocks::option(name, &zone_label(name), name == selected))
-        .collect()
-}
-
-/// "Asia/Kolkata" as "Kolkata, Asia"; "Etc/UTC" as "UTC".
-fn zone_label(name: &str) -> String {
-    let mut parts = name.split('/');
-    let region = parts.next().unwrap_or(name);
-    let city = zone_city(name);
-    if region == "Etc" || !name.contains('/') {
-        city
-    } else {
-        format!("{city}, {region}")
-    }
-}
-
-fn zone_city(name: &str) -> String {
-    name.rsplit('/').next().unwrap_or(name).replace('_', " ")
-}
-
 struct EventClock<'a> {
     all_day: bool,
     floating: bool,
     zone: Option<&'a str>,
+    /// The city the zone was chosen by, else its own.
+    city: Option<&'a str>,
     original_start: Option<&'a str>,
     can_clear_end: bool,
 }
@@ -4202,7 +4152,7 @@ fn time_fields(
     let other = clock
         .zone
         .filter(|name| !all_day && !name.is_empty() && Some(key(name)) != local)
-        .map(zone_city);
+        .map(|name| clock.city.map_or_else(|| zones::city(name), str::to_owned));
     let mut row = |name: &str, label: String, error: Option<&str>| {
         let value = b.ui.fields.value(name).unwrap_or("");
         let (label, when) = if let Some(city) = other.as_deref() {
@@ -4296,6 +4246,8 @@ struct EventForm {
     /// What new events start with, read once when a new event's form opens.
     new_alerts: NewAlerts,
     alert_sheet: Option<AlertSheet>,
+    zone_sheet: Option<ZoneSheet>,
+    zone_city: Option<&'static str>,
     busy: bool,
     travel: String,
     zone: String,
@@ -4757,6 +4709,7 @@ impl OccurrenceTimeForm {
             all_day: self.all_day,
             floating: self.timing == "floating",
             zone: self.zone.as_deref().filter(|_| self.timing != "floating"),
+            city: None,
             original_start: self
                 .original_instants
                 .as_ref()
@@ -5260,6 +5213,8 @@ impl EventForm {
             alerts: Vec::new(),
             new_alerts: NewAlerts::default(),
             alert_sheet: None,
+            zone_sheet: None,
+            zone_city: None,
             busy: true,
             travel: "none".to_owned(),
             zone: String::new(),
@@ -5425,6 +5380,7 @@ impl EventForm {
             all_day: self.all_day,
             floating: self.original_timing.as_deref() == Some("floating"),
             zone,
+            city: self.zone_city,
             original_start: self
                 .initial_start
                 .as_deref()
@@ -5549,6 +5505,10 @@ impl RoomScreen for EventForm {
             let day = b.ui.fields.value("starts").unwrap_or("").get(..10);
             let day = day.map_or_else(|| b.door.today(), str::to_owned);
             return sheet.room(b, &self.key(), &day);
+        }
+        let key = self.key();
+        if let Some(sheet) = &mut self.zone_sheet {
+            return sheet.room(b, &key);
         }
         let calendars = match b.all(&reads::CALENDARS, &Args::new()) {
             Ok(calendars) => calendars,
@@ -6043,13 +6003,16 @@ impl RoomScreen for EventForm {
             );
             if self.wall_zone().is_some() {
                 fields.push(
-                    form::choice(
+                    form::item_pick(
                         &mut b.sel,
                         "zone",
                         &words::field_zone(EN),
-                        wire::RoomChoiceStyle::Menu,
-                        zone_options(&self.zone, b.door.time_zone().as_ref().map(|z| z.name())),
+                        &self
+                            .zone_city
+                            .map_or_else(|| zones::city(&self.zone), str::to_owned),
+                        "",
                     )
+                    .value_at_end()
                     .build(),
                 );
             }
@@ -6233,6 +6196,14 @@ impl RoomScreen for EventForm {
                 }
             };
         }
+        if let Some(heard) = ZoneSheet::on(&mut self.zone_sheet, e, tag, input) {
+            if let zone_sheet::Heard::Chosen(zone, city) = heard {
+                self.zone = zone;
+                self.zone_city = Some(city);
+                self.save_draft(e);
+            }
+            return Outcome::default();
+        }
         if self.recurring_edit && matches!(tag, "all_day" | "starts" | "ends") {
             return Outcome::refuse(&words::recurring_time_edit_blocked(EN));
         }
@@ -6300,14 +6271,14 @@ impl RoomScreen for EventForm {
                 ));
                 Outcome::default()
             }
-            "travel" | "zone" => {
+            "zone" => {
+                let starts = e.ui.fields.value("starts").unwrap_or("").to_owned();
+                let at = self.clock().start(e.door, &starts);
+                zone_sheet::show(&mut self.zone_sheet, e, &self.zone, at.as_deref())
+            }
+            "travel" => {
                 if let Input::Option(opt) = input {
-                    let slot = if tag == "travel" {
-                        &mut self.travel
-                    } else {
-                        &mut self.zone
-                    };
-                    opt.clone_into(slot);
+                    opt.clone_into(&mut self.travel);
                 }
                 self.save_draft(e);
                 Outcome::default()

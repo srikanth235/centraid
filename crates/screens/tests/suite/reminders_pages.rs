@@ -1342,12 +1342,12 @@ fn the_due_fact_and_picker_use_the_same_day_when_travelling() {
     let fact = task_fact(&detail, "Due");
     let moment = fact.moment.as_ref().expect("day picker");
     assert_eq!(moment.value, "2027-01-02T23:30");
-    assert_eq!(fact.value, "2 Jan 2027 · 23:30 · America/New_York");
+    assert_eq!(fact.value, "2 Jan 2027 · 23:30 · New York");
     assert_eq!(moment.display, fact.value);
     let saved = choose_due(&h, &detail, 1, "2027-01-03");
     assert_eq!(
         task_fact(&saved, "Due").value,
-        "3 Jan 2027 · 23:30 · America/New_York"
+        "3 Jan 2027 · 23:30 · New York"
     );
     let undone = last(send(&h, &saved, tap("status/undo")));
     assert_eq!(task_fact(&undone, "Due").value, fact.value);
@@ -1372,7 +1372,7 @@ fn a_cross_zone_due_later_today_is_not_labeled_yesterday() {
         }),
     ));
     let fact = task_fact(&detail, "Due");
-    assert_eq!(fact.value, "26 Nov 2026 · 23:30 · America/New_York");
+    assert_eq!(fact.value, "26 Nov 2026 · 23:30 · New York");
     assert_ne!(fact.tone, wire::RoomTone::Alert as i32);
 }
 
