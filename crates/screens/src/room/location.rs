@@ -17,6 +17,7 @@ const EN: Locale = Locale::En;
 pub(crate) const ACCESS: &str = "location.access";
 const CONNECTION: &str = "settings/location";
 const SAVED: &str = "location/saved/";
+const SAVED_SHEET: &str = "location/sheet/";
 const CHECK: &str = "location:check:";
 const CAPTURE: &str = "location:capture:";
 const MAX_AGE_MS: i64 = 60_000;
@@ -25,11 +26,15 @@ pub(super) fn registry() -> Registry {
     Registry::new()
         .exact(CONNECTION, || Box::<Connection>::default())
         .with(Box::new(|key| {
-            let id = key.strip_prefix(SAVED)?;
+            let (id, presentation) = match key.strip_prefix(SAVED_SHEET) {
+                Some(id) => (id, wire::RoomKind::Sheet),
+                None => (key.strip_prefix(SAVED)?, wire::RoomKind::PushedPage),
+            };
             centraid_vault::id::try_parse_id_bytes(id)?;
             Some(Box::new(Saved {
                 id: id.to_owned(),
                 removing: false,
+                presentation,
             }))
         }))
 }
@@ -365,14 +370,24 @@ pub(super) fn page(id: &str) -> Handler {
     Handler::Open(format!("{SAVED}{id}"))
 }
 
+pub(super) fn sheet(id: &str) -> Handler {
+    Handler::Open(format!("{SAVED_SHEET}{id}"))
+}
+
 struct Saved {
     id: String,
+    presentation: wire::RoomKind,
     removing: bool,
 }
 
 impl RoomScreen for Saved {
     fn key(&self) -> String {
-        format!("{SAVED}{}", self.id)
+        let prefix = if self.presentation == wire::RoomKind::Sheet {
+            SAVED_SHEET
+        } else {
+            SAVED
+        };
+        format!("{prefix}{}", self.id)
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -396,7 +411,7 @@ impl RoomScreen for Saved {
                 .ready(vec![confirm])
                 .build();
         }
-        let frame = room(wire::RoomKind::PushedPage, &self.key())
+        let frame = room(self.presentation, &self.key())
             .title(&words::location_saved(EN))
             .back_from(b, &shared::back(EN));
         let Some(place) = read(b, &self.id) else {

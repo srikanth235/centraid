@@ -314,6 +314,46 @@ fn the_interaction_not_the_contact_gets_a_place_and_undo_still_works() {
     assert!(places(&handle, &recent[0].id).is_empty());
 }
 
+#[test]
+fn checking_a_call_location_and_going_back_preserves_the_open_note_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "location-call-draft");
+    connect(&handle, FollowGrant::Granted);
+    let person = command(&handle, "person.add", json!({"title":"Sage Vale"}), "sage")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let key = read(
+        &handle,
+        &people::LABELS,
+        &Args::new().text("kind", "touch_kind"),
+    )
+    .into_iter()
+    .find(|k| k.title == "Call")
+    .unwrap()
+    .id;
+    open(&handle, &format!("person/{person}"));
+    let sheet = push(&handle, &format!("person/{person}/touch-kind"));
+    let saved = send(&handle, &sheet, tap(&format!("kind/{key}")));
+    after_save(&handle, &sheet, &saved);
+    let touch = &read(&handle, &people::RECENT_TOUCHES, &Args::new())[0].id;
+    let page = open(&handle, &format!("person/{person}"));
+    let row = tap(&format!("with/{touch}"));
+    let form = last(send(&handle, &page, row.clone()));
+    let draft = last(send(
+        &handle,
+        &form,
+        super::promise_support::text_change("field/note", 1, "Keep my draft"),
+    ));
+    let location = last(send(&handle, &draft, tap("touch/location")));
+    assert!(rendered(&location).contains("38.72°, -9.14°"));
+    let returned = last(send(&handle, &location, tap("back")));
+    assert_eq!(returned.instance, form.instance);
+    assert!(rendered(&returned).contains("Keep my draft"));
+    let page = last(send(&handle, &returned, tap("form/save")));
+    assert!(rendered(&last(send(&handle, &page, row))).contains("Keep my draft"));
+}
+
 fn pick(
     handle: &Handle,
     page: &wire::RoomShown,

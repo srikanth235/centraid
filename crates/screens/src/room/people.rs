@@ -2948,7 +2948,7 @@ impl RoomScreen for TouchForm {
                 &mut b.sel,
                 "touch/location",
                 &label,
-                super::location::page(&self.id),
+                super::location::sheet(&self.id),
             )
             .chevron();
             content.push(
