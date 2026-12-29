@@ -28,6 +28,24 @@ fn setup(world: &World, id: &str, rev: i64) {
 }
 
 #[test]
+fn fees_and_interest_remain_separate_choices_in_a_new_vault() {
+    let world = World::new("money-interest-choices");
+    let categories = world
+        .reader()
+        .run(&centraid_domain::apps::money::CATEGORIES, &Args::new())
+        .unwrap()
+        .rows;
+    for id in ["category:fees", centraid_vault::commands::loan::INTEREST] {
+        assert!(categories.iter().any(|row| row.id == id));
+        assert!(
+            !categories
+                .iter()
+                .any(|row| row.parent_id.as_deref() == Some(id))
+        );
+    }
+}
+
+#[test]
 fn one_indexed_read_supports_the_loan_and_extra_payment_preview_at_year_three() {
     let world = World::new("money-loan-forecast");
     world.seed_year3();

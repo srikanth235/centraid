@@ -2072,7 +2072,7 @@ INSERT INTO entity (id, kind, title, parent_id, parent_kind, created_at, updated
       (X'8f6943e33e238fe1a62abcffd62767dd', 'category', 'Health care', X'f8f461af66818f69a589dafb3b11d89e'),
       (X'03100282b4dc833895f3c34d7878af22', 'category', 'Subscriptions', X'a6309cf02aed818ead7789c584a33bc5'),
       (X'b67ce73dba1183bdbd8ec37a57d7ac76', 'category', 'Entertainment and travel', X'a6309cf02aed818ead7789c584a33bc5'),
-      (X'fcfd3c9d7a5a8d09a855558035ce9acb', 'category', 'Interest', X'c80d77305ac58613a8e085033b82c8af'),
+      (X'fcfd3c9d7a5a8d09a855558035ce9acb', 'category', 'Interest', NULL),
       (X'582f32d1948d86c69031257bc3e4d2b0', 'workout_kind', 'Run', NULL),
       (X'2230246d20df882ab550f6bc058bf9fd', 'workout_kind', 'Walk', NULL),
       (X'21814a05693187e883de71157a826508', 'workout_kind', 'Cycle', NULL),

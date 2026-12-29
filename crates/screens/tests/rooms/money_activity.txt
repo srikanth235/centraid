@@ -43,6 +43,7 @@ room app_place key="money"
         section "No group"
           item "Fees and taxes" #filter/category/category:fees
           item "Groceries" #filter/category/01900000-0000-7000-8000-000000000201
+          item "Interest" #filter/category/category:fees.interest
   band home=#band/home search=#band/search more=#band/more
     tab "Activity" sym="ListDots" selected #tab/activity
     tab "Spending" sym="Pie" #tab/spending
