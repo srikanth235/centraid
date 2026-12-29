@@ -2610,6 +2610,7 @@ impl RoomScreen for CashflowRoom {
                         x_label: label.clone(),
                         y_label: format!("{word} · {shown}"),
                         a11y_label: format!("{label} {word}: {shown}"),
+                        running: false,
                     });
                 }
             }

@@ -1780,6 +1780,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                             ("x", q(&point.x_label)),
                             ("y", q(&point.y_label)),
                             ("a11y", q(&point.a11y_label)),
+                            ("running", flag(point.running)),
                         ],
                     );
                 }

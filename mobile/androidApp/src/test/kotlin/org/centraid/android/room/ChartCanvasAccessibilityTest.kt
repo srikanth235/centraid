@@ -53,6 +53,13 @@ class ChartCanvasAccessibilityTest {
     }
 
     @Test
+    fun aBarStillRunningIsLighterThanAFinishedOne() {
+        val running = barStrength(running = true, faded = false)
+        assertTrue(running < barStrength(running = false, faded = false))
+        assertTrue(running > barStrength(running = true, faded = true))
+    }
+
+    @Test
     fun chartActionsMoveBetweenPointsAndAnnounceMonthSeriesAndAmount() {
         val chart = RoomChart(
             selector_id = "cashflow-chart",

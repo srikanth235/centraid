@@ -2313,6 +2313,8 @@ message RoomChartPoint {
   string x_label = 6;
   string y_label = 7;
   string a11y_label = 8;
+  // The period is still running, so its bar is drawn lighter than a finished one. `a11y_label` says so.
+  bool running = 9;
 }
 
 message RoomChartSeries {

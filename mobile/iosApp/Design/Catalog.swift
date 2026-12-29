@@ -167,6 +167,9 @@ public enum CentraidCatalog {
         "Bookmark": [
             CentraidIconPath(d: "M6 4h12v17l-6-3-6 3z", filled: false, evenOdd: false),
         ],
+        "Bowl": [
+            CentraidIconPath(d: "M3 11h18a9 9 0 0 1-18 0zM8 21h8M9 4c-1.5 1.5 1.5 2.5 0 4M14 4c-1.5 1.5 1.5 2.5 0 4", filled: false, evenOdd: false),
+        ],
         "Braces": [
             CentraidIconPath(d: "M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1", filled: false, evenOdd: false),
             CentraidIconPath(d: "M16 3h1a2 2 0 0 1 2 2v5a2 2 0 0 0 2 2 2 2 0 0 0-2 2v5a2 2 0 0 1-2 2h-1", filled: false, evenOdd: false),
@@ -367,6 +370,9 @@ public enum CentraidCatalog {
         "GitBranch": [
             CentraidIconPath(d: "M6 3v12a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V9", filled: false, evenOdd: false),
             CentraidIconPath(d: "M6 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", filled: false, evenOdd: false),
+        ],
+        "Glass": [
+            CentraidIconPath(d: "M6 4h12l-1.5 16h-9zM6.7 10h10.6", filled: false, evenOdd: false),
         ],
         "Globe": [
             CentraidIconPath(d: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z", filled: false, evenOdd: false),

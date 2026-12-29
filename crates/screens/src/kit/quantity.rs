@@ -14,7 +14,7 @@
 //! | `Pace` | seconds per kilometre | `6:00 /km` | `9:39 /mi` |
 //! | `Energy` | kilocalories | `412 kcal` | the same |
 //! | `Temperature` | degrees Celsius | `36.6 °C` | `97.9 °F` |
-//! | `Volume` | millilitres | `250 ml`, `1.5 L` | `8.5 fl oz` |
+//! | `Volume` | millilitres | `250 ml`, `1.25 L` | `8.5 fl oz` |
 //! | `Bytes` | bytes | `1.4 MB` | the same (bytes ignore the switch) |
 //! | `BytesFloor` | bytes | `340 MB`, `4.9 GB` (the same phrase, rounded down) | the same |
 //! | `Duration` | seconds | `7 h 12 min` | the same |
@@ -192,8 +192,10 @@ impl Quantity {
                 (tenths(v * 9.0 / 5.0 + 32.0), words::unit_fahrenheit(locale))
             }
             Unit::Temperature => (tenths(v), words::unit_celsius(locale)),
-            Unit::Volume if imperial => (tenths(v / ML_PER_FL_OZ), words::unit_fl_oz(locale)),
-            Unit::Volume if v.abs() >= ML_PER_L => (tenths(v / ML_PER_L), words::unit_l(locale)),
+            Unit::Volume if imperial => {
+                (trimmed(tenths(v / ML_PER_FL_OZ)), words::unit_fl_oz(locale))
+            }
+            Unit::Volume if v.abs() >= ML_PER_L => (litres(v), words::unit_l(locale)),
             Unit::Volume => (grouped(round(v)), words::unit_ml(locale)),
             Unit::Bytes | Unit::BytesFloor => {
                 let said = self.byte_phrase();
@@ -269,6 +271,21 @@ pub(crate) fn tenths(value: f64) -> String {
         format!("−{text}")
     } else {
         text
+    }
+}
+
+fn trimmed(text: String) -> String {
+    text.strip_suffix(".0").map_or(text.clone(), str::to_owned)
+}
+
+fn litres(ml: f64) -> String {
+    let hundredths = round(ml.abs() / 10.0);
+    let text = format!("{}.{:02}", grouped(hundredths / 100), hundredths % 100);
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if ml < 0.0 {
+        format!("−{text}")
+    } else {
+        text.to_owned()
     }
 }
 

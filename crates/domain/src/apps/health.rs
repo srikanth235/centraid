@@ -773,6 +773,7 @@ pub const READS: &[ReadDecl] = &[
     water::SIZES.decl,
     food::DAY.decl,
     food::MEALS.decl,
+    food::ENTRY.decl,
     food::HISTORY.decl,
     gym::SESSION.decl,
     gym::RUNNING.decl,

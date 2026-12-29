@@ -143,6 +143,18 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(ChartBarRect.height(from: 100, to: 100, value: 0), 0)
     }
 
+    func testABarStillRunningIsLighterThanAFinishedOne() {
+        let running = ChartBarRect.strength(running: true, faded: false)
+        XCTAssertLessThan(running, ChartBarRect.strength(running: false, faded: false))
+        XCTAssertGreaterThan(running, ChartBarRect.strength(running: true, faded: true))
+        var chart = Centraid_Core_V1_RoomChart()
+        chart.series = [.with {
+            $0.mark = .bar
+            $0.points = [.with { $0.id = "whole"; $0.y = 2 }, .with { $0.id = "today"; $0.x = 1; $0.y = 1; $0.running = true }]
+        }]
+        XCTAssertEqual(ChartLayout.build(from: chart).barRects.map(\.running), [false, true])
+    }
+
     func testATapPicksTheBarUnderTheFinger() {
         var chart = Centraid_Core_V1_RoomChart()
         chart.series = [Centraid_Core_V1_RoomChartSeries.with { series in

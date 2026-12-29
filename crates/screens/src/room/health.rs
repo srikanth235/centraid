@@ -21,6 +21,9 @@ use crate::strings::{
     reminders as reminder_words, shared,
 };
 
+mod food;
+mod water;
+
 pub const HEALTH: &str = "health";
 pub const WORKOUTS: &str = "health/workouts";
 pub const NEW_WORKOUT: &str = "health/workouts/new";
@@ -50,6 +53,8 @@ const VITAL_METRICS: [&str; 4] = ["weight_kg", "blood_pressure", "glucose_mmol",
 #[must_use]
 pub fn registry() -> Registry {
     Registry::new()
+        .merge(food::registry())
+        .merge(water::registry())
         .exact(TRENDS, || Box::new(TrendsRoom::default()))
         .with(Box::new(|key| {
             key.strip_prefix("health/metric/")
@@ -153,6 +158,7 @@ fn fmt_metric_value(
         (_, "count") => Some(crate::kit::quantity::Quantity::steps(value)),
         (_, "min") => Some(crate::kit::quantity::Quantity::minutes(value)),
         (_, "m") => Some(crate::kit::quantity::Quantity::climb_m(value)),
+        (_, "ml") => Some(crate::kit::quantity::Quantity::millilitres(value)),
         _ => None,
     };
     if let Some(quantity) = quantity {
@@ -229,6 +235,7 @@ pub(crate) fn metric_label(metric: &str) -> String {
         "blood_pressure" => words::metric_bp(EN),
         "glucose_mmol" => words::metric_glucose(EN),
         "body_temp_c" => words::metric_temp(EN),
+        "water_ml" => words::water_title(EN),
         other => other.to_owned(),
     }
 }
@@ -328,6 +335,22 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
         ),
     ];
     let more_items = vec![
+        super::more::row(
+            sel,
+            "more/water",
+            &words::water_title(EN),
+            &words::more_water_meta(EN),
+            "Water",
+            Handler::Open(water::WATER.to_owned()),
+        ),
+        super::more::row(
+            sel,
+            "more/food",
+            &words::food_title(EN),
+            &words::more_food_meta(EN),
+            "Bowl",
+            Handler::Open(food::FOOD.to_owned()),
+        ),
         super::more::row(
             sel,
             "more/vitals",
@@ -687,6 +710,7 @@ impl RoomScreen for SummaryRoom {
                 (NEW_READING, words::reading_add_first(EN)),
             );
             blocks_out.push(card);
+            blocks_out.extend(kept_section(b));
         } else {
             if status.enrolled && blocks_out.is_empty() && super::follow::uncertain(&status) {
                 blocks_out.push(review_access(b));
@@ -745,6 +769,7 @@ impl RoomScreen for SummaryRoom {
                         .into_block(),
                 );
             }
+            blocks_out.extend(kept_section(b));
             let highlights = highlight_sentences(&day, &series);
             if !highlights.is_empty() {
                 blocks_out.push(
@@ -790,6 +815,36 @@ impl RoomScreen for SummaryRoom {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         handle_band_nav(e, tag).unwrap_or_default()
     }
+}
+
+/// The pages the member fills by hand, each once it holds something.
+fn kept_section(b: &mut Build<'_>) -> Option<wire::RoomBlock> {
+    let kept = [
+        ("water", water::WATER, "Water", water::summary(b)),
+        ("food", food::FOOD, "Bowl", food::summary(b)),
+    ];
+    let rows: Vec<_> = kept
+        .into_iter()
+        .filter_map(|(id, page, icon, held)| Some((id, page, icon, held?)))
+        .map(|(id, page, icon, (title, meta))| {
+            blocks::row(
+                &mut b.sel,
+                &format!("kept/{id}"),
+                &title,
+                Handler::Open(page.to_owned()),
+            )
+            .meta(&meta)
+            .mark(blocks::tinted_glyph_mark(icon, "app.health"))
+            .chevron()
+            .into_block()
+        })
+        .collect();
+    (!rows.is_empty()).then(|| {
+        blocks::section(&mut b.sel, "section/kept", &words::kept_title(EN))
+            .style(wire::RoomSectionStyle::Title)
+            .blocks(rows)
+            .into_block()
+    })
 }
 
 /// One metric's whole days from `from` to `to` (inclusive), oldest first; at most 90 days.
@@ -1971,6 +2026,7 @@ impl RoomScreen for MetricRoom {
                     x_label: bar.x_label.clone(),
                     y_label: formatted.clone(),
                     a11y_label: format!("{} · {formatted}", bar.when),
+                    running: false,
                 }
             })
             .collect();
@@ -3892,6 +3948,7 @@ impl RoomScreen for VitalsRoom {
                         a11y_label: format!("{day}: {formatted}"),
                         x_label: day,
                         y_label: formatted,
+                        running: false,
                     }
                 })
                 .collect();

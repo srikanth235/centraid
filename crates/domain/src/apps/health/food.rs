@@ -42,6 +42,23 @@ pub const DAY: Read<Food> = read(
     Food::of,
 );
 
+pub const ENTRY: Read<Food> = read(
+    ReadDecl {
+        name: "health.food_entry",
+        shape: Shape::ByKey,
+        sql: "SELECT food_entry.id, entity.title, entity.edit_version, day, meal,
+                     amount, kcal, protein_g, carbs_g, fat_g
+              FROM food_entry JOIN entity ON entity.id = food_entry.id
+              WHERE food_entry.id = :id AND entity.deleted_at IS NULL",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["food_entry"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    Food::of,
+);
+
 pub fn yesterday(today: &str) -> Option<Args> {
     Some(Args::new().day("day", shift_day(today, -1)?))
 }
