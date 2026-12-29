@@ -2162,7 +2162,10 @@ reach = "manual: not built yet (target)"
 reach = "manual: on New transaction choose Transfer"
 
 [MoneyRepeat]
-reach = "manual: open a transaction and tap Repeat"
+room = "money/txn/{txn:Rent · Prestige Landlord}/repeat"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [MoneyComingUp]
 room = "money/recurring"
