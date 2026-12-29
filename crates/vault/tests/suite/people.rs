@@ -1043,7 +1043,7 @@ fn each_person_is_told_what_the_other_is_to_them_and_an_own_word_is_never_repeat
         w.strings(
             "SELECT c.key FROM edge e JOIN grouping c ON c.id = e.label_id
               WHERE e.from_id = ?1 AND e.to_id = ?2 AND e.rel = 'related'",
-            &[&from, &to],
+            &[from, to],
         )
     };
     let related = |other: &str, name: &str, kind: &str| {
