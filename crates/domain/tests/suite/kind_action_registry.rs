@@ -422,7 +422,7 @@ fn the_action_verbs_and_the_system_verbs_are_the_vaults_verbs() {
     let vault: BTreeSet<&str> = world.registry.names().into_iter().map(verb_of).collect();
     let actions: BTreeSet<&str> = ACTION_VERBS.into_iter().collect();
     let system: BTreeSet<&str> = SYSTEM_VERBS.into_iter().collect();
-    assert_eq!(actions.len(), 102);
+    assert_eq!(actions.len(), 105);
     assert_eq!(system.len(), 23);
     assert!(
         actions.is_disjoint(&system),
@@ -446,7 +446,7 @@ fn every_command_with_an_action_verb_is_an_action_and_no_system_command_is() {
         .filter(|command| verbs.contains(verb_of(command)) && !SYSTEM_COMMANDS.contains(command))
         .collect();
     let wrapped: BTreeSet<&str> = ACTIONS.iter().map(|action| action.command).collect();
-    assert_eq!(wanted.len(), 170);
+    assert_eq!(wanted.len(), 173);
     assert_eq!(wrapped, wanted);
     for action in ACTIONS {
         assert_eq!(
@@ -509,6 +509,33 @@ fn ty_of(schema: &Value, _required: bool) -> Ty {
         "array" => Ty::List,
         "object" => Ty::Object,
         other => panic!("unknown type {other}"),
+    }
+}
+
+#[test]
+fn pdf_actions_require_docs_and_never_offer_chat_the_document_payload() {
+    let world = World::new("pdf-catalogue");
+    let schemas = schemas(&world);
+    for (command, private) in [
+        ("document.edit_pdf", "changes"),
+        ("document.create_pdf", "sources"),
+        ("document.set_signature", "sealed"),
+    ] {
+        let action = ACTIONS
+            .iter()
+            .find(|entry| entry.command == command)
+            .unwrap();
+        assert_eq!(action.handoff(), Some(Handoff::Open));
+        assert!(action.says().is_none());
+        let schema = &schemas[command];
+        let properties = schema["properties"].as_object().unwrap();
+        let required = schema["required"].as_array().unwrap();
+        assert_eq!(properties.len(), action.input.len());
+        assert!(required.iter().any(|key| key == private));
+        for field in action.input {
+            assert_eq!(field.required, required.iter().any(|key| key == field.name));
+            assert_eq!(field.ty, ty_of(&properties[field.name], field.required));
+        }
     }
 }
 

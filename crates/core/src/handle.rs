@@ -2092,6 +2092,15 @@ impl HandleState {
         centraid_vault::Principal::owner(OWNER_DEVICE)
     }
 
+    pub(crate) fn pdf_signature_key(&self) -> Result<centraid_vault::pdf::SignatureKey> {
+        let keys = self.keys.as_ref().ok_or_else(|| CoreError::Unavailable {
+            reason: "The signature needs this vault’s key.".to_owned(),
+        })?;
+        Ok(centraid_vault::pdf::SignatureKey::derive(
+            keys.vault.root.as_bytes(),
+        ))
+    }
+
     /// RUN ONE REGISTERED COMMAND BY NAME, IN RUST (#1135).
     ///
     /// Not a door a shell reaches: the FFI carries no command request, and a
@@ -2168,7 +2177,11 @@ impl HandleState {
             actor: None,
         };
         let changes = crate::events::ChangeFeed::new(self.events());
-        let owner = self.owner();
+        let owner = if name == "document.set_signature" {
+            self.owner().with_signature_key(self.pdf_signature_key()?)
+        } else {
+            self.owner()
+        };
         self.with_vault(|vault| {
             let outcome = if key.is_some() {
                 crate::api::invoke_if(
@@ -6519,6 +6532,50 @@ mod tests {
             .open_own_bytes(dir.join("vault.bytes"))
             .expect("the byte store opens");
         Scratch { dir, handle }
+    }
+
+    #[test]
+    fn pdf_signature_requires_the_open_vault_and_uses_one_guarded_undo() {
+        use crate::rooms::RoomCtx;
+        let drawing = centraid_vault::pdf::Drawing {
+            strokes: vec![vec![[0.0, 0.7], [0.5, 0.3], [1.0, 1.0]]],
+        };
+        let unkeyed = Scratch::founded();
+        assert!(unkeyed.handle.seal_pdf_signature(&drawing).is_err());
+        assert!(unkeyed.handle.pdf_signature().is_err());
+        let keyed = unlocked();
+        let handle = &keyed.handle;
+        let sealed = handle.seal_pdf_signature(&drawing).unwrap();
+        let initial = handle.pdf_signature().unwrap();
+        assert_eq!(initial.rev, 0);
+        assert!(initial.drawing.is_none());
+        let input = serde_json::json!({"expected_rev":initial.rev,"sealed":sealed});
+        let save = || {
+            RoomCtx::command(
+                &**handle,
+                "document.set_signature",
+                &input,
+                "save-signature",
+            )
+        };
+        let saved = save().unwrap();
+        assert_eq!(saved.status, centraid_vault::CommandStatus::Executed);
+        assert!(matches!(
+            save(),
+            Err(CoreError::Vault(centraid_vault::VaultError::Refused { .. }))
+        ));
+        let actual = handle.pdf_signature().unwrap();
+        assert_eq!(actual.rev, 1);
+        assert_eq!(actual.drawing.unwrap().strokes, drawing.strokes);
+        let cleared = RoomCtx::command(
+            &**handle,
+            "document.set_signature",
+            &saved.output["replaced"],
+            "undo-signature",
+        )
+        .unwrap();
+        assert_eq!(cleared.status, centraid_vault::CommandStatus::Executed);
+        assert!(handle.pdf_signature().unwrap().drawing.is_none());
     }
 
     fn ask(scratch: &Scratch, kind: wire::request::Kind) -> Result<wire::response::Kind> {

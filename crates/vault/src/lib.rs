@@ -49,6 +49,7 @@ pub mod model;
 pub mod originals;
 pub mod page;
 pub mod pagesource;
+pub mod pdf;
 pub mod plans;
 pub mod portable;
 pub mod rich_text;

@@ -123,6 +123,24 @@ pub trait RoomCtx {
         })
     }
 
+    fn pdf_form(&self, _id: &str) -> Result<centraid_vault::pdf::Form> {
+        Err(crate::error::CoreError::Unavailable {
+            reason: "PDF forms are unavailable.".to_owned(),
+        })
+    }
+
+    fn pdf_signature(&self) -> Result<centraid_vault::pdf::SavedSignature> {
+        Err(crate::error::CoreError::Unavailable {
+            reason: "Saved signatures are unavailable.".to_owned(),
+        })
+    }
+
+    fn seal_pdf_signature(&self, _drawing: &centraid_vault::pdf::Drawing) -> Result<String> {
+        Err(crate::error::CoreError::Unavailable {
+            reason: "Saved signatures are unavailable.".to_owned(),
+        })
+    }
+
     /// Remove a room export after the shell's save sheet closes.
     fn remove_room_file(&self, path: &str) {
         let _ = path;

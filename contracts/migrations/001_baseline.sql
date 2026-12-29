@@ -1286,6 +1286,14 @@ CREATE TABLE note_asset (
 CREATE INDEX note_asset_by_note ON note_asset(note_id, position, id);
 CREATE INDEX note_asset_by_blob ON note_asset(blob);
 
+CREATE TABLE pdf_signature (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  rev INTEGER NOT NULL CHECK (rev > 0),
+  sealed TEXT CHECK (sealed IS NULL OR
+    (length(sealed) BETWEEN 60 AND 524288 AND substr(sealed, 1, 4) = 'lk1:'
+     AND (length(sealed) - 4) % 4 = 0 AND substr(sealed, 5) NOT GLOB '*[^A-Za-z0-9+/=]*'))
+) STRICT;
+
 -- A document sits in one folder, inside one item as its capture, or at the top level (`entity.parent_id`);
 -- trashing a folder takes its contents with it (`trashed_by`). Sibling folders may repeat a name.
 CREATE TABLE document (

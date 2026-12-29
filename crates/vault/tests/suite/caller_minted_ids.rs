@@ -31,6 +31,7 @@ fn every_caller_minted_create_id_refuses_as_a_sentence() {
         ("category.add", "id", json!({"id": "x"})),
         ("container.create", "id", json!({"id": "x"})),
         ("document.add", "id", json!({"id": "x"})),
+        ("document.create_pdf", "id", json!({"id": "x"})),
         ("document.create_text", "id", json!({"id": "x"})),
         ("event.propose", "id", json!({"id": "x"})),
         ("note.create", "id", json!({"id": "x"})),

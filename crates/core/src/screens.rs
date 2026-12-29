@@ -1634,6 +1634,66 @@ impl crate::rooms::RoomCtx for HandleState {
         Ok(plaintext)
     }
 
+    fn pdf_form(&self, id: &str) -> Result<centraid_vault::pdf::Form> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::pdf_form(&*front, id);
+        }
+        let args = centraid_domain::read::Args::new().text("id", id);
+        let rev = self
+            .reader()?
+            .run(&centraid_domain::apps::docs::PDF_FORM, &args)
+            .map_err(|_| CoreError::Unavailable {
+                reason: "The PDF couldn’t be opened.".to_owned(),
+            })?
+            .rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| CoreError::Refused {
+                sentence: "Open a live PDF in Docs.".to_owned(),
+            })?;
+        self.with_vault(|vault| Ok(vault.pdf_form(id, rev)?))
+    }
+
+    fn pdf_signature(&self) -> Result<centraid_vault::pdf::SavedSignature> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::pdf_signature(&*front);
+        }
+        let key = self.pdf_signature_key()?;
+        let rev = self
+            .reader()?
+            .run(
+                &centraid_domain::apps::docs::PDF_SIGNATURE,
+                &centraid_domain::read::Args::new(),
+            )
+            .map_err(|_| CoreError::Unavailable {
+                reason: "The saved signature couldn’t be opened.".to_owned(),
+            })?
+            .rows
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        self.with_vault(|vault| {
+            let saved = vault.pdf_signature(&key)?;
+            if saved.rev != rev {
+                return Err(CoreError::Refused {
+                    sentence: "The saved signature changed while you were opening it.".to_owned(),
+                });
+            }
+            Ok(saved)
+        })
+    }
+
+    fn seal_pdf_signature(&self, drawing: &centraid_vault::pdf::Drawing) -> Result<String> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::seal_pdf_signature(&*front, drawing);
+        }
+        self.pdf_signature_key()?
+            .seal(drawing)
+            .map_err(|e| CoreError::Refused {
+                sentence: e.to_string(),
+            })
+    }
+
     fn live_state(&self, id: &str) -> Result<serde_json::Value> {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::live_state(&*front, id);

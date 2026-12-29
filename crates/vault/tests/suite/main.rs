@@ -90,6 +90,7 @@ mod origin_cursor;
 mod originals;
 mod page_defensive;
 mod page_source;
+mod pdf;
 mod people;
 mod people_merge;
 mod person_portable;

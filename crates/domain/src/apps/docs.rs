@@ -595,6 +595,35 @@ pub const FOLLOWED_FOLDERS: Read<FollowedFolder> = read(
     FollowedFolder::of,
 );
 
+pub const PDF_FORM: Read<i64> = read(
+    ReadDecl {
+        name: "docs.pdf_form",
+        shape: Shape::ByKey,
+        sql: "SELECT entity.edit_version FROM entity JOIN document ON document.id = entity.id
+               WHERE entity.id = :id AND entity.deleted_at IS NULL AND document.media_type = 'application/pdf'",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["entity", "document"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
+pub const PDF_SIGNATURE: Read<i64> = read(
+    ReadDecl {
+        name: "docs.pdf_signature",
+        shape: Shape::ByKey,
+        sql: "SELECT rev FROM pdf_signature WHERE id = 1",
+        params: &[],
+        reads: &["pdf_signature"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
 pub const TRASH: Read<Trashed> = trash!("docs.trash", "'document', 'folder'");
 
 pub const READS: &[ReadDecl] = &[
@@ -613,6 +642,8 @@ pub const READS: &[ReadDecl] = &[
     FOLDERS_COUNT.decl,
     SUBFOLDERS.decl,
     BY_ID.decl,
+    PDF_FORM.decl,
+    PDF_SIGNATURE.decl,
     EXPIRING.decl,
     FOLDER_SUMMARY.decl,
     FOLLOWED_FOLDERS_COUNT.decl,

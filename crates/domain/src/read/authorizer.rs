@@ -24,6 +24,7 @@ pub const SEALED: &[(&str, &str)] = &[
     ("locker_item_field", "value_sealed"),
     ("locker_item_field", "value_blob"),
     ("locker_item_passkey", "private_key"),
+    ("pdf_signature", "sealed"),
 ];
 
 /// The functions a read may call: deterministic, and none that reads a clock or a file.

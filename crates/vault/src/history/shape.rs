@@ -199,6 +199,10 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
         Role::Outside("the vault's own row and write counter"),
     ),
     (
+        "pdf_signature",
+        Role::Outside("one sealed drawing per vault with a guarded inverse of its own"),
+    ),
+    (
         "edge",
         Role::Outside(
             "B1: a relation between two records is neither one's snapshot; it has its own verbs and Undo",

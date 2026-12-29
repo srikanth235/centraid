@@ -21,11 +21,14 @@ cycle_day.edit
 derivative.drop
 derivative.write
 document.add
+document.create_pdf
 document.create_text
 document.edit
+document.edit_pdf
 document.export_zip
 document.replace
 document.restore_version
+document.set_signature
 edge.add
 edge.move
 edge.remove

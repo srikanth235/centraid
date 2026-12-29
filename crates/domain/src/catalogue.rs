@@ -1716,6 +1716,41 @@ pub const ACTIONS: &[ActionDecl] = &[
     .names(&[("body_text", &["text"]), ("title", &["name"])]),
     act(
         "document",
+        "edit_pdf",
+        "document.edit_pdf",
+        &[
+            req("changes", Ty::List),
+            req("expected_rev", Ty::Int),
+            req("id", Ty::Text),
+        ],
+    )
+    .hand(Handoff::Open),
+    act(
+        "document",
+        "create_pdf",
+        "document.create_pdf",
+        &[
+            opt("folder_id", Ty::NullableText),
+            mint_req("id"),
+            req("sources", Ty::List),
+            req("title", Ty::Text),
+        ],
+    )
+    .pair("entity.trash")
+    .hand(Handoff::Open),
+    act(
+        "document",
+        "set_signature",
+        "document.set_signature",
+        &[
+            req("expected_rev", Ty::Int),
+            req("sealed", Ty::NullableText),
+        ],
+    )
+    .pair("document.set_signature")
+    .hand(Handoff::Open),
+    act(
+        "document",
         "replace",
         "document.replace",
         &[

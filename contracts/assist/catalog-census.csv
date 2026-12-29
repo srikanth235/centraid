@@ -112,6 +112,9 @@ note.restore_version,note,restore_version,,note.restore_version,one,,restore,non
 document.add,document,add,,document.add,one,home member person,pair:entity.trash,none,handoff:pick_file
 document.create_text,document,create_text,,document.create_text,one,home member person,pair:entity.trash,none,direct:create
 document.edit,document,edit,,document.edit,one,,restore,none,direct:edit
+document.edit_pdf,document,edit_pdf,,document.edit_pdf,one,,restore,none,handoff:open
+document.create_pdf,document,create_pdf,,document.create_pdf,one,,pair:entity.trash,none,handoff:open
+document.set_signature,document,set_signature,,document.set_signature,one,,pair:document.set_signature,none,handoff:open
 document.replace,document,replace,,document.replace,one,,restore,none,handoff:pick_file
 document.restore_version,document,restore_version,,document.restore_version,one,,restore,none,direct:restore:version
 document.export_zip,document,export_zip,,document.export_zip,one,,none,owner,handoff:owner_check

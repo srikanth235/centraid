@@ -1289,6 +1289,15 @@ CREATE TABLE origin_system (
   UNIQUE (code, on_device)
 ) STRICT, WITHOUT ROWID;
 
+-- table pdf_signature on pdf_signature
+CREATE TABLE pdf_signature (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  rev INTEGER NOT NULL CHECK (rev > 0),
+  sealed TEXT CHECK (sealed IS NULL OR
+    (length(sealed) BETWEEN 60 AND 524288 AND substr(sealed, 1, 4) = 'lk1:'
+     AND (length(sealed) - 4) % 4 = 0 AND substr(sealed, 5) NOT GLOB '*[^A-Za-z0-9+/=]*'))
+) STRICT;
+
 -- table person on person
 CREATE TABLE person (
   id           BLOB PRIMARY KEY CHECK (length(id) = 16),

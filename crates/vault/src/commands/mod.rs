@@ -88,6 +88,7 @@ pub mod money_repeat;
 pub mod note;
 pub mod note_portable;
 pub mod origin_cursor;
+pub mod pdf;
 pub mod person;
 pub mod person_date;
 pub mod person_portable;
@@ -128,13 +129,21 @@ use crate::model::Kind;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Principal {
     device_id: String,
+    signature_key: Option<crate::pdf::SignatureKey>,
 }
 
 impl Principal {
     #[must_use]
+    pub fn with_signature_key(mut self, key: crate::pdf::SignatureKey) -> Self {
+        self.signature_key = Some(key);
+        self
+    }
+
+    #[must_use]
     pub fn owner(device_id: impl Into<String>) -> Self {
         Self {
             device_id: device_id.into(),
+            signature_key: None,
         }
     }
 }
@@ -550,6 +559,7 @@ impl Registry {
             contact_point::definitions,
             container::definitions,
             document::definitions,
+            pdf::definitions,
             document_portable::definitions,
             edge::definitions,
             entity::definitions,
@@ -691,6 +701,7 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "cycle_day.add",
     "document.add",
     "document.create_text",
+    "document.create_pdf",
     "event.propose",
     "goal.add",
     "food_entry.add",

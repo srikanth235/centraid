@@ -1157,6 +1157,7 @@ const TEXT: &[(&str, &str, Text)] = &[
         Text::Not("a closed code of at most 24 letters that names no word of the item"),
     ),
     ("locker_item_field", "value_text", Text::Found),
+    ("pdf_signature", "sealed", Text::Sealed),
     ("locker_item_field", "value_sealed", Text::Sealed),
     (
         "locker_item_field",

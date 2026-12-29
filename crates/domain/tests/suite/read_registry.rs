@@ -568,6 +568,7 @@ fn a_sealed_column_is_denied_to_every_module() {
         ("locker_item_field", "value_sealed"),
         ("locker_item_field", "value_blob"),
         ("locker_item_passkey", "private_key"),
+        ("pdf_signature", "sealed"),
     ] {
         let sql: &'static str = Box::leak(format!("SELECT {column} FROM {table}").into_boxed_str());
         let sealed = ReadDecl {
@@ -1287,17 +1288,38 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
             .clone()),
         vec![ids.special_note.clone()]
     );
-    assert_eq!(
-        walk_ids(
-            &reader,
-            &docs::TOP_LEVEL,
-            Args::new(),
-            shape.documents,
-            |row| row.id.clone()
-        )
-        .len(),
-        shape.documents
+    let documents = walk_ids(
+        &reader,
+        &docs::TOP_LEVEL,
+        Args::new(),
+        shape.documents,
+        |row| row.id.clone(),
     );
+    assert_eq!(documents.len(), shape.documents);
+    for decl in [&docs::PDF_FORM.decl, &docs::PDF_SIGNATURE.decl] {
+        let inspection = reader.inspect(decl).unwrap();
+        assert!(inspection.findings.is_empty(), "{:?}", inspection.plan);
+        assert!(
+            inspection
+                .plan
+                .iter()
+                .all(|step| !step.detail.contains("SCAN "))
+        );
+        assert_eq!(decl.bound, 1);
+    }
+    let form = reader
+        .run(
+            &docs::PDF_FORM,
+            &Args::new().text("id", documents.last().unwrap()),
+        )
+        .unwrap();
+    assert_eq!(form.rows.len(), 1);
+    let absent = reader
+        .run(&docs::PDF_FORM, &Args::new().text("id", &ids.special_note))
+        .unwrap();
+    assert!(absent.rows.is_empty());
+    let signature = reader.run(&docs::PDF_SIGNATURE, &Args::new()).unwrap();
+    assert!(signature.rows.is_empty());
     assert_eq!(
         walk_ids(
             &reader,

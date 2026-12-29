@@ -32,6 +32,8 @@ centraid-ontology = { path = "../ontology" }
 ed25519-dalek.workspace = true
 flate2.workspace = true
 hex.workspace = true
+image.workspace = true
+lopdf.workspace = true
 jiff.workspace = true
 jsonschema.workspace = true
 rand.workspace = true
@@ -46,10 +48,6 @@ zeroize = "1"
 [dev-dependencies]
 # Turns on `plant-bugs` for this crate's own tests and for nothing else.
 centraid-vault = { path = ".", features = ["plant-bugs", "backup-test-support"] }
-# The derivative tests BUILD their fixtures (#1025 S3): a 4000x3000 JPEG with
-# an EXIF orientation tag is not a file to check in, and the assertions read
-# the produced thumbnail back as pixels rather than as a byte count.
-image.workspace = true
 # THE BYTE PLANE'S STORE, in the fixtures that need a content store (#1025 S3).
 # A dev-dependency cycle — `centraid-blobs` depends on this crate for the door
 # it implements — which cargo allows and which is the honest direction: the
