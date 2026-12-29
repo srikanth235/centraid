@@ -103,6 +103,9 @@ struct EdgeSwipeHome: View {
     /// handles destinations on the separate NavigationStack.
     static func navigationSelector(in room: Centraid_Core_V1_Room, active: Bool) -> String? {
         guard active, !room.header.hasLockup, !room.search.open, !room.selection.on else { return nil }
+        if room.kind == .chat {
+            return room.header.keys.first { $0.role == .leading && !$0.selectorID.isEmpty }?.selectorID
+        }
         guard room.kind == .pushedPage else { return selector(in: room) }
         guard case .ready? = room.state, room.header.hasBack, !room.header.back.selectorID.isEmpty else { return nil }
         return room.header.back.selectorID
@@ -488,7 +491,6 @@ struct RoomView: View {
         .background(alignment: .top) { roundHeroWash }
         .environment(\.reservedLeadingSwipe, edgeSwipe == nil ? 0 : EdgeSwipeHome.width)
         .overlay(alignment: .leading) {
-            chatDrawerEdge
             if let selector = edgeSwipe {
                 EdgeSwipeHome { callbacks.tap(selector) }
             }
@@ -549,22 +551,6 @@ struct RoomView: View {
                     }
                 }
             }
-        }
-    }
-
-    /// A swipe in from the leading edge of the chat opens the list of chats, as its header key does.
-    @ViewBuilder
-    private var chatDrawerEdge: some View {
-        if room.kind == .chat, let key = room.header.keys.first(where: { $0.role == .leading }) {
-            Color.clear
-                .frame(width: 16)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 24).onEnded { drag in
-                        if drag.translation.width > 60, abs(drag.translation.height) < 80 { callbacks.tap(key.selectorID) }
-                    }
-                )
-                .accessibilityHidden(true)
         }
     }
 

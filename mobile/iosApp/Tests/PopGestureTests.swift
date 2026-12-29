@@ -32,6 +32,19 @@ final class PopGestureTests: XCTestCase {
         }
     }
 
+    func testTheChatDrawerUsesTheSameLeadingSwipeWithoutCoveringTaps() {
+        var room = Centraid_Core_V1_Room()
+        room.kind = .chat
+        room.header.keys = [.with { key in
+            key.role = .leading
+            key.selectorID = "chats"
+        }]
+        XCTAssertEqual(EdgeSwipeHome.navigationSelector(in: room, active: true), "chats")
+        XCTAssertNil(EdgeSwipeHome.navigationSelector(in: room, active: false))
+        room.search.open = true
+        XCTAssertNil(EdgeSwipeHome.navigationSelector(in: room, active: true))
+    }
+
     func testTheNavigationControllerIsTheDelegateOfTheEdgeSwipe() {
         let nav = UINavigationController(rootViewController: UIViewController())
         nav.loadViewIfNeeded()
