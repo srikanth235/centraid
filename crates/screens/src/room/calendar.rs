@@ -6274,7 +6274,13 @@ impl RoomScreen for EventForm {
             "zone" => {
                 let starts = e.ui.fields.value("starts").unwrap_or("").to_owned();
                 let at = self.clock().start(e.door, &starts);
-                zone_sheet::show(&mut self.zone_sheet, e, &self.zone, at.as_deref())
+                zone_sheet::show(
+                    &mut self.zone_sheet,
+                    e,
+                    &self.zone,
+                    self.zone_city,
+                    at.as_deref(),
+                )
             }
             "travel" => {
                 if let Input::Option(opt) = input {

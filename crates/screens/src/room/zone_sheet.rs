@@ -26,6 +26,8 @@ const CITIES: &str = "section/zone-cities";
 /// Every time zone by city, kept apart from the form it was opened from until one is chosen.
 pub(super) struct ZoneSheet {
     zone: String,
+    /// The city the item says its zone by, which is the only one marked as chosen.
+    city: String,
     /// The item's own moment, which each place's time and difference are worked out for.
     at_ms: Option<i64>,
     used: Vec<String>,
@@ -97,7 +99,12 @@ fn used_by_events(e: &Event<'_>) -> Result<Vec<String>, Refused> {
 
 impl ZoneSheet {
     /// `at` is the item's instant; without one the times are for now.
-    pub(super) fn open(e: &mut Event<'_>, zone: &str, at: Option<&str>) -> Result<Self, Refused> {
+    fn open(
+        e: &mut Event<'_>,
+        zone: &str,
+        city: Option<&str>,
+        at: Option<&str>,
+    ) -> Result<Self, Refused> {
         let mut used = vec![zone.to_owned()];
         used.extend(e.door.time_zone().map(|phone| phone.name().to_owned()));
         used.extend(used_by_events(e)?);
@@ -106,6 +113,7 @@ impl ZoneSheet {
         e.ui.fields.reset(SEARCH, "");
         Ok(Self {
             zone: zone.to_owned(),
+            city: city.map_or_else(|| zones::city(zone), str::to_owned),
             at_ms: at.and_then(parse_instant_ms),
             used,
             found: zones::matching(""),
@@ -148,7 +156,7 @@ impl ZoneSheet {
             blocks::row(&mut b.sel, id, city, Handler::Tag(tag))
                 .meta(&meta)
                 .trailing(&time, wire::RoomTone::Unspecified)
-                .selected(zone == self.zone)
+                .selected(zone == self.zone && city == self.city)
                 .into_block(),
         )
     }
@@ -194,13 +202,21 @@ impl ZoneSheet {
         )
     }
 
+    /// The item's own zone keeps the city it was chosen by.
+    fn said_by(&self, zone: &str) -> (&'static str, &'static str) {
+        zones::places()
+            .iter()
+            .find(|place| zone == self.zone && place.zone == zone && place.city == self.city)
+            .map_or_else(|| zones::own(zone), |place| (&place.city, place.country))
+    }
+
     fn used_before(&mut self, b: &mut Build<'_>, at_ms: i64) -> Option<wire::RoomBlock> {
         let rows: Vec<_> = self
             .used
             .clone()
             .iter()
             .filter_map(|zone| {
-                let (city, country) = zones::own(zone);
+                let (city, country) = self.said_by(zone);
                 let (id, tag) = (format!("zone-used/{zone}"), format!("zones:used:{zone}"));
                 self.row(b, &id, tag, (city, country, zone), at_ms)
             })
@@ -274,9 +290,8 @@ impl ZoneSheet {
                 return Some(Heard::Closed);
             }
             Some(named) => {
-                *slot = None;
-                return Some(match named.split_once(':') {
-                    Some(("used", zone)) => Heard::Chosen(zone.to_owned(), zones::own(zone).0),
+                let heard = match named.split_once(':') {
+                    Some(("used", zone)) => Heard::Chosen(zone.to_owned(), sheet.said_by(zone).0),
                     Some(("place", at)) => at
                         .parse::<usize>()
                         .ok()
@@ -285,7 +300,9 @@ impl ZoneSheet {
                             Heard::Chosen(place.zone.clone(), &place.city)
                         }),
                     _ => Heard::Closed,
-                });
+                };
+                *slot = None;
+                return Some(heard);
             }
             None if tag == SEARCH => {
                 if matches!(input, Input::Text(_)) {
@@ -304,9 +321,10 @@ pub(super) fn show(
     slot: &mut Option<ZoneSheet>,
     e: &mut Event<'_>,
     zone: &str,
+    city: Option<&str>,
     at: Option<&str>,
 ) -> Outcome {
-    match ZoneSheet::open(e, zone, at) {
+    match ZoneSheet::open(e, zone, city, at) {
         Ok(sheet) => {
             *slot = Some(sheet);
             Outcome::default()

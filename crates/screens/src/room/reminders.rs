@@ -5260,7 +5260,13 @@ impl TaskForm {
                 let due = e.ui.fields.value("due").unwrap_or("").to_owned();
                 let zone = self.due_zone.clone().unwrap_or_default();
                 let at = civil::editor_instant(&due, Some(&zone), e.door.time_zone());
-                zone_sheet::show(&mut self.zone_sheet, e, &zone, at.as_deref())
+                zone_sheet::show(
+                    &mut self.zone_sheet,
+                    e,
+                    &zone,
+                    self.zone_city,
+                    at.as_deref(),
+                )
             }
             "parent_id" | "priority" | "repeat" | "alert" | "alert2" | "location_proximity" => {
                 if let Input::Option(opt) = input {

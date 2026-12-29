@@ -46,6 +46,16 @@ fn row<'a>(drawn: &'a str, title: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no {title}: {drawn}"))
 }
 
+fn chosen(drawn: &str) -> Vec<&str> {
+    let mut names: Vec<_> = drawn
+        .lines()
+        .filter(|line| line.contains("row #zone") && line.contains("selected"))
+        .filter_map(|line| line.split('"').nth(1))
+        .collect();
+    names.dedup();
+    names
+}
+
 #[test]
 fn an_event_moves_to_a_city_found_by_name_and_keeps_its_clock_time() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -86,6 +96,7 @@ fn an_event_moves_to_a_city_found_by_name_and_keeps_its_clock_time() {
         "{london}"
     );
     assert!(drawn.contains("at 10:00 on 5 Jul"), "{drawn}");
+    assert_eq!(chosen(&drawn), ["Kolkata"], "{drawn}");
 
     let drawn = typed(&handle, &sheet, 1, "man");
     let manila = row(&drawn, "Manila");
