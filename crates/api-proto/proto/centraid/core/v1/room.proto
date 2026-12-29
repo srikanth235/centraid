@@ -10,6 +10,7 @@ import "centraid/core/v1/assist.proto";
 import "centraid/core/v1/chat_screens.proto";
 import "centraid/core/v1/content.proto";
 import "centraid/core/v1/kit_screens.proto";
+import "centraid/core/v1/locker_fill.proto";
 import "centraid/core/v1/route.proto";
 
 enum RoomKind {
@@ -1243,6 +1244,7 @@ message RoomField {
     RoomItemPick item = 15;
     RoomFilePick file = 16;
     RoomSecret secret = 17;
+    RoomSlider slider = 18;
   }
   // A unit drawn after the input, on the label's line: "Every [2] weeks".
   string suffix = 63;
@@ -1260,6 +1262,14 @@ message RoomField {
   RoomAction accessory = 68;
   // The record's own title (a task, an event): drawn larger and bold. Every other field is plain.
   bool title = 69;
+}
+
+// A whole number between two ends, moved one step at a time. The value is drawn beside the label and sent
+// back as `RoomChange.integer`.
+message RoomSlider {
+  int64 value = 1;
+  int64 least = 2;
+  int64 most = 3;
 }
 
 message RoomFieldGroup {
@@ -1567,6 +1577,8 @@ message RoomWall {
   RoomAction unlock = 3;
   string failure = 4;
   string note = 5;
+  // Run `unlock` as the page appears, once, without a tap.
+  bool ask_now = 6;
 }
 
 message RoomTile {
@@ -2578,6 +2590,21 @@ message RoomOpen {
   string currency = 11;
   // The phone has no camera to scan with: no screen offers one.
   bool no_camera = 12;
+  // What this build of the shell can do, said with every open. A screen offers nothing that needs one of
+  // these until its shell says it can.
+  repeated RoomShellCan can = 13;
+}
+
+enum RoomShellCan {
+  ROOM_SHELL_CAN_UNSPECIFIED = 0;
+  // Read a QR code (`ShellScanCode`).
+  ROOM_SHELL_CAN_SCAN_CODE = 1;
+  // Draw a number between two ends (`RoomSlider`).
+  ROOM_SHELL_CAN_SLIDER = 2;
+  // Take a file for Locker as a temporary copy, and show one from memory (`ShellShowSealedFile`).
+  ROOM_SHELL_CAN_SEALED_FILE = 3;
+  // Fill in other apps (`LockerFillRequest`).
+  ROOM_SHELL_CAN_AUTOFILL = 4;
 }
 
 message RoomSend {
@@ -2700,6 +2727,9 @@ message ShellEffect {
     DeleteModelFile delete_model_file = 19;
     ShellSetAppIcon set_app_icon = 42;
     ShellCurrentLocation current_location = 43;
+    ShellFillAnswer fill_answer = 44;
+    ShellShowSealedFile show_sealed_file = 45;
+    ShellScanCode scan_code = 46;
   }
 }
 
@@ -2715,6 +2745,34 @@ message ShellSetAppIcon {
 message ShellModelDownloadPause {
   string name = 1;
   string models_dir = 2;
+}
+
+// Show a file kept in Locker, from these bytes alone. The shell shields it from capture, offers no share,
+// save or copy, writes it nowhere and drops it when it closes, the app leaves the screen, or the room that
+// asked turns into Locker's wall. Answered with `ShellPreviewClosed` or `ShellFailed`.
+message ShellShowSealedFile {
+  string name = 1;
+  string media_type = 2;
+  ShellPreviewKind kind = 3;
+  bytes data = 4;
+}
+
+// Read one QR code with the camera, or from a picture. The shell draws these words and nothing it read, and
+// answers `ShellScanned`, or `ShellFailed` when closed or not allowed. A picture is read and kept nowhere.
+message ShellScanCode {
+  string title = 1;
+  string body = 2;
+  string close_label = 3;
+  string light_label = 4;
+  string picture_label = 5;
+  string type_label = 6;
+}
+
+message ShellScanned {
+  // The code's text. Empty when the chosen picture holds no code.
+  string text = 1;
+  // The member would rather type it.
+  bool type_instead = 2;
 }
 
 // The original vault file stays local. Keep its MIME type for Share even if the
@@ -2809,8 +2867,8 @@ message ShellPhoneWatch {
   repeated string folder_refs = 3;
 }
 
-// Open the OS settings page where the member can allow `system` (a store, `notifications`, `photos`
-// or `camera`); empty is the app's own page. Answered with `ShellDone`.
+// Open the OS settings page where the member can allow `system` (a store, `notifications`, `photos`,
+// `camera` or `autofill`); empty is the app's own page. Answered with `ShellDone`.
 message ShellOpenSettings {
   string system = 1;
   // Open the phone's own page for choosing which photos Centraid sees instead (`camera_roll`).
@@ -2878,10 +2936,15 @@ message ShellPickPhoto {
   bool for_chat = 3;
   // Take one photo with the camera instead. It never enters the phone's own library.
   bool camera = 4;
+  // As `ShellPickFile.temporary`.
+  bool temporary = 5;
 }
 
 // The document scanner. Answered with `ShellPicked` (one page per item).
-message ShellScanDocument {}
+message ShellScanDocument {
+  // As `ShellPickFile.temporary`.
+  bool temporary = 1;
+}
 
 // Draw an edited copy from exactly one local `path` or PhotoKit `os_ref`: flip, turn, then crop,
 // and encode it as a JPEG named `name`. The original is never written. Answered with `ShellPicked`
@@ -2941,6 +3004,8 @@ message ShellModelDownload {
 }
 
 // What the OS says about a grant (`notifications`, `photos`, `camera`, or a store). Answered with `ShellGrant`.
+// `autofill` asks whether the phone fills in other apps from Centraid: LIMITED is on for names, passwords
+// and codes on a phone that takes no passkeys from an app, UNAVAILABLE a phone that cannot be told to.
 message ShellPermissionStatus {
   string kind = 1;
 }
@@ -3006,6 +3071,7 @@ message ShellEffectResult {
     ShellPhotoDeleted photo_deleted = 7;
     ShellPreviewClosed preview_closed = 8;
     ShellPosition position = 9;
+    ShellScanned scanned = 10;
   }
 }
 

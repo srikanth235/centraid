@@ -204,7 +204,7 @@ pub fn ask(kind: &str, home: &str) -> Outcome {
     match kind.rsplit('-').next().unwrap_or(kind) {
         "scan" => Outcome::effect(
             &format!("{PREFIX}{suffix}"),
-            wire::shell_effect::Kind::ScanDocument(wire::ShellScanDocument {}),
+            wire::shell_effect::Kind::ScanDocument(wire::ShellScanDocument::default()),
         ),
         "photo" | "edited" | "camera" => Outcome::effect(
             &format!("{PREFIX}{suffix}"),

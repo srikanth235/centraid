@@ -1217,6 +1217,7 @@ pub fn wall(
         note: note.to_owned(),
         unlock: Some(unlock),
         failure: failure.to_owned(),
+        ask_now: false,
     }))
 }
 
