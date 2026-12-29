@@ -67,7 +67,7 @@ pub fn read_from(locale: Locale, door: &dyn Door, local: &str, typed: &str) -> S
     )
 }
 
-fn with_time(locale: Locale, day: String, time: String) -> String {
+pub(super) fn with_time(locale: Locale, day: String, time: String) -> String {
     if time.is_empty() {
         return day;
     }

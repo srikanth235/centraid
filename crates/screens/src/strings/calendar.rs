@@ -95,9 +95,11 @@ catalog! {
     plain field_title = ("Title", "Title");
     plain field_starts = ("Starts", "Starts");
     plain field_ends = ("Ends", "Ends");
+    plain set_end = ("Set end", "Set end");
     plain field_all_day = ("All day", "All day");
     plain field_timing = ("Timing", "Timing");
     plain field_zone = ("Time zone", "Time zone");
+    plain time_in_zone = ("{field} ({zone})", "{field} ({zone})");
     plain field_busy = ("Availability", "Availability");
     plain field_calendar = ("Calendar", "Calendar");
     plain field_location = ("Location", "Location");

@@ -195,9 +195,10 @@ pub fn dated(locale: Locale, day: &str) -> String {
 /// The short form, for rows, facts, forms and chips. Every date a member reads is this or [`long`].
 #[must_use]
 pub fn short(locale: Locale, day: &str, today: &str) -> String {
-    if let Some(near) = near(locale, day, today) {
-        return near;
-    }
+    near(locale, day, today).unwrap_or_else(|| calendar_date(locale, day, today))
+}
+
+pub(crate) fn calendar_date(locale: Locale, day: &str, today: &str) -> String {
     match stamped(locale, day, today) {
         Some(date) if other_year(day, today).is_some() => date,
         _ => dated(locale, day),

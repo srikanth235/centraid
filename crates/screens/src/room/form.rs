@@ -100,11 +100,12 @@ pub fn money(
     )
 }
 
-/// What a date row holds: a day, a day and a time on the phone's own clock, or a time alone.
+/// A clock in a different zone needs a calendar date because “today” can differ.
 #[derive(Debug, Clone, Copy)]
 pub enum When<'a> {
     Day(&'a str),
     DayTime(&'a str),
+    DatedTime(&'a str),
     Time(&'a str),
 }
 
@@ -115,7 +116,7 @@ pub fn moment(sel: &mut Sel, door: &dyn Door, name: &str, label: &str, when: Whe
 pub(super) fn moment_value(door: &dyn Door, when: When<'_>) -> wire::RoomMoment {
     let (kind, value) = match when {
         When::Day(value) => (wire::RoomMomentKind::Day, value.get(..10).unwrap_or(value)),
-        When::DayTime(value) => (wire::RoomMomentKind::DayTime, value),
+        When::DayTime(value) | When::DatedTime(value) => (wire::RoomMomentKind::DayTime, value),
         When::Time(value) => (wire::RoomMomentKind::Time, value),
     };
     let mut moment = wire::RoomMoment {
@@ -124,9 +125,14 @@ pub(super) fn moment_value(door: &dyn Door, when: When<'_>) -> wire::RoomMoment 
         ..wire::RoomMoment::default()
     };
     if let Some(day) = value.get(..10) {
-        moment.day_label = civil::short(EN, day, &door.today());
+        moment.day_label = if matches!(when, When::DatedTime(_)) {
+            civil::calendar_date(EN, day, &door.today())
+        } else {
+            civil::short(EN, day, &door.today())
+        };
         moment.time_label = door.clock_at(value);
-        moment.display = super::said::wall(EN, door, value);
+        moment.display =
+            super::said::with_time(EN, moment.day_label.clone(), moment.time_label.clone());
     } else if matches!(when, When::Time(_)) {
         moment.time_label = door.time_at(value);
         moment.display.clone_from(&moment.time_label);

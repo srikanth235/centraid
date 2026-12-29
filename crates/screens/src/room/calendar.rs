@@ -4021,12 +4021,59 @@ fn zone_options(selected: &str, phone: Option<&str>) -> Vec<wire::RoomOption> {
 fn zone_label(name: &str) -> String {
     let mut parts = name.split('/');
     let region = parts.next().unwrap_or(name);
-    let city = name.rsplit('/').next().unwrap_or(name).replace('_', " ");
+    let city = zone_city(name);
     if region == "Etc" || !name.contains('/') {
         city
     } else {
         format!("{city}, {region}")
     }
+}
+
+fn zone_city(name: &str) -> String {
+    name.rsplit('/').next().unwrap_or(name).replace('_', " ")
+}
+
+fn time_fields(
+    b: &mut Build<'_>,
+    all_day: bool,
+    zone: Option<&str>,
+    starts_error: Option<&str>,
+    ends_error: Option<&str>,
+) -> (form::Field, form::Field) {
+    fn key(name: &str) -> &str {
+        name.strip_prefix("Etc/").unwrap_or(name)
+    }
+    let phone = b.door.time_zone();
+    let local = phone.as_ref().map(|zone| key(zone.name()));
+    let other = zone
+        .filter(|name| !all_day && !name.is_empty() && Some(key(name)) != local)
+        .map(zone_city);
+    let mut row = |name: &str, label: String, error: Option<&str>| {
+        let value = b.ui.fields.value(name).unwrap_or("");
+        let (label, when) = if let Some(city) = other.as_deref() {
+            (
+                fill(
+                    &words::time_in_zone(EN),
+                    &[("field", &label), ("zone", city)],
+                ),
+                form::When::DatedTime(value),
+            )
+        } else if all_day {
+            (label, form::When::Day(value))
+        } else {
+            (label, form::When::DayTime(value))
+        };
+        let field = form::moment(&mut b.sel, b.door, name, &label, when);
+        if let Some(error) = error {
+            field.error(error)
+        } else {
+            field
+        }
+    };
+    (
+        row("starts", words::field_starts(EN), starts_error),
+        row("ends", words::field_ends(EN), ends_error).when_empty(&words::set_end(EN)),
+    )
 }
 
 struct AttachmentDraft {
@@ -4412,6 +4459,7 @@ struct OccurrenceTimeForm {
     all_day: bool,
     loaded_values: Vec<String>,
     starts_before: String,
+    original_instants: Option<(String, Option<String>)>,
     ends_changed: bool,
     /// Which of the event's two links the one field holds.
     join: &'static str,
@@ -4435,6 +4483,7 @@ impl OccurrenceTimeForm {
             all_day: false,
             loaded_values: Vec::new(),
             starts_before: String::new(),
+            original_instants: None,
             ends_changed: false,
             join: "conference_url",
             join_changed: false,
@@ -4620,6 +4669,7 @@ impl RoomScreen for OccurrenceTimeForm {
             self.expected_rev = Some(revision.seq);
             self.expected_current = occurrence_expected_current(exception.as_ref());
             self.event_title.clone_from(&event.title);
+            self.original_instants = (effective.2 == "zoned").then_some((effective.0, effective.1));
             self.timing = effective.2;
             self.series_timing = event.timing;
             self.zone = effective.3;
@@ -4657,36 +4707,13 @@ impl RoomScreen for OccurrenceTimeForm {
         if self.all_day {
             all_day = all_day.hint(&words::all_day_no_time(EN));
         }
-        let starts_value = b.ui.fields.value("starts").unwrap_or("");
-        let mut starts = form::moment(
-            &mut b.sel,
-            b.door,
-            "starts",
-            &words::field_starts(EN),
-            if self.all_day {
-                form::When::Day(starts_value)
-            } else {
-                form::When::DayTime(starts_value)
-            },
+        let (starts, ends) = time_fields(
+            b,
+            self.all_day,
+            self.zone.as_deref().filter(|_| self.timing != "floating"),
+            self.starts_error.as_deref(),
+            self.ends_error.as_deref(),
         );
-        if let Some(error) = &self.starts_error {
-            starts = starts.error(error);
-        }
-        let ends_value = b.ui.fields.value("ends").unwrap_or("");
-        let mut ends = form::moment(
-            &mut b.sel,
-            b.door,
-            "ends",
-            &words::field_ends(EN),
-            if self.all_day {
-                form::When::Day(ends_value)
-            } else {
-                form::When::DayTime(ends_value)
-            },
-        );
-        if let Some(error) = &self.ends_error {
-            ends = ends.error(error);
-        }
         let join = form::text(
             &mut b.sel,
             &mut b.ui.fields,
@@ -4774,6 +4801,7 @@ impl RoomScreen for OccurrenceTimeForm {
                     if let Some(field) = e.ui.fields.get_mut("starts") {
                         field.set(&value);
                     }
+                    self.original_instants = None;
                     self.starts_before.clone_from(&value);
                     self.starts_error = None;
                     mind_order(&e.ui.fields, self.all_day, &mut self.ends_error);
@@ -4807,6 +4835,7 @@ impl RoomScreen for OccurrenceTimeForm {
                         self.ends_error = Some(shared::date_invalid(EN));
                         return Outcome::default();
                     }
+                    self.original_instants = None;
                     if let Some(field) = e.ui.fields.get_mut("ends") {
                         field.set(&value);
                     }
@@ -4820,6 +4849,7 @@ impl RoomScreen for OccurrenceTimeForm {
                 if let Input::Flag(on) = input
                     && self.all_day != *on
                 {
+                    self.original_instants = None;
                     for (name, default_time) in [("starts", "09:00"), ("ends", "10:00")] {
                         let current = e.ui.fields.value(name).unwrap_or("").to_owned();
                         if let Some(field) = e.ui.fields.get_mut(name) {
@@ -4867,30 +4897,40 @@ impl RoomScreen for OccurrenceTimeForm {
                 } else {
                     self.timing.as_str()
                 };
-                let valid = |value: &str| {
-                    if self.all_day {
-                        crate::kit::civil::epoch_day_of(value.get(..10).unwrap_or(value)).is_some()
-                    } else if target_timing == "floating" {
-                        centraid_vault::time::zone::parse_wall_iso(value).is_some()
-                    } else {
-                        civil::editor_instant(value, self.zone.as_deref(), e.door.time_zone())
-                            .is_some()
-                    }
-                };
-                if !valid(starts) {
-                    self.starts_error = Some(shared::date_invalid(EN));
-                    return Outcome::default();
-                }
-                if !ends.is_empty() && !valid(ends) {
-                    self.ends_error = Some(shared::date_invalid(EN));
-                    return Outcome::default();
-                }
                 self.starts_error = None;
                 self.ends_error = None;
-                mind_order(&e.ui.fields, self.all_day, &mut self.ends_error);
-                if self.ends_error.is_some() {
-                    return Outcome::default();
-                }
+                let (starts, ends) = if let Some(held) = &self.original_instants {
+                    held.clone()
+                } else {
+                    let encode = |value: &str| {
+                        if self.all_day {
+                            let day = value.get(..10)?;
+                            civil::epoch_day_of(day).map(|_| day.to_owned())
+                        } else if target_timing == "floating" {
+                            centraid_vault::time::zone::parse_wall_iso(value)
+                                .map(|_| value.to_owned())
+                        } else {
+                            civil::editor_instant(value, self.zone.as_deref(), e.door.time_zone())
+                        }
+                    };
+                    let Some(start) = encode(starts) else {
+                        self.starts_error = Some(shared::date_invalid(EN));
+                        return Outcome::default();
+                    };
+                    let end = if ends.is_empty() {
+                        None
+                    } else if let Some(end) = encode(ends) {
+                        Some(end)
+                    } else {
+                        self.ends_error = Some(shared::date_invalid(EN));
+                        return Outcome::default();
+                    };
+                    mind_order(&e.ui.fields, self.all_day, &mut self.ends_error);
+                    if self.ends_error.is_some() {
+                        return Outcome::default();
+                    }
+                    (start, end)
+                };
                 let mut payload = json!({
                     "id": self.id,
                     "original_start": self.original_start,
@@ -4899,8 +4939,8 @@ impl RoomScreen for OccurrenceTimeForm {
                     "expected_current": self.expected_current,
                     "preserve_exact": true,
                     "timing": target_timing,
-                    "starts": if self.all_day { starts.get(..10).unwrap_or(starts).to_owned() } else if target_timing == "floating" { starts.to_owned() } else { match civil::editor_instant(starts, self.zone.as_deref(), e.door.time_zone()) { Some(value) => value, None => return Outcome::refuse(&shared::date_invalid(EN)) } },
-                    "ends": if ends.is_empty() { Value::Null } else if self.all_day { json!(ends.get(..10).unwrap_or(ends)) } else if target_timing == "floating" { json!(ends) } else { match civil::editor_instant(ends, self.zone.as_deref(), e.door.time_zone()) { Some(value) => json!(value), None => return Outcome::refuse(&shared::date_invalid(EN)) } },
+                    "starts": starts,
+                    "ends": ends,
                     "zone": if target_timing == "zoned" { self.zone.clone().or_else(|| e.door.time_zone().map(|zone| zone.name().to_owned())) } else { None },
                 });
                 if payload["expected_rev"].is_null() || payload["expected_current"].is_null() {
@@ -5740,36 +5780,13 @@ impl RoomScreen for EventForm {
             &words::field_all_day(EN),
             self.all_day,
         );
-        let starts_value = b.ui.fields.value("starts").unwrap_or("");
-        let mut starts = form::moment(
-            &mut b.sel,
-            b.door,
-            "starts",
-            &words::field_starts(EN),
-            if self.all_day {
-                form::When::Day(starts_value)
-            } else {
-                form::When::DayTime(starts_value)
-            },
+        let (starts, ends) = time_fields(
+            b,
+            self.all_day,
+            self.wall_zone(),
+            self.starts_error.as_deref(),
+            self.ends_error.as_deref(),
         );
-        if let Some(err) = &self.starts_error {
-            starts = starts.error(err);
-        }
-        let ends_value = b.ui.fields.value("ends").unwrap_or("");
-        let mut ends = form::moment(
-            &mut b.sel,
-            b.door,
-            "ends",
-            &words::field_ends(EN),
-            if self.all_day {
-                form::When::Day(ends_value)
-            } else {
-                form::When::DayTime(ends_value)
-            },
-        );
-        if let Some(err) = &self.ends_error {
-            ends = ends.error(err);
-        }
         let mut fields = vec![title.build()];
         let mut additional_blocks = Vec::new();
         let location_sheet = super::mention::take(b, "location");
@@ -6394,10 +6411,6 @@ impl RoomScreen for EventForm {
                     return Outcome::default();
                 }
                 self.ends_error = None;
-                mind_order(&e.ui.fields, self.all_day, &mut self.ends_error);
-                if self.ends_error.is_some() {
-                    return Outcome::default();
-                }
                 let mut payload = Map::new();
                 payload.insert("title".to_owned(), Value::String(title));
                 let zone_changed = self.wall_zone().is_some()
@@ -6409,6 +6422,10 @@ impl RoomScreen for EventForm {
                     || zone_changed
                     || (self.original_timing.as_deref() == Some("all-day")) != self.all_day;
                 if time_changed {
+                    mind_order(&e.ui.fields, self.all_day, &mut self.ends_error);
+                    if self.ends_error.is_some() {
+                        return Outcome::default();
+                    }
                     if self.all_day {
                         payload.insert(
                             "starts".to_owned(),

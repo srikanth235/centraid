@@ -24,6 +24,129 @@ fn one(h: &Handle, id: &str) -> calendar::EventDetail {
     read(h, &calendar::BY_ID, &Args::new().text("id", id)).remove(0)
 }
 
+#[test]
+fn title_only_save_keeps_both_instants_across_the_repeated_hour() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let h = phone(dir.path(), "fall-back-title");
+    let id = event(
+        &h,
+        "ride",
+        json!({
+            "starts":"2027-11-07T05:45:10.123Z", "ends":"2027-11-07T06:30:10.123Z",
+            "zone":"America/New_York", "timing":"zoned"
+        }),
+    );
+    let mut expected = one(&h, &id);
+    let form = open(&h, &format!("calendar/event/{id}/edit"));
+    let drawn = rendered(&form);
+    assert!(
+        drawn.contains("T01:45") && drawn.contains("T01:30"),
+        "{drawn}"
+    );
+    send(&h, &form, text_change("field/title", 1, "Night train"));
+    send(&h, &form, tap("form/save"));
+    expected.title = "Night train".to_owned();
+    assert_eq!(one(&h, &id), expected);
+}
+
+#[test]
+fn changing_one_link_keeps_the_occurrence_across_the_repeated_hour() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let h = phone(dir.path(), "fall-back-link");
+    let id = event(
+        &h,
+        "weekly",
+        json!({
+            "starts":"2027-10-31T05:45:00.000Z", "ends":"2027-10-31T06:30:00.000Z",
+            "zone":"America/New_York", "timing":"zoned", "rule":"FREQ=WEEKLY"
+        }),
+    );
+    let key = "2027-11-07T01:45:00";
+    let form = open(&h, &format!("calendar/event/{id}/occurrence/{key}/edit"));
+    let drawn = rendered(&form);
+    assert!(
+        drawn.contains("T01:45") && drawn.contains("T01:30"),
+        "{drawn}"
+    );
+    let link = "https://meet.example/ride";
+    send(&h, &form, text_change("field/join", 1, link));
+    send(&h, &form, tap("form/save"));
+    let rows = read(
+        &h,
+        &calendar::OCCURRENCE_BY_KEY,
+        &Args::new()
+            .text("series_id", &id)
+            .text("original_start", key),
+    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].conference_url.as_deref(), Some(link));
+    assert_eq!(rows[0].starts.as_deref(), Some("2027-11-07T05:45:00.000Z"));
+    assert_eq!(rows[0].ends.as_deref(), Some("2027-11-07T06:30:00.000Z"));
+}
+
+#[test]
+fn event_and_occurrence_editors_identify_the_clock_when_it_differs_from_the_phone() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let h = phone(dir.path(), "event-clock");
+    let edit = |key: String, local: &str| {
+        rendered(&last(crate::room_support::room_call(
+            &h,
+            wire::room_request::Kind::Open(wire::RoomOpen {
+                key,
+                tab: "home".to_owned(),
+                root: true,
+                time_zone: local.to_owned(),
+                ..Default::default()
+            }),
+        )))
+    };
+    let fields = json!({
+        "starts":"2027-04-01T20:45:00.000Z", "ends":"2027-04-01T21:30:00.000Z",
+        "timing":"zoned", "zone":"UTC"
+    });
+    let utc = event(&h, "utc", fields.clone());
+    let editor = format!("calendar/event/{utc}/edit");
+    let away = edit(editor.clone(), "Asia/Kolkata");
+    for phrase in [
+        "Starts (UTC)",
+        "Ends (UTC)",
+        "2027-04-01T20:45",
+        "2027-04-01T21:30",
+    ] {
+        assert!(away.contains(phrase), "{away}");
+    }
+    for zone in ["UTC", "Etc/UTC"] {
+        let home = edit(editor.clone(), zone);
+        assert!(home.contains("Starts") && !home.contains("(UTC)"), "{home}");
+    }
+    let mut weekly = fields;
+    weekly["zone"] = json!("America/New_York");
+    weekly["rule"] = json!("FREQ=WEEKLY");
+    let series = event(&h, "weekly", weekly);
+    let day = edit(
+        format!("calendar/event/{series}/occurrence/2027-04-08T16:45:00/edit"),
+        "Asia/Kolkata",
+    );
+    assert!(
+        day.contains("Starts (New York)") && day.contains("Ends (New York)"),
+        "{day}"
+    );
+    for (key, fields) in [
+        ("floating", json!({})),
+        (
+            "day",
+            json!({"timing":"all-day","starts":"2027-04-01","ends":"2027-04-02"}),
+        ),
+    ] {
+        let id = event(&h, key, fields);
+        let page = edit(format!("calendar/event/{id}/edit"), "Asia/Kolkata");
+        assert!(
+            page.contains("Starts") && !page.contains("Starts ("),
+            "{page}"
+        );
+    }
+}
+
 fn page(h: &Handle, id: &str) -> RoomShown {
     open(h, &format!("calendar/event/{id}"))
 }
