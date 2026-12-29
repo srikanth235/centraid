@@ -199,7 +199,7 @@
           ]
         },
         {
-          "title": "Calendar, everyday (target)",
+          "title": "Calendar, everyday",
           "boards": [
             {"name": "CalendarDrag", "title": "1 · Move an event by dragging"},
             {"name": "CalendarThree", "title": "1 · Three days side by side"},
@@ -258,7 +258,7 @@
           ]
         },
         {
-          "title": "People, everyday (target)",
+          "title": "People, everyday",
           "boards": [
             {"name": "PersonRelationNew", "title": "2 · Add a relationship"},
             {"name": "PersonPhotoMenu", "title": "2 · Give a person a photo"},
@@ -325,7 +325,7 @@
           ]
         },
         {
-          "title": "Reminders, everyday (target)",
+          "title": "Reminders, everyday",
           "boards": [
             {"name": "ReminderRepeat", "title": "11 · Repeat on chosen days, or from when it is done"},
             {"name": "ReminderTyped", "title": "2 · Typed dates and repeats are understood"},

@@ -2114,7 +2114,7 @@ reach = "manual: not built yet (target)"
 reach = "manual: not built yet (target)"
 
 [CalendarDrag]
-reach = "manual: not built yet (target)"
+reach = "manual: in Calendar's day or 3 days hold an event, then drag it"
 
 [CalendarThree]
 reach = "manual: in Calendar tap View, then choose 3 days"
@@ -2147,7 +2147,7 @@ reach = "manual: in the Inbox tap New reminder and type “Gym every Monday 7am�
 reach = "manual: on a reminder with an alert tap More, then Snooze"
 
 [ReminderAlerts]
-reach = "manual: not built yet (target)"
+reach = "manual: system surface: with a reminder at a place, arrive there and pull down the notifications"
 
 [RemindersFilters]
 reach = "manual: Reminders, once a filter is saved"
@@ -2156,16 +2156,16 @@ reach = "manual: Reminders, once a filter is saved"
 reach = "manual: on Reminders tap New filter"
 
 [ReminderPlace]
-reach = "manual: not built yet (target)"
+reach = "manual: in a reminder's editor tap Place, then choose one"
 
 [PersonRelationNew]
 reach = "manual: on a person’s page tap Add relationship, then choose a person and a word"
 
 [PersonPhotoMenu]
-reach = "manual: not built yet (target)"
+reach = "manual: on a person's page tap their picture"
 
 [PersonPhotoCrop]
-reach = "manual: not built yet (target)"
+reach = "manual: on a person's page tap their picture, then choose a photo"
 
 [PersonWays]
 room = "person/{person:Ada Lindell}"
