@@ -8,6 +8,8 @@ use crate::read::{
 
 use super::{Held, Titled, Trashed, id, instant, opt_id, opt_instant, trash};
 
+pub mod report;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountSummary {
     pub id: String,
@@ -2149,6 +2151,8 @@ pub const READS: &[ReadDecl] = &[
     TRANSFER_SIDES.decl,
     SPENDING_BY_CATEGORY.decl,
     CATEGORY_AMOUNTS.decl,
+    report::OVERVIEW.decl,
+    report::CATEGORY.decl,
     MONTHLY_CATEGORY.decl,
     SPENDING_UNCATEGORIZED.decl,
     CASHFLOW_WINDOW.decl,

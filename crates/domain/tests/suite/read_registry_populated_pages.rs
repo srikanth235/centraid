@@ -423,6 +423,9 @@ fn parameter_value(
         {
             Bound::Text(id_for(world, "task"))
         }
+        ParamTy::OptId if decl.name == "money.report_category" && name == "category" => {
+            Bound::Text(id_for(world, "category"))
+        }
         ParamTy::OptId if decl.name == "photos.selection_people" && name == "i0" => {
             Bound::Text(id_at(world, "photo", 1))
         }
@@ -436,6 +439,7 @@ fn parameter_value(
                 "now_text" => "2026-06-15T12:00".to_owned(),
                 "now_utc" => "2026-06-15T12:00:00.000Z".to_owned(),
                 "month" => "2026-06".to_owned(),
+                "currency" => "USD".to_owned(),
                 "kind" if decl.name.contains("container_matches") => "folder".to_owned(),
                 "kind" if decl.name == "entity.in_home" => "document".to_owned(),
                 "kind" if decl.name == "tags.wearers" => "note".to_owned(),
@@ -1203,6 +1207,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "money.txn_activity_filtered",
                 "money.txn_by_category",
                 "money.category_amounts",
+                "money.report_category",
                 "notes.list",
                 "notes.newest_own",
                 "notes.list_by_title",
