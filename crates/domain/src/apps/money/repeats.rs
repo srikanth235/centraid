@@ -198,7 +198,7 @@ pub const REPEAT_DUE: Read<RepeatWindow> = read(
                 "min(:to_day, coalesce(date(:from_day,'+365 days'),:to_day))"
             ),
             repeat_joins!(),
-            "AND t.mode='ask' AND t.starts_on<=:to_day AND t.effective_on<=:to_day
+            "AND t.mode='ask' AND t.mode_domain='repeat_mode' AND t.starts_on<=:to_day AND t.effective_on<=:to_day
              AND (r.stopped_on IS NULL OR r.stopped_on>:from_day)
              AND (t.repeat_id,t.effective_on,t.revision)>(:after_id,:after_day,:after_rev)
              ORDER BY t.repeat_id,t.effective_on,t.revision LIMIT :n"

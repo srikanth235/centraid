@@ -27,7 +27,7 @@ const AUTOMATIC: &str = "
       CROSS JOIN money_repeat r ON r.id=t.repeat_id
       CROSS JOIN entity a ON a.id=r.account_id
       LEFT JOIN entity b ON b.id=r.to_account_id
-     WHERE a.deleted_at IS NULL AND b.deleted_at IS NULL AND t.mode='auto'
+     WHERE a.deleted_at IS NULL AND b.deleted_at IS NULL AND t.mode='auto' AND t.mode_domain='repeat_mode'
        AND t.starts_on<=?1 AND t.effective_on<=?1
        AND (t.repeat_id,t.effective_on,t.revision)>(?2,?3,?4)
        AND t.repeat_id<=?5
