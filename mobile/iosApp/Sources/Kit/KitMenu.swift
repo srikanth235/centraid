@@ -9,6 +9,8 @@ struct KitMenuList: View {
 
     static let width: CGFloat = 262
 
+    @State private var opened = ""
+
     var body: some View {
         let choice = menu.sections.contains { $0.items.contains(where: \.checked) }
         ScrollView {
@@ -30,7 +32,11 @@ struct KitMenuList: View {
                         if position > 0, !choice {
                             Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline).accessibilityHidden(true)
                         }
-                        row(item, choice: choice)
+                        if item.submenu.isEmpty {
+                            row(item, choice: choice)
+                        } else {
+                            group(item)
+                        }
                     }
                 }
             }
@@ -40,6 +46,26 @@ struct KitMenuList: View {
         .frame(width: Self.width)
         .frame(maxHeight: 520)
         .accessibilityIdentifier(menu.selectorID)
+    }
+
+    @ViewBuilder private func group(_ item: Centraid_Core_V1_RoomMenuItem) -> some View {
+        let open = opened == item.label
+        Button { opened = open ? "" : item.label } label: {
+            HStack(spacing: 10) {
+                Text(item.label).kitType(.row).foregroundStyle(Surface.ink)
+                Spacer(minLength: 0)
+                CentraidIconView(iconKey: open ? "ChevronUp" : "ChevronDown", tint: Surface.meta, size: 14)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KitRowPress())
+        if open {
+            ForEach(item.submenu, id: \.selectorID) { row($0, choice: false).padding(.leading, 16) }
+        }
     }
 
     private func row(_ item: Centraid_Core_V1_RoomMenuItem, choice: Bool) -> some View {

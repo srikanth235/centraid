@@ -151,6 +151,36 @@ enum CalendarGridMath {
         return String(format: twelveHour ? "%d:%02d" : "%02d:%02d", clock, Int(minute) % 60)
     }
 
+    /// A whole clock time, with its half of the day on a 12-hour phone.
+    static func clockLabel(minute: UInt32, locale: Locale = .current) -> String {
+        let clock = nowLabel(minute: minute, twelveHour: keepsTwelveHour(locale))
+        guard keepsTwelveHour(locale) else { return clock }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        return "\(clock) \(minute % 1440 < 720 ? formatter.amSymbol ?? "" : formatter.pmSymbol ?? "")"
+    }
+
+    /// An event as it reads at another start.
+    static func retimed(_ item: Centraid_Core_V1_RoomCalendarItem, minute: UInt32) -> Centraid_Core_V1_RoomCalendarItem {
+        var moved = item
+        moved.startMinute = minute
+        moved.timeLabel = "\(clockLabel(minute: minute)) – \(clockLabel(minute: minute + item.lengthMinutes))"
+        moved.detail = ""
+        return moved
+    }
+
+    /// Where an event stands in its column.
+    static func frame(of placement: CalendarTimedPlacement, laneSpace: CGFloat, leastHeight: CGFloat) -> CGRect {
+        let laneWidth: CGFloat = laneSpace / CGFloat(max(placement.laneCount, 1))
+        let top = minuteOffset(placement.startMinute)
+        return CGRect(
+            x: CGFloat(placement.lane) * laneWidth + eventInset,
+            y: top,
+            width: max(laneWidth - 4, 8),
+            height: max(minuteOffset(placement.endMinute) - top, leastHeight)
+        )
+    }
+
     static func keepsTwelveHour(_ locale: Locale = .current) -> Bool {
         DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale)?.contains("a") ?? false
     }
@@ -381,8 +411,32 @@ struct CalendarGridCanvasView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .bottom) { CalendarLiftLine(lift: lift, days: shownDays) }
+        .onChange(of: grid) { lift.redrawn(grid.days) }
         .modifier(StepSwipe(grid: grid, onTap: onTap))
         .modifier(OptionalIdentifier(identifier: grid.createSelectorID))
+    }
+
+    @State private var lift = CalendarLift()
+
+    private var shownDays: [Centraid_Core_V1_RoomCalendarDay] {
+        grid.view == .day ? focusedDayLayout.map { [$0.day] } ?? [] : grid.days
+    }
+
+    private func lifts(_ layouts: [CalendarDayLayout]) -> CalendarLifts<some View> {
+        let day = grid.view == .day
+        return CalendarLifts(
+            lift: lift,
+            layouts: layouts,
+            leading: gutterWidth,
+            trailing: day ? CentraidGeometry.pageMargin - CalendarGridMath.eventInset : columnsEnd,
+            labelWidth: labelWidth,
+            leastHeight: minimumTimedItemHeight,
+            onTap: onTap,
+            onMoved: emitMove
+        ) { item in
+            timedItemBlock(item: item, compact: !day && !wide)
+        }
     }
 
     private func weekStrip(days: [Centraid_Core_V1_RoomCalendarDay]) -> some View {
@@ -495,6 +549,7 @@ struct CalendarGridCanvasView: View {
                                             hourGutter(now: dayLayout.day.today ? grid.nowMinute : nil)
                                             dayTimeColumn(dayLayout: dayLayout, compact: false)
                                         }
+                                        .modifier(lifts([dayLayout]))
                                         .keepsPlace(dayLayout.day.day)
                                     }
                                     .pageFades()
@@ -726,6 +781,7 @@ struct CalendarGridCanvasView: View {
                     }
                 }
                 .padding(.trailing, columnsEnd)
+                .modifier(lifts(dayLayouts))
                 .keepsPlace(place)
             }
             .pageFades()
@@ -868,18 +924,14 @@ struct CalendarGridCanvasView: View {
                 }
 
                 ForEach(dayLayout.timedPlacements) { placement in
-                    let laneWidth: CGFloat = laneSpace / CGFloat(max(placement.laneCount, 1))
-                    let left: CGFloat = CGFloat(placement.lane) * laneWidth + CalendarGridMath.eventInset
-                    let top = CalendarGridMath.minuteOffset(placement.startMinute)
-                    let bottom = CalendarGridMath.minuteOffset(placement.endMinute)
-                    let blockHeight = max(bottom - top, minimumTimedItemHeight)
-
+                    let frame = CalendarGridMath.frame(of: placement, laneSpace: laneSpace, leastHeight: minimumTimedItemHeight)
                     let shared: Bool = placement.laneCount > 1
                     let short: Bool = compact && (shared || !wide)
 
                     timedItemBlock(item: placement.item, compact: short, shared: shared)
-                        .frame(width: max(laneWidth - 4, 8), height: blockHeight)
-                        .offset(x: left, y: top)
+                        .modifier(CalendarLiftShade(lift: lift, selector: placement.item.selectorID))
+                        .frame(width: frame.width, height: frame.height)
+                        .offset(x: frame.minX, y: frame.minY)
                 }
             }
         }
@@ -952,6 +1004,7 @@ struct CalendarGridCanvasView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(item.a11YLabel.isEmpty ? item.title : item.a11YLabel)
         .accessibilityIdentifier(item.selectorID)
+        .modifier(CalendarItemActions(menu: item.hasMenu ? item.menu : nil, onTap: onTap))
     }
 
     @ViewBuilder private func blockTitle(_ title: String, compact: Bool, shared: Bool = false) -> some View {
@@ -1188,6 +1241,19 @@ struct CalendarGridCanvasView: View {
         onCanvas(event)
     }
 
+    private func emitMove(_ item: Centraid_Core_V1_RoomCalendarItem, to spot: CalendarSpot) {
+        guard shownDays.indices.contains(spot.column) else { return }
+        var move = Centraid_Core_V1_RoomCalendarMoved()
+        move.item = item.selectorID
+        move.day = shownDays[spot.column].day
+        move.minute = spot.minute
+        move.fromMinute = item.startMinute
+        var event = Centraid_Core_V1_RoomCanvasEvent()
+        event.selectorID = canvasSelectorID
+        event.kind = .calendarMove(move)
+        onCanvas(event)
+    }
+
     private func emitCreate(day: String, minute: UInt32, allDay: Bool) {
         guard !day.isEmpty else { return }
         var create = Centraid_Core_V1_RoomCalendarCreateAt()
@@ -1198,6 +1264,103 @@ struct CalendarGridCanvasView: View {
         event.selectorID = canvasSelectorID
         event.kind = .calendarCreate(create)
         onCanvas(event)
+    }
+}
+
+/// Lets the timed events of a grid be held: the ones that may move lift and follow the finger, and a
+/// hold that ends where it began opens the event's menu.
+private struct CalendarLifts<Block: View>: ViewModifier {
+    let lift: CalendarLift
+    let layouts: [CalendarDayLayout]
+    let leading: CGFloat
+    let trailing: CGFloat
+    let labelWidth: CGFloat
+    let leastHeight: CGFloat
+    let onTap: (String) -> Void
+    let onMoved: (Centraid_Core_V1_RoomCalendarItem, CalendarSpot) -> Void
+    @ViewBuilder let block: (Centraid_Core_V1_RoomCalendarItem) -> Block
+
+    @State private var width: CGFloat = 0
+    @State private var grab: CGFloat = 0
+    @State private var landed = 0
+
+    private var plan: CalendarColumnsPlan {
+        let count = max(layouts.count, 1)
+        let across: CGFloat = max(width - leading - trailing, 1) / CGFloat(count)
+        return CalendarColumnsPlan(leading: leading, across: across, count: count)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .background(CalendarHold(onHold: hold, onMove: follow, onEnd: finish, answers: { under($0) != nil }))
+            .overlay(alignment: .topLeading) {
+                CalendarLiftLayer(
+                    lift: lift, days: layouts.map(\.day), leading: leading, trailing: trailing,
+                    labelWidth: labelWidth, leastHeight: leastHeight, onTap: onTap, block: block
+                )
+            }
+            .task(id: landed) {
+                guard landed > 0, (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+                lift.clear()
+            }
+    }
+
+    private func under(_ point: CGPoint) -> (item: Centraid_Core_V1_RoomCalendarItem, column: Int, top: CGFloat)? {
+        let plan = plan
+        let column = Int(((point.x - leading) / plan.across).rounded(.down))
+        guard point.x >= leading, layouts.indices.contains(column) else { return nil }
+        let at = CGPoint(x: point.x - leading - plan.across * CGFloat(column), y: point.y - CalendarGridMath.gridEdge)
+        for placement in layouts[column].timedPlacements where placement.item.hasMenu {
+            let frame = CalendarGridMath.frame(of: placement, laneSpace: plan.across, leastHeight: leastHeight)
+            if frame.contains(at) { return (placement.item, column, frame.minY) }
+        }
+        return nil
+    }
+
+    private func hold(at point: CGPoint) -> Bool? {
+        guard let held = under(point) else { return nil }
+        guard held.item.movable else {
+            lift.menuItem = held.item
+            return false
+        }
+        grab = point.y - CalendarGridMath.gridEdge - held.top
+        lift.hold(held.item, column: held.column)
+        return true
+    }
+
+    private func follow(to point: CGPoint) {
+        _ = lift.move(to: plan.spot(at: point, grab: grab))
+    }
+
+    private func finish(lifted: Bool) {
+        guard lifted else { return lift.clear() }
+        let held = lift.item
+        guard let moved = lift.land() else {
+            lift.menuItem = held
+            return
+        }
+        landed += 1
+        onMoved(moved.item, moved.spot)
+    }
+}
+
+/// An event's menu as a screen reader's actions.
+private struct CalendarItemActions: ViewModifier {
+    let menu: Centraid_Core_V1_RoomMenu?
+    let onTap: (String) -> Void
+
+    func body(content: Content) -> some View {
+        if let menu {
+            let items = menu.sections.flatMap(\.items).flatMap { $0.submenu.isEmpty ? [$0] : $0.submenu }
+            content.accessibilityActions {
+                ForEach(items, id: \.selectorID) { item in
+                    Button(item.label) { onTap(item.selectorID) }
+                }
+            }
+        } else {
+            content
+        }
     }
 }
 

@@ -168,6 +168,10 @@ public enum KitWords {
         "Create event on {day} at {time}".replacingOccurrences(of: "{day}", with: day).replacingOccurrences(of: "{time}", with: time)
     }
 
+    public static func movingEvent(title: String, day: String, from: String, to: String) -> String {
+        "{title}, {day} {from} to {to}".replacingOccurrences(of: "{day}", with: day).replacingOccurrences(of: "{from}", with: from).replacingOccurrences(of: "{to}", with: to).replacingOccurrences(of: "{title}", with: title)
+    }
+
     public static func photoCounter(index: String, count: String) -> String {
         "{index} of {count}".replacingOccurrences(of: "{index}", with: index).replacingOccurrences(of: "{count}", with: count)
     }

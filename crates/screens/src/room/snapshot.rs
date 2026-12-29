@@ -1620,8 +1620,13 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                             ("end", num(item.end_minute)),
                             ("hue", q(&item.hue_key)),
                             ("a11y", q(&item.a11y_label)),
+                            ("movable", flag(item.movable)),
+                            ("minutes", num(item.length_minutes)),
                         ],
                     );
+                    if let Some(menu) = &item.menu {
+                        menu_of(out, depth + 3, menu);
+                    }
                 }
             }
         }

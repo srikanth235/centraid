@@ -5,7 +5,7 @@ use rusqlite::Row;
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
 use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, param, read};
 
-use super::{Item, Trashed, id, instant, opt_id, opt_instant, trash};
+use super::{Item, Trashed, id, instant, opt_id, opt_instant, photos, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventSummary {
@@ -570,6 +570,28 @@ pub const INLINE_ELIGIBLE: Read<bool> = read(
     |row| row.get(0),
 );
 
+/// Which of up to 50 events a drag leaves where they are: one the phone's calendar fills, which
+/// Centraid never writes back to, and an invitation from someone else.
+pub const HELD_IN_PLACE: Read<String> = read(
+    ReadDecl {
+        name: "calendar.held_in_place",
+        sql: concat!(
+            "SELECT e.id FROM event e CROSS JOIN entity n ON n.id = e.id WHERE e.id IN (",
+            photos::requested_ids!(),
+            ") AND (EXISTS (SELECT 1 FROM origin o WHERE o.fills = n.parent_id AND o.retired_at IS NULL) \
+                 OR EXISTS (SELECT 1 FROM source s JOIN origin o ON o.id = s.origin_id \
+                             WHERE s.entity_id = e.id AND o.system = 'calendar' AND o.retired_at IS NULL) \
+                 OR EXISTS (SELECT 1 FROM event_guest g WHERE g.event_id = e.id AND g.organizer = 1 \
+                              AND (g.person_id IS NULL OR g.person_id IS NOT (SELECT self_id FROM vault WHERE id = 1)))) \
+              LIMIT 51"
+        ),
+        reads: &["event", "event_guest"],
+        across: &["entity", "source", "origin", "vault"],
+        ..photos::TILES.decl
+    },
+    |row| id(row, "id"),
+);
+
 pub const BY_ID: Read<EventDetail> = read(
     ReadDecl {
         name: "calendar.by_id",
@@ -799,6 +821,7 @@ pub const READS: &[ReadDecl] = &[
     MOVED_OCCURRENCES.decl,
     BY_ID.decl,
     INLINE_ELIGIBLE.decl,
+    HELD_IN_PLACE.decl,
     ATTACHMENTS.decl,
     GUESTS.decl,
     REMINDERS.decl,

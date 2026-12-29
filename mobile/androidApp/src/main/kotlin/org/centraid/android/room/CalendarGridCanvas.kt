@@ -19,6 +19,7 @@ import org.centraid.android.theme.centraidColor
 import androidx.compose.ui.platform.LocalDensity
 import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,10 +45,12 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -83,6 +87,7 @@ import centraid.core.v1.RoomCalendarDay
 import centraid.core.v1.RoomCalendarGrid
 import centraid.core.v1.RoomCalendarItem
 import centraid.core.v1.RoomCalendarItemKind
+import centraid.core.v1.RoomCalendarMoved
 import centraid.core.v1.RoomCalendarPickDay
 import centraid.core.v1.RoomCalendarView
 import centraid.core.v1.RoomCanvasEvent
@@ -162,9 +167,28 @@ internal fun CalendarGridCanvas(
             add(CustomAccessibilityAction(grid.next_label) { onTap(grid.next_selector_id); true })
         }
     }
-    CompositionLocalProvider(LocalStepActions provides stepActions) {
+    val shownDays = if (grid.view == RoomCalendarView.ROOM_CALENDAR_VIEW_DAY) listOfNotNull(grid.activeDay()) else grid.days
+    val lift = remember { CalendarLift() }
+    LaunchedEffect(grid) { lift.redrawn(grid.days) }
+    val onMoved: (RoomCalendarItem, CalendarSpot) -> Unit = { item, spot ->
+        shownDays.getOrNull(spot.column)?.let { day ->
+            onCanvas(
+                RoomCanvasEvent(
+                    selector_id = canvasSelectorId,
+                    calendar_move = RoomCalendarMoved(
+                        item = item.selector_id,
+                        day = day.day,
+                        minute = spot.minute,
+                        from_minute = item.start_minute,
+                    ),
+                ),
+            )
+        }
+    }
+    CompositionLocalProvider(LocalStepActions provides stepActions, LocalCalendarLift provides lift) {
+    Box(modifier, propagateMinConstraints = true) {
     Column(
-        modifier
+        Modifier
             .fillMaxWidth()
             .stepSwipe(grid, onTap)
             .testTag("canvas-calendar-grid"),
@@ -176,6 +200,7 @@ internal fun CalendarGridCanvas(
                 onTap = onTap,
                 onPickDay = onPickDay,
                 onCreateAt = onCreateAt,
+                onMoved = onMoved,
             )
             RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK,
             RoomCalendarView.ROOM_CALENDAR_VIEW_THREE_DAYS,
@@ -184,6 +209,7 @@ internal fun CalendarGridCanvas(
                 onTap = onTap,
                 onPickDay = onPickDay,
                 onCreateAt = onCreateAt,
+                onMoved = onMoved,
             )
             RoomCalendarView.ROOM_CALENDAR_VIEW_MONTH -> CalendarMonthView(
                 grid = grid,
@@ -202,8 +228,17 @@ internal fun CalendarGridCanvas(
             )
         }
     }
+    CalendarLiftLine(
+        lift,
+        shownDays,
+        Modifier.align(Alignment.BottomCenter).wrapContentSize().padding(bottom = LocalCanvasFoot.current + 12.dp),
+    )
+    }
     }
 }
+
+private fun RoomCalendarGrid.activeDay(): RoomCalendarDay? =
+    days.firstOrNull { it.selected } ?: days.firstOrNull { it.today } ?: days.firstOrNull()
 
 private val LocalStepActions = compositionLocalOf<List<CustomAccessibilityAction>> { emptyList() }
 
@@ -214,11 +249,9 @@ private fun CalendarDayView(
     onTap: (String) -> Unit,
     onPickDay: (String) -> Unit,
     onCreateAt: (String, Int, Boolean) -> Unit,
+    onMoved: (RoomCalendarItem, CalendarSpot) -> Unit,
 ) {
-    val activeDay = grid.days.firstOrNull { it.selected }
-        ?: grid.days.firstOrNull { it.today }
-        ?: grid.days.firstOrNull()
-        ?: return
+    val activeDay = grid.activeDay() ?: return
 
     val (allDayItems, timedItems) = remember(activeDay.items) { activeDay.items.partition { it.all_day } }
 
@@ -350,14 +383,17 @@ private fun CalendarDayView(
             val openingHour = remember(activeDay.day) { openingHour(listOf(activeDay), grid.now_minute) }
             // Slots round to whole pixels individually. Use their actual stride everywhere.
             val hourHeight = with(LocalDensity.current) { HOUR_ROW_HEIGHT.roundToPx().toDp() }
-            FillScroll(opensAt = hourHeight * openingHour) {
+            val scroll = rememberScrollState()
+            FillScroll(opensAt = hourHeight * openingHour, state = scroll) {
                 CalendarSingleDayTimeGrid(
                     day = activeDay,
                     timedItems = timedItems,
                     hourHeight = hourHeight,
                     nowMinute = if (activeDay.today) grid.now_minute else null,
+                    scroll = scroll,
                     onTap = onTap,
                     onCreateAt = onCreateAt,
+                    onMoved = onMoved,
                 )
             }
         }
@@ -487,8 +523,10 @@ private fun CalendarSingleDayTimeGrid(
     timedItems: List<RoomCalendarItem>,
     hourHeight: Dp,
     nowMinute: Int?,
+    scroll: ScrollState,
     onTap: (String) -> Unit,
     onCreateAt: (String, Int, Boolean) -> Unit,
+    onMoved: (RoomCalendarItem, CalendarSpot) -> Unit,
 ) {
     val eventMinHeight = DAY_EVENT_MIN_HEIGHT * LocalDensity.current.fontScale.coerceAtLeast(1f)
     val minimumMinutes = kotlin.math.ceil(eventMinHeight / hourHeight * 60).toInt()
@@ -497,7 +535,18 @@ private fun CalendarSingleDayTimeGrid(
 
     val strip = calendarStripWidth()
     val column = Modifier.fillMaxWidth().padding(start = strip).height(hourHeight * HOURS.count())
-    Box(Modifier.fillMaxWidth().padding(end = KitGeometry.GUTTER - LANE_GAP, top = GRID_EDGE, bottom = GRID_EDGE)) {
+    CalendarLiftGrid(
+        columns = listOf(layouts),
+        leading = strip,
+        hour = hourHeight,
+        least = eventMinHeight,
+        above = GRID_EDGE,
+        scroll = scroll,
+        onTap = onTap,
+        onMoved = onMoved,
+        modifier = Modifier.fillMaxWidth().padding(end = KitGeometry.GUTTER - LANE_GAP, top = GRID_EDGE, bottom = GRID_EDGE),
+        block = { item, place -> CalendarTimedBlock(item, compact = false, onTap = {}, modifier = place) },
+    ) {
         HoldGridText {
             Box(Modifier.width(strip)) {
                 CalendarHourGutter(clock.marks, hourHeight, LABEL_GAP, nowMinute)
@@ -546,6 +595,7 @@ private fun CalendarColumnsView(
     onTap: (String) -> Unit,
     onPickDay: (String) -> Unit,
     onCreateAt: (String, Int, Boolean) -> Unit,
+    onMoved: (RoomCalendarItem, CalendarSpot) -> Unit,
 ) {
     val days = grid.days
     if (days.isEmpty()) return
@@ -594,13 +644,27 @@ private fun CalendarColumnsView(
             (if (wide) HOUR_ROW_HEIGHT else COMPACT_HOUR_ROW_HEIGHT).roundToPx().toDp()
         }
         val openingHour = remember(wide, days.first().day) { openingHour(days, grid.now_minute) }
-        if (!pageScrolls) FillScroll(opensAt = hourHeight * openingHour) {
+        val columns = remember(days) { days.map { day -> layoutTimedItems(day.items.filter { !it.all_day }) } }
+        val scroll = rememberScrollState()
+        if (!pageScrolls) FillScroll(opensAt = hourHeight * openingHour, state = scroll) {
             val clock = rememberCalendarClock()
             val hourMarks = clock.marks
             val now = grid.now_minute.takeIf { minute ->
                 wide && days.any { it.today } && minute in 0 until DAY_MINUTES
             }
-            Row(Modifier.fillMaxWidth().padding(end = 8.dp, top = GRID_EDGE, bottom = GRID_EDGE)) {
+            CalendarLiftGrid(
+                columns = columns,
+                leading = gutter,
+                hour = hourHeight,
+                least = if (wide) 28.dp else 24.dp,
+                above = GRID_EDGE,
+                scroll = scroll,
+                onTap = onTap,
+                onMoved = onMoved,
+                modifier = Modifier.fillMaxWidth().padding(end = 8.dp, top = GRID_EDGE, bottom = GRID_EDGE),
+                block = { item, place -> CalendarTimedBlock(item, compact = !wide, onTap = {}, modifier = place) },
+            ) {
+            Row(Modifier.fillMaxWidth()) {
                 HoldGridText {
                     Box(Modifier.width(gutter)) {
                         CalendarHourGutter(hourMarks, hourHeight, if (wide) LABEL_GAP else 4.dp, now)
@@ -611,9 +675,7 @@ private fun CalendarColumnsView(
                 }
 
                 Row(Modifier.weight(1f).height(hourHeight * HOURS.count())) {
-                    days.forEach { day ->
-                        val timed = day.items.filter { !it.all_day }
-                        val layouts = layoutTimedItems(timed)
+                    days.zip(columns).forEach { (day, layouts) ->
                         BoxWithConstraints(
                             Modifier
                                 .weight(1f)
@@ -648,6 +710,7 @@ private fun CalendarColumnsView(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -894,7 +957,8 @@ private fun CalendarTimedBlock(
     vertical: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val steps = LocalStepActions.current
+    val steps = LocalStepActions.current + menuActions(item, onTap)
+    val lift = LocalCalendarLift.current
     val itemColor = resolveCalendarItemColor(item)
     val isTask = item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_TASK
     val shape = RoundedCornerShape(8.dp)
@@ -905,6 +969,7 @@ private fun CalendarTimedBlock(
     val isShort = (item.end_minute - item.start_minute).let { it in 1..44 }
     Row(
         modifier
+            .graphicsLayer { alpha = if (lift?.item?.selector_id == item.selector_id) 0.35f else 1f }
             .clip(shape)
             .then(
                 if (dashed) {
@@ -1191,6 +1256,13 @@ private fun CalendarShortLine(item: RoomCalendarItem, style: TextStyle, color: C
     }
 }
 
+/** An event's menu as a screen reader's actions. */
+private fun menuActions(item: RoomCalendarItem, onTap: (String) -> Unit): List<CustomAccessibilityAction> =
+    item.menu?.sections.orEmpty()
+        .flatMap { it.items }
+        .flatMap { entry -> entry.submenu.ifEmpty { listOf(entry) } }
+        .map { entry -> CustomAccessibilityAction(entry.label) { onTap(entry.selector_id); true } }
+
 @Composable
 private fun CalendarItemRow(
     item: RoomCalendarItem,
@@ -1206,6 +1278,7 @@ private fun CalendarItemRow(
             .padding(vertical = 8.dp)
             .testTag(item.selector_id.ifEmpty { "calendar-row-${item.title}" })
             .semantics(mergeDescendants = true) {
+                customActions = menuActions(item, onTap)
                 role = Role.Button
                 if (item.a11y_label.isNotEmpty()) contentDescription = item.a11y_label
             },
@@ -1323,6 +1396,14 @@ private fun CalendarNowBadge(clock: CalendarClock, minute: Int, modifier: Modifi
                 .clip(CircleShape).background(ink.fill).padding(horizontal = BADGE_INSET),
             maxLines = 1,
         )
+    }
+}
+
+/** Where a lifted event would start, as the clock says it and a line across the hours. */
+@Composable
+internal fun CalendarMovingLine(clock: CalendarClock, minute: Int, y: Dp, leading: Dp) {
+    CalendarNowLine(y, leading) {
+        HoldGridText { CalendarNowBadge(clock, minute, Modifier.width(leading)) }
     }
 }
 
@@ -1445,7 +1526,7 @@ internal fun calendarClock(locale: Locale, twentyFourHour: Boolean): CalendarClo
 }
 
 @Composable
-private fun rememberCalendarClock(): CalendarClock {
+internal fun rememberCalendarClock(): CalendarClock {
     val locale = LocalConfiguration.current.locales[0]
     val twentyFourHour = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
     return remember(locale, twentyFourHour) { calendarClock(locale, twentyFourHour) }

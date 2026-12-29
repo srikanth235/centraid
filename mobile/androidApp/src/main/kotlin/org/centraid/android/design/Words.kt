@@ -157,6 +157,9 @@ public object KitWords {
     public fun createCalendarEventAt(day: String, time: String): String =
         "Create event on {day} at {time}".replace("{day}", day).replace("{time}", time)
 
+    public fun movingEvent(title: String, day: String, from: String, to: String): String =
+        "{title}, {day} {from} to {to}".replace("{day}", day).replace("{from}", from).replace("{to}", to).replace("{title}", title)
+
     public fun photoCounter(index: String, count: String): String =
         "{index} of {count}".replace("{index}", index).replace("{count}", count)
 

@@ -2166,6 +2166,12 @@ message RoomCalendarItem {
   // A reminder's circle. Empty on `projected`, a repeating reminder's later occurrence.
   string check_selector_id = 14;
   bool projected = 15;
+  // A hold lifts it, and a drag then moves it and sends one `RoomCalendarMoved` on release.
+  bool movable = 16;
+  // What a hold without a drag opens. Its actions are also a screen reader's.
+  RoomMenu menu = 17;
+  // How long all of it is, in minutes: its part in this day can stop at midnight.
+  uint32 length_minutes = 18;
 }
 
 message RoomCalendarDay {
@@ -2750,6 +2756,16 @@ message RoomChartScrubbed {
   string point_id = 1;
 }
 
+// An event let go of in another place, where `minute` is its new start. `from_minute` is where it
+// started when it was lifted, so one that has moved since stays put.
+message RoomCalendarMoved {
+  // The item's `selector_id`.
+  string item = 1;
+  string day = 2;
+  uint32 minute = 3;
+  uint32 from_minute = 4;
+}
+
 message RoomCanvasEvent {
   string selector_id = 1;
   oneof kind {
@@ -2769,6 +2785,7 @@ message RoomCanvasEvent {
     RoomPdfPoint pdf_tap = 66;
     RoomPdfRect pdf_moved = 67;
     RoomPdfFound pdf_found = 68;
+    RoomCalendarMoved calendar_move = 71;
   }
 }
 

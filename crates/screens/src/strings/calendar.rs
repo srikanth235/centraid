@@ -2,6 +2,7 @@ catalog! {
     plain connected_empty = ("Your phone has no events to show yet.", "Your phone has no events to show yet.");
     plain create_event_on_day = ("Create event on {day}", "Create event on {day}");
     plain create_event_at_time = ("Create event on {day} at {time}", "Create event on {day} at {time}");
+    plain moving_event = ("{title}, {day} {from} to {to}", "{title}, {day} {from} to {to}");
     plain calendar_day_summary = ("{day}. {items}{more}", "{day}. {items}{more}");
     counted calendar_more_items = (" and 1 more", " and {n} more");
     plain month_more = ("+{n}", "+{n}");
@@ -190,6 +191,17 @@ catalog! {
     plain fact_snoozed = ("Snoozed until", "Snoozed until");
     plain action_edit = ("Edit", "Edit");
     plain event_shared = ("Event shared", "Event shared");
+    plain move_time = ("Change time", "Change time");
+    plain move_earlier = ("15 minutes earlier", "15 minutes earlier");
+    plain move_later = ("15 minutes later", "15 minutes later");
+    plain move_day_before = ("Previous day", "Previous day");
+    plain move_day_after = ("Next day", "Next day");
+    plain moved_when = ("{day}, {time}", "{day}, {time}");
+    plain status_moved = ("Moved to {when}", "Moved to {when}");
+    plain status_moved_day = ("Moved this day only, to {when}", "Moved this day only, to {when}");
+    plain move_stale = ("That event changed somewhere else, so it stays where it is.", "That event changed somewhere else, so it stays where it is.");
+    plain move_held = ("That event can’t be moved here. Edit it to change when it is.", "That event can’t be moved here. Edit it to change when it is.");
+    plain move_no_such_time = ("The clocks skip that time on that day.", "The clocks skip that time on that day.");
     plain action_duplicate = ("Duplicate", "Duplicate");
     plain duplicate_event = ("Duplicate event", "Duplicate event");
     plain duplicate_note = ("Copied without its guests, attachments, links or repeat.", "Copied without its guests, attachments, links or repeat.");

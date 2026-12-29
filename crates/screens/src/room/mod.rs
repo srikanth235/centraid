@@ -14,6 +14,7 @@ mod avatars;
 pub mod blocks;
 pub mod calendar;
 pub(crate) mod calendar_chrome;
+mod calendar_move;
 mod changes;
 pub mod chat;
 mod chat_draft;

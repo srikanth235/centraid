@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use super::alert_sheet::{self, AlertSheet, event_lead};
 use super::blocks::{self, Confirm, glyph};
 use super::calendar_chrome as chrome;
+use super::calendar_move;
 use super::door::{Door, Refused};
 use super::first;
 use super::form::{self, Explicit, Save};
@@ -210,7 +211,7 @@ fn fmt_ymd(y: i32, m: u32, d: u32) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn temporal_delta_ms(from: &str, to: &str) -> Option<i64> {
+pub(super) fn temporal_delta_ms(from: &str, to: &str) -> Option<i64> {
     use centraid_vault::time::{recurrence::parse_instant_ms, zone::parse_wall_iso};
     if let (Some(from), Some(to)) = (parse_instant_ms(from), parse_instant_ms(to)) {
         return Some(to.saturating_sub(from));
@@ -280,7 +281,7 @@ fn suggested_times(day: &str, now: &str, minute: Option<u32>, all_day: bool) -> 
     (stamp(start), stamp(start + 60))
 }
 
-fn shift_day(day: &str, delta: i64) -> String {
+pub(super) fn shift_day(day: &str, delta: i64) -> String {
     let Some((y, m, d)) = parse_ymd(day) else {
         return day.to_owned();
     };
@@ -327,7 +328,7 @@ fn worded_minutes(door: &dyn Door, starts: &str) -> Option<(u32, String)> {
     time_minutes(starts).map(|(minute, hhmm)| (minute, door.time_at(&hhmm)))
 }
 
-fn minutes_label(door: &dyn Door, minutes: u32) -> String {
+pub(super) fn minutes_label(door: &dyn Door, minutes: u32) -> String {
     door.time_at(&format!("{:02}:{:02}", minutes / 60, minutes % 60))
 }
 
@@ -843,7 +844,7 @@ fn recurrence_occurrence_key(
     }
 }
 
-fn occurrence_expected_current(exception: Option<&reads::OccurrenceOverride>) -> Value {
+pub(super) fn occurrence_expected_current(exception: Option<&reads::OccurrenceOverride>) -> Value {
     match exception {
         Some(row) => json!({
             "exists": true,
@@ -929,7 +930,7 @@ fn occurrence_base_start(
         .ok_or_else(|| Refused(words::occurrence_not_found(EN)))
 }
 
-fn effective_occurrence_time(
+pub(super) fn effective_occurrence_time(
     door: &dyn Door,
     event: &reads::EventDetail,
     original_start: &str,
@@ -1223,6 +1224,7 @@ enum Listed {
         event: reads::EventSummary,
         day: Option<String>,
         later: bool,
+        movable: bool,
     },
     Task(task_reads::TaskSummary),
 }
@@ -1235,6 +1237,7 @@ struct EventState<'a> {
     repeats: bool,
     canceled: bool,
     starred: bool,
+    movable: bool,
 }
 
 fn event_menu<'a>(
@@ -1249,8 +1252,10 @@ fn event_menu<'a>(
         repeats,
         canceled,
         starred,
+        movable,
     } = *event;
     let alerting = sel.has_alert(id);
+    let time = (movable && !canceled).then(|| calendar_move::menu_item(sel, at, id, day));
     let page = format!("calendar/event/{id}");
     let mut menu = ItemMenu::new(sel, at, id)
         .share_by(item_menu::share(
@@ -1260,6 +1265,7 @@ fn event_menu<'a>(
         .tag()
         .link()
         .moves()
+        .own_items(time)
         .own(
             "duplicate",
             &words::action_duplicate(EN),
@@ -1347,7 +1353,12 @@ fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire:
     };
     let at = format!("row/{id}/menu");
     let menu = match what {
-        Listed::Event { event, day, later } => event_menu(
+        Listed::Event {
+            event,
+            day,
+            later,
+            movable,
+        } => event_menu(
             sel,
             &at,
             &EventState {
@@ -1357,6 +1368,7 @@ fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire:
                 repeats: event.rule.is_some(),
                 canceled: event.status == "cancelled",
                 starred: event.starred_at.is_some(),
+                movable: *movable,
             },
         )
         .select(id),
@@ -1490,6 +1502,24 @@ impl RoomScreen for CalendarRoot {
             Ok(span) => span,
             Err(error) => return calendar_failed(b, &error.0),
         };
+        let held = if matches!(lens.as_str(), "month" | "year") {
+            std::collections::BTreeSet::new()
+        } else {
+            let shown = all_events.iter().map(|(event, _)| event.id.as_str());
+            match calendar_move::held(b, shown) {
+                Ok(held) => held,
+                Err(error) => return calendar_failed(b, &error.0),
+            }
+        };
+        let first_days: std::collections::BTreeMap<&str, Option<String>> = recurring_series
+            .iter()
+            .map(|series| (series.id.as_str(), first_day_key(b.door, series)))
+            .collect();
+        let later =
+            |id: &str, key: &Option<String>| key.is_some() && first_days.get(id) != Some(key);
+        if matches!(lens.as_str(), "day" | "three" | "week") {
+            b.know_alerts(all_events.iter().map(|(event, _)| event.id.clone()));
+        }
         let low = shift_day(&first_day, -1);
         let high = shift_day(&last_day, 2);
         let overdue = if lens == "day" && anchor == today {
@@ -1600,10 +1630,30 @@ impl RoomScreen for CalendarRoot {
                     );
                     (line, String::new())
                 };
-                let selector = occurrence_key.as_ref().map_or_else(
-                    || format!("cal/{day}/event/{}", ev.id),
-                    |key| format!("cal/{day}/event/{}/occurrence/{key}", ev.id),
-                );
+                let selector = calendar_move::item_selector(day, &ev.id, occurrence_key.as_deref());
+                // Only the part of an event that holds its start says when it starts.
+                let movable = !all_day && !start_label.is_empty() && !held.contains(&ev.id);
+                let menu = (lens == "three" || lens == "week" || lens == "day" && *day == anchor)
+                    .then(|| {
+                        event_menu(
+                            &mut b.sel,
+                            &format!("{selector}/menu"),
+                            &EventState {
+                                id: &ev.id,
+                                day: occurrence_key.as_deref(),
+                                later: later(&ev.id, occurrence_key),
+                                repeats: ev.rule.is_some(),
+                                canceled: false,
+                                starred: ev.starred_at.is_some(),
+                                movable,
+                            },
+                        )
+                        .trash(match occurrence_key {
+                            Some(key) => Handler::Open(format!("{TRASH_DAYS}{}/{key}", ev.id)),
+                            None => item_menu::to_trash(&ev.id, false),
+                        })
+                        .build()
+                    });
                 let sel_id = b.sel.on(
                     selector,
                     Handler::Open(occurrence_key.as_ref().map_or_else(
@@ -1633,6 +1683,9 @@ impl RoomScreen for CalendarRoot {
                     tentative,
                     a11y_label,
                     detail,
+                    movable: movable && menu.is_some(),
+                    length_minutes: calendar_move::length(ev),
+                    menu,
                     ..wire::RoomCalendarItem::default()
                 });
             }
@@ -1698,6 +1751,7 @@ impl RoomScreen for CalendarRoot {
                     detail: repeats,
                     check_selector_id,
                     projected,
+                    ..wire::RoomCalendarItem::default()
                 });
             }
 
@@ -1953,10 +2007,6 @@ impl RoomScreen for CalendarRoot {
         let mut list_rows = Vec::new();
         let mut list_ids = Vec::new();
         if list_view {
-            let first_days: std::collections::BTreeMap<&str, Option<String>> = recurring_series
-                .iter()
-                .map(|series| (series.id.as_str(), first_day_key(b.door, series)))
-                .collect();
             for (event, occurrence_key) in &all_events {
                 let id = event.id.clone();
                 let date = local_wall(b.door, &event.starts, &event.timing)
@@ -1995,9 +2045,9 @@ impl RoomScreen for CalendarRoot {
                     selector_id.clone(),
                     Listed::Event {
                         event: event.clone(),
-                        later: occurrence_key.is_some()
-                            && first_days.get(id.as_str()) != Some(occurrence_key),
+                        later: later(&id, occurrence_key),
                         day: occurrence_key.clone(),
+                        movable: event.timing != "all-day" && !held.contains(&id),
                     },
                     event.title.clone(),
                     meta,
@@ -2331,6 +2381,9 @@ impl RoomScreen for CalendarRoot {
                         create.minute.min(1439).to_string()
                     };
                     Outcome::push(&format!("calendar/new/{day}/{slot}"))
+                }
+                Input::Canvas(wire::room_canvas_event::Kind::CalendarMove(moved)) => {
+                    calendar_move::dropped(e, moved)
                 }
                 _ => Outcome::default(),
             },
@@ -3354,6 +3407,10 @@ impl RoomScreen for EventDetailRoom {
             _ => item_menu::to_trash(&self.id, true),
         };
         b.know_alerts([self.id.clone()]);
+        let held = match calendar_move::held(b, std::iter::once(self.id.as_str())) {
+            Ok(held) => held,
+            Err(error) => return event_detail_failed(b, &self.key(), &error.0),
+        };
         let page_menu = event_menu(
             &mut b.sel,
             "menu",
@@ -3364,6 +3421,7 @@ impl RoomScreen for EventDetailRoom {
                 repeats: event.rule.is_some(),
                 canceled,
                 starred,
+                movable: event.timing != "all-day" && !held.contains(&self.id),
             },
         )
         .trash(trash)
@@ -5102,18 +5160,9 @@ impl RoomScreen for OccurrenceTimeForm {
                 if payload["expected_rev"].is_null() || payload["expected_current"].is_null() {
                     return Outcome::refuse(&shared::read_failed(EN));
                 }
-                for name in [
-                    "title",
-                    "description",
-                    "url",
-                    "conference_url",
-                    "location",
-                    "lat",
-                    "lon",
-                    "place_id",
-                ] {
+                for name in calendar_move::KEPT_OF_A_DAY {
                     if let Some(value) = self.expected_current.get(name).filter(|v| !v.is_null()) {
-                        payload[name] = value.clone();
+                        payload[*name] = value.clone();
                     }
                 }
                 if self.join_changed {

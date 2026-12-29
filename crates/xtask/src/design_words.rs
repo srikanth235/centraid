@@ -202,6 +202,7 @@ const SET_MOMENT: (&str, &str) = ("set_moment", "label");
 const TOGGLE_MARK: (&str, &str) = ("toggle_mark", "label");
 const CREATE_EVENT_ON_DAY: (&str, &str) = ("create_event_on_day", "day");
 const CREATE_EVENT_AT_TIME: (&str, &str, &str) = ("create_event_at_time", "day", "time");
+const MOVING_EVENT: (&str, &[&str]) = ("moving_event", &["title", "day", "from", "to"]);
 const PHOTO_COUNTER: (&str, &str, &str, &str) = ("photos", "photo_counter", "index", "count");
 
 /// The words the two shells' `KitWords` carry.
@@ -220,6 +221,7 @@ pub struct KitWords {
     pub toggle_mark: String,
     pub create_event_on_day: String,
     pub create_event_at_time: String,
+    pub moving_event: String,
     pub photo_counter: String,
     pub page_of: String,
     pub share_in_failed_many: String,
@@ -391,6 +393,15 @@ pub fn resolve(shared: &str, others: &BTreeMap<String, String>) -> Result<KitWor
     let calendar = tables
         .get("calendar")
         .expect("calendar source was checked above");
+    let moving_event = lookup(calendar, MOVING_EVENT.0, WORDS_SOURCE)?;
+    for slot in MOVING_EVENT.1 {
+        if !moving_event.contains(&format!("{{{slot}}}")) {
+            bail!(
+                "design: `{}` must have a {{{slot}}} slot: {moving_event}",
+                MOVING_EVENT.0
+            );
+        }
+    }
     let create_event_at_time = lookup(calendar, CREATE_EVENT_AT_TIME.0, WORDS_SOURCE)?;
     if !create_event_at_time.contains(&format!("{{{}}}", CREATE_EVENT_AT_TIME.1))
         || !create_event_at_time.contains(&format!("{{{}}}", CREATE_EVENT_AT_TIME.2))
@@ -465,6 +476,7 @@ pub fn resolve(shared: &str, others: &BTreeMap<String, String>) -> Result<KitWor
             CREATE_EVENT_ON_DAY.0,
         )?,
         create_event_at_time,
+        moving_event,
         photo_counter,
         page_of,
         share_in_failed_many,
@@ -565,6 +577,9 @@ pub fn kotlin(words: &KitWords) -> String {
         String::new(),
         "    public fun createCalendarEventAt(day: String, time: String): String =".to_owned(),
         format!("        {}.replace(\"{{day}}\", day).replace(\"{{time}}\", time)", kotlin_quote(&words.create_event_at_time)),
+        String::new(),
+        "    public fun movingEvent(title: String, day: String, from: String, to: String): String =".to_owned(),
+        format!("        {}.replace(\"{{day}}\", day).replace(\"{{from}}\", from).replace(\"{{to}}\", to).replace(\"{{title}}\", title)", kotlin_quote(&words.moving_event)),
         String::new(),
         "    public fun photoCounter(index: String, count: String): String =".to_owned(),
         format!("        {}.replace(\"{{index}}\", index).replace(\"{{count}}\", count)", kotlin_quote(&words.photo_counter)),
@@ -693,6 +708,10 @@ pub fn swift(words: &KitWords) -> String {
         String::new(),
         "    public static func createCalendarEventAt(day: String, time: String) -> String {".to_owned(),
         format!("        {}.replacingOccurrences(of: \"{{day}}\", with: day).replacingOccurrences(of: \"{{time}}\", with: time)", quote(&words.create_event_at_time)),
+        "    }".to_owned(),
+        String::new(),
+        "    public static func movingEvent(title: String, day: String, from: String, to: String) -> String {".to_owned(),
+        format!("        {}.replacingOccurrences(of: \"{{day}}\", with: day).replacingOccurrences(of: \"{{from}}\", with: from).replacingOccurrences(of: \"{{to}}\", with: to).replacingOccurrences(of: \"{{title}}\", with: title)", quote(&words.moving_event)),
         "    }".to_owned(),
         String::new(),
         "    public static func photoCounter(index: String, count: String) -> String {".to_owned(),

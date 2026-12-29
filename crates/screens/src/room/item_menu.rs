@@ -53,7 +53,10 @@ pub fn handle(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
     if let Some(id) = tag.strip_prefix(TRASH_THIS_PERSON) {
         return Some(super::people::trash(e, id, true));
     }
-    tag.strip_prefix(DOWNLOAD).map(|id| original(e, id))
+    if let Some(id) = tag.strip_prefix(DOWNLOAD) {
+        return Some(original(e, id));
+    }
+    super::calendar_move::handle(e, tag)
 }
 
 /// An occurrence is named `<event>/<its start>`.
