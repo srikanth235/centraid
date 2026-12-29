@@ -37,7 +37,7 @@ struct NextOne {
 /// What a tag did to the open sheet.
 pub(super) enum Heard {
     /// The sheet stays; the outcome says anything there is to say.
-    Open(Outcome),
+    Open(Box<Outcome>),
     Closed,
     /// Done, with the rule to keep and what its next one counts from.
     Rule(String, RecurrenceAnchor),
@@ -143,7 +143,7 @@ impl RepeatSheet {
             .map_or(RecurrenceAnchor::Scheduled, |next| next.anchor)
     }
 
-    fn from_done(&self) -> bool {
+    fn counts_from_done(&self) -> bool {
         self.anchor() == RecurrenceAnchor::Completion
     }
 
@@ -164,8 +164,8 @@ impl RepeatSheet {
         let kept = self
             .opened
             .clone()
-            .filter(|rule| rule.freq == freq && !self.from_done());
-        let by_day = if self.from_done() {
+            .filter(|rule| rule.freq == freq && !self.counts_from_done());
+        let by_day = if self.counts_from_done() {
             Vec::new()
         } else if freq == Freq::Weekly {
             self.weekdays
@@ -250,7 +250,7 @@ impl RepeatSheet {
             every = every.error(&error);
         }
         let mut fields = vec![freq.build(), every.build()];
-        if self.freq == "weekly" && !self.from_done() {
+        if self.freq == "weekly" && !self.counts_from_done() {
             let short = [
                 words::weekday_mon(EN),
                 words::weekday_tue(EN),
@@ -290,7 +290,7 @@ impl RepeatSheet {
                             ..blocks::option(
                                 RecurrenceAnchor::Scheduled.as_str(),
                                 &reminders::repeat_from_date(EN),
-                                !self.from_done(),
+                                !self.counts_from_done(),
                             )
                         },
                         wire::RoomOption {
@@ -298,7 +298,7 @@ impl RepeatSheet {
                             ..blocks::option(
                                 RecurrenceAnchor::Completion.as_str(),
                                 &reminders::repeat_from_done(EN),
-                                self.from_done(),
+                                self.counts_from_done(),
                             )
                         },
                     ],
@@ -471,11 +471,11 @@ impl RepeatSheet {
                     let said = [INTERVAL, COUNT]
                         .into_iter()
                         .any(|number| number_error(&e.ui.fields, number).is_some());
-                    return Some(Heard::Open(if said {
+                    return Some(Heard::Open(Box::new(if said {
                         Outcome::default()
                     } else {
                         Outcome::refuse(&words::repeat_unfinished(EN))
-                    }));
+                    })));
                 };
                 let anchor = sheet.anchor();
                 *slot = None;
@@ -511,7 +511,7 @@ impl RepeatSheet {
             }
             _ => {}
         }
-        Some(Heard::Open(Outcome::default()))
+        Some(Heard::Open(Box::default()))
     }
 }
 
