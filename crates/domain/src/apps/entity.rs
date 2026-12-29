@@ -506,7 +506,8 @@ pub const CREATION_PLACE: Read<centraid_vault::creation_place::CreationPlace> = 
         name: "entity.creation_place",
         shape: Shape::ByKey,
         sql: "SELECT p.lat_e2, p.lon_e2 FROM creation_place p \
-              JOIN entity e ON e.id=p.entity_id WHERE p.entity_id=:id AND e.deleted_at IS NULL",
+              CROSS JOIN entity e ON e.id=p.entity_id AND e.kind=p.entity_kind \
+              WHERE p.entity_id=:id AND e.deleted_at IS NULL",
         params: &[param("id", ParamTy::Id)],
         reads: &["creation_place", "entity"],
         across: &[],
