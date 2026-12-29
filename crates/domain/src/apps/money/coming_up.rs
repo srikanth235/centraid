@@ -169,6 +169,7 @@ impl Forecast {
                     repeat,
                     days,
                     linked_bill_days,
+                    ..
                 } = *plan;
                 let payment = repeat.term.payment;
                 if payment.amount_minor < 0 && repeat.to_account_id.is_none() {

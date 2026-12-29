@@ -184,6 +184,9 @@ fn inverse_input(
     input: &serde_json::Value,
     output: &serde_json::Value,
 ) -> serde_json::Value {
+    if let Some(undo) = output.get("undo").filter(|undo| undo.is_object()) {
+        return undo.clone();
+    }
     let mut result = serde_json::Map::new();
     let deletion = matches!(inverse.command, "entity.trash" | "entity.purge");
     if deletion {

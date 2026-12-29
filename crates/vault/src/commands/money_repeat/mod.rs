@@ -15,11 +15,13 @@ mod automatic;
 mod currency;
 mod portable;
 mod registry;
+mod snooze;
 
 pub use automatic::catch_up_batch;
 pub(super) use currency::{currency_check, relabel};
 pub(crate) use portable::export;
 pub use registry::definitions;
+pub(super) use snooze::{is_repeat, snooze, snooze_refusal};
 
 fn refused(sentence: &str) -> VaultError {
     VaultError::Refused {
@@ -414,9 +416,18 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let NewRepeat { accounts, term } = new_repeat(ctx)?;
     let connection = ctx.connection();
     let today = today(connection, &ctx.now)?;
+    let from: String = connection.query_row(
+        "SELECT coalesce((SELECT max(date(posted_on, '+1 day'), ?2) FROM txn WHERE id=?1), min(?2, ?3))",
+        params![
+            parse_opt_id_bytes(accounts.source_id.as_deref())?,
+            today,
+            term.starts_on
+        ],
+        |row| row.get(0),
+    )?;
     accounts.insert(ctx, 1, None)?;
     let id = &accounts.id;
-    term.insert(connection, id, 1, today.as_str().min(&term.starts_on))?;
+    term.insert(connection, id, 1, &from)?;
     let mut result = receipt(id, 1);
     if term.mode == Mode::Auto {
         automatic::post(ctx, &accounts, 1, &mut result)?;

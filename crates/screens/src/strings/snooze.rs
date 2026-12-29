@@ -21,6 +21,7 @@ catalog! {
     plain moves_one = ("Snoozing moves this one alert. The reminder keeps its date.", "Snoozing moves this one alert. The reminder keeps its date.");
     plain moves_one_event = ("Snoozing moves this one alert. The event keeps its time.", "Snoozing moves this one alert. The event keeps its time.");
     plain moves_one_date = ("Snoozing moves this one alert. The date stays the same.", "Snoozing moves this one alert. The date stays the same.");
+    plain moves_one_payment = ("Snoozing moves this one alert. The payment keeps its day.", "Snoozing moves this one alert. The payment keeps its day.");
     plain date_at_time = ("{date}, {time}", "{date}, {time}");
     plain day_time = ("{day} {time}", "{day} {time}");
     plain alert_snoozed_until = ("Alert snoozed until {when}", "Alert snoozed until {when}");

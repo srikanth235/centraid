@@ -160,8 +160,8 @@ impl TxnForm {
             Ok(notes) => notes,
             Err(why) => {
                 self.transfer = Some(held);
-                return room(wire::RoomKind::Editor, NEW_TXN)
-                    .title(&words::new_txn_title(EN))
+                return room(wire::RoomKind::Editor, &self.key())
+                    .title(&self.page_title())
                     .failed(&mut b.sel, &why, &shared::kit_retry(EN))
                     .build();
             }
@@ -249,6 +249,7 @@ impl TxnForm {
             .hint(&words::field_memo_hint(EN))
             .build(),
         );
+        fields.extend(self.repeat_field(&mut b.sel));
         self.transfer = Some(held);
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
@@ -279,8 +280,8 @@ impl TxnForm {
             true,
         ));
         content.push(blocks::footnote(&words::transfer_note(EN)));
-        room(wire::RoomKind::Editor, NEW_TXN)
-            .title(&words::new_txn_title(EN))
+        room(wire::RoomKind::Editor, &self.key())
+            .title(&self.page_title())
             .ready(content)
             .build()
     }
@@ -349,7 +350,21 @@ impl TxnForm {
         if !memo.is_empty() {
             input["memo"] = json!(memo);
         }
-        match e.door.act(&Act::new("txn.transfer", input)) {
+        let to = held.to_account_id.clone();
+        let written = Act::new("txn.transfer", input);
+        if self.plan.is_some() {
+            let mut payment = json!({
+                "title": words::direction_transfer(EN),
+                "amount_minor": -self.amount_minor,
+            });
+            for name in ["to_amount_minor", "memo"] {
+                if let Some(value) = written.input.get(name) {
+                    payment[name] = value.clone();
+                }
+            }
+            return self.save_repeating(e, written, Some(&to), &payment);
+        }
+        match e.door.act(&written) {
             Ok(done) => {
                 save_last_used_account(e.door, &self.account_id);
                 self.clear_draft(e.door);

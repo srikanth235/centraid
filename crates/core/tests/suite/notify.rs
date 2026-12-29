@@ -12,9 +12,11 @@ use centraid_core::device::{Checked, MemoryStore};
 use centraid_core::notify::desired::{Extra, Inputs, Opens, desired};
 use centraid_core::notify::snooze::{Choice, Choices};
 use centraid_core::notify::{
-    DeviceLedger, Ledger, MemoryLedger, Ran, Runner, Scheduler, Words, categories, replay,
+    DeviceLedger, Ledger, MemoryLedger, PAYMENT_KIND, Ran, Runner, Scheduler, Words, categories,
+    category_of, id_of, replay,
 };
 use centraid_core::{Core, CoreConfig, Handle};
+use centraid_domain::apps::money::repeats::Repeat;
 use centraid_vault::alerts::Notice;
 use centraid_vault::clock::{FixedClock, SeededIds};
 use serde_json::{Value, json};
@@ -85,6 +87,11 @@ impl Words for English {
 
     fn private(&self, kind: &str) -> (String, String) {
         (format!("A {kind} is due"), String::new())
+    }
+
+    fn payment(&self, repeat: &Repeat) -> (String, String) {
+        let payment = &repeat.term.payment;
+        (payment.title.clone(), payment.amount_minor.to_string())
     }
 
     fn locker(&self) -> (String, String) {
@@ -841,6 +848,94 @@ fn a_purged_event_cannot_keep_a_pending_or_delivered_alert() {
     assert!(after.all.is_empty());
     assert!(!after.live_ids.contains(&id));
     assert!(after.cancel_delivered_ids.contains(&id));
+}
+
+#[test]
+fn a_payment_that_asks_sounds_on_its_day_until_it_is_answered_and_can_be_snoozed() {
+    let world = World::new();
+    let owner = world.vault_id();
+    let (account, repeat, added) = (id(810), id(811), id(812));
+    world.run(
+        "account.add",
+        json!({"id": account, "title": "Everyday", "type": "checking", "currency": "INR"}),
+    );
+    let term = |mode: &str, title: &str| {
+        json!({"starts_on": "2026-11-27", "rrule": "FREQ=MONTHLY", "mode": mode,
+               "payment": {"title": title, "amount_minor": -3_200_000}})
+    };
+    for (id, mode, title) in [(&repeat, "ask", "Rent"), (&added, "auto", "Gym")] {
+        world.run(
+            "txn.add_repeat",
+            json!({"id": id, "account_id": account, "term": term(mode, title)}),
+        );
+    }
+    let scheduler = Scheduler::new();
+    let set = world.set(&scheduler, NOW);
+    let days: Vec<&str> = set
+        .all
+        .iter()
+        .map(|held| held.reminder_id.as_str())
+        .collect();
+    assert_eq!(days, ["2026-11-27", "2026-12-27", "2027-01-27"]);
+    let held = &set.all[0];
+    assert_eq!(
+        (held.title.as_str(), held.fire_local.as_str()),
+        ("Rent", "2026-11-27T09:00")
+    );
+    assert!(held.follows_device_zone);
+    assert_eq!(held.category_id, category_of(PAYMENT_KIND));
+    let actions = &set
+        .categories
+        .iter()
+        .find(|category| category.category_id == held.category_id)
+        .expect("its buttons")
+        .actions;
+    assert!(
+        actions
+            .iter()
+            .all(|action| action.verb == wire::NotificationVerb::Snooze as i32)
+    );
+    let route = |url: &str| {
+        centraid_core::device::open_url::parse(url)
+            .unwrap()
+            .route_key()
+    };
+    assert_eq!(route(&held.open_url), Ok("money/due".to_owned()));
+    assert_eq!(
+        route(&held.snooze_url),
+        Ok(format!("snooze/{repeat}/2026-11-27"))
+    );
+
+    scheduler.set_details(false);
+    let masked = world.set(&scheduler, NOW);
+    assert_eq!(masked.all[0].title, format!("A {PAYMENT_KIND} is due"));
+    scheduler.set_details(true);
+
+    let rang = NOW + DAY;
+    world.clock.set_ms(rang);
+    let live = world.set(&scheduler, rang).live_ids;
+    assert_eq!(live, [id_of(&owner, &repeat, "2026-11-27T09:00")]);
+    let mut later = press(
+        "later",
+        &owner,
+        wire::NotificationVerb::Snooze,
+        &repeat,
+        rang,
+    );
+    later.reminder_id = "2026-11-27".to_owned();
+    let runner = Real(&world.handle);
+    let ledger = MemoryLedger::default();
+    let ran = replay(&[later], &owner, rang, "UTC", &runner, &ledger);
+    assert_eq!(ran[0].outcome, wire::NotifyPressOutcome::Applied as i32);
+    let snoozed = world.set(&scheduler, rang);
+    assert_eq!(snoozed.all[0].reminder_id, "2026-11-27");
+    assert_eq!(snoozed.all[0].fire_at_ms, rang + HOUR);
+
+    let answer = |day: &str, rev: i64| json!({"id": repeat, "expected_rev": rev, "day": day, "decision": "skip"});
+    world.run("txn.respond_repeat", answer("2026-11-27", 1));
+    let answered = world.set(&scheduler, rang);
+    assert_eq!(answered.all[0].reminder_id, "2026-12-27");
+    assert!(answered.live_ids.is_empty());
 }
 
 #[test]

@@ -213,6 +213,11 @@ pub(super) fn sentence(
         ("task_list.section_edit", _) => reminders::section_renamed(EN),
         ("task_list.section_remove", _) => reminders::section_removed(EN),
         (_, "restore_version") => crate::strings::shared::version_restored(EN),
+        ("txn.respond_repeat", _) if text(input, "decision").as_deref() == Some("skip") => {
+            crate::strings::money::repeat_skipped(EN)
+        }
+        ("txn.respond_repeat", _) => crate::strings::money::due_added(EN),
+        ("txn.stop_repeat", _) => crate::strings::money::repeat_stopped(EN),
         (_, "unlink_transfer") => crate::strings::money::transfer_unlinked(EN),
         (_, "trash") => words::acted_trashed(EN),
         (_, "purge" | "delete") => words::acted_deleted(EN),

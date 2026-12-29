@@ -2188,6 +2188,8 @@ pub const PROTECTED_ACCOUNTS: Read<Count> = read(
 pub const READS: &[ReadDecl] = &[
     repeats::REPEATS.decl,
     repeats::REPEAT_DUE.decl,
+    repeats::REPEAT_BY_ID.decl,
+    repeats::REPEAT_OF_TXN.decl,
     coming_up::COMING_UP.decl,
     ACCOUNT_LINES.decl,
     PROTECTED_ACCOUNTS.decl,

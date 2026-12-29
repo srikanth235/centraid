@@ -51,7 +51,8 @@ fn a_transfer_says_both_balances_writes_both_sides_and_is_one_undo() {
 
     let swapped = text(&first(tap(&handle, form.instance, "field/swap")));
     assert!(
-        swapped.contains("-₹18,240, then -₹33,240") && swapped.contains("₹3,12,480, then ₹3,27,480"),
+        swapped.contains("-₹18,240, then -₹33,240")
+            && swapped.contains("₹3,12,480, then ₹3,27,480"),
         "{swapped}"
     );
     tap(&handle, form.instance, "field/swap");

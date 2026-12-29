@@ -5,6 +5,7 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::notify::snooze::{self, Choice, Choices};
 use centraid_domain::apps::entity;
+use centraid_domain::apps::money::repeats;
 use centraid_domain::read::Args;
 use centraid_vault::clock::format_iso_ms;
 use centraid_vault::time::FireZone;
@@ -193,6 +194,32 @@ impl SnoozeSheet {
         }
     }
 
+    /// What the alert is of, and what a snooze leaves as it is.
+    fn named(&self, b: &mut Build<'_>) -> Result<(String, String), String> {
+        let args = Args::new().text("id", &self.item);
+        let item = b
+            .run(&entity::META_BY_ID, &args)
+            .map_err(|refused| refused.0)?
+            .rows
+            .into_iter()
+            .next();
+        if let Some(item) = item {
+            let note = match item.kind.as_str() {
+                "task" => words::moves_one(EN),
+                "event" => words::moves_one_event(EN),
+                _ => words::moves_one_date(EN),
+            };
+            return Ok((item.title, note));
+        }
+        b.run(&repeats::REPEAT_BY_ID, &args)
+            .map_err(|refused| refused.0)?
+            .rows
+            .into_iter()
+            .next()
+            .map(|repeat| (repeat.term.payment.title, words::moves_one_payment(EN)))
+            .ok_or_else(|| words::gone(EN))
+    }
+
     fn picked_ms(&self, door: &dyn Door) -> Result<i64, String> {
         let wall = self.picked.as_deref().unwrap_or_default();
         let moment = door.resolve_wall_time(wall).map_err(|refused| refused.0)?;
@@ -244,13 +271,8 @@ impl RoomScreen for SnoozeSheet {
         if self.locker {
             page = page.secure();
         }
-        let args = Args::new().text("id", &self.item);
-        let item = match b.run(&entity::META_BY_ID, &args) {
-            Ok(answer) => answer.rows.into_iter().next().ok_or(words::gone(EN)),
-            Err(refused) => Err(refused.0),
-        };
-        let item = match item {
-            Ok(item) => item,
+        let (title, note) = match self.named(b) {
+            Ok(named) => named,
             Err(sentence) => {
                 return page
                     .back(&mut b.sel, &shared::kit_dismiss(EN))
@@ -283,7 +305,7 @@ impl RoomScreen for SnoozeSheet {
             );
         }
         let mut content = vec![
-            blocks::prose(&item.title),
+            blocks::prose(&title),
             blocks::section(&mut b.sel, "section/offers", "")
                 .blocks(rows)
                 .into_block(),
@@ -322,11 +344,7 @@ impl RoomScreen for SnoozeSheet {
                 .blocks(vec![form::form(fields, Vec::new(), Save::None)])
                 .into_block(),
         );
-        content.push(blocks::footnote(&match item.kind.as_str() {
-            "task" => words::moves_one(EN),
-            "event" => words::moves_one_event(EN),
-            _ => words::moves_one_date(EN),
-        }));
+        content.push(blocks::footnote(&note));
         page.ready(content).build()
     }
 

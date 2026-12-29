@@ -101,6 +101,7 @@ pub const MONEY: &str = "money";
 pub const SPENDING: &str = "money/spending";
 pub const CASHFLOW: &str = "money/cashflow";
 pub const NEW_TXN: &str = "money/new";
+pub const NEW_REPEATING: &str = "money/new/repeating";
 pub const IMPORT_CSV: &str = "money/import-csv";
 pub const ACCOUNTS: &str = "money/accounts";
 const ADDED_ACCOUNT: &str = "new";
@@ -119,9 +120,13 @@ const CATEGORIZE: &str = "money/categorize/";
 const PICK_CATEGORY: &str = "money/pick-category/";
 
 mod entry;
+mod repeat;
 mod transfer;
 
+use super::repeat_sheet::{Plan, RepeatSheet};
+use centraid_domain::apps::money::repeats::REPEAT_OF_TXN;
 use entry::TypedMoney;
+pub(super) use repeat::{DUE, repeat_words, waiting_count, waiting_row};
 
 const EN: Locale = Locale::En;
 const LOCALE_TAG: &str = "en-US";
@@ -154,6 +159,8 @@ pub fn registry() -> Registry {
         .exact(SPENDING, || Box::new(SpendingRoom::default()))
         .exact(CASHFLOW, || Box::new(CashflowRoom::default()))
         .exact(NEW_TXN, || Box::new(TxnForm::new_txn()))
+        .exact(NEW_REPEATING, || Box::new(TxnForm::repeating()))
+        .exact(DUE, || Box::new(repeat::DueRoom))
         .exact(IMPORT_CSV, || Box::new(CsvImportRoom::default()))
         .exact(ACCOUNTS, || Box::new(AccountsRoom))
         .exact(NEW_ACCOUNT, || Box::new(AccountForm::default()))
@@ -206,6 +213,12 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(TxnForm::edit_txn(id.to_owned())));
                 }
+                if let Some(id) = rest.strip_suffix("/repeat") {
+                    return Some(Box::new(repeat::RepeatFrom::of(id, false)));
+                }
+                if let Some(id) = rest.strip_suffix("/repeat/weekly") {
+                    return Some(Box::new(repeat::RepeatFrom::of(id, true)));
+                }
                 if let Some(id) = rest.strip_suffix("/transfer") {
                     return Some(Box::new(TransferSheet { id: id.to_owned() }));
                 }
@@ -216,6 +229,15 @@ pub fn registry() -> Registry {
                     id: rest.to_owned(),
                     not_them: BTreeSet::new(),
                 }));
+            }
+            if let Some(id) = key.strip_prefix("money/repeat/") {
+                return Some(Box::new(repeat::PaymentForm::of(id, None)));
+            }
+            if let Some((id, day)) = key
+                .strip_prefix("money/due/")
+                .and_then(|rest| rest.split_once('/'))
+            {
+                return Some(Box::new(repeat::PaymentForm::of(id, Some(day))));
             }
             if let Some(rest) = key.strip_prefix("money/account/") {
                 if let Some(held) = rest.strip_prefix("new/currency/") {
@@ -438,6 +460,12 @@ pub(super) fn txn_look(
         row = row.chip(blocks::chip(
             &words::no_category_chip(EN),
             wire::RoomTone::Warning,
+        ));
+    }
+    if txn.expected {
+        row = row.chip(blocks::chip(
+            &words::expected_chip(EN),
+            wire::RoomTone::Neutral,
         ));
     }
     if txn.status == "pending" {
@@ -2837,7 +2865,18 @@ impl RoomScreen for TxnDetailRoom {
         let amount_str = fmt_minor(txn.amount_minor, &txn.currency);
         let starred = txn.starred_at.is_some();
         let recorded = super::location::recorded(b, &self.id);
-        let page_menu = txn_menu(&mut b.sel, "menu", &self.id, starred, !transfers.is_empty())
+        let repeat = required_rows!(&REPEAT_OF_TXN, Args::new().text("txn", &self.id)).pop();
+        let sent = transfers.is_empty() || txn.amount_minor < 0;
+        let mut page_menu = txn_menu(&mut b.sel, "menu", &self.id, starred, !transfers.is_empty());
+        if repeat.is_none() && sent && splits.len() < 2 {
+            page_menu = page_menu.own(
+                "repeat",
+                &words::field_repeat(EN),
+                "Repeat",
+                Handler::Open(format!("money/txn/{}/repeat", self.id)),
+            );
+        }
+        let page_menu = page_menu
             .location(recorded)
             .trash(item_menu::to_trash(&self.id, true))
             .build();
@@ -2851,6 +2890,19 @@ impl RoomScreen for TxnDetailRoom {
             direction.push(words::pending_chip(EN));
         }
         let direction = direction.join(" · ");
+        let mut chips = Vec::new();
+        if splits.is_empty() && transfers.is_empty() {
+            chips.push(blocks::chip(
+                &words::no_category_chip(EN),
+                wire::RoomTone::Warning,
+            ));
+        }
+        if txn.expected {
+            chips.push(blocks::chip(
+                &words::expected_chip(EN),
+                wire::RoomTone::Neutral,
+            ));
+        }
         let mut blocks_out = vec![blocks::figure_block(wire::RoomFigure {
             value: format!("{shown} {direction}"),
             tone: tone as i32,
@@ -2860,14 +2912,7 @@ impl RoomScreen for TxnDetailRoom {
             ],
             mono: true,
             bare: true,
-            chips: if splits.is_empty() {
-                vec![blocks::chip(
-                    &words::no_category_chip(EN),
-                    wire::RoomTone::Warning,
-                )]
-            } else {
-                Vec::new()
-            },
+            chips,
             ..Default::default()
         })];
 
@@ -2922,6 +2967,21 @@ impl RoomScreen for TxnDetailRoom {
                 &crate::kit::civil::short(EN, value_date, &b.door.today()),
                 wire::RoomFactKind::Date,
             ));
+        }
+        if let Some(repeat) = &repeat {
+            let mut fact = blocks::fact(
+                &words::field_repeat(EN),
+                &repeat_words(&repeat.term.rrule),
+                wire::RoomFactKind::Text,
+            );
+            if txn.expected {
+                fact = blocks::noted(fact, &words::expected_fact(EN));
+            }
+            fact.open_selector_id = b.sel.on(
+                "fact/repeat",
+                Handler::Open(format!("money/repeat/{}", repeat.id)),
+            );
+            facts.push(fact);
         }
         let memo = txn.memo.as_deref().unwrap_or_default();
         if let Some(head) = &revision {
@@ -3655,6 +3715,9 @@ struct TxnForm {
     edit: AmountEdit,
     is_income: bool,
     transfer: Option<transfer::Move>,
+    repeating: bool,
+    plan: Option<Plan>,
+    sheet: Option<RepeatSheet>,
     account_id: String,
     status: String,
     splits: BTreeMap<usize, SplitDraft>,
@@ -3671,6 +3734,7 @@ struct TxnForm {
     drafted: bool,
     resumed: bool,
     error: Option<String>,
+    title_error: Option<String>,
     date_error: Option<String>,
     value_date_error: Option<String>,
 }
@@ -3727,6 +3791,16 @@ impl TxnForm {
         }
     }
 
+    fn page_title(&self) -> String {
+        if self.editing_id.is_some() {
+            words::edit_txn_title(EN)
+        } else if self.repeating {
+            words::repeat_new(EN)
+        } else {
+            words::new_txn_title(EN)
+        }
+    }
+
     fn new_txn() -> Self {
         Self {
             editing_id: None,
@@ -3739,6 +3813,9 @@ impl TxnForm {
             edit: AmountEdit::default(),
             is_income: false,
             transfer: None,
+            repeating: false,
+            plan: None,
+            sheet: None,
             account_id: String::new(),
             status: "posted".to_owned(),
             splits: BTreeMap::new(),
@@ -3755,6 +3832,7 @@ impl TxnForm {
             drafted: false,
             resumed: false,
             error: None,
+            title_error: None,
             date_error: None,
             value_date_error: None,
         }
@@ -3792,6 +3870,7 @@ impl TxnForm {
         map.insert("amount_edit".to_owned(), json!(self.edit));
         map.insert("is_income".to_owned(), json!(self.is_income));
         map.insert("transfer".to_owned(), json!(self.transfer));
+        map.insert("plan".to_owned(), json!(self.plan));
         map.insert("account_id".to_owned(), json!(self.account_id));
         map.insert("status".to_owned(), json!(self.status));
         map.insert(
@@ -3866,6 +3945,11 @@ impl TxnForm {
         self.transfer = fields
             .get("transfer")
             .and_then(|held| serde_json::from_value(held.clone()).ok());
+        self.plan = fields
+            .get("plan")
+            .and_then(|held| serde_json::from_value(held.clone()).ok())
+            .flatten()
+            .or(self.plan.take());
         if let Some(acc) = fields.get("account_id").and_then(Value::as_str) {
             self.account_id = acc.to_owned();
         }
@@ -3923,11 +4007,15 @@ impl RoomScreen for TxnForm {
     fn key(&self) -> String {
         match &self.editing_id {
             Some(id) => format!("money/txn/{id}/edit"),
+            None if self.repeating => NEW_REPEATING.to_owned(),
             None => NEW_TXN.to_owned(),
         }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if let Some(sheet) = &self.sheet {
+            return sheet.room(b, &self.key());
+        }
         let accounts = match read_all_app_pages(b, &reads::ACCOUNTS) {
             Ok(rows) => rows,
             Err(refused) => {
@@ -4066,11 +4154,7 @@ impl RoomScreen for TxnForm {
             }
         }
 
-        let title = if self.editing_id.is_some() {
-            words::edit_txn_title(EN)
-        } else {
-            words::new_txn_title(EN)
-        };
+        let title = self.page_title();
 
         let currency = if let Some(currency) = accounts
             .iter()
@@ -4172,7 +4256,7 @@ impl RoomScreen for TxnForm {
         } else {
             (words::field_payee(EN), words::field_payee_hint(EN))
         };
-        let title_field = form::text(
+        let mut title_field = form::text(
             &mut b.sel,
             &mut self.fields,
             "title",
@@ -4182,6 +4266,9 @@ impl RoomScreen for TxnForm {
             MAX_TEXT,
         )
         .hint(&party_hint);
+        if let Some(error) = &self.title_error {
+            title_field = title_field.error(error);
+        }
         let date_value = self
             .fields
             .get_or("date", &b.door.today())
@@ -4338,6 +4425,7 @@ impl RoomScreen for TxnForm {
             fields.push(account.build());
         }
         fields.push(date_field.build());
+        fields.extend(self.repeat_field(&mut b.sel));
         let mut more_field = form::disclosure(
             &mut b.sel,
             "more",
@@ -4432,7 +4520,10 @@ impl RoomScreen for TxnForm {
             }
             return Outcome::default();
         }
-        if let Some(outcome) = self.on_transfer(e, tag, input) {
+        if let Some(outcome) = self
+            .on_repeat(e, tag, input)
+            .or_else(|| self.on_transfer(e, tag, input))
+        {
             return outcome;
         }
         let tag = transfer::field_of(tag);
@@ -4537,6 +4628,9 @@ impl RoomScreen for TxnForm {
             }
             "title" | "memo" | "check_number" => {
                 if let Input::Text(text) = input {
+                    if tag == "title" {
+                        self.title_error = None;
+                    }
                     self.fields.set_str(tag, text);
                     self.fields.read_trigger(tag);
                     self.dirty = true;
@@ -4643,6 +4737,15 @@ impl TxnForm {
         }
         if self.transfer.is_some() {
             return self.save_transfer(e);
+        }
+        if self.plan.is_some() {
+            if !self.splits.is_empty() {
+                return Outcome::refuse(&words::repeat_split(EN));
+            }
+            if self.fields.get_or("title", "").value().trim().is_empty() {
+                self.title_error = Some(words::repeat_name_needed(EN));
+                return Outcome::default();
+            }
         }
         let signed = self.raw_amount_minor.unwrap_or_else(|| {
             if self.is_income {
@@ -4775,7 +4878,18 @@ impl TxnForm {
                     obj.insert("splits".to_owned(), Value::Array(splits_json));
                 }
             }
-            match e.door.act(&Act::new("txn.add", input)) {
+            let written = Act::new("txn.add", input);
+            if self.plan.is_some() {
+                let mut payment = json!({"title": title, "amount_minor": signed});
+                if !self.category_id.is_empty() {
+                    payment["category_id"] = json!(self.category_id);
+                }
+                if !memo.is_empty() {
+                    payment["memo"] = json!(memo);
+                }
+                return self.save_repeating(e, written, None, &payment);
+            }
+            match e.door.act(&written) {
                 Ok(done) => {
                     save_last_used_account(e.door, &self.account_id);
                     self.clear_draft(e.door);

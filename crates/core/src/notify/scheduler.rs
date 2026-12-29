@@ -22,7 +22,7 @@ use super::snooze::Choices;
 use crate::error::Result;
 
 /// The tables whose commits can move the set.
-const WATCHED: [&str; 14] = [
+const WATCHED: [&str; 17] = [
     "reminder",
     "task",
     "event",
@@ -31,6 +31,9 @@ const WATCHED: [&str; 14] = [
     "edge",
     "event_guest",
     "txn",
+    "money_repeat",
+    "money_repeat_term",
+    "money_repeat_day",
     "photo",
     "activity",
     "locker_item_field",

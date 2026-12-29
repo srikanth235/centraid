@@ -600,7 +600,7 @@ fn proposals(b: &mut Build<'_>) -> Result<Vec<(String, reads::MatchProposalRow)>
 pub(super) fn review_count(b: &mut Build<'_>) -> Option<u64> {
     let accounts = money::read_all_app_pages(b, &reads::ACCOUNTS).ok()?;
     let archived = money::read_all_app_pages(b, &reads::ACCOUNTS_ARCHIVED).ok()?;
-    let mut total = 0;
+    let mut total = i64::try_from(money::waiting_count(b)?).ok()?;
     for account in &accounts {
         let args = Args::new()
             .text("account", &account.id)
@@ -667,6 +667,7 @@ impl ReviewRoom {
             .map_err(|refused| refused.0)?
             .len();
         let mut content = Vec::new();
+        content.extend(money::waiting_row(b));
         let more_lines = lines.next.is_some();
         if !lines.rows.is_empty() {
             let rows: Vec<wire::RoomBlock> = lines

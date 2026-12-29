@@ -1593,7 +1593,10 @@ CREATE TABLE money_repeat (
   source_id BLOB REFERENCES txn(id) ON DELETE SET NULL CHECK (source_id IS NULL OR length(source_id) = 16),
   revision INTEGER NOT NULL CHECK (revision > 0),
   stopped_on TEXT CHECK (date(stopped_on) IS stopped_on),
-  CHECK (account_id <> to_account_id)
+  snoozed_day TEXT CHECK (date(snoozed_day) IS snoozed_day),
+  snoozed_until INTEGER CHECK (snoozed_until >= 0),
+  CHECK (account_id <> to_account_id),
+  CHECK ((snoozed_day IS NULL) = (snoozed_until IS NULL))
 ) STRICT;
 CREATE INDEX money_repeat_by_account ON money_repeat(account_id, id);
 CREATE INDEX money_repeat_by_destination ON money_repeat(to_account_id, id) WHERE to_account_id IS NOT NULL;

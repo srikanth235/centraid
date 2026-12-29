@@ -1,4 +1,5 @@
-//! `alert.snooze` (#1214 S9, V11): move one alert later, for every kind a reminder may be on.
+//! `alert.snooze` (#1214 S9, V11): move one alert later, for every kind a reminder may be on, and
+//! for a repeating payment that asks, where `reminder_id` is the day it asks about.
 //!
 //! A snooze names the item and an instant, and may name which of its reminders to move; without one
 //! it moves the alert that rang last or rings next. It moves that alert and nothing else: the item,
@@ -13,6 +14,7 @@ use rusqlite::Connection;
 
 use crate::alerts::{self, TARGET_KINDS};
 use crate::commands::entity::lookup_live;
+use crate::commands::money_repeat;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::Result;
 use crate::model::Kind;
@@ -45,8 +47,27 @@ fn reminder_of(ctx: &CommandCtx<'_, '_>, kind: Kind) -> Result<Option<(String, O
         .map(|id| (id, dose.map(|(day, _)| day))))
 }
 
+fn until_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let until = ctx.required_str("until")?;
+    if !matches!(temporal::classify(until), Some(temporal::Kind::Instant)) {
+        return Ok(Some(temporal::refusal(
+            "until",
+            until,
+            &[temporal::Kind::Instant],
+        )));
+    }
+    let past = parse_instant_ms(&temporal::canonical(until)) <= parse_instant_ms(ctx.now.as_str());
+    Ok(past.then(|| "Choose a time later than now.".to_owned()))
+}
+
 fn pre_snooze(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let entity_id = ctx.required_str("entity_id")?;
+    if money_repeat::is_repeat(ctx.connection(), entity_id)? {
+        let day = ctx.optional_str("reminder_id").unwrap_or_default();
+        return Ok(
+            money_repeat::snooze_refusal(ctx.connection(), entity_id, day)?.or(until_refusal(ctx)?),
+        );
+    }
     let found = match lookup_live(ctx.connection(), entity_id)? {
         Ok(found) => found,
         Err(sentence) => return Ok(Some(sentence)),
@@ -58,16 +79,8 @@ fn pre_snooze(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             found.kind.noun()
         )));
     }
-    let until = ctx.required_str("until")?;
-    if !matches!(temporal::classify(until), Some(temporal::Kind::Instant)) {
-        return Ok(Some(temporal::refusal(
-            "until",
-            until,
-            &[temporal::Kind::Instant],
-        )));
-    }
-    if parse_instant_ms(&temporal::canonical(until)) <= parse_instant_ms(ctx.now.as_str()) {
-        return Ok(Some("Choose a time later than now.".to_owned()));
+    if let Some(refusal) = until_refusal(ctx)? {
+        return Ok(Some(refusal));
     }
     if found.kind == Kind::Task && !is_open(ctx.connection(), entity_id)? {
         return Ok(Some("Only an open task can be snoozed.".to_owned()));
@@ -94,6 +107,12 @@ fn snooze(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             detail: "not an ISO-8601 UTC instant".to_owned(),
         }
     })?;
+    if let Some(day) = ctx.optional_str("reminder_id")
+        && money_repeat::is_repeat(ctx.connection(), entity_id)?
+    {
+        money_repeat::snooze(ctx.connection(), entity_id, day, until_ms)?;
+        return Ok(serde_json::json!({ "entity_id": entity_id, "until": until }));
+    }
     let refused = |sentence: String| crate::error::VaultError::Refused { sentence };
     let found = lookup_live(ctx.connection(), entity_id)?.map_err(refused)?;
     let (reminder, dose_day) = reminder_of(ctx, found.kind)?

@@ -4,7 +4,9 @@
 //! cap, words them and tells the shell which delivered ones are no longer wanted.
 //!
 //! A person's date and a Locker date fire at 09:00 local on the day; a Locker alert says only
-//! that something in Locker expires soon, and names no item and no field.
+//! that something in Locker expires soon, and names no item and no field. A repeating payment that
+//! asks sounds at 09:00 on its day until it is answered, unless a bill reminder already covers the
+//! day.
 //!
 //! WHEN THE CAP CANNOT HOLD EVERY ALERT, the last slot is "Reminders paused": it sounds with the
 //! last alert held, so the member learns reminders have stopped before one is missed; opening
@@ -12,7 +14,8 @@
 //! buttons (the NotifyPaused board).
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_vault::alerts::{self, Alert, KEEP_PAST_MS, Notice, Timing};
+use centraid_domain::apps::money::repeats::{self, Repeat};
+use centraid_vault::alerts::{self, Alert, DAY_ALERT_TIME, KEEP_PAST_MS, Notice, Timing};
 use centraid_vault::clock::format_iso_ms;
 use centraid_vault::rusqlite::Connection;
 use centraid_vault::time::recurrence::parse_instant_ms;
@@ -38,6 +41,7 @@ pub const EXTRA_RESERVE: usize = 4;
 
 pub const THREAD_REMINDERS: &str = "reminders";
 pub const THREAD_CALENDAR: &str = "calendar";
+pub const THREAD_MONEY: &str = "money";
 pub const THREAD_BACKUP: &str = "backup";
 pub const CHANNEL_BACKUP: &str = "backup";
 
@@ -45,6 +49,8 @@ pub const CHANNEL_BACKUP: &str = "backup";
 const SUPPLY: &str = "medicine_supply";
 /// The one alert of the cycle, which is no row of the vault.
 pub const CYCLE: &str = "cycle";
+/// What a repeating payment's alert is called in its category and its link. It is no entity kind.
+pub const PAYMENT_KIND: &str = "money_repeat";
 
 /// The category of a reminder target's alerts: one per `reminder_target` kind (D4).
 #[must_use]
@@ -67,6 +73,8 @@ pub trait Words: Send + Sync + crate::device::widget::Words {
     fn alert(&self, notice: &Notice, zone: &str, fire_ms: i64, twelve: bool) -> (String, String);
     /// Title and body when the member keeps details off: it says only that one is due.
     fn private(&self, kind: &str) -> (String, String);
+    /// Title and body of a repeating payment that asks.
+    fn payment(&self, repeat: &Repeat) -> (String, String);
     /// Title and body of a Locker alert: "An item in Locker expires soon", and nothing else.
     fn locker(&self) -> (String, String);
     /// Title and body of the notice that the cap is full: "Reminders paused".
@@ -150,7 +158,7 @@ pub fn categories(
     let more = plain(wire::NotificationVerb::SnoozeMore, words.snooze_more());
     alerts::TARGET_KINDS
         .into_iter()
-        .chain([SUPPLY, CYCLE])
+        .chain([SUPPLY, CYCLE, PAYMENT_KIND])
         .map(|kind| {
             let mut actions = match kind {
                 "task" => vec![plain(wire::NotificationVerb::Done, words.done_label())],
@@ -192,14 +200,84 @@ fn floating_key(ms: i64) -> String {
 }
 
 /// The instant an alert fires.
-fn fire_ms(alert: &Alert, zone: &FireZone) -> Option<i64> {
-    match alert.timing {
-        Timing::Fixed => parse_instant_ms(&alert.fire_key),
+fn fire_ms(timing: Timing, fire_key: &str, zone: &FireZone) -> Option<i64> {
+    match timing {
+        Timing::Fixed => parse_instant_ms(fire_key),
         Timing::Floating => {
-            let wall = parse_wall_iso(&alert.fire_key)?;
+            let wall = parse_wall_iso(fire_key)?;
             parse_instant_ms(&zone.resolve_wall_time_forward(wall).instant)
         }
     }
+}
+
+struct Asked {
+    repeat: Repeat,
+    day: String,
+    timing: Timing,
+    fire_key: String,
+}
+
+enum Due {
+    Item(Alert),
+    Payment(Box<Asked>),
+}
+
+impl Due {
+    fn id(&self) -> &str {
+        match self {
+            Self::Item(alert) => &alert.reminder_id,
+            Self::Payment(asked) => &asked.repeat.id,
+        }
+    }
+
+    fn day(&self) -> &str {
+        match self {
+            Self::Item(_) => "",
+            Self::Payment(asked) => &asked.day,
+        }
+    }
+}
+
+fn payments(
+    connection: &Connection,
+    zone: &FireZone,
+    from_ms: i64,
+    to_ms: i64,
+) -> Result<Vec<(i64, Box<Asked>)>> {
+    let day_of = |ms: i64| local_of(zone, ms)[..10].to_owned();
+    let earliest = day_of(from_ms - KEEP_PAST_MS - HORIZON_DAYS * DAY_MS);
+    let windows = repeats::asked(connection, &earliest, &day_of(to_ms)).map_err(|error| {
+        CoreError::Invariant {
+            context: format!("the payments that ask will not read: {error}"),
+        }
+    })?;
+    let mut due = Vec::new();
+    for window in windows {
+        for day in &window.days {
+            if window.linked_bill_days.contains(day) {
+                continue;
+            }
+            let (timing, fire_key) = match &window.snoozed {
+                Some((snoozed, until)) if snoozed == day => (Timing::Fixed, format_iso_ms(*until)),
+                _ => (Timing::Floating, format!("{day}T{DAY_ALERT_TIME}")),
+            };
+            let Some(fire) = fire_ms(timing, &fire_key, zone) else {
+                continue;
+            };
+            if (from_ms..=to_ms).contains(&fire) {
+                due.push((
+                    fire,
+                    Box::new(Asked {
+                        repeat: window.repeat.clone(),
+                        day: day.clone(),
+                        timing,
+                        fire_key,
+                    }),
+                ));
+            }
+        }
+    }
+    Ok(due)
 }
 
 /// The stable id of one firing of one reminder.
@@ -298,6 +376,37 @@ fn pending_of(
     }
 }
 
+fn payment_of(
+    asked: &Asked,
+    fire: i64,
+    zone: &FireZone,
+    inputs: &Inputs<'_>,
+) -> wire::PendingNotification {
+    let (title, body) = if inputs.details {
+        inputs.words.payment(&asked.repeat)
+    } else {
+        inputs.words.private(PAYMENT_KIND)
+    };
+    let id = &asked.repeat.id;
+    wire::PendingNotification {
+        notification_id: id_of(inputs.owner_vault_id, id, &asked.fire_key),
+        owner_vault_id: inputs.owner_vault_id.to_owned(),
+        follows_device_zone: asked.timing == Timing::Floating,
+        fire_local: local_of(zone, fire),
+        zone: zone.name().to_owned(),
+        fire_at_ms: fire,
+        title,
+        body,
+        category_id: category_of(PAYMENT_KIND),
+        thread_id: THREAD_MONEY.to_owned(),
+        open_url: open_url::link_owned(PAYMENT_KIND, id, inputs.owner_vault_id),
+        entity_id: id.clone(),
+        reminder_id: asked.day.clone(),
+        snooze_url: open_url::snooze_owned(PAYMENT_KIND, id, &asked.day, inputs.owner_vault_id),
+        ..wire::PendingNotification::default()
+    }
+}
+
 fn extra_of(extra: &Extra, zone: &FireZone, owner_vault_id: &str) -> wire::PendingNotification {
     let cycle = extra.opens == Opens::Cycle;
     wire::PendingNotification {
@@ -365,14 +474,25 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
     .map_err(|error| CoreError::Invariant {
         context: format!("the alert index will not read: {error}"),
     })?;
-    let mut timed: Vec<(i64, Alert)> = ahead
+    let asked = payments(connection, &zone, now - KEEP_PAST_MS, horizon)?;
+    let mut timed: Vec<(i64, Due)> = ahead
         .into_iter()
-        .filter_map(|alert| fire_ms(&alert, &zone).map(|fire| (fire, alert)))
+        .filter_map(|alert| {
+            fire_ms(alert.timing, &alert.fire_key, &zone).map(|fire| (fire, Due::Item(alert)))
+        })
         .filter(|(fire, _)| *fire >= now)
         .collect();
+    let mut rang = Vec::new();
+    for (fire, payment) in asked {
+        if fire <= now {
+            rang.push((fire, payment));
+        } else {
+            timed.push((fire, Due::Payment(payment)));
+        }
+    }
     let has_deferred_alert = timed.iter().any(|(fire, _)| *fire > horizon);
     timed.retain(|(fire, _)| *fire <= horizon);
-    timed.sort_by(|a, b| (a.0, &a.1.reminder_id).cmp(&(b.0, &b.1.reminder_id)));
+    timed.sort_by(|a, b| (a.0, a.1.id(), a.1.day()).cmp(&(b.0, b.1.id(), b.1.day())));
     // With one slot the alert is worth more than the notice that it is the last.
     let overflows = timed.len() > room && room > 1;
     timed.truncate(if overflows {
@@ -382,16 +502,25 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
     });
     let reminder_ids: Vec<&str> = timed
         .iter()
-        .map(|(_, alert)| alert.reminder_id.as_str())
+        .filter_map(|(_, due)| match due {
+            Due::Item(alert) => Some(alert.reminder_id.as_str()),
+            Due::Payment(_) => None,
+        })
         .collect();
     let notices =
         alerts::notices_for(connection, &reminder_ids).map_err(|error| CoreError::Invariant {
             context: format!("the alerts' notices will not read: {error}"),
         })?;
     let mut all = Vec::with_capacity(timed.len() + extras.len());
-    for (fire, alert) in &timed {
-        if let Some(notice) = notices.get(&(alert.reminder_id.clone(), alert.fire_key.clone())) {
-            all.push(pending_of(alert, notice, *fire, &zone, inputs));
+    for (fire, due) in &timed {
+        match due {
+            Due::Item(alert) => {
+                let key = (alert.reminder_id.clone(), alert.fire_key.clone());
+                if let Some(notice) = notices.get(&key) {
+                    all.push(pending_of(alert, notice, *fire, &zone, inputs));
+                }
+            }
+            Due::Payment(asked) => all.push(payment_of(asked, *fire, &zone, inputs)),
         }
     }
     if overflows && let Some((last_held, _)) = timed.last() {
@@ -419,7 +548,7 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
     let mut live: Vec<(i64, String)> = recent
         .into_iter()
         .filter_map(|alert| {
-            fire_ms(&alert, &zone)
+            fire_ms(alert.timing, &alert.fire_key, &zone)
                 .filter(|fire| *fire <= now && *fire > now - KEEP_PAST_MS)
                 .map(|fire| {
                     (
@@ -428,6 +557,12 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
                     )
                 })
         })
+        .chain(rang.iter().map(|(fire, asked)| {
+            (
+                *fire,
+                id_of(inputs.owner_vault_id, &asked.repeat.id, &asked.fire_key),
+            )
+        }))
         .collect();
     live.sort_by(|a, b| b.cmp(a));
     live.truncate(LIVE_CAP);

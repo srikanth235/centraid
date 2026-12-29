@@ -5134,7 +5134,7 @@ impl TaskForm {
         if let Some(heard) = RepeatSheet::on(&mut self.sheet, e, tag, input) {
             return match heard {
                 Heard::Open(outcome) => *outcome,
-                Heard::Closed => Outcome::default(),
+                Heard::Closed | Heard::Payment(_) => Outcome::default(),
                 Heard::Rule(rule, anchor) => {
                     self.anchor = anchor;
                     self.set_repeat(e, "custom", Some(rule));

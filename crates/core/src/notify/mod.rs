@@ -11,7 +11,9 @@ pub mod rest_timer;
 pub mod scheduler;
 pub mod snooze;
 
-pub use desired::{Desired, Extra, Inputs, Opens, Words, categories, category_of, id_of};
+pub use desired::{
+    Desired, Extra, Inputs, Opens, PAYMENT_KIND, Words, categories, category_of, id_of,
+};
 pub use outbox::{DeviceLedger, Ledger, MemoryLedger, Ran, Runner, replay};
 pub use scheduler::{Offer, Said, Scheduler, watches};
 

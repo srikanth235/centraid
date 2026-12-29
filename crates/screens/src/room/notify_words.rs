@@ -2,12 +2,13 @@
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::notify::Words;
+use centraid_domain::apps::money::repeats::Repeat;
 use centraid_vault::alerts::Notice;
 use centraid_vault::time::recurrence::parse_instant_ms;
 use centraid_vault::time::zone::FireZone;
 
 use crate::kit::civil::{self, HourCycle};
-use crate::strings::{Locale, fill, reminders, room as words};
+use crate::strings::{Locale, fill, money, reminders, room as words};
 
 pub struct Catalogue {
     pub locale: Locale,
@@ -178,9 +179,23 @@ impl Words for Catalogue {
             }
             "event" => words::notify_private_event(self.locale),
             "task" => words::notify_private_task(self.locale),
+            centraid_core::notify::PAYMENT_KIND => money::due_private(self.locale),
             _ => words::notify_private_date(self.locale),
         };
         (title, words::notify_private_body(self.locale))
+    }
+
+    fn payment(&self, repeat: &Repeat) -> (String, String) {
+        let payment = &repeat.term.payment;
+        let amount =
+            super::money::fmt_minor(payment.amount_minor.saturating_abs(), &repeat.currency);
+        (
+            fill(
+                &money::due_alert(self.locale),
+                &[("name", &payment.title), ("amount", &amount)],
+            ),
+            money::due_alert_body(self.locale),
+        )
     }
 
     fn locker(&self) -> (String, String) {

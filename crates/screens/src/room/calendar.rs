@@ -6209,7 +6209,7 @@ impl RoomScreen for EventForm {
         if let Some(heard) = RepeatSheet::on(&mut self.sheet, e, tag, input) {
             return match heard {
                 Heard::Open(outcome) => *outcome,
-                Heard::Closed => Outcome::default(),
+                Heard::Closed | Heard::Payment(_) => Outcome::default(),
                 Heard::Rule(rule, _) => {
                     "custom".clone_into(&mut self.repeat);
                     self.rule = Some(rule);

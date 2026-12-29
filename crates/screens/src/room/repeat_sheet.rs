@@ -1,4 +1,5 @@
 use centraid_api_proto::core_v1 as wire;
+use centraid_domain::apps::money::repeats::{Mode, payment_days};
 use centraid_vault::time::recurrence::{RecurrenceAnchor, next_due};
 use centraid_vault::time::rrule::{DAY_TOKENS, DayRule, Freq, ParsedRrule, parse};
 
@@ -10,12 +11,12 @@ use super::frame::room;
 use super::screen::{Build, Event, Input, Outcome};
 use super::selector::Handler;
 use crate::kit::civil::{self, ymd_to_days};
-use crate::strings::{Locale, calendar as words, fill, reminders, shared};
+use crate::strings::{Locale, calendar as words, fill, money, reminders, shared};
 
 const EN: Locale = Locale::En;
 
-/// The Custom repeat sheet an event and a reminder share. Every, the end date and the count live in
-/// the form's own fields.
+/// The Custom repeat sheet an event, a reminder and a payment share. Every, the end date and the
+/// count live in the form's own fields.
 pub(super) struct RepeatSheet {
     freq: String,
     /// `BYDAY` tokens in the board's Monday-first order.
@@ -26,12 +27,61 @@ pub(super) struct RepeatSheet {
     opened: Option<ParsedRrule>,
     /// What the next one counts from, which only a reminder asks.
     next_one: Option<NextOne>,
+    /// What only a payment asks and shows.
+    payment: Option<Payment>,
+    month_day: Option<i64>,
 }
 
 struct NextOne {
     anchor: RecurrenceAnchor,
     /// The reminder's due, or today when it has none.
     due: String,
+}
+
+pub(super) struct Payment {
+    pub name: String,
+    pub amount: String,
+    pub mode: Mode,
+    /// The day the rule counts from.
+    pub starts_on: String,
+    /// The first day a payment may still land on.
+    pub from: String,
+}
+
+/// How a payment repeats and what happens on its day.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Plan {
+    pub rule: String,
+    pub mode: Mode,
+}
+
+impl Payment {
+    fn next_three(&self, b: &mut Build<'_>, rule: &str) -> Vec<wire::RoomBlock> {
+        let today = b.door.today();
+        let rows: Vec<wire::RoomBlock> =
+            payment_days(rule, &self.starts_on, &self.from, "9999-12-31", 3)
+                .into_iter()
+                .map(|day| {
+                    blocks::still_row(
+                        &mut b.sel,
+                        &format!("repeat/next/{day}"),
+                        &civil::short(EN, &day, &today),
+                    )
+                    .amount(&self.amount, wire::RoomTone::Neutral)
+                    .into_block()
+                })
+                .collect();
+        let mut content = Vec::new();
+        if !rows.is_empty() {
+            content.push(
+                blocks::section(&mut b.sel, "section/repeat/next", &money::repeat_next(EN))
+                    .blocks(rows)
+                    .into_block(),
+            );
+        }
+        content.push(blocks::footnote(&money::repeat_bank(EN)));
+        content
+    }
 }
 
 /// What a tag did to the open sheet.
@@ -41,6 +91,7 @@ pub(super) enum Heard {
     Closed,
     /// Done, with the rule to keep and what its next one counts from.
     Rule(String, RecurrenceAnchor),
+    Payment(Plan),
 }
 
 /// The sheet's two numbers, each with the most it takes.
@@ -60,6 +111,12 @@ fn number_error(fields: &super::field::Fields, (name, most): (&str, i64)) -> Opt
 /// The weekday chips, Monday first, as `BYDAY` tokens.
 const WEEKDAY_TOKENS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 
+fn weekday_token(day: &str) -> Option<&'static str> {
+    parse_ymd(day).map(|(y, m, d)| {
+        WEEKDAY_TOKENS[usize::try_from((ymd_to_days(y, m, d) + 3).rem_euclid(7)).unwrap_or(0)]
+    })
+}
+
 impl RepeatSheet {
     /// The sheet over `rule`, or a weekly repeat on the start's weekday when there is none.
     pub(super) fn open(
@@ -68,9 +125,6 @@ impl RepeatSheet {
         fields: &mut super::field::Fields,
     ) -> Self {
         let parsed = rule.and_then(parse);
-        let start_token = parse_ymd(start_day).map(|(y, m, d)| {
-            WEEKDAY_TOKENS[usize::try_from((ymd_to_days(y, m, d) + 3).rem_euclid(7)).unwrap_or(0)]
-        });
         let (freq, interval, weekdays, ends) = match &parsed {
             Some(rule) => {
                 let freq = match rule.freq {
@@ -106,7 +160,12 @@ impl RepeatSheet {
                 };
                 (freq, rule.interval, weekdays, ends)
             }
-            None => ("weekly", 1, start_token.into_iter().collect(), "never"),
+            None => (
+                "weekly",
+                1,
+                weekday_token(start_day).into_iter().collect(),
+                "never",
+            ),
         };
         fields.reset("interval", interval.to_string());
         if fields.value("until").unwrap_or("").is_empty()
@@ -125,7 +184,55 @@ impl RepeatSheet {
             touched: rule.is_none(),
             opened: parsed,
             next_one: None,
+            payment: None,
+            month_day: None,
         }
+    }
+
+    /// Asks what happens on the day of a payment, and shows the days that come next.
+    pub(super) fn paying(mut self, payment: Payment) -> Self {
+        if self.weekdays.is_empty() {
+            self.weekdays.extend(weekday_token(&payment.starts_on));
+        }
+        self.payment = Some(payment);
+        self.touched = true;
+        self
+    }
+
+    fn payment_day(&self) -> i64 {
+        let kept = self
+            .opened
+            .as_ref()
+            .and_then(|rule| rule.by_month_day.first().copied());
+        let start = self
+            .payment
+            .as_ref()
+            .and_then(|payment| civil::day_of_month_of(&payment.starts_on));
+        self.month_day
+            .or(kept)
+            .or(start.map(i64::from))
+            .unwrap_or(1)
+    }
+
+    /// A payment's rule leaves out the day its start already gives, so it follows a changed start.
+    fn payment_rule(&self, mut rule: ParsedRrule) -> ParsedRrule {
+        let Some(payment) = &self.payment else {
+            return rule;
+        };
+        let start = weekday_token(&payment.starts_on);
+        if rule.freq == Freq::Weekly
+            && self.weekdays.first().copied() == start
+            && self.weekdays.len() == 1
+        {
+            rule.by_day.clear();
+        }
+        rule.by_month_day.clear();
+        let day = self.payment_day();
+        let given = civil::day_of_month_of(&payment.starts_on).map(i64::from);
+        if rule.freq == Freq::Monthly && Some(day) != given {
+            rule.by_month_day.push(day);
+        }
+        rule
     }
 
     /// Asks what the next one counts from, for a reminder due on `due`.
@@ -192,7 +299,7 @@ impl RepeatSheet {
             _ => (None, None),
         };
         Some(
-            ParsedRrule {
+            self.payment_rule(ParsedRrule {
                 freq,
                 interval: number(INTERVAL)?,
                 count,
@@ -204,7 +311,7 @@ impl RepeatSheet {
                 by_year_day: kept.map(|r| r.by_year_day.clone()).unwrap_or_default(),
                 by_week_no: kept.map(|r| r.by_week_no.clone()).unwrap_or_default(),
                 by_set_pos: kept.map(|r| r.by_set_pos.clone()).unwrap_or_default(),
-            }
+            })
             .to_canonical(),
         )
     }
@@ -233,6 +340,7 @@ impl RepeatSheet {
                 ("yearly", words::repeat_yearly(EN)),
             ]
             .iter()
+            .filter(|(code, _)| self.payment.is_none() || *code != "daily")
             .map(|(code, label)| blocks::option(code, label, self.freq == *code))
             .collect(),
         );
@@ -276,6 +384,28 @@ impl RepeatSheet {
                 )
                 .build(),
             );
+        }
+        if self.payment.is_some() && self.freq == "monthly" {
+            let held = self.payment_day();
+            let mut on = form::choice(
+                &mut b.sel,
+                "month_day",
+                &money::repeat_on(EN),
+                wire::RoomChoiceStyle::Menu,
+                (1..=31)
+                    .map(|day: u32| {
+                        blocks::option(
+                            &day.to_string(),
+                            &fill(&money::repeat_the(EN), &[("day", &civil::ordinal(day))]),
+                            i64::from(day) == held,
+                        )
+                    })
+                    .collect(),
+            );
+            if held > 28 {
+                on = on.hint(&money::repeat_short_month(EN));
+            }
+            fields.push(on.build());
         }
         if let Some(next) = &self.next_one {
             fields.push(
@@ -368,6 +498,28 @@ impl RepeatSheet {
             }
             _ => {}
         }
+        if let Some(payment) = &self.payment {
+            let asks = payment.mode == Mode::Ask;
+            fields.push(
+                form::choice(
+                    &mut b.sel,
+                    "when_due",
+                    &money::repeat_when(EN),
+                    wire::RoomChoiceStyle::Radio,
+                    vec![
+                        wire::RoomOption {
+                            meta: money::repeat_auto_meta(EN),
+                            ..blocks::option("auto", &money::repeat_auto(EN), !asks)
+                        },
+                        wire::RoomOption {
+                            meta: money::repeat_ask_meta(EN),
+                            ..blocks::option("ask", &money::repeat_ask(EN), asks)
+                        },
+                    ],
+                )
+                .build(),
+            );
+        }
         let save = form::done(
             &mut b.sel,
             Explicit {
@@ -380,14 +532,27 @@ impl RepeatSheet {
                 drafted: false,
             },
         );
-        let mut content = vec![form::form(fields, Vec::new(), Save::Explicit(save))];
-        if let Some(rule) = self.rule(&b.ui.fields) {
-            content.push(blocks::prose(&match &self.next_one {
-                Some(next) => says(b.door, &rule, next.anchor, &next.due),
-                None => words::calendar_repeat_rule(EN, &rule),
-            }));
+        let mut content = Vec::new();
+        if let Some(payment) = &self.payment {
+            content.push(
+                blocks::still_row(&mut b.sel, "repeat/payment", &payment.name)
+                    .amount(&payment.amount, wire::RoomTone::Neutral)
+                    .into_block(),
+            );
         }
-        let title = if self.next_one.is_some() {
+        content.push(form::form(fields, Vec::new(), Save::Explicit(save)));
+        if let Some(rule) = self.rule(&b.ui.fields) {
+            match (&self.payment, &self.next_one) {
+                (Some(payment), _) => content.extend(payment.next_three(b, &rule)),
+                (None, Some(next)) => {
+                    content.push(blocks::prose(&says(b.door, &rule, next.anchor, &next.due)));
+                }
+                (None, None) => {
+                    content.push(blocks::prose(&words::calendar_repeat_rule(EN, &rule)));
+                }
+            }
+        }
+        let title = if self.next_one.is_some() || self.payment.is_some() {
             reminders::field_repeat(EN)
         } else {
             words::custom_repeat_title(EN)
@@ -440,7 +605,7 @@ impl RepeatSheet {
         tag: &str,
         input: &Input,
     ) -> Option<Heard> {
-        const TAGS: [&str; 9] = [
+        const TAGS: [&str; 11] = [
             "freq",
             "next_one",
             "weekday",
@@ -448,6 +613,8 @@ impl RepeatSheet {
             "interval",
             "count",
             "until",
+            "month_day",
+            "when_due",
             "repeat:cancel",
             "repeat:done",
         ];
@@ -478,8 +645,12 @@ impl RepeatSheet {
                     })));
                 };
                 let anchor = sheet.anchor();
+                let mode = sheet.payment.as_ref().map(|payment| payment.mode);
                 *slot = None;
-                return Some(Heard::Rule(rule, anchor));
+                return Some(match mode {
+                    Some(mode) => Heard::Payment(Plan { rule, mode }),
+                    None => Heard::Rule(rule, anchor),
+                });
             }
             _ => {}
         }
@@ -489,6 +660,16 @@ impl RepeatSheet {
             ("next_one", Input::Option(opt)) => {
                 if let Some(next) = &mut sheet.next_one {
                     next.anchor = RecurrenceAnchor::from_stored(Some(opt));
+                }
+            }
+            ("month_day", Input::Option(opt)) => {
+                if let Ok(day) = opt.parse::<i64>() {
+                    sheet.month_day = Some(day);
+                }
+            }
+            ("when_due", Input::Option(opt)) => {
+                if let Some(payment) = &mut sheet.payment {
+                    payment.mode = if opt == "ask" { Mode::Ask } else { Mode::Auto };
                 }
             }
             ("repeat_ends", Input::Option(opt)) => opt.clone_into(&mut sheet.ends),

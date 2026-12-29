@@ -1177,7 +1177,10 @@ CREATE TABLE money_repeat (
   source_id BLOB REFERENCES txn(id) ON DELETE SET NULL CHECK (source_id IS NULL OR length(source_id) = 16),
   revision INTEGER NOT NULL CHECK (revision > 0),
   stopped_on TEXT CHECK (date(stopped_on) IS stopped_on),
-  CHECK (account_id <> to_account_id)
+  snoozed_day TEXT CHECK (date(snoozed_day) IS snoozed_day),
+  snoozed_until INTEGER CHECK (snoozed_until >= 0),
+  CHECK (account_id <> to_account_id),
+  CHECK ((snoozed_day IS NULL) = (snoozed_until IS NULL))
 ) STRICT;
 
 -- table money_repeat_day on money_repeat_day

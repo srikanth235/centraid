@@ -4,6 +4,8 @@
 
 use centraid_domain::KINDS;
 
+use crate::notify::PAYMENT_KIND;
+
 /// A link that names an item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Open {
@@ -64,6 +66,7 @@ impl Open {
             "cycle_day" => return Ok("health/cycle".to_owned()),
             "medicine" => return Ok("health/medicines".to_owned()),
             "locker_item" => "locker/item",
+            PAYMENT_KIND => return Ok("money/due".to_owned()),
             _ => return Err(Refused::NoRoom(self.kind.clone())),
         };
         Ok(format!("{route}/{}", self.id))
@@ -214,17 +217,22 @@ pub fn parse(url: &str) -> Result<Open, Refused> {
             snooze: None,
         });
     }
-    let decl = KINDS
-        .iter()
-        .find(|decl| decl.id == kind)
-        .ok_or_else(|| Refused::UnknownKind(kind.to_owned()))?;
+    let app = if kind == PAYMENT_KIND {
+        "money"
+    } else {
+        KINDS
+            .iter()
+            .find(|decl| decl.id == kind)
+            .ok_or_else(|| Refused::UnknownKind(kind.to_owned()))?
+            .app
+    };
     if !is_id(id) {
         return Err(Refused::BadId);
     }
     Ok(Open {
         kind: kind.to_owned(),
         id: id.to_owned(),
-        app: decl.app,
+        app,
         owner_vault_id,
         snooze,
     })
@@ -297,6 +305,7 @@ mod tests {
             ("task", "snooze/item-1/alert-2"),
             ("event", "snooze/item-1/alert-2"),
             ("locker_item", "locker/snooze/item-1/alert-2"),
+            (PAYMENT_KIND, "snooze/item-1/alert-2"),
         ] {
             let link = snooze_owned(kind, "item-1", "alert-2", "vault-1");
             let open = parse(&link).expect("a snooze link");
