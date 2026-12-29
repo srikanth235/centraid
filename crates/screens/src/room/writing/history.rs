@@ -89,8 +89,10 @@ impl Piece {
     fn corrects(&self, text: &str) -> bool {
         let parted = |words: &str| words.trim().contains(char::is_whitespace);
         let within = text[..self.at].ends_with(char::is_alphanumeric);
-        !(self.out.is_empty() || self.put.trim().is_empty())
-            && !(parted(&self.out) || parted(&self.put))
+        !(self.out.is_empty()
+            || self.put.trim().is_empty()
+            || parted(&self.out)
+            || parted(&self.put))
             && (within
                 || self.put.trim().chars().nth(1).is_some()
                 || self.put.to_lowercase() == self.out.to_lowercase())

@@ -380,7 +380,7 @@ fn note_editor(room: &wire::Room) -> Option<&wire::RoomNoteEditor> {
         return None;
     };
     ready.blocks.iter().find_map(|block| match &block.kind {
-        Some(wire::room_block::Kind::NoteEditor(editor)) => Some(editor),
+        Some(wire::room_block::Kind::NoteEditor(editor)) => Some(&**editor),
         _ => None,
     })
 }

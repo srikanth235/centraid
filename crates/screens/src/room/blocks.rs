@@ -1518,7 +1518,7 @@ pub fn photo_crop(crop: wire::RoomPhotoCrop) -> wire::RoomBlock {
 
 #[must_use]
 pub fn note_editor(editor: wire::RoomNoteEditor) -> wire::RoomBlock {
-    block(B::NoteEditor(editor))
+    block(B::NoteEditor(Box::new(editor)))
 }
 
 #[must_use]
