@@ -268,6 +268,46 @@ fn places() -> Vec<Value> {
         .collect()
 }
 
+fn sizes() -> Vec<Value> {
+    let whole = Crop::default();
+    let with = |ratio: Ratio, quarters: u32| Crop {
+        ratio,
+        quarters,
+        ..whole
+    };
+    let dragged = Crop {
+        frame: Some((101, 57, 333, 457)),
+        ..whole
+    };
+    [
+        (false, (4000, 3000), whole),
+        (false, (8064, 6048), whole),
+        (false, (8064, 6048), with(Ratio::ThreeTwo, 1)),
+        (false, (4001, 2999), dragged),
+        (true, (1920, 1080), whole),
+        (true, (1921, 1079), whole),
+        (true, (1920, 1080), with(Ratio::Tall, 0)),
+        (true, (1080, 1920), with(Ratio::Wide, 0)),
+        (true, (3840, 2160), with(Ratio::Square, 1)),
+        (true, (1921, 1079), dragged),
+        (true, (8192, 4320), whole),
+    ]
+    .into_iter()
+    .map(|(video, (width, height), crop)| {
+        let (x, y, w, h) = crop.milli(Some((width, height)));
+        let (saved_width, saved_height) = crop.saved((width, height), video);
+        json!({
+            "video": video,
+            "width": width,
+            "height": height,
+            "quarters": crop.quarters,
+            "crop": [x, y, w, h],
+            "saved": [saved_width, saved_height],
+        })
+    })
+    .collect()
+}
+
 fn from_line((x, y): (f64, f64), points: &[(f64, f64)]) -> f64 {
     let ends = points
         .iter()
@@ -408,7 +448,7 @@ fn contract() -> Value {
     let picture = picture();
     let counts = brightness_counts(&picture);
     json!({
-        "about": "Made by crates/screens/src/room/photos/edit/render.rs. Pixels are RRGGBB, 8-bit sRGB as encoded, top row first. RoomPhotoColours in room.proto states the steps. `geometry` lists places on the upright original and where they land in the finished frame, across and down in ten-thousandths; a phone may be one pixel away. `drawing` gives lines over one flat colour and the pixels surely inside or outside them. A still photo must match exactly; a video frame, or a preview drawn on the graphics chip, may differ by `most_difference_on_the_graphics_chip` in each of red, green and blue.",
+        "about": "Made by crates/screens/src/room/photos/edit/render.rs. Pixels are RRGGBB, 8-bit sRGB as encoded, top row first. RoomPhotoColours in room.proto states the steps. `geometry` lists places on the upright original and where they land in the finished frame, across and down in ten-thousandths; a phone may be one pixel away. `sizes` gives the pixels to save, for a phone that measures an original nobody had. `drawing` gives lines over one flat colour and the pixels surely inside or outside them. A still photo must match exactly; a video frame, or a preview drawn on the graphics chip, may differ by `most_difference_on_the_graphics_chip` in each of red, green and blue.",
         "most_difference_on_the_graphics_chip": 1,
         "picture": picture.json(),
         "brightness_counts": counts
@@ -418,6 +458,7 @@ fn contract() -> Value {
             .map(|(level, count)| json!([level, count]))
             .collect::<Vec<_>>(),
         "geometry": places(),
+        "sizes": sizes(),
         "drawing": drawn(),
         "cases": plans()
             .iter()
@@ -468,6 +509,18 @@ fn the_phones_are_held_to_what_the_plan_says() {
         kept, made,
         "the edit draws something else: regenerate with CENTRAID_UPDATE_FIXTURES=1 only when it is meant"
     );
+}
+
+#[test]
+fn a_saved_photo_is_within_the_most_pixels_and_a_saved_video_is_even() {
+    for size in sizes() {
+        let side = |at: usize| size["saved"][at].as_u64().expect("a side");
+        if size["video"] == true {
+            assert_eq!((side(0) % 2, side(1) % 2), (0, 0), "{size}");
+        } else {
+            assert!(side(0) * side(1) <= 24_000_000, "{size}");
+        }
+    }
 }
 
 #[test]

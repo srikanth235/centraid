@@ -1,5 +1,5 @@
 {
-  "about": "Made by crates/screens/src/room/photos/edit/render.rs. Pixels are RRGGBB, 8-bit sRGB as encoded, top row first. RoomPhotoColours in room.proto states the steps. `geometry` lists places on the upright original and where they land in the finished frame, across and down in ten-thousandths; a phone may be one pixel away. `drawing` gives lines over one flat colour and the pixels surely inside or outside them. A still photo must match exactly; a video frame, or a preview drawn on the graphics chip, may differ by `most_difference_on_the_graphics_chip` in each of red, green and blue.",
+  "about": "Made by crates/screens/src/room/photos/edit/render.rs. Pixels are RRGGBB, 8-bit sRGB as encoded, top row first. RoomPhotoColours in room.proto states the steps. `geometry` lists places on the upright original and where they land in the finished frame, across and down in ten-thousandths; a phone may be one pixel away. `sizes` gives the pixels to save, for a phone that measures an original nobody had. `drawing` gives lines over one flat colour and the pixels surely inside or outside them. A still photo must match exactly; a video frame, or a preview drawn on the graphics chip, may differ by `most_difference_on_the_graphics_chip` in each of red, green and blue.",
   "brightness_counts": [
     [0,4],
     [2,1],
@@ -1403,5 +1403,95 @@
       "3c5a28 3c6331 3c6c3a 3c7543 3c7e4c 3c8755 3c905e 3c9967 3ca270 3cab79 3cb482 3cbd8b"
     ],
     "width": 12
-  }
+  },
+  "sizes": [
+    {
+      "crop": [0,0,1000,1000],
+      "height": 3000,
+      "quarters": 0,
+      "saved": [4000,3000],
+      "video": false,
+      "width": 4000
+    },
+    {
+      "crop": [0,0,1000,1000],
+      "height": 6048,
+      "quarters": 0,
+      "saved": [5656,4242],
+      "video": false,
+      "width": 8064
+    },
+    {
+      "crop": [0,250,1000,500],
+      "height": 6048,
+      "quarters": 1,
+      "saved": [4242,2828],
+      "video": false,
+      "width": 8064
+    },
+    {
+      "crop": [101,57,333,457],
+      "height": 2999,
+      "quarters": 0,
+      "saved": [1332,1371],
+      "video": false,
+      "width": 4001
+    },
+    {
+      "crop": [0,0,1000,1000],
+      "height": 1080,
+      "quarters": 0,
+      "saved": [1920,1080],
+      "video": true,
+      "width": 1920
+    },
+    {
+      "crop": [0,0,1000,1000],
+      "height": 1079,
+      "quarters": 0,
+      "saved": [1920,1078],
+      "video": true,
+      "width": 1921
+    },
+    {
+      "crop": [342,0,316,1000],
+      "height": 1080,
+      "quarters": 0,
+      "saved": [606,1080],
+      "video": true,
+      "width": 1920
+    },
+    {
+      "crop": [0,342,1000,316],
+      "height": 1920,
+      "quarters": 0,
+      "saved": [1080,606],
+      "video": true,
+      "width": 1080
+    },
+    {
+      "crop": [0,219,1000,563],
+      "height": 2160,
+      "quarters": 1,
+      "saved": [2160,2162],
+      "video": true,
+      "width": 3840
+    },
+    {
+      "crop": [101,57,333,457],
+      "height": 1079,
+      "quarters": 0,
+      "saved": [640,492],
+      "video": true,
+      "width": 1921
+    },
+    {
+      "crop": [0,0,1000,1000],
+      "height": 4320,
+      "quarters": 0,
+      "saved": [8192,4320],
+      "video": true,
+      "width": 8192
+    }
+  ]
 }
