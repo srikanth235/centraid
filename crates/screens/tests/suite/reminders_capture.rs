@@ -142,6 +142,22 @@ fn task(handle: &centraid_core::Handle, title: &str) -> TaskSummary {
 }
 
 #[test]
+fn two_save_taps_on_the_same_capture_create_one_reminder_after_reopen() {
+    for second in ["key/done", "capture/return"] {
+        let dir = tempfile::tempdir().expect("dir");
+        let handle = phone(dir.path(), "rapid-save");
+        let draft = typed(&handle, &open(&handle, ROOM), 1, "Collect tickets");
+        send(&handle, &draft, tap("key/done"));
+        send(&handle, &draft, tap(second));
+        drop(handle);
+        let handle = crate::promise_support::bare_phone(dir.path(), "rapid-reopen");
+        let rows = read(&handle, &reads::INBOX, &Args::new());
+        assert_eq!(rows.len(), 1, "{second}");
+        assert_eq!(rows[0].title, "Collect tickets");
+    }
+}
+
+#[test]
 fn the_toolbar_has_no_details_key() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "capture-bar");
@@ -717,6 +733,75 @@ fn expanded(handle: &centraid_core::Handle, shown: &wire::RoomShown) -> wire::Ro
 }
 
 #[test]
+fn opening_more_controls_or_retrying_cannot_authorize_an_older_draft() {
+    use crate::room_support::status_of;
+
+    for control in ["subtasks/add", "tag-field/open", "attach/add/file"] {
+        let dir = tempfile::tempdir().expect("dir");
+        let h = phone(dir.path(), control);
+        let created = command(&h, "task.add", json!({"title":"Original"}), "original");
+        let id = created["id"].as_str().expect("a reminder");
+        let page = open(&h, &format!("reminders/task/{id}"));
+        let editor = expanded(&h, &tapped(&h, &page, "key/edit"));
+        let draft = last(send(&h, &editor, text_change("field/title", 1, "Draft")));
+        command(&h, "task.edit", json!({"id":id,"title":"Newer"}), "outside");
+        let response = send(&h, &draft, tap(control));
+        let mut refused = response.shown.into_iter().last().unwrap_or(draft);
+        for _ in 0..2 {
+            refused = tapped(&h, &refused, "form/save");
+            assert_eq!(
+                read(&h, &reads::BY_ID, &Args::new().text("id", id))[0].title,
+                "Newer",
+                "{control}"
+            );
+            assert_eq!(refused.instance, editor.instance);
+            assert!(status_of(&refused).is_some_and(|status| status.refused));
+            assert!(rendered(&refused).contains("Draft"));
+        }
+    }
+}
+
+#[test]
+fn an_immediate_tag_attachment_and_subtask_leave_the_form_save_and_undo_intact() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "more-save");
+    let created = command(&h, "task.add", json!({"title":"Original"}), "original");
+    let id = created["id"].as_str().expect("a reminder");
+    let item = Args::new().text("id", id);
+    let page = open(&h, &format!("reminders/task/{id}"));
+    let editor = expanded(&h, &tapped(&h, &page, "key/edit"));
+    let draft = last(send(&h, &editor, text_change("field/title", 1, "Draft")));
+    let opened = tapped(&h, &draft, "tag-field/open");
+    let typed_tag = last(send(
+        &h,
+        &opened,
+        text_change("field/tag-field", 1, "Travel"),
+    ));
+    let tagged = tapped(&h, &typed_tag, "tag-field/close");
+    let attached = last(super::photo_info_card::attach(
+        &h,
+        &tagged,
+        "attach/add/file",
+        "ticket.pdf",
+        "application/pdf",
+        b"%PDF-1.4 ticket",
+    ));
+    let row = tapped(&h, &attached, "subtasks/add");
+    let child = added(&h, &typed(&h, &row, 1, "Passport"));
+    let saved = tapped(&h, &child, "form/save");
+    assert_eq!(read(&h, &reads::BY_ID, &item)[0].title, "Draft");
+    assert_eq!(saved.instance, page.instance);
+    tapped(&h, &saved, "status/undo");
+    assert_eq!(read(&h, &reads::BY_ID, &item)[0].title, "Original");
+    assert_eq!(read(&h, &NOTE_TAGS, &item)[0].title, "Travel");
+    assert_eq!(read(&h, &ATTACHMENTS, &item)[0].title, "ticket.pdf");
+    assert_eq!(
+        read(&h, &reads::SUBTASKS, &Args::new().text("task_id", id))[0].title,
+        "Passport"
+    );
+}
+
+#[test]
 fn details_reads_the_facts_and_the_editor_saves_the_star_and_two_alerts() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "details-read");
@@ -1067,6 +1152,37 @@ fn a_choice_opened_before_an_outside_edit_refuses_the_stale_pick() {
     let refused = tapped(&h, &sheet, &format!("pick/{work}"));
     assert!(status_of(&refused).is_some_and(|status| status.refused));
     assert_eq!(task().parent_id, None);
+}
+
+#[test]
+fn list_and_priority_apply_to_what_the_sheet_first_shows() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "detail-fresh");
+    let work = new_list(&h, "Work");
+    let created = command(&h, "task.add", json!({"title":"Pack"}), "pack");
+    let id = created["id"].as_str().expect("a reminder");
+    let mut detail = open(&h, &format!("reminders/task/{id}"));
+    for (label, next) in [("List", work.as_str()), ("Priority", "1")] {
+        command(&h, "task.edit", json!({"id":id,"description":label}), label);
+        let sheet = picker(&h, &detail, label);
+        let updated = tapped(&h, &sheet, &format!("pick/{next}"));
+        assert_eq!(updated.instance, detail.instance);
+        let task = read(&h, &reads::BY_ID, &Args::new().text("id", id)).remove(0);
+        assert_eq!(task.description.as_deref(), Some(label));
+        assert_eq!(task.parent_id.as_deref(), Some(work.as_str()));
+        if label == "Priority" {
+            assert_eq!(task.priority, 1);
+        }
+        assert_eq!(
+            detail_fact(&updated, label)
+                .expect("a fact")
+                .open_selector_id,
+            detail_fact(&detail, label)
+                .expect("a fact")
+                .open_selector_id
+        );
+        detail = updated;
+    }
 }
 
 #[test]

@@ -3051,21 +3051,15 @@ impl RoomScreen for TaskDetailRoom {
                 .join(", ");
             facts.push(blocks::fact(&words::field_alert_second(EN), &rest, text));
         }
-        let revision = rev_head.as_ref().map(|head| head.seq);
         let list = match (&task.parent_id, &parent_meta) {
             (None, _) => Some(words::inbox_title(EN)),
             (_, Some(parent)) if parent.kind == "task_list" => Some(parent.title.clone()),
             _ => None,
         };
         if let Some(title) = list {
-            facts.push(TaskChoice::List.fact(&mut b.sel, &self.id, revision, &title));
+            facts.push(TaskChoice::List.fact(&mut b.sel, &self.id, &title));
         }
-        facts.push(TaskChoice::Priority.fact(
-            &mut b.sel,
-            &self.id,
-            revision,
-            &priority_label(task.priority),
-        ));
+        facts.push(TaskChoice::Priority.fact(&mut b.sel, &self.id, &priority_label(task.priority)));
         if let Some(sched) = &task.scheduled_on {
             facts.push(blocks::fact(
                 &words::fact_scheduled(EN),
@@ -3355,18 +3349,16 @@ impl TaskChoice {
         }
     }
 
-    fn route(self, id: &str, rev: i64) -> String {
-        format!("reminders/task/{id}/{}/{rev}", self.name())
+    fn route(self, id: &str) -> String {
+        format!("reminders/task/{id}/{}", self.name())
     }
 
-    fn fact(self, sel: &mut Sel, id: &str, revision: Option<i64>, value: &str) -> wire::RoomFact {
+    fn fact(self, sel: &mut Sel, id: &str, value: &str) -> wire::RoomFact {
         let mut fact = blocks::fact(&self.label(), value, wire::RoomFactKind::Text);
-        if let Some(rev) = revision {
-            fact.open_selector_id = sel.on(
-                format!("fact/{}/{rev}", self.name()),
-                Handler::Open(self.route(id, rev)),
-            );
-        }
+        fact.open_selector_id = sel.on(
+            format!("fact/{}", self.name()),
+            Handler::Open(self.route(id)),
+        );
         fact
     }
 }
@@ -3374,14 +3366,13 @@ impl TaskChoice {
 struct TaskChoiceSheet {
     id: String,
     choice: TaskChoice,
-    expected_rev: i64,
+    expected_rev: Option<i64>,
     loaded: usize,
 }
 
 impl TaskChoiceSheet {
     fn resolve(rest: &str) -> Option<Self> {
-        let (id, tail) = rest.split_once('/')?;
-        let (field, revision) = tail.split_once('/')?;
+        let (id, field) = rest.split_once('/')?;
         let choice = match field {
             "list" => TaskChoice::List,
             "priority" => TaskChoice::Priority,
@@ -3390,7 +3381,7 @@ impl TaskChoiceSheet {
         Some(Self {
             id: id.to_owned(),
             choice,
-            expected_rev: revision.parse().ok()?,
+            expected_rev: None,
             loaded: reads::LISTS.decl.bound,
         })
     }
@@ -3416,10 +3407,15 @@ impl TaskChoiceSheet {
         blocks::row(sel, &format!("pick/{key}"), label, handler).selected(selected)
     }
 
-    fn options(&self, b: &mut Build<'_>) -> Result<wire::RoomBlock, super::door::Refused> {
+    fn options(&mut self, b: &mut Build<'_>) -> Result<wire::RoomBlock, super::door::Refused> {
         let missing = || super::door::Refused(words::error_not_found(EN));
+        let item = Args::new().text("id", &self.id);
+        if self.expected_rev.is_none() {
+            let head = b.run(&entity_reads::REVISION_HEAD, &item)?;
+            self.expected_rev = Some(head.rows.first().ok_or_else(missing)?.seq);
+        }
         let task = b
-            .run(&reads::BY_ID, &Args::new().text("id", &self.id))?
+            .run(&reads::BY_ID, &item)?
             .rows
             .pop()
             .ok_or_else(missing)?;
@@ -3493,7 +3489,7 @@ impl TaskChoiceSheet {
 
 impl RoomScreen for TaskChoiceSheet {
     fn key(&self) -> String {
-        self.choice.route(&self.id, self.expected_rev)
+        self.choice.route(&self.id)
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -4071,7 +4067,6 @@ struct TaskForm {
     priority: String,
     starred: bool,
     loaded_starred_at: Option<String>,
-    stale_rev: bool,
     capturing: bool,
     date_chip: Option<(String, String)>,
     title_error: Option<String>,
@@ -4109,7 +4104,6 @@ impl TaskForm {
             priority: "0".to_owned(),
             starred: false,
             loaded_starred_at: None,
-            stale_rev: false,
             capturing: false,
             date_chip: None,
             title_error: None,
@@ -4761,14 +4755,6 @@ impl RoomScreen for TaskForm {
             }
             self.loaded = true;
         }
-        if std::mem::take(&mut self.stale_rev) {
-            let id = self.editing_id.clone();
-            if let Ok(answer) = b.run(&entity_reads::REVISION_HEAD, &Args::new().text("id", &id))
-                && let Some(head) = answer.rows.first()
-            {
-                self.expected_rev = Some(head.seq);
-            }
-        }
 
         let lists = if self.is_subtask {
             Vec::new()
@@ -4945,7 +4931,6 @@ impl TaskForm {
                 .or_else(|| super::organize::tag_on(e, std::slice::from_ref(&id), tag))
                 .or_else(|| capture_on(&mut self.capturing, e, tag, input, Landing::Under(&id)))
         {
-            self.stale_rev = true;
             return outcome;
         }
         if let Some(outcome) = super::notify_words::alert_settings(tag) {
