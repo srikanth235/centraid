@@ -71,15 +71,8 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
     ("note", Role::Host),
     ("document", Role::Host),
     ("photo", Role::Host),
-    ("goal", Role::Host),
-    (
-        "goal_entry",
-        Role::Child {
-            hosts: &["goal"],
-            via: "goal_id",
-        },
-    ),
     ("account", Role::Host),
+    ("goal", Role::Host),
     ("txn", Role::Host),
     ("thread", Role::Host),
     ("locker_item", Role::Host),
@@ -89,6 +82,13 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
     ("food_entry", Role::Host),
     // The rows a kind row owns. Order matters to a restore: a row is written after the rows it
     // points at (a reminder after the date or field it names).
+    (
+        "goal_entry",
+        Role::Child {
+            hosts: &["goal"],
+            via: "goal_id",
+        },
+    ),
     (
         "workout_exercise",
         Role::Child {
