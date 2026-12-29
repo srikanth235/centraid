@@ -238,6 +238,23 @@ catalog! {
     plain fill_on_note = ("The phone asks for your face, finger or passcode each time. A login for another address asks before it is filled.", "The phone asks for your face, finger or passcode each time. A login for another address asks before it is filled.");
     plain fill_on_refused = ("Couldn’t save that. Try again.", "Couldn’t save that. Try again.");
 
+    plain scan_key = ("Scan a QR code", "Scan a QR code");
+    plain scan_title = ("Point at the QR code", "Point at the QR code");
+    plain scan_body = ("The website shows it when you turn on two-step sign-in. The code goes into “{title}”.", "The website shows it when you turn on two-step sign-in. The code goes into “{title}”.");
+    plain scan_body_new = ("The website shows it when you turn on two-step sign-in.", "The website shows it when you turn on two-step sign-in.");
+    plain scan_light = ("Light", "Light");
+    plain scan_picture = ("Choose a picture of it", "Choose a picture of it");
+    plain scan_type = ("Type the setup key", "Type the setup key");
+    plain scan_taken = ("Setup key added. Save to keep it.", "Setup key added. Save to keep it.");
+    plain scan_nothing = ("There is no QR code in that picture.", "There is no QR code in that picture.");
+    plain scan_website = ("That QR code opens a website. Use the one shown for two-step sign-in.", "That QR code opens a website. Use the one shown for two-step sign-in.");
+    plain scan_wifi = ("That QR code joins a Wi-Fi network. Use the one shown for two-step sign-in.", "That QR code joins a Wi-Fi network. Use the one shown for two-step sign-in.");
+    plain scan_passkey = ("That QR code signs in with a passkey. Use the one shown for two-step sign-in.", "That QR code signs in with a passkey. Use the one shown for two-step sign-in.");
+    plain scan_several = ("That QR code moves several accounts at once. Use the one a website shows for one account.", "That QR code moves several accounts at once. Use the one a website shows for one account.");
+    plain scan_other = ("That QR code is not for one-time codes. Use the one shown for two-step sign-in.", "That QR code is not for one-time codes. Use the one shown for two-step sign-in.");
+    plain scan_damaged = ("Couldn’t find a setup key in that QR code. Type the key instead.", "Couldn’t find a setup key in that QR code. Type the key instead.");
+    plain scan_failed = ("Couldn’t read the QR code. Try again.", "Couldn’t read the QR code. Try again.");
+
     plain save_title = ("Save this login in Locker?", "Save this login in Locker?");
     plain save_reason = ("Confirm it’s you to save this login.", "Confirm it’s you to save this login.");
     plain save_username = ("Username", "Username");

@@ -17,6 +17,7 @@ use super::item_menu::{self, ItemMenu};
 use super::locker_import as import;
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler, Sel};
+use super::locker_scan as scan;
 use crate::strings::{
     Locale, calendar, fill, home as home_words, locker as words, naming, people, shared,
 };
@@ -2294,6 +2295,11 @@ impl LockerItemForm {
                 entries.extend(self.generator(b));
             }
         }
+        if field.kind == "otp"
+            && let Some(code) = entries.first_mut()
+        {
+            code.accessory = scan::key(b, field.key);
+        }
         let holds_day =
             b.ui.fields
                 .value(field.key)
@@ -2367,7 +2373,11 @@ impl LockerItemForm {
                 if added.from.is_some_and(has_several_lines) {
                     secret = secret.several_lines();
                 }
-                entries.push(secret.build());
+                let mut secret = secret.build();
+                if added.kind == "otp" {
+                    secret.accessory = scan::key(b, &value_field);
+                }
+                entries.push(secret);
             }
             "date" => {
                 let day = b.ui.fields.get_or(&value_field, "").value().to_owned();
@@ -2477,7 +2487,7 @@ impl LockerItemForm {
         }
         if !new || self.more {
             for field in folded {
-                entries.push(self.own_entry(b, field));
+                entries.extend(self.own_entries(b, field));
             }
             if addressed && (matches_websites(&self.item_type) || self.url_match_mode.is_some()) {
                 entries.push(match_choice(
@@ -2936,6 +2946,28 @@ impl RoomScreen for LockerItemForm {
             ("gen:make", _) => {
                 self.draw(e);
                 return Outcome::default();
+            }
+            (_, Input::Tap) if tag.starts_with(scan::SCAN) => {
+                let title = e.ui.fields.value("title").unwrap_or_default();
+                return scan::ask(&tag[scan::SCAN.len()..], title);
+            }
+            (_, Input::Effect(_)) => {
+                let Some(name) = tag.strip_prefix(scan::SCANNED) else {
+                    return Outcome::default();
+                };
+                return match scan::heard(input) {
+                    Ok(None) => Outcome::default(),
+                    Ok(Some(seed)) => {
+                        e.ui.fields.reset(name, seed.as_str());
+                        self.given.insert(name.to_owned(), false);
+                        self.dirty = true;
+                        Outcome::say(&words::scan_taken(EN))
+                    }
+                    Err(why) => {
+                        e.ui.fields.refuse(name, &why);
+                        Outcome::default()
+                    }
+                };
             }
             ("more", Input::Flag(on)) => {
                 self.more = *on;
