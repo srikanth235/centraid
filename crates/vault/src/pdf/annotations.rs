@@ -45,6 +45,44 @@ pub fn signature_width(height: f64) -> f64 {
     (height / 28.0).clamp(0.3, 4.0)
 }
 
+/// Helvetica's own widths from the space to the tilde, in thousandths of its size.
+const WIDTHS: [u16; 95] = [
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
+    611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+    667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
+    222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+];
+
+/// How wide a line of words is at `size`; never less than it is drawn.
+#[must_use]
+pub fn line_width(line: &str, size: f64) -> f64 {
+    let thousandths: u32 = line
+        .chars()
+        .map(|letter| {
+            (letter as usize)
+                .checked_sub(0x20)
+                .and_then(|at| WIDTHS.get(at))
+                .map_or(1000, |width| u32::from(*width))
+        })
+        .sum();
+    f64::from(thousandths) / 1000.0 * size
+}
+
+/// Whether words can be written on a page or into a field.
+#[must_use]
+pub fn can_write(words: &str) -> bool {
+    let empty = Document::new();
+    helvetica()
+        .get_font_encoding_with_limit(&empty, MAX_TEXT)
+        .is_ok_and(|encoding| {
+            words.lines().all(|line| {
+                Document::decode_text(&encoding, &Document::encode_text(&encoding, line))
+                    .is_ok_and(|back| back == line)
+            })
+        })
+}
+
 fn parts(rgb: Rgb) -> [f64; 3] {
     rgb.map(|part| f64::from(part) / 255.0)
 }
@@ -79,7 +117,7 @@ pub(super) fn text_appearance(
     rect: Rect,
     rotation: i32,
     text: &str,
-    size: f64,
+    (size, baseline): (f64, f64),
     colour: Colour,
 ) -> Result<Dictionary> {
     if text.len() > MAX_TEXT || !(1.0..=256.0).contains(&size) {
@@ -98,7 +136,7 @@ pub(super) fn text_appearance(
     let mut commands = format!(
         "q {matrix} cm BT /Helv {size:.4} Tf {} rg 1 {:.4} Td\n",
         set(colour.ink()),
-        (height - size).max(0.0)
+        (height - baseline).max(0.0)
     );
     for line in text.lines() {
         let encoded = Document::encode_text(&encoding, line);
@@ -215,7 +253,7 @@ impl Book {
                     "Subtype"=>"FreeText", "Rect"=>numbers(rect), "Contents"=>text_string(&text),
                     "DA"=>Object::string_literal(format!("/Helv {size:.4} Tf {} rg",set(colour.ink()))),
                     "BS"=>dictionary!{"W"=>0}, "Rotate"=>geo.rotation,
-                    "AP"=>text_appearance(&mut self.doc,rect,geo.rotation,&text,size,colour)?
+                    "AP"=>text_appearance(&mut self.doc,rect,geo.rotation,&text,(size,size),colour)?
                 }
             }
             Change::Pen {

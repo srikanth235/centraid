@@ -413,7 +413,7 @@ fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomM
     let edit = editable_text(&doc.media_type, doc.size, doc.lead_text.as_deref())
         .then(|| Handler::Open(format!("docs/doc/{id}/edit")));
     let at = format!("{prefix}/{id}/menu");
-    let pdf = pdf_items(sel, &at, id, &doc.media_type);
+    let pdf = super::pdf::is_pdf(&doc.media_type).then(|| super::pdf::edit_menu(sel, &at, id));
     let mut menu = doc_menu(sel, &at, id, doc.starred, false, edit).own_items(pdf);
     if super::attachments::opens_directly(&doc.media_type, &doc.title) {
         menu = menu.own(
@@ -427,14 +427,6 @@ fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomM
         .select(id)
         .trash(item_menu::to_trash(id, false))
         .build()
-}
-
-fn pdf_items(sel: &mut Sel, at: &str, id: &str, media_type: &str) -> Vec<wire::RoomMenuItem> {
-    if super::pdf::is_pdf(media_type) {
-        super::pdf::menu_items(sel, at, id)
-    } else {
-        Vec::new()
-    }
 }
 
 fn name_of(title: &str) -> &str {
@@ -2526,11 +2518,11 @@ impl RoomScreen for DocDetail {
 
         let edit = (!missing && editable).then(|| Handler::Tag("edit".to_owned()));
         let recorded = super::location::recorded(b, &self.id);
-        let pdf = if missing {
-            Vec::new()
-        } else {
-            pdf_items(&mut b.sel, "header/menu", &self.id, &doc.media_type)
-        };
+        let pdf = (!missing && super::pdf::is_pdf(&doc.media_type)).then(|| {
+            let find = super::pdf::find_item(&mut b.sel, b.door, "header/menu", &self.id);
+            let edit = super::pdf::edit_menu(&mut b.sel, "header/menu", &self.id);
+            find.into_iter().chain([edit])
+        });
         let mut menu = doc_menu(
             &mut b.sel,
             "header/menu",
@@ -2539,7 +2531,7 @@ impl RoomScreen for DocDetail {
             missing,
             edit,
         )
-        .own_items(pdf);
+        .own_items(pdf.into_iter().flatten());
         if !missing {
             menu = menu.share();
         }

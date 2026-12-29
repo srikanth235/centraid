@@ -35,6 +35,25 @@ pub struct Field {
     flags: i64,
 }
 
+impl Field {
+    #[must_use]
+    pub fn takes_lines(&self) -> bool {
+        self.flags & (1 << 12) != 0
+    }
+
+    /// The size of the words typed into a box `height` tall, and how far under its top their first
+    /// line stands: one line stands in its middle.
+    #[must_use]
+    pub fn words_at(&self, height: f64) -> (f64, f64) {
+        let size = (height * 0.7).clamp(1.0, 12.0);
+        if self.takes_lines() {
+            (size, size * 1.15)
+        } else {
+            (size, height / 2.0 + size * 0.35)
+        }
+    }
+}
+
 pub struct OptionValue {
     pub value: String,
     pub label: String,
@@ -346,7 +365,7 @@ impl Book {
                 if field
                     .max_length
                     .is_some_and(|max| text.chars().count() > max)
-                    || (text.contains(['\r', '\n']) && field.flags & (1 << 12) == 0)
+                    || (text.contains(['\r', '\n']) && !field.takes_lines())
                 {
                     return Err(Error::Value);
                 }
@@ -402,9 +421,8 @@ impl Book {
             } else {
                 let obj = self.doc.get_dictionary(widget.object)?.get(b"Rect")?;
                 let rect = bounds(&self.doc, obj)?;
-                let h = rect[3] - rect[1];
-                let size = (h * 0.7).clamp(1.0, 12.0);
-                let ap = text_appearance(&mut self.doc, rect, 0, &display, size, Colour::Black)?;
+                let words = field.words_at(rect[3] - rect[1]);
+                let ap = text_appearance(&mut self.doc, rect, 0, &display, words, Colour::Black)?;
                 self.doc.get_dictionary_mut(widget.object)?.set("AP", ap);
             }
         }

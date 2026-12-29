@@ -2,19 +2,24 @@
 //! change, so one save is one version of the document and one Undo.
 
 mod combine;
+mod fill;
+mod find;
+mod mark;
 mod pages;
 mod pick;
+mod signature;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::cards::{self, PageSource};
-use centraid_vault::pdf::{Change, Form};
+use centraid_vault::pdf::{Change, Form, Point, Rect};
 use serde_json::json;
 
 use super::blocks::{self, glyph};
+use super::door::Door;
 use super::frame::room;
 use super::screen::{Build, Event, Nav, Outcome, Registry};
 use super::selector::{Act, Handler, Sel};
-use crate::strings::{Locale, docs, pdf as words, shared};
+use crate::strings::{Locale, docs, fill, pdf as words, shared};
 
 const EN: Locale = Locale::En;
 const PDF: &str = "application/pdf";
@@ -52,30 +57,64 @@ pub(super) fn combines(count: usize) -> bool {
     (2..=MAX_FILES).contains(&count)
 }
 
+/// Find in document, where the phone can say where on a page the words stand.
+pub(super) fn find_item(
+    sel: &mut Sel,
+    door: &dyn Door,
+    at: &str,
+    id: &str,
+) -> Option<wire::RoomMenuItem> {
+    door.finds_in_pdf().then(|| {
+        let item = blocks::menu_item(
+            sel,
+            &format!("{at}/find"),
+            &words::menu_find(EN),
+            Handler::Open(route(id, "find")),
+        );
+        blocks::iconed_item(item, "Search")
+    })
+}
+
 /// What a PDF's own menu adds.
-pub(super) fn menu_items(sel: &mut Sel, at: &str, id: &str) -> Vec<wire::RoomMenuItem> {
-    let mut item = |name: &str, label: String, icon: &str, handler| {
-        let id = format!("{at}/{name}");
-        blocks::iconed_item(blocks::menu_item(sel, &id, &label, handler), icon)
-    };
-    let edits = vec![
-        item(
-            "pages",
-            words::menu_pages(EN),
-            "Copy",
-            Handler::Open(route(id, "pages")),
+pub(super) fn edit_menu(sel: &mut Sel, at: &str, id: &str) -> wire::RoomMenuItem {
+    blocks::iconed_item(
+        blocks::submenu(&words::menu_edit(EN), edit_items(sel, at, id)),
+        "Pencil",
+    )
+}
+
+fn edit_items(sel: &mut Sel, at: &str, id: &str) -> Vec<wire::RoomMenuItem> {
+    [
+        (
+            "mark",
+            words::menu_mark(EN),
+            "Highlighter",
+            route(id, "mark"),
         ),
-        item(
+        ("fill", words::menu_fill(EN), "FileEdit", route(id, "fill")),
+        (
+            "sign",
+            words::menu_sign(EN),
+            "Signature",
+            route(id, "mark/sign"),
+        ),
+        ("pages", words::menu_pages(EN), "Copy", route(id, "pages")),
+        (
             "combine",
             words::menu_combine(EN),
             "Layers",
-            Handler::Open(combine_route(&[id.to_owned()])),
+            combine_route(&[id.to_owned()]),
         ),
-    ];
-    vec![blocks::iconed_item(
-        blocks::submenu(&words::menu_edit(EN), edits),
-        "Pencil",
-    )]
+    ]
+    .into_iter()
+    .map(|(name, label, icon, opens)| {
+        let id = format!("{at}/{name}");
+        blocks::iconed_item(
+            blocks::menu_item(sel, &id, &label, Handler::Open(opens)),
+            icon,
+        )
+    })
+    .collect()
 }
 
 pub(super) fn registry() -> Registry {
@@ -91,8 +130,20 @@ pub(super) fn registry() -> Registry {
             }
             let (id, work) = key.strip_prefix("docs/doc/")?.split_once('/')?;
             match work {
+                "find" => Some(Box::new(find::Find::new(id.to_owned()))),
+                "fill" => Some(Box::new(fill::Fill::new(id.to_owned()))),
+                "mark" => Some(Box::new(mark::Marks::new(id.to_owned(), false))),
+                "mark/sign" => Some(Box::new(mark::Marks::new(id.to_owned(), true))),
                 "pages" => Some(Box::new(pages::Pages::new(id.to_owned()))),
-                _ => None,
+                "signature" => Some(Box::new(signature::Signature::new(id.to_owned()))),
+                _ => {
+                    let (field, chosen) = work.strip_prefix("choose/")?.split_once('/')?;
+                    Some(Box::new(fill::Choose::new(
+                        id.to_owned(),
+                        field.parse().ok()?,
+                        chosen.parse().ok(),
+                    )))
+                }
             }
         }))
 }
@@ -185,6 +236,106 @@ fn shut_page(b: &mut Build<'_>, key: &str, id: &str, shut: &Shut) -> wire::Room 
             action,
         )])
         .build()
+}
+
+/// The page a worked-on PDF shows, as its picture's file.
+fn sheet_of(id: &str, blob: &str, media_type: &str, title: &str, page: u32) -> wire::RoomThumb {
+    wire::RoomThumb {
+        r#ref: id.to_owned(),
+        alt: words_of_page(title, page),
+        hue_key: "docs".to_owned(),
+        content_hash: blob.to_owned(),
+        media_type: media_type.to_owned(),
+        text: String::new(),
+    }
+}
+
+fn words_of_page(title: &str, page: u32) -> String {
+    fill(
+        &words::page_said(EN),
+        &[("title", title), ("n", &page.to_string())],
+    )
+}
+
+fn page_of(page: u32, pages: u32) -> String {
+    if pages == 0 {
+        return String::new();
+    }
+    fill(
+        &words::page_of(EN),
+        &[("n", &page.to_string()), ("count", &pages.to_string())],
+    )
+}
+
+/// The page before and after, where there is one.
+fn page_keys(sel: &mut Sel, page: &mut wire::RoomPdfPage) {
+    let mut key = |id: &str, to: u32, label: String, icon: &str| {
+        blocks::action(sel, id, &label, icon, Handler::Tag(format!("{TURN}{to}")))
+    };
+    if page.page > 1 {
+        page.previous_page = Some(key(
+            "page/previous",
+            page.page - 1,
+            words::previous_page(EN),
+            "ChevronLeft",
+        ));
+    }
+    if page.page < page.pages {
+        page.next_page = Some(key(
+            "page/next",
+            page.page + 1,
+            words::next_page(EN),
+            "ChevronRight",
+        ));
+    }
+}
+
+const TURN: &str = "to-page:";
+
+fn turned_to(tag: &str, pages: u32) -> Option<u32> {
+    let page = tag.strip_prefix(TURN)?.parse().ok()?;
+    (1..=pages).contains(&page).then_some(page)
+}
+
+fn rgb([r, g, b]: [u8; 3]) -> u32 {
+    u32::from_be_bytes([0, r, g, b])
+}
+
+fn rect([x, y, w, h]: Rect) -> wire::RoomPdfRect {
+    wire::RoomPdfRect { x, y, w, h }
+}
+
+fn strokes(strokes: &[Vec<Point>]) -> Vec<wire::RoomPdfStroke> {
+    strokes
+        .iter()
+        .map(|stroke| wire::RoomPdfStroke {
+            points: stroke
+                .iter()
+                .map(|&[x, y]| wire::RoomPdfPoint { x, y })
+                .collect(),
+        })
+        .collect()
+}
+
+/// The same strokes with no more than `most` points in all, each keeping its ends.
+fn thin(strokes: &[Vec<Point>], most: usize) -> Vec<Vec<Point>> {
+    let points: usize = strokes.iter().map(Vec::len).sum();
+    if points <= most {
+        return strokes.to_vec();
+    }
+    let step = points.div_ceil(most.saturating_sub(strokes.len() * 2).max(1));
+    strokes
+        .iter()
+        .map(|stroke| {
+            let last = stroke.len().saturating_sub(1);
+            stroke
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| at % step == 0 || *at == last)
+                .map(|(_, point)| *point)
+                .collect()
+        })
+        .collect()
 }
 
 fn thumb(file: &PageSource, alt: String) -> wire::RoomThumb {

@@ -51,6 +51,74 @@ catalog! {
     plain not_usable = ("Only PDFs and pictures can be combined", "Only PDFs and pictures can be combined");
     plain not_found = ("This file is no longer here", "This file is no longer here");
 
+    plain page_of = ("Page {n} of {count}", "Page {n} of {count}");
+    plain page_said = ("{title}, page {n}", "{title}, page {n}");
+    plain previous_page = ("Previous page", "Previous page");
+    plain next_page = ("Next page", "Next page");
+
+    plain find_hint = ("Find in this document", "Find in this document");
+    plain find_place = ("{n} of {count}", "{n} of {count}");
+    counted find_found = ("1 found", "{n} found");
+    plain find_none = ("None found", "None found");
+    plain previous_match = ("Previous match", "Previous match");
+    plain next_match = ("Next match", "Next match");
+    plain close_find = ("Close find", "Close find");
+    plain find_unread = ("This phone hasn’t read this PDF’s words yet. Try again in a little while.", "This phone hasn’t read this PDF’s words yet. Try again in a little while.");
+    plain find_no_words = ("This PDF is a scan with no words to find.", "This PDF is a scan with no words to find.");
+    plain find_picture = ("The words are in a picture on this page, so they can’t be marked.", "The words are in a picture on this page, so they can’t be marked.");
+
+    plain tool_highlight = ("Highlight", "Highlight");
+    plain tool_pen = ("Pen", "Pen");
+    plain tool_text = ("Text", "Text");
+    plain colour_highlight = ("Highlight colour", "Highlight colour");
+    plain colour_pen = ("Pen colour", "Pen colour");
+    plain colour_text = ("Text colour", "Text colour");
+    plain yellow = ("Yellow", "Yellow");
+    plain green = ("Green", "Green");
+    plain pink = ("Pink", "Pink");
+    plain blue = ("Blue", "Blue");
+    plain red = ("Red", "Red");
+    plain black = ("Black", "Black");
+    plain mark_highlight = ("{colour} highlight on “{words}”", "{colour} highlight on “{words}”");
+    plain mark_highlight_bare = ("{colour} highlight", "{colour} highlight");
+    plain mark_pen = ("{colour} pen line", "{colour} pen line");
+    plain mark_text = ("Text “{words}”", "Text “{words}”");
+    plain mark_text_empty = ("Text", "Text");
+    plain mark_signature = ("Your signature", "Your signature");
+    plain remove_mark = ("Remove {mark}", "Remove {mark}");
+    plain text_hint = ("Type here", "Type here");
+    plain text_where = ("Tap the page where the words go.", "Tap the page where the words go.");
+    plain sign_where = ("Tap the page where your signature goes.", "Tap the page where your signature goes.");
+    plain place_hint = ("Drag to move, pull the corner to resize. Saving keeps the unsigned one in History.", "Drag to move, pull the corner to resize. Saving keeps the unsigned one in History.");
+    plain move_left = ("Move left", "Move left");
+    plain move_right = ("Move right", "Move right");
+    plain nudge_up = ("Move up", "Move up");
+    plain nudge_down = ("Move down", "Move down");
+    plain smaller = ("Smaller", "Smaller");
+    plain larger = ("Larger", "Larger");
+    plain letters_only = ("Only English and Western European letters can be written on a PDF", "Only English and Western European letters can be written on a PDF");
+
+    plain fill_filled = ("{n} of {count} filled", "{n} of {count} filled");
+    plain fill_place = ("Field {n} of {count}", "Field {n} of {count}");
+    plain previous_field = ("Previous field", "Previous field");
+    plain next_field = ("Next field", "Next field");
+    plain fill_none = ("This PDF has no fields to fill in", "This PDF has no fields to fill in");
+    plain fill_none_note = ("Mark up can write on it instead.", "Mark up can write on it instead.");
+    plain field_choose = ("Not chosen", "Not chosen");
+
+    plain signature = ("Your signature", "Your signature");
+    plain signature_use = ("Use", "Use");
+    plain signature_pad = ("Sign with a finger", "Sign with a finger");
+    plain signature_clear = ("Clear", "Clear");
+    plain signature_keep = ("Keep it for next time", "Keep it for next time");
+    plain signature_keep_note = ("Kept in your vault, and added only when you tap it.", "Kept in your vault, and added only when you tap it.");
+    plain signature_saved = ("Saved", "Saved");
+    plain signature_saved_use = ("Use your saved signature", "Use your saved signature");
+    plain signature_remove = ("Remove saved signature", "Remove saved signature");
+
+    plain signature_kept = ("Signature kept for next time", "Signature kept for next time");
+    plain signature_gone = ("Saved signature removed", "Saved signature removed");
+
     plain pick_search = ("PDFs, pictures and photos", "PDFs, pictures and photos");
     plain pick_documents = ("Documents", "Documents");
     plain pick_photos = ("Photos", "Photos");

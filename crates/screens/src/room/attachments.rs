@@ -167,8 +167,16 @@ pub(super) fn preview_file(
     } else {
         PREVIEWED.to_owned()
     };
-    let path = original_path(e.door, reference)?;
+    let hash = reference.content_id.clone();
+    let original = original_path(e.door, reference)?;
     let (kind, office) = preview_format(&media_type, &name);
+    let painted = (kind == wire::ShellPreviewKind::Pdf && e.door.platform() == "android")
+        .then(|| e.door.painted_pdf(&hash))
+        .flatten();
+    let (path, original_path) = match painted {
+        Some(copy) => (copy, original),
+        None => (original, String::new()),
+    };
     let media_type = office.map_or(media_type, str::to_owned);
     Some(Outcome::effect(
         &tag,
@@ -178,6 +186,7 @@ pub(super) fn preview_file(
             name,
             media_type,
             play_on_open,
+            original_path,
         }),
     ))
 }

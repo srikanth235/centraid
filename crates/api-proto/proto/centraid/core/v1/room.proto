@@ -414,7 +414,7 @@ message RoomPdfPage {
   // The words to show on this page, and which of them stands out, from 1.
   string find = 11;
   uint32 find_current = 12;
-  // Round keys at the page's sides; absent at the first and the last page.
+  // Round keys beside the caption; absent at the first and the last page.
   RoomAction previous_page = 13;
   RoomAction next_page = 14;
   // Said under the page ("Drag to move, pull the corner to resize.").
@@ -511,6 +511,9 @@ message RoomPdfField {
   bool read_only = 9;
   // Set on the current field while it is typed into.
   RoomField entry = 10;
+  // Its words' size and how far under the box's top their first line stands, in the page's units.
+  double size = 11;
+  double baseline = 12;
 }
 
 // THE PAGES OF A PDF AS A GRID OF PICTURES, numbered in the order they stand in, with a dashed tile
@@ -1351,6 +1354,8 @@ message RoomOption {
   bool selected = 3;
   // A quieter line under the label, drawn by the radio rows.
   string meta = 4;
+  // 0xRRGGBB, the same on a light and a dark phone: a pen's colour in a `RoomFloatBar`.
+  uint32 rgb = 5;
 }
 
 enum RoomChoiceStyle {
@@ -3022,6 +3027,8 @@ message ShellPreviewFile {
   string media_type = 3;
   ShellPreviewKind kind = 4;
   bool play_on_open = 5;
+  // The file itself, where `path` is a copy with its marks painted in; empty where they are the same.
+  string original_path = 6;
 }
 
 enum ShellPreviewKind {

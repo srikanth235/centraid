@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::door::Door;
 use super::trash;
-use crate::strings::{Locale, fill, reminders, room as words};
+use crate::strings::{Locale, fill, pdf, reminders, room as words};
 
 const EN: Locale = Locale::En;
 const LONGEST: usize = 28;
@@ -212,6 +212,8 @@ pub(super) fn sentence(
         ("task_list.section_add", _) => reminders::section_added(EN),
         ("task_list.section_edit", _) => reminders::section_renamed(EN),
         ("task_list.section_remove", _) => reminders::section_removed(EN),
+        ("document.set_signature", _) if input["sealed"].is_null() => pdf::signature_gone(EN),
+        ("document.set_signature", _) => pdf::signature_kept(EN),
         (_, "restore_version") => crate::strings::shared::version_restored(EN),
         ("txn.respond_repeat", _) if text(input, "decision").as_deref() == Some("skip") => {
             crate::strings::money::repeat_skipped(EN)

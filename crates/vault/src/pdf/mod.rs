@@ -10,7 +10,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub use annotations::{Rgb, SIGNATURE_INK, WASH, signature_width};
+pub use annotations::{Rgb, SIGNATURE_INK, WASH, can_write, line_width, signature_width};
 pub use forms::{Field, FieldKind, Form, OptionValue, Widget};
 pub use geometry::{PageSize, Point, Rect};
 pub use painted::painted;
