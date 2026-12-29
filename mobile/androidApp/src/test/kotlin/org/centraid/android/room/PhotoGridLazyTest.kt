@@ -84,6 +84,28 @@ class PhotoGridLazyTest {
     @get:Rule val media = TemporaryFolder()
 
     @Test
+    fun libraryUsesTheMeasuredHeaderOnTheFirstFrameAndOnResize() {
+        val seen = mutableListOf<androidx.compose.ui.unit.Dp>()
+        var headerHeight by mutableStateOf(128.dp)
+        rule.setContent {
+            PhotoLibraryStage(
+                content = {
+                    val inset = LocalPhotoHeaderInset.current
+                    androidx.compose.runtime.SideEffect { seen.add(inset) }
+                    Column(Modifier.fillMaxSize()) {}
+                },
+                header = { Column(Modifier.height(headerHeight)) {} },
+            )
+        }
+        rule.runOnIdle {
+            assertEquals(128.dp, seen.first())
+            seen.clear()
+            headerHeight = 156.dp
+        }
+        rule.runOnIdle { assertEquals(156.dp, seen.first()) }
+    }
+
+    @Test
     fun videoEditIsDisabledAndStarStillResponds() {
         val tapped = mutableListOf<String>()
         val viewer = RoomPhotoViewer(

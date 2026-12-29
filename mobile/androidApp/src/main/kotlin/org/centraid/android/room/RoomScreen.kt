@@ -90,6 +90,7 @@ import org.centraid.android.kit.rememberReducedMotion
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
@@ -226,6 +227,21 @@ private fun rememberSearchPhotoPaths(room: Room): Map<String, String> {
 }
 
 @Composable
+internal fun PhotoLibraryStage(content: @Composable () -> Unit, header: @Composable () -> Unit) {
+    SubcomposeLayout(Modifier.fillMaxSize()) { constraints ->
+        val top = subcompose("header", header).single().measure(constraints.copy(minHeight = 0))
+        val inset = top.height.toDp()
+        val grid = subcompose("grid") {
+            CompositionLocalProvider(LocalPhotoHeaderInset provides inset, content = content)
+        }.single().measure(constraints)
+        layout(grid.width, grid.height) {
+            grid.place(0, 0)
+            top.place(0, 0)
+        }
+    }
+}
+
+@Composable
 internal fun RoomPlaceholder(room: Room, onTap: (String) -> Unit) {
     when {
         room.loading != null -> RowSkeleton()
@@ -334,7 +350,6 @@ private fun RoomStandardLayout(
     val listState = key(walled) { rememberRoomListState(dense = room.key == "notes") }
     val photoAway = remember(room.key) { mutableStateOf(false) }
     val photoDate = remember(room.key) { mutableStateOf("") }
-    var photoHeaderInset by remember { mutableStateOf(PHOTO_HEADER_INSET) }
     val photoLibrary = room.ready?.blocks?.firstOrNull()?.photo_grid?.let { it.library && it.viewer == null } == true
     val libraryLine = if (photoLibrary) room.ready?.blocks?.firstNotNullOfOrNull { it.banner } else null
     val blocks = room.ready?.blocks.orEmpty()
@@ -465,7 +480,6 @@ private fun RoomStandardLayout(
             PhotoLibraryChrome.overPhotos -> HeaderGround.Photos
             else -> HeaderGround.LibraryPage
         },
-        LocalPhotoHeaderInset provides photoHeaderInset,
         LocalLockupTurn provides { pull.degrees },
     ) {
     Column(
@@ -530,126 +544,156 @@ private fun RoomStandardLayout(
                 .then(if (messageAnchor == null) Modifier else Modifier.onGloballyPositioned(messageAnchor::placePage))
                 .then(if (fullWidthCanvas) Modifier else Modifier.readableColumn()),
         ) {
-            when {
-                room.ready == null -> RoomPlaceholder(room, onTap)
-                photoLibrary && readyBlocks.size == 1 && search == null -> {
-                    Box(Modifier.fillMaxSize().testTag("room-scroll-content")) {
-                        RoomBlockView(
-                            readyBlocks.single(), onTap, onChange, Modifier.fillMaxSize(),
-                            onCanvas = onCanvas,
-                            bringIntoViewBottomInset = with(density) { footerHeightPx.toDp() },
-                        )
+            val scrollContent: @Composable () -> Unit = {
+                when {
+                    room.ready == null -> RoomPlaceholder(room, onTap)
+                    photoLibrary && readyBlocks.size == 1 && search == null -> {
+                        Box(Modifier.fillMaxSize().testTag("room-scroll-content")) {
+                            RoomBlockView(
+                                readyBlocks.single(), onTap, onChange, Modifier.fillMaxSize(),
+                                onCanvas = onCanvas,
+                                bringIntoViewBottomInset = with(density) { footerHeightPx.toDp() },
+                            )
+                        }
                     }
-                }
-                else -> {
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(
-                            top = if (photoLibrary) 0.dp else 6.dp,
-                            bottom = when {
-                                photoLibrary || introPage || canvasFoot > 0.dp -> 0.dp
-                                capturing -> with(density) { (footerHeightPx + messageHeightPx).toDp() } + CAPTURE_CLEARANCE
-                                hasBar -> with(density) { footerHeightPx.toDp() } + FOOT_REST
-                                else -> with(density) { footerHeightPx.toDp() } + PAGE_REST
-                            },
-                        ),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("room-scroll-content")
-                            .then(LocalBandHazeState.current?.let { Modifier.hazeSource(it) } ?: Modifier),
-                    ) {
-                        itemsIndexed(
-                            recents,
-                            key = { idx, row -> row.selector_id.ifEmpty { "search-recent-$idx" } },
-                        ) { _, row ->
-                            Box(Modifier.padding(bottom = 8.dp)) { RoomRowBlock(row, onTap, hairline = false) }
-                        }
-                        itemsIndexed(
-                            containers,
-                            key = { idx, row -> row.selector_id.ifEmpty { "search-container-$idx" } },
-                        ) { _, row ->
-                            Box(Modifier.padding(horizontal = KitGeometry.GUTTER).padding(bottom = 8.dp).kitCard()) {
-                                RoomRowBlock(row, onTap, hairline = false)
+                    else -> {
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(
+                                top = if (photoLibrary) 0.dp else 6.dp,
+                                bottom = when {
+                                    photoLibrary || introPage || canvasFoot > 0.dp -> 0.dp
+                                    capturing -> with(density) { (footerHeightPx + messageHeightPx).toDp() } + CAPTURE_CLEARANCE
+                                    hasBar -> with(density) { footerHeightPx.toDp() } + FOOT_REST
+                                    else -> with(density) { footerHeightPx.toDp() } + PAGE_REST
+                                },
+                            ),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("room-scroll-content")
+                                .then(LocalBandHazeState.current?.let { Modifier.hazeSource(it) } ?: Modifier),
+                        ) {
+                            itemsIndexed(
+                                recents,
+                                key = { idx, row -> row.selector_id.ifEmpty { "search-recent-$idx" } },
+                            ) { _, row ->
+                                Box(Modifier.padding(bottom = 8.dp)) { RoomRowBlock(row, onTap, hairline = false) }
                             }
-                        }
-                        itemsIndexed(
-                            readyBlocks,
-                            key = { idx, _ -> anchors[recents.size + containers.size + idx].ifEmpty { idx } },
-                            contentType = { idx, block ->
-                                when {
-                                    items[idx].cards.isNotEmpty() -> "doc-cards"
-                                    block.row != null -> "row"
-                                    block.section != null -> "section"
-                                    block.prose != null -> "prose"
-                                    else -> null
-                                }
-                            },
-                        ) { index, block ->
-                            val prose = block.prose
-                            val row = block.row
-                            val after = readyBlocks.getOrNull(index + 1)?.facts
-                            val item = items[index]
-                            if (item.group != null) {
-                                RoomSectionItem(item, docColumns, onTap, onChange)
-                            } else if (block.section?.pinned == true || (block.facts != null && readyBlocks.getOrNull(index - 1)?.hero?.carded == true)) {
-                                // Drawn at the foot, or inside the card of the head above it.
-                            } else if (block.hero?.carded == true) {
-                                Column(Modifier.padding(horizontal = KitGeometry.GUTTER).padding(bottom = 8.dp).kitCard()) {
-                                    CompositionLocalProvider(LocalBlockInCard provides true) {
-                                        RoomHeroBlock(block.hero!!, onTap, onChange = onChange)
-                                        after?.let { RoomFactsBlock(it, onTap, onChange = onChange) }
-                                    }
-                                }
-                            } else if (row != null && block.looseRow == null) {
-                                RoomRowBlock(row, onTap, hairline = false)
-                            } else if (row != null) {
-                                val first = readyBlocks.getOrNull(index - 1)?.looseRow == null
-                                val last = readyBlocks.getOrNull(index + 1)?.looseRow == null
-                                GroupedRow(
-                                    first = first,
-                                    last = last,
-                                    modifier = Modifier
-                                        .padding(horizontal = KitGeometry.GUTTER)
-                                        .padding(bottom = if (last) 8.dp else GROUP_GAP),
-                                ) {
+                            itemsIndexed(
+                                containers,
+                                key = { idx, row -> row.selector_id.ifEmpty { "search-container-$idx" } },
+                            ) { _, row ->
+                                Box(Modifier.padding(horizontal = KitGeometry.GUTTER).padding(bottom = 8.dp).kitCard()) {
                                     RoomRowBlock(row, onTap, hairline = false)
                                 }
-                            } else if (prose != null && hasWidgets) {
-                                RoomProseBlock(prose, onTap, modifier = Modifier.padding(bottom = 8.dp), card = true)
-                            } else if (fillsPage(block)) {
-                                CompositionLocalProvider(
-                                    LocalCanvasFills provides true,
-                                    LocalCanvasFoot provides canvasFoot,
-                                    LocalPageToolbarHeight provides toolbarHeight,
-                                    LocalBandHazeState provides null,
-                                ) {
-                                    RoomBlockView(block, onTap = onTap, onChange = onChange, modifier = Modifier.fillParentMaxHeight(), onCanvas = onCanvas)
-                                }
-                            } else {
-                                RoomBlockView(
-                                    block,
-                                    onTap = onTap,
-                                    onChange = onChange,
-                                    modifier = if (introPage || (photoLibrary && index == 0)) {
-                                        Modifier.fillParentMaxHeight()
-                                    } else {
-                                        Modifier.padding(bottom = 8.dp)
-                                    },
-                                    onCanvas = onCanvas,
-                                    bringIntoViewBottomInset = with(density) { footerHeightPx.toDp() },
-                                )
                             }
-                        }
-                        if (ask != null) {
-                            // A key that follows the results: a stable one would hold the list at this last row as they arrive.
-                            item(key = "search-ask-${readyBlocks.size}-${ask.selector_id}") {
-                                Box(Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()) {
-                                    RoomRowBlock(ask, onTap, hairline = false)
+                            itemsIndexed(
+                                readyBlocks,
+                                key = { idx, _ -> anchors[recents.size + containers.size + idx].ifEmpty { idx } },
+                                contentType = { idx, block ->
+                                    when {
+                                        items[idx].cards.isNotEmpty() -> "doc-cards"
+                                        block.row != null -> "row"
+                                        block.section != null -> "section"
+                                        block.prose != null -> "prose"
+                                        else -> null
+                                    }
+                                },
+                            ) { index, block ->
+                                val prose = block.prose
+                                val row = block.row
+                                val after = readyBlocks.getOrNull(index + 1)?.facts
+                                val item = items[index]
+                                if (item.group != null) {
+                                    RoomSectionItem(item, docColumns, onTap, onChange)
+                                } else if (block.section?.pinned == true || (block.facts != null && readyBlocks.getOrNull(index - 1)?.hero?.carded == true)) {
+                                    // Drawn at the foot, or inside the card of the head above it.
+                                } else if (block.hero?.carded == true) {
+                                    Column(Modifier.padding(horizontal = KitGeometry.GUTTER).padding(bottom = 8.dp).kitCard()) {
+                                        CompositionLocalProvider(LocalBlockInCard provides true) {
+                                            RoomHeroBlock(block.hero!!, onTap, onChange = onChange)
+                                            after?.let { RoomFactsBlock(it, onTap, onChange = onChange) }
+                                        }
+                                    }
+                                } else if (row != null && block.looseRow == null) {
+                                    RoomRowBlock(row, onTap, hairline = false)
+                                } else if (row != null) {
+                                    val first = readyBlocks.getOrNull(index - 1)?.looseRow == null
+                                    val last = readyBlocks.getOrNull(index + 1)?.looseRow == null
+                                    GroupedRow(
+                                        first = first,
+                                        last = last,
+                                        modifier = Modifier
+                                            .padding(horizontal = KitGeometry.GUTTER)
+                                            .padding(bottom = if (last) 8.dp else GROUP_GAP),
+                                    ) {
+                                        RoomRowBlock(row, onTap, hairline = false)
+                                    }
+                                } else if (prose != null && hasWidgets) {
+                                    RoomProseBlock(prose, onTap, modifier = Modifier.padding(bottom = 8.dp), card = true)
+                                } else if (fillsPage(block)) {
+                                    CompositionLocalProvider(
+                                        LocalCanvasFills provides true,
+                                        LocalCanvasFoot provides canvasFoot,
+                                        LocalPageToolbarHeight provides toolbarHeight,
+                                        LocalBandHazeState provides null,
+                                    ) {
+                                        RoomBlockView(block, onTap = onTap, onChange = onChange, modifier = Modifier.fillParentMaxHeight(), onCanvas = onCanvas)
+                                    }
+                                } else {
+                                    RoomBlockView(
+                                        block,
+                                        onTap = onTap,
+                                        onChange = onChange,
+                                        modifier = if (introPage || (photoLibrary && index == 0)) {
+                                            Modifier.fillParentMaxHeight()
+                                        } else {
+                                            Modifier.padding(bottom = 8.dp)
+                                        },
+                                        onCanvas = onCanvas,
+                                        bringIntoViewBottomInset = with(density) { footerHeightPx.toDp() },
+                                    )
+                                }
+                            }
+                            if (ask != null) {
+                                // A key that follows the results: a stable one would hold the list at this last row as they arrive.
+                                item(key = "search-ask-${readyBlocks.size}-${ask.selector_id}") {
+                                    Box(Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()) {
+                                        RoomRowBlock(ask, onTap, hairline = false)
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
+            if (photoLibrary) {
+                val scrim by animateFloatAsState(
+                    if (PhotoLibraryChrome.underHeader) 1f else 0f,
+                    if (rememberReducedMotion()) snap() else tween(150),
+                    label = "photo-header-ground",
+                )
+                PhotoLibraryStage(content = scrollContent) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .photoHeaderShade(roomGround().takeIf { PhotoLibraryChrome.dated }) { scrim },
+                    ) {
+                        Column(Modifier.statusBarsPadding()) {
+                            headerContent()
+                            libraryLine?.let { line ->
+                                var height by remember { mutableStateOf(0.dp) }
+                                if (photoAway.value) {
+                                    Spacer(Modifier.height(height))
+                                } else {
+                                    RoomBannerBlock(line, Modifier.onSizeChanged { height = with(density) { it.height.toDp() } }, onTap)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                scrollContent()
             }
             val lead = recents.size + containers.size
             val letters = remember(readyBlocks, lead) {
@@ -671,35 +715,6 @@ private fun RoomStandardLayout(
                         .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(ground, ground.copy(alpha = 0f))))
                         .testTag("room-header-fade"),
                 )
-            }
-            if (photoLibrary) {
-                val scrim by animateFloatAsState(
-                    if (PhotoLibraryChrome.underHeader) 1f else 0f,
-                    if (rememberReducedMotion()) snap() else tween(150),
-                    label = "photo-header-ground",
-                )
-                Box(
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .photoHeaderShade(roomGround().takeIf { PhotoLibraryChrome.dated }) { scrim },
-                ) {
-                    Column(
-                        Modifier
-                            .onSizeChanged { photoHeaderInset = with(density) { it.height.toDp() } }
-                            .statusBarsPadding(),
-                    ) {
-                        headerContent()
-                        libraryLine?.let { line ->
-                            var height by remember { mutableStateOf(0.dp) }
-                            if (photoAway.value) {
-                                Spacer(Modifier.height(height))
-                            } else {
-                                RoomBannerBlock(line, Modifier.onSizeChanged { height = with(density) { it.height.toDp() } }, onTap)
-                            }
-                        }
-                    }
-                }
             }
             val zoom = readyBlocks.firstOrNull()?.photo_grid
                 ?.takeIf { photoLibrary && showBand && it.zoom != RoomPhotoZoom.ROOM_PHOTO_ZOOM_UNSPECIFIED }?.zoom
