@@ -1199,6 +1199,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "task.edit",
         &[
+            opt("anchor", Ty::OneOf(&lookups::RecurrenceAnchor::CODES)),
             opt("description", Ty::NullableText),
             opt("due", Ty::NullableText),
             opt("expected_rev", Ty::Int),
@@ -1233,6 +1234,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "task.edit",
         &[
+            opt("anchor", Ty::OneOf(&lookups::RecurrenceAnchor::CODES)),
             opt("description", Ty::NullableText),
             opt("due", Ty::NullableText),
             opt("expected_rev", Ty::Int),

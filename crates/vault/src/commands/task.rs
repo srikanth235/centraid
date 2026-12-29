@@ -86,11 +86,8 @@ use crate::commands::{
 };
 use crate::error::{Result, VaultError};
 use crate::model::Kind;
-use crate::time::recurrence::{
-    ExpandInput, NextOccurrenceInput, RecurrenceAnchor, Semantics, expand, next_occurrence,
-    parse_instant_ms,
-};
-use crate::time::zone::{FireZone, add_wall_days, parse_wall_iso, wall_epoch, wall_iso};
+use crate::time::recurrence::{RecurrenceAnchor, next_due, parse_instant_ms};
+use crate::time::zone::{FireZone, parse_wall_iso};
 use crate::time::{rrule, temporal};
 
 /// The vocabulary of `task.status`, held equal to the CHECK by a test.
@@ -103,9 +100,6 @@ pub const TIMINGS: [&str; 3] = ["zoned", "floating", "all-day"];
 
 /// The most leads one task is given in a command: a size budget, kept here and not in a CHECK.
 pub const MAX_REMINDERS: usize = 20;
-
-/// How far ahead a floating repeat looks for its next occurrence, in days.
-const FLOATING_HORIZON_DAYS: i64 = 5 * 366;
 
 // ---------------------------------------------------------------------------
 // A due, in the one vocabulary
@@ -525,6 +519,20 @@ fn model_refusal(ctx: &CommandCtx<'_, '_>, held: Option<&Held>) -> Result<Option
             "A repeating task needs a due date to repeat from.".to_owned(),
         ));
     }
+    let anchor = RecurrenceAnchor::from_stored(
+        ctx.optional_str("anchor")
+            .or_else(|| held.map(|held| held.anchor.as_str())),
+    );
+    if anchor == RecurrenceAnchor::Completion
+        && rule
+            .as_deref()
+            .and_then(rrule::parse)
+            .is_some_and(|rule| rule.names_days())
+    {
+        return Ok(Some(
+            "A repeat that counts from the day you do it can’t name weekdays or dates.".to_owned(),
+        ));
+    }
     if let Some(list) = ctx.input.get("reminders").filter(|value| !value.is_null()) {
         let leads = match leads_of(list) {
             Ok(leads) => leads,
@@ -874,6 +882,7 @@ struct EditTaskInput {
     priority: Option<i64>,
     #[serde(default, deserialize_with = "deserialize_patch")]
     rule: Option<Option<String>>,
+    anchor: Option<String>,
     #[serde(default, deserialize_with = "deserialize_patch")]
     scheduled_on: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_patch")]
@@ -961,6 +970,9 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         None => was.rule.clone(),
     };
     sets.change("rule", &was.rule, rule.clone());
+    if let Some(anchor) = &input.anchor {
+        sets.change("anchor", &was.anchor, anchor.clone());
+    }
     // The series begins when the rule is first set, and the identity is minted once and then
     // never moves (a cleared rule keeps it: the task was in that series).
     if rule.is_some() && was.series_id.is_none() {
@@ -1121,48 +1133,6 @@ fn zone_of(connection: &Connection, task: Option<&str>) -> Result<FireZone> {
         })
 }
 
-/// The due one step on, in the form the task's due has, or none when the series has run out.
-fn next_due(
-    zone: &FireZone,
-    rule: &str,
-    due: &Due,
-    anchor: RecurrenceAnchor,
-    now: &str,
-) -> Option<String> {
-    let from_completion = anchor == RecurrenceAnchor::Completion;
-    if due.timing != "floating" {
-        let found = next_occurrence(&NextOccurrenceInput {
-            rrule: rule,
-            scheduled_start: &due.at,
-            after: if from_completion { now } else { &due.at },
-            zone: Some(zone),
-            anchor,
-        })?;
-        return Some(temporal::canonical(&found));
-    }
-    // A wall clock repeats on the wall clock, never through a zone.
-    let after = if from_completion {
-        let wall = zone.zoned_parts(parse_instant_ms(now)?);
-        wall_iso(wall, true)
-    } else {
-        due.at.clone()
-    };
-    let after_wall = parse_wall_iso(&after)?;
-    let horizon = wall_iso(add_wall_days(after_wall, FLOATING_HORIZON_DAYS), true);
-    let start = if from_completion { &after } else { &due.at };
-    let found = expand(
-        &ExpandInput::new(rule, start, &after, &horizon)
-            .with_semantics(Semantics::Floating)
-            .at_most(4_000),
-    )
-    .into_iter()
-    .find(|occurrence| {
-        parse_wall_iso(&occurrence.start)
-            .is_some_and(|wall| wall_epoch(wall) > wall_epoch(after_wall))
-    })?;
-    temporal::floating_minute(&found.start)
-}
-
 /// Complete a task, once. Completing a task already done answers the same and never spawns a
 /// second successor.
 ///
@@ -1211,7 +1181,7 @@ pub fn complete(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Completion> {
     }
     let anchor = RecurrenceAnchor::from_stored(Some(&task.anchor));
     let zone = zone_of(connection, due.zone.as_deref())?;
-    let Some(next_due) = next_due(&zone, rule, &due, anchor, &ctx.now) else {
+    let Some(next_due) = next_due(rule, &due.at, &zone, anchor, &ctx.now) else {
         // A series that has run out stops here.
         return Ok(done);
     };
@@ -1538,6 +1508,9 @@ const EDIT_SCHEMA: &str = concat!(
     "reminders": { "type": "array", "maxItems": 20, "items": { "type": "integer", "minimum": 0, "maximum": 525600 },
       "description": "States the task's leads: exactly these. Omitted: they stay." },
     "rule": { "type": ["string", "null"] },
+    "anchor": { "type": "string", "enum": "#,
+    crate::lookups::vocab_json!(task_anchor),
+    r#" },
     "url": { "type": ["string", "null"], "maxLength": 2048 },
     "section_id": { "type": ["string", "null"], "description": "A section of the list it sits in; null: none." },
     "location_name": { "type": ["string", "null"], "maxLength": 500 },

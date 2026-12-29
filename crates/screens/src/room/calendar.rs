@@ -5966,7 +5966,7 @@ impl RoomScreen for EventForm {
             return match heard {
                 Heard::Open(outcome) => outcome,
                 Heard::Closed => Outcome::default(),
-                Heard::Rule(rule) => {
+                Heard::Rule(rule, _) => {
                     "custom".clone_into(&mut self.repeat);
                     self.rule = Some(rule);
                     self.repeat_changed = true;

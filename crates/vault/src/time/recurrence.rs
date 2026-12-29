@@ -30,7 +30,8 @@ use super::period::Plan;
 use super::rrule::{self, ParsedRrule, Until};
 use super::temporal;
 use super::zone::{
-    FireZone, WallTime, add_wall_days, parse_wall_iso, wall_epoch, wall_from_epoch, wall_iso,
+    FireZone, WallTime, add_wall_days, days_in_month, parse_wall_iso, wall_epoch, wall_from_epoch,
+    wall_iso,
 };
 
 /// Which reading a series' own times are under.
@@ -625,22 +626,130 @@ fn horizon_days(rrule: &str) -> i64 {
 fn next_all_day(input: &NextOccurrenceInput<'_>) -> Option<String> {
     let after = civil_day(input.after, input.zone)?;
     let after_epoch = day_epoch(&after)?;
-    let start = if input.anchor == RecurrenceAnchor::Completion {
-        after.as_str()
-    } else {
-        input.scheduled_start
-    };
     let horizon = wall_iso(
         add_wall_days(parse_wall_iso(&after)?, horizon_days(input.rrule)),
         false,
     );
     expand(
-        &ExpandInput::new(input.rrule, start, &after, &horizon)
+        &ExpandInput::new(input.rrule, input.scheduled_start, &after, &horizon)
             .with_semantics(Semantics::AllDay)
             .at_most(4_000),
     )
     .into_iter()
     .find(|occurrence| day_epoch(&occurrence.start).is_some_and(|day| day > after_epoch))
+    .map(|occurrence| occurrence.start)
+}
+
+fn add_wall_months(value: WallTime, months: i64) -> WallTime {
+    let month = value.year * 12 + value.month - 1 + months;
+    let (year, month) = (month.div_euclid(12), month.rem_euclid(12) + 1);
+    WallTime {
+        year,
+        month,
+        day: value.day.min(days_in_month(year, month)),
+        ..value
+    }
+}
+
+/// One whole interval after the day `after` falls on, at the scheduled start's own clock. The
+/// rule's `BYxxx` parts name days of a schedule this reading does not follow, and a month too
+/// short for the day ends on its last.
+fn next_from_completion(input: &NextOccurrenceInput<'_>) -> Option<String> {
+    let rule = rrule::parse(input.rrule)?;
+    if rule.count.is_some_and(|count| count <= 1) {
+        return None;
+    }
+    let done = parse_wall_iso(&civil_day(input.after, input.zone)?)?;
+    let day = match rule.freq {
+        rrule::Freq::Daily => add_wall_days(done, rule.interval),
+        rrule::Freq::Weekly => add_wall_days(done, rule.interval.saturating_mul(7)),
+        rrule::Freq::Monthly => add_wall_months(done, rule.interval),
+        rrule::Freq::Yearly => add_wall_months(done, rule.interval.saturating_mul(12)),
+    };
+    let semantics = match temporal::classify(input.scheduled_start)? {
+        temporal::Kind::LocalDate => Semantics::AllDay,
+        temporal::Kind::FloatingDateTime => Semantics::Floating,
+        temporal::Kind::Instant => Semantics::Zoned,
+        temporal::Kind::MonthDay => return None,
+    };
+    let wall = WallTime {
+        year: day.year,
+        month: day.month,
+        day: day.day,
+        ..start_wall(input.scheduled_start, semantics, input.zone)?
+    };
+    let next = resolve_candidate(wall, semantics, input.zone)?;
+    let zoned = semantics == Semantics::Zoned;
+    let instant = parse_instant_ms(&next.start).filter(|_| zoned);
+    within_until(&rule, wall, instant, zoned).then_some(next.start)
+}
+
+/// The due one step on from `due`, in the form it has, or `None` once the series has run out.
+/// `now` is the moment it is done.
+#[must_use]
+pub fn next_due(
+    rule: &str,
+    due: &str,
+    zone: &FireZone,
+    anchor: RecurrenceAnchor,
+    now: &str,
+) -> Option<String> {
+    let floating = temporal::classify(due) == Some(temporal::Kind::FloatingDateTime);
+    if anchor == RecurrenceAnchor::Scheduled && floating {
+        let from = wall_epoch(parse_wall_iso(due)?);
+        let horizon = wall_iso(
+            wall_from_epoch(from + horizon_days(rule) * 86_400_000),
+            true,
+        );
+        let found = expand(
+            &ExpandInput::new(rule, due, due, &horizon)
+                .with_semantics(Semantics::Floating)
+                .at_most(4_000),
+        )
+        .into_iter()
+        .find(|occurrence| {
+            parse_wall_iso(&occurrence.start).is_some_and(|wall| wall_epoch(wall) > from)
+        })?;
+        return temporal::floating_minute(&found.start);
+    }
+    let next = next_occurrence(&NextOccurrenceInput {
+        rrule: rule,
+        scheduled_start: due,
+        after: if anchor == RecurrenceAnchor::Completion {
+            now
+        } else {
+            due
+        },
+        zone: Some(zone),
+        anchor,
+    })?;
+    if floating {
+        temporal::floating_minute(&next)
+    } else {
+        Some(temporal::canonical(&next))
+    }
+}
+
+/// The first day on or after `from` a repeat lands on: `from` itself for a rule that names none.
+#[must_use]
+pub fn first_day(rule: &str, from: &str) -> Option<String> {
+    let mut rule = rrule::parse(rule)?;
+    if !rule.names_days() {
+        return Some(from.to_owned());
+    }
+    (rule.interval, rule.count, rule.until) = (1, None, None);
+    let rule = rule.to_canonical();
+    let horizon = wall_iso(
+        add_wall_days(parse_wall_iso(from)?, horizon_days(&rule)),
+        false,
+    );
+    expand(
+        &ExpandInput::new(&rule, from, from, &horizon)
+            .with_semantics(Semantics::AllDay)
+            .at_most(1),
+    )
+    .into_iter()
+    .next()
     .map(|occurrence| occurrence.start)
 }
 
@@ -650,19 +759,18 @@ fn next_all_day(input: &NextOccurrenceInput<'_>) -> Option<String> {
 /// `after` falls on (read on `zone`'s calendar when it is an instant).
 #[must_use]
 pub fn next_occurrence(input: &NextOccurrenceInput<'_>) -> Option<String> {
+    if input.anchor == RecurrenceAnchor::Completion {
+        return next_from_completion(input);
+    }
     if is_all_day_anchor(input.scheduled_start) {
         return next_all_day(input);
     }
-    let start = if input.anchor == RecurrenceAnchor::Completion {
-        input.after
-    } else {
-        input.scheduled_start
-    };
     let after_ms = parse_instant_ms(input.after)?;
     let horizon = crate::clock::format_iso_ms(after_ms + horizon_days(input.rrule) * 86_400_000);
-    let mut expand_input = ExpandInput::new(input.rrule, start, input.after, &horizon)
-        .with_semantics(Semantics::Zoned)
-        .at_most(4_000);
+    let mut expand_input =
+        ExpandInput::new(input.rrule, input.scheduled_start, input.after, &horizon)
+            .with_semantics(Semantics::Zoned)
+            .at_most(4_000);
     expand_input.zone = input.zone;
     expand(&expand_input)
         .into_iter()
@@ -721,7 +829,7 @@ fn collapse_all_day(input: &CollapseInput<'_>) -> Collapsed {
         return Collapsed::default();
     };
     let after = |after: &str, anchor| {
-        next_all_day(&NextOccurrenceInput {
+        next_occurrence(&NextOccurrenceInput {
             rrule: input.rrule,
             scheduled_start: input.scheduled_start,
             after,

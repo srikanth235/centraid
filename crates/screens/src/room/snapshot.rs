@@ -2013,7 +2013,11 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
                 out.line(
                     depth + 1,
                     "option",
-                    &[("", q(&option.label)), ("selected", flag(option.selected))],
+                    &[
+                        ("", q(&option.label)),
+                        ("meta", q(&option.meta)),
+                        ("selected", flag(option.selected)),
+                    ],
                 );
             }
         }

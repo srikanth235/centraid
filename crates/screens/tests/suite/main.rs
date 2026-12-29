@@ -89,6 +89,7 @@ mod reminders_capture;
 mod reminders_history;
 mod reminders_inline;
 mod reminders_pages;
+mod reminders_repeat;
 mod restore_different;
 mod room_chat_live;
 mod room_event_places;

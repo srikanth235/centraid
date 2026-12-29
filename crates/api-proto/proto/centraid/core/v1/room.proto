@@ -1080,6 +1080,8 @@ message RoomOption {
   string id = 1;
   string label = 2;
   bool selected = 3;
+  // A quieter line under the label, drawn by the radio rows.
+  string meta = 4;
 }
 
 enum RoomChoiceStyle {

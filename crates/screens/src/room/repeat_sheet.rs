@@ -1,13 +1,16 @@
 use centraid_api_proto::core_v1 as wire;
+use centraid_vault::time::recurrence::{RecurrenceAnchor, next_due};
+use centraid_vault::time::rrule::{DAY_TOKENS, DayRule, Freq, ParsedRrule, parse};
 
 use super::blocks;
 use super::calendar::{parse_ymd, shift_month};
+use super::door::Door;
 use super::form::{self, Explicit, Save};
 use super::frame::room;
 use super::screen::{Build, Event, Input, Outcome};
 use super::selector::Handler;
-use crate::kit::civil::ymd_to_days;
-use crate::strings::{Locale, calendar as words, fill, shared};
+use crate::kit::civil::{self, ymd_to_days};
+use crate::strings::{Locale, calendar as words, fill, reminders, shared};
 
 const EN: Locale = Locale::En;
 
@@ -19,6 +22,16 @@ pub(super) struct RepeatSheet {
     weekdays: Vec<&'static str>,
     ends: String,
     touched: bool,
+    /// The parts of the opened rule the sheet has no control for, kept while its frequency stands.
+    opened: Option<ParsedRrule>,
+    /// What the next one counts from, which only a reminder asks.
+    next_one: Option<NextOne>,
+}
+
+struct NextOne {
+    anchor: RecurrenceAnchor,
+    /// The reminder's due, or today when it has none.
+    due: String,
 }
 
 /// What a tag did to the open sheet.
@@ -26,8 +39,8 @@ pub(super) enum Heard {
     /// The sheet stays; the outcome says anything there is to say.
     Open(Outcome),
     Closed,
-    /// Done, with the rule to keep.
-    Rule(String),
+    /// Done, with the rule to keep and what its next one counts from.
+    Rule(String, RecurrenceAnchor),
 }
 
 /// The sheet's two numbers, each with the most it takes.
@@ -54,8 +67,7 @@ impl RepeatSheet {
         start_day: &str,
         fields: &mut super::field::Fields,
     ) -> Self {
-        use centraid_vault::time::rrule::Freq;
-        let parsed = rule.and_then(centraid_vault::time::rrule::parse);
+        let parsed = rule.and_then(parse);
         let start_token = parse_ymd(start_day).map(|(y, m, d)| {
             WEEKDAY_TOKENS[usize::try_from((ymd_to_days(y, m, d) + 3).rem_euclid(7)).unwrap_or(0)]
         });
@@ -111,12 +123,32 @@ impl RepeatSheet {
             ends: ends.to_owned(),
             // With no rule yet, the opening weekly choice is itself what Done keeps.
             touched: rule.is_none(),
+            opened: parsed,
+            next_one: None,
         }
+    }
+
+    /// Asks what the next one counts from, for a reminder due on `due`.
+    pub(super) fn asking_next(mut self, anchor: RecurrenceAnchor, due: &str) -> Self {
+        self.next_one = Some(NextOne {
+            anchor,
+            due: due.to_owned(),
+        });
+        self
+    }
+
+    fn anchor(&self) -> RecurrenceAnchor {
+        self.next_one
+            .as_ref()
+            .map_or(RecurrenceAnchor::Scheduled, |next| next.anchor)
+    }
+
+    fn from_done(&self) -> bool {
+        self.anchor() == RecurrenceAnchor::Completion
     }
 
     /// The rule the sheet stands for, or `None` while a number in it does not read.
     fn rule(&self, fields: &super::field::Fields) -> Option<String> {
-        use centraid_vault::time::rrule::{DAY_TOKENS, DayRule, Freq, ParsedRrule};
         let number = |(name, most): (&str, i64)| {
             fields
                 .value(name)
@@ -129,7 +161,13 @@ impl RepeatSheet {
             "yearly" => Freq::Yearly,
             _ => Freq::Weekly,
         };
-        let by_day = if freq == Freq::Weekly {
+        let kept = self
+            .opened
+            .clone()
+            .filter(|rule| rule.freq == freq && !self.from_done());
+        let by_day = if self.from_done() {
+            Vec::new()
+        } else if freq == Freq::Weekly {
             self.weekdays
                 .iter()
                 .filter_map(|token| DAY_TOKENS.iter().position(|day| day == token))
@@ -139,8 +177,11 @@ impl RepeatSheet {
                 })
                 .collect()
         } else {
-            Vec::new()
+            kept.as_ref()
+                .map(|rule| rule.by_day.clone())
+                .unwrap_or_default()
         };
+        let kept = kept.as_ref();
         let (count, until) = match self.ends.as_str() {
             "after" => (Some(number(COUNT)?), None),
             "on" => {
@@ -156,13 +197,13 @@ impl RepeatSheet {
                 interval: number(INTERVAL)?,
                 count,
                 until,
-                wkst: None,
+                wkst: kept.and_then(|rule| rule.wkst),
                 by_day,
-                by_month_day: Vec::new(),
-                by_month: Vec::new(),
-                by_year_day: Vec::new(),
-                by_week_no: Vec::new(),
-                by_set_pos: Vec::new(),
+                by_month_day: kept.map(|r| r.by_month_day.clone()).unwrap_or_default(),
+                by_month: kept.map(|r| r.by_month.clone()).unwrap_or_default(),
+                by_year_day: kept.map(|r| r.by_year_day.clone()).unwrap_or_default(),
+                by_week_no: kept.map(|r| r.by_week_no.clone()).unwrap_or_default(),
+                by_set_pos: kept.map(|r| r.by_set_pos.clone()).unwrap_or_default(),
             }
             .to_canonical(),
         )
@@ -209,7 +250,7 @@ impl RepeatSheet {
             every = every.error(&error);
         }
         let mut fields = vec![freq.build(), every.build()];
-        if self.freq == "weekly" {
+        if self.freq == "weekly" && !self.from_done() {
             let short = [
                 words::weekday_mon(EN),
                 words::weekday_tue(EN),
@@ -236,6 +277,35 @@ impl RepeatSheet {
                 .build(),
             );
         }
+        if let Some(next) = &self.next_one {
+            fields.push(
+                form::choice(
+                    &mut b.sel,
+                    "next_one",
+                    &reminders::repeat_next_one(EN),
+                    wire::RoomChoiceStyle::Radio,
+                    vec![
+                        wire::RoomOption {
+                            meta: self.on_schedule(next, interval),
+                            ..blocks::option(
+                                RecurrenceAnchor::Scheduled.as_str(),
+                                &reminders::repeat_from_date(EN),
+                                !self.from_done(),
+                            )
+                        },
+                        wire::RoomOption {
+                            meta: self.after_done(interval),
+                            ..blocks::option(
+                                RecurrenceAnchor::Completion.as_str(),
+                                &reminders::repeat_from_done(EN),
+                                self.from_done(),
+                            )
+                        },
+                    ],
+                )
+                .build(),
+            );
+        }
         fields.push(
             form::choice(
                 &mut b.sel,
@@ -245,7 +315,15 @@ impl RepeatSheet {
                 vec![
                     blocks::option("never", &words::ends_never(EN), self.ends == "never"),
                     blocks::option("on", &words::ends_on_date(EN), self.ends == "on"),
-                    blocks::option("after", &words::ends_after(EN), self.ends == "after"),
+                    blocks::option(
+                        "after",
+                        &if self.ends == "after" {
+                            words::ends_after(EN)
+                        } else {
+                            words::ends_after_times(EN)
+                        },
+                        self.ends == "after",
+                    ),
                 ],
             )
             .build(),
@@ -304,12 +382,55 @@ impl RepeatSheet {
         );
         let mut content = vec![form::form(fields, Vec::new(), Save::Explicit(save))];
         if let Some(rule) = self.rule(&b.ui.fields) {
-            content.push(blocks::prose(&words::calendar_repeat_rule(EN, &rule)));
+            content.push(blocks::prose(&match &self.next_one {
+                Some(next) => says(b.door, &rule, next.anchor, &next.due),
+                None => words::calendar_repeat_rule(EN, &rule),
+            }));
         }
+        let title = if self.next_one.is_some() {
+            reminders::field_repeat(EN)
+        } else {
+            words::custom_repeat_title(EN)
+        };
         room(wire::RoomKind::Sheet, key)
-            .title(&words::custom_repeat_title(EN))
+            .title(&title)
             .ready(content)
             .build()
+    }
+
+    /// The days the repeat lands on, "Monday and Thursday, whenever you tick it".
+    fn on_schedule(&self, next: &NextOne, interval: u64) -> String {
+        let day = next.due.get(..10).unwrap_or_default();
+        let days = match self.freq.as_str() {
+            "daily" => return reminders::repeat_every_days(EN, interval),
+            "monthly" => match civil::day_of_month_of(day) {
+                Some(day) => fill(
+                    &reminders::repeat_the_day(EN),
+                    &[("day", &civil::ordinal(day))],
+                ),
+                None => return String::new(),
+            },
+            "yearly" => civil::yearly(EN, &format!("--{}", day.get(5..).unwrap_or_default())),
+            _ if self.weekdays.is_empty() => civil::weekday_full(EN, day),
+            _ => words::and_list(
+                EN,
+                &self
+                    .weekdays
+                    .iter()
+                    .map(|token| words::weekday_named(EN, token))
+                    .collect::<Vec<_>>(),
+            ),
+        };
+        fill(&reminders::repeat_whenever(EN), &[("days", &days)])
+    }
+
+    fn after_done(&self, interval: u64) -> String {
+        match self.freq.as_str() {
+            "daily" => reminders::repeat_days_after(EN, interval),
+            "monthly" => reminders::repeat_months_after(EN, interval),
+            "yearly" => reminders::repeat_years_after(EN, interval),
+            _ => reminders::repeat_weeks_after(EN, interval),
+        }
     }
 
     /// Answers the sheet's own tags; `None` for any other tag, which leaves the sheet as it was.
@@ -319,8 +440,9 @@ impl RepeatSheet {
         tag: &str,
         input: &Input,
     ) -> Option<Heard> {
-        const TAGS: [&str; 8] = [
+        const TAGS: [&str; 9] = [
             "freq",
+            "next_one",
             "weekday",
             "repeat_ends",
             "interval",
@@ -355,14 +477,20 @@ impl RepeatSheet {
                         Outcome::refuse(&words::repeat_unfinished(EN))
                     }));
                 };
+                let anchor = sheet.anchor();
                 *slot = None;
-                return Some(Heard::Rule(rule));
+                return Some(Heard::Rule(rule, anchor));
             }
             _ => {}
         }
         sheet.touched = true;
         match (tag, input) {
             ("freq", Input::Option(opt)) => opt.clone_into(&mut sheet.freq),
+            ("next_one", Input::Option(opt)) => {
+                if let Some(next) = &mut sheet.next_one {
+                    next.anchor = RecurrenceAnchor::from_stored(Some(opt));
+                }
+            }
             ("repeat_ends", Input::Option(opt)) => opt.clone_into(&mut sheet.ends),
             ("weekday", Input::Option(opt)) => {
                 if let Some(token) = WEEKDAY_TOKENS.iter().find(|token| **token == opt.as_str()) {
@@ -385,4 +513,23 @@ impl RepeatSheet {
         }
         Some(Heard::Open(Outcome::default()))
     }
+}
+
+/// "Every Monday and Thursday. Next: Thursday 5 November.", for a reminder due on the local `due`.
+pub(super) fn says(door: &dyn Door, rule: &str, anchor: RecurrenceAnchor, due: &str) -> String {
+    let every = super::schedule_words::repeat_from(EN, rule, anchor);
+    let now = centraid_vault::clock::format_iso_ms(door.now_ms());
+    let next = door
+        .time_zone()
+        .or_else(|| centraid_vault::time::FireZone::named("Etc/UTC").ok())
+        .and_then(|zone| next_due(rule, due, &zone, anchor, &now));
+    let sentence = match (&next, anchor) {
+        (None, _) => reminders::repeat_says_last(EN),
+        (Some(_), RecurrenceAnchor::Scheduled) => reminders::repeat_says_next(EN),
+        (Some(_), RecurrenceAnchor::Completion) => reminders::repeat_says_next_done(EN),
+    };
+    let day = next.map_or_else(String::new, |next| {
+        civil::long(EN, next.get(..10).unwrap_or(&next), &door.today())
+    });
+    fill(&sentence, &[("repeat", &every), ("day", &day)])
 }

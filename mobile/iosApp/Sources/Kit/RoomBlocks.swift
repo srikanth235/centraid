@@ -2225,6 +2225,7 @@ struct RoomChoiceBlock: View {
                         } else {
                             SheetRow(
                                 label: option.label,
+                                detail: option.meta,
                                 selected: option.selected,
                                 identifier: "\(choice.selectorID)-\(option.id)",
                                 divider: !last,

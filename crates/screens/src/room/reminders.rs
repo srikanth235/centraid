@@ -4,6 +4,7 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{cards, entity as entity_reads, reminders as reads};
 use centraid_domain::read::Args;
 use centraid_vault::lookups::ListColor;
+use centraid_vault::time::recurrence::RecurrenceAnchor;
 use serde_json::{Map, Value, json};
 
 use super::blocks::{self, glyph};
@@ -14,6 +15,7 @@ use super::frame::{self, room};
 use super::item_menu::{self, ItemMenu};
 use super::reminders_staged as staged;
 use super::reminders_view as view;
+use super::repeat_sheet::{Heard, RepeatSheet};
 use super::screen::{Build, Event, Input, LastPage, Nav, Outcome, Registry, RoomScreen, Sure};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
@@ -3142,7 +3144,13 @@ impl RoomScreen for TaskDetailRoom {
         facts.push(due);
         let repeat = task.rule.as_deref().map_or_else(
             || words::repeat_none(EN),
-            |rule| super::schedule_words::repeat(EN, rule),
+            |rule| {
+                super::schedule_words::repeat_from(
+                    EN,
+                    rule,
+                    RecurrenceAnchor::from_stored(Some(&task.anchor)),
+                )
+            },
         );
         let mut repeat = blocks::fact(&words::field_repeat(EN), &repeat, text);
         repeat.open_selector_id = b.sel.on(
@@ -4090,9 +4098,10 @@ const REPEATS: [(&str, &str); 5] = [
 /// Alert leads in minutes before the due.
 const ALERTS: [i64; 6] = [0, 5, 15, 30, 60, 1440];
 
-fn repeat_choice(rule: Option<&str>) -> String {
+fn repeat_choice(rule: Option<&str>, anchor: RecurrenceAnchor) -> String {
     match rule {
         None => "none".to_owned(),
+        Some(_) if anchor == RecurrenceAnchor::Completion => "custom".to_owned(),
         Some(rule) => REPEATS
             .iter()
             .find(|(_, preset)| *preset == rule)
@@ -4200,7 +4209,12 @@ struct TaskForm {
     due_zone: Option<String>,
     all_day: bool,
     repeat: String,
+    /// The rule behind "custom": loaded, or built by the Repeat sheet.
+    rule: Option<String>,
+    anchor: RecurrenceAnchor,
+    sheet: Option<RepeatSheet>,
     loaded_rule: Option<String>,
+    loaded_anchor: RecurrenceAnchor,
     alert: String,
     alert2: String,
     loaded_alerts: Vec<i64>,
@@ -4237,7 +4251,11 @@ impl TaskForm {
             due_zone: None,
             all_day: false,
             repeat: "none".to_owned(),
+            rule: None,
+            anchor: RecurrenceAnchor::Scheduled,
+            sheet: None,
             loaded_rule: None,
+            loaded_anchor: RecurrenceAnchor::Scheduled,
             alert: "auto".to_owned(),
             alert2: "none".to_owned(),
             loaded_alerts: Vec::new(),
@@ -4286,6 +4304,8 @@ impl TaskForm {
         }
         held.insert("parent_id".to_owned(), json!(self.parent_id));
         held.insert("all_day".to_owned(), json!(self.all_day));
+        held.insert("rule".to_owned(), json!(self.rule));
+        held.insert("anchor".to_owned(), json!(self.anchor.as_str()));
         self.drafted = super::draft::write(e.door, TASK_DRAFT, &Value::Object(held));
     }
 
@@ -4309,6 +4329,8 @@ impl TaskForm {
             }
         }
         self.parent_id = text("parent_id").map(str::to_owned);
+        self.rule = text("rule").map(str::to_owned);
+        self.anchor = RecurrenceAnchor::from_stored(text("anchor"));
         self.all_day = held.get("all_day").and_then(Value::as_bool).unwrap_or(true);
         self.drafted = true;
     }
@@ -4369,6 +4391,8 @@ impl TaskForm {
             self.parent_id.clone().unwrap_or_default(),
             self.all_day.to_string(),
             self.repeat.clone(),
+            self.rule.clone().unwrap_or_default(),
+            self.anchor.as_str().to_owned(),
             self.alert.clone(),
             self.alert2.clone(),
             self.location_proximity.clone(),
@@ -4439,7 +4463,10 @@ impl TaskForm {
         self.priority = task.priority.to_string();
         self.starred = task.starred_at.is_some();
         self.loaded_starred_at.clone_from(&task.starred_at);
-        self.repeat = repeat_choice(task.rule.as_deref());
+        self.anchor = RecurrenceAnchor::from_stored(Some(&task.anchor));
+        self.loaded_anchor = self.anchor;
+        self.repeat = repeat_choice(task.rule.as_deref(), self.anchor);
+        self.rule = task.rule.clone().filter(|_| self.repeat == "custom");
         self.loaded_rule.clone_from(&task.rule);
         let mut leads = alerts.iter().map(|alert| alert.offset_min.to_string());
         self.alert = leads
@@ -4545,15 +4572,11 @@ impl TaskForm {
                 self.repeat == code,
             ));
         }
-        if let Some(rule) = self.loaded_rule.as_deref()
-            && repeat_choice(Some(rule)) == "custom"
-        {
-            options.push(blocks::option(
-                "custom",
-                &super::schedule_words::repeat(EN, rule),
-                self.repeat == "custom",
-            ));
-        }
+        let custom = match self.rule.as_deref().filter(|_| self.repeat == "custom") {
+            Some(rule) => super::schedule_words::repeat_from(EN, rule, self.anchor),
+            None => crate::strings::calendar::repeat_custom(EN),
+        };
+        options.push(blocks::option("custom", &custom, self.repeat == "custom"));
         form::choice(
             &mut b.sel,
             "repeat",
@@ -4611,9 +4634,12 @@ impl TaskForm {
                 payload.insert("due".to_owned(), Value::String(due.clone()));
             }
         }
-        let rule = repeat_rule(&self.repeat);
-        if self.repeat != "custom" && rule != self.loaded_rule.as_deref() {
-            payload.insert("rule".to_owned(), rule.map_or(Value::Null, |r| json!(r)));
+        let rule = self.chosen_rule();
+        if rule != self.loaded_rule {
+            payload.insert("rule".to_owned(), json!(rule));
+        }
+        if self.anchor != self.loaded_anchor {
+            payload.insert("anchor".to_owned(), json!(self.anchor.as_str()));
         }
         // The vault refuses an alert on a reminder with no due, and clearing the due takes the
         // alerts with it, so alerts are stated only beside a due.
@@ -4739,6 +4765,50 @@ impl TaskForm {
 }
 
 impl TaskForm {
+    fn chosen_rule(&self) -> Option<String> {
+        if self.repeat == "custom" {
+            self.rule.clone()
+        } else {
+            repeat_rule(&self.repeat).map(str::to_owned)
+        }
+    }
+
+    fn open_repeat(&mut self, e: &mut Event<'_>) {
+        let due = match e.ui.fields.value("due").unwrap_or("") {
+            "" => e.door.today(),
+            due => due.to_owned(),
+        };
+        let rule = self.chosen_rule();
+        self.sheet = Some(
+            RepeatSheet::open(
+                rule.as_deref(),
+                due.get(..10).unwrap_or(&due),
+                &mut e.ui.fields,
+            )
+            .asking_next(self.anchor, &due),
+        );
+    }
+
+    /// Keep the chosen repeat. A repeat needs a date to start from, so a reminder with none takes
+    /// the first day the repeat lands on.
+    fn set_repeat(&mut self, e: &mut Event<'_>, code: &str, rule: Option<String>) {
+        code.clone_into(&mut self.repeat);
+        self.rule = rule;
+        if e.ui.fields.value("due").unwrap_or("").is_empty()
+            && let Some(rule) = self.chosen_rule()
+            && let Some(first) = centraid_vault::time::recurrence::first_day(&rule, &e.door.today())
+        {
+            e.ui.fields.get_or("due", "");
+            if let Some(due) = e.ui.fields.get_mut("due") {
+                due.set(if self.all_day {
+                    first
+                } else {
+                    format!("{first}T09:00")
+                });
+            }
+        }
+    }
+
     fn priority_field(&self, b: &mut Build<'_>) -> wire::RoomField {
         form::choice(
             &mut b.sel,
@@ -4909,6 +4979,9 @@ impl RoomScreen for TaskForm {
                 self.loaded_values = self.values(&b.ui.fields);
             }
             self.loaded = true;
+        }
+        if let Some(sheet) = &self.sheet {
+            return sheet.room(b, &self.key());
         }
 
         let lists = if self.is_subtask {
@@ -5097,6 +5170,17 @@ impl TaskForm {
         if let Some(outcome) = super::notify_words::alert_settings(tag) {
             return outcome;
         }
+        if let Some(heard) = RepeatSheet::on(&mut self.sheet, e, tag, input) {
+            return match heard {
+                Heard::Open(outcome) => outcome,
+                Heard::Closed => Outcome::default(),
+                Heard::Rule(rule, anchor) => {
+                    self.anchor = anchor;
+                    self.set_repeat(e, "custom", Some(rule));
+                    Outcome::default()
+                }
+            };
+        }
         match tag {
             "title" if self.is_new() => Outcome::default(),
             "title" => {
@@ -5181,7 +5265,11 @@ impl TaskForm {
                         "parent_id" if opt == PICK_NEW_LIST => return Outcome::push(PICK_NEW_LIST),
                         "parent_id" => self.parent_id = (!opt.is_empty()).then(|| opt.clone()),
                         "priority" => opt.clone_into(&mut self.priority),
-                        "repeat" => opt.clone_into(&mut self.repeat),
+                        "repeat" if opt == "custom" => self.open_repeat(e),
+                        "repeat" => {
+                            self.anchor = RecurrenceAnchor::Scheduled;
+                            self.set_repeat(e, opt, None);
+                        }
                         "location_proximity" => {
                             self.location_error = None;
                             opt.clone_into(&mut self.location_proximity);

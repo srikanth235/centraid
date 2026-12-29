@@ -121,6 +121,7 @@ catalog! {
     plain repeat_on_weekdays = ("on {weekdays}", "on {weekdays}");
     plain repeat_on_month_days = ("on the {days}", "on the {days}");
     plain repeat_every_single = ("Every {unit}", "Every {unit}");
+    plain repeat_every_weekday = ("Every weekday", "Every weekday");
     plain list_and = ("{rest} and {last}", "{rest} and {last}");
     plain repeat_on_year_days = ("on day {days} of the year", "on day {days} of the year");
     plain repeat_in_months = ("in {months}", "in {months}");
@@ -239,6 +240,7 @@ catalog! {
     plain ends_never = ("Never", "Never");
     plain ends_on_date = ("On a date", "On a date");
     plain ends_after = ("After", "After");
+    plain ends_after_times = ("After a number of times", "After a number of times");
     counted field_count = ("time", "times");
 }
 
@@ -281,9 +283,29 @@ pub fn calendar_repeat_rule(locale: super::Locale, raw: &str) -> String {
         centraid_vault::time::rrule::Freq::Yearly => ("years", "year", repeat_yearly(locale)),
     };
     let week_start = centraid_vault::time::rrule::parse(raw).and_then(|rule| rule.wkst);
-    // "Every week on Wednesday" reads as one phrase; a week start in between breaks it apart.
+    // "Every Wednesday" reads as one phrase; a week start in between breaks it apart.
     let on_follows = week_start.is_none() && !shape.weekdays.is_empty();
-    let mut parts = vec![if shape.interval == 1 && on_follows {
+    let weekly_days = on_follows
+        && shape.interval == 1
+        && shape.freq == centraid_vault::time::rrule::Freq::Weekly
+        && shape.weekdays.iter().all(|day| day.ordinal.is_none());
+    let mut parts = vec![if weekly_days {
+        let mut days: Vec<_> = shape.weekdays.iter().map(|day| day.day).collect();
+        days.sort_unstable();
+        if days == [1, 2, 3, 4, 5] {
+            repeat_every_weekday(locale)
+        } else {
+            let days = shape
+                .weekdays
+                .iter()
+                .map(|day| weekday_number(locale, i64::from(day.day)))
+                .collect::<Vec<_>>();
+            super::fill(
+                &repeat_every_single(locale),
+                &[("unit", &and_list(locale, &days))],
+            )
+        }
+    } else if shape.interval == 1 && on_follows {
         super::fill(&repeat_every_single(locale), &[("unit", single)])
     } else if shape.interval == 1 {
         every
@@ -294,31 +316,15 @@ pub fn calendar_repeat_rule(locale: super::Locale, raw: &str) -> String {
         )
     }];
     if let Some(week_start) = week_start {
-        let day = match week_start {
-            1 => super::shared::weekday_full_mon(locale),
-            2 => super::shared::weekday_full_tue(locale),
-            3 => super::shared::weekday_full_wed(locale),
-            4 => super::shared::weekday_full_thu(locale),
-            5 => super::shared::weekday_full_fri(locale),
-            6 => super::shared::weekday_full_sat(locale),
-            _ => super::shared::weekday_full_sun(locale),
-        };
+        let day = weekday_number(locale, i64::from(week_start));
         parts.push(super::fill(&repeat_week_begins(locale), &[("day", &day)]));
     }
-    if !shape.weekdays.is_empty() {
+    if !shape.weekdays.is_empty() && !weekly_days {
         let labels = shape
             .weekdays
             .iter()
             .map(|day| {
-                let weekday = match day.day {
-                    1 => super::shared::weekday_full_mon(locale),
-                    2 => super::shared::weekday_full_tue(locale),
-                    3 => super::shared::weekday_full_wed(locale),
-                    4 => super::shared::weekday_full_thu(locale),
-                    5 => super::shared::weekday_full_fri(locale),
-                    6 => super::shared::weekday_full_sat(locale),
-                    _ => super::shared::weekday_full_sun(locale),
-                };
+                let weekday = weekday_number(locale, i64::from(day.day));
                 match day.ordinal {
                     None => weekday,
                     Some(-1) => super::fill(&repeat_last_weekday(locale), &[("weekday", &weekday)]),
@@ -434,11 +440,33 @@ pub fn calendar_repeat_rule(locale: super::Locale, raw: &str) -> String {
             parts.push(super::fill(&repeat_through(locale), &[("date", &date)]));
         }
     }
-    if on_follows && parts.len() > 1 {
+    if on_follows && !weekly_days && parts.len() > 1 {
         let on = parts.remove(1);
         parts[0] = format!("{} {on}", parts[0]);
     }
     parts.join(", ")
+}
+
+fn weekday_number(locale: super::Locale, day: i64) -> String {
+    match day {
+        1 => super::shared::weekday_full_mon(locale),
+        2 => super::shared::weekday_full_tue(locale),
+        3 => super::shared::weekday_full_wed(locale),
+        4 => super::shared::weekday_full_thu(locale),
+        5 => super::shared::weekday_full_fri(locale),
+        6 => super::shared::weekday_full_sat(locale),
+        _ => super::shared::weekday_full_sun(locale),
+    }
+}
+
+/// The weekday a `BYDAY` token names.
+pub(crate) fn weekday_named(locale: super::Locale, token: &str) -> String {
+    let day = centraid_vault::time::rrule::DAY_TOKENS
+        .iter()
+        .position(|day| *day == token)
+        .and_then(|day| i64::try_from(day).ok())
+        .unwrap_or(0);
+    weekday_number(locale, day)
 }
 
 /// "Monday", "Monday and Friday", "Monday, Wednesday and Friday".
@@ -561,7 +589,7 @@ mod a11y_tests {
         );
         assert_eq!(
             calendar_repeat_rule(EN, "FREQ=WEEKLY;BYDAY=WE"),
-            "Every week on Wednesday"
+            "Every Wednesday"
         );
         assert_eq!(calendar_repeat_rule(EN, "FREQ=WEEKLY"), "Weekly");
         assert_eq!(

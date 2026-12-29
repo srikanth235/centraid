@@ -899,6 +899,7 @@ pub fn option(id: &str, label: &str, selected: bool) -> wire::RoomOption {
         id: id.to_owned(),
         label: label.to_owned(),
         selected,
+        meta: String::new(),
     }
 }
 

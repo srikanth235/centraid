@@ -1848,7 +1848,10 @@ internal fun RoomChoiceBlock(
                                     Box(Modifier.weight(1f)) { inside?.invoke() }
                                 }
                             } else {
-                                KitText(option.label, KitType.Row, Surface.ink, Modifier.weight(1f))
+                                Column(Modifier.weight(1f)) {
+                                    KitText(option.label, KitType.Row, Surface.ink)
+                                    if (option.meta.isNotEmpty()) KitText(option.meta, KitType.Meta, Surface.body)
+                                }
                             }
                         }
                         if (index < choice.options.lastIndex) RoomHairline(startIndent = 48.dp)

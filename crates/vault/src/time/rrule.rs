@@ -147,7 +147,8 @@ impl ParsedRrule {
     }
 
     /// Whether any `BYxxx` part (other than `BYSETPOS`) is present.
-    fn has_by_part(&self) -> bool {
+    #[must_use]
+    pub fn names_days(&self) -> bool {
         !(self.by_day.is_empty()
             && self.by_month_day.is_empty()
             && self.by_month.is_empty()
@@ -659,7 +660,7 @@ pub fn inspect(value: &str) -> Result<ParsedRrule, Refusal> {
         ));
     }
     check_by_day_shape(&rule)?;
-    if !rule.by_set_pos.is_empty() && !rule.has_by_part() {
+    if !rule.by_set_pos.is_empty() && !rule.names_days() {
         return Err(invalid(
             "BYSETPOS",
             "picks among the days another BYxxx part selects (BYDAY, BYMONTHDAY, BYMONTH...); with none, it has nothing to pick from",

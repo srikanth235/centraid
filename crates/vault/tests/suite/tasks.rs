@@ -792,6 +792,107 @@ fn a_successor_is_one_step_on_in_the_form_its_due_has_and_a_series_that_ran_out_
 }
 
 #[test]
+fn a_repeat_counted_from_the_day_it_is_done_takes_whole_intervals_and_keeps_its_time() {
+    let w = World::new("task_from_done");
+    let now = w.vault().clock().now_text();
+    let today = &now[..10];
+    let step = |days: i64| {
+        centraid_vault::time::zone::wall_iso(
+            centraid_vault::time::zone::add_wall_days(
+                centraid_vault::time::zone::parse_wall_iso(today).unwrap(),
+                days,
+            ),
+            false,
+        )
+    };
+    for (due, rule, next) in [
+        ("2025-06-01", "FREQ=WEEKLY", step(7)),
+        (
+            "2025-06-01T18:30",
+            "FREQ=DAILY;INTERVAL=10",
+            format!("{}T18:30", step(10)),
+        ),
+        (
+            "2030-06-01T07:00",
+            "FREQ=WEEKLY;INTERVAL=2",
+            format!("{}T07:00", step(14)),
+        ),
+    ] {
+        let id = task(
+            &w,
+            json!({ "title": "Water", "due": due, "rule": rule, "anchor": "completion" }),
+        );
+        let done = w.ok("task.complete", json!({ "id": id }));
+        assert_eq!(done["next_due"], next, "{due} {rule}");
+        let next_id = done["next_id"].as_str().unwrap();
+        assert_eq!(
+            w.one::<String>("SELECT anchor FROM task WHERE id = ?1", &[next_id]),
+            "completion"
+        );
+    }
+    let id = task(
+        &w,
+        json!({ "title": "Gym", "due": "2026-03-02", "rule": "FREQ=WEEKLY;BYDAY=MO" }),
+    );
+    let said = w.refused("task.edit", json!({ "id": id, "anchor": "completion" }));
+    assert!(said.contains("can’t name weekdays"), "{said}");
+    w.ok(
+        "task.edit",
+        json!({ "id": id, "rule": "FREQ=WEEKLY", "anchor": "completion" }),
+    );
+    let said = w.refused(
+        "task.edit",
+        json!({ "id": id, "rule": "FREQ=WEEKLY;BYDAY=TU" }),
+    );
+    assert!(said.contains("can’t name weekdays"), "{said}");
+}
+
+#[test]
+fn a_repeat_with_an_end_stops_after_its_count_whichever_day_it_counts_from() {
+    let w = World::new("task_count");
+    for (rule, anchor, due) in [
+        ("FREQ=WEEKLY;COUNT=3;BYDAY=MO,TH", "scheduled", "2026-03-02"),
+        ("FREQ=WEEKLY;COUNT=3", "completion", "2026-03-02"),
+        ("FREQ=DAILY;COUNT=3", "scheduled", "2020-01-01T09:00"),
+        (
+            "FREQ=MONTHLY;COUNT=3;BYMONTHDAY=1",
+            "scheduled",
+            "2026-03-01",
+        ),
+    ] {
+        let mut id = task(
+            &w,
+            json!({ "title": "Count", "due": due, "rule": rule, "anchor": anchor }),
+        );
+        let mut done = 1;
+        while let Some(next) = w.ok("task.complete", json!({ "id": id }))["next_id"].as_str() {
+            next.clone_into(&mut id);
+            done += 1;
+            assert!(done <= 3, "{rule} went past its count");
+        }
+        assert_eq!(done, 3, "{rule}");
+    }
+    let first = task(
+        &w,
+        json!({ "title": "Undo", "due": "2026-03-02", "rule": "FREQ=DAILY;COUNT=2" }),
+    );
+    let made = w.ok("task.complete", json!({ "id": first }));
+    w.ok("task.reopen", json!({ "id": first }));
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT count(*) FROM entity WHERE id = ?1",
+            &[made["next_id"].as_str().unwrap()]
+        ),
+        0
+    );
+    assert_eq!(
+        w.ok("task.complete", json!({ "id": first }))["next_due"],
+        "2026-03-03",
+        "a completion taken back spends nothing of the count"
+    );
+}
+
+#[test]
 fn repeating_task_completion_decrements_count_and_clones_subtasks_and_links() {
     let w = World {
         scratch: common::Scratch::founded_with_blobs("task_repeat_subtasks").expect("a vault"),
