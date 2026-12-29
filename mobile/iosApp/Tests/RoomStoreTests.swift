@@ -791,6 +791,131 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(pass.inputJson, #"{"origin":{"ref":"contacts","label":"Contacts"},"records":[],"complete":true}"#)
     }
 
+    func testForegroundLimitedGrantDoesNotReplaceTheFirstPhotoSelectionWithAnEmptyRead() async throws {
+        let core = RoomEffectTestCore()
+        await core.setCurrentRead(42)
+        let store = RoomStore(core: core)
+        let pending = RoomStore.PendingStoreRead(core: core, system: "camera_roll", id: 42)
+        var status = PHAuthorizationStatus.notDetermined
+        var selected: [RollAssetRecord] = []
+        var pages = 0
+        let result = await store.cameraRollSnapshot(
+            read: .with { $0.system = "camera_roll"; $0.askPermission = true },
+            pending: pending,
+            authorization: { status },
+            request: {
+                status = .limited
+                let foreground = store.observedStoreAccess { _ in .limited }
+                XCTAssertEqual(foreground.verb, .observeAccess)
+                XCTAssertNil(foreground.access["camera_roll"])
+                XCTAssertEqual(foreground.access["contacts"], .limited)
+                XCTAssertEqual(pages, 0)
+                selected = [RollAssetRecord(
+                    localIdentifier: "chosen", versionToken: "v1",
+                    resources: [.init(ref: "chosen", role: .original, mediaType: "image/jpeg")]
+                )]
+            },
+            readPage: { cursor in
+                XCTAssertTrue(cursor.isEmpty)
+                pages += 1
+                return RollPageResult(assets: selected, exhausted: true)
+            }
+        )
+        XCTAssertEqual(result.0, .limited)
+        XCTAssertEqual(pages, 1)
+        let page = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.1.utf8)) as? [String: Any])
+        let items = try XCTUnwrap(page["records"] as? [[String: Any]])
+        XCTAssertEqual(items.compactMap { $0["external_id"] as? String }, ["chosen"])
+        XCTAssertEqual(page["complete"] as? Bool, false)
+        XCTAssertEqual(store.observedStoreAccess { _ in .limited }.access["camera_roll"], .limited)
+    }
+
+    func testFinishedPhotoSelectionCanBeGenuinelyEmpty() async throws {
+        for permission in [PHAuthorizationStatus.limited, .authorized] {
+            let core = RoomEffectTestCore()
+            await core.setCurrentRead(42)
+            let store = RoomStore(core: core)
+            var status = PHAuthorizationStatus.notDetermined
+            let answer = await store.cameraRollSnapshot(
+                read: .with { $0.system = "camera_roll"; $0.askPermission = true },
+                pending: .init(core: core, system: "camera_roll", id: 42),
+                authorization: { status },
+                request: { status = permission },
+                readPage: { _ in RollPageResult(exhausted: true) }
+            )
+            XCTAssertEqual(answer.0, permission == .limited ? .limited : .granted)
+            let page = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(answer.1.utf8)) as? [String: Any])
+            XCTAssertEqual((page["records"] as? [Any])?.count, 0)
+            XCTAssertEqual(page["complete"] as? Bool, permission == .authorized)
+            XCTAssertEqual(page["has_more"] as? Bool, false)
+        }
+    }
+
+    func testPhotoDenialStaysVisibleDuringAndAfterThePrompt() async {
+        let core = RoomEffectTestCore()
+        await core.setCurrentRead(42)
+        let store = RoomStore(core: core)
+        var status = PHAuthorizationStatus.notDetermined
+        var prompts = 0
+        for ask in [true, false] {
+            let answer = await store.cameraRollSnapshot(
+                read: .with { $0.system = "camera_roll"; $0.askPermission = ask },
+                pending: .init(core: core, system: "camera_roll", id: 42),
+                authorization: { status },
+                request: {
+                    prompts += 1
+                    status = .denied
+                    XCTAssertEqual(store.observedStoreAccess { _ in .refused }.access["camera_roll"], .refused)
+                },
+                readPage: { _ in XCTFail("No read without access"); return .init() }
+            )
+            XCTAssertEqual(answer.0, .refused)
+            XCTAssertTrue(answer.1.isEmpty)
+        }
+        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(store.observedStoreAccess { _ in .limited }.access["camera_roll"], .limited)
+        XCTAssertEqual(store.observedStoreAccess { _ in .restricted }.access["camera_roll"], .restricted)
+    }
+
+    func testRevokingALimitedPhotoGrantDuringARefreshDiscardsThePage() async {
+        let core = RoomEffectTestCore()
+        let store = RoomStore(core: core)
+        var current = Centraid_Core_V1_FollowGrant.limited
+        let result = await RoomStore.checkedStoreRead(
+            .with { $0.system = "camera_roll" },
+            access: { store.observedStoreAccess { _ in current }.access[$0] },
+            snapshot: { read in
+                await store.cameraRollSnapshot(
+                    read: read, pending: .init(core: core, system: "camera_roll", id: 42),
+                    authorization: { .limited },
+                    request: { XCTFail("A refresh cannot prompt for access") },
+                    readPage: { _ in
+                        current = .refused
+                        return RollPageResult(exhausted: true)
+                    }
+                )
+            }
+        )
+        XCTAssertEqual(result.0, .refused)
+        XCTAssertTrue(result.1.isEmpty)
+    }
+
+    func testDisconnectWhileChoosingPhotosDiscardsTheReadAndReleasesThePrompt() async {
+        let core = RoomEffectTestCore()
+        await core.setCurrentRead(42)
+        let store = RoomStore(core: core)
+        let answer = await store.cameraRollSnapshot(
+            read: .with { $0.system = "camera_roll"; $0.askPermission = true },
+            pending: .init(core: core, system: "camera_roll", id: 42),
+            authorization: { .notDetermined },
+            request: { await core.setCurrentRead(0) },
+            readPage: { _ in XCTFail("The original connection was dropped"); return .init() }
+        )
+        XCTAssertEqual(answer.0, .cancelled)
+        XCTAssertTrue(answer.1.isEmpty)
+        XCTAssertEqual(store.observedStoreAccess { _ in .limited }.access["camera_roll"], .limited)
+    }
+
     func testCameraRollInputNamesWhatThePlatformDeletedAndOnlyThat() throws {
         let none = try XCTUnwrap(RoomStore.cameraRollInputJSON(
             cursor: "k|opaque", records: [], complete: true))

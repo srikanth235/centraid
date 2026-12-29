@@ -197,6 +197,7 @@ final class RoomStore: ObservableObject {
     // after each pass, so both connected sources share one store for notifications.
     private(set) var eventWatchStore: EKEventStore?
     private var cameraRollWatcher: RoomPhotoLibraryWatch?
+    private var cameraRollPrompts = 0
     private var healthWatchStore: HKHealthStore?
     private weak var activeShareController: UIActivityViewController?
     #endif
@@ -544,13 +545,22 @@ final class RoomStore: ObservableObject {
         #endif
     }
 
-    private func observeStoreAccess() async {
-        #if os(iOS)
+    #if os(iOS)
+    func observedStoreAccess(_ access: (String) -> Centraid_Core_V1_FollowGrant?) -> Centraid_Core_V1_FollowRequest {
         var follow = Centraid_Core_V1_FollowRequest()
         follow.verb = .observeAccess
         for system in ["contacts", "calendar", "reminders", "camera_roll"] {
-            follow.access[system] = Self.currentStoreGrant(system)
+            let grant = access(system)
+            if system == "camera_roll", grant == .limited, cameraRollPrompts > 0 { continue }
+            follow.access[system] = grant
         }
+        return follow
+    }
+    #endif
+
+    private func observeStoreAccess() async {
+        #if os(iOS)
+        let follow = observedStoreAccess(Self.currentStoreGrant)
         if follow.access["camera_roll"] != .granted { cameraRollRemoved.removeAll() }
         var request = Centraid_Core_V1_Request()
         request.kind = .follow(follow)
@@ -1552,20 +1562,24 @@ final class RoomStore: ObservableObject {
     }
 
     #if os(iOS)
-    private func cameraRollSnapshot(
-        read: Centraid_Core_V1_ShellStoreRead, pending: PendingStoreRead
+    func cameraRollSnapshot(
+        read: Centraid_Core_V1_ShellStoreRead,
+        pending: PendingStoreRead,
+        authorization: () -> PHAuthorizationStatus = { PHPhotoLibrary.authorizationStatus(for: .readWrite) },
+        request: () async -> Void = { _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite) },
+        readPage: (String) async -> RollPageResult = { await PhoneLibrary.page(cursor: $0, limit: 500) }
     ) async -> (Centraid_Core_V1_FollowGrant, String) {
-        let status: PHAuthorizationStatus
-        if read.askPermission {
-            status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        if read.askPermission && authorization() == .notDetermined {
+            cameraRollPrompts += 1
+            defer { cameraRollPrompts -= 1 }
+            await request()
             guard await pending.check() else { return (.cancelled, "") }
-        } else {
-            status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         }
+        let status = authorization()
         let grant = Self.followGrant(status)
         guard grant == .granted || grant == .limited else { return (grant, "") }
 
-        let page = await PhoneLibrary.page(cursor: read.cursor, limit: 500)
+        let page = await readPage(read.cursor)
         let records = page.assets.map(Self.cameraRollMetadata)
         let removed = status == .limited ? [] : cameraRollRemoved.sorted()
         guard let inputJSON = Self.cameraRollInputJSON(
