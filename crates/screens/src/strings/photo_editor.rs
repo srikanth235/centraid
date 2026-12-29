@@ -16,6 +16,7 @@ catalog! {
     plain edit_compare_show = ("Show the original", "Show the original");
     plain edit_compare_back = ("Show the edit", "Show the edit");
     plain edit_saves_photo = ("Saves a new photo. The original stays as it is.", "Saves a new photo. The original stays as it is.");
+    plain edit_saves_still = ("Saves a new still photo. The Live Photo stays as it is.", "Saves a new still photo. The Live Photo stays as it is.");
     plain edit_nothing = ("Make a change first, then save.", "Make a change first, then save.");
     plain edit_not_supported = ("Editing works on photos and videos only", "Editing works on photos and videos only");
     plain edit_saved = ("Saved as a new photo", "Saved as a new photo");

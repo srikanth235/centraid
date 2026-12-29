@@ -2164,6 +2164,36 @@ message RoomPhotoViewer {
   uint32 slideshow_interval_ms = 20;
   // Why the last "Load the original" did not bring it back, drawn as one red line under the key.
   string original_error = 21;
+  // Set for a Live Photo. A slideshow shows its still.
+  RoomLivePhoto live = 22;
+}
+
+// The moving part of a Live Photo. The phone also plays it, from its start and with the same sound
+// setting, for as long as the photo is held, and shows the still again when it is let go; nothing is
+// sent for that, and it holds when the phone reduces motion, because the member asked.
+message RoomLivePhoto {
+  // The mark over the photo ("Live"), with its icon.
+  string badge = 1;
+  string badge_icon = 2;
+  // The clip: the `content_id` of a `ContentRef` with no owner. Empty while the clip is not on this
+  // phone, and then there is nothing to play, no `play` and no `sound`.
+  string motion_ref = 3;
+  // Play the clip once each time this is higher than the last one this room showed. It is 1 when a
+  // photo opens, and 0 when the phone reduces motion (`RoomDeviceFacts.reduce_motion`) or has not
+  // said yet.
+  uint32 plays = 4;
+  // "Hold the photo to play it again".
+  string hold_hint = 5;
+  // Plays it once without holding.
+  RoomAction play = 6;
+  // Off each time a photo opens, whatever the last one was.
+  RoomAction sound = 7;
+  bool sound_on = 8;
+  // Why the clip cannot play, with `get` when it can be fetched and, after a failed fetch, the
+  // reason in red under it.
+  string note = 9;
+  RoomAction get = 10;
+  string error = 11;
 }
 
 // The panel under the photo when Info is open: the caption field, the capture line with its
@@ -2837,15 +2867,17 @@ message RoomRequest {
   }
 }
 
-// THE PHONE'S FACTS for Chat's model (owner ruling 2026-12-01): network, free space, memory and
-// where the model files live. Rust keeps the latest and decides the phase from them; a zero is
-// "not said". Answered with the chat rooms that changed.
+// THE PHONE'S FACTS: for Chat's model (owner ruling 2026-12-01) its network, free space, memory and
+// where the model files live, and whether it reduces motion. Rust keeps the latest and decides from
+// them; a zero is "not said". Answered with the chat rooms that changed.
 message RoomDeviceFacts {
   AssistFacts facts = 1;
   // The directory the shell downloads model files into.
   string models_dir = 2;
   // The private, purgeable directory for the model's static prefix.
   string cache_dir = 3;
+  // The member asked the phone to reduce motion: a Live Photo does not play by itself.
+  bool reduce_motion = 4;
 }
 
 // A running `ShellModelDownload`, by file name. Not an effect result: the transfer's own effect

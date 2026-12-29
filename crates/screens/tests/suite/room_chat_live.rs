@@ -111,6 +111,7 @@ impl Phone {
             }),
             models_dir: models.to_string_lossy().into_owned(),
             cache_dir: models.join("kv-cache").to_string_lossy().into_owned(),
+            ..Default::default()
         }))
         .shown
         .into_iter()

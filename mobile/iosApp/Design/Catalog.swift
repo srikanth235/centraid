@@ -483,6 +483,11 @@ public enum CentraidCatalog {
         "ListNumbers": [
             CentraidIconPath(d: "M10 6h11M10 12h11M10 18h11M4 4h1.5v5M4 9h3M4 14.8c.9-1.1 3-.6 3 .8 0 1.2-3 1.9-3 3.4h3", filled: false, evenOdd: false),
         ],
+        "LivePhoto": [
+            CentraidIconPath(d: "M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z", filled: false, evenOdd: false),
+            CentraidIconPath(d: "M18.5 12a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z", filled: false, evenOdd: false),
+            CentraidIconPath(d: "M12 2.5v.01M21.5 12v.01M12 21.5v.01M2.5 12v.01M18.7 5.3v.01M18.7 18.7v.01M5.3 18.7v.01M5.3 5.3v.01", filled: false, evenOdd: false),
+        ],
         "Loader": [
             CentraidIconPath(d: "M21 12a9 9 0 1 1-6.219-8.56", filled: false, evenOdd: false),
         ],

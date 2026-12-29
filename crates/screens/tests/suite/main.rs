@@ -82,6 +82,7 @@ mod photo_delete_choice;
 mod photo_editor;
 mod photo_info_card;
 mod photo_lists;
+mod photo_live;
 mod photo_paging;
 mod photo_picker_editor;
 mod photo_places;

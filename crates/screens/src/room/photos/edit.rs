@@ -54,6 +54,8 @@ pub(super) struct Original {
     pub video: Option<u64>,
     pub high_dynamic_range: bool,
     pub silent: bool,
+    /// A Live Photo, whose edited copy is a still.
+    pub live: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -173,12 +175,14 @@ mod tests {
         video: None,
         high_dynamic_range: false,
         silent: false,
+        live: false,
     };
     const VIDEO: Original = Original {
         size: Some((1920, 1080)),
         video: Some(60_000),
         high_dynamic_range: true,
         silent: false,
+        live: false,
     };
 
     #[test]

@@ -42,6 +42,8 @@ pub struct PhotoTile {
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub duration_s: Option<f64>,
+    /// A Live Photo: a short clip was taken with it.
+    pub live: bool,
 }
 
 impl PhotoTile {
@@ -58,6 +60,7 @@ impl PhotoTile {
             width: row.get("width")?,
             height: row.get("height")?,
             duration_s: row.get("duration_s")?,
+            live: row.get("live")?,
         })
     }
 }
@@ -309,7 +312,8 @@ pub const LIBRARY_GRID: Read<PhotoTile> = read(
         name: "photos.library_grid",
         shape: Shape::PagedList,
         sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s, \
+                     p.motion_blob IS NOT NULL AS live \
               FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
               WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
                 AND (p.effective_at, p.id) < (:a, :b) \
@@ -356,7 +360,8 @@ pub const LIBRARY_WINDOW: Read<PhotoTile> = read(
         sql: concat!(
             hidden_photos!(),
             "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                    p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
+                    p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s, \
+                    p.motion_blob IS NOT NULL AS live \
              FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=p.id \
              WHERE (p.effective_at,p.id) <= ( \
                 SELECT w.effective_at,w.id FROM photo w INDEXED BY photo_by_effective \
@@ -515,7 +520,8 @@ pub const BY_TAKEN: Read<PhotoTile> = read(
         name: "photos.by_taken",
         shape: Shape::PagedList,
         sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s, \
+                     p.motion_blob IS NOT NULL AS live \
               FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
               WHERE e.parent_id IS NULL AND e.deleted_at IS NULL \
                 AND (p.effective_at, p.id) < (:a, :b) \
@@ -534,7 +540,8 @@ pub const TAKEN_BETWEEN: Read<PhotoTile> = read(
         name: "photos.taken_between",
         shape: Shape::PagedList,
         sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s, \
+                     p.motion_blob IS NOT NULL AS live \
               FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
               WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
                 AND p.taken_at IS NOT NULL \
@@ -796,7 +803,8 @@ pub const TILES: Read<PhotoTile> = read(
         shape: Shape::BoundedChild,
         sql: concat!(
             "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
-                    p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s",
+                    p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s, \
+                    p.motion_blob IS NOT NULL AS live",
             requested_photos!(),
             " LIMIT 51"
         ),
@@ -889,6 +897,7 @@ pub const ATTACHED_BY_ID: Read<(PhotoTile, Option<String>)> = read(
                 WHERE id = :id AND kind = 'photo' AND deleted_at IS NULL AND archived_at IS NULL \
               ) SELECT photo.id, capture.title, photo.effective_at AS at, capture.starred_at IS NOT NULL AS starred, \
                        photo.blob, photo.form, photo.taken_at, photo.offset_min, photo.width, photo.height, photo.duration_s, \
+                       photo.motion_blob IS NOT NULL AS live, \
                        CASE WHEN entity.kind = 'event' THEN entity.parent_id END AS calendar_id \
                 FROM capture JOIN photo ON photo.id = capture.id \
                 JOIN entity ON entity.id = capture.parent_id AND entity.kind = capture.parent_kind \
@@ -934,7 +943,8 @@ pub const BURST: Read<PhotoTile> = read(
         name: "photos.burst",
         shape: Shape::BoundedChild,
         sql: "SELECT p.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s \
+                     p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s, \
+                     p.motion_blob IS NOT NULL AS live \
               FROM photo p INDEXED BY photo_by_burst JOIN entity e ON e.id = p.id \
               WHERE p.burst = :burst AND e.parent_id IS NULL AND e.deleted_at IS NULL \
               ORDER BY p.effective_at ASC, p.id ASC \

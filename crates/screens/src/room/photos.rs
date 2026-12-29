@@ -3,6 +3,7 @@ mod edit;
 mod editor;
 pub(super) mod gallery;
 mod info;
+mod live;
 mod on_this_day;
 mod send;
 mod when;
@@ -26,7 +27,9 @@ use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use crate::kit::civil;
-use crate::strings::{Locale, fill, home as home_words, photos as words, shared};
+use crate::strings::{
+    Locale, fill, home as home_words, photo_live as live_words, photos as words, shared,
+};
 use gallery::{Gallery, Scope};
 
 pub const PHOTOS: &str = "photos";
@@ -181,6 +184,7 @@ pub fn registry() -> Registry {
                     scope,
                     details_open: false,
                     original_error: None,
+                    live: live::Live::default(),
                 }));
             }
             if let Some(rest) = key.strip_prefix("photos/album/") {
@@ -702,7 +706,16 @@ fn build_photo_sections(
             duration_label: format_duration(photo.duration_s),
             starred: photo.starred,
             selected: is_picked(&photo.id),
-            a11y_label: label,
+            badge: if photo.live {
+                live_words::live(EN)
+            } else {
+                String::new()
+            },
+            a11y_label: if photo.live {
+                format!("{label}. {}", live_words::live_photo(EN))
+            } else {
+                label
+            },
             ..Default::default()
         };
         let at = if headed {
@@ -1798,6 +1811,28 @@ fn stored(door: &dyn Door, id: &str) -> Result<reads::PhotoDetail, String> {
 /// The most the content door answers for at once.
 const URLS_AT_ONCE: usize = 100;
 
+fn located(door: &dyn Door, refs: Vec<wire::ContentRef>) -> Vec<wire::ContentUrl> {
+    match door.call(&wire::Request {
+        kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
+            refs,
+        })),
+    }) {
+        Ok(wire::Response {
+            kind: Some(wire::response::Kind::ContentUrls(answer)),
+        }) => answer.urls,
+        _ => Vec::new(),
+    }
+}
+
+fn held_whole(url: &wire::ContentUrl) -> bool {
+    let held = url.path.as_deref().is_some_and(|path| !path.is_empty());
+    match url.source() {
+        wire::ContentSource::Store => held && url.os_ref.is_empty(),
+        wire::ContentSource::OsLibrary => !held && !url.os_ref.is_empty(),
+        _ => false,
+    }
+}
+
 /// Where this phone has the photos' own bytes, by photo; one it has not whole is left out.
 fn originals_at(
     door: &dyn Door,
@@ -1805,34 +1840,20 @@ fn originals_at(
 ) -> BTreeMap<String, wire::ContentUrl> {
     let mut found = BTreeMap::new();
     for photos in photos.chunks(URLS_AT_ONCE) {
-        let answer = door.call(&wire::Request {
-            kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
-                refs: photos
-                    .iter()
-                    .map(|photo| wire::ContentRef {
-                        content_id: photo.blob.clone(),
-                        owner_type: "photo".to_owned(),
-                        owner_id: photo.id.clone(),
-                        picture: false,
-                        tile: false,
-                    })
-                    .collect(),
-            })),
-        });
-        let Ok(wire::Response {
-            kind: Some(wire::response::Kind::ContentUrls(answer)),
-        }) = answer
-        else {
-            continue;
-        };
-        for url in answer.urls {
-            let held = url.path.as_deref().is_some_and(|path| !path.is_empty());
-            let whole = match url.source() {
-                wire::ContentSource::Store => held && url.os_ref.is_empty(),
-                wire::ContentSource::OsLibrary => !held && !url.os_ref.is_empty(),
-                _ => false,
-            };
-            if whole && let Some(photo) = photos.iter().find(|photo| photo.blob == url.content_id) {
+        let refs = photos
+            .iter()
+            .map(|photo| wire::ContentRef {
+                content_id: photo.blob.clone(),
+                owner_type: "photo".to_owned(),
+                owner_id: photo.id.clone(),
+                picture: false,
+                tile: false,
+            })
+            .collect();
+        for url in located(door, refs) {
+            if held_whole(&url)
+                && let Some(photo) = photos.iter().find(|photo| photo.blob == url.content_id)
+            {
                 found.insert(photo.id.clone(), url);
             }
         }
@@ -1850,6 +1871,7 @@ struct PhotoViewer {
     scope: Scope,
     details_open: bool,
     original_error: Option<String>,
+    live: live::Live,
 }
 
 impl PhotoViewer {
@@ -2193,6 +2215,12 @@ impl RoomScreen for PhotoViewer {
             Some(Away::Absent) => (words::original_absent_photo(EN), None),
             None => (String::new(), None),
         };
+        let live = self.live.show(
+            &mut b.sel,
+            b.door,
+            photo.motion_blob.as_deref(),
+            away.is_some(),
+        );
         let tile_selector_id = format!("tile/{}", self.id);
         b.sel
             .on(&tile_selector_id, Handler::Tag("photo:page".to_owned()));
@@ -2222,6 +2250,7 @@ impl RoomScreen for PhotoViewer {
             close_selector_id: String::new(),
             strip: position.strip(),
             owns_chrome: false,
+            live,
         };
 
         let page_title = long_day(b.door, &local);
@@ -2283,6 +2312,9 @@ impl RoomScreen for PhotoViewer {
             return outcome;
         }
         if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
+            return outcome;
+        }
+        if let Some(outcome) = self.live.on(e, &self.id, tag) {
             return outcome;
         }
         if tag == info::CAPTION && matches!(input, Input::Text(_)) {
@@ -2530,6 +2562,7 @@ impl RoomScreen for SlideshowStage {
                 original_note: String::new(),
                 original_load: None,
                 original_error: String::new(),
+                live: None,
             }),
             ..Default::default()
         });

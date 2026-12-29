@@ -148,6 +148,7 @@ impl PhotoEditor {
             }),
             high_dynamic_range: measured.high_dynamic_range,
             silent: measured.silent,
+            live: photo.motion_blob.is_some(),
         }
     }
 
@@ -542,6 +543,8 @@ impl PhotoEditor {
             words::edit_saves_video(EN)
         } else if self.saving.is_some() {
             words::edit_saving_photo(EN)
+        } else if self.now().live {
+            words::edit_saves_still(EN)
         } else {
             words::edit_saves_photo(EN)
         }

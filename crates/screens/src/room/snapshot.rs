@@ -1624,6 +1624,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         &[("", q(&viewer.original_error))],
                     );
                 }
+                if let Some(live) = &viewer.live {
+                    live_photo_of(out, depth + 2, live);
+                }
                 if let Some(info) = &viewer.info {
                     out.line(
                         depth + 2,
@@ -1839,6 +1842,32 @@ fn colours_of(colours: Option<&wire::RoomPhotoColours>) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!("{matrix}/{curve}")
+}
+
+fn live_photo_of(out: &mut Out, depth: usize, live: &wire::RoomLivePhoto) {
+    out.line(
+        depth,
+        "live",
+        &[
+            ("", q(&live.badge)),
+            ("", q(&live.badge_icon)),
+            ("clip", set(!live.motion_ref.is_empty())),
+            ("plays", num(live.plays)),
+            ("sound", flag(live.sound_on)),
+            ("hint", q(&live.hold_hint)),
+            ("note", q(&live.note)),
+            ("error", q(&live.error)),
+        ],
+    );
+    for (name, action) in [
+        ("play", &live.play),
+        ("sound", &live.sound),
+        ("get", &live.get),
+    ] {
+        if let Some(action) = action {
+            action_of(out, depth + 1, name, action);
+        }
+    }
 }
 
 fn photo_crop_of(out: &mut Out, depth: usize, crop: &wire::RoomPhotoCrop) {
