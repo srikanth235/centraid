@@ -117,6 +117,7 @@ struct Report {
     background_refused: bool,
     limited: bool,
     more: bool,
+    receiving_camera_page: bool,
     /// Record count across pages in the active Camera Roll traversal.
     camera_roll_pages: Option<u32>,
 }
@@ -1127,7 +1128,7 @@ impl crate::handle::HandleState {
         let habit = self.follow_habit(store);
         let inner = self.follower.lock();
         let report = inner.reports.get(&store).cloned().unwrap_or_default();
-        let asking = inner.current.contains_key(&store);
+        let asking = inner.current.contains_key(&store) || report.receiving_camera_page;
         let blocked = report
             .blocked
             .unwrap_or(if habit == Some(false) && !asking {
@@ -1516,21 +1517,37 @@ impl crate::handle::HandleState {
         store: Store,
         request: &wire::FollowRequest,
     ) -> Result<wire::FollowResponse> {
-        let pending = match self.follower.lock().current.entry(store) {
-            std::collections::btree_map::Entry::Occupied(entry)
-                if entry.get().id == request.ask_id =>
-            {
-                entry.remove()
-            }
-            _ => {
-                return Ok(wire::FollowResponse {
-                    stale: true,
-                    output_json: "{}".to_owned(),
-                    ..Default::default()
-                });
-            }
-        };
         let grant = wire::FollowGrant::try_from(request.grant).unwrap_or_default();
+        let pending = {
+            let mut inner = self.follower.lock();
+            let pending = match inner.current.entry(store) {
+                std::collections::btree_map::Entry::Occupied(entry)
+                    if entry.get().id == request.ask_id =>
+                {
+                    entry.remove()
+                }
+                _ => {
+                    return Ok(wire::FollowResponse {
+                        stale: true,
+                        output_json: "{}".to_owned(),
+                        ..Default::default()
+                    });
+                }
+            };
+            if store == Store::CameraRoll
+                && matches!(
+                    grant,
+                    wire::FollowGrant::Granted | wire::FollowGrant::Limited
+                )
+            {
+                inner
+                    .reports
+                    .entry(store)
+                    .or_default()
+                    .receiving_camera_page = true;
+            }
+            pending
+        };
         let mut response = wire::FollowResponse {
             output_json: "{}".to_owned(),
             ..Default::default()
@@ -1660,7 +1677,12 @@ impl crate::handle::HandleState {
                                 Some(cursor) != previous_camera_cursor.as_deref()
                             });
                 }
-                if store != Store::CameraRoll {
+                if store == Store::CameraRoll {
+                    let mut inner = self.follower.lock();
+                    let report = inner.reports.entry(store).or_default();
+                    report.receiving_camera_page = false;
+                    report.more = camera_roll_has_more;
+                } else {
                     landed = !response.declined && should_merge;
                 }
                 if store == Store::Files && !response.declined {

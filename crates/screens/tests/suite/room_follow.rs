@@ -595,6 +595,68 @@ fn a_permission_the_phone_forgot_can_be_asked_for_again() {
 }
 
 #[test]
+fn an_empty_photo_library_waits_for_the_first_inventory_before_showing_connection_details() {
+    use wire::FollowGrant::{Granted, Limited};
+    for grant in [Granted, Limited] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        shell.open("photos");
+        shell.tap_id("first/photos/action");
+        let mut ask = shell.pump().remove(0);
+        let waiting = open_text(&handle, "photos");
+        assert!(waiting.contains("loading"), "{waiting}");
+        assert!(!waiting.contains("#first/photos/connection"), "{waiting}");
+
+        observe(&shell, "camera_roll", grant);
+        if let Some(replacement) = shell.pump().pop() {
+            ask = replacement;
+        }
+        let granted = open_text(&handle, "photos");
+        assert!(!granted.contains("#first/photos/action"), "{granted}");
+        assert!(!granted.contains("#first/photos/connection"), "{granted}");
+        assert!(!granted.contains("No photos yet"), "{granted}");
+        assert_eq!(granted.contains("#access/choose"), grant == Limited);
+        let answer = shell.answer(
+            &ask,
+            grant,
+            json!({
+                "origin":{"ref":"camera-roll","label":"Photos","cursor":""},
+                "records":[],"metadata_only":true,"complete":grant == Granted,"has_more":false
+            }),
+        );
+        assert!(!answer.declined && !answer.stale, "{answer:?}");
+        let empty = open_text(&handle, "photos");
+        assert!(empty.contains("No photos yet"), "{empty}");
+        assert!(empty.contains("#first/photos/connection"), "{empty}");
+        assert_eq!(empty.contains("#access/choose"), grant == Limited);
+        assert!(!empty.contains("loading"), "{empty}");
+    }
+}
+
+#[test]
+fn a_photo_grant_that_did_not_land_never_leaves_the_library_loading() {
+    use wire::FollowGrant::{Cancelled, Refused, Restricted, Unavailable};
+    for grant in [Cancelled, Refused, Restricted, Unavailable] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path());
+        let mut shell = Shell::new(&handle);
+        shell.verb(wire::FollowVerb::Enrol, "camera_roll");
+        let ask = shell.pump().remove(0);
+        shell.answer(&ask, grant, serde_json::Value::Null);
+        let page = open_text(&handle, "photos");
+        assert!(!page.contains("loading"), "{grant:?}: {page}");
+        assert!(!page.contains("#first/photos/connection"), "{page}");
+        assert!(page.contains("#first/photos/also"), "{page}");
+        assert_eq!(page.contains("#access/settings"), grant == Refused);
+        assert_eq!(
+            page.contains("#first/photos/action"),
+            matches!(grant, Cancelled | Unavailable)
+        );
+    }
+}
+
+#[test]
 fn the_first_import_never_calls_a_library_with_pending_photos_empty() {
     for grant in [wire::FollowGrant::Limited, wire::FollowGrant::Granted] {
         let dir = tempfile::tempdir().unwrap();

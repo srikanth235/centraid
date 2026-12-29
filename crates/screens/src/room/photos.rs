@@ -1470,6 +1470,11 @@ impl RoomScreen for LibraryPage {
         }
 
         let selecting = b.ui.selecting();
+        let connection = if rows.is_empty() && term.is_empty() && !only_starred {
+            super::follow::status(b.door, first::system("photos"))
+        } else {
+            None
+        };
         let (coming, pending) = if !selecting && term.is_empty() && !only_starred {
             super::shell::photos_coming(b)
         } else {
@@ -1533,10 +1538,9 @@ impl RoomScreen for LibraryPage {
                     &words::empty_filtered_photos(EN),
                     Some(clear_filters),
                 ));
-            } else if let Some(status) = super::follow::status(b.door, first::system("photos"))
-                .filter(|s| s.enrolled && super::follow::blocked(s).is_none())
+            } else if let Some(status) = connection
+                .filter(|s| (s.asking || s.enrolled) && super::follow::blocked(s).is_none())
             {
-                // The phone can deliver the inventory before the first image is ready.
                 importing = pending || status.asking || status.more;
                 if !importing {
                     content.push(first::connected_empty(
