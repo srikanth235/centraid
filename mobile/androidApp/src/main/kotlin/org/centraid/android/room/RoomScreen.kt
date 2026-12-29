@@ -509,6 +509,7 @@ private fun RoomStandardLayout(
                         onTap = onTap,
                         search = room.search?.takeIf { !it.open_ && room.band == null && room.selection?.on != true },
                         compactTitle = compactCapture,
+                        capturing = capturing,
                         writing = writing != null,
                         notSaved = save?.notSaved() == true,
                         heroLed = readyBlocks.firstOrNull()?.hero?.let { it.leading || !it.carded } == true,
@@ -1047,6 +1048,7 @@ internal fun RoomHeaderSlot(
     heroLed: Boolean = false,
     appMark: String = "",
     compactTitle: Boolean = false,
+    capturing: Boolean = false,
     writing: Boolean = false,
     notSaved: Boolean = false,
 ) {
@@ -1178,7 +1180,7 @@ internal fun RoomHeaderSlot(
                     }
                 }
             }
-            header.keys.filter(standsBelow).forEach { RoomKeyButton(it, onTap) }
+            header.keys.filter(standsBelow).forEach { RoomKeyButton(it, onTap = onTap) }
         }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1189,7 +1191,7 @@ internal fun RoomHeaderSlot(
                 RoomFilterSlot(filter, onTap)
             }
             header.keys.filterNot(standsBelow).forEach { key ->
-                RoomKeyButton(key, onTap)
+                RoomKeyButton(key, capturing = capturing, onTap = onTap)
             }
         }
     }
@@ -1253,11 +1255,18 @@ private fun RoomActionBarSlot(bar: RoomActionBar, onTap: (String) -> Unit) {
 }
 
 @Composable
-internal fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
+internal fun RoomKeyButton(key: RoomKey, capturing: Boolean = false, onTap: (String) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     val ink = appAccent("")
     val inLibrary = LocalHeaderGround.current != HeaderGround.Page
-    Box {
+    val add = key.role == RoomKeyRole.ROOM_KEY_ROLE_ADD
+    val touch = when {
+        !key.enabled -> Modifier
+        capturing && add -> Modifier.editorTouch(saving = true)
+        add || key.role == RoomKeyRole.ROOM_KEY_ROLE_WORD -> Modifier.editorTouch(saving = false)
+        else -> Modifier
+    }
+    Box(touch) {
         if (key.role == RoomKeyRole.ROOM_KEY_ROLE_WORD || (inLibrary && key.role != RoomKeyRole.ROOM_KEY_ROLE_ADD)) {
             Box(
                 Modifier
