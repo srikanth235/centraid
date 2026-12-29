@@ -4,6 +4,7 @@
 //! time to fire at, and `reminder_target` (with the composite keys of `reminder`) is what the
 //! database enforces:
 //!
+//! - a **medicine** through its own commands, one reminder per dose time and one for a low supply;
 //! - an **event** or a **task** takes a reminder directly (`offset_min` minutes before its time);
 //! - a **person** through a keep-in-touch cadence or one of their own dated rows (`person_date`: a birthday, an
 //!   anniversary, another date), named by `date_id`;
@@ -71,7 +72,9 @@ pub fn refusal(
     }
     let entity_bytes = crate::id::parse_id_bytes(entity_id)?;
     match found.kind {
-        Kind::Event | Kind::Task | Kind::Document if date_id.is_some() || field_id.is_some() => {
+        Kind::Event | Kind::Task | Kind::Document | Kind::Medicine
+            if date_id.is_some() || field_id.is_some() =>
+        {
             return Ok(Some(format!(
                 "“{title}” takes a reminder directly: it has no date to name"
             )));
@@ -284,9 +287,18 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             _ => None,
         });
     }
+    let id = ctx.required_str("entity_id")?;
+    if let Ok(found) = lookup_live(ctx.connection(), id)?
+        && found.kind == Kind::Medicine
+    {
+        return Ok(Some(format!(
+            "“{}” alerts at its own dose times. Change them on the medicine.",
+            found.title
+        )));
+    }
     refusal(
         ctx.connection(),
-        ctx.required_str("entity_id")?,
+        id,
         ctx.optional_str("date_id"),
         ctx.optional_str("field_id"),
         ctx.input

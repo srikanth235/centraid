@@ -83,6 +83,41 @@ class NotifyActionsTest {
     }
 
     @Test
+    fun aDoseCarriesTakenSkipAndTheSheetAndEachPressNamesTheDose() {
+        val app = RuntimeEnvironment.getApplication()
+        val taken = doneAction.copy(label = "Taken")
+        val skip = NotificationAction(verb = NotificationVerb.NOTIFICATION_VERB_SKIP, label = "Skip")
+        val item = PendingNotification(
+            notification_id = "alert|r7|2026-11-26T08:00",
+            title = "A reminder from Health",
+            category_id = "alert.medicine",
+            entity_id = "0193-medicine",
+            reminder_id = "0193-rem-20261126-0800",
+            snooze_url = "centraid://open/medicine/0193-medicine?snooze=0193-rem-20261126-0800",
+        )
+        val notification = Notify.buildNotification(
+            app = app,
+            item = item,
+            record = ScheduleNotifications(
+                all = listOf(item),
+                categories = listOf(
+                    NotificationCategory(category_id = "alert.medicine", actions = listOf(taken, skip, moreAction)),
+                ),
+            ),
+        )
+        assertEquals(listOf("Taken", "Skip", "Snooze…"), notification.actions.map { it.title.toString() })
+        val presses = notification.actions.take(2).map { shadowOf(it.actionIntent).savedIntent }
+        assertEquals(
+            listOf(NotificationVerb.NOTIFICATION_VERB_DONE.value, NotificationVerb.NOTIFICATION_VERB_SKIP.value),
+            presses.map { it.getIntExtra(Notify.EXTRA_VERB, 0) },
+        )
+        assertEquals(
+            listOf(item.reminder_id, item.reminder_id),
+            presses.map { it.getStringExtra(Notify.EXTRA_REMINDER_ID) },
+        )
+    }
+
+    @Test
     fun twoSnoozesOnOneAlertAreTwoPresses() {
         val app = RuntimeEnvironment.getApplication()
         val item = PendingNotification(notification_id = "alert|r9", title = "Dentist", category_id = "alert.event")

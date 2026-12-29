@@ -354,11 +354,11 @@ impl AlertBoard {
                     fire_at_ms: notice.fire_at_ms,
                     title: notice.title,
                     body: notice.body,
-                    opens_backup: if notice.opens.screen == crate::backup::HOME {
-                        true
+                    opens: if notice.opens.screen == crate::backup::HOME {
+                        centraid_core::notify::Opens::Backup
                     } else {
                         tracing::warn!(screen = %notice.opens.screen, "notification route has no Core deep-link mapping");
-                        false
+                        centraid_core::notify::Opens::Nothing
                     },
                 })
                 .collect(),

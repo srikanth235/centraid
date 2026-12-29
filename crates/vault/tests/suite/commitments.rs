@@ -1259,11 +1259,6 @@ const TEXT: &[(&str, &str, Text)] = &[
         "timing",
         Text::Not("how `fire_key` reads: fixed or floating"),
     ),
-    (
-        "alert",
-        "fire_key",
-        Text::Not("an instant or a wall clock the writer computed"),
-    ),
     ("index_state", "built_at", Text::Not("an instant")),
 ];
 

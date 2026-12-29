@@ -24,7 +24,7 @@ enum NotificationVerb {
   NOTIFICATION_VERB_UNSPECIFIED = 0;
   // The notification itself was tapped: open what it is about.
   NOTIFICATION_VERB_OPEN = 1;
-  // Mark the task as done.
+  // Mark the task as done, or a medicine's dose as taken.
   NOTIFICATION_VERB_DONE = 2;
   // Move this alert to the moment the action's `snooze` names.
   NOTIFICATION_VERB_SNOOZE = 3;
@@ -34,6 +34,8 @@ enum NotificationVerb {
   NOTIFICATION_VERB_UNDO = 5;
   // Open the Snooze sheet for this alert (`PendingNotification.snooze_url`).
   NOTIFICATION_VERB_SNOOZE_MORE = 6;
+  // Record a medicine's dose as skipped.
+  NOTIFICATION_VERB_SKIP = 7;
 }
 
 // One button, worded in the device's locale.

@@ -59,7 +59,10 @@ impl Open {
             "photo" => "photos/photo",
             "album" => "photos/album",
             "place" => "photos/place",
+            "workout" if self.id == "gym" => return Ok("health/gym".to_owned()),
             "workout" => "health/workout",
+            "cycle_day" => return Ok("health/cycle".to_owned()),
+            "medicine" => return Ok("health/medicines".to_owned()),
             "locker_item" => "locker/item",
             _ => return Err(Refused::NoRoom(self.kind.clone())),
         };
@@ -304,6 +307,17 @@ mod tests {
             let link = format!("centraid://open/task/item-1?snooze={bad}");
             assert_eq!(parse(&link), Err(Refused::BadId), "{link}");
         }
+    }
+
+    #[test]
+    fn a_dose_opens_the_days_medicines_and_its_snooze_names_the_dose() {
+        let open = parse(&link("medicine", "item-1")).expect("a link");
+        assert_eq!(open.route_key(), Ok("health/medicines".to_owned()));
+        let reminder = "01900000-0000-7000-8000-000000000001";
+        let dose = centraid_vault::alerts::firing_id(reminder, Some("2026-11-26T08:00"));
+        let link = snooze_owned("medicine", "item-1", &dose, "vault-1");
+        let open = parse(&link).expect("a snooze link");
+        assert_eq!(open.route_key(), Ok(format!("snooze/item-1/{dose}")));
     }
 
     #[test]

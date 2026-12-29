@@ -2335,6 +2335,8 @@ pub const ACTIONS: &[ActionDecl] = &[
             mint_req("id"),
             req("name", Ty::Text),
             opt("low_at", Ty::Int),
+            opt("alert", Ty::Bool),
+            opt("zone", Ty::Text),
             req("plan", Ty::Object),
         ],
     )
@@ -2348,7 +2350,11 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("id", Ty::Text),
             req("expected_rev", Ty::Int),
             opt("zone", Ty::Text),
-            req("plan", Ty::Object),
+            opt("plan", Ty::Object),
+            opt("name", Ty::Text),
+            opt("alert", Ty::Bool),
+            opt("supply", Ty::Int),
+            opt("low_at", Ty::Int),
         ],
     )
     .hand(Handoff::Open),
@@ -2358,7 +2364,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "medicine.record",
         &[
             req("id", Ty::Text),
-            req("expected_rev", Ty::Int),
+            opt("expected_rev", Ty::Int),
             req("dose", Ty::Object),
         ],
     )

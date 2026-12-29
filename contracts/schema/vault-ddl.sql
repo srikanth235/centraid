@@ -1457,6 +1457,8 @@ CREATE TABLE reminder (
   field_id      BLOB CHECK (field_id IS NULL OR length(field_id) = 16),
   offset_min    INTEGER NOT NULL,
   snoozed_until INTEGER CHECK (snoozed_until IS NULL OR snoozed_until >= 0),
+  -- The day of the medicine dose a snooze moves: one dose time rings on many days.
+  snoozed_day   TEXT CHECK (snoozed_day IS NULL OR date(snoozed_day) IS snoozed_day),
   cadence_from  INTEGER CHECK (cadence_from IS NULL OR (cadence_from >= 0
                   AND offset_min = 0 AND date_id IS NULL AND field_id IS NULL)),
   via_child     INTEGER GENERATED ALWAYS AS (date_id IS NOT NULL OR field_id IS NOT NULL OR cadence_from IS NOT NULL) VIRTUAL,

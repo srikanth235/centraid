@@ -11,6 +11,8 @@
 //!   [`DAY_ALERT_TIME`] local on the day, and the lead is counted BACK from that 09:00. A person's
 //!   date repeats every year (a yearless `--MM-DD` has no origin year, a dated one starts at its
 //!   year); Feb 29 falls on Feb 28 in a year with no leap day. A Locker date fires once;
+//! - a MEDICINE has one reminder per dose time and holds a firing for each of the next doses, so a
+//!   phone nobody opens keeps ringing; a dose already recorded has none ([`medicine`]);
 //! - a repeating event or task holds its NEXT firing ([`advance`] moves it on); a one-day override
 //!   (`occurrence`) and a cancelled day are honoured; a reminder that is snoozed holds that instant
 //!   until it has passed, and the item's other reminders keep their own.
@@ -26,7 +28,10 @@
 //! own now; the vault knows its own zone at most, so a floating row is worked out against that and
 //! the reader leaves [`FLOATING_SLACK_MS`] of room.
 
+mod medicine;
 mod reconnect;
+pub(crate) use medicine::recorded;
+pub use medicine::{SUPPLY_LEAD, firing_id, named, slot_lead};
 pub use reconnect::contact_due_day;
 
 use std::collections::HashSet;
@@ -225,6 +230,17 @@ struct Fire {
     until: Option<i64>,
 }
 
+impl Fire {
+    const fn once(space: Timing, at: i64) -> Self {
+        Self {
+            space,
+            at,
+            repeats: false,
+            until: None,
+        }
+    }
+}
+
 /// A reminder row as the writer reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReminderRow {
@@ -234,6 +250,8 @@ pub struct ReminderRow {
     pub field_id: Option<String>,
     pub offset_min: i64,
     pub snoozed_until: Option<i64>,
+    /// The day of the medicine dose the snooze moves.
+    pub snoozed_day: Option<String>,
 }
 
 /// The reminders of an entity, smallest lead first (then by id): the READ of "what is this item
@@ -245,7 +263,7 @@ pub fn reminders_of(connection: &Connection, entity_id: &str) -> Result<Vec<Remi
     let entity_id_bytes = crate::id::parse_id_bytes(entity_id)?;
     connection
         .prepare_cached(
-            "SELECT id, entity_id, date_id, field_id, offset_min, snoozed_until FROM reminder
+            "SELECT id, entity_id, date_id, field_id, offset_min, snoozed_until, snoozed_day FROM reminder
               WHERE entity_id = ?1 ORDER BY offset_min, id",
         )?
         .query_map([entity_id_bytes], |row| {
@@ -256,6 +274,7 @@ pub fn reminders_of(connection: &Connection, entity_id: &str) -> Result<Vec<Remi
                 field_id: crate::id::get_opt_id(row, 3)?,
                 offset_min: row.get(4)?,
                 snoozed_until: row.get(5)?,
+                snoozed_day: row.get(6)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()
@@ -320,9 +339,14 @@ fn fires_of(
         "task" => task_fires(connection, id, &reminders, refs)?,
         "document" => date_fires(connection, &reminders, refs, DateOf::Document)?,
         "person" => date_fires(connection, &reminders, refs, DateOf::Person)?,
+        "medicine" => medicine::fires(connection, id, &reminders, refs)?,
         _ => date_fires(connection, &reminders, refs, DateOf::Field)?,
     };
-    let mut fires = snoozed(&reminders, fires, refs);
+    let mut fires = if kind == "medicine" {
+        fires
+    } else {
+        snoozed(&reminders, fires, refs)
+    };
     if kind == "person" && reminders.iter().any(|r| r.date_id.is_none()) {
         let person = Some(crate::id::parse_id_bytes(id)?);
         for (_, reminder, fire) in reconnect::changes(connection, person, refs, 1)? {
@@ -366,7 +390,7 @@ fn snoozed(
     fires
 }
 
-/// The reminder whose alert a snooze moves when it names none: the one that rang last, while its
+/// The alert a snooze moves when it names none, as [`named`] reads it: the one that rang last, while its
 /// banner may still be up, else the one that rings next. `None` when the item has no alert.
 ///
 /// # Errors
@@ -385,7 +409,15 @@ pub fn rang_or_next(
         .filter(|(_, fire)| instant(fire) <= now)
         .max_by_key(|(_, fire)| instant(fire));
     let next = fires.iter().min_by_key(|(_, fire)| instant(fire));
-    Ok(rang.or(next).map(|(reminder, _)| reminder.clone()))
+    let Some((reminder, fire)) = rang.or(next) else {
+        return Ok(None);
+    };
+    if kind == "medicine" {
+        let held = reminders_of(connection, entity_id)?;
+        let row = held.iter().find(|row| row.id == *reminder);
+        return Ok(row.map(|row| medicine::firing_of(row, fire)));
+    }
+    Ok(Some(reminder.clone()))
 }
 
 /// Which of these live items have an alert: one still to come, or one that rang inside the keep
@@ -1133,7 +1165,7 @@ pub const NEXT_SQL: &str = "SELECT reminder_id, n, fire_key, repeats FROM alert
 pub struct Notice {
     pub reminder_id: String,
     pub entity_id: String,
-    /// `event`, `task`, `person` or `locker_item`.
+    /// `event`, `task`, `person`, `document`, `locker_item` or `medicine`.
     pub kind: String,
     /// The item's title: the event's, the task's, the person's, the Locker item's.
     pub title: String,
@@ -1145,19 +1177,25 @@ pub struct Notice {
     /// How `at` reads: `zoned`, `floating`, `all-day` or `date`.
     pub timing: String,
     /// A person's date: its label if the member gave one, else its kind (`birthday`).
-    /// A Locker date: the field's label. Else `None`.
+    /// A Locker date: the field's label. A medicine's dose: how much to take, and `None` when it is
+    /// the supply that runs low. Else `None`.
     pub what: Option<String>,
+    /// The note on a medicine's dose.
+    pub note: Option<String>,
     /// An event's place, by its title; `None` for everything else, and for an event with no place.
     pub place: Option<String>,
     pub offset_min: i64,
 }
 
-/// The notice for a reminder's alert, or `None` when it has none (not written, or gone).
+/// The notice for a reminder's first alert, or `None` when it has none (not written, or gone).
 ///
 /// # Errors
 /// As [`notices_for`].
 pub fn notice(connection: &Connection, reminder_id: &str) -> Result<Option<Notice>> {
-    Ok(notices_for(connection, &[reminder_id])?.remove(reminder_id))
+    Ok(notices_for(connection, &[reminder_id])?
+        .into_iter()
+        .min_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, notice)| notice))
 }
 
 struct RawNoticeRow {
@@ -1177,6 +1215,9 @@ struct RawNoticeRow {
     task_due: Option<String>,
     task_due_timing: Option<String>,
     place: Option<String>,
+    snoozed_day: Option<String>,
+    dose: Option<String>,
+    dose_note: Option<String>,
 }
 
 fn placeholders(count: usize) -> String {
@@ -1190,14 +1231,14 @@ fn placeholders(count: usize) -> String {
     out
 }
 
-/// The notices of many alerts at once, by reminder: one `JOIN` over their targets a chunk.
+/// The notices of many reminders' alerts at once, by reminder and `fire_key`: one `JOIN` over their targets a chunk.
 ///
 /// # Errors
 /// SQLite's refusal, an unparseable reminder id, or a missing target row.
 pub fn notices_for(
     connection: &Connection,
     reminder_ids: &[&str],
-) -> Result<std::collections::HashMap<String, Notice>> {
+) -> Result<std::collections::HashMap<(String, String), Notice>> {
     use std::collections::{HashMap, HashSet};
 
     if reminder_ids.is_empty() {
@@ -1231,7 +1272,10 @@ pub fn notices_for(
                     t.due,
                     t.due_timing,
                     (SELECT pe.title FROM entity pe
-                      WHERE pe.id = ev.place_id AND pe.deleted_at IS NULL)
+                      WHERE pe.id = ev.place_id AND pe.deleted_at IS NULL),
+                    r.snoozed_day,
+                    mp.dose,
+                    mp.note
                FROM alert a
                JOIN reminder r ON r.id = a.reminder_id
                JOIN entity e ON e.id = r.entity_id
@@ -1239,6 +1283,11 @@ pub fn notices_for(
                LEFT JOIN locker_item_field lif ON lif.id = r.field_id
                LEFT JOIN event ev ON ev.id = r.entity_id
                LEFT JOIN task t ON t.id = r.entity_id
+               LEFT JOIN medicine_plan mp ON mp.medicine_id = r.entity_id AND r.offset_min <= 0
+                AND mp.starts_on = (SELECT max(starts_on) FROM medicine_plan
+                     WHERE medicine_id = r.entity_id
+                       AND starts_on <= CASE a.timing WHEN 'fixed' THEN r.snoozed_day
+                                                      ELSE substr(a.fire_key, 1, 10) END)
               WHERE a.reminder_id IN ({})",
             placeholders(chunk.len())
         );
@@ -1263,6 +1312,9 @@ pub fn notices_for(
                 place: row
                     .get::<_, Option<String>>(15)?
                     .filter(|title| !title.trim().is_empty()),
+                snoozed_day: row.get(16)?,
+                dose: row.get(17)?,
+                dose_note: row.get(18)?,
             })
         })?;
         for row in rows {
@@ -1303,6 +1355,17 @@ pub fn notices_for(
                 "date".to_owned(),
                 Some("expiry".to_owned()),
             ),
+            "medicine" => (
+                row.dose.as_ref().map(|_| {
+                    let day = match space {
+                        Timing::Fixed => row.snoozed_day.as_deref().unwrap_or_default(),
+                        Timing::Floating => row.fire_key.get(..10).unwrap_or_default(),
+                    };
+                    medicine::moment_of(day, row.offset_min)
+                }),
+                "floating".to_owned(),
+                row.dose,
+            ),
             "event" => {
                 let Some(timing) = row.event_timing else {
                     return Err(crate::error::VaultError::Invariant {
@@ -1341,10 +1404,11 @@ pub fn notices_for(
             at,
             timing,
             what,
+            note: row.dose_note,
             place: row.place,
             offset_min: row.offset_min,
         };
-        out.insert(row.reminder_id, notice);
+        out.insert((row.reminder_id, row.fire_key), notice);
     }
     Ok(out)
 }

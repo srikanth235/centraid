@@ -967,6 +967,63 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
         }
         B::Widgets(board) => widgets_of(out, depth, board),
+        B::Month(month) => {
+            out.line(
+                depth,
+                "month",
+                &[
+                    ("", q(&month.title)),
+                    ("weekdays", month.weekdays.concat()),
+                    ("lead", num(month.lead)),
+                ],
+            );
+            for (name, key) in [("earlier", &month.earlier), ("later", &month.later)] {
+                if let Some(key) = key {
+                    action_of(out, depth + 1, name, key);
+                }
+            }
+            for day in &month.days {
+                let mark = match day.mark() {
+                    wire::RoomDayMark::Unspecified => "",
+                    wire::RoomDayMark::Filled => "filled",
+                    wire::RoomDayMark::Dashed => "dashed",
+                };
+                out.line(
+                    depth + 1,
+                    "day",
+                    &[
+                        ("", q(&day.label)),
+                        ("", mark.to_owned()),
+                        ("today", set(day.today)),
+                        ("said", q(&day.a11y_label)),
+                        ("", sel(&day.selector_id)),
+                    ],
+                );
+            }
+            for key in &month.legend {
+                out.line(depth + 1, "legend", &[("", q(&key.label))]);
+            }
+        }
+        B::Sets(sets) => {
+            out.line(depth, "sets", &[("", q(&sets.columns.join(" | ")))]);
+            for row in &sets.rows {
+                out.line(
+                    depth + 1,
+                    "set",
+                    &[
+                        ("", q(&row.label)),
+                        ("last", q(&row.last)),
+                        ("said", q(&row.last_a11y)),
+                        ("ticked", set(row.ticked)),
+                        ("tick", q(&row.tick_a11y)),
+                        ("", sel(&row.tick_selector_id)),
+                    ],
+                );
+                for field in &row.boxes {
+                    field_of(out, depth + 2, field);
+                }
+            }
+        }
         B::HealthMetrics(cards) => {
             out.line(depth, "health_metrics", &[]);
             for card in &cards.metrics {

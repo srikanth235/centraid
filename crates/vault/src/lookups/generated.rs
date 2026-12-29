@@ -123,7 +123,14 @@ codes! { Rel, 8;
     Linked => "linked",
 }
 
-pub const TARGET_KINDS: [&str; 5] = ["event", "task", "document", "person", "locker_item"];
+pub const TARGET_KINDS: [&str; 6] = [
+    "event",
+    "task",
+    "document",
+    "person",
+    "locker_item",
+    "medicine",
+];
 
 codes! { PersonDateKind, 3;
     Birthday => "birthday",

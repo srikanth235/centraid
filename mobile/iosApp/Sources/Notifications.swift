@@ -414,7 +414,6 @@ enum Notifications {
     private static func category(_ category: Centraid_Core_V1_NotificationCategory) -> UNNotificationCategory {
         // No `.foreground` and no `.authenticationRequired`: actions run in the background from the
         // lock screen without unlocking (#1188, NA4), and every write is reversible via Undo.
-        // Only task alerts allow Done (app-plane.md §9).
         let canDone = allowsDone(forCategoryID: category.categoryID)
         let actions = category.actions
             .filter { canDone || $0.verb != .done }

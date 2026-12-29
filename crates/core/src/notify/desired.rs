@@ -33,18 +33,28 @@ const FLOATING_SPARE: usize = 64;
 pub const DEFAULT_PENDING_CAP: usize = 64;
 /// What iOS draws on one notification; a shell that draws fewer says so at launch.
 pub const DEFAULT_BUTTON_CAP: usize = 4;
-/// The slots of the cap kept for the backup's own notices.
-pub const EXTRA_RESERVE: usize = 2;
+/// The slots of the cap kept for notices that are no item's reminder: the backup's, and Health's.
+pub const EXTRA_RESERVE: usize = 4;
 
 pub const THREAD_REMINDERS: &str = "reminders";
 pub const THREAD_CALENDAR: &str = "calendar";
 pub const THREAD_BACKUP: &str = "backup";
 pub const CHANNEL_BACKUP: &str = "backup";
 
+/// A medicine whose supply runs low: the same record, with no dose to take or skip.
+const SUPPLY: &str = "medicine_supply";
+/// The one alert of the cycle, which is no row of the vault.
+pub const CYCLE: &str = "cycle";
+
 /// The category of a reminder target's alerts: one per `reminder_target` kind (D4).
 #[must_use]
 pub fn category_of(kind: &str) -> String {
     format!("alert.{kind}")
+}
+
+/// The moment of the dose a medicine's alert rings for; `None` for its supply and for every other kind.
+fn dose_of(notice: &Notice) -> Option<&str> {
+    notice.at.as_deref().filter(|_| notice.kind == "medicine")
 }
 
 /// The words a notification says. Every sentence is the catalogue's; the scheduler only picks one.
@@ -62,6 +72,10 @@ pub trait Words: Send + Sync + crate::device::widget::Words {
     /// Title and body of the notice that the cap is full: "Reminders paused".
     fn paused(&self) -> (String, String);
     fn done_label(&self) -> String;
+    fn taken_label(&self) -> String;
+    fn skip_label(&self) -> String;
+    /// The title of the alert that a rest between sets has ended.
+    fn rest_over(&self) -> String;
     /// A snooze as a button: "In 10 minutes".
     fn snooze(&self, choice: Choice) -> String;
     /// The button that opens the Snooze sheet: "Snooze…".
@@ -70,8 +84,17 @@ pub trait Words: Send + Sync + crate::device::widget::Words {
     fn backup_channel_name(&self) -> String;
 }
 
-/// A notice another producer wants held: the backup's stale warnings. A fixed instant, no
-/// buttons.
+/// What a tap on a notice opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opens {
+    Nothing,
+    Backup,
+    /// The cycle, whose notice also offers the member's snoozes.
+    Cycle,
+    Gym,
+}
+
+/// A notice that is no item's reminder: the backup's stale warnings, the cycle's, a rest's end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Extra {
     pub id: String,
@@ -79,7 +102,7 @@ pub struct Extra {
     pub fire_at_ms: i64,
     pub title: String,
     pub body: String,
-    pub opens_backup: bool,
+    pub opens: Opens,
 }
 
 pub struct Inputs<'a> {
@@ -105,18 +128,18 @@ pub struct Desired {
     pub live: Vec<String>,
 }
 
-/// The actions every category carries: Done on a task's alert, then the member's three snoozes. A
-/// phone that draws fewer buttons gets the first of the three and the key to the sheet that holds
-/// them all.
+/// The actions every category carries: Done on a task's alert, Taken and Skip on a dose's, then the
+/// member's three snoozes. A phone that draws fewer buttons gets the first ones that fit and the key
+/// to the sheet that holds them all.
 #[must_use]
 pub fn categories(
     words: &dyn Words,
     choices: Choices,
     buttons: usize,
 ) -> Vec<wire::NotificationCategory> {
-    let done = wire::NotificationAction {
-        verb: wire::NotificationVerb::Done as i32,
-        label: words.done_label(),
+    let plain = |verb: wire::NotificationVerb, label: String| wire::NotificationAction {
+        verb: verb as i32,
+        label,
         snooze: String::new(),
     };
     let snoozes = choices.all().map(|choice| wire::NotificationAction {
@@ -124,22 +147,25 @@ pub fn categories(
         label: words.snooze(choice),
         snooze: choice.id(),
     });
-    let more = wire::NotificationAction {
-        verb: wire::NotificationVerb::SnoozeMore as i32,
-        label: words.snooze_more(),
-        snooze: String::new(),
-    };
+    let more = plain(wire::NotificationVerb::SnoozeMore, words.snooze_more());
     alerts::TARGET_KINDS
-        .iter()
+        .into_iter()
+        .chain([SUPPLY, CYCLE])
         .map(|kind| {
-            let mut actions: Vec<_> = (*kind == "task")
-                .then(|| done.clone())
-                .into_iter()
-                .collect();
-            if actions.len() + snoozes.len() <= buttons {
+            let mut actions = match kind {
+                "task" => vec![plain(wire::NotificationVerb::Done, words.done_label())],
+                "medicine" => vec![
+                    plain(wire::NotificationVerb::Done, words.taken_label()),
+                    plain(wire::NotificationVerb::Skip, words.skip_label()),
+                ],
+                _ => Vec::new(),
+            };
+            let left = buttons.saturating_sub(actions.len());
+            if snoozes.len() <= left {
                 actions.extend(snoozes.iter().cloned());
             } else {
-                actions.extend([snoozes[0].clone(), more.clone()]);
+                actions.extend(snoozes.iter().take(left.saturating_sub(1)).cloned());
+                actions.push(more.clone());
             }
             wire::NotificationCategory {
                 category_id: category_of(kind),
@@ -234,11 +260,18 @@ fn pending_of(
     } else {
         inputs.words.private(&notice.kind)
     };
-    let thread = if notice.kind == "task" {
+    let thread = if matches!(notice.kind.as_str(), "task" | "medicine") {
         THREAD_REMINDERS
     } else {
         THREAD_CALENDAR
     };
+    let dose = dose_of(notice);
+    let category = if notice.kind == "medicine" && dose.is_none() {
+        SUPPLY
+    } else {
+        &notice.kind
+    };
+    let reminder_id = alerts::firing_id(&alert.reminder_id, dose);
     wire::PendingNotification {
         notification_id: id_of(inputs.owner_vault_id, &alert.reminder_id, &alert.fire_key),
         owner_vault_id: inputs.owner_vault_id.to_owned(),
@@ -248,24 +281,25 @@ fn pending_of(
         fire_at_ms: fire,
         title,
         body,
-        category_id: category_of(&notice.kind),
+        category_id: category_of(category),
         thread_id: thread.to_owned(),
         immediate: false,
         channel_id: String::new(),
         source_fingerprint: String::new(),
         open_url: open_url::link_owned(&notice.kind, &notice.entity_id, inputs.owner_vault_id),
         entity_id: notice.entity_id.clone(),
-        reminder_id: alert.reminder_id.clone(),
         snooze_url: open_url::snooze_owned(
             &notice.kind,
             &notice.entity_id,
-            &alert.reminder_id,
+            &reminder_id,
             inputs.owner_vault_id,
         ),
+        reminder_id,
     }
 }
 
 fn extra_of(extra: &Extra, zone: &FireZone, owner_vault_id: &str) -> wire::PendingNotification {
+    let cycle = extra.opens == Opens::Cycle;
     wire::PendingNotification {
         notification_id: extra_id(owner_vault_id, &extra.id),
         owner_vault_id: owner_vault_id.to_owned(),
@@ -281,11 +315,18 @@ fn extra_of(extra: &Extra, zone: &FireZone, owner_vault_id: &str) -> wire::Pendi
         }
         .to_owned(),
         channel_id: if extra.backup { CHANNEL_BACKUP } else { "" }.to_owned(),
-        open_url: if extra.opens_backup {
-            open_url::backup_home_owned(owner_vault_id)
+        open_url: match extra.opens {
+            Opens::Nothing => String::new(),
+            Opens::Backup => open_url::backup_home_owned(owner_vault_id),
+            Opens::Cycle => open_url::link_owned("cycle_day", "cycle", owner_vault_id),
+            Opens::Gym => open_url::link_owned("workout", "gym", owner_vault_id),
+        },
+        category_id: if cycle {
+            category_of(CYCLE)
         } else {
             String::new()
         },
+        reminder_id: if cycle { CYCLE } else { "" }.to_owned(),
         ..wire::PendingNotification::default()
     }
 }
@@ -349,7 +390,7 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
         })?;
     let mut all = Vec::with_capacity(timed.len() + extras.len());
     for (fire, alert) in &timed {
-        if let Some(notice) = notices.get(&alert.reminder_id) {
+        if let Some(notice) = notices.get(&(alert.reminder_id.clone(), alert.fire_key.clone())) {
             all.push(pending_of(alert, notice, *fire, &zone, inputs));
         }
     }

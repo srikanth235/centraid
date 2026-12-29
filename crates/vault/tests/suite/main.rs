@@ -73,6 +73,7 @@ mod locker_portable;
 mod locker_search;
 mod locker_wall;
 mod lookups;
+mod medicine_alerts;
 mod mentions;
 mod merges;
 mod migration_spike;

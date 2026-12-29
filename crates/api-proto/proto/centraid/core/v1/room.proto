@@ -68,6 +68,8 @@ message Room {
   // The page says how long ago something was, so it grows old while it stands: a shell that has it
   // in front, with Centraid open, sends `RoomMinute` when it comes to the front and each minute after.
   bool tells_time = 66;
+  // A countdown floating at the foot, over the blocks (the rest between two sets).
+  RoomTimer timer = 67;
   reserved 64;
   reserved "plain_page";
 }
@@ -286,6 +288,8 @@ message RoomBlock {
     RoomIntro intro = 60;
     RoomPhotoShelves photo_shelves = 61;
     RoomHealthMetrics health_metrics = 62;
+    RoomMonth month = 63;
+    RoomSets sets = 64;
     RoomTags tags = 80;
     RoomPhotoCrop photo_crop = 81;
     RoomNotice notice = 82;
@@ -294,6 +298,77 @@ message RoomBlock {
     RoomSetup setup = 85;
     RoomBanner banner = 86;
   }
+}
+
+// A MONTH IN A CARD: its title between a key back and a key forward, the weekday letters, and a cell
+// for each day. Rust sends the first weekday, every mark and every spoken word.
+message RoomMonth {
+  string title = 1;
+  // Absent draws no key.
+  RoomAction earlier = 2;
+  RoomAction later = 3;
+  // Seven letters, the first column's first.
+  repeated string weekdays = 4;
+  // The empty cells before day one.
+  uint32 lead = 5;
+  repeated RoomMonthDay days = 6;
+  string hue_key = 7;
+  // What each mark says, under the days.
+  repeated RoomMonthKey legend = 8;
+}
+
+message RoomMonthDay {
+  // Empty: the day opens nothing.
+  string selector_id = 1;
+  string label = 2;
+  RoomDayMark mark = 3;
+  bool today = 4;
+  string a11y_label = 5;
+}
+
+enum RoomDayMark {
+  ROOM_DAY_MARK_UNSPECIFIED = 0;
+  ROOM_DAY_MARK_FILLED = 1;
+  ROOM_DAY_MARK_DASHED = 2;
+}
+
+message RoomMonthKey {
+  RoomDayMark mark = 1;
+  string label = 2;
+}
+
+// NUMBERED SETS: a row each with what was done last time, up to two number boxes and a tick, under
+// their column words. Rust sends every word, value and unit and decides what a tick does.
+message RoomSets {
+  // The words over the row's parts, first to last: the label, last time, each box, the tick.
+  repeated string columns = 1;
+  repeated RoomSetRow rows = 2;
+}
+
+message RoomSetRow {
+  string label = 1;
+  // "60 × 8", and how it is read aloud.
+  string last = 2;
+  string last_a11y = 3;
+  // Each holds a `text` input and its own spoken name ("Set 2, weight in kilograms").
+  repeated RoomField boxes = 4;
+  string tick_selector_id = 5;
+  bool ticked = 6;
+  string tick_a11y = 7;
+}
+
+// A COUNTDOWN AT THE FOOT, drawn from the instant it ends, so leaving the app never stretches it. A
+// screen reader reads it when asked and hears `ended_a11y` once; it is not told each second.
+message RoomTimer {
+  string label = 1;
+  int64 ends_at_ms = 2;
+  uint32 total_seconds = 3;
+  RoomAction less = 4;
+  RoomAction more = 5;
+  RoomAction skip = 6;
+  // Tapped once when it runs out.
+  string ended_selector_id = 7;
+  string ended_a11y = 8;
 }
 
 // THE BAND ON AN EARLIER VERSION ("As it was on Mon 3 March · 09:30", the read-only line under it):

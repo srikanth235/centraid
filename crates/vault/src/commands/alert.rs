@@ -18,18 +18,31 @@ use crate::error::Result;
 use crate::model::Kind;
 use crate::time::{recurrence::parse_instant_ms, temporal};
 
-fn reminder_of(ctx: &CommandCtx<'_, '_>, kind: Kind) -> Result<Option<String>> {
+/// The reminder to move, and the day of the medicine dose it rings for.
+fn reminder_of(ctx: &CommandCtx<'_, '_>, kind: Kind) -> Result<Option<(String, Option<String>)>> {
     let entity_id = ctx.required_str("entity_id")?;
     let connection = ctx.connection();
-    let Some(named) = ctx.optional_str("reminder_id") else {
+    let alert = if let Some(named) = ctx.optional_str("reminder_id") {
+        named.to_owned()
+    } else {
         let now = parse_instant_ms(ctx.now.as_str()).unwrap_or_default();
-        return alerts::rang_or_next(connection, entity_id, kind.as_str(), now);
+        match alerts::rang_or_next(connection, entity_id, kind.as_str(), now)? {
+            Some(alert) => alert,
+            None => return Ok(None),
+        }
     };
+    let (reminder, dose) = alerts::named(&alert);
+    if let Some((day, slot)) = &dose
+        && alerts::recorded(connection, crate::id::parse_id_bytes(entity_id)?, day, slot)?
+    {
+        return Ok(None);
+    }
     let held = alerts::reminders_of(connection, entity_id)?;
     Ok(held
         .into_iter()
-        .map(|reminder| reminder.id)
-        .find(|id| id == named))
+        .map(|row| row.id)
+        .find(|id| id == reminder)
+        .map(|id| (id, dose.map(|(day, _)| day))))
 }
 
 fn pre_snooze(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -83,11 +96,11 @@ fn snooze(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     })?;
     let refused = |sentence: String| crate::error::VaultError::Refused { sentence };
     let found = lookup_live(ctx.connection(), entity_id)?.map_err(refused)?;
-    let reminder = reminder_of(ctx, found.kind)?
+    let (reminder, dose_day) = reminder_of(ctx, found.kind)?
         .ok_or_else(|| refused(format!("“{}” has no alert to snooze", found.title)))?;
     ctx.connection().execute(
-        "UPDATE reminder SET snoozed_until = ?2 WHERE id = ?1",
-        rusqlite::params![crate::id::parse_id_bytes(&reminder)?, until_ms],
+        "UPDATE reminder SET snoozed_until = ?2, snoozed_day = ?3 WHERE id = ?1",
+        rusqlite::params![crate::id::parse_id_bytes(&reminder)?, until_ms, dose_day],
     )?;
     ctx.mark_for_index(entity_id);
     Ok(serde_json::json!({ "entity_id": entity_id, "until": until }))

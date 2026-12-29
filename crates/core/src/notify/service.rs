@@ -38,7 +38,11 @@ impl Service {
     }
 }
 
-struct Commands<'a>(&'a HandleState);
+struct Commands<'a> {
+    state: &'a HandleState,
+    zone: &'a str,
+    now_ms: i64,
+}
 
 impl Runner for Commands<'_> {
     fn run(
@@ -47,11 +51,19 @@ impl Runner for Commands<'_> {
         input: &serde_json::Value,
         key: &str,
     ) -> std::result::Result<Ran, String> {
-        match self.0.command(name, input, key) {
+        match self.state.command(name, input, key) {
             Ok(outcome) if outcome.status == CommandStatus::Executed || outcome.replayed => {
                 Ok(Ran::Done)
             }
             Ok(outcome) => Ok(Ran::Declined(outcome.reason.unwrap_or_default())),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    fn snooze_cycle(&self, until_ms: i64) -> std::result::Result<Ran, String> {
+        match self.state.snooze_cycle(self.zone, self.now_ms, until_ms) {
+            Ok(true) => Ok(Ran::Done),
+            Ok(false) => Ok(Ran::Declined(String::new())),
             Err(error) => Err(error.to_string()),
         }
     }
@@ -141,7 +153,17 @@ impl HandleState {
     fn notify_set(&self, service: &Service) -> Result<Option<wire::ScheduleNotifications>> {
         let now = ScreenCtx::now_ms(self).unwrap_or_default();
         let owner_vault_id = self.device_vault_id();
-        service.scheduler.set_details(self.details_shown());
+        let details = self.details_shown();
+        service.scheduler.set_details(details);
+        service.scheduler.offer(
+            "health",
+            self.health_offer(
+                &service.scheduler.zone(),
+                now,
+                details,
+                service.words.as_ref(),
+            ),
+        );
         service.scheduler.set_snoozes(self.snooze_choices());
         self.with_vault(|vault| {
             if vault.self_id()?.is_none() {
@@ -208,12 +230,17 @@ impl HandleState {
                     .replay
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let zone = service.scheduler.zone();
                 results = outbox::replay(
                     &presses.items,
                     &self.device_vault_id(),
                     now,
-                    &service.scheduler.zone(),
-                    &Commands(self),
+                    &zone,
+                    &Commands {
+                        state: self,
+                        zone: &zone,
+                        now_ms: now,
+                    },
                     &outbox::DeviceLedger(&device),
                 );
             }

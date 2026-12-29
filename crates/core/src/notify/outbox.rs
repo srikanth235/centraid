@@ -1,15 +1,17 @@
 //! THE OUTBOX REPLAY (app-plane §9, D7): a shell writes a button press to its outbox before it
 //! dismisses the banner and sends it again, with the same id and key, until the core says it is
-//! settled. Done is `task.complete`; a snooze is `alert.snooze` of that one alert, to the moment its
-//! choice gives when counted from the press. Both
-//! commands are idempotent, and a press already run under its id is reported as such and not run
-//! again, so a replay after a crash changes nothing.
+//! settled. Done is `task.complete`, or a medicine's dose taken; Skip is that dose skipped; a
+//! snooze is `alert.snooze` of that one alert, to the moment its choice gives when counted from the
+//! press. The commands are idempotent, and a press already run under its id is reported as such and
+//! not run again, so a replay after a crash changes nothing.
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_vault::alerts;
 use centraid_vault::clock::format_iso_ms;
 use centraid_vault::time::FireZone;
 use serde_json::{Value, json};
 
+use super::desired::CYCLE;
 use super::snooze::Choice;
 use crate::device::{Checked, DeviceStore, StoreError};
 
@@ -28,6 +30,12 @@ pub trait Runner {
     /// # Errors
     /// A failure that is not the vault's refusal; the press stays for the next launch.
     fn run(&self, name: &str, input: &Value, invoke_key: &str) -> Result<Ran, String>;
+
+    /// Moves the cycle's alert, which is no row a command could name.
+    ///
+    /// # Errors
+    /// A failure to keep it; the press stays for the next launch.
+    fn snooze_cycle(&self, until_ms: i64) -> Result<Ran, String>;
 }
 
 /// The ids of the presses already run.
@@ -145,11 +153,29 @@ pub fn replay(
             } else {
                 &press.key
             };
-            let ran = match wire::NotificationVerb::try_from(press.verb) {
-                Ok(wire::NotificationVerb::Done) => {
+            let dose = alerts::named(&press.reminder_id).1;
+            let ran = match (wire::NotificationVerb::try_from(press.verb), dose) {
+                (
+                    Ok(verb @ (wire::NotificationVerb::Done | wire::NotificationVerb::Skip)),
+                    Some((day, slot)),
+                ) => {
+                    let status = if verb == wire::NotificationVerb::Done {
+                        "taken"
+                    } else {
+                        "skipped"
+                    };
+                    let at = format_iso_ms(press.at_ms);
+                    let dose = json!({ "day": day, "slot": slot, "status": status, "at": at });
+                    runner.run(
+                        "medicine.record",
+                        &json!({ "id": press.entity_id, "dose": dose }),
+                        key,
+                    )
+                }
+                (Ok(wire::NotificationVerb::Done), None) => {
                     runner.run("task.complete", &json!({ "id": press.entity_id }), key)
                 }
-                Ok(wire::NotificationVerb::Snooze) => {
+                (Ok(wire::NotificationVerb::Snooze), _) => {
                     let until = Choice::of(&press.snooze)
                         .zip(zone.as_ref().ok())
                         .and_then(|(choice, zone)| choice.until(press.at_ms, zone))
@@ -157,6 +183,13 @@ pub fn replay(
                     let Some(until) = until else {
                         return settle(O::Expired, "");
                     };
+                    if press.reminder_id == CYCLE {
+                        return match runner.snooze_cycle(until) {
+                            Ok(Ran::Done) => settle(O::Applied, ""),
+                            Ok(Ran::Declined(sentence)) => settle(O::Expired, &sentence),
+                            Err(sentence) => result(press, O::Refused, &sentence),
+                        };
+                    }
                     let input = json!({
                         "entity_id": press.entity_id,
                         "reminder_id": press.reminder_id,
@@ -164,7 +197,7 @@ pub fn replay(
                     });
                     runner.run("alert.snooze", &input, key)
                 }
-                Ok(wire::NotificationVerb::Open | wire::NotificationVerb::SnoozeMore) => {
+                (Ok(wire::NotificationVerb::Open | wire::NotificationVerb::SnoozeMore), _) => {
                     Ok(Ran::Done)
                 }
                 _ => Ok(Ran::Declined(

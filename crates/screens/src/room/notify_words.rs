@@ -150,6 +150,15 @@ impl Words for Catalogue {
         let when = self.when(notice, zone, fire_ms, HourCycle::of(twelve));
         let body = match notice.kind.as_str() {
             "event" | "task" => when,
+            "medicine" if notice.what.is_none() => {
+                crate::strings::health::medicine_low(self.locale)
+            }
+            "medicine" => [notice.what.as_deref(), notice.note.as_deref()]
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join(" · "),
             "person" if notice.what.is_none() => crate::strings::people::keep_in_touch(self.locale),
             _ => match notice.what.as_deref() {
                 Some("birthday") => words::notify_birthday(self.locale),
@@ -163,6 +172,10 @@ impl Words for Catalogue {
 
     fn private(&self, kind: &str) -> (String, String) {
         let title = match kind {
+            "medicine" | "cycle_day" | "workout" => {
+                let title = crate::strings::health::private_alert(self.locale);
+                return (title, String::new());
+            }
             "event" => words::notify_private_event(self.locale),
             "task" => words::notify_private_task(self.locale),
             _ => words::notify_private_date(self.locale),
@@ -183,6 +196,18 @@ impl Words for Catalogue {
 
     fn done_label(&self) -> String {
         words::notify_done(self.locale)
+    }
+
+    fn taken_label(&self) -> String {
+        crate::strings::health::dose_taken(self.locale)
+    }
+
+    fn rest_over(&self) -> String {
+        crate::strings::health::rest_over(self.locale)
+    }
+
+    fn skip_label(&self) -> String {
+        crate::strings::health::dose_skip(self.locale)
     }
 
     fn snooze(&self, choice: centraid_core::notify::snooze::Choice) -> String {
@@ -312,6 +337,7 @@ mod tests {
             at: Some(at.to_owned()),
             timing: timing.to_owned(),
             what: None,
+            note: None,
             place: place.map(str::to_owned),
             offset_min: 0,
         }

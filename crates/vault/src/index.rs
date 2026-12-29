@@ -715,11 +715,12 @@ fn apply_id(connection: &Connection, id: &str, now: i64) -> Result<()> {
 }
 
 fn apply(connection: &Connection, row: &Row, now: i64) -> Result<()> {
-    crate::alerts::sync(connection, row.n, now)?;
     let entries = entries_for(connection, &[row.n])?;
     let Some(entry) = entries.first() else {
-        return forget_all(connection, row.n);
+        forget_all(connection, row.n)?;
+        return crate::alerts::sync(connection, row.n, now);
     };
+    crate::alerts::sync(connection, row.n, now)?;
     geo::sync(connection, row.n, &row.id, entry.kind)?;
     projection::write(connection, entry)?;
     past::sync(connection, row.n, &row.id, entry.kind)

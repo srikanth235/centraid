@@ -88,6 +88,22 @@ final class NotificationPlanTests: XCTestCase {
         }
     }
 
+    func testADoseOffersTakenSkipAndSnoozeAndEachPressKeepsItsVerb() throws {
+        var category = Centraid_Core_V1_NotificationCategory()
+        category.categoryID = "alert.medicine"
+        let pairs: [(Centraid_Core_V1_NotificationVerb, String)] = [(.done, "Taken"), (.skip, "Skip")]
+        category.actions = pairs.map { verb, label in
+            var action = Centraid_Core_V1_NotificationAction()
+            action.verb = verb
+            action.label = label
+            return action
+        }
+        let built = try XCTUnwrap(Notifications.notificationCategories(from: [category]).first)
+        XCTAssertEqual(built.actions.map(\.title), ["Taken", "Skip"])
+        let verbs = built.actions.map { Notifications.verb(forActionIdentifier: $0.identifier) }
+        XCTAssertEqual(verbs, [.done, .skip])
+    }
+
     func testRetainedFiredCardSurvivesAnEmptyFutureAndLiveSet() {
         let plan = NotificationPlan.reconcile(
             wanted: [], pending: [], delivered: ["fired"], nowMs: 10_000

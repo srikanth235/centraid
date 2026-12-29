@@ -196,6 +196,9 @@ catalog! {
     counted held_touches = ("1 catch-up", "{n} catch-ups");
     counted held_transactions = ("1 transaction", "{n} transactions");
     counted held_workouts = ("1 workout", "{n} workouts");
+    counted held_foods = ("1 food", "{n} foods");
+    counted held_medicines = ("1 medicine", "{n} medicines");
+    counted held_cycle_days = ("1 cycle day", "{n} cycle days");
     plain trash_empty_headline = ("Trash is empty", "Trash is empty");
     plain trash_empty_state_body = ("Deleted items wait here for 30 days, then they are erased.", "Deleted items wait here for 30 days, then they are erased.");
     plain trash_empty_title = ("Empty trash?", "Empty trash?");
@@ -237,6 +240,9 @@ catalog! {
     plain origin_spoken = ("Came from {label}", "Came from {label}");
     plain trash_noun_transaction = ("transaction", "transaction");
     plain trash_noun_workout = ("workout", "workout");
+    plain trash_noun_food = ("food", "food");
+    plain trash_noun_medicine = ("medicine", "medicine");
+    plain trash_noun_cycle_day = ("cycle day", "cycle day");
     plain trash_purge = ("Delete forever", "Delete forever");
     plain trash_purge_title = ("Delete this {noun} forever?", "Delete this {noun} forever?");
     plain trash_purge_named = ("Delete “{title}” forever?", "Delete “{title}” forever?");

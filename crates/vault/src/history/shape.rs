@@ -191,7 +191,14 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
     (
         "reminder",
         Role::Child {
-            hosts: &["event", "task", "document", "person", "locker_item"],
+            hosts: &[
+                "event",
+                "task",
+                "document",
+                "person",
+                "locker_item",
+                "medicine",
+            ],
             via: "entity_id",
         },
     ),
@@ -387,6 +394,11 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
         "reminder",
         "snoozed_until",
         "a snooze moves one alert for a while and is not an edit of the item",
+    ),
+    (
+        "reminder",
+        "snoozed_day",
+        "the dose a snooze moves; not an edit of the medicine",
     ),
     ("photo", "blob", "immutable: the file"),
     ("photo", "media_type", "immutable: the file"),

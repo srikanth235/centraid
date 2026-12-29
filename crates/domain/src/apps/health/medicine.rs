@@ -37,10 +37,26 @@ pub struct Medicine {
     pub day: String,
     pub supply: Option<i64>,
     pub low_at: Option<i64>,
+    /// Whether each dose time has an alert.
+    pub alert: bool,
     pub recorded: Vec<Decision>,
 }
 
 impl Medicine {
+    fn of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: id(row, "id")?,
+            rev: row.get("edit_version")?,
+            name: row.get("title")?,
+            plan: plan_of(row)?,
+            day: row.get("day")?,
+            supply: row.get("remaining")?,
+            low_at: row.get("low_at")?,
+            alert: row.get("alert")?,
+            recorded: column(row, "recorded")?,
+        })
+    }
+
     pub fn low(&self) -> Option<bool> {
         Some(self.supply? <= self.low_at?)
     }
@@ -78,7 +94,8 @@ pub const DAY: Read<Medicine> = read(
                WHERE d.medicine_id=m.id AND d.day BETWEEN s.starts_on AND :day AND d.status='taken') AS remaining,
               (SELECT '[' || coalesce(group_concat(printf('{\"slot\":\"%s\",\"status\":\"%s\",\"at\":%lld}',
                 t.slot,t.status,t.at)),'') || ']' FROM medicine_dose t
-               WHERE t.medicine_id=m.id AND t.day=:day) AS recorded
+               WHERE t.medicine_id=m.id AND t.day=:day) AS recorded,
+              EXISTS (SELECT 1 FROM reminder r WHERE r.entity_id=m.id AND r.offset_min<=0) AS alert
              FROM entity e INDEXED BY entity_by_title
              CROSS JOIN medicine m INDEXED BY sqlite_autoindex_medicine_1 ON m.id=e.id
              CROSS JOIN medicine_plan p INDEXED BY sqlite_autoindex_medicine_plan_1 ON p.medicine_id=m.id AND p.starts_on=(
@@ -89,21 +106,41 @@ pub const DAY: Read<Medicine> = read(
              WHERE e.kind='medicine' AND e.deleted_at IS NULL AND (e.title,e.id)>(:a,:b)
              AND instr(lower(e.title),lower(:query))>0 ORDER BY e.title,e.id LIMIT :n",
         params: &[param("day",ParamTy::Day),param("query",ParamTy::Text)],
-        reads: &["medicine","medicine_plan","medicine_dose"],
+        reads: &["medicine","medicine_plan","medicine_dose","reminder"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("title","a"),asc_id("id","b")],
     },
-    |row| {
-        Ok(Medicine {
-            id: id(row, "id")?,
-            rev: row.get("edit_version")?,
-            name: row.get("title")?,
-            plan: plan_of(row)?,
-            day: row.get("day")?,
-            supply: row.get("remaining")?,
-            low_at: row.get("low_at")?,
-            recorded: column(row, "recorded")?,
-        })
+    Medicine::of,
+);
+
+/// One medicine with the plan it ends on, which is the one an edit changes.
+pub const MEDICINE: Read<Medicine> = read(
+    ReadDecl {
+        name: "health.medicine",
+        shape: Shape::BoundedChild,
+        sql: "SELECT entity.id,entity.title,entity.edit_version,medicine.low_at,:day AS day,
+              medicine_plan.starts_on,dose,note,rule,times,medicine_plan.supply,
+              (SELECT s.supply-(SELECT count(*) FROM medicine_dose d INDEXED BY doses_taken
+                 WHERE d.medicine_id=:id AND d.day BETWEEN s.starts_on AND :day AND d.status='taken')
+               FROM medicine_plan s INDEXED BY medicine_stock
+               WHERE s.medicine_id=:id AND s.starts_on<=:day AND s.supply IS NOT NULL
+               ORDER BY s.starts_on DESC LIMIT 1) AS remaining,
+              (SELECT '[' || coalesce(group_concat(printf('{\"slot\":\"%s\",\"status\":\"%s\",\"at\":%lld}',
+                t.slot,t.status,t.at)),'') || ']' FROM medicine_dose t
+               WHERE t.medicine_id=:id AND t.day=:day) AS recorded,
+              EXISTS (SELECT 1 FROM reminder r WHERE r.entity_id=:id AND r.offset_min<=0) AS alert
+             FROM medicine_plan CROSS JOIN medicine ON medicine.id=medicine_plan.medicine_id
+             CROSS JOIN entity ON entity.id=medicine.id
+             WHERE medicine_plan.medicine_id=:id AND medicine_plan.starts_on=(
+                 SELECT max(starts_on) FROM medicine_plan WHERE medicine_id=:id)
+             AND entity.deleted_at IS NULL
+             ORDER BY medicine_plan.starts_on DESC LIMIT 2",
+        params: &[param("id",ParamTy::Id),param("day",ParamTy::Day)],
+        reads: &["medicine","medicine_plan","medicine_dose","reminder"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
     },
+    Medicine::of,
 );

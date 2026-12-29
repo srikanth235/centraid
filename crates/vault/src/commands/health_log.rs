@@ -127,7 +127,8 @@ pub(crate) fn export(connection: &Connection) -> Result<Vec<u8>> {
           FROM medicine_plan p WHERE p.medicine_id=m.id) AS plans,
          (SELECT json_group_array(json_object('day',d.day,'slot',d.slot,'status',d.status,
              'at',strftime('%Y-%m-%dT%H:%M:%fZ',d.at/1000.0,'unixepoch')) ORDER BY d.day,d.slot)
-          FROM medicine_dose d WHERE d.medicine_id=m.id) AS doses
+          FROM medicine_dose d WHERE d.medicine_id=m.id) AS doses,
+         EXISTS(SELECT 1 FROM reminder r WHERE r.entity_id=m.id AND r.offset_min<=0) AS alert
          FROM medicine m JOIN entity e ON e.id=m.id WHERE e.deleted_at IS NULL ORDER BY m.id",
     )?;
     let mut rows = statement.query([])?;
@@ -136,6 +137,7 @@ pub(crate) fn export(connection: &Connection) -> Result<Vec<u8>> {
             id: crate::id::get_id(row, 0)?,
             name: row.get(1)?,
             low_at: row.get(2)?,
+            alert: row.get("alert")?,
             plans: column(row, "plans")?,
             doses: column(row, "doses")?,
         };

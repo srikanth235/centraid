@@ -128,6 +128,7 @@ enum NotificationOutbox {
             case .open: return "open"
             case .tomorrow: return "tomorrow"
             case .undo: return "undo"
+            case .skip: return "skip"
             default: return String(verb)
             }
         }

@@ -785,7 +785,7 @@ CREATE INDEX event_attachment_by_event ON event_attachment(event_id, position, i
 -- field (plain, never sealed: a notification names the item and the field's label, nothing else, I8).
 -- Amendment 3: a reminder goes only where there is a time to fire at. It carries its entity's kind
 -- (a key into `entity(id, kind)`) and `via_child` (whether it names a child row), and `reminder_target`
--- says which pairs exist: an event or a task names no child, a person names a date or their cadence, a Locker item names a field.
+-- says which pairs exist: an event, a task or a medicine names no child, a person names a date or their cadence, a Locker item names a field.
 CREATE TABLE reminder (
   id            BLOB PRIMARY KEY CHECK (length(id) = 16),
   entity_id     BLOB NOT NULL CHECK (length(entity_id) = 16),
@@ -794,6 +794,8 @@ CREATE TABLE reminder (
   field_id      BLOB CHECK (field_id IS NULL OR length(field_id) = 16),
   offset_min    INTEGER NOT NULL,
   snoozed_until INTEGER CHECK (snoozed_until IS NULL OR snoozed_until >= 0),
+  -- The day of the medicine dose a snooze moves: one dose time rings on many days.
+  snoozed_day   TEXT CHECK (snoozed_day IS NULL OR date(snoozed_day) IS snoozed_day),
   cadence_from  INTEGER CHECK (cadence_from IS NULL OR (cadence_from >= 0
                   AND offset_min = 0 AND date_id IS NULL AND field_id IS NULL)),
   via_child     INTEGER GENERATED ALWAYS AS (date_id IS NOT NULL OR field_id IS NOT NULL OR cadence_from IS NOT NULL) VIRTUAL,
@@ -2042,7 +2044,7 @@ INSERT INTO derivative_variant (code, has_out) VALUES
   ('thumb',1), ('preview',1), ('poster',1), ('text',0), ('caption',0), ('phash',0), ('thumbhash',0);
 
 INSERT INTO person_date_kind (code, single) VALUES ('birthday', 1), ('anniversary', 0), ('other', 0);
-INSERT INTO reminder_target (kind, via_child) VALUES ('event', 0), ('task', 0), ('document', 0), ('person', 1), ('locker_item', 1);
+INSERT INTO reminder_target (kind, via_child) VALUES ('event', 0), ('task', 0), ('document', 0), ('person', 1), ('locker_item', 1), ('medicine', 0);
 
 INSERT INTO health_metric (code, cadence, has_value2, unit, min_value, max_value) VALUES
   ('steps',               'total',   0, 'count',       0,    NULL),

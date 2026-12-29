@@ -568,6 +568,7 @@ pub const READING_BY_ID: Read<ReadingDetail> = read(
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrashedHealth {
     pub id: String,
+    pub kind: String,
     pub title: String,
     pub metric: Option<String>,
     pub value: Option<f64>,
@@ -584,6 +585,7 @@ impl TrashedHealth {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
+            kind: row.get("kind")?,
             title: row.get("title")?,
             metric: row.get("metric")?,
             value: row.get("value")?,
@@ -603,7 +605,7 @@ pub const TRASH_NAMES: Read<TrashedHealth> = read(
     ReadDecl {
         name: "health.trash_names",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, coalesce(c.day, e.title) AS title, r.metric, r.value, r.value2, m.unit, k.title AS workout_kind, \
+        sql: "SELECT e.id, e.kind, coalesce(c.day, e.title) AS title, r.metric, r.value, r.value2, m.unit, k.title AS workout_kind, \
                      a.starts, a.offset_min, e.deleted_at, e.n \
               FROM entity e INDEXED BY entity_trashed \
               LEFT JOIN reading r ON r.id = e.id LEFT JOIN health_metric m ON m.code = r.metric \
@@ -625,7 +627,7 @@ pub const TRASHED_NAME: Read<TrashedHealth> = read(
     ReadDecl {
         name: "health.trashed_name",
         shape: Shape::BoundedChild,
-        sql: "SELECT e.id, coalesce(c.day, e.title) AS title, r.metric, r.value, r.value2, m.unit, k.title AS workout_kind, \
+        sql: "SELECT e.id, e.kind, coalesce(c.day, e.title) AS title, r.metric, r.value, r.value2, m.unit, k.title AS workout_kind, \
                      a.starts, a.offset_min, e.deleted_at, e.n \
               FROM entity e \
               LEFT JOIN reading r ON r.id = e.id LEFT JOIN health_metric m ON m.code = r.metric \
@@ -766,6 +768,7 @@ pub const READS: &[ReadDecl] = &[
     METRIC_TREND.decl,
     METRIC_SPAN.decl,
     medicine::DAY.decl,
+    medicine::MEDICINE.decl,
     cycle::DAYS.decl,
     cycle::PERIODS.decl,
     water::DAY.decl,

@@ -1719,8 +1719,8 @@ fn an_alert_row_is_a_key_in_a_timing_it_says() {
     w.refuses(&row("floating", "2026-03-01T09:00:00.000Z"));
     w.refuses(&row("local", "2026-03-01T09:00"));
     w.takes(&row("fixed", "2026-03-01T09:00:00.000Z"));
-    w.refuses(&row("floating", "2026-03-01T09:00"));
-    w.takes(&format!("DELETE FROM alert WHERE reminder_id = {rid}"));
+    w.refuses(&row("fixed", "2026-03-01T09:00:00.000Z"));
+    w.takes(&row("fixed", "2026-03-02T09:00:00.000Z"));
     w.takes(&row("floating", "2026-03-01T09:00"));
 }
 

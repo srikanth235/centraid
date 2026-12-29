@@ -1536,3 +1536,13 @@ pub fn note_editor(editor: wire::RoomNoteEditor) -> wire::RoomBlock {
 pub fn chart(chart: wire::RoomChart) -> wire::RoomBlock {
     block(B::Chart(chart))
 }
+
+#[must_use]
+pub fn month(month: wire::RoomMonth) -> wire::RoomBlock {
+    block(B::Month(month))
+}
+
+#[must_use]
+pub fn sets(sets: wire::RoomSets) -> wire::RoomBlock {
+    block(B::Sets(sets))
+}

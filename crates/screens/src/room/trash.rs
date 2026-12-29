@@ -49,7 +49,7 @@ static APPS: &[App] = &[
         key: "health",
         title: crate::strings::health::title,
         read: &apps::health::TRASH,
-        kinds: &["workout", "reading"],
+        kinds: &["workout", "food_entry", "medicine", "cycle_day", "reading"],
     },
     App {
         key: "locker",
@@ -193,6 +193,9 @@ pub(super) fn noun(kind: &str) -> String {
         "touch" => words::trash_noun_touch(EN),
         "txn" => words::trash_noun_transaction(EN),
         "workout" => words::trash_noun_workout(EN),
+        "food_entry" => words::trash_noun_food(EN),
+        "medicine" => words::trash_noun_medicine(EN),
+        "cycle_day" => words::trash_noun_cycle_day(EN),
         _ => words::trash_noun_item(EN),
     }
 }
@@ -224,6 +227,9 @@ pub(crate) fn count_of(kind: &str, n: u64) -> String {
         "touch" => words::held_touches(EN, n),
         "txn" => words::held_transactions(EN, n),
         "workout" => words::held_workouts(EN, n),
+        "food_entry" => words::held_foods(EN, n),
+        "medicine" => words::held_medicines(EN, n),
+        "cycle_day" => words::held_cycle_days(EN, n),
         _ => words::held_items(EN, n),
     }
 }

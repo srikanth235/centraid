@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::device::{Checked, MemoryStore};
-use centraid_core::notify::desired::{Extra, Inputs, desired};
+use centraid_core::notify::desired::{Extra, Inputs, Opens, desired};
 use centraid_core::notify::snooze::{Choice, Choices};
 use centraid_core::notify::{
     DeviceLedger, Ledger, MemoryLedger, Ran, Runner, Scheduler, Words, categories, replay,
@@ -100,6 +100,18 @@ impl Words for English {
 
     fn done_label(&self) -> String {
         "Done".to_owned()
+    }
+
+    fn taken_label(&self) -> String {
+        "Taken".to_owned()
+    }
+
+    fn rest_over(&self) -> String {
+        "Rest is over".to_owned()
+    }
+
+    fn skip_label(&self) -> String {
+        "Skip".to_owned()
     }
 
     fn snooze(&self, choice: Choice) -> String {
@@ -302,7 +314,13 @@ fn an_event_notice_carries_its_place_and_a_task_or_a_bare_event_carries_none() {
                 .map_err(Into::into)
         })
         .unwrap();
-    let place_of = |reminder: &String| notices[reminder].place.as_deref();
+    let place_of = |reminder: &String| {
+        let (_, notice) = notices
+            .iter()
+            .find(|((id, _), _)| id == reminder)
+            .expect("a notice");
+        notice.place.as_deref()
+    };
     assert_eq!(place_of(&reminders[0]), Some("Home"));
     assert_eq!(place_of(&reminders[1]), None);
     assert_eq!(place_of(&reminders[2]), None);
@@ -503,7 +521,7 @@ fn a_floating_alert_moves_forward_by_the_gap_and_fires_once_at_the_earlier_fold(
 }
 
 #[test]
-fn done_is_on_a_task_alert_only_and_the_three_snoozes_are_on_every_kind() {
+fn done_is_on_a_task_and_a_dose_only_and_a_snooze_is_on_every_kind() {
     use wire::NotificationVerb as V;
     let shown = |kind: &str, buttons: usize| -> Vec<(i32, String)> {
         categories(&English, Choices::default(), buttons)
@@ -527,8 +545,21 @@ fn done_is_on_a_task_alert_only_and_the_three_snoozes_are_on_every_kind() {
     let three = [snooze("10m"), snooze("60m"), snooze("tomorrow")];
     assert_eq!(shown("task", 4)[0], done);
     assert_eq!(shown("task", 4)[1..], three);
-    assert_eq!(shown("task", 3), [done, snooze("10m"), more]);
-    for kind in ["event", "person", "locker_item", "document"] {
+    assert_eq!(shown("task", 3), [done, snooze("10m"), more.clone()]);
+    let taken = (V::Done as i32, "Taken".to_owned());
+    let skip = (V::Skip as i32, "Skip".to_owned());
+    assert_eq!(
+        shown("medicine", 4),
+        [taken.clone(), skip.clone(), snooze("10m"), more.clone()]
+    );
+    assert_eq!(shown("medicine", 3), [taken, skip, more]);
+    for kind in [
+        "event",
+        "person",
+        "locker_item",
+        "document",
+        "medicine_supply",
+    ] {
         assert_eq!(shown(kind, 4), three, "{kind}");
         assert_eq!(shown(kind, 3), three, "{kind}");
     }
@@ -590,6 +621,72 @@ fn a_press_moves_the_alert_it_was_on_and_the_link_opens_that_alerts_sheet() {
         fires(&after),
         expected,
         "09:00 the next day where the phone is"
+    );
+}
+
+#[test]
+fn a_press_on_a_dose_records_that_dose_however_late_it_runs() {
+    use wire::NotifyPressOutcome as O;
+    let world = World::new();
+    let medicine = id(63);
+    world.run(
+        "medicine.add",
+        json!({ "id": medicine, "name": "Metformin", "low_at": 1, "plan": {
+            "starts_on": "2026-11-26", "dose": "1 tablet", "rule": "FREQ=DAILY",
+            "times": ["23:30"], "supply": 2 } }),
+    );
+    let owner = world.vault_id();
+    let scheduler = Scheduler::new();
+    let before = world.set(&scheduler, NOW);
+    let first = &before.all[0];
+    assert_eq!(first.fire_local, "2026-11-26T23:30");
+    assert_eq!(first.category_id, "alert.medicine");
+    let mut taken = press(
+        "t",
+        &owner,
+        wire::NotificationVerb::Done,
+        &medicine,
+        NOW + DAY,
+    );
+    taken.reminder_id.clone_from(&first.reminder_id);
+    let mut skipped = taken.clone();
+    skipped.verb = wire::NotificationVerb::Skip as i32;
+    skipped.id = "s".to_owned();
+    skipped.key = "key-s".to_owned();
+    let run = |presses: &[wire::NotifyPress]| {
+        outcomes(&replay(
+            presses,
+            &owner,
+            NOW + DAY,
+            "UTC",
+            &Real(&world.handle),
+            &MemoryLedger::default(),
+        ))
+    };
+    assert_eq!(
+        run(&[taken, skipped.clone()]),
+        [O::Applied as i32, O::Expired as i32]
+    );
+    let after = world.set(&scheduler, NOW + DAY);
+    let supply = &after.all[0];
+    assert_eq!(supply.category_id, "alert.medicine_supply");
+    assert_eq!(supply.fire_at_ms, NOW + DAY + 60_000);
+    assert!(
+        after.all[1..]
+            .iter()
+            .all(|each| each.fire_local.as_str() > "2026-11-27"),
+        "the dose of the 26th is recorded, though the press ran on the 27th"
+    );
+    let next = &after.all[1];
+    skipped.id = "n".to_owned();
+    skipped.key = "key-n".to_owned();
+    skipped.reminder_id.clone_from(&next.reminder_id);
+    assert_eq!(run(&[skipped]), [O::Applied as i32]);
+    let last = world.set(&scheduler, NOW + DAY);
+    assert!(
+        last.all
+            .iter()
+            .all(|each| each.reminder_id != next.reminder_id)
     );
 }
 
@@ -923,7 +1020,7 @@ fn screen_notify_bridge_offers_asks_and_reads_os_facts_from_core_scheduler() {
             fire_at_ms: NOW + HOUR,
             title: "Backup is behind".to_owned(),
             body: "Open Backup".to_owned(),
-            opens_backup: true,
+            opens: Opens::Backup,
         }],
         wanted: vec!["backup-stale:bridge-test".to_owned()],
     };
@@ -1272,7 +1369,7 @@ fn the_backups_stale_notice_rides_its_own_channel_and_the_permission_is_asked_on
                 fire_at_ms: NOW + 3 * DAY,
                 title: "Your backup is a week old".into(),
                 body: "Open Centraid to back up.".into(),
-                opens_backup: true,
+                opens: Opens::Backup,
             }],
             wanted: vec!["backup|stale|g0".into()],
         },
@@ -1311,6 +1408,10 @@ impl Runner for Real<'_> {
             Ok(outcome) => Ok(Ran::Declined(outcome.reason.unwrap_or_default())),
             Err(error) => Err(error.to_string()),
         }
+    }
+
+    fn snooze_cycle(&self, _until_ms: i64) -> Result<Ran, String> {
+        Ok(Ran::Declined(String::new()))
     }
 }
 

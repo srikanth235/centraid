@@ -4,8 +4,11 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{CommandCtx, CommandDefinition, Idempotency, entity, health_log};
-use crate::error::Result;
+use super::{
+    CommandCondition, CommandCtx, CommandDefinition, Idempotency, entity, health_log, reminder,
+};
+use crate::alerts::{SUPPLY_LEAD, slot_lead};
+use crate::error::{Result, VaultError};
 use crate::id::parse_id_bytes;
 use crate::model::Kind;
 use crate::time::recurrence::{ExpandInput, Semantics, expand};
@@ -139,17 +142,75 @@ pub(super) struct Record {
     pub id: String,
     pub name: String,
     pub low_at: Option<i64>,
+    #[serde(default = "alerting")]
+    pub alert: bool,
     pub plans: Vec<Plan>,
     pub doses: Vec<Dose>,
 }
 
+const fn alerting() -> bool {
+    true
+}
+
+fn valid_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 200 {
+        return Err(health_log::refuse(
+            "Enter a medicine name of up to 200 characters.",
+        ));
+    }
+    Ok(name)
+}
+
+fn amount(value: i64) -> Result<i64> {
+    (0..=1_000_000)
+        .contains(&value)
+        .then_some(value)
+        .ok_or_else(|| health_log::refuse("Enter the number you have left."))
+}
+
+/// Today where the member is: the zone the phone named, else the vault's.
+fn today(ctx: &CommandCtx<'_, '_>) -> Result<String> {
+    let vault_zone: Option<String> =
+        ctx.connection()
+            .query_row("SELECT zone FROM vault WHERE id=1", [], |row| row.get(0))?;
+    let zone = FireZone::resolve(ctx.optional_str("zone"), vault_zone.as_deref())
+        .or_else(|_| FireZone::named("UTC"))
+        .map_err(|_| health_log::refuse("Choose a time zone for this medicine."))?;
+    Ok(wall_iso(zone.zoned_parts(ctx.now_ms), false))
+}
+
+/// One reminder for each dose time from today's plan on, and one for a low supply.
+fn set_alerts(ctx: &CommandCtx<'_, '_>, id: &str, alert: bool, today: &str) -> Result<()> {
+    let key = parse_id_bytes(id)?;
+    let mut leads = Vec::new();
+    if alert {
+        let times: Vec<String> = ctx
+            .connection()
+            .prepare_cached(
+                "SELECT DISTINCT time.value FROM medicine_plan p, json_each(p.times) time
+                  WHERE p.medicine_id=?1 AND p.starts_on >= ifnull((SELECT max(starts_on) FROM medicine_plan
+                        WHERE medicine_id=?1 AND starts_on<=?2), '')",
+            )?
+            .query_map(params![key, today], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        leads.extend(times.iter().filter_map(|time| slot_lead(time)));
+    }
+    let low: bool = ctx.connection().query_row(
+        "SELECT low_at IS NOT NULL FROM medicine WHERE id=?1",
+        [key],
+        |row| row.get(0),
+    )?;
+    if low {
+        leads.push(SUPPLY_LEAD);
+    }
+    reminder::set_leads(ctx, id, &leads)?;
+    Ok(())
+}
+
 impl Record {
     pub fn create(mut self, ctx: &CommandCtx<'_, '_>) -> Result<Value> {
-        if self.name.trim().is_empty() || self.name.chars().count() > 200 {
-            return Err(health_log::refuse(
-                "Enter a medicine name of up to 200 characters.",
-            ));
-        }
+        valid_name(&self.name)?;
         if self.plans.is_empty()
             || self
                 .plans
@@ -192,6 +253,7 @@ impl Record {
         for (dose, stamp) in self.doses.iter().zip(stamps) {
             put_dose(ctx.connection(), id, dose, stamp)?;
         }
+        set_alerts(ctx, &self.id, self.alert, &today(ctx)?)?;
         health_log::saved(ctx, &self.id)
     }
 }
@@ -201,38 +263,92 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
         id: ctx.required_str("id")?.into(),
         name: ctx.required_str("name")?.into(),
         low_at: ctx.input["low_at"].as_i64(),
+        alert: ctx.input["alert"].as_bool().unwrap_or(true),
         plans: vec![health_log::parse(&ctx.input["plan"])?],
         doses: vec![],
     }
     .create(ctx)
 }
 
-fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
-    let id = ctx.required_str("id")?;
-    let key = health_log::live(ctx, id, Kind::Medicine)?;
+/// Put a new plan in force from its own day on. Today is allowed while nothing is recorded today.
+fn replan(ctx: &CommandCtx<'_, '_>, key: [u8; 16], today: &str) -> Result<()> {
     let mut plan: Plan = health_log::parse(&ctx.input["plan"])?;
     plan.validate()?;
-    let vault_zone: Option<String> =
-        ctx.connection()
-            .query_row("SELECT zone FROM vault WHERE id=1", [], |row| row.get(0))?;
-    let zone = FireZone::resolve(ctx.optional_str("zone"), vault_zone.as_deref())
-        .map_err(|_| health_log::refuse("Choose a time zone for this medicine."))?;
-    let today = wall_iso(zone.zoned_parts(ctx.now_ms), false);
-    let taken: bool = ctx.connection().query_row(
+    let recorded: bool = ctx.connection().query_row(
         "SELECT EXISTS(SELECT 1 FROM medicine_dose WHERE medicine_id=?1 AND day>=?2)",
         params![key, plan.starts_on],
         |row| row.get(0),
     )?;
-    if plan.starts_on <= today || taken {
+    if plan.starts_on.as_str() < today || recorded {
         return Err(health_log::refuse(
-            "Choose a future day after the last recorded dose.",
+            "Choose a day after the last recorded dose.",
         ));
     }
     ctx.connection().execute(
         "DELETE FROM medicine_plan WHERE medicine_id=?1 AND starts_on>?2",
         params![key, plan.starts_on],
     )?;
-    put_plan(ctx.connection(), key, &plan)?;
+    put_plan(ctx.connection(), key, &plan)
+}
+
+/// What is left now: the count the plan in force started with is what was taken since and this.
+fn restock(ctx: &CommandCtx<'_, '_>, key: [u8; 16], today: &str) -> Result<()> {
+    let db = ctx.connection();
+    let since: String = db.query_row(
+        "SELECT ifnull((SELECT max(starts_on) FROM medicine_plan WHERE medicine_id=?1 AND starts_on<=?2),
+                (SELECT min(starts_on) FROM medicine_plan WHERE medicine_id=?1))",
+        params![key, today],
+        |row| row.get(0),
+    )?;
+    let left = ctx.input["supply"].as_i64().map(amount).transpose()?;
+    db.execute(
+        "UPDATE medicine_plan SET supply=CASE WHEN starts_on=?2 THEN ?3 + (SELECT count(*) FROM medicine_dose
+             WHERE medicine_id=?1 AND day>=?2 AND status='taken') END
+         WHERE medicine_id=?1 AND (starts_on>=?2 OR ?3 IS NULL)",
+        params![key, since, left],
+    )?;
+    Ok(())
+}
+
+fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
+    let id = ctx.required_str("id")?;
+    let key = health_log::live(ctx, id, Kind::Medicine)?;
+    let today = today(ctx)?;
+    if let Some(name) = ctx.optional_str("name") {
+        entity::rename(ctx, id, valid_name(name)?)?;
+    }
+    if ctx.input.get("plan").is_some() {
+        replan(ctx, key, &today)?;
+    }
+    if ctx.input.get("supply").is_some() {
+        restock(ctx, key, &today)?;
+    }
+    if let Some(low_at) = ctx.input.get("low_at") {
+        ctx.connection().execute(
+            "UPDATE medicine SET low_at=?2 WHERE id=?1",
+            params![key, low_at.as_i64().map(amount).transpose()?],
+        )?;
+    }
+    let unknown: bool = ctx.connection().query_row(
+        "SELECT low_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM medicine_plan
+             WHERE medicine_id=?1 AND supply IS NOT NULL) FROM medicine WHERE id=?1",
+        [key],
+        |row| row.get(0),
+    )?;
+    if unknown {
+        return Err(health_log::refuse(
+            "Enter your supply before choosing a low supply reminder.",
+        ));
+    }
+    let alert = match ctx.input["alert"].as_bool() {
+        Some(alert) => alert,
+        None => ctx.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM reminder WHERE entity_id=?1 AND offset_min<=0)",
+            [key],
+            |row| row.get(0),
+        )?,
+    };
+    set_alerts(ctx, id, alert, &today)?;
     ctx.touch(id)?;
     health_log::saved(ctx, id)
 }
@@ -248,23 +364,36 @@ pub fn plan_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Plan> {
     })
 }
 
-fn record(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
-    let id = ctx.required_str("id")?;
-    let key = health_log::live(ctx, id, Kind::Medicine)?;
+/// The medicine, the dose and when it was decided, once the dose is on the plan and still open.
+fn open_dose(ctx: &CommandCtx<'_, '_>) -> Result<([u8; 16], Dose, i64)> {
+    let key = health_log::live(ctx, ctx.required_str("id")?, Kind::Medicine)?;
     let dose: Dose = health_log::parse(&ctx.input["dose"])?;
-    let plan=ctx.connection().query_row(
-        "SELECT * FROM medicine_plan WHERE medicine_id=?1 AND starts_on<=?2 ORDER BY starts_on DESC LIMIT 1",
-        params![key,dose.day],plan_of
-    ).optional()?;
+    let plan = ctx
+        .connection()
+        .query_row(
+            "SELECT * FROM medicine_plan WHERE medicine_id=?1 AND starts_on<=?2 ORDER BY starts_on DESC LIMIT 1",
+            params![key, dose.day],
+            plan_of,
+        )
+        .optional()?;
     let at = dose.validate(plan.as_slice())?;
-    let already: bool = ctx.connection().query_row(
-        "SELECT EXISTS(SELECT 1 FROM medicine_dose WHERE medicine_id=?1 AND day=?2 AND slot=?3)",
-        params![key, dose.day, dose.slot],
-        |row| row.get(0),
-    )?;
-    if already {
+    if crate::alerts::recorded(ctx.connection(), key, &dose.day, &dose.slot)? {
         return Err(health_log::refuse("This dose is already recorded."));
     }
+    Ok((key, dose, at))
+}
+
+fn pre_record(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    match open_dose(ctx) {
+        Ok(_) => Ok(None),
+        Err(VaultError::Refused { sentence }) => Ok(Some(sentence)),
+        Err(error) => Err(error),
+    }
+}
+
+fn record(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
+    let id = ctx.required_str("id")?;
+    let (key, dose, at) = open_dose(ctx)?;
     put_dose(ctx.connection(), key, &dose, at)?;
     ctx.touch(id)?;
     health_log::saved(ctx, id)
@@ -276,7 +405,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             "medicine.add",
             "medicine",
             r#"{"type":"object","required":["id","name","plan"],"additionalProperties":false,"properties":{
-          "id":{"type":"string"},"name":{"type":"string"},"low_at":{"type":"integer","minimum":0,"maximum":1000000},"plan":{"type":"object"}
+          "id":{"type":"string"},"name":{"type":"string"},"low_at":{"type":"integer","minimum":0,"maximum":1000000},"plan":{"type":"object"},
+          "alert":{"type":"boolean","description":"Alert at each dose time. On when it is left out."},"zone":{"type":"string"}
         }}"#,
             Idempotency::Once,
             &[],
@@ -285,8 +415,11 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "medicine.edit",
             "medicine",
-            r#"{"type":"object","required":["id","expected_rev","plan"],"additionalProperties":false,"properties":{
-          "id":{"type":"string"},"expected_rev":{"type":"integer","minimum":0},"zone":{"type":"string"},"plan":{"type":"object"}
+            r#"{"type":"object","required":["id","expected_rev"],"additionalProperties":false,"properties":{
+          "id":{"type":"string"},"expected_rev":{"type":"integer","minimum":0},"zone":{"type":"string"},"plan":{"type":"object"},
+          "name":{"type":"string"},"alert":{"type":"boolean","description":"Alert at each dose time."},
+          "supply":{"type":["integer","null"],"minimum":0,"maximum":1000000,"description":"How many are left now. Null stops counting."},
+          "low_at":{"type":["integer","null"],"minimum":0,"maximum":1000000,"description":"Say once when this many are left. Null says nothing."}
         }}"#,
             Idempotency::Idempotent,
             &entity::STALE_GUARD,
@@ -295,11 +428,18 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "medicine.record",
             "medicine",
-            r#"{"type":"object","required":["id","expected_rev","dose"],"additionalProperties":false,"properties":{
+            r#"{"type":"object","required":["id","dose"],"additionalProperties":false,"properties":{
           "id":{"type":"string"},"expected_rev":{"type":"integer","minimum":0},"dose":{"type":"object"}
         }}"#,
             Idempotency::Once,
-            &entity::STALE_GUARD,
+            &[
+                entity::STALE_GUARD[0],
+                entity::STALE_GUARD[1],
+                CommandCondition {
+                    predicate: "the_dose_is_still_open",
+                    check: pre_record,
+                },
+            ],
             record,
         ),
     ]

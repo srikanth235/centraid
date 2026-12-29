@@ -21,7 +21,9 @@ use crate::strings::{
     reminders as reminder_words, shared,
 };
 
+mod cycle;
 mod food;
+mod medicines;
 mod water;
 
 pub const HEALTH: &str = "health";
@@ -53,7 +55,9 @@ const VITAL_METRICS: [&str; 4] = ["weight_kg", "blood_pressure", "glucose_mmol",
 #[must_use]
 pub fn registry() -> Registry {
     Registry::new()
+        .merge(cycle::registry())
         .merge(food::registry())
+        .merge(medicines::registry())
         .merge(water::registry())
         .exact(TRENDS, || Box::new(TrendsRoom::default()))
         .with(Box::new(|key| {
@@ -350,6 +354,22 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             &words::more_food_meta(EN),
             "Bowl",
             Handler::Open(food::FOOD.to_owned()),
+        ),
+        super::more::row(
+            sel,
+            "more/medicines",
+            &words::medicines_title(EN),
+            &words::more_medicines_meta(EN),
+            "Pill",
+            Handler::Open(medicines::MEDICINES.to_owned()),
+        ),
+        super::more::row(
+            sel,
+            "more/cycle",
+            &words::cycle_title(EN),
+            &words::more_cycle_meta(EN),
+            "Moon",
+            Handler::Open(cycle::CYCLE.to_owned()),
         ),
         super::more::row(
             sel,
@@ -822,6 +842,13 @@ fn kept_section(b: &mut Build<'_>) -> Option<wire::RoomBlock> {
     let kept = [
         ("water", water::WATER, "Water", water::summary(b)),
         ("food", food::FOOD, "Bowl", food::summary(b)),
+        (
+            "medicines",
+            medicines::MEDICINES,
+            "Pill",
+            medicines::summary(b),
+        ),
+        ("cycle", cycle::CYCLE, "Moon", cycle::summary(b)),
     ];
     let rows: Vec<_> = kept
         .into_iter()
@@ -2814,9 +2841,16 @@ fn trashed_words(door: &dyn Door, row: &reads::TrashedHealth) -> (String, &'stat
     }
     let title = match (&row.workout_kind, &row.starts) {
         (Some(kind), Some(starts)) => workout_name(door, &row.title, kind, starts, row.offset_min),
+        _ if row.kind == "cycle_day" => crate::kit::civil::short(EN, &row.title, &door.today()),
         _ => row.title.clone(),
     };
-    (title, "Gym")
+    let icon = match row.kind.as_str() {
+        "food_entry" => "Bowl",
+        "medicine" => "Pill",
+        "cycle_day" => "Moon",
+        _ => "Gym",
+    };
+    (title, icon)
 }
 
 pub(super) fn trash_names(
