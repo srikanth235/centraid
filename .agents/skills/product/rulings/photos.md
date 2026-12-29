@@ -6,7 +6,7 @@ Keep zoom across visits. Pinch steps between Years, Months and All. The switch s
 
 **Adding by hand** (#1301, 2026-12-23). The plus in the Library offers “Take a photo” and “Choose a file”. The photo goes in the vault only: nothing is written to the phone’s own library. With part of the library allowed, a line above the grid says so and offers “Choose photos”. The phone’s own reminder about it is off.
 
-People are tagged by hand. Use names the member gave places, then offline names, then local relative descriptions, then admit the name is unknown. Never expose coordinates as a name or export relative descriptions. Allow rename and merge. Only a place without a name asks for one; every other is renamed from its menu (#1301, 2026-12-23). An edit creates a new photo with the original’s moment and provenance, and opens it once saved. Leaving an edit or a pick asks before it is dropped. A repeated offer must not duplicate it. A capture inside another item stays there.
+People are tagged by hand. Use names the member gave places, then offline names, then local relative descriptions, then admit the name is unknown. Never expose coordinates as a name or export relative descriptions. Allow rename and merge. Only a place without a name asks for one; every other is renamed from its menu (#1301, 2026-12-23). An edit creates a new photo with the original’s moment and provenance, and opens it once saved. Leaving an edit or a pick asks before it is dropped. A video offers trim, crop, adjust and filters, for the whole video, and saves a new one (target). Joining, music, text, speed and drawing on a video are out (owner, 2026-12-29, #1301). A repeated offer must not duplicate it. A capture inside another item stays there.
 
 ## Which copy disappears?
 

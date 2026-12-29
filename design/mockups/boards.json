@@ -455,7 +455,11 @@
             {"name": "PhotoEditAuto", "title": "5 · Auto-fix, held to compare"},
             {"name": "PhotoEditFilters", "title": "5 · Filters, each seen on the photo"},
             {"name": "PhotoEditDraw", "title": "5 · Draw and write on a photo"},
-            {"name": "VideoTrim", "title": "5 · Trim a video"},
+            {"name": "VideoTrim", "title": "5 · Edit a video: trim"},
+            {"name": "VideoEditCrop", "title": "5 · Edit a video: crop"},
+            {"name": "VideoEditAdjust", "title": "5 · Edit a video: adjust"},
+            {"name": "VideoEditFilters", "title": "5 · Edit a video: filters"},
+            {"name": "VideoEditSaving", "title": "5 · Edit a video, saving"},
             {"name": "PhotoLive", "title": "2 · A Live Photo, playing"}
           ]
         },

@@ -2032,6 +2032,18 @@ reach = "manual: not built yet (target)"
 [PhotoEditDraw]
 reach = "manual: not built yet (target)"
 
+[VideoEditAdjust]
+reach = "manual: not built yet (target)"
+
+[VideoEditCrop]
+reach = "manual: not built yet (target)"
+
+[VideoEditFilters]
+reach = "manual: not built yet (target)"
+
+[VideoEditSaving]
+reach = "manual: not built yet (target)"
+
 [VideoTrim]
 reach = "manual: not built yet (target)"
 
