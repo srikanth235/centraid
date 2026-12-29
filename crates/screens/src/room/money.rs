@@ -1519,6 +1519,20 @@ impl RoomScreen for ActivityRoom {
                 vec![first_open(b)]
             }
         } else {
+            const ACTIVITY_DAY: &str = "section/activity/";
+            b.day_clock(|door, room| {
+                let Some(wire::room::State::Ready(ready)) = &mut room.state else {
+                    return;
+                };
+                let today = door.today();
+                for block in &mut ready.blocks {
+                    if let Some(wire::room_block::Kind::Section(section)) = &mut block.kind
+                        && let Some(day) = section.selector_id.strip_prefix(ACTIVITY_DAY)
+                    {
+                        section.heading = crate::kit::civil::heading(EN, day, &today);
+                    }
+                }
+            });
             let today = b.door.today();
             let mut days: Vec<(String, Vec<&reads::TxnSummary>)> = Vec::new();
             for txn in &filtered {
@@ -1549,7 +1563,7 @@ impl RoomScreen for ActivityRoom {
                         .collect::<Vec<_>>()
                         .join(" · ")
                 };
-                let id = format!("section/activity/{day}");
+                let id = format!("{ACTIVITY_DAY}{day}");
                 let mut section = blocks::section(
                     &mut b.sel,
                     &id,

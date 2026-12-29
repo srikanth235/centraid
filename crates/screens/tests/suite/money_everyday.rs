@@ -62,6 +62,42 @@ fn filed_under(handle: &Handle, txn: &str) -> Vec<String> {
 }
 
 #[test]
+fn activity_updates_day_headings_at_midnight_without_changing_the_transactions() {
+    use super::promise_support::{clock, send};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let clock = clock();
+    let handle = super::room_support::phone_at(dir.path(), "money-midnight", clock.clone());
+    let account = cash(&handle);
+    paid(&handle, &account, "Bus", "2026-11-26", -200);
+    paid(&handle, &account, "Train", "2026-11-27", -500);
+    let page = open(&handle, "money", true);
+    let tick = |page: &wire::RoomShown| {
+        send(
+            &handle,
+            page,
+            wire::room_event::Kind::Minute(wire::RoomMinute {}),
+        )
+    };
+    let before = text(&page);
+    assert!(
+        before.contains("Today") && before.contains("Tomorrow"),
+        "{before}"
+    );
+    assert!(page.room.as_ref().expect("room").tells_time);
+    assert!(tick(&page).shown.is_empty());
+    clock.advance_days(1);
+    let next = first(tick(&page));
+    assert_eq!(next.instance, page.instance);
+    assert_eq!(
+        text(&next),
+        before
+            .replace("Today", "Yesterday")
+            .replace("Tomorrow", "Today")
+    );
+    assert!(tick(&next).shown.is_empty());
+}
+
+#[test]
 fn an_activity_page_is_consumed_once_even_when_the_last_day_changes() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "money-page-once");
