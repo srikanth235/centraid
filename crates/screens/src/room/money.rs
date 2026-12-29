@@ -2997,9 +2997,6 @@ impl RoomScreen for TxnDetailRoom {
                 &repeat_words(&repeat.term.rrule),
                 wire::RoomFactKind::Text,
             );
-            if txn.expected {
-                fact = blocks::noted(fact, &words::expected_fact(EN));
-            }
             fact.open_selector_id = b.sel.on(
                 "fact/repeat",
                 Handler::Open(format!("money/repeat/{}", repeat.id)),
@@ -3033,6 +3030,9 @@ impl RoomScreen for TxnDetailRoom {
             ));
         }
         blocks_out.push(blocks::inline_facts(facts));
+        if txn.expected {
+            blocks_out.push(blocks::footnote(&words::expected_fact(EN)));
+        }
         if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
             blocks_out.push(block);
         }

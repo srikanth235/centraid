@@ -119,8 +119,13 @@ fn paying(b: &mut Build<'_>, id: &str) -> Result<Option<Repeat>, Refused> {
         .find(|repeat| repeat.to_account_id.as_deref() == Some(id)))
 }
 
-fn figures(loan: &Loan, terms: &Terms, plan: &Payoff, today: &str) -> wire::RoomBlock {
-    let money = |minor| fmt_minor(minor, &loan.currency);
+fn figures(
+    b: &mut Build<'_>,
+    loan: &Loan,
+    terms: &Terms,
+    plan: &Payoff,
+    today: &str,
+) -> wire::RoomBlock {
     let next = fill(
         &words::loan_next_note(EN),
         &[
@@ -132,25 +137,32 @@ fn figures(loan: &Loan, terms: &Terms, plan: &Payoff, today: &str) -> wire::Room
         &words::loan_rate_note(EN),
         &[("rate", &rate_words(terms.annual_rate_bps))],
     );
-    let fact = |label: String, value: &str| blocks::fact(&label, value, wire::RoomFactKind::Money);
-    blocks::inline_facts(vec![
-        blocks::noted(
-            fact(words::loan_next(EN), &money(plan.next.amount_minor)),
-            &next,
+    let left = about_money(plan.interest_minor, &loan.currency);
+    let rows = [
+        (
+            "next",
+            words::loan_next(EN),
+            next,
+            fmt_minor(plan.next.amount_minor, &loan.currency),
         ),
-        blocks::noted(
-            fact(
-                words::loan_next_interest(EN),
-                &about_money(i128::from(plan.next.interest_minor), &loan.currency),
-            ),
-            &rate,
+        (
+            "interest",
+            words::loan_next_interest(EN),
+            rate,
+            about_money(i128::from(plan.next.interest_minor), &loan.currency),
         ),
-        fact(
-            words::loan_interest_left(EN),
-            &about_money(plan.interest_minor, &loan.currency),
-        ),
-        blocks::fact(&words::loan_ends(EN), &ends(plan), wire::RoomFactKind::Text),
-    ])
+        ("left", words::loan_interest_left(EN), String::new(), left),
+        ("ends", words::loan_ends(EN), String::new(), ends(plan)),
+    ]
+    .map(|(id, label, meta, value)| {
+        blocks::still_row(&mut b.sel, &format!("loan/figure/{id}"), &label)
+            .meta(&meta)
+            .amount(&value, wire::RoomTone::Neutral)
+            .into_block()
+    });
+    blocks::section(&mut b.sel, "section/loan/figures", "")
+        .blocks(rows.to_vec())
+        .into_block()
 }
 
 fn faster(loan: &Loan, plan: &Projection) -> Option<String> {
@@ -269,7 +281,7 @@ pub(super) fn top(
         ));
     }
     content.push(blocks::action_pills(keys));
-    content.push(figures(&loan, &terms, scheduled, &today));
+    content.push(figures(b, &loan, &terms, scheduled, &today));
     if let Some(held) = held {
         let mode = match held.term.mode {
             Mode::Auto => words::loan_repeat_auto(EN),
