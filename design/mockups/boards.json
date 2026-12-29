@@ -512,7 +512,7 @@
             {"name": "PhotosPicker", "title": "3 · Add to an album"},
             {"name": "PhotoAlbumPick", "title": "3 · A photo’s menu, add to an album"},
             {"name": "PhotoPlacePick", "title": "3 · A photo’s menu, set its place"},
-            {"name": "PhotoSend", "title": "3 · Send a copy, its location left out"},
+            {"name": "PhotoSend", "title": "3 · Share a photo, its location left out"},
             {"name": "PhotosShelf", "title": "4 · An album"},
             {"name": "LockerExport", "title": "5 · Locker export"},
             {"name": "PhotosCollections", "title": "1 · Collections"},
