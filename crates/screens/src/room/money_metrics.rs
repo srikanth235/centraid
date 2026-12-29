@@ -107,7 +107,6 @@ impl Plans {
     }
 }
 
-/// The plans are one page with a segment each; picking another swaps the room.
 pub(super) fn plans_switch(sel: &mut Sel, current: Plans) -> wire::RoomBlock {
     let selector_id = sel.on("plans/switch", Handler::Field("plans".to_owned()));
     blocks::block(wire::room_block::Kind::Choice(wire::RoomChoice {

@@ -72,7 +72,6 @@ pub(super) fn plan_field(sel: &mut Sel, plan: Option<&Plan>, may_stop: bool) -> 
     field.build()
 }
 
-/// What a tap on the Repeat menu asks for.
 pub(super) enum Picked {
     Plan(Option<Plan>),
     Sheet,
@@ -256,7 +255,6 @@ impl TxnForm {
     }
 }
 
-/// Repeating a payment that is already there: the shared sheet on its own.
 pub(super) struct RepeatFrom {
     pub id: String,
     pub loan: bool,
@@ -283,7 +281,6 @@ impl RepeatFrom {
         }
     }
 
-    /// The payment a loan's terms ask for, every month from the next one on.
     pub(super) fn loan(id: &str) -> Self {
         Self {
             loan: true,

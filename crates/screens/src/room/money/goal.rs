@@ -105,7 +105,6 @@ fn free_words(held: i64, balance: i64, currency: &str) -> (String, wire::RoomTon
     )
 }
 
-/// What an account's goals hold of it, for the account's own page.
 pub(super) fn aside_row(
     b: &mut Build<'_>,
     account: &str,
@@ -427,7 +426,6 @@ impl RoomScreen for GoalRoom {
     }
 }
 
-/// Money put aside for a goal, or taken back out of it, on a day.
 struct EntrySheet {
     id: String,
     takes: bool,

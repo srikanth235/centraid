@@ -113,7 +113,6 @@ fn ends(plan: &Payoff) -> String {
     about(&civil::month_year(EN, &plan.last_on))
 }
 
-/// The repeat that already pays this loan.
 fn paying(b: &mut Build<'_>, id: &str) -> Result<Option<Repeat>, Refused> {
     Ok(read_all_app_pages(b, &REPEATS)?
         .into_iter()
@@ -172,7 +171,6 @@ fn faster(loan: &Loan, plan: &Projection) -> Option<String> {
     ))
 }
 
-/// What a loan's own page says above its transactions.
 pub(super) fn top(
     b: &mut Build<'_>,
     id: &str,
@@ -649,7 +647,6 @@ impl RoomScreen for TermsForm {
     }
 }
 
-/// One month's payment: the transfer and its interest, written together.
 #[derive(Default)]
 struct PaySheet {
     id: String,

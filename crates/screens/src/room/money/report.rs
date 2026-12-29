@@ -138,7 +138,6 @@ impl View {
         Window::new(&b.door.today(), self.months, &self.currency).map_err(unreadable)
     }
 
-    /// The month under the finger, or the one that is still running.
     fn reading<'a>(&self, months: &'a [Month]) -> Option<&'a Month> {
         months
             .iter()
@@ -378,7 +377,6 @@ impl ReportRoom {
         row.into_block()
     }
 
-    /// The table a member shares: the figures of this page and nothing else.
     fn table(&self, span: &str) -> Option<(String, String)> {
         let found = self.shown.as_ref()?;
         let summary = &found.summary;
@@ -426,7 +424,6 @@ impl ReportRoom {
     }
 }
 
-/// The total and the months above a report's own rows.
 fn table_top(title: &str, summary: &Summary, span: &str, said: &str) -> Option<String> {
     let currency = &summary.currency;
     let total = plain(summary.total_minor?, currency);
@@ -735,7 +732,6 @@ impl RoomScreen for CategoryRoom {
     }
 }
 
-/// Every payment a category's report counted.
 struct PaymentsRoom {
     category: String,
     currency: String,

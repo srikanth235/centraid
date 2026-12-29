@@ -27,7 +27,6 @@ pub(super) struct RepeatSheet {
     opened: Option<ParsedRrule>,
     /// What the next one counts from, which only a reminder asks.
     next_one: Option<NextOne>,
-    /// What only a payment asks and shows.
     payment: Option<Payment>,
     month_day: Option<i64>,
 }
@@ -48,7 +47,6 @@ pub(super) struct Payment {
     pub from: String,
 }
 
-/// How a payment repeats and what happens on its day.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Plan {
     pub rule: String,
@@ -189,7 +187,6 @@ impl RepeatSheet {
         }
     }
 
-    /// Asks what happens on the day of a payment, and shows the days that come next.
     pub(super) fn paying(mut self, payment: Payment) -> Self {
         if self.weekdays.is_empty() {
             self.weekdays.extend(weekday_token(&payment.starts_on));

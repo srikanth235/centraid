@@ -73,7 +73,6 @@ pub trait Words: Send + Sync + crate::device::widget::Words {
     fn alert(&self, notice: &Notice, zone: &str, fire_ms: i64, twelve: bool) -> (String, String);
     /// Title and body when the member keeps details off: it says only that one is due.
     fn private(&self, kind: &str) -> (String, String);
-    /// Title and body of a repeating payment that asks.
     fn payment(&self, repeat: &Repeat) -> (String, String);
     /// Title and body of a Locker alert: "An item in Locker expires soon", and nothing else.
     fn locker(&self) -> (String, String);

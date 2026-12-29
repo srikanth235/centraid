@@ -271,9 +271,7 @@ pub(super) fn pay(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     Ok(result)
 }
 
-/// What a repeating payment comes to when it goes into an account.
 pub(in crate::commands) enum Repeated {
-    /// A loan payment: the transfer, with the interest written beside it.
     Loan(Box<Posting>),
     /// The loan is paid off, or this month's payment is already recorded.
     Nothing,

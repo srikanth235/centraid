@@ -13,7 +13,6 @@ pub struct Goal {
     pub starting_minor: i64,
     pub monthly_minor: Option<i64>,
     pub saved_minor: i64,
-    /// The day of the first entry, if there is one.
     pub first_day: Option<String>,
 }
 
@@ -35,7 +34,6 @@ impl Goal {
         months_between(today, self.by_day.as_deref()?).map(|months| months.max(1))
     }
 
-    /// What the entries come to for each month since the first one.
     #[must_use]
     pub fn adding_minor(&self, today: &str) -> Option<i64> {
         let months = months_between(self.first_day.as_deref()?, today)?.max(0) + 1;
@@ -122,7 +120,6 @@ pub const GOAL_BY_ID: Read<Goal> = read(
     Goal::of,
 );
 
-/// An account and what its goals hold of its balance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetAside {
     pub account_id: String,
