@@ -1884,6 +1884,18 @@ struct RoomFactsBlock: View {
                 action: { onTap(fact.copySelectorID) }
             )
         }
+        ForEach(fact.keys, id: \.selectorID) { key in
+            Button { onTap(key.selectorID) } label: {
+                CentraidIconView(iconKey: key.icon, tint: accent.text, size: 18)
+                    .frame(width: 36, height: 36)
+                    .background(accent.tint ?? accent.wash(dark: scheme == .dark), in: Circle())
+                    .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(key.label)
+            .accessibilityIdentifier(key.selectorID)
+        }
     }
 
     /// A COPY, REVEAL OR HIDE AS A TEXT KEY when Rust names its words (Chat's Locker answer).
@@ -1948,7 +1960,11 @@ struct RoomFactsBlock: View {
     }
 
     private func factValueRow(_ fact: Centraid_Core_V1_RoomFact, inline: Bool) -> some View {
-        let hasKeys = !fact.copySelectorID.isEmpty || !fact.revealSelectorID.isEmpty
+        let hasKeys = !fact.copySelectorID.isEmpty || !fact.revealSelectorID.isEmpty || !fact.keys.isEmpty
+        let below = largestText && !fact.keys.isEmpty
+        let layout = below
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: fact.keys.isEmpty ? 10 : 2))
         let content = Group {
             if inline { inlineLabelAndValue(fact) } else { factLabelAndValue(fact) }
         }
@@ -1957,7 +1973,7 @@ struct RoomFactsBlock: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
 
-        return HStack(spacing: 10) {
+        return layout {
             if fact.openSelectorID.isEmpty {
                 content.accessibilityElement(children: .combine)
             } else {
@@ -1974,11 +1990,22 @@ struct RoomFactsBlock: View {
                 .accessibilityAddTraits(fact.opensLink ? .isLink : [])
                 .accessibilityRemoveTraits(fact.opensLink ? .isButton : [])
                 .accessibilityIdentifier(fact.openSelectorID)
+                .accessibilityActions {
+                    ForEach(fact.menu.sections.flatMap(\.items), id: \.selectorID) { item in
+                        Button(item.label) { onTap(item.selectorID) }
+                    }
+                }
             }
-            factKeys(fact)
+            if below {
+                HStack(spacing: 2) { factKeys(fact) }.padding(.bottom, 8)
+            } else {
+                factKeys(fact)
+            }
         }
-        .padding(.trailing, hasKeys ? 14 : 0)
+        .padding(.trailing, hasKeys ? (fact.keys.isEmpty ? 14 : 8) : 0)
         .background(fact.changed ? accent.wash(dark: scheme == .dark) : Color.clear)
+        .modifier(RoomContextMenuModifier(menu: fact.hasMenu ? fact.menu : nil, onTap: onTap))
+        .environment(\.rowInCard, .middle)
     }
 
     private func inlineLabelAndValue(_ fact: Centraid_Core_V1_RoomFact) -> some View {

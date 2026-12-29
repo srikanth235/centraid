@@ -276,6 +276,10 @@ targets:
         # app's, and the URL names no screen: the key is the core's, opaque, and the
         # core answers with the page (`AgendaIntentOpen`). The handler ignores any
         # other shape (`ShellModel.handleOpenURL`).
+        LSApplicationQueriesSchemes:
+          - tel
+          - sms
+          - mailto
         CFBundleURLTypes:
           - CFBundleURLName: org.centraid.Centraid.open
             CFBundleURLSchemes:

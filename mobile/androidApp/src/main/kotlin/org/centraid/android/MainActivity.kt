@@ -1,5 +1,6 @@
 package org.centraid.android
 
+import org.centraid.android.session.closedSchemes
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.ime
@@ -104,6 +105,7 @@ public class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         RoomClient.biometry = OwnerPrompt.biometryWord(this)
+        RoomClient.cannotOpen = closedSchemes(packageManager)
         OwnerPrompt.resumed.value = true
         AppSession.current.value?.foreground()
     }
@@ -153,6 +155,7 @@ public class MainActivity : FragmentActivity() {
         }
         RoomClient.biometry = OwnerPrompt.biometryWord(this)
         RoomClient.noCamera = !packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+        RoomClient.cannotOpen = closedSchemes(packageManager)
         // Demo databases are developer fixtures, never content in a member's vault. Release may
         // have been built from a checkout that contains ignored local fixture assets.
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {

@@ -1,5 +1,6 @@
 package org.centraid.android.session
 
+import android.content.pm.PackageManager
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -447,8 +448,8 @@ internal class ShellEffects(
     }
 
     private suspend fun openAddress(address: Uri): ShellEffectResult {
-        val uid = address.getQueryParameter("uid")
-        val target = if (address.authority == CALENDAR_AUTHORITY && uid != null) {
+        val uid = calendarUid(address)
+        val target = if (uid != null) {
             val row = withContext(Dispatchers.IO) {
                 calendarRowOf({ u, p, sel, args, sort -> context.contentResolver.query(u, p, sel, args, sort) }, uid)
             }
@@ -836,6 +837,14 @@ internal fun calendarRowOf(query: PhoneStoreQuery, uid: String): Long? = try {
 }
 
 /** The addresses a room may open in the phone's own apps: the web, Mail, and Calendar's events. */
+/** The event a calendar address names. `tel:`, `sms:` and `mailto:` throw when asked for a query. */
+internal fun calendarUid(address: Uri): String? =
+    if (address.authority == CALENDAR_AUTHORITY) address.getQueryParameter("uid") else null
+
+internal fun closedSchemes(packages: PackageManager): List<String> = listOf("tel", "sms", "mailto").filter { scheme ->
+    Intent(Intent.ACTION_VIEW, Uri.parse("$scheme:0")).resolveActivity(packages) == null
+}
+
 internal fun phoneOpenable(address: String): Boolean {
     // A phone number keeps its spaces, which `java.net.URI` refuses.
     if (address.substringBefore(':', "").lowercase() in setOf("tel", "sms")) return true

@@ -2156,7 +2156,10 @@ reach = "manual: not built yet (target)"
 reach = "manual: not built yet (target)"
 
 [PersonWays]
-reach = "manual: not built yet (target)"
+room = "person/{person:Ada Lindell}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [PeopleBirthdays]
 reach = "manual: not built yet (target)"

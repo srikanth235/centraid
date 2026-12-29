@@ -778,6 +778,12 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("reveal", sel(&fact.reveal_selector_id)),
                     ],
                 );
+                for key in &fact.keys {
+                    action_of(out, depth + 2, "key", key);
+                }
+                if let Some(menu) = &fact.menu {
+                    menu_of(out, depth + 2, menu);
+                }
             }
         }
         B::Form(form) => form_of(out, depth, form),

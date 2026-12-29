@@ -391,6 +391,7 @@ final class RoomStore: ObservableObject {
         open.firstWeekday = Self.firstWeekday
         open.currency = Locale.current.currency?.identifier ?? ""
         open.noCamera = !VNDocumentCameraViewController.isSupported
+        open.cannotOpen = cannotOpen
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .open(open)
         await sendRoomRequest(roomReq)
@@ -411,6 +412,7 @@ final class RoomStore: ObservableObject {
         open.firstWeekday = Self.firstWeekday
         open.currency = Locale.current.currency?.identifier ?? ""
         open.noCamera = !VNDocumentCameraViewController.isSupported
+        open.cannotOpen = cannotOpen
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .open(open)
         await sendRoomRequest(roomReq)
@@ -431,6 +433,14 @@ final class RoomStore: ObservableObject {
         case .touchID: return "fingerprint"
         case .opticID: return "optic"
         default: return "passcode"
+        }
+    }
+
+    private lazy var cannotOpen = Self.closedSchemes()
+
+    private static func closedSchemes() -> [String] {
+        ["tel", "sms", "mailto"].filter { scheme in
+            URL(string: "\(scheme):0").map { !UIApplication.shared.canOpenURL($0) } ?? true
         }
     }
 
@@ -470,6 +480,7 @@ final class RoomStore: ObservableObject {
             activeShareController = nil
         } else {
             backgrounded = false
+            cannotOpen = Self.closedSchemes()
             if started { documentText.refresh(core: core) }
         }
         let roomReq = Self.lifecycleRequest(foreground ? .foreground : .background)

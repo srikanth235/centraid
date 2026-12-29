@@ -1065,6 +1065,10 @@ message RoomFact {
   RoomMoment moment = 11;
   // An empty text value with an editor draws its Add hint, never an external link.
   RoomInlineText edit = 12;
+  // Round keys after the value (Message, Call), in the app's tint. The label is what a screen reader says.
+  repeated RoomAction keys = 13;
+  // What holding the line offers. A screen reader has the same items as the line's actions.
+  RoomMenu menu = 14;
 }
 
 message RoomFacts {
@@ -2578,6 +2582,8 @@ message RoomOpen {
   string currency = 11;
   // The phone has no camera to scan with: no screen offers one.
   bool no_camera = 12;
+  // The URL schemes no app on the phone opens, out of `tel`, `sms` and `mailto`: no screen offers one.
+  repeated string cannot_open = 13;
 }
 
 message RoomSend {

@@ -6888,7 +6888,7 @@ fn occurrence_start_ms(door: &dyn Door, event: &reads::EventDetail) -> Option<i6
     }
 }
 
-fn directions_url(
+pub(super) fn directions_url(
     platform: &str,
     location: Option<&str>,
     coordinates: Option<(f64, f64)>,

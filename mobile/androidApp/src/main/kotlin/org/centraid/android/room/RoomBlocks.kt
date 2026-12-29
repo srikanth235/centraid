@@ -1,5 +1,8 @@
 package org.centraid.android.room
 
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.wrapContentWidth
 import centraid.core.v1.RoomProseTapped
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -1359,6 +1362,39 @@ internal class FactDayPickerState {
 }
 
 @Composable
+private fun FactKeys(keys: List<RoomAction>, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
+    if (keys.isEmpty()) return
+    val accent = appAccent()
+    Row(modifier) {
+        keys.forEach { key ->
+            val press = rememberInsetPress()
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .then(press.button(key.enabled) { onTap(key.selector_id) })
+                    .testTag(key.selector_id)
+                    .clearAndSetSemantics {
+                        contentDescription = key.label
+                        role = Role.Button
+                        onClick { onTap(key.selector_id); true }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .then(press.face())
+                        .background(accent.tint ?: accent.wash(centraidDark()), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CentraidIcon(iconKey = key.icon, tint = accent.text, size = 18.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun RoomFactsBlock(
     facts: RoomFacts,
     onTap: (String) -> Unit,
@@ -1409,6 +1445,9 @@ internal fun RoomFactsBlock(
             }
             val tint = if (fact.changed) appAccent().wash(centraidDark()) else Color.Transparent
             val opens = fact.open_selector_id.isNotEmpty()
+            val below = fact.keys.isNotEmpty() && rememberLargestText()
+            var held by remember(fact.open_selector_id) { mutableStateOf(false) }
+            val menu = fact.menu?.takeIf { it.sections.isNotEmpty() }
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -1416,10 +1455,18 @@ internal fun RoomFactsBlock(
                     .heightIn(min = if (opens) 48.dp else KitGeometry.ROW_MIN)
                     .then(
                         if (opens) {
-                            Modifier.clickable(role = Role.Button) {
+                            Modifier.combinedClickable(
+                                role = Role.Button,
+                                onLongClick = if (menu != null) ({ held = true }) else null,
+                            ) {
                                 editing?.finish()
                                 if (fact.moment != null) picker.open(fact) else onTap(fact.open_selector_id)
                             }
+                                .semantics {
+                                    customActions = menu?.sections.orEmpty().flatMap { it.items }.map { item ->
+                                        CustomAccessibilityAction(item.label) { onTap(item.selector_id); true }
+                                    }
+                                }
                                 .testTag(fact.open_selector_id)
                         } else {
                             Modifier
@@ -1461,7 +1508,10 @@ internal fun RoomFactsBlock(
                             textAlign = if (beside) TextAlign.End else TextAlign.Start,
                         )
                     }
+                    if (below) FactKeys(fact.keys, onTap, Modifier.align(Alignment.End))
                 }
+                if (!below) FactKeys(fact.keys, onTap)
+                HeldMenu(menu, held, onDismiss = { held = false }, onTap = onTap)
                 val revealWords = if (fact.sealed_) facts.reveal_label else facts.hide_label
                 if (fact.reveal_selector_id.isNotEmpty() && revealWords.isNotEmpty()) {
                     KitLink(

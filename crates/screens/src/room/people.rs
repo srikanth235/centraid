@@ -16,6 +16,7 @@ use super::frame::{self, room};
 use super::item_menu::{self, ItemMenu};
 use super::people_doubles;
 use super::people_relations::{RELATIONS, Relations};
+use super::people_ways as ways;
 use super::person_picker::{For, PersonPicker, picks_of};
 use super::screen::{Build, Event, Input, LastPage, Nav, Outcome, Registry, RoomScreen};
 use super::search_view;
@@ -79,7 +80,7 @@ fn read_person_pages_up_to<R: 'static>(
     Ok(answer.rows)
 }
 
-fn read_person_pages<R: 'static>(
+pub(super) fn read_person_pages<R: 'static>(
     b: &mut Build<'_>,
     read: &Read<R>,
     base: Args,
@@ -100,7 +101,7 @@ const FILTER_OVERDUE: &str = "filter/overdue";
 pub const TOUCH: &str = "people/touch";
 pub(super) const LOG_INTERACTION: &str = "people/log-interaction";
 /// How far ahead a date with a reminder on is "coming up" (main's `REMINDER_CHIP_DAYS`).
-const UPCOMING_DAYS: i64 = 30;
+pub(super) const UPCOMING_DAYS: i64 = 30;
 const SORT_NAME: &str = "sort/name";
 const SORT_RECENT: &str = "sort/recent";
 const CADENCE_NEVER: &str = "never";
@@ -118,22 +119,8 @@ fn cadence_words(days: u64) -> String {
 
 const CONTACT_LABELS: [&str; 4] = ["mobile", "work", "home", "other"];
 
-/// What a number or an address is called: "Home phone", "Work email", "Mobile", or the member's own
-/// word for it.
-fn contact_words(kind: &str, label: Option<&str>) -> String {
-    let what = contact_kind_label(kind);
-    match label.map(str::trim).filter(|label| !label.is_empty()) {
-        None => what,
-        Some("mobile") => words::label_mobile(EN),
-        Some(label) if CONTACT_LABELS.contains(&label) => {
-            format!("{} {}", contact_label_words(label), lowered(&what))
-        }
-        Some(custom) => capitalised(custom),
-    }
-}
-
 /// What a date is called: its own word when it has one, else its kind's.
-fn date_words(kind: &str, label: Option<&str>) -> String {
+pub(super) fn date_words(kind: &str, label: Option<&str>) -> String {
     match label.map(str::trim).filter(|label| !label.is_empty()) {
         Some(label) => capitalised(label),
         None => date_kind_label(kind),
@@ -492,7 +479,7 @@ fn days_between(from: &str, to: &str) -> Option<i64> {
 
 /// Days until the next `MM-DD` on or after `today`; 29 February counts as the 28th in a year that
 /// has none.
-fn days_until_month_day(md: &str, today: &str) -> Option<i64> {
+pub(super) fn days_until_month_day(md: &str, today: &str) -> Option<i64> {
     let year: i64 = today.get(..4)?.parse().ok()?;
     for y in [year, year + 1] {
         let day = format!("{y:04}-{md}");
@@ -760,7 +747,7 @@ fn upcoming_words(label: &str, days: i64) -> String {
 }
 
 /// "Today", "Tomorrow", "In 5 days".
-fn when_words(days: i64) -> String {
+pub(super) fn when_words(days: i64) -> String {
     match days {
         0 => words::when_today(EN),
         1 => words::when_tomorrow(EN),
@@ -921,7 +908,7 @@ fn with_heading(source: &str) -> String {
     }
 }
 
-fn lowered(text: &str) -> String {
+pub(super) fn lowered(text: &str) -> String {
     let mut chars = text.chars();
     chars
         .next()
@@ -1714,78 +1701,6 @@ mod person_date_tests {
     }
 }
 
-/// Message, Call and Mail, each from the person's first point of that kind.
-fn reach_actions(
-    sel: &mut super::selector::Sel,
-    points: &[&reads::ContactPoint],
-) -> Vec<wire::RoomAction> {
-    let first = |kind: &str| points.iter().find(|point| point.kind == kind);
-    let dial = |value: &str| {
-        value
-            .chars()
-            .filter(|c| c.is_ascii_digit() || *c == '+')
-            .collect::<String>()
-    };
-    let phone = first("phone").map(|point| dial(&point.value));
-    let mail = first("email").map(|point| point.value.trim().to_owned());
-    [
-        (
-            "message",
-            words::reach_message(EN),
-            "MessageCircle",
-            phone.as_ref().map(|number| format!("sms:{number}")),
-        ),
-        (
-            "call",
-            words::reach_call(EN),
-            "Phone",
-            phone.as_ref().map(|number| format!("tel:{number}")),
-        ),
-        (
-            "mail",
-            words::reach_mail(EN),
-            "EnvelopeSimple",
-            mail.map(|address| format!("mailto:{address}")),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(id, label, icon, url)| {
-        url.map(|url| {
-            let mut action = blocks::action(
-                sel,
-                &format!("reach/{id}"),
-                &label,
-                icon,
-                Handler::Tag(format!("reach:{url}")),
-            );
-            action.tonal = true;
-            action
-        })
-    })
-    .collect()
-}
-
-fn contact_kind_label(kind: &str) -> String {
-    match kind {
-        "phone" => words::kind_phone(EN),
-        "email" => words::kind_email(EN),
-        "address" => words::kind_address(EN),
-        "url" => words::kind_url(EN),
-        "handle" => words::kind_handle(EN),
-        other => other.to_owned(),
-    }
-}
-
-fn fact_kind(kind: &str) -> wire::RoomFactKind {
-    match kind {
-        "phone" => wire::RoomFactKind::Phone,
-        "email" => wire::RoomFactKind::Email,
-        "address" => wire::RoomFactKind::Address,
-        "url" => wire::RoomFactKind::Link,
-        _ => wire::RoomFactKind::Text,
-    }
-}
-
 fn date_kind_label(kind: &str) -> String {
     use centraid_vault::lookups::PersonDateKind;
     match PersonDateKind::parse(kind) {
@@ -2063,7 +1978,7 @@ impl RoomScreen for PersonDetail {
                 .then_with(|| a.id.cmp(&c.id))
         });
         if !is_self {
-            actions = reach_actions(&mut b.sel, &sorted);
+            actions = ways::reach_actions(b.door, &mut b.sel, &sorted);
         }
         let mut log = blocks::action(
             &mut b.sel,
@@ -2118,30 +2033,35 @@ impl RoomScreen for PersonDetail {
         }
 
         if !sorted.is_empty() {
-            let facts: Vec<wire::RoomFact> = sorted
-                .iter()
-                .map(|point| {
-                    let label = contact_words(&point.kind, point.label.as_deref());
-                    let label = if point.preferred {
-                        format!("{label} · {}", words::preferred(EN))
-                    } else {
-                        label
-                    };
-                    let base = blocks::fact(&label, &point.value, fact_kind(&point.kind));
-                    blocks::fact_actions(
-                        &mut b.sel,
-                        base,
-                        &format!("cp/{}", point.id),
-                        None,
-                        Some(Handler::Tag(format!("copy:cp:{}", point.id))),
-                    )
-                })
-                .collect();
+            let lines = ways::contact_lines(b.door, &mut b.sel, &sorted, !is_self);
             blocks_out.push(
                 blocks::section(&mut b.sel, "section/contact", "")
-                    .block(blocks::facts(facts))
+                    .block(blocks::facts(lines))
                     .into_block(),
             );
+        }
+        let dates = read_person_pages(b, &reads::DATES, person_arg.clone()).ok();
+        if let Some(dates) = dates.as_ref().filter(|dates| !dates.is_empty()) {
+            let reminders = read_person_pages(b, &reads::DATE_REMINDERS, person_arg.clone())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|reminder| (reminder.date_id, reminder.reminder_id))
+                .collect::<BTreeMap<String, String>>();
+            let lines = ways::date_lines(
+                &mut b.sel,
+                dates,
+                &reminders,
+                &b.door.today(),
+                (!is_self).then_some(self.id.as_str()),
+            );
+            blocks_out.push(
+                blocks::section(&mut b.sel, "section/dates", "")
+                    .block(blocks::facts(lines))
+                    .into_block(),
+            );
+        }
+        if !sorted.is_empty() && !is_self {
+            blocks_out.push(blocks::footnote(&words::ways_hint(EN)));
         }
 
         if !profile.is_empty() {
@@ -2150,42 +2070,6 @@ impl RoomScreen for PersonDetail {
         let contact_end = blocks_out.len();
 
         let mut about_rows = Vec::new();
-        let dates = read_person_pages(b, &reads::DATES, person_arg.clone()).ok();
-        if let Some(dates) = dates.as_ref().filter(|dates| !dates.is_empty()) {
-            let reminder_by_date = read_person_pages(b, &reads::DATE_REMINDERS, person_arg.clone())
-                .unwrap_or_default()
-                .into_iter()
-                .map(|reminder| (reminder.date_id, reminder.reminder_id))
-                .collect::<BTreeMap<String, String>>();
-            let today = b.door.today();
-            for date in dates {
-                let mut label = date_words(&date.kind, date.label.as_deref());
-                let md = date
-                    .date
-                    .get(date.date.len().saturating_sub(5)..)
-                    .unwrap_or("");
-                if let Some(days) = days_until_month_day(md, &today).filter(|d| *d <= UPCOMING_DAYS)
-                {
-                    label = format!("{label} · {}", lowered(&when_words(days)));
-                }
-                let (trailing, handler) = match reminder_by_date.get(&date.id) {
-                    Some(rem_id) => (
-                        words::reminder_on(EN),
-                        Handler::Tag(format!("rem:off:{rem_id}")),
-                    ),
-                    None => (
-                        words::remind_me(EN),
-                        Handler::Tag(format!("rem:on:{}", date.id)),
-                    ),
-                };
-                about_rows.push(
-                    blocks::row(&mut b.sel, &format!("date/{}", date.id), &label, handler)
-                        .meta(&crate::kit::civil::yearly(EN, &date.date))
-                        .trailing(&trailing, wire::RoomTone::Neutral)
-                        .into_block(),
-                );
-            }
-        }
         if [
             person.prefix.as_deref(),
             person.middle.as_deref(),
@@ -2627,11 +2511,14 @@ impl RoomScreen for PersonDetail {
         }
         if let Some(url) = tag.strip_prefix("reach:") {
             return Outcome::effect(
-                "reached",
+                ways::REACHED,
                 wire::shell_effect::Kind::OpenUrl(wire::ShellOpenUrl {
                     url: url.to_owned(),
                 }),
             );
+        }
+        if tag == ways::REACHED {
+            return ways::reached(input);
         }
         if tag == "catch_up" {
             return Outcome::push(&format!("person/{}/touch-kind", self.id));
@@ -3743,7 +3630,7 @@ impl RoomScreen for PersonForm {
                     if label_now.is_empty() {
                         options.push(blocks::option(
                             "",
-                            &contact_kind_label(contact_kind_of(&value_now)),
+                            &ways::kind_words(contact_kind_of(&value_now)),
                             true,
                         ));
                     }

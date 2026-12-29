@@ -865,6 +865,18 @@ pub fn fact_actions(
     fact
 }
 
+/// A fact with round keys after its value, and what holding it offers.
+#[must_use]
+pub fn fact_keys(
+    mut fact: wire::RoomFact,
+    keys: Vec<wire::RoomAction>,
+    menu: Option<wire::RoomMenu>,
+) -> wire::RoomFact {
+    fact.keys = keys;
+    fact.menu = menu;
+    fact
+}
+
 /// A masked value: `value` stays empty until the member reveals it.
 pub fn sealed_fact(sel: &mut Sel, label: &str, id: &str, reveal: Handler) -> wire::RoomFact {
     wire::RoomFact {

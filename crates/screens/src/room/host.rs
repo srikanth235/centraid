@@ -46,6 +46,7 @@ pub struct RoomRuntime {
     platform: Mutex<String>,
     biometry: Mutex<String>,
     no_camera: AtomicBool,
+    cannot_open: Mutex<Vec<String>>,
     first_weekday: AtomicU32,
     currency: Mutex<String>,
     photo_delete_supported: AtomicBool,
@@ -79,6 +80,7 @@ impl RoomRuntime {
             platform: Mutex::new(String::new()),
             biometry: Mutex::new(String::new()),
             no_camera: AtomicBool::new(false),
+            cannot_open: Mutex::new(Vec::new()),
             first_weekday: AtomicU32::new(1),
             currency: Mutex::new(String::new()),
             photo_delete_supported: AtomicBool::new(false),
@@ -505,6 +507,15 @@ impl Door for CtxDoor<'_> {
 
     fn has_camera(&self) -> bool {
         !self.runtime.no_camera.load(Ordering::Acquire)
+    }
+
+    fn can_open(&self, scheme: &str) -> bool {
+        let refused = self
+            .runtime
+            .cannot_open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        !refused.iter().any(|each| each == scheme)
     }
 
     fn first_weekday(&self) -> u32 {
@@ -1420,6 +1431,10 @@ impl RoomHost for RoomRuntime {
                         Ordering::Release,
                     );
                     self.no_camera.store(open.no_camera, Ordering::Release);
+                    self.cannot_open
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .clone_from(&open.cannot_open);
                 }
                 if (1..=7).contains(&open.first_weekday) {
                     self.first_weekday

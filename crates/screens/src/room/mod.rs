@@ -52,6 +52,7 @@ pub(crate) mod organize;
 pub mod people;
 mod people_doubles;
 mod people_relations;
+mod people_ways;
 mod person_links;
 mod person_picker;
 pub mod photos;

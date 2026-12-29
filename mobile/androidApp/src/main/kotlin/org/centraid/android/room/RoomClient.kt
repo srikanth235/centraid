@@ -165,6 +165,7 @@ internal class RoomClient internal constructor(
                                 first_weekday = firstWeekday(),
                                 currency = regionCurrency(),
                                 no_camera = noCamera,
+                                cannot_open = cannotOpen,
                             ),
                         ),
                     ),
@@ -475,6 +476,7 @@ internal class RoomClient internal constructor(
                 first_weekday = firstWeekday(),
                 currency = regionCurrency(),
                 no_camera = noCamera,
+                cannot_open = cannotOpen,
                 owner_vault_id = ownerVaultId,
             ),
         )
@@ -834,6 +836,9 @@ internal class RoomClient internal constructor(
 
         @Volatile
         var noCamera: Boolean = false
+
+        @Volatile
+        var cannotOpen: List<String> = emptyList()
 
         const val DEFAULT_TAB: String = "home"
         const val CHAT_TAB: String = "chat"

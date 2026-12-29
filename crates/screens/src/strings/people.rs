@@ -112,6 +112,7 @@ catalog! {
     plain cadence_due = ("Due now · Resets after contact", "Due now · Resets after contact");
     plain remind_me = ("Remind me", "Remind me");
     plain reminder_on = ("Reminder on", "Reminder on");
+    plain reminder_stop = ("Remove reminder", "Remove reminder");
     plain reminder_added = ("Reminder set", "Reminder set");
     plain reminder_removed = ("Reminder removed", "Reminder removed");
     plain copied = ("Copied", "Copied");
@@ -163,7 +164,7 @@ catalog! {
     plain kind_phone = ("Phone", "Phone");
     plain kind_email = ("Email", "Email");
     plain kind_address = ("Address", "Address");
-    plain kind_url = ("Link", "Link");
+    plain kind_url = ("Website", "Website");
     plain kind_handle = ("Handle", "Handle");
 
     plain date_birthday = ("Birthday", "Birthday");
@@ -218,4 +219,16 @@ catalog! {
     plain reach_message = ("Message", "Message");
     plain reach_call = ("Call", "Call");
     plain reach_mail = ("Mail", "Mail");
+    plain reach_directions = ("Directions", "Directions");
+    plain reach_website = ("Open website", "Open website");
+    plain reach_message_at = ("Message {place}", "Message {place}");
+    plain reach_call_at = ("Call {place}", "Call {place}");
+    plain reach_email_at = ("Email {place}", "Email {place}");
+    plain reach_directions_to = ("Directions to {place}", "Directions to {place}");
+    plain ways_hint = ("Tap a line to use it. Hold it to copy, or to make it the preferred one.", "Tap a line to use it. Hold it to copy, or to make it the preferred one.");
+    plain reach_failed = ("Your phone could not open that.", "Your phone could not open that.");
+    plain make_preferred = ("Make preferred", "Make preferred");
+    plain day_turning = ("{day}, turns {age}", "{day}, turns {age}");
+    plain gift_reminder = ("Add a gift reminder", "Add a gift reminder");
+    plain gift_for = ("Gift for {name}", "Gift for {name}");
 }

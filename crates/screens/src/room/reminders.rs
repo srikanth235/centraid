@@ -21,11 +21,12 @@ use super::screen::{Build, Event, Input, LastPage, Nav, Outcome, Registry, RoomS
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use crate::kit::civil;
-use crate::strings::{Locale, fill, home as home_words, reminders as words, shared};
+use crate::strings::{Locale, fill, home as home_words, people, reminders as words, shared};
 
 pub const REMINDERS: &str = "reminders";
 pub const NEW_LIST: &str = "reminders/lists/new";
 pub(super) const NEW_TASK: &str = "reminders/new";
+const NEW_GIFT: &str = "reminders/new/gift/";
 pub const TRASH: &str = "reminders/trash";
 pub const CATCH_UP: &str = "reminders/catch-up";
 const TODAY_VIEW: &str = view::TODAY;
@@ -179,6 +180,13 @@ pub fn registry() -> Registry {
                 })
         }))
         .exact(NEW_TASK, || Box::new(TaskForm::new_task()))
+        .with(Box::new(|key| {
+            let (person, date) = key.strip_prefix(NEW_GIFT)?.split_once('/')?;
+            Some(Box::new(TaskForm {
+                gift: Some((person.to_owned(), date.to_owned())),
+                ..TaskForm::new_task()
+            }))
+        }))
         .exact(NEW_LIST, || Box::new(ListStyleForm::default()))
         .exact(PICK_NEW_LIST, || {
             Box::new(ListStyleForm {
@@ -3932,9 +3940,16 @@ struct FromTitle {
     before: Schedule,
 }
 
+/// The new reminder about a gift for a person's birthday.
+pub(super) fn gift_route(person: &str, date: &str) -> String {
+    format!("{NEW_GIFT}{person}/{date}")
+}
+
 struct TaskForm {
     /// Empty for a new reminder.
     editing_id: String,
+    /// The person and the date a new gift reminder is for. It keeps no draft.
+    gift: Option<(String, String)>,
     focus: Option<&'static str>,
     drafted: bool,
     expected_rev: Option<i64>,
@@ -3979,6 +3994,7 @@ impl TaskForm {
     fn edit_task(id: String) -> Self {
         Self {
             editing_id: id,
+            gift: None,
             focus: None,
             drafted: false,
             expected_rev: None,
@@ -4037,7 +4053,32 @@ impl TaskForm {
         }
     }
 
+    fn load_gift(&mut self, b: &mut Build<'_>, person: &str, date: &str) -> Result<(), String> {
+        let (name, due) = super::people_ways::gift(b, person, date)
+            .map_err(|refused| refused.0)?
+            .ok_or_else(|| people::not_found(EN))?;
+        let title = fill(&people::gift_for(EN), &[("name", &name)]);
+        self.kept = typed::phrases_in(&title, &b.door.now_local());
+        self.all_day = false;
+        b.ui.fields.reset("title", title);
+        b.ui.fields.reset("due", due);
+        b.ui.fields.takes_mentions("notes");
+        b.ui.fields.reset("notes", "@");
+        b.ui.fields.read_trigger("notes");
+        b.ui.fields.pick_mention("notes", person, &name);
+        Ok(())
+    }
+
+    fn forget_draft(&self, door: &dyn Door) {
+        if self.gift.is_none() {
+            super::draft::clear(door, TASK_DRAFT);
+        }
+    }
+
     fn keep_draft(&mut self, e: &Event<'_>) {
+        if self.gift.is_some() {
+            return;
+        }
         let mut held = Map::new();
         for name in TASK_TEXTS {
             held.insert(
@@ -4218,7 +4259,7 @@ impl TaskForm {
         );
         match e.door.act(&Act::new("task.add", Value::Object(payload))) {
             Ok(done) => {
-                super::draft::clear(e.door, TASK_DRAFT);
+                self.forget_draft(e.door);
                 Outcome {
                     nav: super::screen::Nav::Pop,
                     ..Outcome::done(&message, done.undo)
@@ -4805,7 +4846,9 @@ impl TaskForm {
 
 impl RoomScreen for TaskForm {
     fn key(&self) -> String {
-        if self.is_new() {
+        if let Some((person, date)) = &self.gift {
+            gift_route(person, date)
+        } else if self.is_new() {
             NEW_TASK.to_owned()
         } else {
             format!("reminders/task/{}/edit", self.editing_id)
@@ -4816,7 +4859,14 @@ impl RoomScreen for TaskForm {
         if !self.loaded {
             if self.is_new() {
                 self.loaded_values = self.values(&b.ui.fields);
-                self.restore_draft(b);
+                match self.gift.clone() {
+                    Some((person, date)) => {
+                        if let Err(sentence) = self.load_gift(b, &person, &date) {
+                            return self.failed(b, &sentence);
+                        }
+                    }
+                    None => self.restore_draft(b),
+                }
             } else {
                 let id = self.editing_id.clone();
                 if let Err(sentence) = self.load_task(b, &id) {
@@ -5141,7 +5191,7 @@ impl TaskForm {
             }
             "form:cancel" => {
                 if self.is_new() {
-                    super::draft::clear(e.door, TASK_DRAFT);
+                    self.forget_draft(e.door);
                 }
                 Outcome::pop()
             }
