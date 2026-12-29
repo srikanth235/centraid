@@ -111,6 +111,17 @@ fn pre_restore_pair(
     if fixed && is_statement_line(connection, id)? {
         return Ok(Some(STATEMENT_LINE_SAYS.to_owned()));
     }
+    if let (Some(payer), Some(currency)) = (
+        wanted
+            .pointer("/account/loan_paying_id")
+            .and_then(serde_json::Value::as_str),
+        wanted
+            .pointer("/account/currency")
+            .and_then(serde_json::Value::as_str),
+    ) && let Some(reason) = super::loan::payer_check(connection, id, currency, payer)?
+    {
+        return Ok(Some(reason));
+    }
     if let Some(was) = history::other_currency(&wanted, &now)
         && let Some(sentence) = crate::commands::money::rescale_sentence(connection, id, was)?
     {

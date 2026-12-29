@@ -59,7 +59,7 @@ const GROUPS: [&str; 21] = [
 
 /// The closed list of verbs. A new verb is a decision of its own: it is added here, in the change
 /// that adds the command.
-const VERBS: [&str; 122] = [
+const VERBS: [&str; 127] = [
     "add",
     "add_date",
     "add_guest",
@@ -112,6 +112,7 @@ const VERBS: [&str; 122] = [
     "import_apple_xml",
     "import_csv",
     "import_ics",
+    "import_loan_payment",
     "import_repeat",
     "import_vcf",
     "keep_version",
@@ -127,6 +128,7 @@ const VERBS: [&str; 122] = [
     "merge",
     "move",
     "organize",
+    "pay_loan",
     "prefer_contact_point",
     "propose",
     "purge",
@@ -164,6 +166,7 @@ const VERBS: [&str; 122] = [
     "set_carry",
     "set_cover",
     "set_field",
+    "set_loan",
     "set_opening",
     "set_passkey",
     "set_place",
@@ -180,6 +183,7 @@ const VERBS: [&str; 122] = [
     "transfer",
     "trash",
     "undo",
+    "undo_loan_payment",
     "unlink_transfer",
     "write",
 ];

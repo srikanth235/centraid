@@ -245,6 +245,8 @@ struct AccountExport {
     archived_at: Option<String>,
     deleted_at: Option<String>,
     statement: Option<StatementOriginExport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    loan: Option<super::loan::Terms>,
 }
 
 #[derive(Serialize)]
@@ -376,7 +378,8 @@ fn stream_accounts<W: Write>(
     write_array_start(writer, "accounts")?;
     let mut stmt = connection.prepare_cached(
         "SELECT a.id, e.title, a.type, a.currency, a.opening_minor, a.opening_on,
-                a.on_budget, e.archived_at, e.deleted_at, o.ref, o.config
+                a.on_budget, e.archived_at, e.deleted_at, o.ref, o.config,
+                a.loan_first_minor, a.loan_rate_bps, a.loan_payment_minor, a.loan_payment_day, a.loan_paying_id
            FROM account a
            JOIN entity e ON e.id = a.id
            LEFT JOIN origin o ON o.fills = a.id AND o.system = 'statement'
@@ -415,6 +418,7 @@ fn stream_accounts<W: Write>(
                 .get::<_, Option<i64>>(8)?
                 .map(crate::clock::format_iso_ms),
             statement,
+            loan: super::loan::terms_of(row)?,
         };
         write_array_item(writer, &mut first, &item)?;
     }
@@ -694,6 +698,37 @@ fn stream_transactions<W: Write>(
     Ok(count)
 }
 
+fn stream_loan_payments<W: Write>(
+    connection: &Connection,
+    account: Option<[u8; 16]>,
+    include_trashed: bool,
+    writer: &mut W,
+) -> Result<()> {
+    write_array_start(writer, "loan_payments")?;
+    let mut statement = connection.prepare_cached(
+        "SELECT p.loan_id,p.month,p.outflow_id,p.inflow_id,p.interest_id
+           FROM loan_payment p JOIN txn debit ON debit.id=p.outflow_id
+           JOIN entity borrower ON borrower.id=p.loan_id JOIN entity payer ON payer.id=debit.account_id
+           JOIN entity o ON o.id=p.outflow_id JOIN entity i ON i.id=p.inflow_id JOIN entity f ON f.id=p.interest_id
+          WHERE (?1 IS NULL OR p.loan_id=?1 OR debit.account_id=?1)
+            AND (?2 OR (borrower.deleted_at IS NULL AND payer.deleted_at IS NULL
+                 AND o.deleted_at IS NULL AND i.deleted_at IS NULL AND f.deleted_at IS NULL))
+          ORDER BY p.loan_id,p.month"
+    )?;
+    let mut rows = statement.query(rusqlite::params![account, include_trashed])?;
+    let mut first = true;
+    while let Some(row) = rows.next()? {
+        let item = serde_json::json!({
+            "id":crate::id::get_id(row,0)?,"month":row.get::<_,String>(1)?,
+            "outflow_id":crate::id::get_id(row,2)?,"inflow_id":crate::id::get_id(row,3)?,
+            "interest_id":crate::id::get_id(row,4)?
+        });
+        write_array_item(writer, &mut first, &item)?;
+    }
+    writer.write_all(b"]")?;
+    Ok(())
+}
+
 fn stream_transfers<W: Write>(
     connection: &Connection,
     account_bytes: Option<[u8; 16]>,
@@ -772,6 +807,7 @@ fn write_ledger_json<W: Write>(
     super::money_repeat::export(connection, account_bytes, include_trashed, writer)?;
     let count = stream_transactions(connection, account_bytes, include_trashed, writer)?;
     stream_transfers(connection, account_bytes, include_trashed, writer)?;
+    stream_loan_payments(connection, account_bytes, include_trashed, writer)?;
 
     writer.write_all(b"}")?;
     Ok(count)

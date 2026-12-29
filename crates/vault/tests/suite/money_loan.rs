@@ -1,0 +1,338 @@
+use crate::common::world::World;
+use base64::Engine as _;
+use centraid_vault::commands::{loan::INTEREST, money::balance_on};
+use centraid_vault::{Command, CommandStatus, Principal, action_key::KeyMark};
+use serde_json::{Value, json};
+
+fn accounts(w: &World) -> (String, String) {
+    let paying = w.ok(
+        "account.add",
+        json!({"title":"HDFC Savings","type":"savings","currency":"INR"}),
+    );
+    let loan = w.ok(
+        "account.add",
+        json!({
+            "title":"Car loan","type":"loan","currency":"INR","opening_on":"2025-12-24",
+            "opening_owed":true,"opening_minor":84_000_000
+        }),
+    );
+    (
+        loan["id"].as_str().unwrap().to_owned(),
+        paying["id"].as_str().unwrap().to_owned(),
+    )
+}
+
+fn revision(w: &World, id: &str) -> i64 {
+    w.one("SELECT edit_version FROM entity WHERE id=?1", &[id])
+}
+
+fn terms(payer: &str) -> Value {
+    json!({"first_minor":120_000_000,"annual_rate_bps":850,"payment_minor":1_720_000,
+           "payment_day":5,"paying_account_id":payer})
+}
+
+fn setup(w: &World, loan: &str, payer: &str) -> i64 {
+    let saved = w.ok(
+        "account.set_loan",
+        json!({"id":loan,"expected_rev":revision(w,loan),"terms":terms(payer)}),
+    );
+    assert_eq!(saved["rev"], revision(w, loan));
+    saved["rev"].as_i64().unwrap()
+}
+
+fn pay(loan: &str, rev: i64) -> Value {
+    json!({"id":loan,"expected_rev":rev,"posted_on":"2026-01-05","expected_owed_minor":84_000_000})
+}
+
+fn amount(w: &World, id: &str) -> i64 {
+    w.vault()
+        .read(|db| balance_on(db, id, "2026-01-31"))
+        .unwrap()
+        .unwrap()
+}
+
+fn ledger(w: &World) -> Value {
+    let data = w.ok("txn.export_json", json!({}));
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data["content"].as_str().unwrap())
+        .unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[test]
+fn loan_terms_validate_the_debt_and_accounts_and_restore_through_one_account_revision() {
+    let w = World::new("loan-terms");
+    let (id, payer) = accounts(&w);
+    let previous = revision(&w, &id);
+    let usd = w.ok(
+        "account.add",
+        json!({"title":"Dollars","currency":"USD","type":"checking"}),
+    );
+    for (name, value) in [
+        ("first_minor", json!(0)),
+        ("annual_rate_bps", json!(-1)),
+        ("payment_minor", json!(0)),
+        ("payment_day", json!(0)),
+        ("payment_day", json!(32)),
+        ("paying_account_id", json!(id)),
+        ("paying_account_id", usd["id"].clone()),
+    ] {
+        let mut input = terms(&payer);
+        input[name] = value;
+        w.refused(
+            "account.set_loan",
+            json!({"id":id,"expected_rev":previous,"terms":input}),
+        );
+    }
+    let mut small = terms(&payer);
+    small["payment_minor"] = json!(595_000);
+    let reason = w.refused(
+        "account.set_loan",
+        json!({"id":id,"expected_rev":previous,"terms":small}),
+    );
+    assert!(reason.contains("interest"), "{reason}");
+    w.refused(
+        "account.set_loan",
+        json!({"id":payer,"expected_rev":revision(&w,&payer),"terms":terms(&id)}),
+    );
+    assert_eq!(revision(&w, &id), previous);
+    let rev = setup(&w, &id, &payer);
+    assert!(rev > previous);
+    w.refused(
+        "account.set_loan",
+        json!({"id":id,"expected_rev":previous,"clear":true}),
+    );
+    w.refused("account.edit", json!({"id":id,"type":"checking"}));
+    w.refused("account.edit", json!({"id":id,"currency":"USD"}));
+    w.refused("account.edit", json!({"id":payer,"currency":"USD"}));
+    w.ok("history.undo", json!({"id":id}));
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT loan_first_minor IS NULL AND loan_paying_id IS NULL FROM account WHERE id=?1",
+            &[&id]
+        ),
+        1
+    );
+    w.ok("account.edit", json!({"id":payer,"currency":"USD"}));
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM txn", &[]), 0);
+}
+
+#[test]
+fn the_full_transfer_and_interest_change_only_the_principal_and_replay_or_undo_together() {
+    let w = World::new("loan-post");
+    let (id, payer) = accounts(&w);
+    let rev = setup(&w, &id, &payer);
+    let input = pay(&id, rev);
+    w.refused("txn.pay_loan", pay(&id, rev - 1));
+    let mut stale = input.clone();
+    stale["expected_owed_minor"] = json!(99);
+    w.refused("txn.pay_loan", stale);
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM txn", &[]), 0);
+    let command = Command::new("txn.pay_loan", input.clone());
+    let run = || {
+        w.vault()
+            .execute_keyed(
+                &w.registry,
+                &Principal::owner("phone"),
+                &command,
+                Some(&KeyMark {
+                    key: "loan-payment",
+                    asked: "car-loan-january",
+                }),
+            )
+            .unwrap()
+    };
+    let saved = run();
+    assert_eq!(saved.status, CommandStatus::Executed, "{:?}", saved.detail);
+    assert!(run().replayed);
+    let mut duplicate = input;
+    duplicate["posted_on"] = json!("2026-01-16");
+    duplicate["expected_owed_minor"] = json!(82_875_000);
+    assert!(w.refused("txn.pay_loan", duplicate).contains("already"));
+    assert_eq!(
+        saved.output["payment"],
+        json!({"amount_minor":1_720_000,"interest_minor":595_000,"principal_minor":1_125_000})
+    );
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM loan_payment", &[]), 1);
+    assert_eq!(
+        w.one::<i64>("SELECT count(*) FROM transfer WHERE made_together=1", &[]),
+        1
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT count(*) FROM txn WHERE entered='hand'", &[]),
+        3
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT amount_minor FROM txn_split WHERE category_id=?1",
+            &[INTEREST]
+        ),
+        -595_000
+    );
+    assert_eq!(amount(&w, &payer), -1_720_000);
+    assert_eq!(amount(&w, &id), -82_875_000);
+    let undo = saved.output["undo"].clone();
+    let undone = w.ok("txn.undo_loan_payment", undo.clone());
+    assert_eq!(undone["trashed"].as_array().unwrap().len(), 3);
+    w.refused("txn.undo_loan_payment", undo);
+    assert_eq!(amount(&w, &id), -84_000_000);
+    assert_eq!(amount(&w, &payer), 0);
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM loan_payment", &[]), 0);
+    let again = w.ok("txn.pay_loan", pay(&id, rev));
+    w.ok(
+        "txn.edit",
+        json!({"id":again["interest_id"],"memo":"Checked"}),
+    );
+    w.refused("txn.undo_loan_payment", again["undo"].clone());
+    assert_eq!(amount(&w, &id), -82_875_000);
+}
+
+#[test]
+fn an_unavailable_payer_or_category_refuses_before_writing_and_a_final_extra_payment_is_capped() {
+    let w = World::new("loan-preflight");
+    let (id, payer) = accounts(&w);
+    let rev = setup(&w, &id, &payer);
+    w.ok("entity.trash", json!({"id":payer}));
+    w.refused("txn.pay_loan", pay(&id, rev));
+    w.ok("entity.restore", json!({"id":payer}));
+    w.ok("flag.set", json!({"id":INTEREST,"flag":"archived"}));
+    w.refused("txn.pay_loan", pay(&id, rev));
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM txn", &[]), 0);
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM transfer", &[]), 0);
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM loan_payment", &[]), 0);
+    w.ok("flag.clear", json!({"id":INTEREST,"flag":"archived"}));
+    let mut input = pay(&id, rev);
+    input["extra_minor"] = json!(120_000_000);
+    let posted = w.ok("txn.pay_loan", input);
+    assert_eq!(posted["payment"]["amount_minor"], 84_595_000);
+    assert_eq!(amount(&w, &id), 0);
+    assert_eq!(amount(&w, &payer), -84_595_000);
+    w.refused(
+        "txn.pay_loan",
+        json!({"id":id,"expected_rev":rev,"posted_on":"2026-02-05","expected_owed_minor":0}),
+    );
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM loan_payment", &[]), 1);
+}
+
+#[test]
+fn the_member_can_change_interest_and_a_replacement_must_be_unambiguous() {
+    let w = World::new("loan-category");
+    let (id, payer) = accounts(&w);
+    let rev = setup(&w, &id, &payer);
+    w.ok(
+        "entity.retitle",
+        json!({"id":INTEREST,"title":"Bank charges"}),
+    );
+    let missing = w.refused("txn.pay_loan", pay(&id, rev));
+    assert!(missing.contains("Interest"), "{missing}");
+    w.ok("category.delete", json!({"id":INTEREST}));
+    w.refused("txn.pay_loan", pay(&id, rev));
+    let chosen = w.ok(
+        "category.add",
+        json!({"title":"Interest","parent_id":"category:fees"}),
+    );
+    let second = w.ok(
+        "category.add",
+        json!({"title":"Interest","parent_id":"category:housing"}),
+    );
+    let ambiguous = w.refused("txn.pay_loan", pay(&id, rev));
+    assert!(ambiguous.contains("Interest"), "{ambiguous}");
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM txn", &[]), 0);
+    w.ok("flag.set", json!({"id":second["id"],"flag":"archived"}));
+    let result = w.ok("txn.pay_loan", pay(&id, rev));
+    assert_eq!(
+        w.one::<String>(
+            "SELECT category_id FROM txn_split WHERE txn_id=?1",
+            &[result["interest_id"].as_str().unwrap()]
+        ),
+        chosen["id"].as_str().unwrap()
+    );
+}
+
+#[test]
+fn a_zero_rate_payment_keeps_its_interest_line_and_undo_clears_both_parts() {
+    let w = World::new("loan-zero-rate");
+    let (id, payer) = accounts(&w);
+    let mut plan = terms(&payer);
+    plan["annual_rate_bps"] = json!(0);
+    let saved = w.ok(
+        "account.set_loan",
+        json!({"id":id,"expected_rev":revision(&w,&id),"terms":plan}),
+    );
+    let result = w.ok("txn.pay_loan", pay(&id, saved["rev"].as_i64().unwrap()));
+    assert_eq!(amount(&w, &id), -82_280_000);
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT amount_minor FROM txn_split WHERE category_id=?1",
+            &[INTEREST]
+        ),
+        0
+    );
+    w.ok("txn.undo_loan_payment", result["undo"].clone());
+    assert_eq!(amount(&w, &id), -84_000_000);
+}
+
+#[test]
+fn the_portable_loan_links_existing_lines_and_never_recreates_them_when_imported() {
+    let w = World::new("loan-portable");
+    let (id, payer) = accounts(&w);
+    let rev = setup(&w, &id, &payer);
+    w.ok("txn.pay_loan", pay(&id, rev));
+    let exported = ledger(&w);
+    let plan = exported["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap()["loan"]
+        .clone();
+    assert_eq!(plan, terms(&payer));
+    let mut marker = exported["loan_payments"][0].clone();
+    assert_eq!(marker["month"], "2026-01");
+    assert_eq!(marker["id"], id);
+    w.ok("entity.trash", json!({"id":id}));
+    assert_eq!(ledger(&w)["loan_payments"], json!([]));
+    w.ok("entity.restore", json!({"id":id}));
+    assert_eq!(ledger(&w)["loan_payments"], exported["loan_payments"]);
+    let other = World::new("loan-import");
+    other.ok(
+        "account.add",
+        json!({"id":payer,"title":"Savings","type":"savings","currency":"INR"}),
+    );
+    other.ok(
+        "account.add",
+        json!({"id":id,"title":"Car loan","type":"loan","currency":"INR",
+        "opening_owed":true,"opening_minor":84_000_000,"opening_on":"2025-12-24"}),
+    );
+    let restored = other.ok(
+        "account.set_loan",
+        json!({"id":id,"expected_rev":revision(&other,&id),"terms":plan}),
+    );
+    marker["expected_rev"] = restored["rev"].clone();
+    other.refused("txn.import_loan_payment", marker.clone());
+    other.ok(
+        "txn.transfer",
+        json!({"id":marker["outflow_id"],"other_id":marker["inflow_id"],
+        "account_id":payer,"to_account_id":id,"amount_minor":1_720_000,"posted_on":"2026-01-05"}),
+    );
+    other.ok(
+        "txn.add",
+        json!({"id":marker["interest_id"],"account_id":id,"title":"Interest",
+        "category_id":INTEREST,"amount_minor":-595_000,"posted_on":"2026-01-05"}),
+    );
+    let linked = other.ok("txn.import_loan_payment", marker.clone());
+    other.refused("txn.import_loan_payment", marker);
+    assert_eq!(ledger(&other)["loan_payments"], exported["loan_payments"]);
+    other.ok("txn.undo_loan_payment", linked["undo"].clone());
+    assert_eq!(amount(&other, &id), -82_875_000);
+    assert_eq!(
+        other.one::<i64>(
+            "SELECT count(*) FROM entity WHERE kind='txn' AND deleted_at IS NULL",
+            &[]
+        ),
+        3
+    );
+    w.ok("entity.trash", json!({"id":id}));
+    w.ok("entity.purge", json!({"id":id}));
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM loan_payment", &[]), 0);
+}

@@ -130,6 +130,75 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .say_q("edit", &["account"], "opening"),
     act(
+        "account",
+        "set_loan",
+        "account.set_loan",
+        &[
+            opt("clear", Ty::Bool),
+            req("expected_rev", Ty::Int),
+            req("id", Ty::Text),
+            opt("terms", Ty::Object),
+        ],
+    )
+    .hand(Handoff::Open),
+    act(
+        "txn",
+        "pay_loan",
+        "txn.pay_loan",
+        &[
+            req("expected_owed_minor", Ty::Int),
+            req("expected_rev", Ty::Int),
+            opt("extra_minor", Ty::Int),
+            req("id", Ty::Text),
+            req("posted_on", Ty::Text),
+        ],
+    )
+    .pair("txn.undo_loan_payment/pay")
+    .hand(Handoff::Open),
+    act(
+        "txn",
+        "import_loan_payment",
+        "txn.import_loan_payment",
+        &[
+            req("expected_rev", Ty::Int),
+            req("id", Ty::Text),
+            req("inflow_id", Ty::Text),
+            req("interest_id", Ty::Text),
+            req("month", Ty::Text),
+            req("outflow_id", Ty::Text),
+        ],
+    )
+    .pair("txn.undo_loan_payment/import")
+    .hand(Handoff::Open),
+    act(
+        "txn",
+        "undo_loan_payment",
+        "txn.undo_loan_payment",
+        &[
+            req("expected_rev", Ty::Int),
+            req("id", Ty::Text),
+            req("month", Ty::Text),
+            req("outflow_id", Ty::Text),
+        ],
+    )
+    .q("pay")
+    .pair("txn.pay_loan")
+    .hand(Handoff::Open),
+    act(
+        "txn",
+        "undo_loan_payment",
+        "txn.undo_loan_payment",
+        &[
+            req("expected_rev", Ty::Int),
+            req("id", Ty::Text),
+            req("month", Ty::Text),
+            req("outflow_id", Ty::Text),
+        ],
+    )
+    .q("import")
+    .pair("txn.import_loan_payment")
+    .hand(Handoff::Open),
+    act(
         "budget",
         "set",
         "budget.set",

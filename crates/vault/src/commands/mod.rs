@@ -68,15 +68,16 @@ pub mod event;
 pub mod event_portable;
 pub mod flag;
 pub mod follow;
+pub mod goal;
 pub mod health_portable;
 pub mod history;
 pub mod ical;
 pub mod inline_tag;
+pub mod loan;
 pub mod locker;
 pub mod locker_portable;
 pub mod measurement;
 pub mod mention;
-pub mod goal;
 pub mod money;
 pub mod money_repeat;
 pub mod note;
@@ -555,6 +556,7 @@ impl Registry {
             measurement::definitions,
             locker::definitions,
             goal::definitions,
+            loan::definitions,
             money::definitions,
             money_repeat::definitions,
             note::definitions,

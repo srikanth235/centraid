@@ -397,6 +397,9 @@ pub(crate) fn rescale_sentence(
     id: &str,
     currency: &str,
 ) -> Result<Option<String>> {
+    if let Some(sentence) = super::loan::account_change(connection, id, currency)? {
+        return Ok(Some(sentence));
+    }
     let scaled = scale(connection, id, currency)?;
     if let Some(sentence) = super::money_repeat::currency_check(connection, id, currency, scaled)? {
         return Ok(Some(sentence));
@@ -498,6 +501,17 @@ fn pre_edit_account(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         && !is_account_type(connection, wanted)?
     {
         return Ok(Some("Choose a type of account.".to_owned()));
+    }
+    if ctx.optional_str("type").is_some_and(|kind| kind != "loan")
+        && connection.query_row(
+            "SELECT loan_first_minor IS NOT NULL FROM account WHERE id=?1",
+            [crate::id::parse_id_bytes(id)?],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        return Ok(Some(
+            "Remove the loan terms before changing this account’s type.".to_owned(),
+        ));
     }
     if let Some(currency) = ctx.optional_str("currency") {
         if !is_currency(currency) {

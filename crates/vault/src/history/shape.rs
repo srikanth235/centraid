@@ -259,6 +259,10 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
         Role::Outside("a day's total, not an edit; a correction overwrites it"),
     ),
     (
+        "loan_payment",
+        Role::Outside("the loan month paid by three transaction lines, undone together"),
+    ),
+    (
         "checkpoint",
         Role::Outside("a balance the bank stated; never edited"),
     ),

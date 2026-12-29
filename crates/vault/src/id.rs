@@ -1,5 +1,5 @@
 //! Uniform 16-byte binary identifiers (`BLOB CHECK (length(...) = 16)`) for SQLite storage,
-//! converted to and from standard UUID strings (and the 36 seeded `kind:slug` names) at the
+//! converted to and from standard UUID strings (and the 37 seeded `kind:slug` names) at the
 //! wire, JSON, and FFI boundaries.
 
 use std::sync::OnceLock;
@@ -8,7 +8,7 @@ use rusqlite::types::{Type, ValueRef};
 
 use crate::error::{Result, VaultError};
 
-/// The 36 seeded entity IDs written by `contracts/migrations/001_baseline.sql`.
+/// The 37 seeded entity IDs written by `contracts/migrations/001_baseline.sql`.
 pub const SEEDED_IDS: &[&str] = &[
     "category:income",
     "category:housing",
@@ -33,6 +33,7 @@ pub const SEEDED_IDS: &[&str] = &[
     "category:health.care",
     "category:fun.subscriptions",
     "category:fun.entertainment",
+    "category:fees.interest",
     "workout_kind:run",
     "workout_kind:walk",
     "workout_kind:cycle",
@@ -326,6 +327,11 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
             | ("money_repeat_term", "repeat_id" | "category_id")
             | ("money_repeat_day", "repeat_id" | "txn_id" | "other_id")
             | ("budget", "category_id")
+            | ("account", "loan_paying_id")
+            | (
+                "loan_payment",
+                "loan_id" | "outflow_id" | "inflow_id" | "interest_id"
+            )
             | ("checkpoint", "account_id")
             | ("rule", "id" | "category_id")
             | ("message", "thread_id")

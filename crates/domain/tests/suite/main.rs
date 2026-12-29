@@ -13,6 +13,7 @@ mod kind_behaviour;
 mod money_by_id;
 mod money_coming_up;
 mod money_goals;
+mod money_loan;
 mod money_repeats;
 mod money_report;
 mod read_registry;

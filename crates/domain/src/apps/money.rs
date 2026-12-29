@@ -14,6 +14,10 @@ use crate::read::{
 use super::{Held, Titled, Trashed, id, instant, opt_id, opt_instant, trash};
 
 pub mod goals;
+pub use centraid_vault::commands::loan::{
+    Instalment, Loan, Payoff, Projection as LoanProjection, Terms as LoanTerms,
+};
+
 pub mod report;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1247,6 +1251,20 @@ pub const ACCOUNT_BY_ID: Read<AccountSummary> = read(
     AccountSummary::of,
 );
 
+pub const LOAN: Read<Loan> = read(
+    ReadDecl {
+        name: "money.loan",
+        shape: Shape::Aggregate,
+        sql: centraid_vault::commands::loan::STATUS,
+        params: &[param("id", ParamTy::Id), param("day", ParamTy::Day)],
+        reads: &["account", "txn", "loan_payment"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    Loan::of,
+);
+
 pub const ACCOUNT_BALANCE: Read<AccountBalance> = read(
     ReadDecl {
         name: "money.account_balance",
@@ -2189,6 +2207,7 @@ pub const READS: &[ReadDecl] = &[
     ACCOUNTS_ARCHIVED.decl,
     ACCOUNT_BY_ID.decl,
     ACCOUNT_BALANCE.decl,
+    LOAN.decl,
     ACCOUNT_LAYOUT.decl,
     TXN_ACTIVITY.decl,
     TXN_ACTIVITY_FILTERED.decl,
