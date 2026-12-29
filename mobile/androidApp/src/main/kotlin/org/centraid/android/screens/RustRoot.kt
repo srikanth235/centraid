@@ -206,12 +206,16 @@ internal class RustRoot(private val lastAppearance: String) {
         return if (covered) null else shown[tab]?.room
     }
 
-    /** The photo library, whose grid runs under the status and navigation bars. */
+    /** The photo library or one photo, which runs under the status and navigation bars, a sheet over it or not. */
     @Composable
     fun underStatusBar(): Boolean {
         val roomClient = rooms ?: return false
-        val grid = roomInFront(roomClient)?.ready?.blocks?.firstOrNull()?.photo_grid ?: return false
-        return grid.library && grid.viewer == null
+        val tab by roomClient.activeTab.collectAsStateWithLifecycle()
+        val unders by roomClient.underSheets.collectAsStateWithLifecycle()
+        val front = roomInFront(roomClient)
+        val page = if (front?.kind.drawsOver()) unders[tab]?.room else front
+        val grid = page?.ready?.blocks?.firstOrNull()?.photo_grid ?: return false
+        return grid.viewer?.let { !it.slideshow } ?: grid.library
     }
 
     /** Whether the active tab shows a room that is past loading: the launch mark glides into it. */

@@ -272,7 +272,7 @@ private fun DocumentMedia(file: File, audioOnly: Boolean, playOnOpen: Boolean, m
     Column(modifier, verticalArrangement = Arrangement.Center) {
         if (video) {
             Box(Modifier.weight(1f).fillMaxWidth().background(centraidColor("stage"))) {
-                VideoStage(media, "attachment-media")
+                VideoStage(media)
             }
         }
         MediaTransport(media, "attachment-media", audioOnly = !video)

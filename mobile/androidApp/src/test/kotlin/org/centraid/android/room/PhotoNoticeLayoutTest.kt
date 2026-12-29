@@ -3,10 +3,16 @@ package org.centraid.android.room
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import centraid.core.v1.Room
@@ -32,6 +38,7 @@ import centraid.core.v1.RoomThumb
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.media3.exoplayer.ExoPlayer
+import org.centraid.android.kit.KitWords
 import org.centraid.android.kit.MediaPlayback
 import org.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
@@ -123,6 +130,24 @@ class PhotoNoticeLayoutTest {
             val control = bounds(tag)
             assertTrue("notice $notice must clear $tag $control", notice.bottom <= control.top)
         }
+    }
+
+    @Test
+    fun aPhotoKeepsTheWholeScreenWhenItsBarsComeAndGo() {
+        showViewer(video = false)
+        val page = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        assertEquals(page, bounds("photo-viewer-stage"))
+        rule.onNodeWithTag("photo-viewer-stage").performClick()
+        rule.waitUntil { rule.onAllNodesWithTag("photo-viewer-bar").fetchSemanticsNodes().isEmpty() }
+        assertEquals(page, bounds("photo-viewer-stage"))
+    }
+
+    @Test
+    fun aVideoHasOnePlayKeyAndThePhotoOneWayBack() {
+        showViewer(video = true)
+        rule.onAllNodesWithContentDescription(KitWords.PLAY).assertCountEquals(1)
+        rule.onNodeWithContentDescription(KitWords.BACK).performClick()
+        rule.runOnIdle { assertEquals(listOf("close"), taps) }
     }
 
     @Test

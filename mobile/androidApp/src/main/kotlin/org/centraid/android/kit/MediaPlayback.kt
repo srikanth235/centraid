@@ -144,26 +144,13 @@ internal fun rememberMediaPlayback(path: String, playOnOpen: Boolean = false): M
 }
 
 @Composable
-internal fun VideoStage(media: MediaPlayback, prefix: String) {
-    if (media.failed) {
-        KitText(
-            KitWords.VIEWER_UNREADABLE,
-            KitType.Row,
-            Color.White,
-            Modifier.padding(KitGeometry.GUTTER).testTag("$prefix-error"),
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
-        return
-    }
-    Box(Modifier.fillMaxSize()) {
-        AndroidView(
-            factory = { PlayerView(it).apply { useController = false } },
-            update = { it.player = media.player },
-            onRelease = { it.player = null },
-            modifier = Modifier.fillMaxSize(),
-        )
-        if (!media.playing) PlayKey("$prefix-play", Modifier.align(Alignment.Center)) { media.toggle() }
-    }
+internal fun VideoStage(media: MediaPlayback) {
+    AndroidView(
+        factory = { PlayerView(it).apply { useController = false } },
+        update = { it.player = media.player },
+        onRelease = { it.player = null },
+        modifier = Modifier.fillMaxSize(),
+    )
 }
 
 @Composable

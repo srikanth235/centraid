@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,8 +54,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -68,6 +70,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -96,6 +99,7 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import org.centraid.android.kit.kitTextStyle
 import centraid.core.v1.RoomPhotoZoomed
 import centraid.core.v1.RoomShown
@@ -105,7 +109,7 @@ import org.centraid.android.kit.ContentImage
 import org.centraid.android.kit.PosterImage
 import org.centraid.android.kit.rememberStoredPoster
 import org.centraid.android.kit.clearContentImageCachePath
-import org.centraid.android.kit.IconKey
+import org.centraid.android.kit.HeaderKey
 import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.KitSegmented
 import org.centraid.android.kit.KitText
@@ -118,10 +122,10 @@ import org.centraid.android.kit.LibraryTile
 import org.centraid.android.kit.TILE_IMAGE_MAX_DIMENSION
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.StateColor
+import org.centraid.android.kit.bandFloor
 import org.centraid.android.kit.bandGround
-import org.centraid.android.kit.kitCard
+import org.centraid.android.kit.navigationFootPadding
 import org.centraid.android.theme.centraidColor
-import org.centraid.design.CentraidScale
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -303,10 +307,8 @@ internal fun PhotoGridCanvas(
         return
     }
 
-    // A shelf or a search reads three across, a picker (born selecting) four; selecting never reflows.
     val resolverScope = LocalRoomPhotoContentResolver.current.scopeKey
-    val shelfColumns = remember(resolverScope) { if (grid.selecting) 4 else 3 }
-    val columns = if (grid.library) photoGridColumns(grid.zoom) else shelfColumns
+    val columns = photoGridColumns(grid.zoom)
 
     val vaultTiles = remember(resolver.scopeKey, grid.library) {
         if (grid.library && resolver.scopeKey.isNotEmpty()) LibraryThumbnails() else null
@@ -314,9 +316,8 @@ internal fun PhotoGridCanvas(
     androidx.compose.runtime.DisposableEffect(vaultTiles) {
         onDispose { vaultTiles?.close() }
     }
-    val gutter = if (grid.in_page && !LocalBlockInSection.current) KitGeometry.GUTTER else 0.dp
     BoxWithConstraints(
-        modifier.fillMaxWidth().padding(horizontal = gutter).testTag("canvas-photo-grid"),
+        modifier.fillMaxWidth().testTag("canvas-photo-grid"),
     ) {
         val pageDp = when {
             grid.next_page_selector_id.isNotEmpty() || !constraints.hasBoundedHeight -> 0f
@@ -599,7 +600,7 @@ internal fun PhotoGridCanvas(
                         fun tileAt(point: androidx.compose.ui.geometry.Offset): Int? {
                             val item = state.layoutInfo.itemAt(point.y) ?: return null
                             val row = (rows.getOrNull(item - rowOffset) as? PhotoGridLayoutItem.Tiles)?.row ?: return null
-                            val column = (point.x / (row.sideDp.dp + GRID_GAP).toPx()).toInt()
+                            val column = (point.x * columns / size.width).toInt()
                             return row.tiles.getOrNull(column)?.let { refs.indexOf(it.thumb?.ref.orEmpty()) }
                         }
                         val start = if (wasSelecting) {
@@ -665,9 +666,10 @@ internal fun PhotoGridCanvas(
                                 onTap = onTap,
                                 onSelect = startSelection,
                                 selecting = selecting,
-                                modifier = Modifier.size(item.row.sideDp.dp),
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
                             )
                         }
+                        repeat(columns - item.row.tiles.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -1005,6 +1007,7 @@ private fun PhotoViewerCanvas(
     var pan by remember(viewerSelectorId, viewer.index) { mutableStateOf(Offset.Zero) }
     var pull by remember(viewerSelectorId, viewer.index) { mutableFloatStateOf(0f) }
     var chromeHidden by remember(viewerSelectorId) { mutableStateOf(false) }
+    LaunchedEffect(detailsOpen) { if (detailsOpen) chromeHidden = false }
     val barsHidden = PhotoViewerChrome.barsHidden(chromeHidden, detailsOpen, viewer.slideshow)
     SideEffect { PhotoViewerChrome.hidden = barsHidden }
     DisposableEffect(Unit) { onDispose { PhotoViewerChrome.hidden = false } }
@@ -1035,7 +1038,6 @@ private fun PhotoViewerCanvas(
 
     // The details are read on the page's own ground, so the black stage never sits behind them.
     val ground = if (viewer.slideshow) centraidColor("stage") else if (chromeHidden && !detailsOpen) Color.Black else Surface.page
-    val fg = if (viewer.slideshow) Color.White else Surface.ink
     val current = viewer.current
     val ref = current?.thumb?.ref.orEmpty()
     val imagePath = remember(ref, resolvedPaths[ref]) {
@@ -1050,10 +1052,14 @@ private fun PhotoViewerCanvas(
         }
     }
     val video = videoPath?.let { resolver.videoPlayback(it) }
-    val isVideo = current?.kind == RoomMediaKind.ROOM_MEDIA_KIND_VIDEO
     val showTransport = video != null && !video.failed && !viewer.slideshow && (!chromeHidden || detailsOpen)
 
-    Column(
+    val density = LocalDensity.current
+    var barFoot by remember { mutableStateOf(0.dp) }
+    val toolbarHeight = LocalPageToolbarHeight.current
+    DisposableEffect(toolbarHeight) { onDispose { toolbarHeight.intValue = 0 } }
+
+    Box(
         modifier
             .fillMaxSize()
             .graphicsLayer {
@@ -1062,110 +1068,19 @@ private fun PhotoViewerCanvas(
             }
             .background(ground)
             .testTag(if (viewer.slideshow) "photo-viewer-slideshow" else "photo-viewer"),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (viewer.slideshow) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = KitGeometry.GUTTER, vertical = 12.dp)
-                    .heightIn(min = KitGeometry.ROW_MIN),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (viewer.count > 0) {
-                    KitText("${viewer.index + 1} / ${viewer.count}", KitType.Meta, Color.White)
-                }
-                Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (viewer.index > 0) {
-                        StageKey("ChevronLeft", KitWords.PHOTO_PREVIOUS, onClick = { pageTo(viewer.index - 1) })
-                    }
-                    if (viewer.count > 0 && viewer.index + 1 < viewer.count) {
-                        StageKey("ChevronRight", KitWords.PHOTO_NEXT, onClick = { pageTo(viewer.index + 1) })
-                    }
-                }
-            }
-        } else {
-            if (viewer.title.isNotEmpty() && !chromeHidden) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
-                        .testTag("photo-viewer-bar"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconKey(
-                        iconKey = "ChevronLeft",
-                        label = KitWords.DISMISS,
-                        testTag = viewer.close_selector_id.ifEmpty { "photo-viewer-close" },
-                        onPress = { onTap(viewer.close_selector_id) },
-                    )
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        Column(
-                            Modifier
-                                .bandGround(CircleShape)
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
-                                .testTag("photo-viewer-date"),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(
-                                viewer.title,
-                                style = kitTextStyle(KitType.Key),
-                                color = Surface.ink,
-                                maxLines = 1,
-                                modifier = Modifier.semantics { heading() },
-                            )
-                            if (viewer.subtitle.isNotEmpty()) {
-                                KitText(viewer.subtitle, KitType.Meta, Surface.meta, maxLines = 1)
-                            }
-                        }
-                    }
-                    val menu = viewer.menu
-                    if (menu != null) {
-                        Box {
-                            IconKey(
-                                iconKey = "MoreHoriz",
-                                label = KitWords.BAND_MORE,
-                                testTag = menu.selector_id.ifEmpty { "photo-viewer-menu" },
-                                onPress = { menuOpen = true },
-                            )
-                            RoomDropdownMenu(
-                                menu = menu,
-                                expanded = menuOpen,
-                                onDismiss = { menuOpen = false },
-                                onTap = { id ->
-                                    menuOpen = false
-                                    onTap(id)
-                                },
-                            )
-                        }
-                    } else {
-                        Spacer(Modifier.width(44.dp))
-                    }
-                }
-            }
-        }
-
         Box(
             Modifier
-                .fillMaxWidth()
                 .then(
                     if (detailsOpen) {
-                        Modifier.height(220.dp)
+                        Modifier.padding(top = barFoot).fillMaxWidth().height(STAGE_OVER_INFO).clipToBounds()
                     } else {
-                        Modifier.weight(1f)
-                    },
-                )
-                .background(
-                    when {
-                        isVideo && !viewer.slideshow -> Color.Black
-                        chromeHidden && !detailsOpen && !viewer.slideshow -> Color.Transparent
-                        else -> mediaTint.copy(alpha = 0.25f)
+                        Modifier.fillMaxSize()
                     },
                 )
                 .pointerInput(viewerSelectorId, viewer.index) {
                     detectTapGestures(
-                        onTap = { if (viewer.slideshow) held = !held else chromeHidden = !chromeHidden },
+                        onTap = { if (viewer.slideshow) held = !held else if (!detailsOpen) chromeHidden = !chromeHidden },
                         onDoubleTap = {
                             if (scale > 1.05f) {
                                 scale = 1f
@@ -1231,7 +1146,6 @@ private fun PhotoViewerCanvas(
                         }
                     }
                 }
-                .messageAnchor()
                 .testTag("photo-viewer-stage"),
             contentAlignment = Alignment.Center,
         ) {
@@ -1246,8 +1160,15 @@ private fun PhotoViewerCanvas(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                if (video != null) {
-                    VideoStage(video, "photo-video")
+                if (video?.failed == true) {
+                    KitText(
+                        KitWords.VIEWER_UNREADABLE,
+                        KitType.Row,
+                        Surface.ink,
+                        Modifier.overPhoto(RoundedCornerShape(16.dp)).padding(KitGeometry.CARD_INSET).testTag("photo-video-error"),
+                    )
+                } else if (video != null) {
+                    VideoStage(video)
                 } else if (imagePath != null && !imagePath.startsWith("file://")) {
                     ContentImage(imagePath, fit = true, revision = resolver.thumbnails)
                 } else {
@@ -1261,51 +1182,184 @@ private fun PhotoViewerCanvas(
             }
 
             if (viewer.slideshow && held) PlayKey("photo-slideshow-play") { held = false }
+        }
 
-            if (current != null && current.duration_label.isNotEmpty() && !showTransport) {
+        Column(Modifier.fillMaxSize()) {
+            if (viewer.slideshow) {
                 Box(
                     Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(10.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(centraidColor("stage").copy(alpha = 0.72f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = KitGeometry.GUTTER, vertical = 12.dp)
+                        .heightIn(min = KitGeometry.ROW_MIN),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    KitText(current.duration_label, KitType.Badge, Color.White)
+                    if (viewer.count > 0) {
+                        KitText("${viewer.index + 1} / ${viewer.count}", KitType.Meta, Color.White)
+                    }
+                    Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (viewer.index > 0) {
+                            StageKey("ChevronLeft", KitWords.PHOTO_PREVIOUS, onClick = { pageTo(viewer.index - 1) })
+                        }
+                        if (viewer.count > 0 && viewer.index + 1 < viewer.count) {
+                            StageKey("ChevronRight", KitWords.PHOTO_NEXT, onClick = { pageTo(viewer.index + 1) })
+                        }
+                    }
+                }
+            } else {
+                if (viewer.title.isNotEmpty() && !chromeHidden) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { barFoot = with(density) { it.height.toDp() } }
+                            .statusBarsPadding()
+                            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+                            .testTag("photo-viewer-bar"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        HeaderKey(
+                            iconKey = "ChevronLeft",
+                            label = KitWords.BACK,
+                            testTag = viewer.close_selector_id.ifEmpty { "photo-viewer-close" },
+                            onPress = { onTap(viewer.close_selector_id) },
+                        )
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            if (!detailsOpen) Column(
+                                Modifier
+                                    .bandGround(RoundedCornerShape(24.dp))
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                                    .testTag("photo-viewer-date"),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    viewer.title,
+                                    style = kitTextStyle(KitType.Key),
+                                    color = Surface.ink,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    modifier = Modifier.semantics { heading() },
+                                )
+                                if (viewer.subtitle.isNotEmpty()) {
+                                    KitText(viewer.subtitle, KitType.Meta, Surface.meta, maxLines = 1)
+                                }
+                            }
+                        }
+                        val menu = viewer.menu
+                        if (menu != null) {
+                            Box {
+                                HeaderKey(
+                                    iconKey = "MoreHoriz",
+                                    label = KitWords.BAND_MORE,
+                                    testTag = menu.selector_id.ifEmpty { "photo-viewer-menu" },
+                                    onPress = { menuOpen = true },
+                                )
+                                RoomDropdownMenu(
+                                    menu = menu,
+                                    expanded = menuOpen,
+                                    onDismiss = { menuOpen = false },
+                                    onTap = { id ->
+                                        menuOpen = false
+                                        onTap(id)
+                                    },
+                                )
+                            }
+                        } else {
+                            Spacer(Modifier.width(KitGeometry.HEADER_KEY))
+                        }
+                    }
+                }
+            }
+
+            Spacer(if (detailsOpen) Modifier.height(STAGE_OVER_INFO) else Modifier.weight(1f))
+            Column(
+                if (detailsOpen) {
+                    Modifier.weight(1f).padding(top = 10.dp)
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationFootPadding()
+                        .onSizeChanged { toolbarHeight.intValue = it.height }
+                        .bandFloor()
+                },
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (video != null && showTransport) {
+                    MediaTransport(video, "photo-video", modifier = if (detailsOpen) Modifier else Modifier.overPhoto(CircleShape))
+                } else if (!detailsOpen && !viewer.slideshow && !chromeHidden && !current?.duration_label.isNullOrEmpty()) {
+                    KitText(
+                        current.duration_label,
+                        KitType.Badge,
+                        Surface.ink,
+                        Modifier.align(Alignment.End).overPhoto(CircleShape).padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+                if (PhotoViewerChrome.showsStrip(chromeHidden, detailsOpen, viewer.slideshow, viewer.strip.size)) {
+                    PhotoStrip(
+                        items = viewer.strip,
+                        resolvedPaths = resolvedPaths,
+                        onPage = pageTo,
+                    )
+                }
+                if (viewer.slideshow) {
+                    if (current != null && current.caption.isNotEmpty()) {
+                        KitText(
+                            text = current.caption,
+                            rung = KitType.Meta,
+                            color = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.padding(horizontal = KitGeometry.GUTTER),
+                        )
+                    }
+                } else if (detailsOpen || !chromeHidden) {
+                    PhotoViewerNotes(viewer, detailsOpen, onTap)
+                }
+                if (detailsOpen) {
+                    Box(Modifier.weight(1f)) {
+                        CompositionLocalProvider(LocalCanvasFoot provides TOOLBAR_KEY + TOOLBAR_GAP) {
+                            Column(Modifier.fillMaxSize()) {
+                                FillScroll { PhotoViewerInfoPanel(viewer, onTap, onChange, onCanvas) }
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .background(ground)
+                                .navigationFootPadding()
+                                .onSizeChanged { toolbarHeight.intValue = it.height }
+                                .bandFloor(),
+                        ) {
+                            PhotoViewerToolbar(viewer.toolbar, onTap)
+                        }
+                    }
+                } else if (!viewer.slideshow && !chromeHidden) {
+                    PhotoViewerToolbar(viewer.toolbar, onTap)
                 }
             }
         }
+    }
+}
 
-        if (video != null && showTransport) {
-            MediaTransport(video, "photo-video")
-        }
-
-        if (PhotoViewerChrome.showsStrip(chromeHidden, detailsOpen, viewer.slideshow, viewer.strip.size)) {
-            PhotoStrip(
-                items = viewer.strip,
-                resolvedPaths = resolvedPaths,
-                onPage = pageTo,
-            )
-        }
-
-        if (!detailsOpen && current != null && current.caption.isNotEmpty()) {
-            KitText(
-                text = current.caption,
-                rung = KitType.Meta,
-                color = if (viewer.slideshow) fg.copy(alpha = 0.85f) else Surface.meta,
-                modifier = Modifier.padding(horizontal = KitGeometry.GUTTER),
-            )
-        }
-
-        val load = viewer.original_load
-        if (!viewer.slideshow && viewer.original_note.isNotEmpty()) {
+/** What the photo says of itself above its keys: the caption, and that its original is elsewhere. */
+@Composable
+private fun PhotoViewerNotes(viewer: RoomPhotoViewer, detailsOpen: Boolean, onTap: (String) -> Unit) {
+    val caption = viewer.current?.caption.orEmpty().takeIf { !detailsOpen }.orEmpty()
+    if (caption.isEmpty() && viewer.original_note.isEmpty() && viewer.original_error.isEmpty()) return
+    Column(
+        if (detailsOpen) {
+            Modifier.padding(horizontal = KitGeometry.GUTTER)
+        } else {
+            Modifier.fillMaxWidth().overPhoto(RoundedCornerShape(16.dp)).padding(horizontal = KitGeometry.CARD_INSET, vertical = 10.dp)
+        },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (caption.isNotEmpty()) KitText(caption, KitType.Meta, Surface.ink)
+        if (viewer.original_note.isNotEmpty()) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER),
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 KitText(viewer.original_note, KitType.Meta, Surface.meta, Modifier.weight(1f))
-                if (load != null) {
+                viewer.original_load?.let { load ->
                     Text(
                         load.label,
                         style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
@@ -1318,32 +1372,15 @@ private fun PhotoViewerCanvas(
                 }
             }
         }
-
-        if (!viewer.slideshow && viewer.original_error.isNotEmpty()) {
-            KitText(
-                viewer.original_error,
-                KitType.Meta,
-                StateColor.Red.text,
-                Modifier.padding(horizontal = KitGeometry.GUTTER).testTag("photo-viewer-original-error"),
-            )
-        }
-
-        if (!viewer.slideshow && detailsOpen) {
-            Box(Modifier.weight(1f)) {
-                CompositionLocalProvider(LocalCanvasFoot provides TOOLBAR_KEY + TOOLBAR_GAP) {
-                    Column(Modifier.fillMaxSize()) {
-                        FillScroll { PhotoViewerInfoPanel(viewer, onTap, onChange, onCanvas) }
-                    }
-                }
-                Box(Modifier.align(Alignment.BottomCenter).background(ground)) {
-                    PhotoViewerToolbar(viewer.toolbar, onTap)
-                }
-            }
-        } else if (!viewer.slideshow && !chromeHidden) {
-            PhotoViewerToolbar(viewer.toolbar, onTap)
+        if (viewer.original_error.isNotEmpty()) {
+            KitText(viewer.original_error, KitType.Meta, StateColor.Red.text, Modifier.testTag("photo-viewer-original-error"))
         }
     }
 }
+
+/** A plate over a photo: the card's own colour, so that words read on any picture. */
+@Composable
+private fun Modifier.overPhoto(shape: Shape): Modifier = padding(horizontal = KitGeometry.GUTTER).bandGround(shape)
 
 /**
  * THE TOOLBAR IN THREE GROUPS: the first verb alone in a circle at the leading edge, the ones
@@ -1372,6 +1409,7 @@ private fun PhotoViewerToolbar(verbs: List<RoomPhotoVerb>, onTap: (String) -> Un
     }
 }
 
+private val STAGE_OVER_INFO = 240.dp
 private val TOOLBAR_KEY = 52.dp
 private val TOOLBAR_GAP = 24.dp
 

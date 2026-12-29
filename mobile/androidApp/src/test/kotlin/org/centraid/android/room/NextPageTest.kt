@@ -139,7 +139,7 @@ class NextPageTest {
             next_page_selector_id = next,
             next_page_failed = failed,
         )
-        var shown by mutableStateOf(grid(150, "grid/more"))
+        var shown by mutableStateOf(grid(200, "grid/more"))
         rule.setContent {
             CentraidTheme(dark = false) { PhotoGridCanvas(grid = shown, onTap = asked::add, onChange = {}, onCanvas = {}) }
         }
@@ -148,7 +148,7 @@ class NextPageTest {
         rule.onNodeWithTag("photo-grid-lazy-list").performScrollToIndex(45)
         rule.waitForIdle()
         assertEquals(listOf("grid/more"), asked)
-        rule.runOnIdle { shown = grid(150, "grid/more", failed) }
+        rule.runOnIdle { shown = grid(200, "grid/more", failed) }
         rule.onNodeWithTag("photo-grid-lazy-list").performScrollToIndex(50)
         rule.onNodeWithTag("grid/more").performClick()
         assertEquals(listOf("grid/more", "grid/more"), asked)

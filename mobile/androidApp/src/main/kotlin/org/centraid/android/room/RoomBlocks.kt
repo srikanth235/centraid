@@ -19,6 +19,7 @@ import org.centraid.android.kit.KitMenuItem
 import org.centraid.android.kit.KitMenuCheck
 import org.centraid.android.kit.KitMenuAction
 import org.centraid.android.kit.KitMenuDivider
+import org.centraid.android.kit.KIT_MENU_LEAD
 import org.centraid.android.kit.KIT_MENU_WORDS
 import org.centraid.android.kit.OutlineButton
 import androidx.compose.ui.graphics.compositeOver
@@ -2776,7 +2777,6 @@ internal fun RoomDropdownMenu(
                     RoomDropdownItem(
                         item = item,
                         choice = choice,
-                        glyph = section.items.none { it.checked },
                         onTap = { onTap(item.selector_id) },
                         onOpenSubmenu = { activeSubmenu = item },
                     )
@@ -2790,19 +2790,20 @@ internal fun RoomDropdownMenu(
 internal fun RoomDropdownItem(
     item: RoomMenuItem,
     choice: Boolean = false,
-    glyph: Boolean = !choice,
     onTap: () -> Unit,
     onOpenSubmenu: () -> Unit,
 ) {
     val hasSub = item.submenu.isNotEmpty()
+    val ink = if (item.destructive) StateColor.Red.text else Surface.ink
     KitMenuAction(
         label = item.label,
-        icon = if (glyph) item.icon else "",
+        icon = item.icon,
         secondary = item.secondary,
         destructive = item.destructive,
         enabled = item.enabled,
         opens = hasSub || item.chevron,
-        check = if (choice && !(glyph && item.icon.isNotEmpty())) ({ KitMenuCheck(item.checked) }) else null,
+        check = if (choice) ({ KitMenuCheck(item.checked) }) else null,
+        trailing = if (choice && item.icon.isNotEmpty()) ({ CentraidIcon(item.icon, tint = ink, size = KIT_MENU_LEAD) }) else null,
         onClick = { if (hasSub) onOpenSubmenu() else onTap() },
         modifier = Modifier
             .testTag(item.selector_id.ifEmpty { "dropdown-${item.label}" })
