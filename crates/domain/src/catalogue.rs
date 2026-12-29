@@ -312,7 +312,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("from_rev", Ty::Int),
             mint_req("id"),
             opt("memo", Ty::Text),
-            mint_req("other_id"),
+            req("other_id", Ty::Text),
             req("posted_on", Ty::Text),
             opt("title", Ty::Text),
             req("to_account_id", Ty::Text),
