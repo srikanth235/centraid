@@ -178,6 +178,7 @@ impl crate::handle::HandleState {
             cancellation.check()
         })?;
         Ok(wire::ShareInResponse {
+            notice: report.notice,
             items: report
                 .items
                 .into_iter()
@@ -196,16 +197,9 @@ impl crate::handle::HandleState {
                             .to_owned(),
                         ),
                         Fate::Already => (wire::ShareInFate::Already, String::new()),
-                        Fate::Kept(why) => (
-                            wire::ShareInFate::Kept,
-                            if why == crate::words::share_in_needs_mapping()
-                                || why == crate::words::share_in_people_unreadable()
-                            {
-                                why
-                            } else {
-                                crate::words::share_in_kept().to_owned()
-                            },
-                        ),
+                        Fate::Kept(why) | Fate::Partial(why) => {
+                            (wire::ShareInFate::Kept, why.to_owned())
+                        }
                     };
                     wire::ShareInItem {
                         uuid,

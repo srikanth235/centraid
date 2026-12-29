@@ -2494,8 +2494,6 @@ struct ImportInput {
     csv: Option<String>,
     dry_run: Option<bool>,
     merge: Option<bool>,
-    #[serde(default)]
-    require_complete: bool,
 }
 
 /// Read cards as people. A card that names someone the vault already has (by name, or by a number
@@ -2513,11 +2511,7 @@ fn import_cards(
     let dry_run = input.dry_run.unwrap_or(false);
     let merge = input.merge.unwrap_or(true);
     let truncated = parsed.len().saturating_sub(CARD_MAX);
-    let (cards, repeated) = if input.require_complete && (unreadable > 0 || truncated > 0) {
-        (Vec::new(), 0)
-    } else {
-        merge_repeats(parsed.into_iter().take(CARD_MAX).collect())
-    };
+    let (cards, repeated) = merge_repeats(parsed.into_iter().take(CARD_MAX).collect());
     // MATCHED AGAINST THE VAULT AS IT WAS, never against what this file has written, so the
     // preview and the write agree card for card.
     let mut known = known_people(ctx)?;
@@ -3041,7 +3035,6 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "cards": { "type": "string", "maxLength": 20971520 },
                 "dry_run": { "type": "boolean" },
                 "merge": { "type": "boolean" },
-                "require_complete": { "type": "boolean" },
                 "#,
                 arrival::arrived_property!(),
                 r#"
@@ -3064,7 +3057,6 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "csv": { "type": "string", "maxLength": 20971520 },
                 "dry_run": { "type": "boolean" },
                 "merge": { "type": "boolean" },
-                "require_complete": { "type": "boolean" },
                 "#,
                 arrival::arrived_property!(),
                 r#"

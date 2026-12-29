@@ -817,7 +817,9 @@ impl Vault {
         command: &Command,
         keyed: Option<&action_key::KeyMark<'_>>,
     ) -> Result<CommandOutcome> {
-        self.execute_keyed_if(registry, principal, command, keyed, |_| true)
+        self.execute_keyed_if(registry, principal, command, keyed, |_, asked| {
+            Some(asked.to_owned())
+        })
     }
 
     pub fn execute_keyed_if(
@@ -826,7 +828,7 @@ impl Vault {
         principal: &Principal,
         command: &Command,
         keyed: Option<&action_key::KeyMark<'_>>,
-        remember: fn(&serde_json::Value) -> bool,
+        receipt: fn(&serde_json::Value, &str) -> Option<String>,
     ) -> Result<CommandOutcome> {
         // Gate 3, first in the code because it is what the rest is about: the
         // LIVE definition.
@@ -951,9 +953,16 @@ impl Vault {
 
             // Gate 7.
             if let Some(mark) = keyed
-                && remember(&output)
+                && let Some(asked) = receipt(&output, mark.asked)
             {
-                action_key::remember(connection, mark, self.clock())?;
+                action_key::remember(
+                    connection,
+                    &action_key::KeyMark {
+                        asked: &asked,
+                        ..*mark
+                    },
+                    self.clock(),
+                )?;
             }
             Ok(Ran {
                 refusal: None,

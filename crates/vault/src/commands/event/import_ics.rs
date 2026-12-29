@@ -38,8 +38,6 @@ struct Input {
     #[serde(default)]
     rejected: usize,
     #[serde(default)]
-    require_complete: bool,
-    #[serde(default)]
     dry_run: bool,
 }
 
@@ -242,13 +240,6 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }
     }
 
-    if input.require_complete && (input.rejected > 0 || !skipped.is_empty()) {
-        skipped.extend(
-            prepared
-                .drain(..)
-                .map(|(index, _)| (index, "incomplete_file")),
-        );
-    }
     if input.dry_run {
         let readable: Vec<usize> = prepared.iter().map(|(index, _)| *index).collect();
         return Ok(json!({"readable": readable}));
@@ -308,7 +299,6 @@ pub fn definitions() -> Vec<CommandDefinition> {
             "arrived_label":{"type":"string","minLength":1,"maxLength":200},
             "arrived_via":{"type":"string","const":"ics"},
             "rejected":{"type":"integer","minimum":0,"maximum":10000},
-            "require_complete":{"type":"boolean"},
             "dry_run":{"type":"boolean"}
           }
         }"#,

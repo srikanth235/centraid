@@ -219,7 +219,7 @@ fn import_defaults_to_vault_calendar_and_does_not_recreate_a_trashed_arrival() {
 }
 
 #[test]
-fn a_partial_share_stages_no_events_or_uid_keys_before_a_reviewed_import() {
+fn a_partial_calendar_preview_and_import_agree_and_only_valid_events_get_keys() {
     let world = World::new("ics-share-partial");
     let good = event("weekly-a", "Weekly Planning", "");
     let mut missing = event("weekly-b", "Visit", "");
@@ -231,15 +231,10 @@ fn a_partial_share_stages_no_events_or_uid_keys_before_a_reviewed_import() {
     let planned = world.ok("event.import_ics", preview);
     assert_eq!(planned["readable"], json!([1]));
     assert_eq!(world.one::<i64>("SELECT writes FROM vault", &[]), before);
-    let mut shared = reviewed.clone();
-    shared["require_complete"] = json!(true);
-    let kept = world.ok("event.import_ics", shared);
-    assert_eq!(kept["imported"], 0, "{kept}");
-    assert_eq!(kept["skipped"], 2);
-    assert_eq!(kept["created_items"], json!([]));
     let accepted = world.ok("event.import_ics", reviewed.clone());
     assert_eq!(accepted["imported"], 1);
     assert_eq!(accepted["skipped"], 1);
+    assert_eq!(accepted["skip_reasons"][0]["reason"], "missing_uid");
     let id = event_id(&world, "Weekly Planning");
     let retry = world.ok("event.import_ics", reviewed);
     assert_eq!(retry["imported"], 0);

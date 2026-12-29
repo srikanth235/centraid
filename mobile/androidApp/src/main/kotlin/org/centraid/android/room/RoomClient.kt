@@ -500,12 +500,7 @@ internal class RoomClient internal constructor(
             is CoreOutcome.Failed -> outcome
             is CoreOutcome.Answered -> {
                 val response = outcome.value.response?.share_in ?: ShareInResponse()
-                val kept = response.items
-                    .filter { it.fate == centraid.core.v1.ShareInFate.SHARE_IN_FATE_KEPT }
-                    .filter { it.detail.isNotBlank() && ShareInboxWriter.firstFailure(inboxDir, it.uuid) }
-                    .map { it.detail }
-                    .distinct()
-                if (kept.isNotEmpty()) tell(kept.joinToString("\n"))
+                if (response.notice.isNotEmpty()) tell(response.notice)
                 CoreOutcome.Answered(response)
             }
         }

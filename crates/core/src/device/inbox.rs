@@ -1,6 +1,6 @@
 //! THE SHARE-IN INBOX (app-plane §10, D2, N8). The share extension and the Android receiver write
 //! files only; they never open the vault. The app files each item on the next open through the
-//! mapping below, with `arrived_via`, then deletes it. Draining is idempotent by uuid.
+//! mapping below. A partly imported file stays in its folder without being filed again.
 //!
 //! | Inbox item | Becomes | `arrived_via` |
 //! |---|---|---|
@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 
 const MANIFEST: &str = "manifest.json";
 const PAYLOAD: &str = "payload";
+const RECIPIENT: &str = "recipient";
+const PARTIAL: &str = "partial";
 const LEDGER: &str = "drained.json";
 const LEDGER_MOST: usize = 500;
 const TITLE_MOST: usize = 80;
@@ -77,12 +79,15 @@ pub enum Fate {
     Filed(Route),
     /// Already drained: its folder is deleted.
     Already,
-    Kept(String),
+    Kept(&'static str),
+    /// The original stays available, but the readable entries have been committed.
+    Partial(&'static str),
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Report {
     pub items: Vec<(String, Fate)>,
+    pub notice: String,
 }
 
 impl Report {
@@ -98,22 +103,26 @@ impl Report {
     pub fn kept(&self) -> usize {
         self.items
             .iter()
-            .filter(|(_, fate)| matches!(fate, Fate::Kept(_)))
+            .filter(|(_, fate)| matches!(fate, Fate::Kept(_) | Fate::Partial(_)))
             .count()
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum Completion {
+    Complete,
+    Partial,
+}
+
 /// What filing needs of the core.
 pub trait Filer {
-    fn recipient(&self) -> Option<(String, i64)> {
-        None
-    }
+    fn recipient(&self) -> (String, i64);
 
     /// Run one vault command, once under `invoke_key`.
     ///
     /// # Errors
     /// The command's refusal in words.
-    fn command(&self, name: &str, input: &Value, invoke_key: &str) -> Result<Value, String>;
+    fn command(&self, name: &str, input: &Value, invoke_key: &str) -> Result<Completion, String>;
 
     /// Stage `path`'s bytes and answer their content hash and measured size.
     ///
@@ -339,62 +348,103 @@ fn remember(inbox: &Path, uuid: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn incomplete(result: &Value) -> Option<&'static str> {
-    if result["unreadable"].as_u64().is_some_and(|n| n > 0) {
-        return Some(crate::words::share_in_people_unreadable());
+fn completion(result: &Value) -> Option<Completion> {
+    let count = |field: &str| result[field].as_u64().unwrap_or_default();
+    if count("ignored") > 0 || result["cards"].as_u64() == Some(0) {
+        return None;
     }
-    let refused = result["ignored"].as_u64().is_some_and(|n| n > 0)
-        || result["cards"].as_u64() == Some(0)
-        || result["truncated"].as_u64().is_some_and(|n| n > 0)
-        || result["skip_reasons"].as_array().is_some_and(|skips| {
-            skips
-                .iter()
-                .any(|skip| skip["reason"] != "already_imported")
-        });
-    refused.then(crate::words::share_in_kept)
+    let present = result["skip_reasons"].as_array().map_or(0, |skips| {
+        skips
+            .iter()
+            .filter(|skip| skip["reason"] == "already_imported")
+            .count() as u64
+    });
+    if count("skipped") > present && count("imported") == 0 && present == 0 {
+        return None;
+    }
+    if count("unreadable") > 0 || count("truncated") > 0 || count("skipped") > present {
+        return Some(Completion::Partial);
+    }
+    Some(Completion::Complete)
 }
 
-pub(crate) fn accepted(result: &Value) -> bool {
-    incomplete(result).is_none()
+fn partial_digest(asked: &str) -> String {
+    blake3::hash(format!("partial:{asked}").as_bytes())
+        .to_hex()
+        .to_string()
 }
 
-fn reserve(item: &Item, owner: &str, now: i64) -> std::io::Result<bool> {
-    use std::io::{Read, Write};
-    let path = item.dir.join("recipient");
-    match std::fs::File::create_new(&path) {
-        Ok(mut file) => {
-            writeln!(file, "{owner} {now}")?;
-            file.sync_all()?;
-            #[cfg(unix)]
-            std::fs::File::open(&item.dir)?.sync_all()?;
-            Ok(true)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let mut saved = String::new();
-            std::fs::File::open(path)?
-                .take(128)
-                .read_to_string(&mut saved)?;
-            let valid = saved
-                .trim_end()
-                .split_once(' ')
-                .is_some_and(|(vault, start)| {
-                    vault == owner
-                        && start.parse::<i64>().is_ok_and(|start| {
-                            (0..centraid_vault::action_key::KEEP_DAYS * 86_400_000)
-                                .contains(&now.saturating_sub(start))
-                        })
-                });
-            if valid {
-                Ok(false)
-            } else {
-                Err(std::io::ErrorKind::PermissionDenied.into())
-            }
-        }
-        Err(error) => Err(error),
+pub(crate) fn receipt(result: &Value, asked: &str) -> Option<String> {
+    completion(result).map(|done| match done {
+        Completion::Complete => asked.to_owned(),
+        Completion::Partial => partial_digest(asked),
+    })
+}
+
+fn partial(manifest: &Manifest) -> Fate {
+    // Only calendars and contacts can be partly imported. We need no further payload access.
+    if route(manifest, &[]) == Route::Ics {
+        Fate::Partial(crate::words::share_in_events_partial())
+    } else {
+        Fate::Partial(crate::words::share_in_people_partial())
     }
 }
 
-fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String> {
+enum Reservation {
+    New,
+    Retry,
+    Partial,
+    Elsewhere,
+}
+
+fn read_recipient(path: &Path) -> std::io::Result<(String, i64)> {
+    use std::io::Read;
+    let mut saved = String::new();
+    std::fs::File::open(path)?
+        .take(128)
+        .read_to_string(&mut saved)?;
+    let (owner, start) = saved
+        .trim_end()
+        .split_once(' ')
+        .ok_or(std::io::ErrorKind::InvalidData)?;
+    let start = start.parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    Ok((owner.to_owned(), start))
+}
+
+fn reservation(item: &Item, owner: &str, now: i64) -> std::io::Result<Reservation> {
+    for marker in [PARTIAL, RECIPIENT] {
+        let (vault, start) = match read_recipient(&item.dir.join(marker)) {
+            Ok(saved) => saved,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        if vault != owner {
+            return Ok(Reservation::Elsewhere);
+        }
+        if marker == PARTIAL {
+            return Ok(Reservation::Partial);
+        }
+        if (0..centraid_vault::action_key::KEEP_DAYS * 86_400_000)
+            .contains(&now.saturating_sub(start))
+        {
+            return Ok(Reservation::Retry);
+        }
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(Reservation::New)
+}
+
+fn reserve(item: &Item, owner: &str, now: i64) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::File::create_new(item.dir.join(RECIPIENT))?;
+    writeln!(file, "{owner} {now}")?;
+    file.sync_all()?;
+    #[cfg(unix)]
+    std::fs::File::open(&item.dir)?.sync_all()?;
+    Ok(())
+}
+
+fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<Completion, String> {
     let payload = item.dir.join(PAYLOAD);
     let manifest = &item.manifest;
     let key = format!("share-in:{}", item.uuid);
@@ -405,7 +455,7 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
             let body = raw.trim();
             let title = title_of(body, crate::words::share_in_title_shared());
             let text = format!("---\ntitle: {}\n---\n{body}", json!(title));
-            let result = filer.command(
+            filer.command(
                 "note.import",
                 &json!({
                     "files": [{ "path": format!("share-{}.md", item.uuid), "text": text }],
@@ -413,10 +463,7 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
                     "arrived_label": if manifest.from_app.is_empty() { named } else { manifest.from_app.clone() },
                 }),
                 &key,
-            )?;
-            if let Some(reason) = incomplete(&result) {
-                return Err(reason.to_owned());
-            }
+            )
         }
         Route::Photo | Route::Document => {
             let media = media_type(manifest);
@@ -424,7 +471,7 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
             if let Some(id) = &id
                 && filer.exists(id)?
             {
-                return Ok(());
+                return Ok(Completion::Complete);
             }
             let (blob, size) = filer.stage(&payload, &media)?;
             let mut input = json!({
@@ -438,7 +485,7 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
                 input["id"] = Value::String(id);
             }
             if route == Route::Photo {
-                filer.command("photo.add", &input, &key)?;
+                filer.command("photo.add", &input, &key)
             } else {
                 input["title"] = Value::String(
                     Path::new(&named)
@@ -447,7 +494,7 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
                         .unwrap_or(crate::words::share_in_title_shared())
                         .to_owned(),
                 );
-                filer.command("document.add", &input, &key)?;
+                filer.command("document.add", &input, &key)
             }
         }
         Route::Vcard | Route::CsvPeople => {
@@ -455,27 +502,21 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
             let (command, input) = if route == Route::Vcard {
                 (
                     "person.import_vcf",
-                    json!({ "cards": text, "require_complete": true, "arrived_via": "vcard", "arrived_label": named }),
+                    json!({ "cards": text, "arrived_via": "vcard", "arrived_label": named }),
                 )
             } else {
                 (
                     "person.import_csv",
-                    json!({ "csv": text, "require_complete": true, "arrived_via": "csv", "arrived_label": named }),
+                    json!({ "csv": text, "arrived_via": "csv", "arrived_label": named }),
                 )
             };
-            let result = filer.command(command, &input, &key)?;
-            if let Some(reason) = incomplete(&result) {
-                return Err(reason.to_owned());
-            }
+            filer.command(command, &input, &key)
         }
         Route::Ics => {
             let text = read_text_payload(&payload)?;
             let calendar = parse_ics_calendar(&text);
             if calendar.events.is_empty() {
                 return Err("no events found in calendar file".to_owned());
-            }
-            if calendar.invalid_event_count > 0 {
-                return Err("some calendar events could not be read; nothing was filed".to_owned());
             }
             if calendar.unsupported_recurrence_id_count > 0
                 || calendar.duplicate_uid_count > 0
@@ -488,23 +529,19 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
                     "this calendar file contains events that cannot be imported safely".to_owned(),
                 );
             }
-            let result = filer.command(
+            filer.command(
                 "event.import_ics",
                 &json!({
                     "events": calendar.events,
-                    "require_complete": true,
+                    "rejected": calendar.invalid_event_count,
                     "arrived_via": "ics",
                     "arrived_label": named
                 }),
                 &key,
-            )?;
-            if let Some(reason) = incomplete(&result) {
-                return Err(reason.to_owned());
-            }
+            )
         }
-        Route::Later(_) => {}
+        Route::Later(reason) => Err(reason.to_owned()),
     }
-    Ok(())
 }
 
 fn unfold_ics(text: &str) -> Vec<String> {
@@ -641,7 +678,7 @@ pub fn parse_ics_calendar(text: &str) -> IcsCalendar {
     let mut title = String::new();
     let mut uid: Option<String> = None;
     let mut sequence: Option<String> = None;
-    let mut recurrence_id = false;
+    let mut seen_uids = std::collections::BTreeSet::new();
     let mut starts: Option<(String, &'static str, Option<String>)> = None;
     let mut ends: Option<(String, &'static str, Option<String>)> = None;
     let mut location = String::new();
@@ -652,6 +689,16 @@ pub fn parse_ics_calendar(text: &str) -> IcsCalendar {
     let mut reminders: Vec<i64> = Vec::new();
 
     for line in unfold_ics(text) {
+        if line.eq_ignore_ascii_case("BEGIN:VCALENDAR")
+            || line.eq_ignore_ascii_case("END:VCALENDAR")
+        {
+            if in_event {
+                calendar.invalid_event_count += 1;
+                in_event = false;
+                in_alarm = false;
+            }
+            continue;
+        }
         if line.eq_ignore_ascii_case("BEGIN:VEVENT") {
             if in_event {
                 calendar.invalid_event_count += 1;
@@ -661,7 +708,6 @@ pub fn parse_ics_calendar(text: &str) -> IcsCalendar {
             title.clear();
             uid = None;
             sequence = None;
-            recurrence_id = false;
             starts = None;
             ends = None;
             location.clear();
@@ -674,9 +720,6 @@ pub fn parse_ics_calendar(text: &str) -> IcsCalendar {
         }
         if line.eq_ignore_ascii_case("END:VEVENT") {
             if in_event {
-                if recurrence_id {
-                    calendar.unsupported_recurrence_id_count += 1;
-                }
                 if let Some((start_val, timing, zone)) = starts.take() {
                     let mut obj = serde_json::Map::new();
                     let clean_title = if title.trim().is_empty() {
@@ -748,16 +791,22 @@ pub fn parse_ics_calendar(text: &str) -> IcsCalendar {
             in_alarm = false;
             continue;
         }
-        if !in_event {
-            if let Some((head, value)) = line.split_once(':') {
-                let prop = head.split(';').next().unwrap_or(head);
-                if prop.eq_ignore_ascii_case("METHOD") {
-                    let method = value.trim().to_owned();
-                    if !method.is_empty() {
-                        calendar.method = Some(method);
-                    }
-                }
+        let Some((head, value)) = line.split_once(':') else {
+            continue;
+        };
+        let (prop, params) = head.split_once(';').unwrap_or((head, ""));
+        // A missing END must not hide a scheduling request or let a later PUBLISH override it.
+        if prop.eq_ignore_ascii_case("METHOD") {
+            if calendar
+                .method
+                .as_deref()
+                .is_none_or(|m| m.eq_ignore_ascii_case("PUBLISH"))
+            {
+                calendar.method = Some(value.trim().to_owned());
             }
+            continue;
+        }
+        if !in_event {
             continue;
         }
         if line.eq_ignore_ascii_case("BEGIN:VALARM") {
@@ -768,10 +817,6 @@ pub fn parse_ics_calendar(text: &str) -> IcsCalendar {
             in_alarm = false;
             continue;
         }
-        let Some((head, value)) = line.split_once(':') else {
-            continue;
-        };
-        let (prop, params) = head.split_once(';').unwrap_or((head, ""));
         if in_alarm {
             if prop.eq_ignore_ascii_case("TRIGGER")
                 && let Some(mins) = parse_trigger_minutes(value)
@@ -782,9 +827,16 @@ pub fn parse_ics_calendar(text: &str) -> IcsCalendar {
         }
         match prop.to_ascii_uppercase().as_str() {
             "SUMMARY" => title = unescape_ics_text(value),
-            "UID" => uid = (!value.trim().is_empty()).then(|| value.trim().to_owned()),
+            "UID" => {
+                uid = (!value.trim().is_empty()).then(|| value.trim().to_owned());
+                if let Some(id) = &uid
+                    && !seen_uids.insert(id.clone())
+                {
+                    calendar.duplicate_uid_count += 1;
+                }
+            }
             "SEQUENCE" => sequence = (!value.trim().is_empty()).then(|| value.trim().to_owned()),
-            "RECURRENCE-ID" => recurrence_id = true,
+            "RECURRENCE-ID" => calendar.unsupported_recurrence_id_count += 1,
             "DTSTART" => starts = parse_ics_moment(params, value),
             "DTEND" => ends = parse_ics_moment(params, value),
             "LOCATION" => location = unescape_ics_text(value),
@@ -818,15 +870,35 @@ pub fn parse_ics_calendar(text: &str) -> IcsCalendar {
     if in_event {
         calendar.invalid_event_count += 1;
     }
-    let mut seen_uids = std::collections::BTreeSet::new();
-    for event in &calendar.events {
-        if let Some(uid) = event.get("uid").and_then(Value::as_str)
-            && !seen_uids.insert(uid.to_owned())
+    calendar
+}
+
+/// A successful partial import deserves its own notice even if a previous attempt failed.
+/// Keep the old phone marker for ordinary failures. Mark each item before grouping sentences.
+fn notice(inbox: &Path, items: &[(String, Fate)]) -> String {
+    let mut lines = Vec::new();
+    for (uuid, fate) in items {
+        let (sentence, marker) = match fate {
+            Fate::Kept(why) if !why.is_empty() => (*why, ".reported"),
+            Fate::Partial(why) => (*why, ".partial-reported"),
+            _ => continue,
+        };
+        let dir = inbox.join(uuid);
+        if !dir.symlink_metadata().is_ok_and(|info| info.is_dir()) {
+            continue;
+        }
+        let path = dir.join(marker);
+        if let Err(error) = std::fs::File::create_new(&path)
+            && error.kind() == std::io::ErrorKind::AlreadyExists
+            && path.symlink_metadata().is_ok_and(|info| info.is_file())
         {
-            calendar.duplicate_uid_count += 1;
+            continue;
+        }
+        if !lines.contains(&sentence) {
+            lines.push(sentence);
         }
     }
-    calendar
+    lines.join("\n")
 }
 
 /// Drain until empty or cooperatively stop between files and stage chunks. A stopped item stays
@@ -838,6 +910,7 @@ pub fn drain(
 ) -> crate::error::Result<Report> {
     let seen = drained(inbox).map_err(|context| crate::error::CoreError::Invariant { context })?;
     let mut report = Report::default();
+    let kept = || Fate::Kept(crate::words::share_in_kept());
     let items = list(inbox).map_err(|error| crate::error::CoreError::Unavailable {
         reason: format!("cannot read the share inbox: {error}"),
     })?;
@@ -847,8 +920,8 @@ pub fn drain(
         let manifest = match std::fs::File::open(item.dir.join(MANIFEST)) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => {
-                report.items.push((uuid, Fate::Kept(error.to_string())));
+            Err(_) => {
+                report.items.push((uuid, kept()));
                 continue;
             }
         };
@@ -862,7 +935,7 @@ pub fn drain(
         let locked = manifest.try_lock().map_err(std::io::Error::from);
         if let Err(error) = locked {
             if error.kind() != std::io::ErrorKind::WouldBlock {
-                report.items.push((uuid, Fate::Kept(error.to_string())));
+                report.items.push((uuid, kept()));
             }
             continue;
         }
@@ -874,49 +947,63 @@ pub fn drain(
             report.items.push((uuid, Fate::Already));
             continue;
         }
+        let (owner, now) = filer.recipient();
+        let reservation = match reservation(&item, &owner, now) {
+            Ok(Reservation::Partial) => {
+                report.items.push((uuid, partial(&item.manifest)));
+                continue;
+            }
+            Ok(Reservation::Elsewhere) => {
+                report.items.push((uuid, Fate::Kept("")));
+                continue;
+            }
+            Ok(reservation) => reservation,
+            Err(_) => {
+                report.items.push((uuid, kept()));
+                continue;
+            }
+        };
         let head = match read_head(&item.dir.join(PAYLOAD)) {
             Ok(head) => head,
-            Err(error) => {
-                report.items.push((uuid, Fate::Kept(error.to_string())));
+            Err(_) => {
+                report.items.push((uuid, kept()));
                 continue;
             }
         };
         let route = route(&item.manifest, &head);
         if let Route::Later(why) = route {
-            report.items.push((uuid, Fate::Kept(why.to_owned())));
+            report.items.push((uuid, Fate::Kept(why)));
             continue;
         }
-        let reserved = match filer.recipient() {
-            None => false,
-            Some((owner, now)) => match reserve(&item, &owner, now) {
-                Ok(fresh) => fresh,
-                Err(_) => {
-                    report
-                        .items
-                        .push((uuid, Fate::Kept(crate::words::share_in_kept().to_owned())));
-                    continue;
-                }
-            },
-        };
+        if matches!(reservation, Reservation::New) && reserve(&item, &owner, now).is_err() {
+            report.items.push((uuid, kept()));
+            continue;
+        }
         match file_item(&item, route, filer) {
-            Ok(()) => {
+            Ok(Completion::Complete) => {
                 let tidy = remember(inbox, &uuid)
                     .and_then(|()| std::fs::remove_dir_all(&item.dir).map_err(|e| e.to_string()));
                 match tidy {
                     Ok(()) => report.items.push((uuid, Fate::Filed(route))),
-                    Err(why) => report.items.push((uuid, Fate::Kept(why))),
+                    Err(_) => report.items.push((uuid, kept())),
                 }
             }
-            Err(why) => {
-                if reserved {
-                    let _ = std::fs::remove_file(item.dir.join("recipient"));
+            Ok(Completion::Partial) => {
+                let _ = std::fs::rename(item.dir.join(RECIPIENT), item.dir.join(PARTIAL));
+                report.items.push((uuid, partial(&item.manifest)));
+            }
+            Err(_) => {
+                if matches!(reservation, Reservation::New) {
+                    let _ = std::fs::remove_file(item.dir.join(RECIPIENT));
                 }
                 check()?;
-                report.items.push((uuid, Fate::Kept(why)));
+                report.items.push((uuid, kept()));
             }
         }
     }
     check()?;
+    // A cancelled batch never reaches the phone. Leave its notices for the next drain.
+    report.notice = notice(inbox, &report.items);
     Ok(report)
 }
 
@@ -940,27 +1027,45 @@ pub struct CoreFiler<'a> {
 }
 
 impl Filer for CoreFiler<'_> {
-    fn recipient(&self) -> Option<(String, i64)> {
-        Some((self.owner.to_owned(), self.handle.room_now_ms()))
+    fn recipient(&self) -> (String, i64) {
+        (self.owner.to_owned(), self.handle.room_now_ms())
     }
 
-    fn command(&self, name: &str, input: &Value, invoke_key: &str) -> Result<Value, String> {
+    fn command(&self, name: &str, input: &Value, invoke_key: &str) -> Result<Completion, String> {
         let digest = blake3::hash(invoke_key.as_bytes()).to_hex();
         let key = format!("share-in:{digest}");
         let mark = centraid_vault::action_key::KeyMark {
             key: &key,
             asked: &digest,
         };
-        let outcome = self
-            .handle
-            .command_keyed_then(name, input, invoke_key, false, Some(&mark), |_, outcome| {
-                Ok(outcome)
-            })
-            .map_err(|error| error.to_string())?;
-        if outcome.status != centraid_vault::CommandStatus::Executed {
-            return Err(crate::words::share_in_kept().to_owned());
-        }
-        Ok(outcome.output)
+        self.handle
+            .command_keyed_then(
+                name,
+                input,
+                invoke_key,
+                false,
+                Some(&mark),
+                |vault, outcome| {
+                    if outcome.status != centraid_vault::CommandStatus::Executed {
+                        return Ok(None);
+                    }
+                    if !outcome.replayed {
+                        return Ok(completion(&outcome.output));
+                    }
+                    let Some(saved) = vault.recall_key(&key)? else {
+                        return Ok(None);
+                    };
+                    Ok(if saved.asked == mark.asked {
+                        Some(Completion::Complete)
+                    } else if saved.asked == partial_digest(mark.asked) {
+                        Some(Completion::Partial)
+                    } else {
+                        None
+                    })
+                },
+            )
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| crate::words::share_in_kept().to_owned())
     }
 
     fn stage(&self, path: &Path, media_type: &str) -> Result<(String, u64), String> {

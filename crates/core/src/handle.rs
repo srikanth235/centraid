@@ -2156,7 +2156,7 @@ impl HandleState {
                     &call,
                     &changes,
                     key,
-                    crate::device::inbox::accepted,
+                    crate::device::inbox::receipt,
                 )?
             } else {
                 crate::api::command(vault, &self.registry, &owner, &call, &changes, None)?

@@ -2909,4 +2909,6 @@ message ShareInItem {
 
 message ShareInResponse {
   repeated ShareInItem items = 1;
+  // Ready to show once for this batch. Empty when the drain should stay quiet.
+  string notice = 2;
 }

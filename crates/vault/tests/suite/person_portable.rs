@@ -630,12 +630,6 @@ fn mixed_files_count_only_nonempty_unreadable_records_and_retries_keep_one_perso
         let before = world.count("SELECT COUNT(*) FROM person");
         let planned = world.ok(command, preview);
         assert_eq!(world.count("SELECT COUNT(*) FROM person"), before);
-        let mut automatic = input.clone();
-        automatic["require_complete"] = json!(true);
-        let kept = world.ok(command, automatic);
-        assert_eq!(kept["unreadable"], 2);
-        assert_eq!(kept["added"], 0);
-        assert_eq!(world.count("SELECT COUNT(*) FROM person"), before);
         let saved = world.ok(command, input.clone());
         for result in [&planned, &saved] {
             assert_eq!(result["cards"], 1, "{result}");

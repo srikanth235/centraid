@@ -15,7 +15,8 @@ catalog! {
     plain share_in_title_shared = ("Shared", "Shared");
     plain share_in_title_untitled = ("Untitled", "Untitled");
     plain share_in_needs_mapping = ("Open Money or Locker to import this and choose which column is which.", "Open Money or Locker to import this and choose which column is which.");
-    plain share_in_people_unreadable = ("Some contacts couldn’t be read. The file is still in Share-in.", "Some contacts couldn’t be read. The file is still in Share-in.");
+    plain share_in_people_partial = ("Couldn’t read some contacts. The rest are in People. We kept the file.", "Couldn’t read some contacts. The rest are in People. We kept the file.");
+    plain share_in_events_partial = ("Couldn’t read some events. The rest are in Calendar. We kept the file.", "Couldn’t read some events. The rest are in Calendar. We kept the file.");
     plain share_in_kept = ("Couldn’t file this item, so it’s still in Share-in.", "Couldn’t file this item, so it’s still in Share-in.");
     plain follow_files_check_failed = ("Couldn’t check your files safely. Try again.", "Couldn’t check your files safely. Try again.");
     plain follow_phone_store_read_failed = ("Couldn’t read from your phone. Try again.", "Couldn’t read from your phone. Try again.");

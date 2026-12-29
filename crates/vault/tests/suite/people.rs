@@ -1312,7 +1312,8 @@ fn social_im_points_tier2_person_fields_department_orgs_and_merge() {
         base64::Engine::decode(&base64::engine::general_purpose::STANDARD, vcf_b64).unwrap(),
     )
     .unwrap();
-    let cards = centraid_vault::commands::person_portable::parse(&vcf);
+    let (cards, skipped) = centraid_vault::commands::person_portable::parse_with_skips(&vcf);
+    assert_eq!(skipped, 0);
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0].prefix.as_deref(), Some("Dr."));
     assert_eq!(cards[0].middle.as_deref(), Some("Marie"));

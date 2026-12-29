@@ -967,10 +967,7 @@ final class RoomStore: ObservableObject {
                 tell(KitWords.CORE_REQUEST_FAILED)
                 return []
             }
-            let sentence = await Task.detached(priority: .utility) {
-                Self.shareInNotice(answer.items, inbox: inboxURL)
-            }.value
-            tell(sentence)
+            tell(answer.notice)
             return answer.items
         } catch {
             tell(Self.coreFailureSentence(error))
@@ -984,18 +981,6 @@ final class RoomStore: ObservableObject {
         case let Core.Failure.poisoned(_, sentence): return sentence
         default: return KitWords.CORE_REQUEST_FAILED
         }
-    }
-
-    nonisolated static func shareInNotice(_ items: [Centraid_Core_V1_ShareInItem], inbox: URL? = nil) -> String? {
-        var seen = Set<String>()
-        let details = items.compactMap { item -> String? in
-            guard item.fate == .kept, !item.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            // Mark every item even when two of them share a sentence.
-            if let inbox, !ShareInboxWriter.firstFailure(in: inbox, uuid: item.uuid) { return nil }
-            guard seen.insert(item.detail).inserted else { return nil }
-            return item.detail
-        }
-        return details.isEmpty ? nil : details.joined(separator: "\n")
     }
 
     static func parseAppearance(_ raw: String) -> ColorScheme? {

@@ -92,26 +92,6 @@ struct ShareInboxWriter: Sendable {
         return ShareInboxWriter(inboxDirectory: directory)
     }
 
-    /// A failed import stays available for the next drain. Only suppress its repeated notice,
-    /// and only if we can confirm a prior receipt inside that item's own directory.
-    static func firstFailure(in inbox: URL, uuid: String) -> Bool {
-        guard UUID(uuidString: uuid) != nil else { return true }
-        let item = inbox.appendingPathComponent(uuid, isDirectory: true)
-        let manifest = item.appendingPathComponent(manifestFileName)
-        let marker = item.appendingPathComponent(".reported")
-        do {
-            let info = try item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            guard info.isDirectory == true, info.isSymbolicLink != true,
-                  try manifest.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return true }
-            try Data().write(to: marker, options: .withoutOverwriting)
-            return true
-        } catch let error as CocoaError where error.code == .fileWriteFileExists {
-            return (try? marker.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) != true
-        } catch {
-            return true
-        }
-    }
-
     static func hasPendingItems(in directory: URL, fileManager: FileManager = .default) -> Bool {
         sweepAbandonedStaging(in: directory, fileManager: fileManager)
         guard let entries = try? fileManager.contentsOfDirectory(

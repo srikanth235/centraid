@@ -1446,52 +1446,18 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(badPath, .failed)
     }
 
-    func testRetainedSharesReportOncePerItemWhileRemainingAvailableToRetry() throws {
+    func testShareInShowsOnlyTheBatchNoticeWhenKeptItemsRemain() async throws {
         let inbox = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: inbox) }
-        let writer = ShareInboxWriter(inboxDirectory: inbox)
-        func rejected(_ name: String) throws -> Centraid_Core_V1_ShareInItem {
-            let item = try writer.writeText(name)
-            return .with {
-                $0.uuid = item.uuid
-                $0.fate = .kept
-                $0.detail = "unsupported type"
-            }
-        }
-        let first = try rejected("One")
-        let second = try rejected("Two")
-        let item = inbox.appendingPathComponent(first.uuid)
-        let manifest = item.appendingPathComponent(ShareInboxWriter.manifestFileName)
-        let original = try Data(contentsOf: manifest)
-        XCTAssertEqual(RoomStore.shareInNotice([first, second], inbox: inbox), first.detail)
-        XCTAssertNil(RoomStore.shareInNotice([first, second], inbox: inbox))
-        XCTAssertTrue(ShareInboxWriter.hasPendingItems(in: inbox))
-        XCTAssertEqual(try Data(contentsOf: manifest), original)
-        XCTAssertEqual(try Data(contentsOf: item.appendingPathComponent(ShareInboxWriter.payloadFileName)), Data("One".utf8))
-        let fresh = try rejected("Three")
-        var ignored = fresh
-        ignored.detail = "  "
-        var filed = fresh
-        filed.fate = .filed
-        XCTAssertNil(RoomStore.shareInNotice([ignored, filed], inbox: inbox))
-        XCTAssertEqual(RoomStore.shareInNotice([first, fresh], inbox: inbox), fresh.detail)
-        XCTAssertNil(RoomStore.shareInNotice([fresh], inbox: inbox))
-        var bad = first
-        bad.uuid = "../" + inbox.lastPathComponent + "/" + first.uuid
-        XCTAssertEqual(RoomStore.shareInNotice([bad], inbox: inbox), bad.detail)
-        bad.uuid = UUID().uuidString
-        XCTAssertEqual(RoomStore.shareInNotice([bad], inbox: inbox), bad.detail)
-    }
-
-    func testShareInNoticeKeepsEveryKeptDetail() {
-        let filed = Centraid_Core_V1_ShareInItem.with { $0.fate = .filed; $0.detail = "note" }
-        let kept = Centraid_Core_V1_ShareInItem.with { $0.fate = .kept; $0.detail = "unsupported type" }
-        let emptyKept = Centraid_Core_V1_ShareInItem.with { $0.fate = .kept }
-        let badFile = Centraid_Core_V1_ShareInItem.with { $0.fate = .kept; $0.detail = "unreadable file" }
-        XCTAssertEqual(RoomStore.shareInNotice([filed, kept, emptyKept]), "unsupported type")
-        XCTAssertEqual(RoomStore.shareInNotice([kept, kept, badFile, kept]), "unsupported type\nunreadable file")
-        XCTAssertNil(RoomStore.shareInNotice([filed, emptyKept]))
-        XCTAssertNil(RoomStore.shareInNotice([filed]))
+        try ShareInboxWriter(inboxDirectory: inbox).writeText("One")
+        let sentence = "Contacts added\nMissing calendar"
+        let store = RoomStore(core: RoomEffectTestCore(shareNotice: sentence))
+        let items = await store.drainShareInbox(inboxURL: inbox)
+        XCTAssertEqual(items.first?.detail, "Already reported")
+        XCTAssertEqual(store.notice?.sentence, sentence)
+        let retry = await store.drainShareInbox(inboxURL: inbox)
+        XCTAssertEqual(retry, items)
+        XCTAssertNil(store.notice)
     }
 
     func testRoomEffectDispatcherSendsOneTypedAnswerPerEffectID() async throws {
@@ -2636,6 +2602,7 @@ private actor RoomEffectTestCore: ScreenCore {
     private nonisolated let effectSink: AsyncStream<Centraid_Core_V1_ShellEffect>.Continuation
     private let followSentence: String?
     private let failShareIn: Bool
+    private let shareNotice: String
     private let failsEveryCall: Bool
     private let failStageRequestAt: Int?
     private let roomAnswer: @Sendable (Centraid_Core_V1_RoomRequest) -> Centraid_Core_V1_RoomResponse
@@ -2657,6 +2624,7 @@ private actor RoomEffectTestCore: ScreenCore {
         followSentence: String? = nil,
         appearance: String? = nil,
         failShareIn: Bool = false,
+        shareNotice: String = "",
         failsEveryCall: Bool = false,
         failStageRequestAt: Int? = nil,
         roomAnswer: @escaping @Sendable (Centraid_Core_V1_RoomRequest) -> Centraid_Core_V1_RoomResponse = { _ in .init() }
@@ -2665,6 +2633,7 @@ private actor RoomEffectTestCore: ScreenCore {
         self.followSentence = followSentence
         self.appearance = appearance
         self.failShareIn = failShareIn
+        self.shareNotice = shareNotice
         self.failsEveryCall = failsEveryCall
         self.failStageRequestAt = failStageRequestAt
         updates = AsyncStream { $0.finish() }
@@ -2693,9 +2662,11 @@ private actor RoomEffectTestCore: ScreenCore {
             if holdShareIn {
                 await withCheckedContinuation { shareInGate = $0 }
             }
-        }
-        if case .shareIn? = request.kind, failShareIn {
-            throw RoomTestBridgeFailure.failed
+            if failShareIn { throw RoomTestBridgeFailure.failed }
+            var reply = Centraid_Core_V1_ShareInResponse()
+            reply.items = [.with { $0.fate = .kept; $0.detail = "Already reported" }]
+            if shareInCount == 1 { reply.notice = shareNotice }
+            return .with { $0.kind = .shareIn(reply) }
         }
         if case .stage(let stage)? = request.kind {
             stageCount += 1

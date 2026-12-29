@@ -37,17 +37,6 @@ internal object ShareInboxWriter {
     private fun validItemId(id: String): Boolean =
         id.isNotBlank() && !id.startsWith('.') && '/' !in id && '\\' !in id
 
-    fun firstFailure(inbox: File, uuid: String): Boolean {
-        if (!validItemId(uuid)) return true
-        val item = File(inbox, uuid)
-        return try {
-            if (item.canonicalFile.parentFile != inbox.canonicalFile || !File(item, MANIFEST_FILE).isFile) return true
-            File(item, ".reported").createNewFile()
-        } catch (_: IOException) {
-            true
-        }
-    }
-
     fun inboxDir(context: Context): File = File(context.applicationContext.filesDir, INBOX_DIR)
 
     fun hasPendingItems(inboxDir: File, nowMs: Long = System.currentTimeMillis()): Boolean {
