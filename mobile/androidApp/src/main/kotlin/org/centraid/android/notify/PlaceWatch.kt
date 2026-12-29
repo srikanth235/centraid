@@ -16,8 +16,17 @@ import androidx.core.location.LocationManagerCompat
 import centraid.core.v1.LocationAccess
 import centraid.core.v1.PendingNotification
 import centraid.core.v1.PendingPlace
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import org.centraid.android.session.FIX_TIMEOUT_MS
 import org.centraid.android.session.has
+import org.centraid.android.session.oneFix
 
 /**
  * The places this phone watches for a reminder, by the system's own proximity alerts and without
@@ -27,8 +36,9 @@ import org.centraid.android.session.has
 internal object PlaceWatch {
     private const val FRESH_NS = 120_000_000_000L
 
-    /** Held by this process: setting an alert again makes the system forget which side the phone is on. */
-    private val watched: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val setting = Mutex()
+    private val edge = Any()
 
     fun access(context: Context, asked: Boolean): LocationAccess {
         val manager = context.getSystemService(LocationManager::class.java)
@@ -50,26 +60,42 @@ internal object PlaceWatch {
         else -> LocationAccess.LOCATION_ACCESS_DENIED
     }
 
+    /** Asks the system to watch every recorded place it does not watch yet. */
+    fun keep(context: Context): Job = scope.launch { settle(context.applicationContext) }
+
+    internal suspend fun settle(context: Context, where: suspend () -> Location? = { context.here() }) = setting.withLock {
+        val store = NotifyStore(context)
+        if (!context.has(ACCESS_FINE_LOCATION) || unwatched(context, store).isEmpty()) return@withLock
+        // Where the phone is comes first: the system says "entering" for a phone that is already there.
+        val here = where()
+        synchronized(edge) { unwatched(context, store).forEach { watch(context, store, it, here) } }
+    }
+
+    /** The system forgets the pending intent together with the place, and only then. */
+    private fun unwatched(context: Context, store: NotifyStore): List<PendingNotification> =
+        store.load(store.activeOwner()).all.filter {
+            it.place != null && crossing(context, it.notification_id, PendingIntent.FLAG_NO_CREATE) == null
+        }
+
     @SuppressLint("MissingPermission")
-    fun watch(context: Context, store: NotifyStore, item: PendingNotification) {
+    private fun watch(context: Context, store: NotifyStore, item: PendingNotification, here: Location?) {
         val place = item.place ?: return
-        val id = item.notification_id
-        if (id in watched || !context.has(ACCESS_FINE_LOCATION)) return
+        val crossing = crossing(context, item.notification_id) ?: return
         val manager = context.getSystemService(LocationManager::class.java) ?: return
-        seenInside(manager, place)?.let { store.setInside(id, it) }
+        here?.let { store.setInside(item.notification_id, it.isAt(place)) }
         try {
-            manager.addProximityAlert(place.lat, place.lon, place.radius_m.toFloat(), -1, crossing(context, id))
-            watched += id
+            manager.addProximityAlert(place.lat, place.lon, place.radius_m.toFloat(), -1, crossing)
         } catch (_: SecurityException) {
-            watched -= id
+            crossing.cancel()
         }
     }
 
-    fun release(context: Context, store: NotifyStore, notificationId: String) {
-        val crossing = crossing(context, notificationId)
-        context.getSystemService(LocationManager::class.java)?.removeProximityAlert(crossing)
-        crossing.cancel()
-        watched -= notificationId
+    /** The record drops a place before this does, so a place being set at the same moment is not set after it. */
+    fun release(context: Context, store: NotifyStore, notificationId: String) = synchronized(edge) {
+        crossing(context, notificationId, PendingIntent.FLAG_NO_CREATE)?.let { crossing ->
+            context.getSystemService(LocationManager::class.java)?.removeProximityAlert(crossing)
+            crossing.cancel()
+        }
         store.setInside(notificationId, false)
     }
 
@@ -78,25 +104,34 @@ internal object PlaceWatch {
         if (place.leave) !entering else entering && !wasInside
 
     @SuppressLint("MissingPermission")
-    private fun seenInside(manager: LocationManager, place: PendingPlace): Boolean? {
+    private suspend fun Context.here(): Location? {
+        val manager = getSystemService(LocationManager::class.java) ?: return null
         val now = SystemClock.elapsedRealtimeNanos()
-        val seen = manager.getProviders(true)
+        return manager.getProviders(true)
             .mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
             .maxByOrNull(Location::getElapsedRealtimeNanos)
-            ?.takeIf { now - it.elapsedRealtimeNanos <= FRESH_NS } ?: return null
+            ?.takeIf { now - it.elapsedRealtimeNanos <= FRESH_NS }
+            ?: withTimeoutOrNull(FIX_TIMEOUT_MS) { oneFix(precise = true) }
+    }
+
+    private fun Location.isAt(place: PendingPlace): Boolean {
         val apart = FloatArray(1)
-        Location.distanceBetween(seen.latitude, seen.longitude, place.lat, place.lon, apart)
+        Location.distanceBetween(latitude, longitude, place.lat, place.lon, apart)
         return apart[0] <= place.radius_m
     }
 
-    private fun crossing(context: Context, notificationId: String): PendingIntent = PendingIntent.getBroadcast(
+    private fun crossing(
+        context: Context,
+        notificationId: String,
+        flag: Int = PendingIntent.FLAG_UPDATE_CURRENT,
+    ): PendingIntent? = PendingIntent.getBroadcast(
         context,
         NotifyPlan.requestCode(notificationId),
         Intent(context, NotifyPlaceReceiver::class.java)
             .setData(Notify.uriOf("place", notificationId, ""))
             .putExtra(Notify.EXTRA_ID, notificationId),
         // The system writes the way of the crossing into this intent, so it cannot be immutable.
-        PendingIntent.FLAG_UPDATE_CURRENT or
+        flag or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0,
     )
 }

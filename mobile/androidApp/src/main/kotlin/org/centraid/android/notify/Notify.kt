@@ -113,9 +113,10 @@ internal object Notify {
             // REFUSED IS QUIET: everything held goes, nothing is scheduled and nothing is said.
             NotificationPermission.NOTIFICATION_PERMISSION_DENIED -> {
                 if (request.owner_vault_id == store.activeOwner()) {
-                    store.load(request.owner_vault_id).all.forEach { cancel(app, store, manager, it) }
-                    delivered(app, request.owner_vault_id).forEach { manager.cancel(it.notification_id, SLOT) }
+                    val held = store.load(request.owner_vault_id).all
                     store.save(ScheduleNotifications(owner_vault_id = request.owner_vault_id))
+                    held.forEach { cancel(app, store, manager, it) }
+                    delivered(app, request.owner_vault_id).forEach { manager.cancel(it.notification_id, SLOT) }
                 }
                 0
             }
@@ -176,7 +177,6 @@ internal object Notify {
                 .build(),
         )
         val gone = plan.removePending.toSet()
-        recorded.filter { it.notification_id in gone }.forEach { disarm(app, store, it) }
         plan.removeShowing.forEach { manager.cancel(it, SLOT) }
 
         // THE RECORD FIRST: an alarm that fires the moment it is set finds its words in it.
@@ -191,9 +191,9 @@ internal object Notify {
             completed_answers = emptyList(),
         )
         store.save(next)
-        plan.schedule.forEach {
-            if (it.place == null) arm(app, it.notification_id, it.fire_at_ms) else PlaceWatch.watch(app, store, it)
-        }
+        recorded.filter { it.notification_id in gone }.forEach { disarm(app, store, it) }
+        plan.schedule.filter { it.place == null }.forEach { arm(app, it.notification_id, it.fire_at_ms) }
+        PlaceWatch.keep(app)
         val posted = plan.post.filter { post(app, it, next) }.map { it.notification_id }
         store.rememberImmediates(seen + posted, owner)
         return plan.schedule.size
@@ -246,12 +246,7 @@ internal object Notify {
         val showing = showingIds(manager, owner).toSet()
         val kept = mutableListOf<PendingNotification>()
         for (item in record.all) {
-            if (item.immediate) {
-                kept += item
-                continue
-            }
-            if (item.place != null) {
-                PlaceWatch.watch(app, store, item)
+            if (item.immediate || item.place != null) {
                 kept += item
                 continue
             }
@@ -413,9 +408,10 @@ internal object Notify {
         val previous = store.activeOwner()
         if (previous == nextOwner) return true
         val manager = NotificationManagerCompat.from(context)
+        val switched = store.setActiveOwner(nextOwner)
         store.load(previous).all.forEach { cancel(context, store, manager, it) }
         delivered(context, previous).forEach { manager.cancel(it.notification_id, SLOT) }
-        return store.setActiveOwner(nextOwner)
+        return switched
     }
 
     private fun arm(app: Context, notificationId: String, atMs: Long) {

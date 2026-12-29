@@ -31,7 +31,7 @@ import org.centraid.android.kit.EffectReason
 import org.centraid.android.notify.NotifyStore
 
 private const val MAX_FIX_AGE_MS = 60_000L
-private const val FIX_TIMEOUT_MS = 8_000L
+internal const val FIX_TIMEOUT_MS = 8_000L
 private const val PRECISE_TIMEOUT_MS = 20_000L
 
 internal fun Context.locationGrant(): FollowGrant {
@@ -104,7 +104,7 @@ private suspend fun Context.askForPlaces(
 }
 
 @SuppressLint("MissingPermission")
-private suspend fun Context.oneFix(precise: Boolean): Location? {
+internal suspend fun Context.oneFix(precise: Boolean): Location? {
     val manager = getSystemService(LocationManager::class.java) ?: return null
     return try {
         val provider = when {

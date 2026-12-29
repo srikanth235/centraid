@@ -3,10 +3,12 @@ package org.centraid.android.notify
 import android.Manifest.permission.ACCESS_FINE_LOCATION
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.location.Location
 import centraid.core.v1.LocationAccess
 import centraid.core.v1.PendingNotification
 import centraid.core.v1.PendingPlace
 import centraid.core.v1.ScheduleNotifications
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -25,12 +27,28 @@ class PlaceWatchTest {
     private val store = NotifyStore(app)
     private val market = PendingPlace(lat = 12.97, lon = 77.59, radius_m = 150.0)
 
-    private fun hold(vararg places: PendingNotification) {
+    private fun hold(vararg places: PendingNotification, here: Location? = null) {
         manager.createNotificationChannel(NotificationChannel(Notify.CHANNEL, "Reminders", NotificationManager.IMPORTANCE_DEFAULT))
         shadowOf(app).grantPermissions(ACCESS_FINE_LOCATION)
         assertTrue(store.setActiveOwner(OWNER))
         assertTrue(store.save(ScheduleNotifications(all = places.toList(), owner_vault_id = OWNER)))
-        places.forEach { PlaceWatch.watch(app, store, it) }
+        settle(here)
+    }
+
+    private fun settle(here: Location?): Int {
+        var looks = 0
+        runBlocking {
+            PlaceWatch.settle(app) {
+                looks += 1
+                here
+            }
+        }
+        return looks
+    }
+
+    private fun at(place: PendingPlace) = Location("test").apply {
+        latitude = place.lat
+        longitude = place.lon
     }
 
     private fun rang(): Boolean = manager.activeNotifications.isNotEmpty().also { manager.cancelAll() }
@@ -55,6 +73,28 @@ class PlaceWatchTest {
         assertFalse(rang())
         Notify.crossed(app, "task|leave", entering = false)
         assertTrue(rang())
+    }
+
+    @Test
+    fun aPhoneAlreadyThereHasNotArrived() {
+        hold(item("task|there", market), here = at(market))
+        Notify.crossed(app, "task|there", entering = true)
+        assertFalse(rang())
+        Notify.crossed(app, "task|there", entering = false)
+        Notify.crossed(app, "task|there", entering = true)
+        assertTrue(rang())
+        hold(item("task|away", market), here = at(market.copy(lat = 13.2)))
+        Notify.crossed(app, "task|away", entering = true)
+        assertTrue(rang())
+    }
+
+    @Test
+    fun aWatchedPlaceIsNotSetAgainUntilTheSystemForgetsIt() {
+        val place = item("task|once", market)
+        hold(place)
+        assertEquals("the place is watched", 0, settle(at(market)))
+        PlaceWatch.release(app, store, place.notification_id)
+        assertEquals("the system forgot it", 1, settle(at(market)))
     }
 
     @Test

@@ -54,9 +54,9 @@ public class NotifyBootReceiver : BroadcastReceiver() {
                 session.scope.launch { session.environment() }
             }
         }
-        // Which side of a place the phone was on is not known across a restart.
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) NotifyStore(context).forgetInside()
         Notify.rearm(context)
+        val pending: PendingResult? = goAsync()
+        PlaceWatch.keep(context).invokeOnCompletion { pending?.finish() }
     }
 }
 

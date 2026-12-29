@@ -35,10 +35,6 @@ internal class NotifyStore(context: Context) {
         if (next != held) prefs.edit().putStringSet(INSIDE, next).commit()
     }
 
-    fun forgetInside() = synchronized(recordLock) {
-        prefs.edit().remove(INSIDE).commit()
-    }
-
     private fun insideIds(): Set<String> = prefs.getStringSet(INSIDE, emptySet()).orEmpty()
 
     fun activeOwner(): String = prefs.getString(ACTIVE_OWNER, "").orEmpty()
