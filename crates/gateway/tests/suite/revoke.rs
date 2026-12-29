@@ -80,11 +80,44 @@ async fn the_operator_revokes_a_lost_phone_by_the_id_pairings_prints() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let gateway = spawn(dir.path()).await.expect("spawned");
     let (vault, lost, token) = paired(&gateway, 4).await;
-    let (_, kept, _) = paired(&gateway, 5).await;
+    let (other, kept, _) = paired(&gateway, 5).await;
     let (name, bytes) = object("the lost phone's");
     put(&lost, &vault, &name, &Digest::of(&bytes), bytes.clone())
         .await
         .expect("stores");
+
+    let (_, family_bytes) = object("the other phone's");
+    put(
+        &kept,
+        &other,
+        &name,
+        &Digest::of(&family_bytes),
+        family_bytes.clone(),
+    )
+    .await
+    .expect("the same name in a second vault");
+    for (phone, own, expected, neighbor) in [
+        (&lost, &vault, &bytes, &other),
+        (&kept, &other, &family_bytes, &vault),
+    ] {
+        assert_eq!(
+            phone.get(own, &name, None).await.expect("own copy"),
+            *expected
+        );
+        unauthorized(
+            phone.get(neighbor, &name, None).await,
+            "another vault's data",
+        );
+        unauthorized(
+            phone.objects(neighbor, None, 10).await,
+            "another vault's list",
+        );
+        let (extra, data) = object("different");
+        unauthorized(
+            put(phone, neighbor, &extra, &Digest::of(&data), data).await,
+            "another vault's write",
+        );
+    }
 
     // The id `pairings` prints, and the one token it names.
     let pairings = gateway
@@ -119,11 +152,15 @@ async fn the_operator_revokes_a_lost_phone_by_the_id_pairings_prints() {
         put(&lost, &vault, &name, &Digest::of(&bytes), bytes.clone()).await,
         "the lost phone's put",
     );
-    let other = VaultId::from_bytes(
-        ed25519_dalek::SigningKey::from_bytes(&[5; 32])
-            .verifying_key()
-            .to_bytes(),
+    assert_eq!(
+        kept.get(&other, &name, None).await.expect("still reads"),
+        family_bytes
     );
+    let (next, data) = object("next backup");
+    put(&kept, &other, &next, &Digest::of(&data), data.clone())
+        .await
+        .expect("still writes");
+    assert_eq!(kept.get(&other, &next, None).await.expect("new copy"), data);
     kept.objects(&other, None, 10)
         .await
         .expect("another vault's phone is untouched");
