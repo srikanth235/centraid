@@ -55,6 +55,7 @@ class RoomFilterSlotTest {
     fun theMenuRowsAreKitRowsAndFilterOpensTheSheet() {
         val tapped = mutableListOf<String>()
         val filter = RoomFilterMenu(
+            accessibility_label = "Select, Filter, Sort",
             menu = RoomMenu(
                 selector_id = "notes-filter-menu",
                 sections = listOf(
@@ -67,7 +68,7 @@ class RoomFilterSlotTest {
         )
         rule.setContent { CentraidTheme(dark = false) { RoomFilterSlot(filter, onTap = { tapped += it }) } }
 
-        rule.onNodeWithTag("notes-filter-menu").performClick()
+        rule.onNodeWithTag("notes-filter-menu").assertContentDescriptionEquals("Select, Filter, Sort").performClick()
         rule.onNodeWithTag("filter/select").assertHeightIsAtLeast(48.dp)
         rule.onNodeWithTag("filter/open").performClick()
         rule.onNodeWithTag("filter/starred").assertExists().performClick()
@@ -76,7 +77,7 @@ class RoomFilterSlotTest {
 
     @Test
     fun aFunnelWithOnlyFiltersOpensTheSheetItself() {
-        val filter = RoomFilterMenu(menu = RoomMenu(selector_id = "filters-only"), filters = sheet)
+        val filter = RoomFilterMenu(menu = RoomMenu(selector_id = "filters-only"), filters = sheet, accessibility_label = "Filter")
         rule.setContent { CentraidTheme(dark = false) { RoomFilterSlot(filter, onTap = {}) } }
 
         rule.onNodeWithTag("filters-only").performClick()
@@ -86,6 +87,7 @@ class RoomFilterSlotTest {
     @Test
     fun aSelectionOnlyMenuAnnouncesJustItsAction() {
         val filter = RoomFilterMenu(
+            accessibility_label = "Select",
             menu = RoomMenu(
                 selector_id = "reminders-filter-menu",
                 sections = listOf(RoomMenuSection(items = listOf(item("filter/select", "Select")))),
@@ -102,6 +104,7 @@ class RoomFilterSlotTest {
     fun photosOffersSelectionInTheFilterMenu() {
         val tapped = mutableListOf<String>()
         val filter = RoomFilterMenu(
+            accessibility_label = "Select, Show",
             menu = RoomMenu(
                 selector_id = "photos-filter-menu",
                 sections = listOf(
@@ -115,7 +118,7 @@ class RoomFilterSlotTest {
         )
         rule.setContent { CentraidTheme(dark = false) { RoomFilterSlot(filter, onTap = tapped::add) } }
 
-        rule.onNodeWithTag("photos-filter-menu").assertContentDescriptionEquals("Select, Filter").performClick()
+        rule.onNodeWithTag("photos-filter-menu").assertContentDescriptionEquals("Select, Show").performClick()
         rule.onNodeWithTag("filter/all").assertExists()
         rule.onNodeWithTag("filter/starred").assertExists()
         rule.onNodeWithTag("filter/select").assertHeightIsAtLeast(48.dp).performClick()
@@ -126,6 +129,7 @@ class RoomFilterSlotTest {
     fun moneyOffersSelectionAndTheFilterSheetStillClosesWithShow() {
         val tapped = mutableListOf<String>()
         val filter = RoomFilterMenu(
+            accessibility_label = "Select, Filter",
             menu = selectionMenu("money/filter"),
             filters = sheet,
             show_label = "Show 12",

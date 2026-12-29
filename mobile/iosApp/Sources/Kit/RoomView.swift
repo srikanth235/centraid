@@ -1461,20 +1461,8 @@ struct RoomFilterButton: View {
         .onAppear { takeDevShell() }
         #endif
         .accessibilityIdentifier(filter.hasMenu ? filter.menu.selectorID : "room-filter-menu")
-        .accessibilityLabel(filterAccessibilityLabel)
+        .accessibilityLabel(filter.accessibilityLabel)
         .accessibilityValue(filter.filtering ? filter.chip.label : "")
-    }
-
-    var filterAccessibilityLabel: String {
-        let headings = (filter.hasFilters ? [filter.filters.title] : [])
-            + filter.menu.sections.map(\.heading)
-        let named = headings.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        let label = named.isEmpty ? KitWords.FILTER : named.joined(separator: ", ")
-        guard let first = filter.menu.sections.first?.items.first, first.selectorID == "filter/select" else { return label }
-        if !filter.hasFilters, filter.menu.sections.count == 1, filter.menu.sections[0].items.count == 1 {
-            return first.label
-        }
-        return "\(first.label), \(label)"
     }
 }
 

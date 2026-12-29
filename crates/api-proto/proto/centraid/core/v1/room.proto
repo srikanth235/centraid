@@ -758,6 +758,7 @@ message RoomFilterMenu {
   RoomMenu filters = 5;
   // The filter sheet's key ("Show 12"). It and the X close the sheet on the phone and send nothing.
   string show_label = 6;
+  string accessibility_label = 7;
 }
 
 message RoomGlyph {

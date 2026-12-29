@@ -98,37 +98,20 @@ final class RoomHeaderControlsTests: XCTestCase {
     func testRoomFilterUsesTheHeaderTargetAndMenuHeadingForVoiceOver() {
         let filter = Centraid_Core_V1_RoomFilterMenu.with { filter in
             filter.menu = menu()
+            filter.accessibilityLabel = "Calendar view"
         }
         let button = RoomFilterButton(filter: filter, onTap: { _ in })
-        XCTAssertEqual(button.filterAccessibilityLabel, "Calendar view")
         assertTarget(size(button), "Room filter button")
     }
 
     func testAFunnelWithOnlyFiltersIsNamedByItsSheet() {
         let filter = Centraid_Core_V1_RoomFilterMenu.with { filter in
             filter.menu = Centraid_Core_V1_RoomMenu.with { $0.selectorID = "photos-filter-menu" }
+            filter.accessibilityLabel = "Filter"
             filter.filters = Centraid_Core_V1_RoomMenu.with { $0.title = "Filter"; $0.sheet = true }
         }
         let button = RoomFilterButton(filter: filter, onTap: { _ in })
-        XCTAssertEqual(button.filterAccessibilityLabel, "Filter")
         assertTarget(size(button), "Room filter button")
-    }
-
-    func testFilterButtonAnnouncesSelectionBeforeTheMenuOrSheetHeading() {
-        var filter = Centraid_Core_V1_RoomFilterMenu()
-        let select = Centraid_Core_V1_RoomMenuItem.with {
-            $0.selectorID = "filter/select"
-            $0.label = "Select"
-        }
-        filter.menu.sections = [
-            .with { $0.items = [select] },
-            .with { $0.heading = "Show" },
-        ]
-        XCTAssertEqual(RoomFilterButton(filter: filter, onTap: { _ in }).filterAccessibilityLabel, "Select, Show")
-        filter.menu.sections.removeLast()
-        XCTAssertEqual(RoomFilterButton(filter: filter, onTap: { _ in }).filterAccessibilityLabel, "Select")
-        filter.filters.title = "Filter"
-        XCTAssertEqual(RoomFilterButton(filter: filter, onTap: { _ in }).filterAccessibilityLabel, "Select, Filter")
     }
 
     func testRoomBandMorePrefersItsMenuToItsAnchor() {
