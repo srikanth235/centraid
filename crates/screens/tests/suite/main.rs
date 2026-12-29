@@ -62,6 +62,7 @@ mod more_and_edit;
 mod more_sheets;
 mod move_to;
 mod names_exist;
+mod note_writing;
 mod notes_import;
 mod notes_page;
 mod odd_values;

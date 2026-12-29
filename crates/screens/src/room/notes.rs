@@ -17,6 +17,7 @@ use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use super::text_editor;
+use super::writing::{self, Did, Writing};
 use crate::kit::rich_text;
 use crate::strings::{Locale, fill, home as home_words, notes as words, shared, tags as tag_words};
 
@@ -28,6 +29,9 @@ pub const NEW_NOTE: &str = "notes/new";
 pub const NEW_NOTEBOOK: &str = "notes/notebooks/new";
 pub const TRASH: &str = "notes/trash";
 const SELECT_NOTES: &str = "notes/select";
+/// What the editor's own sheets are opened under.
+const ASKS: &str = "notes/ask/";
+const PICKED_PHOTO: &str = "editor:photo";
 
 const EN: Locale = Locale::En;
 const MAX_NAME_CHARS: usize = 200;
@@ -72,6 +76,9 @@ pub fn registry() -> Registry {
             }
             if let Some(day) = key.strip_prefix("notes/new/journal/") {
                 return Some(Box::new(JournalEntryForm::new(day)));
+            }
+            if let Some(rest) = key.strip_prefix(ASKS) {
+                return writing::sheet(ASKS, rest);
             }
             if let Some(title) = key.strip_prefix("notes/missing/") {
                 return Some(Box::new(MissingNoteSheet {
@@ -423,82 +430,160 @@ fn links(b: &mut Build<'_>, id: Option<&str>) -> Links {
     links
 }
 
-/// The body read into lines, each `[[title]]` resolved through `links`: a person is a mention chip,
-/// another item a link in its app's colour, an item in Trash a grey link that opens it there, and a
-/// title nothing carries a missing link. A title `links` does not hold yet (words not saved) is a
-/// plain link.
-fn rich_lines(sel: &mut Sel, links: &Links, body: &str) -> Vec<wire::RoomRichLine> {
-    let mut check = |sel: &mut Sel, line: usize| -> String {
-        sel.on(
-            format!("check/{line}"),
-            Handler::Tag(format!("check:{line}")),
-        )
-    };
-    let mut ordinal = -1_i64;
-    let mut missing = 0usize;
-    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
-    let mut key_of = |id: &str| {
-        let n = seen.entry(id.to_owned()).or_insert(0);
+/// What a note's drawn words answer to. Each `[[title]]` is resolved through `links`: a person is a
+/// mention chip, another item a link in its app's colour, an item in Trash a grey link that opens it
+/// there, and a title nothing carries a missing link. A title `links` does not hold yet (words not
+/// saved) is a plain link.
+struct NoteTaps<'a> {
+    links: &'a Links,
+    ordinal: i64,
+    missing: usize,
+    seen: BTreeMap<String, usize>,
+    assets: &'a [reads::NoteAsset],
+    /// The first and last lines of the body with anything on them.
+    written: (usize, usize),
+}
+
+impl NoteTaps<'_> {
+    fn key_of(&mut self, id: &str) -> String {
+        let n = self.seen.entry(id.to_owned()).or_insert(0);
         *n += 1;
         if *n == 1 {
             format!("link/{id}")
         } else {
             format!("link/{id}/{n}")
         }
-    };
-    rich_text::wire_lines(
-        sel,
-        body,
-        |sel, title| {
-            ordinal += 1;
-            let named = links
-                .get(&ordinal)
-                .filter(|(typed, _)| typed.eq_ignore_ascii_case(title))
-                .map(|(_, named)| named);
-            match named {
-                Some(Some(named)) if named.in_trash => rich_text::LinkTarget {
-                    label: Some(named.title.clone()),
-                    kind: wire::RoomRichSpanKind::Trashed,
-                    hue_key: String::new(),
-                    selector_id: super::trash::open_route(&named.kind, &named.id)
-                        .map(|page| sel.on(key_of(&named.id), Handler::Open(page)))
-                        .unwrap_or_default(),
+    }
+}
+
+impl rich_text::Taps for NoteTaps<'_> {
+    fn check(&mut self, sel: &mut Sel, line: usize) -> String {
+        sel.on(
+            format!("check/{line}"),
+            Handler::Tag(format!("check:{line}")),
+        )
+    }
+
+    fn edits_links(&self) -> bool {
+        true
+    }
+
+    fn link(&mut self, sel: &mut Sel, title: &str) -> rich_text::LinkTarget {
+        self.ordinal += 1;
+        let links = self.links;
+        let named = links
+            .get(&self.ordinal)
+            .filter(|(typed, _)| typed.eq_ignore_ascii_case(title))
+            .map(|(_, named)| named);
+        match named {
+            Some(Some(named)) if named.in_trash => rich_text::LinkTarget {
+                label: Some(named.title.clone()),
+                kind: wire::RoomRichSpanKind::Trashed,
+                hue_key: String::new(),
+                selector_id: super::trash::open_route(&named.kind, &named.id)
+                    .map(|page| sel.on(self.key_of(&named.id), Handler::Open(page)))
+                    .unwrap_or_default(),
+            },
+            Some(Some(named)) => rich_text::LinkTarget {
+                label: Some(named.title.clone()),
+                kind: if named.kind == "person" {
+                    wire::RoomRichSpanKind::Mention
+                } else {
+                    wire::RoomRichSpanKind::Link
                 },
-                Some(Some(named)) => rich_text::LinkTarget {
-                    label: Some(named.title.clone()),
-                    kind: if named.kind == "person" {
-                        wire::RoomRichSpanKind::Mention
-                    } else {
-                        wire::RoomRichSpanKind::Link
-                    },
-                    hue_key: super::chat::app_of_kind(&named.kind).0.to_owned(),
+                hue_key: super::chat::app_of_kind(&named.kind).0.to_owned(),
+                selector_id: sel.on(
+                    self.key_of(&named.id),
+                    Handler::Open(super::home::route_for_entity(&named.kind, &named.id)),
+                ),
+            },
+            Some(None) => {
+                self.missing += 1;
+                rich_text::LinkTarget {
                     selector_id: sel.on(
-                        key_of(&named.id),
-                        Handler::Open(super::home::route_for_entity(&named.kind, &named.id)),
+                        format!("missing/{}", self.missing),
+                        Handler::Open(format!("notes/missing/{title}")),
                     ),
-                },
-                Some(None) => {
-                    missing += 1;
-                    rich_text::LinkTarget {
-                        label: None,
-                        kind: wire::RoomRichSpanKind::Missing,
-                        hue_key: String::new(),
-                        selector_id: sel.on(
-                            format!("missing/{missing}"),
-                            Handler::Open(format!("notes/missing/{title}")),
-                        ),
-                    }
+                    ..rich_text::LinkTarget::still(wire::RoomRichSpanKind::Missing)
                 }
-                None => rich_text::LinkTarget {
-                    label: None,
-                    kind: wire::RoomRichSpanKind::Link,
-                    hue_key: String::new(),
-                    selector_id: String::new(),
-                },
             }
-        },
-        Some(&mut check),
-    )
+            None => rich_text::LinkTarget::still(wire::RoomRichSpanKind::Link),
+        }
+    }
+
+    fn picture(
+        &mut self,
+        sel: &mut Sel,
+        line: usize,
+        picture: &rich_text::Picture,
+    ) -> wire::RoomRichPicture {
+        let asset = self.assets.iter().find(|asset| asset.id == picture.asset);
+        let media = match asset {
+            Some(asset) => {
+                let mut media = asset_media(sel, &format!("picture/{line}"), asset);
+                if let Some(thumb) = media.thumb.as_mut()
+                    && !picture.caption.is_empty()
+                {
+                    thumb.alt.clone_from(&picture.caption);
+                }
+                media
+            }
+            None => wire::RoomMedia {
+                kind: wire::RoomMediaKind::Image as i32,
+                ..Default::default()
+            },
+        };
+        let beside = (self.written.0 < line, line < self.written.1);
+        wire::RoomRichPicture {
+            media: Some(media),
+            caption: picture.caption.clone(),
+            menu: Some(writing::picture_menu(
+                sel,
+                line,
+                asset.map(|asset| asset.id.as_str()),
+                beside,
+            )),
+        }
+    }
+}
+
+/// A file the note holds, opened by a tap.
+fn asset_media(sel: &mut Sel, id: &str, asset: &reads::NoteAsset) -> wire::RoomMedia {
+    let media_type = asset
+        .media_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let mut thumb = wire::RoomThumb {
+        alt: asset.name.clone(),
+        hue_key: "notes".to_owned(),
+        ..Default::default()
+    };
+    let kind = if media_type.starts_with("image/") {
+        thumb.r#ref.clone_from(&asset.blob);
+        wire::RoomMediaKind::Image
+    } else if media_type.starts_with("video/") {
+        wire::RoomMediaKind::Video
+    } else {
+        if asset.size <= super::docs::PREVIEW_MAX_BYTES
+            && (media_type.starts_with("text/") || media_type == "application/pdf")
+        {
+            thumb.content_hash.clone_from(&asset.blob);
+            thumb.media_type = media_type;
+        }
+        wire::RoomMediaKind::File
+    };
+    let mut media = blocks::media(
+        sel,
+        id,
+        kind,
+        thumb,
+        Handler::Tag(format!("asset:{}", asset.id)),
+    );
+    media.caption.clone_from(&asset.name);
+    media
 }
 
 /// The bar the editor shows while the caret stands in a link that opens nothing: what is wrong, what
@@ -550,42 +635,31 @@ fn link_span(body: &str, title: &str) -> Option<(u32, u32)> {
     None
 }
 
-/// The first line of the body that is not the title, as plain words: list, checklist, quote
-/// and heading marks dropped, a `[[link]]` as its words.
+/// The first line of the body that is not the title, as plain words: marks dropped, a `[[link]]` as
+/// its words, a table's row as its cells.
 pub(super) fn snippet_of(head: &str, title: &str, markdown: bool) -> String {
-    head.lines()
-        .map(|line| {
-            let mut line = line.trim();
-            if markdown && ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark)) {
-                return untagged(&rich_text::parse_one(line).words());
-            }
-            for mark in ["- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "> "] {
-                if let Some(rest) = line.strip_prefix(mark) {
-                    line = rest.trim();
-                    break;
-                }
-            }
-            let line = heading_text(line);
-            if markdown && line.contains(['*', '`']) {
-                untagged(&crate::kit::rich_text::parse_one(line).words())
-            } else {
-                untagged(&super::search_view::unlinked(line))
-            }
-        })
+    let lines = if markdown {
+        rich_text::parse_head(head)
+    } else {
+        rich_text::parse_plain(head)
+    };
+    let words = |line: &rich_text::Line| {
+        if markdown {
+            return line.words();
+        }
+        let written = line.spans.iter().map(|span| match span.kind {
+            rich_text::SpanKind::Link(_) => span.text.as_str(),
+            _ => span.source.as_str(),
+        });
+        written.collect()
+    };
+    lines
+        .iter()
+        .map(|line| untagged(&words(line)))
         .filter(|line| !line.is_empty())
         .find(|line| line != title.trim())
         .map(|line| line.chars().take(120).collect())
         .unwrap_or_default()
-}
-
-/// The line without a heading's hashes: `# Heading` loses them, `#tag` keeps its own.
-fn heading_text(line: &str) -> &str {
-    let hashes = line.bytes().take_while(|byte| *byte == b'#').count();
-    if (1..=6).contains(&hashes) && line[hashes..].starts_with(' ') {
-        line[hashes..].trim()
-    } else {
-        line
-    }
 }
 
 /// The line without its inline `#tags`: they are the note's tags, not its words.
@@ -603,12 +677,10 @@ fn untagged(line: &str) -> String {
 /// How many of the body's checklist items are done, when it has any.
 fn tally_of(head: &str) -> Option<(usize, usize)> {
     let (mut done, mut total) = (0, 0);
-    for line in head.lines().map(str::trim_start) {
-        if line.starts_with("- [ ]") {
+    for line in rich_text::parse_head(head) {
+        if let rich_text::LineKind::Check(checked) = line.kind {
             total += 1;
-        } else if line.starts_with("- [x]") || line.starts_with("- [X]") {
-            total += 1;
-            done += 1;
+            done += usize::from(checked);
         }
     }
     (total > 0).then_some((done, total))
@@ -641,12 +713,7 @@ pub(super) fn note_display_title(title: &str, body: &str) -> String {
     if !title.is_empty() {
         return title.chars().take(MAX_NAME_CHARS).collect();
     }
-    let first = body.split('\n').next().unwrap_or_default();
-    let fallback: String = rich_text::parse(first)
-        .first()
-        .map(rich_text::Line::words)
-        .unwrap_or_default()
-        .trim()
+    let fallback: String = rich_text::title_words(body)
         .chars()
         .take(MAX_NAME_CHARS)
         .collect();
@@ -1880,9 +1947,8 @@ struct NoteEditor {
     notebook_id: Option<String>,
     journal_on: Option<String>,
     title: String,
-    body: String,
+    writing: Writing,
     rev: u64,
-    accepted_seq: u64,
     expected_rev: Option<i64>,
     /// `expected_rev` before the vault's newer words were taken in.
     typed_over_rev: Option<i64>,
@@ -1891,13 +1957,11 @@ struct NoteEditor {
     autosave_label: String,
     /// The vault moved past `expected_rev`: nothing saves until the member reloads.
     conflict: bool,
-    trigger: Option<(String, String)>,
-    pins: Vec<(String, String)>,
+    /// The words before something was taken out of them, for the status line's Undo to come back to.
+    before: Option<rich_text::Edit>,
     /// The page was opened to write a new note, so it keeps asking for the keyboard after its
     /// first save gives it the note's own key.
     born_new: bool,
-    /// Where the caret stood after the last edit, as a byte offset into `body`.
-    caret: usize,
     confirm_discard: bool,
 }
 
@@ -1908,20 +1972,17 @@ impl NoteEditor {
             notebook_id,
             journal_on: None,
             title: String::new(),
-            body: String::new(),
+            writing: Writing::new(String::new(), false),
             rev: 0,
-            accepted_seq: 0,
             expected_rev: None,
             typed_over_rev: None,
             loaded: true,
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
             conflict: false,
-            trigger: None,
-            pins: Vec::new(),
+            before: None,
             born_new: true,
             confirm_discard: false,
-            caret: 0,
         }
     }
 
@@ -1931,20 +1992,17 @@ impl NoteEditor {
             notebook_id: None,
             journal_on: None,
             title: String::new(),
-            body: String::new(),
+            writing: Writing::new(String::new(), false),
             rev: 0,
-            accepted_seq: 0,
             expected_rev: None,
             typed_over_rev: None,
             loaded: false,
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
             conflict: false,
-            trigger: None,
-            pins: Vec::new(),
+            before: None,
             born_new: false,
             confirm_discard: false,
-            caret: 0,
         }
     }
 }
@@ -1966,10 +2024,13 @@ impl RoomScreen for NoteEditor {
         let mut chips = Vec::new();
         let mut tags: Option<Box<wire::RoomTags>> = None;
         let mut byline = String::new();
-        let mut assets_blocks = Vec::new();
+        let mut assets = Vec::new();
         let mut details = Vec::new();
         let initial_load = !self.loaded;
-        let typing = centraid_vault::commands::inline_tag::unfinished(&self.body, self.caret);
+        let typing = centraid_vault::commands::inline_tag::unfinished(
+            self.writing.body(),
+            self.writing.caret(),
+        );
 
         if let Some(id) = self.id.clone() {
             let detail = match b.run(&reads::BY_ID, &Args::new().text("id", &id)) {
@@ -1995,7 +2056,9 @@ impl RoomScreen for NoteEditor {
             };
             if !self.loaded {
                 self.title = note.title.clone();
-                self.body = note.body.clone();
+                let seq = self.writing.accepted_seq;
+                self.writing = Writing::new(note.body.clone(), note.format != "markdown");
+                self.writing.accepted_seq = seq;
                 self.journal_on = note.journal_on.clone();
                 self.notebook_id = note.parent_id.clone();
                 self.loaded = true;
@@ -2044,53 +2107,24 @@ impl RoomScreen for NoteEditor {
                     && self.expected_rev != Some(row.seq)
                     && self.autosave_phase != wire::RoomAutosavePhase::Refused
                 {
-                    self.title = note.title.clone();
-                    self.body = note.body.clone();
-                    self.caret = 0;
-                    self.typed_over_rev = self.expected_rev.replace(row.seq);
-                    self.rev += 1;
+                    let undone = self
+                        .before
+                        .take_if(|before| before.body == note.body && self.title == note.title);
+                    if let Some(before) = undone {
+                        self.expected_rev = Some(row.seq);
+                        self.writing.take(before);
+                    } else {
+                        self.title = note.title.clone();
+                        self.writing.set(note.body.clone(), None);
+                        self.typed_over_rev = self.expected_rev.replace(row.seq);
+                        self.rev += 1;
+                    }
                 }
             }
 
-            if let Ok(assets) = b.all(&reads::ASSETS, &Args::new().text("id", &id)) {
-                for asset in assets {
-                    let media_type = asset
-                        .media_type
-                        .split(';')
-                        .next()
-                        .unwrap_or_default()
-                        .trim()
-                        .to_ascii_lowercase();
-                    let mut thumb = wire::RoomThumb {
-                        alt: asset.name.clone(),
-                        hue_key: "notes".to_owned(),
-                        ..Default::default()
-                    };
-                    let kind = if media_type.starts_with("image/") {
-                        thumb.r#ref = asset.blob;
-                        wire::RoomMediaKind::Image
-                    } else if media_type.starts_with("video/") {
-                        wire::RoomMediaKind::Video
-                    } else {
-                        if asset.size <= super::docs::PREVIEW_MAX_BYTES
-                            && (media_type.starts_with("text/") || media_type == "application/pdf")
-                        {
-                            thumb.content_hash = asset.blob;
-                            thumb.media_type = media_type;
-                        }
-                        wire::RoomMediaKind::File
-                    };
-                    let mut media = blocks::media(
-                        &mut b.sel,
-                        &format!("asset/{}", asset.id),
-                        kind,
-                        thumb,
-                        Handler::Tag(format!("asset:{}", asset.id)),
-                    );
-                    media.caption = asset.name;
-                    assets_blocks.push(media);
-                }
-            }
+            assets = b
+                .all(&reads::ASSETS, &Args::new().text("id", &id))
+                .unwrap_or_default();
 
             details.extend(property_facts(&mut b.sel, &id, note.properties.as_deref()));
             if let Some(label) = arrived_label {
@@ -2099,7 +2133,7 @@ impl RoomScreen for NoteEditor {
             }
         }
 
-        let mut suggest = self.trigger.clone().map(|(trig, query)| {
+        let mut suggest = self.writing.trigger.clone().map(|(trig, query)| {
             if trig == "#" {
                 super::mention::tag_sheet(b, query, "suggest-tag:", &[], typing.as_deref())
             } else {
@@ -2113,23 +2147,48 @@ impl RoomScreen for NoteEditor {
         }
 
         let links = links(b, self.id.as_deref());
-        let rich = rich_lines(&mut b.sel, &links, &self.body);
+        let lines = self.writing.lines();
+        let on = |line: &&rich_text::Line| !line.is_blank();
+        let mut taps = NoteTaps {
+            links: &links,
+            ordinal: -1,
+            missing: 0,
+            seen: BTreeMap::new(),
+            assets: &assets,
+            written: (
+                lines.iter().find(on).map_or(0, |line| line.index),
+                lines.iter().rfind(on).map_or(0, |line| line.index),
+            ),
+        };
+        let (rich, parts) = self.writing.drawn(&mut b.sel, &mut taps);
+        let strip = assets
+            .iter()
+            .filter(|asset| {
+                !lines.iter().any(|line| {
+                    matches!(&line.kind, rich_text::LineKind::Picture(picture) if picture.asset == asset.id)
+                })
+            })
+            .map(|asset| asset_media(&mut b.sel, &format!("asset/{}", asset.id), asset))
+            .collect();
         let (missing_label, missing_action, (missing_start, missing_end)) =
-            match loose_link(&mut b.sel, &links, &self.body) {
+            match loose_link(&mut b.sel, &links, self.writing.body()) {
                 Some(loose) => (loose.label, Some(loose.action), loose.span),
                 None => (String::new(), None, (0, 0)),
             };
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
-        let toolbar = blocks::editor_toolbar(&mut b.sel);
+        let (caret, caret_end) = self.writing.selection();
         let editor_block = blocks::note_editor(wire::RoomNoteEditor {
-            toolbar,
+            keys: writing::keys(&mut b.sel, true),
+            parts,
+            caret,
+            caret_end,
             selector_id: editor_sel,
             title: self.title.clone(),
-            body: self.body.clone(),
+            body: self.writing.body().to_owned(),
             rev: self.rev,
-            accepted_seq: self.accepted_seq,
+            accepted_seq: self.writing.accepted_seq,
             read_only: false,
-            focused: self.born_new || self.body.is_empty(),
+            focused: self.born_new || self.writing.body().is_empty(),
             autosave: (self.id.is_some()
                 || self.autosave_phase == wire::RoomAutosavePhase::Refused)
                 .then(|| wire::RoomAutosave {
@@ -2146,7 +2205,7 @@ impl RoomScreen for NoteEditor {
                     ..text_editor::saved(self.autosave_phase, &self.autosave_label)
                 }),
             suggest,
-            assets: assets_blocks,
+            assets: strip,
             rich,
             body_only: false,
             chips,
@@ -2157,7 +2216,6 @@ impl RoomScreen for NoteEditor {
             missing_action,
             missing_start,
             missing_end,
-            caret: None,
             details,
         });
 
@@ -2199,31 +2257,43 @@ impl RoomScreen for NoteEditor {
         if tag == "editor" {
             match input {
                 Input::Canvas(wire::room_canvas_event::Kind::NoteEdit(edit)) => {
-                    self.accepted_seq = edit.seq;
-                    if edit.title == self.title && edit.body == self.body {
+                    self.writing.accepted_seq = edit.seq;
+                    if edit.title == self.title && edit.body == self.writing.body() {
                         return Outcome::default();
                     }
-                    if edit.rev < self.rev {
-                        self.expected_rev = self.typed_over_rev;
-                    }
+                    self.typed_over(edit.rev);
                     self.title = edit.title.clone();
-                    let caret = byte_at_utf16(&edit.body, edit.caret as usize);
-                    self.body = rich_text::continue_list(&self.body, &edit.body, caret)
-                        .unwrap_or_else(|| edit.body.clone());
-                    self.caret = caret;
-                    self.trigger = None;
-                    return self.autosave(e);
+                    self.writing.typed(&edit.body, edit.caret);
+                    self.writing.trigger = None;
+                    return self.autosave(e.door);
                 }
-                Input::Canvas(wire::room_canvas_event::Kind::NoteTrigger(trig)) => {
-                    if trig.trigger.is_empty() {
-                        self.trigger = None;
-                    } else {
-                        self.trigger = Some((trig.trigger.clone(), trig.query.clone()));
-                    }
+                Input::Canvas(wire::room_canvas_event::Kind::NoteFormat(asked)) => {
+                    self.writing.accepted_seq = asked.seq;
+                    self.typed_over(asked.rev);
+                    let before = self.writing.kept();
+                    let did = self.writing.format(asked, ASKS);
+                    return self.after(e.door, did, before);
+                }
+                Input::Canvas(wire::room_canvas_event::Kind::NoteTrigger(typed)) => {
+                    self.writing.trigger(typed);
                     return Outcome::default();
                 }
                 _ => {}
             }
+        }
+        if tag == PICKED_PHOTO {
+            return match super::attachments::picked("photo", input) {
+                Ok(Some(file)) => self.put_picture(e.door, &file),
+                Ok(None) => Outcome::default(),
+                Err(refused) => Outcome::refuse(&refused),
+            };
+        }
+        if let Some(asset) = tag.strip_prefix(writing::SHARE_ASSET) {
+            return self.share_asset(e, asset);
+        }
+        let before = self.writing.kept();
+        if let Some(did) = self.writing.on_menu(tag, ASKS) {
+            return self.after(e.door, did, before);
         }
         if tag == "reload" {
             self.conflict = false;
@@ -2232,7 +2302,7 @@ impl RoomScreen for NoteEditor {
             return Outcome::default();
         }
         if tag == text_editor::LEAVE {
-            let mut saved = self.autosave(e);
+            let mut saved = self.autosave(e.door);
             if self.autosave_phase == wire::RoomAutosavePhase::Refused {
                 self.confirm_discard = true;
                 return Outcome::default();
@@ -2247,44 +2317,26 @@ impl RoomScreen for NoteEditor {
             let flipped = line
                 .parse()
                 .ok()
-                .and_then(|line| rich_text::toggle(&self.body, line));
+                .and_then(|line| rich_text::toggle(self.writing.body(), line));
             let Some(body) = flipped else {
                 return Outcome::refuse(&shared::read_failed(EN));
             };
-            self.body = body;
-            return self.autosave(e);
+            self.writing.set(body, None);
+            return self.autosave(e.door);
         }
-        if let Some(label) = tag.strip_prefix("suggest-tag:") {
-            let Some((trigger, query)) = self.trigger.take() else {
-                return Outcome::refuse(&shared::read_failed(EN));
-            };
-            let needle = format!("{trigger}{query}");
-            let Some(start) = self.body.rfind(&needle) else {
-                return Outcome::refuse(&shared::read_failed(EN));
-            };
-            self.body.replace_range(
-                start..start + needle.len(),
-                &format!("#{} ", centraid_vault::commands::inline_tag::written(label)),
-            );
-            return self.autosave(e);
-        }
-        if let Some(picked) = tag.strip_prefix("suggest:") {
-            let Some((id, title)) = picked.split_once(':') else {
-                return Outcome::refuse(&shared::read_failed(EN));
-            };
-            self.pins.push((title.to_owned(), id.to_owned()));
-            if let Some((trigger, query)) = self.trigger.take() {
-                let needle = format!("{trigger}{query}");
-                if let Some(start) = self.body.rfind(&needle) {
-                    self.body
-                        .replace_range(start..start + needle.len(), &format!("[[{title}]]"));
-                } else {
-                    return Outcome::refuse(&shared::read_failed(EN));
-                }
+        let picked = if let Some(label) = tag.strip_prefix("suggest-tag:") {
+            let label = centraid_vault::commands::inline_tag::written(label);
+            Some(self.writing.pick(&format!("#{label} ")))
+        } else {
+            tag.strip_prefix("suggest:")
+                .map(|picked| self.writing.pick_item(picked))
+        };
+        if let Some(picked) = picked {
+            return if picked {
+                self.autosave(e.door)
             } else {
-                return Outcome::refuse(&shared::read_failed(EN));
-            }
-            return self.autosave(e);
+                Outcome::refuse(&shared::read_failed(EN))
+            };
         }
         if tag == "trash"
             && let Some(id) = &self.id
@@ -2300,15 +2352,92 @@ impl RoomScreen for NoteEditor {
             };
         }
         if tag == "share" && self.id.is_some() {
-            return super::export::share(&self.title, "note", Some(&self.body), &words::shared(EN));
+            let body = rich_text::without_pictures(self.writing.body());
+            return super::export::share(&self.title, "note", Some(&body), &words::shared(EN));
         }
         Outcome::default()
+    }
+
+    fn on_answer(&mut self, door: &dyn Door, answer: &str) {
+        if self.writing.answered(answer) {
+            let _ = self.autosave(door);
+        }
     }
 }
 
 impl NoteEditor {
+    /// Words typed over an older `rev` are saved against the version they were typed over.
+    fn typed_over(&mut self, rev: u64) {
+        if rev < self.rev {
+            self.expected_rev = self.typed_over_rev;
+        }
+    }
+
+    fn after(&mut self, door: &dyn Door, did: Did, before: rich_text::Edit) -> Outcome {
+        match did {
+            Did::Nothing => Outcome::default(),
+            Did::Ask(route) => Outcome::push(&route),
+            Did::Photo => Outcome::effect(
+                PICKED_PHOTO,
+                wire::shell_effect::Kind::PickPhoto(wire::ShellPickPhoto::default()),
+            ),
+            Did::Changed => self.autosave(door),
+            Did::Removed(sentence) => {
+                self.before = Some(before);
+                self.save(door, Some(&sentence))
+            }
+        }
+    }
+
+    /// Keep the picked photo with the note, and put it where the caret stood.
+    fn put_picture(&mut self, door: &dyn Door, file: &super::attachments::Picked) -> Outcome {
+        if self.id.is_none() {
+            let made = self.save(door, None);
+            if self.id.is_none() {
+                return made;
+            }
+        }
+        let mut input = json!({
+            "id": self.id,
+            "blob": file.blob,
+            "name": file.name,
+            "media_type": file.media_type,
+        });
+        if let Some(rev) = self.expected_rev {
+            input["expected_rev"] = json!(rev);
+        }
+        let output = match door.act(&Act::new("note.asset_add", input).quiet()) {
+            Ok(done) => done.output.unwrap_or_default(),
+            Err(refused) => return Outcome::refuse(&refused.0),
+        };
+        self.expected_rev = output["rev"].as_i64().or(self.expected_rev);
+        if let Some(asset) = output["asset_id"].as_str()
+            && file.media_type.starts_with("image/")
+        {
+            self.writing.insert_picture(asset, "");
+        }
+        self.autosave(door)
+    }
+
+    fn share_asset(&self, e: &Event<'_>, asset: &str) -> Outcome {
+        let Some(asset) = self.id.as_deref().and_then(|note| asset_of(e, note, asset)) else {
+            return Outcome::refuse(&shared::share_failed(EN));
+        };
+        let Some(path) = super::attachments::original_path(e.door, asset_ref(&asset)) else {
+            return Outcome::refuse(&shared::share_failed(EN));
+        };
+        let item = wire::ShellShareItem {
+            name: asset.name.clone(),
+            media_type: asset.media_type,
+            path,
+            ..Default::default()
+        };
+        super::export::share_files(vec![item], &asset.name, false)
+    }
+
     fn pin_input(&self) -> serde_json::Value {
-        self.pins
+        self.writing
+            .pins
             .iter()
             .map(|(title, id)| json!({ "title": title, "id": id }))
             .collect()
@@ -2329,20 +2458,30 @@ impl NoteEditor {
     /// Whether leaving now would drop text the vault refused.
     fn holds_unsaved_text(&self) -> bool {
         self.autosave_phase == wire::RoomAutosavePhase::Refused
-            && (self.id.is_some() || !self.title.trim().is_empty() || !self.body.trim().is_empty())
+            && (self.id.is_some()
+                || !self.title.trim().is_empty()
+                || !self.writing.body().trim().is_empty())
     }
 
-    fn autosave(&mut self, e: &mut Event<'_>) -> Outcome {
+    fn autosave(&mut self, door: &dyn Door) -> Outcome {
+        if self.id.is_none()
+            && self.title.trim().is_empty()
+            && rich_text::blank_checklist(self.writing.body())
+        {
+            self.autosave_phase = wire::RoomAutosavePhase::Clean;
+            return Outcome::default();
+        }
+        self.save(door, None)
+    }
+
+    /// `removed` says what was taken out: a save of its own, which the status line can undo.
+    fn save(&mut self, door: &dyn Door, removed: Option<&str>) -> Outcome {
         if self.conflict {
             return Outcome::default();
         }
         // Empty titles are intentional: the visible title is derived from the current body at
         // render time, so editing its first line never freezes stale derived text in storage.
         let title = self.title.trim();
-        if self.id.is_none() && title.is_empty() && rich_text::blank_checklist(&self.body) {
-            self.autosave_phase = wire::RoomAutosavePhase::Clean;
-            return Outcome::default();
-        }
         if let Some(id) = &self.id {
             let Some(expected_rev) = self.expected_rev else {
                 self.autosave_phase = wire::RoomAutosavePhase::Refused;
@@ -2352,25 +2491,29 @@ impl NoteEditor {
             let mut input = json!({
                 "id": id,
                 "title": title,
-                "body": self.body,
+                "body": self.writing.body(),
                 "expected_rev": expected_rev,
                 "mentions": self.pin_input(),
             });
             if let Some(day) = &self.journal_on {
                 input["journal_on"] = json!(day);
             }
-            match e.door.act(&Act::new("note.edit", input).quiet()) {
+            let act = Act::new("note.edit", input);
+            let act = if removed.is_some() { act } else { act.quiet() };
+            match door.act(&act) {
                 Ok(done) => {
                     if let Some(rev) = done.output.as_ref().and_then(|value| value["rev"].as_i64())
                     {
                         self.expected_rev = Some(rev);
                     }
                     self.autosave_phase = wire::RoomAutosavePhase::Saved;
-                    Outcome::default()
+                    removed.map_or_else(Outcome::default, |sentence| {
+                        Outcome::done(sentence, done.undo)
+                    })
                 }
                 Err(refused) => {
                     self.autosave_phase = wire::RoomAutosavePhase::Refused;
-                    if self.changed_elsewhere(e.door, id) {
+                    if self.changed_elsewhere(door, id) {
                         self.conflict = true;
                         self.autosave_label = fill(
                             &shared::stale_changed_note(EN),
@@ -2383,11 +2526,11 @@ impl NoteEditor {
                 }
             }
         } else {
-            let id = mint_uuid_v7(e.door.now_ms());
+            let id = mint_uuid_v7(door.now_ms());
             let mut input = json!({
                 "id": id,
                 "title": title,
-                "body": self.body,
+                "body": self.writing.body(),
                 "mentions": self.pin_input(),
             });
             if let Some(book) = &self.notebook_id {
@@ -2396,7 +2539,7 @@ impl NoteEditor {
             if let Some(day) = &self.journal_on {
                 input["journal_on"] = json!(day);
             }
-            match e.door.act(&Act::new("note.create", input)) {
+            match door.act(&Act::new("note.create", input)) {
                 Ok(done) => {
                     self.id = Some(id);
                     self.expected_rev = Some(0);
@@ -2413,18 +2556,6 @@ impl NoteEditor {
     }
 }
 
-/// The byte offset of the `units`th UTF-16 code unit in `text`, as the shells count a caret.
-fn byte_at_utf16(text: &str, units: usize) -> usize {
-    let mut seen = 0;
-    for (at, ch) in text.char_indices() {
-        if seen >= units {
-            return at;
-        }
-        seen += ch.len_utf16();
-    }
-    text.len()
-}
-
 /// A note's title as its menu and sheets name it, from the vault.
 fn stored_title(b: &mut Build<'_>, id: &str) -> String {
     b.run(&reads::BY_ID, &Args::new().text("id", id))
@@ -2434,33 +2565,28 @@ fn stored_title(b: &mut Build<'_>, id: &str) -> String {
         .unwrap_or_else(|| words::title(EN))
 }
 
+fn asset_of(e: &Event<'_>, note: &str, asset: &str) -> Option<reads::NoteAsset> {
+    let args = Args::new().text("id", note).text("asset", asset);
+    let answer = e.door.reader().ok()?.run(&reads::ASSET, &args).ok()?;
+    answer.rows.into_iter().next()
+}
+
+fn asset_ref(asset: &reads::NoteAsset) -> wire::ContentRef {
+    wire::ContentRef {
+        content_id: asset.blob.clone(),
+        owner_type: "note_asset".to_owned(),
+        owner_id: asset.id.clone(),
+        ..Default::default()
+    }
+}
+
 fn asset_action(e: &Event<'_>, note: &str, tag: &str) -> Option<Outcome> {
-    let selected = tag.strip_prefix("asset:")?;
-    let args = Args::new().text("id", note).text("asset", selected);
-    let Some(asset) = e
-        .door
-        .reader()
-        .ok()
-        .and_then(|reader| reader.run(&reads::ASSET, &args).ok())
-        .and_then(|answer| answer.rows.into_iter().next())
-    else {
-        return Some(Outcome::refuse(&shared::preview_unavailable(EN)));
-    };
-    Some(
-        super::attachments::preview_file(
-            e,
-            wire::ContentRef {
-                content_id: asset.blob,
-                owner_type: "note_asset".to_owned(),
-                owner_id: asset.id,
-                ..Default::default()
-            },
-            asset.name,
-            asset.media_type,
-            false,
-        )
-        .unwrap_or_else(|| Outcome::refuse(&shared::preview_unavailable(EN))),
-    )
+    let asset = asset_of(e, note, tag.strip_prefix("asset:")?);
+    let opened = asset.and_then(|asset| {
+        let file = asset_ref(&asset);
+        super::attachments::preview_file(e, file, asset.name, asset.media_type, false)
+    });
+    Some(opened.unwrap_or_else(|| Outcome::refuse(&shared::preview_unavailable(EN))))
 }
 
 /// The note menu's Attachments: what is attached, and the + menu.

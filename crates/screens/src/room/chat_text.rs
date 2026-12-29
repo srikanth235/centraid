@@ -1,5 +1,5 @@
 use super::selector::{Handler, Sel};
-use crate::kit::rich_text::{self, LinkTarget};
+use crate::kit::rich_text::{self, Address, LinkTarget};
 use crate::strings::{Locale, chat as words};
 use centraid_api_proto::core_v1 as wire;
 
@@ -39,6 +39,22 @@ fn table(lines: &[&str]) -> Option<wire::RoomChatPart> {
         right_columns,
         ..Default::default()
     })
+}
+
+/// An answer's links are the model's words, and open nothing.
+struct Said;
+
+impl rich_text::Taps for Said {
+    fn link(&mut self, _: &mut Sel, title: &str) -> LinkTarget {
+        LinkTarget {
+            label: Some(format!("[[{title}]]")),
+            ..LinkTarget::still(wire::RoomRichSpanKind::Text)
+        }
+    }
+
+    fn address(&self) -> Address {
+        Address::Typed
+    }
 }
 
 pub(super) fn parts(
@@ -90,17 +106,8 @@ pub(super) fn parts(
             {
                 i += 1;
             }
-            let prose = rich_text::wire_lines(
-                sel,
-                &lines[start..i].join("\n"),
-                |_, title| LinkTarget {
-                    kind: wire::RoomRichSpanKind::Text,
-                    label: Some(format!("[[{title}]]")),
-                    hue_key: String::new(),
-                    selector_id: String::new(),
-                },
-                None,
-            );
+            let said = lines[start..i].join("\n");
+            let prose = rich_text::wire_lines(sel, &said, &rich_text::parse(&said), &mut Said);
             out.push(wire::RoomChatPart {
                 prose,
                 ..Default::default()

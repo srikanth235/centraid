@@ -15,6 +15,7 @@ use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use super::text_editor;
+use super::writing::{self, Did, Writing};
 use crate::kit::rich_text;
 use crate::strings::{Locale, docs as words, fill, home as home_words, shared};
 
@@ -26,6 +27,8 @@ pub const ADD_SHEET: &str = "docs/add";
 pub const NEW_FOLDER: &str = "docs/folders/new";
 pub const NEW_TEXT: &str = "docs/new-text";
 pub const TRASH: &str = "docs/trash";
+/// What the editor's own sheets are opened under.
+const ASKS: &str = "docs/ask/";
 
 const EN: Locale = Locale::En;
 const MAX_NAME_CHARS: usize = 200;
@@ -1589,6 +1592,9 @@ pub fn registry() -> Registry {
         .exact(NEW_FOLDER, || Box::new(NewFolderForm::new(None)))
         .exact(NEW_TEXT, || Box::new(TextDocForm::new_doc(None)))
         .with(Box::new(|key| {
+            if let Some(rest) = key.strip_prefix(ASKS) {
+                return writing::sheet(ASKS, rest);
+            }
             if let Some(id) = key.strip_prefix("docs/add/in/") {
                 return Some(Box::new(AddDocSheet {
                     folder_id: Some(id.to_owned()),
@@ -1939,16 +1945,32 @@ struct DocDetail {
     only_editing: bool,
 }
 
+struct DocTaps {
+    editable: bool,
+}
+
+impl rich_text::Taps for DocTaps {
+    fn link(&mut self, _: &mut Sel, _: &str) -> rich_text::LinkTarget {
+        rich_text::LinkTarget::still(wire::RoomRichSpanKind::Link)
+    }
+
+    fn check(&mut self, sel: &mut Sel, line: usize) -> String {
+        if !self.editable {
+            return String::new();
+        }
+        sel.on(
+            format!("check/{line}"),
+            Handler::Tag(format!("check:{line}")),
+        )
+    }
+}
+
 /// The words of a text document while they are being edited on its page.
 struct TextEdit {
-    body: String,
-    accepted_seq: u64,
+    writing: Writing,
     expected_rev: Option<i64>,
     autosave_phase: wire::RoomAutosavePhase,
-    trigger: Option<(String, String)>,
-    pins: Vec<(String, String)>,
     asking: bool,
-    caret: Option<u32>,
 }
 
 /// A document whose text is Markdown, read as such; any other text is drawn as written.
@@ -2085,29 +2107,29 @@ impl DocDetail {
             return Outcome::refuse(&words::not_found(EN));
         };
         let body = doc.body_text.unwrap_or_default();
+        let markdown = is_markdown(&doc.media_type, &doc.title);
         let caret = tapped.map(|tap| {
-            if is_markdown(&doc.media_type, &doc.title) {
+            if markdown {
                 rich_text::place(&body, tap.line, tap.within)
             } else {
                 tap.within
-                    .min(u32::try_from(body.encode_utf16().count()).unwrap_or(u32::MAX))
             }
         });
+        let mut writing = Writing::new(body, !markdown);
+        if let Some(caret) = caret {
+            writing.place_at(caret);
+        }
         self.editing = Some(TextEdit {
-            caret,
-            body,
-            accepted_seq: 0,
+            writing,
             expected_rev: rev,
             autosave_phase: wire::RoomAutosavePhase::Clean,
-            trigger: None,
-            pins: Vec::new(),
             asking: false,
         });
         Outcome::default()
     }
 
     /// Save what the editor holds, as one more autosave of this visit.
-    fn autosave(&mut self, e: &mut Event<'_>) -> Outcome {
+    fn autosave(&mut self, door: &dyn Door) -> Outcome {
         let Some(edit) = self.editing.as_mut() else {
             return Outcome::default();
         };
@@ -2116,17 +2138,18 @@ impl DocDetail {
             return Outcome::refuse(&shared::read_failed(EN));
         };
         let pins: Vec<serde_json::Value> = edit
+            .writing
             .pins
             .iter()
             .map(|(title, id)| json!({ "title": title, "id": id }))
             .collect();
         let input = json!({
             "id": self.id,
-            "body_text": edit.body,
+            "body_text": edit.writing.body(),
             "expected_rev": expected_rev,
             "mentions": pins,
         });
-        match e.door.act(&Act::new("document.edit", input).quiet()) {
+        match door.act(&Act::new("document.edit", input).quiet()) {
             Ok(done) => {
                 if let Some(rev) = done.output.as_ref().and_then(|value| value["rev"].as_i64()) {
                     edit.expected_rev = Some(rev);
@@ -2147,37 +2170,34 @@ impl DocDetail {
         if tag == "editor" {
             return Some(match input {
                 Input::Canvas(wire::room_canvas_event::Kind::NoteEdit(edited)) => {
-                    edit.accepted_seq = edited.seq;
-                    if edited.body == edit.body {
+                    edit.writing.accepted_seq = edited.seq;
+                    if edited.body == edit.writing.body() {
                         return Some(Outcome::default());
                     }
-                    edit.body = edited.body.clone();
-                    edit.trigger = None;
-                    self.autosave(e)
+                    edit.writing.typed(&edited.body, edited.caret);
+                    self.autosave(e.door)
                 }
-                Input::Canvas(wire::room_canvas_event::Kind::NoteTrigger(trig)) => {
-                    edit.trigger = (!trig.trigger.is_empty())
-                        .then(|| (trig.trigger.clone(), trig.query.clone()));
+                Input::Canvas(wire::room_canvas_event::Kind::NoteFormat(asked)) => {
+                    edit.writing.accepted_seq = asked.seq;
+                    match edit.writing.format(asked, ASKS) {
+                        Did::Nothing | Did::Photo => Outcome::default(),
+                        Did::Ask(route) => Outcome::push(&route),
+                        Did::Changed | Did::Removed(_) => self.autosave(e.door),
+                    }
+                }
+                Input::Canvas(wire::room_canvas_event::Kind::NoteTrigger(typed)) => {
+                    edit.writing.trigger(typed);
                     Outcome::default()
                 }
                 _ => Outcome::default(),
             });
         }
         let picked = tag.strip_prefix("suggest:")?;
-        let Some((id, title)) = picked.split_once(':') else {
-            return Some(Outcome::refuse(&shared::read_failed(EN)));
-        };
-        let Some((trigger, query)) = edit.trigger.take() else {
-            return Some(Outcome::refuse(&shared::read_failed(EN)));
-        };
-        let needle = format!("{trigger}{query}");
-        let Some(start) = edit.body.rfind(&needle) else {
-            return Some(Outcome::refuse(&shared::read_failed(EN)));
-        };
-        edit.body
-            .replace_range(start..start + needle.len(), &format!("[[{title}]]"));
-        edit.pins.push((title.to_owned(), id.to_owned()));
-        Some(self.autosave(e))
+        Some(if edit.writing.pick_item(picked) {
+            self.autosave(e.door)
+        } else {
+            Outcome::refuse(&shared::read_failed(EN))
+        })
     }
 
     /// The page while its words are being edited: the editor alone, under the text editors' bar.
@@ -2191,43 +2211,29 @@ impl DocDetail {
         if self.editing.as_ref()?.asking {
             return Some(text_editor::ask_before_dropping(b, &key));
         }
-        let (body, accepted_seq, phase, trigger, caret) = {
-            let edit = self.editing.as_ref()?;
-            (
-                edit.body.clone(),
-                edit.accepted_seq,
-                edit.autosave_phase,
-                edit.trigger.clone(),
-                edit.caret,
-            )
-        };
-        let suggest = trigger.map(|(trig, query)| super::mention::sheet(b, "suggest", trig, query));
+        let edit = self.editing.as_ref()?;
+        let phase = edit.autosave_phase;
+        let suggest = edit
+            .writing
+            .trigger
+            .clone()
+            .map(|(trig, query)| super::mention::sheet(b, "suggest", trig, query));
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
-        let toolbar = blocks::editor_toolbar(&mut b.sel);
+        let (_, parts) = edit.writing.drawn(&mut b.sel, &mut rich_text::Still);
+        let (caret, caret_end) = edit.writing.selection();
         let editor = blocks::note_editor(wire::RoomNoteEditor {
-            toolbar,
+            keys: writing::keys(&mut b.sel, false),
+            parts,
             selector_id: editor_sel,
-            title: String::new(),
-            body,
-            rev: 0,
-            accepted_seq,
-            read_only: false,
+            body: edit.writing.body().to_owned(),
+            accepted_seq: edit.writing.accepted_seq,
             focused: true,
             autosave: Some(text_editor::saved(phase, &shared::autosave_not_saved(EN))),
             suggest,
-            assets: Vec::new(),
-            rich: Vec::new(),
             body_only: true,
-            chips: Vec::new(),
-            starred: false,
-            byline: String::new(),
-            missing_label: String::new(),
-            missing_action: None,
-            missing_start: 0,
-            missing_end: 0,
-            tags: None,
             caret,
-            details: Vec::new(),
+            caret_end,
+            ..Default::default()
         });
         Some(
             text_editor::bar(
@@ -2380,22 +2386,11 @@ impl RoomScreen for DocDetail {
             content.push(open_row(&mut b.sel, kind));
         } else if !missing && (text_doc || !body.is_empty()) {
             let mut prose = if markdown && !body.is_empty() {
-                let mut check = |sel: &mut Sel, line: usize| -> String {
-                    sel.on(
-                        format!("check/{line}"),
-                        Handler::Tag(format!("check:{line}")),
-                    )
-                };
                 let rich = rich_text::wire_lines(
                     &mut b.sel,
                     body,
-                    |_, _| rich_text::LinkTarget {
-                        kind: wire::RoomRichSpanKind::Link,
-                        hue_key: String::new(),
-                        selector_id: String::new(),
-                        label: None,
-                    },
-                    editable.then_some(&mut check as rich_text::CheckSelector<'_>),
+                    &rich_text::parse(body),
+                    &mut DocTaps { editable },
                 );
                 blocks::rich_prose(body, rich)
             } else {
@@ -2612,7 +2607,7 @@ impl RoomScreen for DocDetail {
             return self.start_editing(e.door, tapped);
         }
         if tag == text_editor::LEAVE {
-            let mut saved = self.autosave(e);
+            let mut saved = self.autosave(e.door);
             if let Some(edit) = self
                 .editing
                 .as_mut()

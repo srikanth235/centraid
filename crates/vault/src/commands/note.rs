@@ -37,7 +37,7 @@
 //! wants as an item is a document `attached` to the note instead.
 
 use crate::portable::ArchivePaths;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::commands::mention::{NAMED_BY, wikilinks};
 
@@ -213,8 +213,10 @@ pub(crate) fn compute_sort_title(title: &str, body: &str) -> String {
     if !title.is_empty() {
         return title.to_owned();
     }
-    let first_line = crate::rich_text::parse_one(body.split('\n').next().unwrap_or(""));
-    let bounded: String = first_line.words().trim().chars().take(200).collect();
+    let bounded: String = crate::rich_text::title_words(body)
+        .chars()
+        .take(200)
+        .collect();
     if bounded.is_empty() {
         "Untitled".to_owned()
     } else {
@@ -550,10 +552,9 @@ fn pre_asset_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 fn add_asset(
     ctx: &CommandCtx<'_, '_>,
     note: &str,
-    hash: &str,
-    name: &str,
-    media_type: &str,
-) -> Result<String> {
+    id: &str,
+    (hash, name, media_type): (&str, &str, &str),
+) -> Result<()> {
     let store = ctx.blobs().ok_or_else(|| VaultError::Invariant {
         context: "a precondition said the vault had a content store".to_owned(),
     })?;
@@ -563,8 +564,7 @@ fn add_asset(
         hash,
         i64::try_from(size).unwrap_or(i64::MAX),
     )?;
-    let id = ctx.next_id();
-    let id_bytes = crate::id::parse_id_bytes(&id)?;
+    let id_bytes = crate::id::parse_id_bytes(id)?;
     let note_bytes = crate::id::parse_id_bytes(note)?;
     let hash_bytes = crate::blob::require_hash("blob", hash)?;
     ctx.connection().execute(
@@ -579,7 +579,7 @@ fn add_asset(
             media_type.trim()
         ],
     )?;
-    Ok(id)
+    Ok(())
 }
 
 #[derive(serde::Deserialize)]
@@ -592,9 +592,19 @@ struct AssetAddInput {
 
 fn asset_add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: AssetAddInput = ctx.parse_input()?;
-    let asset = add_asset(ctx, &input.id, &input.blob, &input.name, &input.media_type)?;
+    let asset = ctx.next_id();
+    add_asset(
+        ctx,
+        &input.id,
+        &asset,
+        (&input.blob, &input.name, &input.media_type),
+    )?;
     clear_teaching_starter(ctx, &input.id)?;
-    Ok(serde_json::json!({ "id": input.id, "asset_id": asset }))
+    with_rev(
+        ctx,
+        &input.id,
+        serde_json::json!({ "id": input.id, "asset_id": asset }),
+    )
 }
 
 /// A sentence when `asset` is not one of this note's.
@@ -627,6 +637,14 @@ fn asset_remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     )?;
     ctx.connection()
         .execute("DELETE FROM note_asset WHERE id = ?1", [asset_bytes])?;
+    let body: String = ctx.connection().query_row(
+        "SELECT body FROM note WHERE id = ?1",
+        [crate::id::parse_id_bytes(id)?],
+        |row| row.get(0),
+    )?;
+    if let Some(body) = crate::rich_text::edit::without_asset(&body, asset) {
+        set_body(ctx, id, &body)?;
+    }
     clear_teaching_starter(ctx, id)?;
     // The bytes are not released here: the version the commit door keeps of the note as it was
     // names them (`revision_blob`, slot `asset:<id>`), and they go when that version does.
@@ -754,10 +772,15 @@ fn notes_held(
     while let Some(row) = rows.next()? {
         let title: String = row.get(0)?;
         if wanted.contains(&title) {
-            held.insert((title, row.get(1)?));
+            held.insert((title, twin_body(&row.get::<_, String>(1)?)));
         }
     }
     Ok(held)
+}
+
+/// A body as two copies of one note are told alike: a picture's file has another name in each vault.
+fn twin_body(body: &str) -> String {
+    crate::rich_text::rename_pictures(body, |_| Some(String::new()))
 }
 
 /// How many of the `titles` name a live linkable item already in the vault, by the same query a
@@ -887,14 +910,15 @@ fn collect_vault_attachments(
     })
 }
 
-/// Find non-`.assets/` attachments referenced by a note's body (`![[file]]` or `[](path)`).
+/// Find non-`.assets/` attachments referenced by a note's body (`![[file]]` or `[](path)`), each
+/// with every way the body names it.
 fn match_referenced_attachments(
     note: &Parsed,
     vault_assets: &VaultAttachments,
     used_relpaths: &mut HashSet<String>,
-) -> Vec<AssetFile> {
-    let mut out = Vec::new();
-    let mut seen_for_note = HashSet::new();
+) -> Vec<(Vec<String>, AssetFile)> {
+    let mut out: Vec<(Vec<String>, AssetFile)> = Vec::new();
+    let mut seen_for_note: HashMap<String, usize> = HashMap::new();
     let note_folder = (!note.notebook_path.is_empty()).then(|| note.notebook_path.join("/"));
     for raw in portable::referenced_assets(&note.body) {
         let norm = raw
@@ -919,12 +943,13 @@ fn match_referenced_attachments(
                     .filter(|list| list.len() == 1)
                     .map(|list| list[0].clone())
             });
-        if let Some(key) = matched_key
-            && seen_for_note.insert(key.clone())
-            && let Some(asset) = vault_assets.by_rel_path.get(&key)
-        {
+        let Some(key) = matched_key else { continue };
+        if let Some(&at) = seen_for_note.get(&key) {
+            out[at].0.push(raw);
+        } else if let Some(asset) = vault_assets.by_rel_path.get(&key) {
+            seen_for_note.insert(key.clone(), out.len());
             used_relpaths.insert(key);
-            out.push(asset.clone());
+            out.push((vec![raw], asset.clone()));
         }
     }
     out
@@ -1002,7 +1027,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     )?;
     let mut fresh: Vec<(Parsed, Option<NoteKey>, Option<String>)> = Vec::new();
     for (note, key, import_key) in parsed {
-        let twin = (note.title.to_ascii_lowercase(), note.body.clone());
+        let twin = (note.title.to_ascii_lowercase(), twin_body(&note.body));
         let known_key = match import_key.as_deref() {
             Some(k) => {
                 by_key_stmt.query_row([k], |r| r.get::<_, bool>(0))?
@@ -1060,7 +1085,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             context: "note import asset count overflowed".to_owned(),
         })?;
     let mut used_vault_relpaths = HashSet::new();
-    let mut extra_assets_by_note: Vec<Vec<AssetFile>> = Vec::with_capacity(fresh.len());
+    let mut extra_assets_by_note = Vec::with_capacity(fresh.len());
     for (note, _, _) in &fresh {
         extra_assets_by_note.push(match_referenced_attachments(
             note,
@@ -1113,11 +1138,39 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 .query_row("SELECT date(?1) IS ?1", [day], |row| row.get(0))
                 .unwrap_or(false)
         });
+        let mut attached: Vec<(Vec<String>, AssetFile)> = key
+            .as_ref()
+            .and_then(|key| Some((key, assets.remove(key)?)))
+            .map(|((_, stem), files)| {
+                let named = |file: AssetFile| {
+                    let path = format!("{stem}{}/{}", portable::ASSETS_SUFFIX, file.1);
+                    (vec![path], file)
+                };
+                files.into_iter().map(named).collect()
+            })
+            .unwrap_or_default();
+        attached.extend(extra_assets);
+        let attached: Vec<(String, Vec<String>, AssetFile)> = attached
+            .into_iter()
+            .map(|(paths, file)| (ctx.next_id(), paths, file))
+            .collect();
+        let body = crate::rich_text::rename_pictures(&note.body, |file| {
+            let file = portable::read_address(file);
+            let file = file
+                .trim_start_matches("./")
+                .trim_start_matches('/')
+                .to_lowercase();
+            attached
+                .iter()
+                .filter(|(_, _, (_, _, media_type))| media_type.starts_with("image/"))
+                .find(|(_, paths, _)| paths.iter().any(|path| path.to_lowercase() == file))
+                .map(|(id, _, _)| format!("{}{id}", crate::rich_text::ASSET))
+        });
         let id = found(
             ctx,
             &Founding {
                 title: &note.title,
-                body: &note.body,
+                body: &body,
                 notebook: notebook.as_deref(),
                 journal_on: day,
                 mood: day.and(note.mood.as_deref().map(str::trim)),
@@ -1130,13 +1183,8 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             let concept = crate::commands::tag::ensure_tag(ctx, tag)?;
             set_tagged(ctx, &id, &concept, Tagging::ByHand)?;
         }
-        let mut attached = key
-            .as_ref()
-            .and_then(|key| assets.remove(key))
-            .unwrap_or_default();
-        attached.extend(extra_assets);
-        for (hash, name, media_type) in attached {
-            add_asset(ctx, &id, &hash, &name, &media_type)?;
+        for (asset, _, (hash, name, media_type)) in &attached {
+            add_asset(ctx, &id, asset, (hash, name, media_type))?;
         }
         arrival::record(ctx, &id, Kind::Note)?;
         made.push(id);
@@ -1285,7 +1333,7 @@ pub(crate) fn markdown_entries(
           WHERE t.from_id = ?1 AND t.rel = 'tagged' ORDER BY c.key",
     )?;
     let mut assets = connection.prepare_cached(
-        "SELECT a.name, a.blob, b.size FROM note_asset a JOIN blob b ON b.hash = a.blob
+        "SELECT a.name, a.blob, b.size, a.id FROM note_asset a JOIN blob b ON b.hash = a.blob
           WHERE a.note_id = ?1 ORDER BY a.position, a.id",
     )?;
     let mut paths = ArchivePaths::default();
@@ -1329,6 +1377,7 @@ pub(crate) fn markdown_entries(
                     row.get::<_, String>(0)?,
                     crate::blob::encode_hash(&row.get::<_, Vec<u8>>(1)?),
                     row.get::<_, i64>(2)?,
+                    crate::id::get_id(row, 3)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1343,6 +1392,23 @@ pub(crate) fn markdown_entries(
             }
         };
         note_ids.push(crate::id::format_id_bytes(&id_bytes)?);
+        let mut names = ArchivePaths::default();
+        let mut files: HashMap<String, String> = HashMap::new();
+        for (name, hash, size, asset) in held {
+            let file = names.attachment(&portable::file_name(&name));
+            let beside = format!("{stem_used}{}/{file}", portable::ASSETS_SUFFIX);
+            refs.push(AssetRef {
+                path: format!("{folder}{beside}"),
+                hash,
+                size,
+            });
+            files.insert(asset, portable::written_address(&beside));
+        }
+        let body = crate::rich_text::rename_pictures(&body, |file| {
+            files
+                .get(file.strip_prefix(crate::rich_text::ASSET)?)
+                .cloned()
+        });
         entries.push(Entry {
             path: format!("{folder}{stem_used}.md"),
             bytes: portable::markdown_for_stem(
@@ -1356,15 +1422,6 @@ pub(crate) fn markdown_entries(
             )
             .into_bytes(),
         });
-        let mut names = ArchivePaths::default();
-        for (name, hash, size) in held {
-            let file = names.attachment(&portable::file_name(&name));
-            refs.push(AssetRef {
-                path: format!("{folder}{stem_used}{}/{file}", portable::ASSETS_SUFFIX),
-                hash,
-                size,
-            });
-        }
     }
     Ok(Archive {
         name: archive_name,
@@ -1396,10 +1453,14 @@ pub fn definitions() -> Vec<CommandDefinition> {
         predicate: "note_is_live_and_version_is_its_own",
         check: pre_restore_version,
     }];
-    const ASSET_ADD: &[CommandCondition] = &[CommandCondition {
-        predicate: "note_is_live_and_file_is_named_and_its_bytes_are_held",
-        check: pre_asset_add,
-    }];
+    const ASSET_ADD: &[CommandCondition] = &[
+        STALE_GUARD[0],
+        STALE_GUARD[1],
+        CommandCondition {
+            predicate: "note_is_live_and_file_is_named_and_its_bytes_are_held",
+            check: pre_asset_add,
+        },
+    ];
     const ASSET_REMOVE: &[CommandCondition] = &[CommandCondition {
         predicate: "note_is_live_and_file_is_its_own",
         check: pre_asset_remove,
@@ -1529,7 +1590,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "id": { "type": "string", "minLength": 1 },
                 "blob": { "type": "string", "minLength": 64, "maxLength": 64 },
                 "name": { "type": "string", "maxLength": 255 },
-                "media_type": { "type": "string", "maxLength": 255 }
+                "media_type": { "type": "string", "maxLength": 255 },
+                "expected_rev": { "type": "integer", "minimum": 0 }
               }
             }"#,
             Idempotency::Once,

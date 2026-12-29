@@ -39,17 +39,15 @@ pub(crate) fn clean(raw: &str) -> String {
 #[must_use]
 pub fn spans(body: &str) -> Vec<Span> {
     let mut out = Vec::new();
-    let mut fenced = false;
+    if !body.contains('#') {
+        return out;
+    }
+    let code = crate::rich_text::fenced(body);
     let mut base = 0;
-    for line in body.split_inclusive('\n') {
+    for (index, line) in body.split_inclusive('\n').enumerate() {
         let line_base = base;
         base += line.len();
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fenced = !fenced;
-            continue;
-        }
-        if fenced {
+        if code.iter().any(|lines| lines.contains(&index)) {
             continue;
         }
         let chars: Vec<(usize, char)> = line.char_indices().collect();

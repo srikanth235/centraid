@@ -977,6 +977,28 @@ fn an_asset_is_added_reordered_and_removed_and_is_in_no_list_or_search() {
 }
 
 #[test]
+fn removing_a_picture_takes_its_line_out_and_search_reads_words_not_marks() {
+    let w = world("note_asset_line");
+    let id = note(&w, "Trip", "x");
+    let one = add_asset(&w, &id, "dock.png", b"one");
+    let body = format!(
+        "Before\n\n![Harbour](asset:{one})\n\n| Pack | Boots |\n| --- | --- |\n\n[map](https://zanzibar.org)"
+    );
+    w.ok("note.edit", json!({ "id": id, "body": body }));
+    let hits =
+        |word: &str| w.one::<i64>("SELECT count(*) FROM search WHERE search MATCH ?1", &[word]);
+    for word in ["Harbour", "Boots", "zanzibar"] {
+        assert_eq!(hits(word), 1, "{word}");
+    }
+    assert_eq!(hits("asset"), 0);
+    w.ok("note.asset_remove", json!({ "id": id, "asset_id": one }));
+    assert_eq!(
+        w.one::<String>("SELECT body FROM note", &[]),
+        "Before\n\n| Pack | Boots |\n| --- | --- |\n\n[map](https://zanzibar.org)"
+    );
+}
+
+#[test]
 fn an_asset_goes_with_its_note_and_its_bytes_are_released_when_the_note_is_purged() {
     let w = world("note_asset_purge");
     let id = note(&w, "Trip", "x");

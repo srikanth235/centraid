@@ -78,6 +78,7 @@ mod unread;
 mod values;
 pub mod versions;
 pub mod widgets;
+mod writing;
 
 pub use door::{Done, Door, Refused, ResolvedRoomMoment};
 pub use host::RoomRuntime;

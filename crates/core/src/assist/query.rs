@@ -566,7 +566,7 @@ fn fetch_page_cards(
                 _ => return Err(centraid_vault::rusqlite::Error::InvalidQuery),
             };
             let title: String = row.get(2)?;
-            let fact = row.get::<_, Option<String>>(3)?.unwrap_or_default();
+            let fact = facts_of(kind, row.get(3)?);
             let words = said
                 .as_ref()
                 .map(|said| said.of(kind.id, &fact))
@@ -610,6 +610,18 @@ fn fetch_page_cards(
     Ok((cards, has_more, next_page_count))
 }
 
+fn facts_of(kind: &ChatKind, stored: Option<String>) -> String {
+    let stored = stored.unwrap_or_default();
+    if kind.id != "note" {
+        return stored;
+    }
+    centraid_vault::rich_text::parse_head(&stored)
+        .iter()
+        .map(centraid_vault::rich_text::Line::words)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn row_key(kind: &ChatKind, id: &str) -> Result<Vec<u8>, String> {
     if compile::key_is_id(kind) {
         Ok(centraid_vault::id::parse_id_bytes(id)
@@ -631,7 +643,7 @@ pub(super) fn trusted_card(
         .map_err(|e| e.to_string())?
         .query_row(params_from_iter(values(&card.binds)), |r| {
             Ok(Card::new(kind.app, kind.id, id, r.get::<_, String>(0)?)
-                .subtitle(r.get::<_, Option<String>>(1)?.unwrap_or_default()))
+                .subtitle(facts_of(kind, r.get(1)?)))
         })
         .optional()
         .map_err(|e| e.to_string())

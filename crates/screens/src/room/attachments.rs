@@ -193,22 +193,24 @@ pub fn ask(kind: &str, home: &str) -> Outcome {
     }
 }
 
-pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
-    let suffix = tag.strip_prefix(PREFIX)?;
-    let Some((kind, home)) = suffix.split_once(':') else {
-        return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
-    };
+/// A file the member picked, its bytes already in the vault's store.
+pub(super) struct Picked {
+    pub blob: String,
+    pub name: String,
+    pub media_type: String,
+    size: i64,
+}
+
+/// What the phone's picker answered: `None` when nothing was picked, or the sentence of a refusal.
+pub(super) fn picked(kind: &str, input: &Input) -> Result<Option<Picked>, String> {
+    use wire::shell_effect_result::Outcome as Answer;
+    let unavailable = || shared::attachment_unavailable(EN);
     let Input::Effect(result) = input else {
-        return Some(Outcome::default());
+        return Ok(None);
     };
-    let Some(outcome) = result.outcome.as_ref() else {
-        return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
-    };
-    match outcome {
-        wire::shell_effect_result::Outcome::Failed(failed) if failed.cancelled => {
-            Some(Outcome::default())
-        }
-        wire::shell_effect_result::Outcome::Failed(failed)
+    let item = match result.outcome.as_ref() {
+        Some(Answer::Failed(failed)) if failed.cancelled => return Ok(None),
+        Some(Answer::Failed(failed))
             if ["camera", "scan"].contains(&kind.rsplit('-').next().unwrap_or(kind))
                 && [effect_reason::DENIED, effect_reason::UNAVAILABLE]
                     .contains(&failed.reason.as_str()) =>
@@ -218,98 +220,108 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
             } else {
                 permission::State::Restricted
             };
-            Some(Outcome::refuse(&permission::says(
-                EN,
-                permission::Resource::Camera,
-                state,
-            )))
+            return Err(permission::says(EN, permission::Resource::Camera, state));
         }
-        wire::shell_effect_result::Outcome::Picked(picked) => {
-            let Some(item) = picked.items.first() else {
-                return Some(Outcome::default());
-            };
-            let Some(staged) = item.stage_handle.as_ref() else {
-                return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
-            };
-            let blob = staged.content_hash.as_str();
-            let media_type = item.media_type.trim();
-            if !valid_hash(blob) || media_type.is_empty() || media_type.len() > 128 {
-                return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
-            }
-            let size = i64::try_from(staged.byte_size).ok();
-            let Some(size) = size else {
-                return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
-            };
-            let title = display_name(&item.name);
-            if kind.starts_with("note-") {
-                let act = Act::new(
-                    "note.asset_add",
-                    json!({
-                        "id": home,
-                        "blob": blob,
-                        "name": title,
-                        "media_type": media_type,
-                    }),
-                );
-                return Some(match e.door.act(&act) {
-                    Ok(done) => Outcome::done(&done.sentence, done.undo),
-                    Err(refused) => Outcome::refuse(&refused.0),
-                });
-            }
-            let Some((command, arrived_via)) = content_route(kind, media_type, &title) else {
-                return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
-            };
-            let mut input = json!({
-                "arrived_label": title,
-                "arrived_via": arrived_via,
-                "blob": blob,
-                "media_type": media_type,
-                "size": size,
-            });
-            if !home.is_empty() && kind == "edited" {
-                input["edited_from"] = json!(home);
-            } else if !home.is_empty() {
-                input[place_in(e, home, command)] = json!(home);
-                input["title"] = json!(title);
-            } else if kind == "picture" {
-                input["title"] = json!(
-                    title
-                        .rsplit_once('.')
-                        .map_or(title.as_str(), |(name, _)| name)
-                );
-            } else if kind != "camera" {
-                input["title"] = json!(title);
-            }
-            if command == "photo.add" && kind == "scan" {
-                input["form"] = json!("scan");
-            }
-            let act = Act::new(command, input);
-            Some(match e.door.act(&act) {
-                Ok(done) => {
-                    // Identical edits can resolve to an existing photo, even one in Trash
-                    // after Undo. Keep the editor and the vault's explanation in that case.
-                    if kind == "edited"
-                        && done
-                            .output
-                            .as_ref()
-                            .is_some_and(|out| out["deduped"] == true)
-                    {
-                        return Some(Outcome::refuse(&done.sentence));
-                    }
-                    let made = done.output.as_ref().and_then(|out| out["id"].as_str());
-                    let mut out = Outcome::done(&done.sentence, done.undo);
-                    if kind == "edited"
-                        && let Some(made) = made
-                    {
-                        out.nav = Nav::SwapCreated(format!("photos/photo/{made}"));
-                    }
-                    out
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            })
-        }
-        _ => Some(Outcome::refuse(&shared::attachment_unavailable(EN))),
+        Some(Answer::Picked(picked)) => match picked.items.first() {
+            Some(item) => item,
+            None => return Ok(None),
+        },
+        _ => return Err(unavailable()),
+    };
+    let staged = item.stage_handle.as_ref().ok_or_else(unavailable)?;
+    let media_type = item.media_type.trim();
+    if !valid_hash(&staged.content_hash) || media_type.is_empty() || media_type.len() > 128 {
+        return Err(unavailable());
     }
+    Ok(Some(Picked {
+        blob: staged.content_hash.clone(),
+        name: display_name(&item.name),
+        media_type: media_type.to_owned(),
+        size: i64::try_from(staged.byte_size).map_err(|_| unavailable())?,
+    }))
+}
+
+pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
+    let suffix = tag.strip_prefix(PREFIX)?;
+    let Some((kind, home)) = suffix.split_once(':') else {
+        return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
+    };
+    let Picked {
+        blob,
+        name: title,
+        media_type,
+        size,
+    } = match picked(kind, input) {
+        Ok(Some(file)) => file,
+        Ok(None) => return Some(Outcome::default()),
+        Err(refused) => return Some(Outcome::refuse(&refused)),
+    };
+    if kind.starts_with("note-") {
+        let act = Act::new(
+            "note.asset_add",
+            json!({
+                "id": home,
+                "blob": blob,
+                "name": title,
+                "media_type": media_type,
+            }),
+        );
+        return Some(match e.door.act(&act) {
+            Ok(done) => Outcome::done(&done.sentence, done.undo),
+            Err(refused) => Outcome::refuse(&refused.0),
+        });
+    }
+    let Some((command, arrived_via)) = content_route(kind, &media_type, &title) else {
+        return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
+    };
+    let mut input = json!({
+        "arrived_label": title,
+        "arrived_via": arrived_via,
+        "blob": blob,
+        "media_type": media_type,
+        "size": size,
+    });
+    if !home.is_empty() && kind == "edited" {
+        input["edited_from"] = json!(home);
+    } else if !home.is_empty() {
+        input[place_in(e, home, command)] = json!(home);
+        input["title"] = json!(title);
+    } else if kind == "picture" {
+        input["title"] = json!(
+            title
+                .rsplit_once('.')
+                .map_or(title.as_str(), |(name, _)| name)
+        );
+    } else if kind != "camera" {
+        input["title"] = json!(title);
+    }
+    if command == "photo.add" && kind == "scan" {
+        input["form"] = json!("scan");
+    }
+    let act = Act::new(command, input);
+    Some(match e.door.act(&act) {
+        Ok(done) => {
+            // Identical edits can resolve to an existing photo, even one in Trash
+            // after Undo. Keep the editor and the vault's explanation in that case.
+            if kind == "edited"
+                && done
+                    .output
+                    .as_ref()
+                    .is_some_and(|out| out["deduped"] == true)
+            {
+                return Some(Outcome::refuse(&done.sentence));
+            }
+            let made = done.output.as_ref().and_then(|out| out["id"].as_str());
+            let mut out = Outcome::done(&done.sentence, done.undo);
+            if kind == "edited"
+                && let Some(made) = made
+            {
+                out.nav = Nav::SwapCreated(format!("photos/photo/{made}"));
+            }
+            out
+        }
+        Err(refused) => Outcome::refuse(&refused.0),
+    })
 }
 
 fn place_in(e: &Event<'_>, item: &str, command: &str) -> &'static str {

@@ -7,24 +7,15 @@
 const CELLS: usize = 40_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Op<'a> {
-    Same(&'a str),
-    Added(&'a str),
-    Removed(&'a str),
-}
-
-impl<'a> Op<'a> {
-    #[must_use]
-    pub const fn text(self) -> &'a str {
-        match self {
-            Self::Same(text) | Self::Added(text) | Self::Removed(text) => text,
-        }
-    }
+pub enum Op<T> {
+    Same(T),
+    Added(T),
+    Removed(T),
 }
 
 /// `new` against `old`, line by line, in reading order.
 #[must_use]
-pub fn lines<'a>(old: &'a str, new: &'a str) -> Vec<Op<'a>> {
+pub fn lines<'a>(old: &'a str, new: &'a str) -> Vec<Op<&'a str>> {
     let old: Vec<&str> = old.split('\n').collect();
     let new: Vec<&str> = new.split('\n').collect();
     diff(&old, &new)
@@ -33,7 +24,7 @@ pub fn lines<'a>(old: &'a str, new: &'a str) -> Vec<Op<'a>> {
 /// `new` against `old`, word by word: a token is a word with the space after it, so the tokens
 /// of a text join back to the text.
 #[must_use]
-pub fn words<'a>(old: &'a str, new: &'a str) -> Vec<Op<'a>> {
+pub fn words<'a>(old: &'a str, new: &'a str) -> Vec<Op<&'a str>> {
     diff(&tokens(old), &tokens(new))
 }
 
@@ -57,7 +48,7 @@ pub fn tokens(text: &str) -> Vec<&str> {
     out
 }
 
-fn diff<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Op<'a>> {
+fn diff<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Op<&'a str>> {
     let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     let tail = old[head..]
         .iter()
@@ -66,16 +57,16 @@ fn diff<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Op<'a>> {
         .take_while(|(a, b)| a == b)
         .count();
     let (old_mid, new_mid) = (&old[head..old.len() - tail], &new[head..new.len() - tail]);
-    let mut out: Vec<Op<'a>> = old[..head].iter().map(|text| Op::Same(text)).collect();
+    let mut out: Vec<Op<&'a str>> = old[..head].iter().map(|text| Op::Same(*text)).collect();
     out.extend(middle(old_mid, new_mid));
-    out.extend(old[old.len() - tail..].iter().map(|text| Op::Same(text)));
+    out.extend(old[old.len() - tail..].iter().map(|text| Op::Same(*text)));
     out
 }
 
-fn middle<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Op<'a>> {
+fn middle<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Op<&'a str>> {
     if old.is_empty() || new.is_empty() || (old.len() + 1) * (new.len() + 1) > CELLS {
-        let mut out: Vec<Op<'a>> = old.iter().map(|text| Op::Removed(text)).collect();
-        out.extend(new.iter().map(|text| Op::Added(text)));
+        let mut out: Vec<Op<&'a str>> = old.iter().map(|text| Op::Removed(*text)).collect();
+        out.extend(new.iter().map(|text| Op::Added(*text)));
         return out;
     }
     let width = new.len() + 1;
@@ -104,8 +95,8 @@ fn middle<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Op<'a>> {
             j += 1;
         }
     }
-    out.extend(old[i..].iter().map(|text| Op::Removed(text)));
-    out.extend(new[j..].iter().map(|text| Op::Added(text)));
+    out.extend(old[i..].iter().map(|text| Op::Removed(*text)));
+    out.extend(new[j..].iter().map(|text| Op::Added(*text)));
     out
 }
 

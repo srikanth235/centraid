@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_search::runner::HOME_ROWS_PER_APP;
-pub use centraid_search::snippet::unlinked;
 use centraid_search::{Answer, SearchRequest};
 
 use super::blocks;

@@ -235,9 +235,20 @@ enum Control {
     Tap,
     HoldPhoto(String),
     PickDay(String),
+    Format(String, wire::RoomNoteFormatted),
     Text,
     Option(String),
     Flag,
+}
+
+impl Control {
+    /// The same for one control on two visits to its page.
+    fn name(&self) -> String {
+        match self {
+            Self::Format(..) => "Format".to_owned(),
+            other => format!("{other:?}"),
+        }
+    }
 }
 
 const CONTAINERS: &[&str] = &[
@@ -288,6 +299,13 @@ fn controls(room: &wire::Room) -> Vec<(String, Control, String)> {
             }
             let label = get(node, "label").to_owned();
             let mut push = |control| out.push((id.clone(), control, label.clone()));
+            if node.parent.is_some_and(|up| all[up].name == "RoomNoteKey") {
+                // The editor sends a key with its selection, and a key that opens a menu sends nothing.
+                if let Some(key) = note_key(room, id) {
+                    push(key);
+                }
+                continue;
+            }
             if field == "text_selector_id" || node.name == "RoomSearch" && field == "selector_id" {
                 push(Control::Text);
             } else if node.name == "RoomFact"
@@ -355,6 +373,33 @@ fn controls(room: &wire::Room) -> Vec<(String, Control, String)> {
         }
     }
     out
+}
+
+fn note_editor(room: &wire::Room) -> Option<&wire::RoomNoteEditor> {
+    let Some(wire::room::State::Ready(ready)) = &room.state else {
+        return None;
+    };
+    ready.blocks.iter().find_map(|block| match &block.kind {
+        Some(wire::room_block::Kind::NoteEditor(editor)) => Some(editor),
+        _ => None,
+    })
+}
+
+fn note_key(room: &wire::Room, id: &str) -> Option<Control> {
+    let editor = note_editor(room)?;
+    let keys = editor.keys.iter().flat_map(|place| &place.keys);
+    let key = keys
+        .flat_map(|key| std::iter::once(key).chain(&key.menu))
+        .find(|key| {
+            key.menu.is_empty() && key.action.as_ref().is_some_and(|a| a.selector_id == id)
+        })?;
+    let formatted = wire::RoomNoteFormatted {
+        format: key.format,
+        seq: editor.accepted_seq + 1,
+        rev: editor.rev,
+        ..Default::default()
+    };
+    Some(Control::Format(editor.selector_id.clone(), formatted))
 }
 
 const HIDDEN: &[&str] = &[
@@ -630,6 +675,15 @@ impl Phone {
                     }),
                 );
             }
+            Control::Format(editor, format) => {
+                return self.send(
+                    instance,
+                    E::Canvas(wire::RoomCanvasEvent {
+                        selector_id: editor.clone(),
+                        kind: Some(wire::room_canvas_event::Kind::NoteFormat(*format)),
+                    }),
+                );
+            }
             Control::PickDay(day) => V::Moment(day.clone()),
             Control::Text => V::Text(text.to_owned()),
             Control::Option(option) => V::Option(option.clone()),
@@ -681,11 +735,16 @@ impl Phone {
             at = self.open(key, false)?;
         }
         for id in taps {
-            if let Some(next) = self.tap(at.instance, id)?.shown.pop() {
+            if let Some(next) = self.press(&at, id)?.shown.pop() {
                 at = next;
             }
         }
         Ok(at)
+    }
+
+    fn press(&self, at: &Shown, id: &str) -> std::result::Result<Answer, String> {
+        let control = note_key(&at.room, id).unwrap_or(Control::Tap);
+        self.act(at.instance, id, &control, "")
     }
 
     fn command(&self, name: &str, input: Value, key: &str) -> Value {
@@ -760,7 +819,7 @@ fn walk(phone: &Phone, seeds: &[String]) -> Report {
                 .any(|w| verb.contains(w))
         });
         for (id, control, label) in order {
-            if !tried.insert((shape(&here), shape(&id), format!("{control:?}"))) {
+            if !tried.insert((shape(&here), shape(&id), control.name())) {
                 continue;
             }
             let Ok(at) = phone.reach(&seed, &path) else {
@@ -823,14 +882,17 @@ fn walk(phone: &Phone, seeds: &[String]) -> Report {
                 report.add(&here, &format!("inert #{}", shape(&id)), label.clone());
             }
             let Some(next) = answer.shown.into_iter().last() else {
-                if control == Control::Tap && answer.effects.is_empty() {
+                if matches!(control, Control::Tap | Control::Format(..))
+                    && answer.effects.is_empty()
+                {
                     report.add(&here, &format!("dead #{}", shape(&id)), label);
                 }
                 continue;
             };
             let to = next.room.key.clone();
             let mut deeper = path.clone();
-            if control == Control::Tap {
+            let pressed = matches!(control, Control::Tap | Control::Format(..));
+            if pressed {
                 deeper.push(id.clone());
             }
             report.page(&to, &next.room, (&seed, &deeper));
@@ -842,9 +904,9 @@ fn walk(phone: &Phone, seeds: &[String]) -> Report {
             }
             let fresh = controls(&next.room)
                 .iter()
-                .any(|(i, c, _)| !tried.contains(&(shape(&to), shape(i), format!("{c:?}"))));
+                .any(|(i, c, _)| !tried.contains(&(shape(&to), shape(i), c.name())));
             let count = queued.entry(shape(&to)).or_default();
-            if control == Control::Tap
+            if pressed
                 && fresh
                 && deeper.len() <= TAPS_DEEP
                 && *count < PER_SHAPE
@@ -1237,7 +1299,7 @@ fn refused_room(phone: &Phone, seed: &str, path: &[String]) -> std::result::Resu
         }),
         Some(last) => phone.reach(seed, &path[..before]).and_then(|at| {
             phone.faults.read.store(true, Ordering::SeqCst);
-            let answer = phone.tap(at.instance, last)?;
+            let answer = phone.press(&at, last)?;
             Ok(answer.shown.into_iter().last().unwrap_or(at))
         }),
     };
@@ -1495,7 +1557,11 @@ fn refused_saves(phone: &Phone, report: &mut Report, ways: &[(String, Way)]) {
                     format!("#{id}: {:?} with every save refused", line.sentence),
                 );
             }
-            if before > 0 && next.movement == wire::RoomTransition::Pop as i32 {
+            // The link sheet hands its words to the note under it, which then says they are unsaved.
+            let handed_on = note_editor(&next.room).is_some_and(|editor| {
+                editor.body.contains("Zoë") && editor.autosave.as_ref().is_some_and(|a| a.refused)
+            });
+            if before > 0 && next.movement == wire::RoomTransition::Pop as i32 && !handed_on {
                 report.add(
                     key,
                     "save-lost",
@@ -1584,6 +1650,12 @@ fn refused_autosave(phone: &Phone, report: &mut Report, key: &str, way: (&str, &
             }
             phone.faults.save.store(false, Ordering::SeqCst);
             match answer.map(|a| a.shown.into_iter().last()) {
+                // A key that opens a sheet or leaves the words alone has nothing to save.
+                Ok(Some(next))
+                    if matches!(control, Control::Format(..))
+                        && note_editor(&next.room).is_none_or(|now| {
+                            note_editor(&at.room).is_some_and(|was| was.body == now.body)
+                        }) => {}
                 Ok(Some(next)) => {
                     if control == Control::Text && typed(&next.room) == 0 {
                         report.add(

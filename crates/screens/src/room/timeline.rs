@@ -13,7 +13,7 @@ use super::door::Door;
 use super::export;
 use super::frame::room;
 use super::screen::{Build, Event, Input, Nav, Outcome, RoomScreen, Status};
-use super::selector::{Act, Handler};
+use super::selector::{Act, Handler, Sel};
 use super::versions::read_versions;
 use crate::kit::civil;
 use crate::kit::rich_text;
@@ -270,10 +270,34 @@ fn only_numbers_changed(old: &str, new: &str) -> bool {
 
 /// The lines of the old and new text, in runs: the removed and the added lines between two
 /// stretches both versions share.
-fn runs<'a>(old: &'a str, new: &'a str) -> Vec<(Vec<&'a str>, Vec<&'a str>)> {
+type Lines<'a> = Vec<&'a rich_text::Line>;
+
+/// Two bodies compared line by line, each reading its lines in step with what the comparison says.
+fn compared<'a>(
+    old: &'a [rich_text::Line],
+    new: &'a [rich_text::Line],
+) -> Vec<Op<&'a rich_text::Line>> {
+    let (was, is) = (rich_text::source(old), rich_text::source(new));
+    let (mut old, mut new) = (old.iter(), new.iter());
+    text_diff::lines(&was, &is)
+        .into_iter()
+        .filter_map(|op| {
+            Some(match op {
+                Op::Same(_) => {
+                    old.next();
+                    Op::Same(new.next()?)
+                }
+                Op::Removed(_) => Op::Removed(old.next()?),
+                Op::Added(_) => Op::Added(new.next()?),
+            })
+        })
+        .collect()
+}
+
+fn runs<'a>(old: &'a [rich_text::Line], new: &'a [rich_text::Line]) -> Vec<(Lines<'a>, Lines<'a>)> {
     let mut out = Vec::new();
-    let (mut removed, mut added): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
-    for op in text_diff::lines(old, new) {
+    let (mut removed, mut added) = (Lines::new(), Lines::new());
+    for op in compared(old, new) {
         match op {
             Op::Same(_) => {
                 if !removed.is_empty() || !added.is_empty() {
@@ -299,15 +323,7 @@ enum Pairing {
 
 /// Which removed line each added line of a run replaces, if any: a line with the same words
 /// first (a tick, a restyle), then a line that is one line edited.
-fn pair(removed: &[&str], added: &[&str]) -> Vec<Option<(usize, Pairing)>> {
-    let old: Vec<rich_text::Line> = removed
-        .iter()
-        .map(|line| rich_text::parse_one(line))
-        .collect();
-    let new: Vec<rich_text::Line> = added
-        .iter()
-        .map(|line| rich_text::parse_one(line))
-        .collect();
+fn pair(old: &[&rich_text::Line], new: &[&rich_text::Line]) -> Vec<Option<(usize, Pairing)>> {
     let mut taken = vec![false; old.len()];
     let mut out: Vec<Option<(usize, Pairing)>> = (0..new.len()).map(|_| None).collect();
     for (at, line) in new.iter().enumerate() {
@@ -357,11 +373,12 @@ fn note_phrases(newer: &Entry, older: &Entry) -> Vec<String> {
     if !was.is_empty() && !now.is_empty() && was != now {
         phrases.push(fill(&words::history_renamed(EN), &[("title", &quote(was))]));
     }
-    for (removed, added) in runs(&older.body, &newer.body) {
+    let flat = |body: &str| rich_text::flat(&rich_text::parse(body));
+    for (removed, added) in runs(&flat(&older.body), &flat(&newer.body)) {
         let pairs = pair(&removed, &added);
         let mut used = vec![false; removed.len()];
         for (line, paired) in added.iter().zip(&pairs) {
-            let text = rich_text::parse_one(line).words();
+            let text = line.words();
             if text.trim().is_empty() {
                 continue;
             }
@@ -377,7 +394,7 @@ fn note_phrases(newer: &Entry, older: &Entry) -> Vec<String> {
                         }
                         Pairing::Restyled => continue,
                         Pairing::Reworded => {
-                            let before = rich_text::parse_one(removed[*from]).words();
+                            let before = removed[*from].words();
                             if names_a_month(&text) && only_numbers_changed(&before, &text) {
                                 words::history_changed_dates(EN)
                             } else {
@@ -393,7 +410,7 @@ fn note_phrases(newer: &Entry, older: &Entry) -> Vec<String> {
             }
         }
         for (at, line) in removed.iter().enumerate() {
-            let text = rich_text::parse_one(line).words();
+            let text = line.words();
             if !used[at] && !text.trim().is_empty() {
                 phrases.push(fill(
                     &words::history_removed(EN),
@@ -589,28 +606,11 @@ fn legend() -> wire::RoomRichLine {
 
 /// Text as it was written, its links and checks drawn and none of them live.
 pub(super) fn still_text(body: &str) -> wire::RoomBlock {
-    let lines = rich_text::parse(body)
-        .iter()
-        .map(|line| rich_text::still_line(line, plain_spans(line)))
-        .collect();
-    blocks::rich_prose(body, lines)
+    blocks::rich_prose(body, still_lines(body, &rich_text::parse(body)))
 }
 
-fn plain_spans(line: &rich_text::Line) -> Vec<wire::RoomRichSpan> {
-    line.spans
-        .iter()
-        .map(|span| wire::RoomRichSpan {
-            kind: match span.kind {
-                rich_text::SpanKind::Code => wire::RoomRichSpanKind::Code,
-                _ => wire::RoomRichSpanKind::Text,
-            } as i32,
-            text: span.text.clone(),
-            bold: span.bold,
-            italic: span.italic,
-            hue_key: String::new(),
-            selector_id: String::new(),
-        })
-        .collect()
+fn still_lines(body: &str, lines: &[rich_text::Line]) -> Vec<wire::RoomRichLine> {
+    rich_text::wire_lines(&mut Sel::default(), body, lines, &mut rich_text::Still)
 }
 
 fn whole(line: &rich_text::Line, kind: wire::RoomRichSpanKind) -> Option<wire::RoomRichLine> {
@@ -646,82 +646,92 @@ fn marked_lines(entry: &Entry, older: Option<&Entry>) -> Vec<wire::RoomRichLine>
         out.push(rich_text::still_line(&heading, spans));
     }
     let Some(older) = older else {
-        out.extend(
-            rich_text::parse(&entry.body)
-                .iter()
-                .map(|line| rich_text::still_line(line, plain_spans(line))),
-        );
+        out.extend(still_lines(&entry.body, &rich_text::parse(&entry.body)));
         return out;
     };
+    let now = rich_text::parse(&entry.body);
+    let (old, new) = (
+        rich_text::flat(&rich_text::parse(&older.body)),
+        rich_text::flat(&now),
+    );
+    let ops = compared(&old, &new);
     let mut at = 0;
-    let ops = text_diff::lines(&older.body, &entry.body);
     while at < ops.len() {
         if let Op::Same(line) = ops[at] {
-            let line = rich_text::parse_one(line);
-            out.push(rich_text::still_line(&line, plain_spans(&line)));
-            at += 1;
+            let block = now
+                .binary_search_by_key(&line.index, |line| line.index)
+                .ok()
+                .and_then(|found| now.get(found))
+                .filter(|block| block.is_block());
+            let whole = block.and_then(|block| {
+                let from = new.partition_point(|each| each.index < block.index);
+                let count = new[from..].partition_point(|each| each.index == block.index);
+                let mut kept = ops[at..].iter().take(count);
+                (std::ptr::eq(line, &new[from]) && kept.all(|op| matches!(op, Op::Same(_))))
+                    .then_some((block, count))
+            });
+            let (shown, count) = whole.unwrap_or((line, 1));
+            out.extend(still_lines(&entry.body, std::slice::from_ref(shown)));
+            at += count;
             continue;
         }
         let end = ops[at..]
             .iter()
             .position(|op| matches!(op, Op::Same(_)))
             .map_or(ops.len(), |len| at + len);
-        let removed: Vec<&str> = ops[at..end]
-            .iter()
-            .filter(|op| matches!(op, Op::Removed(_)))
-            .map(|op| op.text())
-            .collect();
-        let added: Vec<&str> = ops[at..end]
-            .iter()
-            .filter(|op| matches!(op, Op::Added(_)))
-            .map(|op| op.text())
-            .collect();
-        out.extend(marked_run(&removed, &added));
+        let side = |removed: bool| -> Lines<'_> {
+            ops[at..end]
+                .iter()
+                .filter_map(|op| match op {
+                    Op::Removed(line) if removed => Some(*line),
+                    Op::Added(line) if !removed => Some(*line),
+                    _ => None,
+                })
+                .collect()
+        };
+        out.extend(marked_run(&side(true), &side(false)));
         at = end;
     }
     out
 }
 
-fn marked_run(removed: &[&str], added: &[&str]) -> Vec<wire::RoomRichLine> {
+fn marked_run(removed: &[&rich_text::Line], added: &[&rich_text::Line]) -> Vec<wire::RoomRichLine> {
     use wire::RoomRichSpanKind as Span;
     let pairs = pair(removed, added);
     let mut out = Vec::new();
     let mut next = 0;
-    for (line, paired) in added.iter().zip(&pairs) {
-        let new = rich_text::parse_one(line);
+    for (new, paired) in added.iter().zip(&pairs) {
         match paired {
             Some((from, Pairing::Reworded)) if *from >= next => {
                 for skipped in &removed[next..*from] {
-                    out.extend(whole(&rich_text::parse_one(skipped), Span::Removed));
+                    out.extend(whole(skipped, Span::Removed));
                 }
                 next = from + 1;
-                let old = rich_text::parse_one(removed[*from]);
-                out.push(rich_text::still_line(
-                    &new,
-                    worded(&old.words(), &new.words()),
-                ));
+                let old = removed[*from].words();
+                out.push(rich_text::still_line(new, worded(&old, &new.words())));
             }
             _ => {
                 if new.words().trim().is_empty() {
-                    out.push(rich_text::still_line(&new, Vec::new()));
+                    out.push(rich_text::still_line(new, Vec::new()));
                 } else {
-                    out.extend(whole(&new, Span::Added));
+                    out.extend(whole(new, Span::Added));
                 }
             }
         }
     }
     for line in &removed[next..] {
-        out.extend(whole(&rich_text::parse_one(line), Span::Removed));
+        out.extend(whole(line, Span::Removed));
     }
     out
 }
 
 fn note_text(entry: &Entry) -> String {
     let title = entry.title.trim();
+    let body = rich_text::without_pictures(&entry.body);
     if title.is_empty() {
-        entry.body.clone()
+        body
     } else {
-        format!("{title}\n\n{}", entry.body)
+        format!("{title}\n\n{body}")
     }
 }
 

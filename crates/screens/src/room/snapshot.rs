@@ -1674,6 +1674,25 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 out.line(depth + 1, "byline", &[("", q(&editor.byline))]);
             }
             rich_of(out, depth + 2, &editor.rich);
+            if let Some(caret) = editor.caret {
+                let end = editor.caret_end.unwrap_or(caret);
+                out.line(depth + 1, "caret", &[("", format!("{caret}..{end}"))]);
+            }
+            for part in &editor.parts {
+                let kind = lower(part.kind().as_str_name(), "ROOM_NOTE_PART_KIND_");
+                out.line(
+                    depth + 1,
+                    "part",
+                    &[("", kind), ("", format!("{}..{}", part.start, part.end))],
+                );
+            }
+            for keys in &editor.keys {
+                let place = lower(keys.place().as_str_name(), "ROOM_NOTE_PLACE_");
+                out.line(depth + 1, "keys", &[("", place)]);
+                for key in &keys.keys {
+                    note_key_of(out, depth + 2, key);
+                }
+            }
             if let Some(autosave) = &editor.autosave {
                 autosave_of(out, depth + 1, autosave);
             }
@@ -1835,6 +1854,24 @@ fn choice_of(out: &mut Out, depth: usize, head: &str, choice: &wire::RoomChoice)
     }
 }
 
+fn note_key_of(out: &mut Out, depth: usize, key: &wire::RoomNoteKey) {
+    let action = key.action.clone().unwrap_or_default();
+    out.line(
+        depth,
+        "key",
+        &[
+            ("", q(&action.label)),
+            ("sym", q(&action.symbol())),
+            ("in_row", set(key.in_row)),
+            ("divided", set(key.divided)),
+            ("destructive", set(action.destructive)),
+        ],
+    );
+    for item in &key.menu {
+        note_key_of(out, depth + 1, item);
+    }
+}
+
 fn rich_of(out: &mut Out, depth: usize, lines: &[wire::RoomRichLine]) {
     for line in lines {
         let kind = match line.kind() {
@@ -1844,6 +1881,9 @@ fn rich_of(out: &mut Out, depth: usize, lines: &[wire::RoomRichLine]) {
             wire::RoomRichLineKind::Check => "check",
             wire::RoomRichLineKind::Quote => "quote",
             wire::RoomRichLineKind::Blank => "blank",
+            wire::RoomRichLineKind::Table => "table",
+            wire::RoomRichLineKind::Code => "code_block",
+            wire::RoomRichLineKind::Picture => "picture",
             _ => "para",
         };
         out.line(
@@ -1857,28 +1897,68 @@ fn rich_of(out: &mut Out, depth: usize, lines: &[wire::RoomRichLine]) {
                 ("", sel(&line.toggle_selector_id)),
             ],
         );
-        for span in &line.spans {
-            let kind = match span.kind() {
-                wire::RoomRichSpanKind::Code => "code",
-                wire::RoomRichSpanKind::Link => "link",
-                wire::RoomRichSpanKind::Mention => "mention",
-                wire::RoomRichSpanKind::Missing => "missing",
-                wire::RoomRichSpanKind::Trashed => "trashed",
-                wire::RoomRichSpanKind::Added => "added",
-                wire::RoomRichSpanKind::Removed => "removed",
-                _ => "text",
-            };
+        spans_of(out, depth + 1, &line.spans);
+        for (row, held) in line.table.iter().flat_map(|table| &table.rows).enumerate() {
+            for (column, cell) in held.cells.iter().enumerate() {
+                out.line(
+                    depth + 1,
+                    "cell",
+                    &[("", format!("{row}/{column}")), ("", q(&cell.text))],
+                );
+                spans_of(out, depth + 2, &cell.spans);
+            }
+        }
+        if let Some(code) = &line.code {
             out.line(
                 depth + 1,
-                kind,
-                &[
-                    ("", q(&span.text)),
-                    ("bold", flag(span.bold)),
-                    ("italic", flag(span.italic)),
-                    ("hue", span.hue_key.clone()),
-                    ("", sel(&span.selector_id)),
-                ],
+                "text",
+                &[("label", q(&code.label)), ("", q(&code.text))],
             );
+            if let Some(copy) = &code.copy {
+                action_of(out, depth + 1, "copy", copy);
+            }
+        }
+        if let Some(picture) = &line.picture {
+            out.line(depth + 1, "caption", &[("", q(&picture.caption))]);
+            if let Some(media) = &picture.media {
+                media_of(out, depth + 1, media);
+            }
+            if let Some(menu) = &picture.menu {
+                menu_of(out, depth + 1, menu);
+            }
+        }
+    }
+}
+
+fn spans_of(out: &mut Out, depth: usize, spans: &[wire::RoomRichSpan]) {
+    for span in spans {
+        let kind = match span.kind() {
+            wire::RoomRichSpanKind::Code => "code",
+            wire::RoomRichSpanKind::Link => "link",
+            wire::RoomRichSpanKind::Mention => "mention",
+            wire::RoomRichSpanKind::Missing => "missing",
+            wire::RoomRichSpanKind::Trashed => "trashed",
+            wire::RoomRichSpanKind::Added => "added",
+            wire::RoomRichSpanKind::Removed => "removed",
+            wire::RoomRichSpanKind::Web => "web",
+            _ => "text",
+        };
+        out.line(
+            depth,
+            kind,
+            &[
+                ("", q(&span.text)),
+                ("bold", flag(span.bold)),
+                ("italic", flag(span.italic)),
+                ("strike", set(span.strike)),
+                ("highlight", set(span.highlight)),
+                ("url", set(!span.url.is_empty())),
+                ("hue", span.hue_key.clone()),
+                ("", sel(&span.selector_id)),
+            ],
+        );
+        if let Some(menu) = &span.menu {
+            menu_of(out, depth + 1, menu);
         }
     }
 }

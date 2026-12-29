@@ -168,12 +168,16 @@ fn pinnable(connection: &Connection, target: &[u8]) -> Result<bool> {
 /// A wikilink is `[[` … `]]` on ONE line with something between. Anything else is text: an
 /// unclosed `[[` is skipped rather than swallowing what follows it, and when a second `[[` opens
 /// before the first closes the second is the link. Titles are trimmed; `[[Plan]]` and `[[ plan ]]`
-/// are two occurrences of one title, and both are kept (a text may name a thing twice).
+/// are two occurrences of one title, and both are kept (a text may name a thing twice). Nothing in
+/// a code block is a link. In a table cell the bar before an alias is written `\|`.
 fn parse_wikilink(inner: &str) -> (&str, Option<&str>) {
     let (before_pipe, alias) = inner
         .split_once('|')
         .map_or((inner, None), |(left, right)| {
-            (left, Some(right.trim()).filter(|s| !s.is_empty()))
+            (
+                left.strip_suffix('\\').unwrap_or(left),
+                Some(right.trim()).filter(|s| !s.is_empty()),
+            )
         });
     let target = before_pipe
         .split_once('#')
@@ -185,7 +189,14 @@ fn parse_wikilink(inner: &str) -> (&str, Option<&str>) {
 #[must_use]
 pub fn wikilinks(body: &str) -> Vec<String> {
     let mut titles: Vec<String> = Vec::new();
-    for line in body.lines() {
+    if !body.contains("[[") {
+        return titles;
+    }
+    let code = crate::rich_text::fenced(body);
+    for (index, line) in body.lines().enumerate() {
+        if code.iter().any(|lines| lines.contains(&index)) {
+            continue;
+        }
         let mut rest = line;
         while let Some(open) = rest.find("[[") {
             let after = &rest[open + 2..];
@@ -214,7 +225,12 @@ pub fn wikilinks(body: &str) -> Vec<String> {
 fn unwikilink(body: &str, indices: &HashSet<i64>) -> String {
     let mut index = 0;
     let mut out = String::with_capacity(body.len());
-    for line in body.split_inclusive('\n') {
+    let code = crate::rich_text::fenced(body);
+    for (at, line) in body.split_inclusive('\n').enumerate() {
+        if code.iter().any(|lines| lines.contains(&at)) {
+            out.push_str(line);
+            continue;
+        }
         let mut rest = line;
         loop {
             let Some(open) = rest.find("[[") else {

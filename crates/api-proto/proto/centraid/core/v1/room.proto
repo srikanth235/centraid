@@ -1408,6 +1408,10 @@ enum RoomRichLineKind {
   ROOM_RICH_LINE_KIND_CHECK = 5;
   ROOM_RICH_LINE_KIND_QUOTE = 6;
   ROOM_RICH_LINE_KIND_BLANK = 7;
+  // One line stands for the whole table, code block or picture; the next line's `source_line` skips past it.
+  ROOM_RICH_LINE_KIND_TABLE = 8;
+  ROOM_RICH_LINE_KIND_CODE = 9;
+  ROOM_RICH_LINE_KIND_PICTURE = 10;
 }
 
 enum RoomRichSpanKind {
@@ -1422,6 +1426,8 @@ enum RoomRichSpanKind {
   ROOM_RICH_SPAN_KIND_ADDED = 6;
   ROOM_RICH_SPAN_KIND_REMOVED = 7;
   ROOM_RICH_SPAN_KIND_TRASHED = 8;
+  // A web address: `url` is the whole address and `selector_id` opens it.
+  ROOM_RICH_SPAN_KIND_WEB = 9;
 }
 
 message RoomRichSpan {
@@ -1431,6 +1437,11 @@ message RoomRichSpan {
   bool italic = 4;
   string hue_key = 5;
   string selector_id = 6;
+  bool strike = 7;
+  bool highlight = 8;
+  string url = 9;
+  // Opened by a hold, titled with the whole address (Open, Copy link, Edit link, Remove link).
+  RoomMenu menu = 10;
 }
 
 message RoomRichLine {
@@ -1442,6 +1453,55 @@ message RoomRichLine {
   string toggle_selector_id = 6;
   string a11y_label = 7;
   repeated RoomRichSpan spans = 8;
+  // The first line of the source this was read from.
+  uint32 source_line = 9;
+  RoomRichTable table = 10;
+  RoomRichCode code = 11;
+  RoomRichPicture picture = 12;
+}
+
+enum RoomRichAlign {
+  ROOM_RICH_ALIGN_UNSPECIFIED = 0;
+  ROOM_RICH_ALIGN_START = 1;
+  ROOM_RICH_ALIGN_CENTER = 2;
+  ROOM_RICH_ALIGN_END = 3;
+}
+
+// Every row holds one cell for each of `aligns`, the heading row first.
+message RoomRichTable {
+  repeated RoomRichAlign aligns = 1;
+  repeated RoomRichRow rows = 2;
+}
+
+message RoomRichRow {
+  repeated RoomRichCell cells = 1;
+}
+
+message RoomRichCell {
+  repeated RoomRichSpan spans = 1;
+  // The cell as it is written, with `\|` read as `|`.
+  string text = 2;
+  // Where the written cell stands in the body, in UTF-16 units, its padding left out.
+  uint32 start = 3;
+  uint32 end = 4;
+}
+
+message RoomRichCode {
+  // The language on the fence as the header reads it ("Shell"), or "Code".
+  string label = 1;
+  string text = 2;
+  RoomAction copy = 3;
+  // Where the code between the fences stands in the body, in UTF-16 units.
+  uint32 start = 4;
+  uint32 end = 5;
+}
+
+message RoomRichPicture {
+  // Its tap opens the viewer. No thumb: the file is no longer one of the note's.
+  RoomMedia media = 1;
+  string caption = 2;
+  // Opened by a hold (Share, Change caption, Move up, Move down, Remove from note).
+  RoomMenu menu = 3;
 }
 
 enum RoomMediaKind {
@@ -2111,6 +2171,49 @@ message RoomNoteMentionSuggest {
   string unavailable = 4;
 }
 
+enum RoomNotePartKind {
+  ROOM_NOTE_PART_KIND_UNSPECIFIED = 0;
+  ROOM_NOTE_PART_KIND_TEXT = 1;
+  ROOM_NOTE_PART_KIND_TABLE = 2;
+  ROOM_NOTE_PART_KIND_CODE = 3;
+  ROOM_NOTE_PART_KIND_PICTURE = 4;
+}
+
+message RoomNotePart {
+  RoomNotePartKind kind = 1;
+  // In UTF-16 units of the body, the marks included.
+  uint32 start = 2;
+  uint32 end = 3;
+  RoomRichTable table = 4;
+  RoomRichCode code = 5;
+  RoomRichPicture picture = 6;
+}
+
+enum RoomNotePlace {
+  ROOM_NOTE_PLACE_UNSPECIFIED = 0;
+  ROOM_NOTE_PLACE_TEXT = 1;
+  ROOM_NOTE_PLACE_LIST = 2;
+  ROOM_NOTE_PLACE_TABLE = 3;
+  ROOM_NOTE_PLACE_CODE = 4;
+}
+
+message RoomNoteKeys {
+  RoomNotePlace place = 1;
+  repeated RoomNoteKey keys = 2;
+}
+
+// A key, or an entry in a key's menu. With no icon the key is its word and a chevron.
+message RoomNoteKey {
+  RoomAction action = 1;
+  // Sent with the selection as `RoomNoteFormatted` on a tap. Unspecified on a key that opens `menu`.
+  RoomNoteFormat format = 2;
+  repeated RoomNoteKey menu = 3;
+  // One of the icons in the row at the top of its menu.
+  bool in_row = 4;
+  // The first entry after a divider.
+  bool divided = 5;
+}
+
 message RoomNoteEditor {
   string selector_id = 1;
   string title = 2;
@@ -2142,18 +2245,26 @@ message RoomNoteEditor {
   uint32 missing_end = 18;
   // The note's tags after its title, with the inline field that adds one.
   RoomTags tags = 19;
-  // The keys of the keyboard toolbar (checklist, text style, mention, tag), in order. The shell
-  // draws them in the shared capsule, adds the key that hides the keyboard, and applies each to the
-  // caret itself (`.../checklist`, `.../style`, `.../mention`, `.../tag`).
-  repeated RoomAction toolbar = 20;
+  reserved 20;
+  reserved "toolbar";
   // The notebook and when the note was last edited ("Travel · Edited Wed 4 November"), after the
   // star when `starred`.
   string byline = 21;
   // The newest edit the core has taken. The words above answer that edit and no later one.
   uint64 accepted_seq = 22;
-  // Where the caret starts, in UTF-16 units of `body`: the place the member tapped in the drawn words.
-  // Absent: after the last word.
+  // Where the caret stands in `body`, in UTF-16 units: the place the member tapped in the drawn words, or
+  // where a `RoomNoteFormatted` left it. The shell takes it with the words it came with. Absent: after the
+  // last word on opening, and where it was otherwise.
   optional uint32 caret = 23;
+  // The other end of a selection that starts at `caret`.
+  optional uint32 caret_end = 25;
+  // The body cut where it stops being running text, in order. Each is edited on its own, and the shell
+  // writes an edit back into `body` at the part's place, moving the later parts with it until the core
+  // answers. The line breaks between parts belong to none of them.
+  repeated RoomNotePart parts = 26;
+  // The keys above the keyboard for each place the caret can stand. The shell adds the key that hides
+  // the keyboard.
+  repeated RoomNoteKeys keys = 27;
   // What else is known of the note (its properties, where it came from), under its tags and above its
   // words, scrolling with them.
   repeated RoomBlock details = 24;
@@ -2324,7 +2435,57 @@ message RoomCanvasEvent {
     RoomPhotoScrubbed photo_scrub = 61;
     RoomPhotoRunPicked photo_run = 62;
     RoomProseTapped prose_tap = 63;
+    RoomNoteFormatted note_format = 64;
   }
+}
+
+enum RoomNoteFormat {
+  ROOM_NOTE_FORMAT_UNSPECIFIED = 0;
+  ROOM_NOTE_FORMAT_HEADING = 1;
+  ROOM_NOTE_FORMAT_CHECKLIST = 2;
+  ROOM_NOTE_FORMAT_BULLETS = 3;
+  ROOM_NOTE_FORMAT_NUMBERS = 4;
+  ROOM_NOTE_FORMAT_BOLD = 5;
+  ROOM_NOTE_FORMAT_ITALIC = 6;
+  ROOM_NOTE_FORMAT_STRIKE = 7;
+  ROOM_NOTE_FORMAT_HIGHLIGHT = 8;
+  // Opens the core's own sheet for the link under the caret, or for a new one.
+  ROOM_NOTE_FORMAT_LINK = 9;
+  ROOM_NOTE_FORMAT_MENTION = 10;
+  ROOM_NOTE_FORMAT_TAG = 11;
+  ROOM_NOTE_FORMAT_INDENT = 12;
+  ROOM_NOTE_FORMAT_OUTDENT = 13;
+  // Opens the core's own photo picker and places the photo where the caret stood.
+  ROOM_NOTE_FORMAT_INSERT_PHOTO = 14;
+  ROOM_NOTE_FORMAT_INSERT_TABLE = 15;
+  ROOM_NOTE_FORMAT_INSERT_CODE = 16;
+  ROOM_NOTE_FORMAT_ALIGN_START = 17;
+  ROOM_NOTE_FORMAT_ALIGN_CENTER = 18;
+  ROOM_NOTE_FORMAT_ALIGN_END = 19;
+  ROOM_NOTE_FORMAT_COLUMN_BEFORE = 20;
+  ROOM_NOTE_FORMAT_COLUMN_AFTER = 21;
+  ROOM_NOTE_FORMAT_COLUMN_DELETE = 22;
+  ROOM_NOTE_FORMAT_ROW_ABOVE = 23;
+  ROOM_NOTE_FORMAT_ROW_BELOW = 24;
+  ROOM_NOTE_FORMAT_ROW_DELETE = 25;
+  ROOM_NOTE_FORMAT_TABLE_DELETE = 26;
+  // Return in a table cell: the next cell, a new row after the last, or out of the table from an empty last row.
+  ROOM_NOTE_FORMAT_NEXT_CELL = 27;
+  // Backspace at the start of the words after a table, code block or picture, and in an empty code block.
+  ROOM_NOTE_FORMAT_BACK = 28;
+  // A tap below a body that does not end in words.
+  ROOM_NOTE_FORMAT_WRITE_BELOW = 29;
+}
+
+// A key applied by the core to the words it holds. It counts as an edit: `seq` and `rev` are those of
+// `RoomNoteEdited`, sent after any edit still unsent.
+message RoomNoteFormatted {
+  RoomNoteFormat format = 1;
+  // The selection in the body, in UTF-16 units; both ends alike for a caret.
+  uint32 start = 2;
+  uint32 end = 3;
+  uint64 seq = 4;
+  uint64 rev = 5;
 }
 
 // The member tapped drawn words that open for editing (`RoomProse.edit_selector_id`): the line of `rich`,
