@@ -341,3 +341,46 @@ fn a_newer_backup_is_spoken_of_only_when_another_known_device_is_silent_or_holds
     assert_eq!(Some(silent[0].name.clone()), found(dir.path()).device);
     assert_eq!(silent[0].newer_ms, 0);
 }
+
+#[test]
+fn a_direct_offer_still_warns_about_a_newer_discovered_copy_without_claiming_either() {
+    use centraid_core::{Core, CoreConfig};
+    use centraid_gateway::server::harness::LocalPkarrRelay;
+
+    let old = gateway();
+    let newer = gateway();
+    let relay = LocalPkarrRelay::spawn();
+    let original = tempfile::tempdir().expect("first phone");
+    let first = phone(original.path());
+    pair(&first, &old);
+    note(&first, "First copy");
+    drain(&first, at_home());
+
+    let replacement = tempfile::tempdir().expect("replacement phone");
+    let second = phone_with(replacement.path(), |config| {
+        config.with_pkarr_relays(vec![relay.url.clone()])
+    });
+    pair(&second, &newer);
+    note(&second, "Newer copy");
+    drain(&second, at_home());
+
+    let before = [old.writer(&vault_id()), newer.writer(&vault_id())];
+    let dest = tempfile::tempdir().expect("fresh phone");
+    let blank = Core::open(
+        CoreConfig::new(dest.path().join("custody.db"))
+            .opening_existing()
+            .with_pkarr_relays(vec![relay.url.clone()]),
+    )
+    .expect("empty phone opens");
+    let wire::response::Kind::Restore(offer) = ask(
+        &blank,
+        wire::request::Kind::Restore(restore_request(old.payload(), false)),
+    ) else {
+        panic!("expected a restore offer");
+    };
+    assert_eq!(offer.unproven_newest.len(), 1);
+    let alternatives = &offer.unproven_newest[0].elsewhere;
+    assert_eq!(alternatives.len(), 1);
+    assert!(alternatives[0].newer_ms > 0);
+    assert_eq!([old.writer(&vault_id()), newer.writer(&vault_id())], before);
+}

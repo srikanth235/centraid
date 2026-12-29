@@ -70,6 +70,52 @@ pub fn default_pkarr_client() -> Result<PkarrClient, PkarrError> {
         .map_err(|error| PkarrError::Build(error.to_string()))
 }
 
+/// Use the configured relays exclusively, or fall back to the usual relays when DHT setup stalls.
+///
+/// # Errors
+/// Returns a build error if the configured discovery client cannot be created.
+pub async fn phone_pkarr_client(relays: Option<&[String]>) -> Result<PkarrClient, PkarrError> {
+    if let Some(relays) = relays {
+        let urls: Vec<_> = relays.iter().map(String::as_str).collect();
+        return pkarr_client_with_relays(&urls);
+    }
+
+    // Mainline resolves its bootstrap hosts synchronously. Never hold up a phone or
+    // its runtime's shutdown on the OS resolver. A stalled build owns the sole permit
+    // until it exits, so retries can still use the default HTTPS relays.
+    static BOOTSTRAP: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    if let Some(Ok(client)) = bootstrap(&BOOTSTRAP, default_pkarr_client).await {
+        return Ok(client);
+    }
+    let mut builder = PkarrClient::builder();
+    builder
+        .no_dht()
+        .reqwest_client(embedded_roots_http_client()?);
+    builder
+        .build()
+        .map_err(|error| PkarrError::Build(error.to_string()))
+}
+
+async fn bootstrap<T: Send + 'static>(
+    slots: &'static tokio::sync::Semaphore,
+    build: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let permit = slots.try_acquire().ok()?;
+    let (send, ready) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("centraid-discovery".to_owned())
+        .spawn(move || {
+            let client = build();
+            drop(permit);
+            let _ = send.send(client);
+        })
+        .ok()?;
+    tokio::time::timeout(Duration::from_secs(1), ready)
+        .await
+        .ok()?
+        .ok()
+}
+
 /// The gateway's own Pkarr client, which verifies relays against its machine's trust store.
 ///
 /// # Errors
@@ -492,6 +538,28 @@ mod tests {
     use crate::rules::discovery::DISCOVERY_VERSION;
     use crate::rules::ids::{GatewayId, Secret};
     use crate::rules::payload::PAYLOAD_VERSION;
+
+    #[tokio::test]
+    async fn a_cancelled_discovery_cannot_pile_up_blocked_dns_workers() {
+        static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        let (release, blocked) = std::sync::mpsc::channel();
+        let mut first = Box::pin(bootstrap(&SLOT, move || blocked.recv()));
+        tokio::select! {
+            biased;
+            _ = &mut first => panic!("the resolver is still blocked"),
+            () = std::future::ready(()) => {}
+        }
+        drop(first);
+        let retry = bootstrap(&SLOT, || panic!("a second worker started")).await;
+        assert!(retry.is_none());
+        release.send(()).expect("the resolver is waiting");
+        drop(
+            SLOT.acquire()
+                .await
+                .expect("the worker returned its permit"),
+        );
+        assert_eq!(bootstrap(&SLOT, || 42).await, Some(42));
+    }
 
     #[test]
     fn signed_packet_round_trips_short_code_and_cd2_discovery_slot() {

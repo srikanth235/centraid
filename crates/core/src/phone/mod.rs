@@ -641,8 +641,7 @@ pub(crate) fn publish_discovery_slot_for(
     runtime: &tokio::runtime::Handle,
 ) -> bool {
     use centraid_gateway::client::pkarr::{
-        build_discovery_slot_packet, default_pkarr_client, pkarr_client_with_relays,
-        publish_discovery_slot,
+        build_discovery_slot_packet, phone_pkarr_client, publish_discovery_slot,
     };
     use centraid_gateway::client::{Client, Destination};
     use centraid_gateway::rules::discovery::{DISCOVERY_VERSION, DiscoverySlot};
@@ -669,8 +668,8 @@ pub(crate) fn publish_discovery_slot_for(
         },
     };
     let k_backup = *keyring.backup.k_backup();
-    let relays = plane.pkarr_relays().map(ToOwned::to_owned);
-    let packet = if matches!(relays.as_deref(), Some([])) {
+    let relays = plane.pkarr_relays();
+    let packet = if matches!(relays, Some([])) {
         match build_discovery_slot_packet(&k_backup, &slot) {
             Ok(packet) => Some(packet),
             Err(error) => {
@@ -679,42 +678,28 @@ pub(crate) fn publish_discovery_slot_for(
             }
         }
     } else {
-        let pkarr = match relays.as_deref() {
-            Some(list) => {
-                let refs: Vec<&str> = list.iter().map(String::as_str).collect();
-                pkarr_client_with_relays(&refs)
+        let outcome = runtime.block_on(async {
+            tokio::time::timeout(DISCOVERY_PUBLISH_TIMEOUT, async {
+                let pkarr = phone_pkarr_client(relays).await?;
+                let packet = publish_discovery_slot(&k_backup, &slot, &pkarr).await?;
+                let visible = centraid_gateway::client::pkarr::resolve_discovery_slot(
+                    &k_backup, slot_num, &pkarr,
+                )
+                .await?;
+                Ok::<_, centraid_gateway::client::pkarr::PkarrError>(
+                    visible.filter(|read| read == &slot).map(|_| packet),
+                )
+            })
+            .await
+        });
+        match outcome {
+            Ok(Ok(packet)) => packet,
+            Ok(Err(error)) => {
+                tracing::debug!(%error, slot = slot_num, "Pkarr CD2 slot publish failed");
+                None
             }
-            None => default_pkarr_client(),
-        };
-        match pkarr {
-            Ok(pkarr) => {
-                let outcome = runtime.block_on(async {
-                    tokio::time::timeout(DISCOVERY_PUBLISH_TIMEOUT, async {
-                        let packet = publish_discovery_slot(&k_backup, &slot, &pkarr).await?;
-                        let visible = centraid_gateway::client::pkarr::resolve_discovery_slot(
-                            &k_backup, slot_num, &pkarr,
-                        )
-                        .await?;
-                        Ok::<_, centraid_gateway::client::pkarr::PkarrError>(
-                            visible.filter(|read| read == &slot).map(|_| packet),
-                        )
-                    })
-                    .await
-                });
-                match outcome {
-                    Ok(Ok(packet)) => packet,
-                    Ok(Err(error)) => {
-                        tracing::debug!(%error, slot = slot_num, "Pkarr CD2 slot publish failed");
-                        None
-                    }
-                    Err(_) => {
-                        tracing::debug!(slot = slot_num, "Pkarr CD2 slot publish timed out");
-                        None
-                    }
-                }
-            }
-            Err(error) => {
-                tracing::debug!(%error, slot = slot_num, "Pkarr client creation failed");
+            Err(_) => {
+                tracing::debug!(slot = slot_num, "Pkarr CD2 slot publish timed out");
                 None
             }
         }
