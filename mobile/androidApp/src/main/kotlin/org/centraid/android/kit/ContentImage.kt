@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
@@ -47,6 +48,9 @@ public fun ContentImage(
     edged: Boolean = false,
     maxDimension: Int = 2048,
     revision: Any? = null,
+    /** As wide as its place, and as tall as that makes it. */
+    whole: Boolean = false,
+    waiting: @Composable () -> Unit = {},
 ) {
     val scope = LocalContentImageCacheScope.current
     val resolver = LocalContext.current.contentResolver
@@ -72,8 +76,11 @@ public fun ContentImage(
             image?.let { value = it }
         }
     }
+    if (bitmap.value == null) waiting()
     bitmap.value?.let { image ->
-        val frame = if (edged) {
+        val frame = if (whole) {
+            Modifier.fillMaxWidth().aspectRatio(image.width.toFloat() / image.height)
+        } else if (edged) {
             Modifier
                 .fillMaxSize()
                 .wrapContentSize()

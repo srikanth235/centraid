@@ -60,7 +60,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -87,7 +86,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -114,9 +112,6 @@ import centraid.core.v1.RoomMenu
 import centraid.core.v1.RoomMenuItem
 import centraid.core.v1.RoomProgress
 import centraid.core.v1.RoomProse
-import centraid.core.v1.RoomRichLine
-import centraid.core.v1.RoomRichLineKind
-import centraid.core.v1.RoomRichSpanKind
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSection
 import centraid.core.v1.RoomSectionStyle
@@ -2132,7 +2127,9 @@ internal fun RoomProseBlock(
         return
     }
     if (prose.mark == null && prose.rich.isNotEmpty()) {
-        RoomMarkedLines(prose.rich, modifier, tag, small = prose.small)
+        CompositionLocalProvider(LocalTableBleed provides KitGeometry.GUTTER) {
+            RoomRichText(prose.rich, onTap, modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp).testTag(tag), small = prose.small)
+        }
         return
     }
     prose.mark?.let { mark ->
@@ -2207,7 +2204,7 @@ private fun EditableWords(prose: RoomProse, onTap: (String) -> Unit, onCanvas: (
                     if (at == null) {
                         onTap(selector)
                     } else {
-                        onCanvas(RoomCanvasEvent(selector_id = selector, prose_tap = RoomProseTapped(line = at.line, within = at.within)))
+                        onCanvas(RoomCanvasEvent(selector_id = selector, prose_tap = RoomProseTapped(line = prose.rich.getOrNull(at.line)?.source_line ?: 0, within = at.within)))
                     }
                 }
             }
@@ -2232,63 +2229,6 @@ private fun EditableWords(prose: RoomProse, onTap: (String) -> Unit, onCanvas: (
                 onTextLayout = { places.laidOut(0, it) },
                 modifier = Modifier.fillMaxWidth().onGloballyPositioned { places.placed(0, it) },
             )
-        }
-    }
-}
-
-@Composable
-private fun RoomMarkedLines(lines: List<RoomRichLine>, modifier: Modifier = Modifier, tag: String = "block-prose", small: Boolean = false) {
-    val addedInk = StateColor.Green.text
-    val addedWash = StateColor.Green.tint
-    val removedInk = Surface.meta
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
-            .testTag(tag),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        lines.forEach { line ->
-            if (line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_BLANK) {
-                Spacer(Modifier.height(6.dp))
-                return@forEach
-            }
-            val lead = when (line.kind) {
-                RoomRichLineKind.ROOM_RICH_LINE_KIND_BULLET -> "• "
-                RoomRichLineKind.ROOM_RICH_LINE_KIND_NUMBERED -> "${line.marker} "
-                else -> ""
-            }
-            val heading = line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_HEADING
-            val text = buildAnnotatedString {
-                append(lead)
-                line.spans.forEach { span ->
-                    val style = when (span.kind) {
-                        RoomRichSpanKind.ROOM_RICH_SPAN_KIND_ADDED -> SpanStyle(color = addedInk, background = addedWash)
-                        RoomRichSpanKind.ROOM_RICH_SPAN_KIND_REMOVED -> SpanStyle(color = removedInk, textDecoration = TextDecoration.LineThrough)
-                        RoomRichSpanKind.ROOM_RICH_SPAN_KIND_CODE -> SpanStyle(fontFamily = FontFamily.Monospace)
-                        else -> SpanStyle(fontWeight = if (span.bold || heading) FontWeight.SemiBold else null)
-                    }
-                    withStyle(style) { append(span.text) }
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(start = (line.depth * 20).dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_CHECK) {
-                    Box(
-                        Modifier.padding(top = 3.dp).size(20.dp).clip(CircleShape)
-                            .then(if (line.done) Modifier.background(appAccent().fill) else Modifier.border(1.5.dp, Surface.border, CircleShape))
-                            .clearAndSetSemantics { },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (line.done) CentraidIcon("Check", tint = appAccent().onFill, size = 12.dp)
-                    }
-                }
-                Text(
-                    text = text,
-                    style = kitTextStyle(if (small) KitType.Meta else KitType.Row),
-                    color = if (small) Surface.meta else Surface.ink,
-                    modifier = Modifier.weight(1f),
-                )
-            }
         }
     }
 }

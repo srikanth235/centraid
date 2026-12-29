@@ -1,6 +1,8 @@
 package org.centraid.android.kit
 
 import android.graphics.drawable.ColorDrawable
+import android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupProperties
 import org.centraid.design.CentraidScale
 
 /** The menu row's height: the 44 of the boards inside Android's 48 dp hit area. */
@@ -54,7 +57,7 @@ internal val KIT_MENU_WORDS = 16.dp + KIT_MENU_LEAD + LEAD_GAP
  * THE KIT MENU (`FilterMenu.dc.html`, behaviour.md): every Android menu (the funnel, "…", a row's
  * long-press) on the card radius and the card's soft surface with a hairline and a low shadow, rather than
  * Material's near-square, hard-shadowed menu. It opens under its anchor, so it never covers the title,
- * and it dims the page behind it as the boards do ([MenuScrim]).
+ * and it dims the page behind it as the boards do ([MenuScrim]). One opened [overKeyboard] leaves the keyboard up.
  */
 @Composable
 internal fun KitMenu(
@@ -62,6 +65,7 @@ internal fun KitMenu(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     containerColor: Color = Surface.card,
+    overKeyboard: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (expanded) MenuScrim()
@@ -70,6 +74,7 @@ internal fun KitMenu(
         onDismissRequest = onDismissRequest,
         modifier = modifier.widthIn(min = 200.dp, max = 280.dp),
         offset = DpOffset(0.dp, 6.dp),
+        properties = PopupProperties(if (overKeyboard) FLAG_LAYOUT_NO_LIMITS or FLAG_ALT_FOCUSABLE_IM else FLAG_LAYOUT_NO_LIMITS),
         shape = RoundedCornerShape(CentraidScale.cardRadius.dp),
         containerColor = containerColor,
         tonalElevation = 0.dp,
@@ -166,6 +171,7 @@ internal fun KitMenuAction(
     enabled: Boolean = true,
     opens: Boolean = false,
     check: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val ink = when {
         !enabled -> Surface.meta
@@ -180,7 +186,7 @@ internal fun KitMenuAction(
             }
         },
         leadingIcon = check ?: if (icon.isEmpty()) null else ({ CentraidIcon(icon, tint = ink, size = KIT_MENU_LEAD) }),
-        trailingIcon = if (opens) ({ CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) }) else null,
+        trailingIcon = if (opens) ({ CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) }) else trailing,
         enabled = enabled,
         onClick = onClick,
         modifier = modifier,

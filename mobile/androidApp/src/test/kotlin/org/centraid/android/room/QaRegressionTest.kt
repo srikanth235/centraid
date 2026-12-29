@@ -247,7 +247,7 @@ class QaRegressionTest {
         val lines = listOf("Pack a hat", "Lemons", "Book the ferry")
         val editor = RoomNoteEditor(
             selector_id = "editor", title = "Trip", body = "Pack a hat\n- **Lemons**\nBook the ferry",
-            rich = lines.map { RoomRichLine(spans = listOf(RoomRichSpan(text = it))) },
+            rich = lines.mapIndexed { line, text -> RoomRichLine(source_line = line, spans = listOf(RoomRichSpan(text = text))) },
         )
         rule.setContent {
             CentraidTheme(dark = false) { NoteEditorCanvas(editor, {}, {}, { it.note_edit?.let { edit -> edits.add(edit.body) } }) }

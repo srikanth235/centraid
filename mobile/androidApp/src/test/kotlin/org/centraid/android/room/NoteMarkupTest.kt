@@ -7,10 +7,10 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomNoteEditor
+import centraid.core.v1.RoomNoteFormat
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,45 +65,23 @@ class NoteMarkupTest {
     }
 
     @Test
-    fun toolbarEditsKeepTheSharedUtf16SelectionAndEmitTheSource() {
-        val cases = fixture.getJSONArray("edits")
-        val covered = mutableSetOf<MarkdownFormatAction>()
-        for (index in 0 until cases.length()) {
-            val row = cases.getJSONObject(index)
-            val name = row.getString("name")
-            val key = row.getString("action")
-            val action = MarkdownFormatAction.entries.single { it.key == if (key == "wikilink") "wiki" else key }
-            covered += action
-            val before = row.getString("before")
-            val input = TextFieldValue(before, TextRange(row.getInt("start"), row.getInt("end")))
-            val output = applyMarkdownAction(input, action)
-            val start = row.getInt("newStart")
-            assertEquals(name, row.getString("after"), output.text)
-            assertEquals(name, TextRange(start, row.getInt("newEnd")), output.selection)
-            val trigger = if (row.has("trigger")) DetectedNoteTrigger(row.getString("trigger"), "") else null
-            assertEquals(name, trigger, detectNoteTrigger(output.text, output.selection.min))
-
-            val edit = NoteEditorState(RoomNoteEditor(body = before, accepted_seq = 7L)).onEdit("", output)
-            if (before == output.text) {
-                assertNull(name, edit)
-            } else {
-                assertEquals(name, row.getString("after"), edit?.body)
-                assertEquals(name, start, edit?.caret)
-                assertEquals(name, 8L, edit?.seq)
-            }
-        }
-        assertEquals(MarkdownFormatAction.entries.toSet(), covered)
-    }
-
-    @Test
     fun theStyleMenuTicksWhatTheSelectionStandsIn() {
+        val names = mapOf(
+            "heading" to RoomNoteFormat.ROOM_NOTE_FORMAT_HEADING,
+            "checklist" to RoomNoteFormat.ROOM_NOTE_FORMAT_CHECKLIST,
+            "bullet" to RoomNoteFormat.ROOM_NOTE_FORMAT_BULLETS,
+            "number" to RoomNoteFormat.ROOM_NOTE_FORMAT_NUMBERS,
+            "bold" to RoomNoteFormat.ROOM_NOTE_FORMAT_BOLD,
+            "italic" to RoomNoteFormat.ROOM_NOTE_FORMAT_ITALIC,
+        )
         val cases = fixture.getJSONArray("styles")
         assertTrue(cases.length() > 0)
         for (index in 0 until cases.length()) {
             val row = cases.getJSONObject(index)
-            val on = markdownStyles(TextFieldValue(row.getString("body"), TextRange(row.getInt("start"), row.getInt("end"))))
-            val expected = row.getJSONArray("on").let { names -> List(names.length()) { names.getString(it) } }
-            assertEquals(row.toString(), expected.toSet(), on.map { if (it == MarkdownFormatAction.WIKI_LINK) "wikilink" else it.key }.toSet())
+            val page = NotePage(RoomNoteEditor(body = row.getString("body")))
+            val standing = NoteStanding(page, NoteSpot(0), TextRange(row.getInt("start"), row.getInt("end")))
+            val expected = row.getJSONArray("on").let { on -> List(on.length()) { on.getString(it) } }
+            assertEquals(row.toString(), expected.mapNotNull(names::get).toSet(), standing.inForce)
         }
     }
 
@@ -252,5 +230,35 @@ class NoteMarkupTest {
     fun aPastedLineBreakInATitleIsASpace() {
         val pasted = noteTitle(TextFieldValue("Trip\r\nto Lisbon", TextRange(6)))
         assertEquals(TextFieldValue("Trip to Lisbon", TextRange(5)), pasted)
+    }
+
+    @Test
+    fun strikeHighlightAndWebLinksHideTheirMarksUntilTheCaretIsInside() {
+        val raw = "~~old~~ ==new== [times](https://cp.pt/a) www.cp.pt."
+        assertEquals("old new times www.cp.pt.", NoteMarkup(raw).shown)
+        assertEquals("old new times$NOTE_LINK_SLOT www.cp.pt$NOTE_LINK_SLOT.", NoteMarkup(raw, arrows = true).shown)
+        assertEquals("~~old~~ new times www.cp.pt.", NoteMarkup(raw, 3..3).shown)
+        val link = raw.indexOf("times")
+        assertEquals("old new [times](https://cp.pt/a) www.cp.pt$NOTE_LINK_SLOT.", NoteMarkup(raw, link..link, arrows = true).shown)
+        val markup = NoteMarkup(raw, arrows = true)
+        assertEquals("the caret stays before the arrow", markup.shown.indexOf(NOTE_LINK_SLOT), markup.originalToTransformed(raw.indexOf("](")))
+        (0..markup.shown.length).forEach { assertTrue(markup.transformedToOriginal(it) in 0..raw.length) }
+    }
+
+    @Test
+    fun onlyWebMailAndPhoneAddressesAreLinks() {
+        val links = listOf(
+            "[a](javascript:x)" to 0, "[a](file:///etc)" to 0, "[a](https://)" to 0, "[a](x.org)" to 0,
+            "[a](mailto:a@x.org)" to 1, "[a](tel:112)" to 1, "https://x.org" to 1, "www.x" to 0, "`www.x.org`" to 0,
+        )
+        links.forEach { (raw, count) -> assertEquals(raw, count, NoteMarkup(raw).links.size) }
+    }
+
+    @Test
+    fun anIndentedChecklistLineKeepsItsBoxAndItsDepth() {
+        val markup = NoteMarkup("- [ ] Bags\n  - [x] Rain jacket")
+        assertEquals("${NOTE_CHECK_SLOT}Bags\n${NOTE_CHECK_SLOT}Rain jacket", markup.shown)
+        assertEquals(listOf(0, 1), markup.checks.map { it.depth })
+        assertEquals("- [ ] Bags\n  ".length, markup.checks[1].from)
     }
 }
