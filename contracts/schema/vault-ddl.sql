@@ -161,6 +161,9 @@ CREATE INDEX event_long            ON event(starts, id) WHERE long = 1;
 -- index field_code_items on locker_item_field
 CREATE INDEX field_code_items ON locker_item_field(kind, item_id) WHERE kind = 'otp';
 
+-- index goal_entry_by_day on goal_entry
+CREATE INDEX goal_entry_by_day ON goal_entry(goal_id, day, entry_id);
+
 -- index grouping_by_color on grouping
 CREATE INDEX grouping_by_color ON grouping(color) WHERE color IS NOT NULL;
 
@@ -727,6 +730,26 @@ CREATE TABLE event_guest (
   FOREIGN KEY (status, status_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   CHECK (address IS NOT NULL OR person_id IS NOT NULL)
 ) STRICT;
+
+-- table goal on goal
+CREATE TABLE goal (
+  id             BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind           TEXT GENERATED ALWAYS AS ('goal') VIRTUAL,
+  target_minor   INTEGER NOT NULL CHECK (target_minor > 0),
+  by_day         TEXT CHECK (date(by_day) IS by_day),
+  starting_minor INTEGER NOT NULL CHECK (starting_minor >= 0),
+  monthly_minor  INTEGER CHECK (monthly_minor > 0),
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+
+-- table goal_entry on goal_entry
+CREATE TABLE goal_entry (
+  goal_id       BLOB NOT NULL REFERENCES goal(id) ON DELETE CASCADE,
+  entry_id      BLOB NOT NULL CHECK (length(entry_id) = 16),
+  day           TEXT NOT NULL CHECK (date(day) IS day),
+  amount_minor  INTEGER NOT NULL CHECK (amount_minor <> 0),
+  PRIMARY KEY (goal_id, entry_id)
+) STRICT, WITHOUT ROWID;
 
 -- table grouping on grouping
 CREATE TABLE grouping (

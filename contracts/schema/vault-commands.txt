@@ -55,6 +55,9 @@ follow.reminders
 follow.statement
 follow.stop
 follow.take_stated
+goal.add
+goal.edit
+goal.record
 health.export_csv
 health.import_apple_xml
 history.keep_version

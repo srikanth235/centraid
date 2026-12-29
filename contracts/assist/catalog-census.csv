@@ -1,4 +1,7 @@
 action,kind,verb,qualifier,command,target,here,inverse,confirm,chat
+goal.add,goal,add,,goal.add,one,,pair:entity.trash,none,handoff:open
+goal.edit,goal,edit,,goal.edit,one,,pair:goal.edit,none,handoff:open
+goal.record,goal,record,,goal.record,one,,pair:goal.record,none,handoff:open
 account.add,account,add,,account.add,one,,pair:entity.trash,none,direct:create
 account.edit,account,edit,,account.edit,one,,pair:account.edit,none,direct:edit
 account.edit/currency,account,edit,currency,account.edit,one,,pair:account.edit/currency,outlined,handoff:destructive
