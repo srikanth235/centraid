@@ -58,6 +58,7 @@ pub mod reminders;
 pub mod reminders_smart;
 mod reminders_staged;
 pub(crate) mod reminders_view;
+mod repeat_sheet;
 pub mod rooms;
 pub mod said;
 pub(crate) mod schedule_words;
