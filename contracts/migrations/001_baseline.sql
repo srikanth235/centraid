@@ -1294,7 +1294,7 @@ CREATE TABLE goal_entry (
   day           TEXT NOT NULL CHECK (date(day) IS day),
   amount_minor  INTEGER NOT NULL CHECK (amount_minor <> 0),
   PRIMARY KEY (goal_id, entry_id)
-) STRICT, WITHOUT ROWID;
+) STRICT;
 CREATE INDEX goal_entry_by_day ON goal_entry(goal_id, day, entry_id);
 
 -- A line is `entered` from a 'statement' or by 'hand'; its source never changes, except a hand line confirmed as

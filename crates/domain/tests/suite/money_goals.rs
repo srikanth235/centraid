@@ -61,10 +61,9 @@ fn holds_more_than_the_balance_and_keeps_goals_separate_from_payments() {
     assert_eq!(row.monthly_needed_minor("2026-11-10"), Some(9376));
     assert_eq!(row.monthly_needed_minor("2027-03-10"), Some(37501));
     assert_eq!(
-        reader
-            .connection()
-            .query_row("SELECT COUNT(*) FROM txn", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
+        w.vault
+            .read(|db| Ok(db.query_row("SELECT COUNT(*) FROM txn", [], |r| r.get::<_, i64>(0))?))
+            .expect("transaction count"),
         0
     );
     data["account_id"] = json!(other);
