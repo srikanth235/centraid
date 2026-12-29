@@ -313,6 +313,8 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
             | ("measurement", "person_id" | "origin_id")
             | ("note_asset", "id" | "note_id")
             | ("photo", "id" | "edited_from" | "place_id")
+            | ("goal", "id")
+            | ("goal_entry", "entry_id" | "goal_id")
             | ("txn", "id" | "account_id")
             | ("transfer", "outflow_id" | "inflow_id")
             | ("txn_split", "txn_id" | "category_id")

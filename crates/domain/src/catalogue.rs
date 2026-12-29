@@ -8,6 +8,55 @@ use crate::action::{ActionDecl, Handoff, Scope, Ty, act, mint, mint_req, opt, re
 
 pub const ACTIONS: &[ActionDecl] = &[
     act(
+        "goal",
+        "add",
+        "goal.add",
+        &[
+            req("account_id", Ty::Text),
+            opt("by_day", Ty::NullableText),
+            req("currency", Ty::Text),
+            mint_req("id"),
+            opt("monthly_minor", Ty::Int),
+            req("starting_minor", Ty::Int),
+            req("target_minor", Ty::Int),
+            req("title", Ty::Text),
+        ],
+    )
+    .pair("entity.trash")
+    .hand(Handoff::Open),
+    act(
+        "goal",
+        "edit",
+        "goal.edit",
+        &[
+            req("account_id", Ty::Text),
+            opt("by_day", Ty::NullableText),
+            req("currency", Ty::Text),
+            opt("expected_rev", Ty::Int),
+            req("id", Ty::Text),
+            opt("monthly_minor", Ty::Int),
+            req("starting_minor", Ty::Int),
+            req("target_minor", Ty::Int),
+            req("title", Ty::Text),
+        ],
+    )
+    .pair("goal.edit")
+    .hand(Handoff::Open),
+    act(
+        "goal",
+        "record",
+        "goal.record",
+        &[
+            req("amount_minor", Ty::Int),
+            req("day", Ty::Text),
+            req("entry_id", Ty::Text),
+            opt("expected_rev", Ty::Int),
+            req("id", Ty::Text),
+        ],
+    )
+    .pair("goal.record")
+    .hand(Handoff::Open),
+    act(
         "account",
         "add",
         "account.add",

@@ -8,6 +8,7 @@ use crate::read::{
 
 use super::{Held, Titled, Trashed, id, instant, opt_id, opt_instant, trash};
 
+pub mod goals;
 pub mod report;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2099,7 +2100,7 @@ macro_rules! protected_account {
 pub(crate) use protected_account;
 
 pub const TRASH: Read<Trashed> =
-    trash!(@read "money.trash", "'account', 'txn'", "t.title", protected_account!(), "txn");
+    trash!(@read "money.trash", "'account', 'txn', 'goal'", "t.title", protected_account!(), "txn");
 
 pub const PROTECTED_ACCOUNTS: Read<Count> = read(
     ReadDecl {
@@ -2173,10 +2174,23 @@ pub const READS: &[ReadDecl] = &[
     MENTIONED_IN.decl,
     REVISIONS_COUNT.decl,
     ENTITY_REF.decl,
+    goals::GOALS.decl,
+    goals::ENTRIES.decl,
+    goals::HELD.decl,
     TRASH.decl,
 ];
 
 pub const KINDS: &[KindDecl] = &[
+    KindDecl::new(
+        "goal",
+        "money",
+        "goal",
+        "goals",
+        Trash::Listed("money.trash"),
+    )
+    .sits_in(&["account"])
+    .exports(Export::Within("txn"))
+    .shares(Share::Never("a savings goal stays on the phone")),
     KindDecl::new(
         "account",
         "money",
@@ -2184,7 +2198,10 @@ pub const KINDS: &[KindDecl] = &[
         "accounts",
         Trash::Listed("money.trash"),
     )
-    .holds(&["txn"], &["money.account_lines"])
+    .holds(
+        &["txn", "goal"],
+        &["money.account_lines", "entity.held_counts"],
+    )
     .footers(&[Footer::Linked, Footer::MentionedIn])
     .exports(Export::Within("txn"))
     .shares(Share::Never("an account's balances stay on the phone")),

@@ -63,6 +63,10 @@ fn make(world: &World, kind: &str) -> Option<String> {
             }),
         ),
         "place" => world.made("place.add", json!({ "title": "Charter place" })),
+        "goal" => {
+            let account = world.made("account.add", json!({ "title":"Savings","type":"checking","currency":"USD"}));
+            world.made("goal.add",json!({"id":world.vault.ids().next(),"account_id":account,"title":"Trip","target_minor":50000,"currency":"USD","starting_minor":0}))
+        }
         "account" => world.made(
             "account.add",
             json!({ "title": "Charter account", "type": "checking", "currency": "USD" }),

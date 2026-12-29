@@ -433,6 +433,21 @@ pub(crate) fn home_refusal(
             parent.kind.noun()
         )));
     }
+    if kind == Kind::Goal
+        && let Some(id) = id
+    {
+        let same_currency: bool = connection.query_row(
+            "SELECT a.currency = b.currency FROM entity e JOIN account a ON a.id=e.parent_id
+             JOIN account b ON b.id=?2 WHERE e.id=?1",
+            rusqlite::params![crate::id::parse_id_bytes(id)?, parent_bytes],
+            |row| row.get(0),
+        )?;
+        if !same_currency {
+            return Ok(Some(
+                "Choose an account in the same currency as the goal.".to_owned(),
+            ));
+        }
+    }
     let shallow = |kind: &str, home: &str| -> Result<bool> {
         Ok(connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM home_shape WHERE kind = ?1 AND home_kind = ?2 AND shallow = 1)",

@@ -422,6 +422,52 @@ fn stream_accounts<W: Write>(
     Ok(())
 }
 
+fn stream_goals<W: Write>(
+    db: &Connection,
+    account: Option<[u8; 16]>,
+    trashed: bool,
+    writer: &mut W,
+) -> Result<()> {
+    use crate::id::get_id;
+    use serde_json::json;
+    write_array_start(writer, "goals")?;
+    let mut first = true;
+    let mut stmt=db.prepare_cached(
+        "SELECT g.id, e.title, e.parent_id, a.currency, g.target_minor, g.by_day, g.starting_minor, g.monthly_minor, e.deleted_at
+          FROM goal g JOIN entity e ON e.id=g.id JOIN account a ON a.id=e.parent_id
+          WHERE (?1 IS NULL OR e.parent_id=?1) AND (?2 OR e.deleted_at IS NULL) ORDER BY g.id")?;
+    let mut rows = stmt.query(rusqlite::params![account, trashed])?;
+    while let Some(row) = rows.next()? {
+        let mut item = json!({"id":get_id(row,0)?,"title":row.get::<_,String>(1)?,"account_id":get_id(row,2)?,
+            "currency":row.get::<_,String>(3)?,"target_minor":row.get::<_,i64>(4)?,"by_day":row.get::<_,Option<String>>(5)?,
+            "starting_minor":row.get::<_,i64>(6)?});
+        if let Some(amount) = row.get::<_, Option<i64>>(7)? {
+            item["monthly_minor"] = json!(amount);
+        }
+        if let Some(at) = row.get::<_, Option<i64>>(8)? {
+            item["deleted_at"] = json!(at);
+        }
+        write_array_item(writer, &mut first, &item)?;
+    }
+    writer.write_all(b"]")?;
+    write_array_start(writer, "goal_entries")?;
+    let mut first = true;
+    let mut stmt=db.prepare_cached(
+        "SELECT x.goal_id,x.entry_id,x.day,x.amount_minor FROM goal_entry x JOIN entity e ON e.id=x.goal_id
+         WHERE (?1 IS NULL OR e.parent_id=?1) AND (?2 OR e.deleted_at IS NULL) ORDER BY x.goal_id,x.day,x.entry_id")?;
+    let mut rows = stmt.query(rusqlite::params![account, trashed])?;
+    while let Some(row) = rows.next()? {
+        write_array_item(
+            writer,
+            &mut first,
+            &json!({"id":get_id(row,0)?,"entry_id":get_id(row,1)?,
+            "day":row.get::<_,String>(2)?,"amount_minor":row.get::<_,i64>(3)?}),
+        )?;
+    }
+    writer.write_all(b"]")?;
+    Ok(())
+}
+
 fn stream_categories<W: Write>(
     connection: &Connection,
     include_trashed: bool,
@@ -717,6 +763,7 @@ fn write_ledger_json<W: Write>(
     writer.write_all(br#","vault_currency":"#)?;
     write_json_value(writer, &vault_currency)?;
 
+    stream_goals(connection, account_bytes, include_trashed, writer)?;
     stream_accounts(connection, account_bytes, include_trashed, writer)?;
     stream_categories(connection, include_trashed, writer)?;
     stream_budgets(connection, include_trashed, writer)?;

@@ -76,6 +76,7 @@ pub mod locker;
 pub mod locker_portable;
 pub mod measurement;
 pub mod mention;
+pub mod goal;
 pub mod money;
 pub mod note;
 pub mod note_portable;
@@ -552,6 +553,7 @@ impl Registry {
             history::definitions,
             measurement::definitions,
             locker::definitions,
+            goal::definitions,
             money::definitions,
             note::definitions,
             mention::definitions,

@@ -334,7 +334,27 @@ fn pre_account(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 
 /// The tables that keep a figure in an account's currency, each with the filter that reaches the
 /// account's rows. `original_*` (another currency) and a budget (per category) are not among them.
-const FIGURES: [(&str, &str, &str); 6] = [
+const FIGURES: [(&str, &str, &str); 10] = [
+    (
+        "goal",
+        "target_minor",
+        "id IN (SELECT id FROM entity WHERE parent_id=?1)",
+    ),
+    (
+        "goal",
+        "starting_minor",
+        "id IN (SELECT id FROM entity WHERE parent_id=?1)",
+    ),
+    (
+        "goal",
+        "monthly_minor",
+        "id IN (SELECT id FROM entity WHERE parent_id=?1)",
+    ),
+    (
+        "goal_entry",
+        "amount_minor",
+        "goal_id IN (SELECT id FROM entity WHERE parent_id=?1)",
+    ),
     ("account", "opening_minor", "id = ?1"),
     ("txn", "amount_minor", "account_id = ?1"),
     (

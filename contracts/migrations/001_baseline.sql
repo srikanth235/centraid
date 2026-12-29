@@ -1278,6 +1278,25 @@ CREATE TABLE account (
 CREATE INDEX account_by_type ON account(type, id);
 CREATE UNIQUE INDEX account_by_currency ON account(currency, id);
 
+CREATE TABLE goal (
+  id             BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind           TEXT GENERATED ALWAYS AS ('goal') VIRTUAL,
+  target_minor   INTEGER NOT NULL CHECK (target_minor > 0),
+  by_day         TEXT CHECK (date(by_day) IS by_day),
+  starting_minor INTEGER NOT NULL CHECK (starting_minor >= 0),
+  monthly_minor  INTEGER CHECK (monthly_minor > 0),
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE goal_entry (
+  goal_id       BLOB NOT NULL REFERENCES goal(id) ON DELETE CASCADE,
+  entry_id      BLOB NOT NULL CHECK (length(entry_id) = 16),
+  day           TEXT NOT NULL CHECK (date(day) IS day),
+  amount_minor  INTEGER NOT NULL CHECK (amount_minor <> 0),
+  PRIMARY KEY (goal_id, entry_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX goal_entry_by_day ON goal_entry(goal_id, day, entry_id);
+
 -- A line is `entered` from a 'statement' or by 'hand'; its source never changes, except a hand line confirmed as
 -- a statement line. Any field of either may be edited; a followed statement keeps the member's edit and shows
 -- the statement's figure. A foreign-currency purchase keeps what was charged in `original_*`. The line's
@@ -1677,13 +1696,14 @@ CREATE TABLE locker_key (
 INSERT INTO entity_kind (code, linkable, may_be_top, may_be_named, may_be_unnamed) VALUES
   ('person',1,1,1,0), ('place',1,1,1,0), ('event',1,0,1,1), ('task',1,1,1,0), ('workout',1,1,1,1),
   ('touch',1,1,1,1), ('reading',0,1,0,1), ('note',1,1,1,1), ('document',1,1,1,0), ('photo',1,1,1,1),
-  ('account',1,1,1,1), ('txn',1,1,1,1), ('thread',0,1,1,0), ('locker_item',1,1,1,1),
+  ('account',1,1,1,1), ('goal',0,0,1,0), ('txn',1,1,1,1), ('thread',0,1,1,0), ('locker_item',1,1,1,1),
   ('tag',0,1,1,1), ('category',0,1,1,1), ('workout_kind',0,1,1,1), ('touch_kind',0,1,1,1), ('relation',0,1,1,1),
   ('notebook',0,1,1,1), ('folder',0,1,1,0), ('album',0,1,1,0), ('list',0,1,1,1), ('task_list',0,1,1,1),
   ('calendar',0,1,1,1);
 
 -- Where each kind may sit. A concept's parent is of its own kind.
 INSERT INTO home_shape (kind, home_kind, shallow) VALUES
+  ('goal', 'account', 0),
   ('photo', 'txn', 0),
   ('photo', 'event', 0),
   ('photo', 'workout', 0),

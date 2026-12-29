@@ -228,6 +228,12 @@ pub fn host_row(
                 [key],
             )?;
         }
+        Kind::Goal => {
+            db.execute(
+                "INSERT INTO goal(id,target_minor,starting_minor) VALUES (?1,1000,0)",
+                [key],
+            )?;
+        }
         Kind::Reading => {
             db.execute("INSERT INTO reading(id,person_id,metric,at,value) SELECT ?, self_id,'weight_kg',1,1 FROM vault", [key])?;
         }

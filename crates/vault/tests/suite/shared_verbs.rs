@@ -161,6 +161,7 @@ impl World {
             Kind::Touch => {
                 "INSERT INTO activity (kind, id, type_id, starts) VALUES ('touch', ?1, (SELECT id FROM entity WHERE kind = 'touch_kind' LIMIT 1), 0)"
             }
+            Kind::Goal => "INSERT INTO goal(id,target_minor,starting_minor) VALUES (?1,1000,0)",
             Kind::Reading => {
                 "INSERT INTO reading (id, person_id, metric, at, value) VALUES (?1, (SELECT self_id FROM vault WHERE id = 1), 'weight_kg', 0, 60)"
             }

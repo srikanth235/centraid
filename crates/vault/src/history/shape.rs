@@ -71,6 +71,14 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
     ("note", Role::Host),
     ("document", Role::Host),
     ("photo", Role::Host),
+    ("goal", Role::Host),
+    (
+        "goal_entry",
+        Role::Child {
+            hosts: &["goal"],
+            via: "goal_id",
+        },
+    ),
     ("account", Role::Host),
     ("txn", Role::Host),
     ("thread", Role::Host),

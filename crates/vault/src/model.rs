@@ -129,8 +129,8 @@ const fn const_str_eq(a: &str, b: &str) -> bool {
     true
 }
 
-const fn collect_host_tables() -> [&'static str; 14] {
-    let mut out = [""; 14];
+const fn collect_host_tables() -> [&'static str; 15] {
+    let mut out = [""; 15];
     let mut write = 0;
     let mut i = 0;
     while i < KIND_SPECS.len() {
@@ -150,12 +150,12 @@ const fn collect_host_tables() -> [&'static str; 14] {
         }
         i += 1;
     }
-    assert!(write == 14, "distinct host table count mismatch");
+    assert!(write == 15, "distinct host table count mismatch");
     out
 }
 
-/// The 14 distinct host tables across [`KIND_SPECS`], matching `history::shape::TABLES`'s `Role::Host` entries.
-pub const HOST_TABLES: [&str; 14] = collect_host_tables();
+/// The 15 distinct host tables across [`KIND_SPECS`], matching `history::shape::TABLES`'s `Role::Host` entries.
+pub const HOST_TABLES: [&str; 15] = collect_host_tables();
 
 impl Kind {
     /// The kinds a general link (`links`) may end at: the linkable items defined by the model,

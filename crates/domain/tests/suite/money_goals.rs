@@ -1,0 +1,120 @@
+use crate::common::World;
+use centraid_domain::{
+    apps::money::goals::{ENTRIES, GOALS, HELD},
+    read::Args,
+};
+use serde_json::{Value, json};
+
+fn account(world: &World, currency: &str) -> String {
+    world.made("account.add",json!({"title":"Wallet","type":"checking","currency":currency,"opening_on":"2026-10-01","opening_minor":1000}))
+}
+
+fn plan(world: &World, account: &str) -> Value {
+    json!({"id":world.vault.ids().next(),"account_id":account,"title":"Road trip","currency":"USD","by_day":"2027-03-01","target_minor":80000,"starting_minor":42000,"monthly_minor":5000})
+}
+
+fn held(world: &World, account: &str) -> Option<i64> {
+    world
+        .reader()
+        .all(&HELD, &Args::new().text("account", account))
+        .expect("account goals")[0]
+}
+
+#[test]
+fn holds_more_than_the_balance_and_keeps_goals_separate_from_payments() {
+    let w = World::new("goals");
+    let home = account(&w, "USD");
+    let other = account(&w, "USD");
+    assert_eq!(held(&w, &home), None);
+    let mut data = plan(&w, &home);
+    let id = w.made("goal.add", data.clone());
+    let row = w
+        .reader()
+        .all(&GOALS, &Args::new())
+        .expect("goals")
+        .remove(0);
+    assert_eq!(row.monthly_needed_minor("2026-11-01"), Some(9500));
+    assert_eq!(row.still_to_go_minor(), 38000);
+    assert_eq!(row.monthly_minor, Some(5000));
+    assert_eq!(held(&w, &home), Some(42000));
+    let entry = json!({"id":id,"entry_id":w.vault.ids().next(),"day":"2026-11-21","amount_minor":3000,"expected_rev":row.rev});
+    w.ok("goal.record", entry.clone());
+    assert!(w.run("goal.record", entry).reason.is_some());
+    let mut second = plan(&w, &home);
+    second["starting_minor"] = json!(2000);
+    second["title"] = json!("Bike");
+    let bike = w.made("goal.add", second);
+    assert_eq!(held(&w, &home), Some(47000));
+    w.ok(
+        "goal.record",
+        json!({"id":id,"entry_id":w.vault.ids().next(),"day":"2026-11-23","amount_minor":-2501}),
+    );
+    let rows = w
+        .reader()
+        .all(&ENTRIES, &Args::new().text("id", &id))
+        .expect("entries");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].amount_minor, -2501);
+    assert_eq!(held(&w, &home), Some(44499));
+    let reader = w.reader();
+    let row = reader.all(&GOALS, &Args::new()).expect("goals").remove(1);
+    assert_eq!(row.monthly_needed_minor("2026-11-10"), Some(9376));
+    assert_eq!(row.monthly_needed_minor("2027-03-10"), Some(37501));
+    assert_eq!(
+        reader
+            .connection()
+            .query_row("SELECT COUNT(*) FROM txn", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    data["account_id"] = json!(other);
+    data["target_minor"] = json!(40000);
+    data["by_day"] = Value::Null;
+    data.as_object_mut().unwrap().remove("monthly_minor");
+    data["expected_rev"] = json!(row.rev);
+    w.ok("goal.edit", data.clone());
+    assert!(w.run("goal.edit", data).reason.is_some());
+    let changed = reader.all(&GOALS, &Args::new()).expect("changed").remove(1);
+    assert_eq!(changed.still_to_go_minor(), 0);
+    assert_eq!(changed.monthly_needed_minor("2026-11-10"), None);
+    assert_eq!(changed.monthly_minor, None);
+    assert_eq!(held(&w, &other), Some(42499));
+    assert_eq!(held(&w, &home), Some(2000));
+    w.ok("entity.trash", json!({"id":bike}));
+    assert_eq!(held(&w, &home), None);
+    w.ok("entity.restore", json!({"id":bike}));
+    w.ok("entity.trash", json!({"id":other}));
+    assert_eq!(held(&w, &other), None);
+    w.ok("entity.restore", json!({"id":other}));
+    assert_eq!(held(&w, &other), Some(42499));
+}
+
+#[test]
+fn invalid_dates_currency_and_overdraw_cannot_change_a_goal() {
+    let w = World::new("goal-refuse");
+    let home = account(&w, "USD");
+    let foreign = account(&w, "EUR");
+    for (key, value) in [
+        ("title", json!("  ")),
+        ("currency", json!("EUR")),
+        ("starting_minor", json!(-1)),
+        ("target_minor", json!(0)),
+        ("monthly_minor", json!(-10)),
+        ("by_day", json!("2027-02-29")),
+    ] {
+        let mut input = plan(&w, &home);
+        input[key] = value;
+        assert!(w.run("goal.add", input).reason.is_some(), "{key}");
+    }
+    let mut saved = plan(&w, &home);
+    let id = w.made("goal.add", saved.clone());
+    saved["account_id"] = json!(foreign);
+    saved["currency"] = json!("EUR");
+    assert!(w.run("goal.edit", saved).reason.is_some());
+    for value in [0, -42001, i64::MAX] {
+        let input = json!({"id":id,"entry_id":w.vault.ids().next(),"amount_minor":value,"day":"2026-11-01"});
+        assert!(w.run("goal.record", input).reason.is_some());
+    }
+    assert_eq!(held(&w, &home), Some(42000));
+    assert_eq!(held(&w, &foreign), None);
+}

@@ -152,6 +152,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
                 "task_list",
                 "person",
                 "touch",
+                "goal",
                 "account",
                 "txn",
                 "category",
