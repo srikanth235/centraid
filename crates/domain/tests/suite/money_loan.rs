@@ -146,6 +146,13 @@ fn the_loan_balance_distinguishes_unavailable_zero_and_live_posted_lines() {
         "txn.add",
         json!({"account_id":id,"amount_minor":-40_000,"posted_on":"2026-01-06"}),
     );
+    for day in ["2025-12-23", "2025-12-24", "2026-01-06", "2026-01-07"] {
+        let held = world
+            .vault
+            .read(|connection| centraid_vault::commands::money::balance_on(connection, &id, day))
+            .unwrap();
+        assert_eq!(loan_on(&reader, &id, day).unwrap().balance_minor, held);
+    }
     assert_eq!(today().still_to_pay_minor(), Some(40_000));
     world.ok("entity.trash", json!({"id":actual}));
     assert_eq!(today().still_to_pay_minor(), Some(0));

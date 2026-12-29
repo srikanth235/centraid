@@ -188,6 +188,50 @@ fn the_full_transfer_and_interest_change_only_the_principal_and_replay_or_undo_t
 }
 
 #[test]
+fn an_interruption_after_all_three_lines_leaves_no_payment_or_replay_marker() {
+    let w = World::new("loan-interrupted");
+    let (id, payer) = accounts(&w);
+    let rev = setup(&w, &id, &payer);
+    let command = Command::new("txn.pay_loan", pay(&id, rev));
+    let run = || {
+        w.vault().execute_keyed(
+            &w.registry,
+            &Principal::owner("phone"),
+            &command,
+            Some(&KeyMark {
+                key: "interrupted",
+                asked: "january",
+            }),
+        )
+    };
+    w.commit(|tx| {
+        tx.connection().execute_batch(
+            "CREATE TEMP TRIGGER stop_loan BEFORE INSERT ON main.loan_payment
+                WHEN (SELECT count(*) FROM txn)=3 AND (SELECT count(*) FROM transfer)=1
+              BEGIN SELECT raise(ABORT, 'loan interruption'); END;",
+        )?;
+        Ok(())
+    });
+    let error = run().expect_err("the final write was interrupted");
+    assert!(error.to_string().contains("loan interruption"), "{error}");
+    for table in ["txn", "txn_split", "transfer", "loan_payment"] {
+        assert_eq!(
+            w.one::<i64>(&format!("SELECT count(*) FROM {table}"), &[]),
+            0
+        );
+    }
+    assert!(w.vault().recall_key("interrupted").unwrap().is_none());
+    w.commit(|tx| {
+        tx.connection()
+            .execute_batch("DROP TRIGGER temp.stop_loan")?;
+        Ok(())
+    });
+    assert_eq!(run().unwrap().status, CommandStatus::Executed);
+    assert!(run().unwrap().replayed);
+    assert_eq!(amount(&w, &id), -82_875_000);
+}
+
+#[test]
 fn an_unavailable_payer_or_category_refuses_before_writing_and_a_final_extra_payment_is_capped() {
     let w = World::new("loan-preflight");
     let (id, payer) = accounts(&w);
@@ -270,6 +314,66 @@ fn a_zero_rate_payment_keeps_its_interest_line_and_undo_clears_both_parts() {
     );
     w.ok("txn.undo_loan_payment", result["undo"].clone());
     assert_eq!(amount(&w, &id), -84_000_000);
+}
+
+#[test]
+fn interest_is_searchable_and_restored_records_still_prevent_a_second_payment() {
+    use centraid_media::sealed::BackupKeys;
+    use centraid_vault::backup::restore::Restore;
+    use centraid_vault::backup::snapshot::{self, Options};
+    use centraid_vault::backup::state::DeviceState;
+    use centraid_vault::backup::store::MemoryStore;
+
+    let _pool = crate::common::backup_memory_shared();
+    let w = World::new("loan-snapshot");
+    let (id, payer) = accounts(&w);
+    let rev = setup(&w, &id, &payer);
+    let payment = w.ok("txn.pay_loan", pay(&id, rev));
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT count(*) FROM search s JOIN entity e ON e.n=s.rowid
+              WHERE search MATCH 'Interest' AND e.id=?1",
+            &[payment["interest_id"].as_str().unwrap()],
+        ),
+        1,
+    );
+    let state = DeviceState::open_beside(w.vault().path()).unwrap();
+    let keys = BackupKeys::from_root(&[1; 32], &[2; 32]);
+    let store = MemoryStore::new("desk");
+    let taken = snapshot::take_streaming(
+        w.vault(),
+        &keys,
+        &state,
+        &store,
+        Options::at(crate::backup_support::T0),
+    )
+    .unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("loan.db");
+    Restore::open(&keys, &[&store], &taken.root.name)
+        .unwrap()
+        .records(&path)
+        .unwrap();
+    let copy = centraid_vault::Vault::open(&path).unwrap();
+    let run = |name: &str, input| {
+        copy.execute(
+            &w.registry,
+            &Principal::owner("phone"),
+            &Command::new(name, input),
+        )
+        .unwrap()
+    };
+    let mut duplicate = pay(&id, rev);
+    duplicate["expected_owed_minor"] = json!(82_875_000);
+    assert_eq!(run("txn.pay_loan", duplicate).status, CommandStatus::Failed);
+    assert_eq!(
+        run("txn.undo_loan_payment", payment["undo"].clone()).status,
+        CommandStatus::Executed
+    );
+    assert_eq!(
+        run("txn.pay_loan", pay(&id, rev)).status,
+        CommandStatus::Executed
+    );
 }
 
 #[test]

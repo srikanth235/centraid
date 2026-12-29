@@ -152,7 +152,7 @@ impl Terms {
         let civil = parse_wall_iso(today).ok_or(OUT_OF_RANGE)?;
         let mut start = civil.year * 12 + civil.month - 1;
         let date = self.due_on(start)?;
-        if date.as_str() < today || opening_on.is_some_and(|opened| date.as_str() <= opened) {
+        if date.as_str() < today || opening_on.is_some_and(|opened| date.as_str() == opened) {
             start += 1;
         }
         if let Some(paid) = paid_through {

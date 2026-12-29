@@ -20,7 +20,9 @@ pub const STATUS: &str = "
            payer.title AS payer_title, bank.currency AS payer_currency, :day AS as_of,
            (SELECT sum(t.amount_minor) FROM txn t INDEXED BY txn_by_account_day
                CROSS JOIN entity line ON line.id=t.id
-              WHERE t.account_id=a.id AND t.posted_on>coalesce(a.opening_on,'') AND t.posted_on<=:day
+              WHERE t.account_id=a.id
+                AND t.posted_on>CASE WHEN a.opening_on>:day THEN :day ELSE coalesce(a.opening_on,'') END
+                AND t.posted_on<=CASE WHEN a.opening_on>:day THEN a.opening_on ELSE :day END
                 AND t.status='posted' AND line.deleted_at IS NULL) AS net_minor,
            (SELECT max(p.month) FROM loan_payment p
                CROSS JOIN txn credit ON credit.id=p.inflow_id
@@ -55,12 +57,10 @@ impl Loan {
         let opening_on: Option<String> = row.get("opening_on")?;
         let opening: i64 = row.get("opening_minor")?;
         let net: Option<i64> = row.get("net_minor")?;
-        let balance_minor = if opening_on.as_ref().is_some_and(|date| date > &as_of)
-            || (opening_on.is_none() && net.is_none())
-        {
-            None
-        } else {
-            opening.checked_add(net.unwrap_or_default())
+        let balance_minor = match opening_on.as_deref() {
+            Some(opened) if opened > as_of.as_str() => opening.checked_sub(net.unwrap_or_default()),
+            None if net.is_none() => None,
+            _ => opening.checked_add(net.unwrap_or_default()),
         };
         Ok(Self {
             id: get_id_by_name(row, "id")?,
