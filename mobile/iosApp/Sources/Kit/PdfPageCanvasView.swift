@@ -49,7 +49,6 @@ struct PdfPageCanvasView: View {
     private struct Focus: Equatable {
         let id: String
         let box: CGRect
-        /// The size of the words being typed there.
         var size: CGFloat?
     }
 
@@ -143,7 +142,6 @@ struct PdfPageCanvasView: View {
             })
     }
 
-    /// What a screen reader finds on the page: each mark and field under its name, and each line of words to highlight.
     private var spoken: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
@@ -225,8 +223,6 @@ struct PdfPageCanvasView: View {
                 .offset(x: shown.minX, y: shown.minY)
         }
     }
-
-    // MARK: Touches
 
     private func touched(_ touch: PdfTouch) {
         switch touch {
@@ -316,7 +312,6 @@ struct PdfPageCanvasView: View {
         }
     }
 
-    /// A swipe across a page that is not enlarged goes to the next one.
     private func turn(_ way: CGSize) {
         guard sight.zoom < 1.05, abs(way.width) > 60, abs(way.width) > abs(way.height) * 2 else { return }
         let onward = (way.width < 0) == (direction == .leftToRight)
@@ -370,8 +365,6 @@ struct PdfPageCanvasView: View {
         return nearest?.0
     }
 
-    // MARK: Words
-
     private func words(_ use: @Sendable @escaping (PdfPageWords) -> PdfWords) async -> PdfWords {
         guard let path else { return PdfWords() }
         let index = Int(page.page) - 1
@@ -423,8 +416,6 @@ struct PdfPageCanvasView: View {
         lines = await files.read(path) { $0.page(at: index).map { PdfPageWords($0).lines() } } ?? []
     }
 
-    // MARK: Drawing
-
     private var longest: Int {
         guard view.width > 0 else { return 0 }
         let step: CGFloat = sight.zoom < 1.05 ? 1 : sight.zoom < 2.1 ? 2 : 4
@@ -444,8 +435,6 @@ struct PdfPageCanvasView: View {
         guard let image = await files.image(path: path, page: Int(source.page), longest: CGFloat(longest)), !Task.isCancelled else { return }
         picture = Picture(source: source, image: image)
     }
-
-    // MARK: Place
 
     private var focus: Focus? {
         if let field = page.fields.first(where: \.hasEntry) {
@@ -484,8 +473,6 @@ struct PdfPageCanvasView: View {
         wash = PdfWords()
         held = nil
     }
-
-    // MARK: Telling the core
 
     private func send(_ selector: String? = nil, _ fill: (inout Centraid_Core_V1_RoomCanvasEvent) -> Void) {
         callbacks.canvas(.with {
@@ -542,10 +529,8 @@ private struct PdfPageAction: ViewModifier {
     }
 }
 
-/// The caption under the page, between the keys to the page before and after.
 private struct PdfPageFoot: View {
     let page: PdfPageMessage
-    /// The keyboard leaves room for the caption alone.
     let bare: Bool
     let onTap: (String) -> Void
 
@@ -586,11 +571,9 @@ private struct PdfPageFoot: View {
     }
 }
 
-/// Words typed where they stand on the page, in the page's own type and size.
 private struct PdfPageEntry: View {
     let field: Centraid_Core_V1_RoomField
     let size: CGFloat
-    /// How far under the top the first line stands.
     let baseline: CGFloat
     let ink: Color
     let callbacks: RoomCallbacks

@@ -113,7 +113,6 @@ pub const DOCS: Read<DocRow> = cards!(
        FROM entity e CROSS JOIN document d ON d.id = e.id CROSS JOIN blob b ON b.hash = d.blob"
 );
 
-/// A file whose pages can go into a PDF: a document or a photograph, with the revision it is read at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageSource {
     pub id: String,

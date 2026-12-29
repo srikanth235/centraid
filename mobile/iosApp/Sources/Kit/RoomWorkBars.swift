@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// The tools of a page being worked on: words under each glyph, and the chosen tool on a plate.
 struct RoomToolBar: View {
     let bar: Centraid_Core_V1_RoomActionBar
     let onTap: (String) -> Void
@@ -43,14 +42,12 @@ struct RoomToolBar: View {
     }
 }
 
-/// The round bar over a page being worked on: the words to find, a pen's colours, or what a drag does as keys.
 struct RoomFloatBarView: View {
     let bar: Centraid_Core_V1_RoomFloatBar
     let callbacks: RoomCallbacks
 
     @State private var seq: UInt64 = 0
 
-    /// Two sides of one line: the field before and after, and which of them this is.
     private var spreads: Bool { bar.hasField || (bar.keys.isEmpty && !bar.label.isEmpty && !bar.hasColours) }
 
     var body: some View {

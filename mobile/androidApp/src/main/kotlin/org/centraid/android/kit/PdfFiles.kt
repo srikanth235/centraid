@@ -26,7 +26,6 @@ internal class PdfFiles {
     private var words: PdfWordFiles? = null
     private var closed = false
 
-    /** Page [page], from 1, on white, its longest side [longest] pixels. */
     suspend fun image(path: String, page: Int, longest: Int): ImageBitmap? {
         val key = "$page\u0000$longest\u0000$path"
         images.get(key)?.let { return it.asImageBitmap() }

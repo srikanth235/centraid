@@ -107,7 +107,6 @@ import kotlin.math.roundToInt
 private val UNKNOWN_PAGE = Size(595f, 842f)
 private const val MOST_PIXELS = 3200
 
-/** The place on the page that must be in view, and how large the words typed there are. */
 private data class PdfFocus(val id: String, val box: Rect, val size: Float? = null)
 
 private sealed interface Grip {
@@ -121,7 +120,6 @@ private sealed interface Grip {
 
 private fun RoomPdfPage.stated(): Size? = if (width > 0 && height > 0) Size(width.toFloat(), height.toFloat()) else null
 
-/** What a finger does to one page, told to the core in the page's own units. */
 @Stable
 private class PdfHand(private val files: PdfFiles, private val scope: CoroutineScope) : PdfTouches {
     lateinit var page: RoomPdfPage
@@ -250,7 +248,6 @@ private class PdfHand(private val files: PdfFiles, private val scope: CoroutineS
         }
     }
 
-    /** A swipe across a page that is not enlarged goes to the next one. */
     private fun turn(way: Offset) {
         if (sight.zoom >= 1.05f || abs(way.x) < 60f * view.dp || abs(way.x) < abs(way.y) * 2f) return
         (if ((way.x < 0) != rightToLeft) page.next_page else page.previous_page)?.let { onTap(it.selector_id) }
@@ -505,7 +502,6 @@ private fun Modifier.at(box: Rect, least: Float = 0f): Modifier {
         .size(with(density) { maxOf(box.width, least).toDp() }, with(density) { maxOf(box.height, least).toDp() })
 }
 
-/** What a screen reader finds on the page: each mark and field under its name, and each line of words to highlight. */
 @Composable
 private fun Spoken(hand: PdfHand, page: RoomPdfPage, files: PdfFiles, path: String?, onTap: (String) -> Unit) {
     val place = hand.place
@@ -631,7 +627,6 @@ private fun Entry(page: RoomPdfPage, place: PdfPlace, accent: Color, onTap: (Str
     }
 }
 
-/** Words typed where they stand on the page, in the page's own type and size. */
 @Composable
 private fun PdfPageEntry(
     field: RoomField,
@@ -682,7 +677,6 @@ private fun PdfPageEntry(
     }
 }
 
-/** The caption under the page, between the keys to the page before and after. The keyboard leaves room for the caption alone. */
 @Composable
 private fun PdfPageFoot(page: RoomPdfPage, bare: Boolean, onTap: (String) -> Unit) {
     val keys = !bare && (page.previous_page != null || page.next_page != null)

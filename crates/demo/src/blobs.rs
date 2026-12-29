@@ -74,7 +74,6 @@ fn pdf_lines(lines: &[&str]) -> String {
     content
 }
 
-/// One form field as its widget: a line of text, a tick or a list. `at` is its box on the page.
 fn pdf_field(field: &Value, page: usize) -> String {
     let said = |name: &str| pdf_text(field.get(name).and_then(Value::as_str).unwrap_or_default());
     let at: Vec<String> = field["at"]
@@ -109,7 +108,6 @@ fn pdf_field(field: &Value, page: usize) -> String {
     )
 }
 
-/// A PDF of one page that says its title, or of `pages`, each a list of lines, with `fields` on the first.
 fn pdf(spec: &Value) -> Vec<u8> {
     let title = spec
         .get("title")

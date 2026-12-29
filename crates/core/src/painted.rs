@@ -19,7 +19,6 @@ pub(crate) fn clear(staging: &Path) {
     let _ = std::fs::remove_dir_all(folder(staging));
 }
 
-/// The painted copy of the held PDF `hash`; `None` when its own file already shows everything.
 pub(crate) fn copy_of(store: &dyn BlobStore, hash: &str) -> Option<PathBuf> {
     let folder = folder(&store.staging_dir()?);
     let path = folder.join(format!("{hash}.pdf"));

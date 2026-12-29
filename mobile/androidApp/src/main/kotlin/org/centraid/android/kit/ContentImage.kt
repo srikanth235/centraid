@@ -221,7 +221,6 @@ internal fun mediaImage(resolver: ContentResolver, path: String, maxDimension: I
     return mediaThumbnail(resolver, path, maxDimension)
 }
 
-/** The picture at [path], a file of the vault's or one in the phone's library, no longer than [longest] pixels. */
 internal suspend fun decodeContentPicture(resolver: ContentResolver, path: String, longest: Int): ImageBitmap? =
     if (path.startsWith("content:")) {
         withContext(mediaReads) { mediaImage(resolver, path, longest)?.asImageBitmap() }

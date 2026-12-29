@@ -7,7 +7,6 @@ use lopdf::{Document, Object, ObjectId, Stream, dictionary};
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
-/// A photograph's kept preview, 2048 pixels on its longest side.
 const PICTURE_PIXELS: u64 = 2_048 * 2_048;
 
 const INHERITED: [&[u8]; 4] = [b"MediaBox", b"CropBox", b"Rotate", b"Resources"];

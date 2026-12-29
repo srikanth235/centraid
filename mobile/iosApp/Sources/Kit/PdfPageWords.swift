@@ -37,7 +37,6 @@ struct PdfPageWords {
         return PdfWords(washes: lines.map { onPage($0.bounds(for: page)) }, words: selection.string ?? "")
     }
 
-    /// The lines of words between two points, or a plain band where there are none.
     func between(_ from: CGPoint, _ to: CGPoint) -> PdfWords {
         if let selection = page.selection(from: pdf(from), to: pdf(to)) {
             let found = words(in: selection)
@@ -56,7 +55,6 @@ struct PdfPageWords {
         return found
     }
 
-    /// Every line of the page, for a screen reader to highlight one at a time.
     func lines() -> [PdfWords] {
         guard let text = page.string, !text.isEmpty,
               let all = page.selection(for: NSRange(location: 0, length: (text as NSString).length)) else { return [] }
@@ -66,7 +64,6 @@ struct PdfPageWords {
         }
     }
 
-    /// Each place the words stand, letter case, accents and line ends aside.
     func find(_ asked: String) -> [[CGRect]] {
         let (text, places) = Self.folded(page.string ?? "")
         let (term, _) = Self.folded(asked)

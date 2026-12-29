@@ -41,7 +41,6 @@ internal fun pdfBand(fromX: Float, fromY: Float, toX: Float, toY: Float): PdfWor
     return PdfWords(listOf(RectF(min(fromX, toX), top, max(fromX, toX), top + tall)))
 }
 
-/** [text] with letter case, accents and line ends aside, and where each of its letters stands in it. */
 internal fun foldedWords(text: String): Pair<String, IntArray> {
     val letters = StringBuilder()
     val places = ArrayList<Int>()
@@ -84,7 +83,6 @@ internal class PdfWordFiles {
     }
 }
 
-/** Where words stand on one page. */
 @RequiresExtension(extension = Build.VERSION_CODES.S, version = WORDS_VERSION)
 internal class PdfPageWords(private val page: PdfRendererPreV.Page) {
     private val text by lazy { page.textContents.joinToString("") { it.text } }
@@ -99,7 +97,6 @@ internal class PdfPageWords(private val page: PdfRendererPreV.Page) {
     private fun words(from: Int, to: Int): PdfWords =
         words(page.selectContent(SelectionBoundary(from), SelectionBoundary(to))?.selectedTextContents)
 
-    /** The lines of words between two points, or a plain band where there are none. */
     fun between(fromX: Float, fromY: Float, toX: Float, toY: Float): PdfWords {
         if (text.isBlank()) return pdfBand(fromX, fromY, toX, toY)
         val found = words(page.selectContent(boundary(fromX, fromY), boundary(toX, toY))?.selectedTextContents)
@@ -113,7 +110,6 @@ internal class PdfPageWords(private val page: PdfRendererPreV.Page) {
         return if (found.washes.any { RectF(it).apply { inset(-NEAR, -NEAR) }.contains(x, y) }) found else PdfWords()
     }
 
-    /** Every line of the page, for a screen reader to highlight one at a time. */
     fun lines(): List<PdfWords> {
         var at = 0
         return text.split('\n').take(MOST_FOUND).mapNotNull { line ->
@@ -123,7 +119,6 @@ internal class PdfPageWords(private val page: PdfRendererPreV.Page) {
         }
     }
 
-    /** Each place the words stand, letter case, accents and line ends aside. */
     fun find(asked: String): List<List<RectF>> {
         val whole = page.searchText(asked).map { it.bounds }.filter { it.isNotEmpty() }
         if (whole.isNotEmpty()) return whole

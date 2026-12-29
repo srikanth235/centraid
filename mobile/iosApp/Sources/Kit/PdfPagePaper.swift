@@ -31,7 +31,6 @@ extension Centraid_Core_V1_RoomPdfInk {
     var cover: Double { Double(coverMilli) / 1000 }
 }
 
-/// A mark's box while a finger moves it.
 struct PdfHeld: Equatable {
     let mover: String
     var box: CGRect

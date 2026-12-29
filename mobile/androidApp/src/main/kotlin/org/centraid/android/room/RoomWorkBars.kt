@@ -72,7 +72,6 @@ private const val OFF_ALPHA = 0.4f
 /** 0xRRGGBB on white paper, which a dark phone does not turn. */
 internal fun paperColor(rgb: Int): Color = Color(0xFF000000.toInt() or rgb)
 
-/** The tools of a page being worked on: words under each glyph, and the chosen tool on a plate. */
 @Composable
 internal fun RoomToolBarSlot(bar: RoomActionBar, onTap: (String) -> Unit) {
     Row(
@@ -118,7 +117,6 @@ private fun RowScope.ToolKey(key: RoomBarKey, onTap: (String) -> Unit) {
     }
 }
 
-/** The round bar over a page being worked on: the words to find, a pen's colours, or what a drag does as keys. */
 @Composable
 internal fun RoomFloatBarSlot(bar: RoomFloatBar, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit) {
     val spreads = bar.field_ == null && bar.keys.isEmpty() && bar.label.isNotEmpty() && bar.colours == null

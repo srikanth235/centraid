@@ -70,7 +70,6 @@ fn one_based(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1)
 }
 
-/// Runs of pages from one file, in order.
 fn sources<'a>(own: &Open, leaves: impl IntoIterator<Item = &'a Leaf>) -> Vec<Source> {
     let mut runs: Vec<Source> = Vec::new();
     for leaf in leaves {
@@ -227,7 +226,6 @@ impl Pages {
         self.past.clear();
     }
 
-    /// Runs `change`, and keeps the order before it for the header's Undo when it did something.
     fn change(&mut self, change: impl FnOnce(&mut Order)) {
         let before = self.order.clone();
         change(&mut self.order);
@@ -303,7 +301,6 @@ impl Pages {
         });
     }
 
-    /// What a drag does, as keys, and Undo for what was changed in the room.
     fn move_bar(&self, sel: &mut Sel, some: bool) -> wire::RoomFloatBar {
         let mut key = |id: &str, icon: &str, label: &str, tag: &str| {
             blocks::action(sel, id, label, icon, Handler::Tag(tag.to_owned()))

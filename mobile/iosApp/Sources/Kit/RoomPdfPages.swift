@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// The pages of a PDF as pictures: a tap picks one, a hold drags it to another place.
 struct RoomPdfPagesBlock: View {
     let grid: Centraid_Core_V1_RoomPdfPages
     let callbacks: RoomCallbacks
@@ -68,7 +67,6 @@ struct RoomPdfPagesBlock: View {
     }
 }
 
-/// A line where the dragged page would land: before this one or after it.
 private struct PdfPageDrop: ViewModifier {
     let drop: (String, Bool) -> Bool
 

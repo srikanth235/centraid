@@ -89,7 +89,6 @@ fn name(colour: Colour) -> (&'static str, String) {
     }
 }
 
-/// A highlight's colour as it looks on white paper.
 fn on_paper(colour: Colour) -> u32 {
     rgb(colour.wash().map(|part| {
         let light = 255.0 - f64::from(part);
@@ -117,7 +116,6 @@ fn around(rects: impl IntoIterator<Item = Rect>) -> Rect {
     [l, t, r - l, b - t]
 }
 
-/// The part of `rect` that is on the page.
 fn inside([x, y, w, h]: Rect, page: &PageSize) -> Option<Rect> {
     if ![x, y, w, h].iter().all(|side| side.is_finite()) {
         return None;
@@ -129,7 +127,6 @@ fn inside([x, y, w, h]: Rect, page: &PageSize) -> Option<Rect> {
     (r - l > 0.5 && b - t > 0.5).then_some([l, t, r - l, b - t])
 }
 
-/// Moved so that all of it is on the page, which it fits in.
 fn kept_on([x, y, w, h]: Rect, page: &PageSize) -> Rect {
     let w = w.min(page.width);
     let h = h.min(page.height);
@@ -174,7 +171,6 @@ fn wrapped(words: &str, size: f64, room: f64) -> String {
     lines.join("\n")
 }
 
-/// Words broken into the lines they take from `at` to the page's edge, and the box around them.
 fn laid(words: &str, size: f64, [x, y]: Point, page: &PageSize) -> (String, Rect) {
     let edge = size * 0.3;
     let room = (page.width - x - edge)
@@ -229,7 +225,6 @@ impl Mark {
         }
     }
 
-    /// Put in `to`, which keeps the shape it had: a wider box is larger words or a larger drawing.
     fn put(&mut self, to: Rect, page: &PageSize) {
         let [x, y, w, _] = to;
         if ![x, y, w].iter().all(|side| side.is_finite()) || w <= 0.0 {
@@ -404,7 +399,6 @@ impl Marks {
         }
     }
 
-    /// Closes the words being typed; words left empty were never there.
     fn stop_typing(&mut self) -> bool {
         let Some(typing) = self.typing.take() else {
             return false;

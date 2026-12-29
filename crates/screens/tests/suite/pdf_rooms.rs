@@ -49,7 +49,6 @@ fn doc(handle: &Handle, id: &str) -> DocDetail {
         .expect("the document")
 }
 
-/// The first words of each page of the document as it is now, and how far each is turned.
 fn stands(handle: &Handle, id: &str) -> Vec<(String, i64)> {
     use lopdf::{Document, Object};
     let hash = doc(handle, id).blob;
@@ -417,7 +416,6 @@ fn stroke(points: &[[f64; 2]]) -> Option<wire::RoomPdfStroke> {
     })
 }
 
-/// The kinds of the marks on one page of the document as it is saved.
 fn annotations(handle: &Handle, id: &str, page: u32) -> Vec<(String, String)> {
     use lopdf::{Document, Object};
     let hash = doc(handle, id).blob;

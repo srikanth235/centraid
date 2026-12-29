@@ -22,7 +22,6 @@ pub(super) const ROUTE: &str = "docs/combine/";
 const NAME: &str = "name";
 const MAX_NAME_CHARS: usize = 200;
 
-/// One file whose pages can be taken, and how many it has or why it has none to give.
 pub(super) struct Piece {
     pub(super) file: PageSource,
     pub(super) pages: Result<usize, String>,

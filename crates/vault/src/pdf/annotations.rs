@@ -12,7 +12,6 @@ pub const WASH: f64 = 0.5;
 pub const SIGNATURE_INK: Rgb = [0x1B, 0x2A, 0x55];
 
 impl Colour {
-    /// The colour a highlight is laid down in, at [`WASH`].
     #[must_use]
     pub fn wash(self) -> Rgb {
         match self {
@@ -25,7 +24,6 @@ impl Colour {
         }
     }
 
-    /// The colour of a pen or of typed words.
     #[must_use]
     pub fn ink(self) -> Rgb {
         match self {
@@ -39,7 +37,6 @@ impl Colour {
     }
 }
 
-/// The width a signature `height` tall is drawn in.
 #[must_use]
 pub fn signature_width(height: f64) -> f64 {
     (height / 28.0).clamp(0.3, 4.0)
@@ -54,7 +51,6 @@ const WIDTHS: [u16; 95] = [
     222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
 ];
 
-/// How wide a line of words is at `size`; never less than it is drawn.
 #[must_use]
 pub fn line_width(line: &str, size: f64) -> f64 {
     let thousandths: u32 = line
@@ -69,7 +65,6 @@ pub fn line_width(line: &str, size: f64) -> f64 {
     f64::from(thousandths) / 1000.0 * size
 }
 
-/// Whether words can be written on a page or into a field.
 #[must_use]
 pub fn can_write(words: &str) -> bool {
     let empty = Document::new();

@@ -1,6 +1,5 @@
 import CoreGraphics
 
-/// Turns the page's own units into places on screen and back.
 struct PdfPlace: Equatable {
     var origin: CGPoint
     var scale: CGFloat

@@ -52,12 +52,10 @@ pub(super) fn combine_route(ids: &[String]) -> String {
     format!("{}{}", combine::ROUTE, ids.join(","))
 }
 
-/// The number of files `Combine` takes from a selection.
 pub(super) fn combines(count: usize) -> bool {
     (2..=MAX_FILES).contains(&count)
 }
 
-/// Find in document, where the phone can say where on a page the words stand.
 pub(super) fn find_item(
     sel: &mut Sel,
     door: &dyn Door,
@@ -75,7 +73,6 @@ pub(super) fn find_item(
     })
 }
 
-/// What a PDF's own menu adds.
 pub(super) fn edit_menu(sel: &mut Sel, at: &str, id: &str) -> wire::RoomMenuItem {
     blocks::iconed_item(
         blocks::submenu(&words::menu_edit(EN), edit_items(sel, at, id)),
@@ -148,13 +145,11 @@ pub(super) fn registry() -> Registry {
         }))
 }
 
-/// The PDF a room works on, as the core can edit it.
 struct Open {
     file: PageSource,
     form: Form,
 }
 
-/// Why it cannot be worked on, for the page that says so.
 struct Shut {
     title: String,
     sentence: String,
@@ -238,7 +233,6 @@ fn shut_page(b: &mut Build<'_>, key: &str, id: &str, shut: &Shut) -> wire::Room 
         .build()
 }
 
-/// The page a worked-on PDF shows, as its picture's file.
 fn sheet_of(id: &str, blob: &str, media_type: &str, title: &str, page: u32) -> wire::RoomThumb {
     wire::RoomThumb {
         r#ref: id.to_owned(),
@@ -267,7 +261,6 @@ fn page_of(page: u32, pages: u32) -> String {
     )
 }
 
-/// The page before and after, where there is one.
 fn page_keys(sel: &mut Sel, page: &mut wire::RoomPdfPage) {
     let mut key = |id: &str, to: u32, label: String, icon: &str| {
         blocks::action(sel, id, &label, icon, Handler::Tag(format!("{TURN}{to}")))
@@ -317,7 +310,6 @@ fn strokes(strokes: &[Vec<Point>]) -> Vec<wire::RoomPdfStroke> {
         .collect()
 }
 
-/// The same strokes with no more than `most` points in all, each keeping its ends.
 fn thin(strokes: &[Vec<Point>], most: usize) -> Vec<Vec<Point>> {
     let points: usize = strokes.iter().map(Vec::len).sum();
     if points <= most {

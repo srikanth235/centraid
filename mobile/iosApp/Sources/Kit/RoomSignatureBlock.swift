@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// A signature on paper: the pad it is drawn on, or the kept one, which a tap uses.
 struct RoomSignatureBlock: View {
     let signature: Centraid_Core_V1_RoomSignature
     let callbacks: RoomCallbacks

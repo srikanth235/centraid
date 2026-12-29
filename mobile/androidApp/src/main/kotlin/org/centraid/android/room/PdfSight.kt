@@ -4,7 +4,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 
-/** Turns the page's own units into places on screen and back. */
 internal data class PdfPlace(val origin: Offset, val scale: Float) {
     fun screen(point: Offset): Offset = origin + point * scale
     fun screen(rect: Rect): Rect = Rect(screen(rect.topLeft), rect.size * scale)

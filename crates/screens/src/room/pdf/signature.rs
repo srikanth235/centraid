@@ -15,7 +15,6 @@ use crate::strings::{Locale, shared};
 
 const EN: Locale = Locale::En;
 pub(super) const ANSWER: &str = "signature:";
-/// The pad's width over its height, which gives a drawing back its shape.
 const PAD: f64 = 1.556;
 
 pub(super) struct Signature {
@@ -77,7 +76,6 @@ fn answer(drawing: &Drawing) -> String {
     )
 }
 
-/// A drawing cut to what was drawn, and its width over its height.
 pub(super) fn cut(drawing: &Drawing) -> (Drawing, f64) {
     let mut low = [f64::INFINITY; 2];
     let mut high = [f64::NEG_INFINITY; 2];

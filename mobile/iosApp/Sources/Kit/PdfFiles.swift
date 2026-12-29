@@ -12,7 +12,6 @@ final class PdfFiles {
         images.totalCostLimit = 48 << 20
     }
 
-    /// Page `page`, from 1, on white with its marks and form values, its longest side `longest` pixels.
     func image(path: String, page: Int, longest: CGFloat) async -> UIImage? {
         let key = "\(page)\u{0}\(Int(longest))\u{0}\(path)" as NSString
         if let held = images.object(forKey: key) { return held }

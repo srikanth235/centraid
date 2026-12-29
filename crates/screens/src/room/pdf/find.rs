@@ -33,7 +33,6 @@ pub(super) struct Find {
     text: Option<Text>,
     stale: bool,
     term: String,
-    /// How often the words stand on each page.
     counts: Vec<u32>,
     /// Pages whose words the phone could not place, because they are in a picture.
     pictures: BTreeSet<u32>,
@@ -112,7 +111,6 @@ impl Find {
             .map_or(0, |pages| u32::try_from(pages.len()).unwrap_or(u32::MAX))
     }
 
-    /// Counts the words again and stands on the nearest, from the page that is open.
     fn look_for(&mut self, typed: &str) {
         let term = flat(typed);
         if term == self.term {

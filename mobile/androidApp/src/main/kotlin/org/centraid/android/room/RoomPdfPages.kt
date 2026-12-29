@@ -83,7 +83,6 @@ import org.centraid.android.theme.centraidType
 private val TILE_HEIGHT = 146.dp
 private val PICTURE = 104.dp
 
-/** A page held by a finger: which one, where the finger is in the grid, and how far it has gone. */
 private data class HeldPage(val index: Int, val finger: Offset, val moved: Offset)
 
 /**
@@ -109,7 +108,6 @@ private fun LazyGridState.boxes(): List<PageBox> = layoutInfo.visibleItemsInfo.m
 private fun LazyGridItemInfo.box() =
     PageBox(index, offset.x.toFloat(), offset.y.toFloat(), size.width.toFloat(), size.height.toFloat())
 
-/** The pages of a PDF as pictures: a tap picks one, a hold drags it to another place. */
 @Composable
 internal fun RoomPdfPagesBlock(
     grid: RoomPdfPages,

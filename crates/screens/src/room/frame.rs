@@ -204,14 +204,12 @@ impl Frame {
         self
     }
 
-    /// The bar that floats over the page's foot.
     #[must_use]
     pub fn float_bar(mut self, bar: wire::RoomFloatBar) -> Self {
         self.0.float_bar = Some(bar);
         self
     }
 
-    /// The header's one verb, live while `enabled`.
     #[must_use]
     pub fn verb(self, sel: &mut Sel, label: &str, enabled: bool, handler: Handler) -> Self {
         let mut frame = self.key(

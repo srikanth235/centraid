@@ -40,7 +40,6 @@ internal fun Rect.told() = RoomPdfRect(x = left.toDouble(), y = top.toDouble(), 
 
 private val RoomPdfInk?.color: Color get() = paperColor(this?.rgb ?: 0)
 
-/** A mark's box while a finger moves it. */
 internal data class PdfHeld(val mover: String, val box: Rect)
 
 internal fun boxOf(mark: RoomPdfMark, held: PdfHeld?): Rect =
@@ -166,7 +165,6 @@ internal fun line(points: List<Offset>) = Path().apply {
     points.drop(1).forEach { lineTo(it.x, it.y) }
 }
 
-/** What the finger is laying down now. */
 internal fun DrawScope.live(ink: RoomPdfInk?, stroke: List<Offset>, wash: PdfWords, place: PdfPlace) {
     if (stroke.isNotEmpty()) {
         drawPath(line(stroke.map(place::screen)), ink.color, style = pen(((ink?.width ?: 0.0) * place.scale).toFloat()))

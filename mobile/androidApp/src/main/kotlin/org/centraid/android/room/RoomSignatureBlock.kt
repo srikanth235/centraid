@@ -51,7 +51,6 @@ import org.centraid.android.kit.Surface
 private val PAPER_LINE = Color(0xFFD7D3CC)
 private val PAPER_HINT = Color(0xFF6F6B64)
 
-/** A signature on paper: the pad it is drawn on, or the kept one, which a tap uses. */
 @Composable
 internal fun RoomSignatureBlock(signature: RoomSignature, onTap: (String) -> Unit, onCanvas: (RoomCanvasEvent) -> Unit, modifier: Modifier = Modifier) {
     if (signature.pad) Pad(signature, onTap, onCanvas, modifier) else Kept(signature, onTap, modifier)
