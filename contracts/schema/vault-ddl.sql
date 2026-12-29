@@ -67,6 +67,12 @@ CREATE INDEX document_by_expires_on ON document(expires_on, id) WHERE expires_on
 -- index document_by_media_type on document
 CREATE INDEX document_by_media_type ON document(media_type, id);
 
+-- index dose_by_status on medicine_dose
+CREATE INDEX dose_by_status ON medicine_dose(status, status_domain);
+
+-- index doses_taken on medicine_dose
+CREATE INDEX doses_taken ON medicine_dose(medicine_id, day) WHERE status = 'taken';
+
 -- index edge_label on edge
 CREATE INDEX edge_label   ON edge(label_id) WHERE label_id IS NOT NULL;
 
@@ -241,6 +247,9 @@ CREATE INDEX measurement_by_metric ON measurement(metric, person_id, day);
 
 -- index measurement_by_origin on measurement
 CREATE INDEX measurement_by_origin ON measurement(origin_id) WHERE origin_id IS NOT NULL;
+
+-- index medicine_stock on medicine_plan
+CREATE INDEX medicine_stock ON medicine_plan(medicine_id, starts_on) WHERE supply IS NOT NULL;
 
 -- index mention_by_words on mention
 CREATE INDEX mention_by_words ON mention(wikilink COLLATE NOCASE, source_id) WHERE token_index IS NOT NULL;
@@ -973,6 +982,38 @@ CREATE TABLE measurement (
   CHECK ((origin_id IS NULL) = (stated_value IS NULL)),
   FOREIGN KEY (metric, cadence) REFERENCES health_metric(code, cadence) ON DELETE NO ACTION
 ) STRICT, WITHOUT ROWID;
+
+-- table medicine on medicine
+CREATE TABLE medicine (
+  id       BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind     TEXT GENERATED ALWAYS AS ('medicine') VIRTUAL,
+  low_at   INTEGER CHECK (low_at >= 0 AND low_at <= 1000000),
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+
+-- table medicine_dose on medicine_dose
+CREATE TABLE medicine_dose (
+  medicine_id BLOB NOT NULL REFERENCES medicine(id) ON DELETE CASCADE,
+  day         TEXT NOT NULL CHECK (date(day) IS day),
+  slot        TEXT NOT NULL CHECK (slot GLOB '[0-2][0-9]:[0-5][0-9]' AND slot < '24:00'),
+  status      TEXT NOT NULL,
+  status_domain TEXT GENERATED ALWAYS AS ('dose_status') VIRTUAL,
+  at          INTEGER NOT NULL CHECK (at >= 0),
+  FOREIGN KEY (status, status_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  PRIMARY KEY (medicine_id, day, slot)
+) STRICT;
+
+-- table medicine_plan on medicine_plan
+CREATE TABLE medicine_plan (
+  medicine_id BLOB NOT NULL REFERENCES medicine(id) ON DELETE CASCADE,
+  starts_on   TEXT NOT NULL CHECK (date(starts_on) IS starts_on),
+  dose        TEXT NOT NULL CHECK (length(trim(dose)) BETWEEN 1 AND 200),
+  note        TEXT CHECK (note IS NULL OR length(note) <= 4096),
+  rule        TEXT NOT NULL CHECK (length(rule) BETWEEN 1 AND 300),
+  times       TEXT NOT NULL CHECK (json_valid(times) AND json_type(times) = 'array' AND json_array_length(times) BETWEEN 1 AND 24),
+  supply      INTEGER CHECK (supply BETWEEN 0 AND 1000000),
+  PRIMARY KEY (medicine_id, starts_on)
+) STRICT;
 
 -- table mention on mention
 CREATE TABLE mention (

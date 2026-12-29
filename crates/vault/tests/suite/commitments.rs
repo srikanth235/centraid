@@ -1208,6 +1208,21 @@ const TEXT: &[(&str, &str, Text)] = &[
         "muscle",
         Text::Not("a filter label in the exercise picker"),
     ),
+    (
+        "medicine_plan",
+        "dose",
+        Text::Not("instructions shown with the medicine in Health"),
+    ),
+    (
+        "medicine_plan",
+        "note",
+        Text::Not("private medicine instructions in Health"),
+    ),
+    (
+        "medicine_plan",
+        "rule",
+        Text::Not("the schedule in recurrence notation"),
+    ),
     ("txn", "memo", Text::Found),
     ("txn", "check_number", Text::Found),
     ("txn_split", "memo", Text::Found),

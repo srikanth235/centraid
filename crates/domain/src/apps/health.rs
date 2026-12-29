@@ -1,6 +1,7 @@
 //! Health: workouts and readings.
 
 pub mod gym;
+pub mod medicine;
 
 use rusqlite::Row;
 
@@ -605,7 +606,7 @@ pub const TRASH_NAMES: Read<TrashedHealth> = read(
               LEFT JOIN reading r ON r.id = e.id LEFT JOIN health_metric m ON m.code = r.metric \
               LEFT JOIN activity a ON a.id = e.id LEFT JOIN entity k ON k.id = a.type_id \
               WHERE e.deleted_at IS NOT NULL AND e.trashed_by IS NULL \
-                AND e.kind IN ('reading', 'workout') AND (e.deleted_at, e.n) < (:a, :b) \
+                AND e.kind IN ('reading', 'medicine', 'workout') AND (e.deleted_at, e.n) < (:a, :b) \
               ORDER BY e.deleted_at DESC, e.n DESC LIMIT :n",
         params: &[],
         reads: &["reading", "health_metric", "activity"],
@@ -673,7 +674,7 @@ pub const WORKOUT_KIND_USE: Read<WorkoutKindUse> = read(
     WorkoutKindUse::of,
 );
 
-pub const TRASH: Read<Trashed> = trash!("health.trash", "'workout', 'reading'");
+pub const TRASH: Read<Trashed> = trash!("health.trash", "'workout', 'medicine', 'reading'");
 
 /// One day's figure of one metric as an assistant preview keeps it.
 #[derive(Debug, Clone, PartialEq)]
@@ -756,6 +757,7 @@ pub const READS: &[ReadDecl] = &[
     DAY_TOTALS.decl,
     METRIC_TREND.decl,
     METRIC_SPAN.decl,
+    medicine::DAY.decl,
     gym::SESSION.decl,
     gym::RUNNING.decl,
     gym::USED.decl,
@@ -797,6 +799,14 @@ pub const KINDS: &[KindDecl] = &[
         format: exported,
     })
     .shares(Share::Payload(plain)),
+    KindDecl::new(
+        "medicine",
+        "health",
+        "medicine",
+        "medicines",
+        Trash::Listed("health.trash"),
+    )
+    .exports(Export::Within("workout")),
     KindDecl::new(
         "reading",
         "health",

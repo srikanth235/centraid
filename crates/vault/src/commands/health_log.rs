@@ -9,6 +9,35 @@ pub(super) fn saved(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Value> {
     Ok(json!({"id": id, "rev": crate::history::edit_version_after(ctx.connection(),id)?}))
 }
 
+pub(super) fn refuse(message: &str) -> VaultError {
+    VaultError::Refused {
+        sentence: message.into(),
+    }
+}
+
+pub(super) fn new_id(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
+    if !crate::model::is_minted_id(id) {
+        return Err(refuse("Start a new entry and try again."));
+    }
+    if super::entity::find(ctx.connection(), id)?.is_some() {
+        return Err(refuse("This entry is already saved."));
+    }
+    Ok(())
+}
+
+pub(super) fn live(
+    ctx: &CommandCtx<'_, '_>,
+    id: &str,
+    kind: crate::model::Kind,
+) -> Result<[u8; 16]> {
+    if !super::entity::find(ctx.connection(), id)?
+        .is_some_and(|e| e.kind == kind && e.deleted_at.is_none())
+    {
+        return Err(refuse("Choose a saved entry in Health."));
+    }
+    crate::id::parse_id_bytes(id)
+}
+
 pub(super) fn instant(value: &str) -> Option<i64> {
     let civil = value.strip_suffix('Z')?;
     if !matches!(civil.len(), 16 | 19 | 21..=23)
@@ -23,6 +52,29 @@ pub(super) fn instant(value: &str) -> Option<i64> {
     let wall = crate::time::zone::parse_wall_iso(civil)?;
     (wall.hour < 24 && wall.minute < 60 && wall.second < 60)
         .then(|| crate::time::zone::wall_epoch(wall))
+}
+
+pub(super) fn day(value: &str) -> bool {
+    value.len() == 10 && crate::time::zone::parse_wall_iso(value).is_some()
+}
+
+pub(super) fn parse<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T> {
+    serde_json::from_value(value.clone())
+        .map_err(|_| refuse("Check the details of this Health entry."))
+}
+
+pub fn column<T: serde::de::DeserializeOwned>(
+    row: &rusqlite::Row<'_>,
+    name: &str,
+) -> rusqlite::Result<T> {
+    let index = row.as_ref().column_index(name)?;
+    serde_json::from_str(&row.get::<_, String>(index)?).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            index,
+            rusqlite::types::Type::Text,
+            Box::new(error),
+        )
+    })
 }
 
 fn write_record(bytes: &mut Vec<u8>, kind: &str, mut input: Value) -> Result<()> {
@@ -67,12 +119,35 @@ pub(crate) fn export(connection: &Connection) -> Result<Vec<u8>> {
             }),
         )?;
     }
+
+    let mut statement = connection.prepare(
+        "SELECT m.id,e.title,m.low_at,
+         (SELECT json_group_array(json_object('starts_on',p.starts_on,'dose',p.dose,'note',p.note,
+             'rule',p.rule,'times',json(p.times),'supply',p.supply) ORDER BY p.starts_on)
+          FROM medicine_plan p WHERE p.medicine_id=m.id) AS plans,
+         (SELECT json_group_array(json_object('day',d.day,'slot',d.slot,'status',d.status,
+             'at',strftime('%Y-%m-%dT%H:%M:%fZ',d.at/1000.0,'unixepoch')) ORDER BY d.day,d.slot)
+          FROM medicine_dose d WHERE d.medicine_id=m.id) AS doses
+         FROM medicine m JOIN entity e ON e.id=m.id WHERE e.deleted_at IS NULL ORDER BY m.id",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let record = super::medicine::Record {
+            id: crate::id::get_id(row, 0)?,
+            name: row.get(1)?,
+            low_at: row.get(2)?,
+            plans: column(row, "plans")?,
+            doses: column(row, "doses")?,
+        };
+        write_record(&mut bytes, "medicine", json!(record))?;
+    }
     Ok(bytes)
 }
 
 fn import(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let command = match ctx.required_str("kind")? {
         "gym" => "workout.add",
+        "medicine" => return parse::<super::medicine::Record>(&ctx.input["input"])?.create(ctx),
         _ => {
             return Err(VaultError::Refused {
                 sentence: "Choose a Health entry from your export.".into(),
@@ -87,7 +162,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
         "health.import",
         "health",
         r#"{"type":"object","required":["kind","input"],"additionalProperties":false,"properties":{
-          "kind":{"enum":["gym"]},"input":{"type":"object"}
+          "kind":{"enum":["gym","medicine"]},"input":{"type":"object"}
         }}"#,
         Idempotency::Once,
         &[],

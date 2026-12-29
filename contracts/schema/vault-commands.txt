@@ -87,6 +87,9 @@ locker.totp_code
 measurement.clear
 measurement.log
 measurement.record
+medicine.add
+medicine.edit
+medicine.record
 note.asset_add
 note.asset_remove
 note.asset_reorder

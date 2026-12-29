@@ -148,6 +148,9 @@ person.export_vcf,person,export_vcf,,person.export_vcf,one,,none,owner,handoff:o
 person.export_csv,person,export_csv,,person.export_csv,one,,none,owner,handoff:owner_check
 touch.log,touch,log,,touch.log,one,person day,pair:entity.trash,none,direct:log
 touch.edit,touch,edit,,touch.edit,one,,restore,none,handoff:open
+medicine.add,medicine,add,,medicine.add,one,,pair:entity.trash,none,handoff:open
+medicine.edit,medicine,edit,,medicine.edit,one,,restore,none,handoff:open
+medicine.record,medicine,record,,medicine.record,one,,restore,none,handoff:open
 workout.add,workout,add,,workout.add,one,,pair:entity.trash,none,handoff:open
 workout.save,workout,save,,workout.save,one,,restore,none,handoff:open
 health.import,health,import,,health.import,one,,pair:entity.trash,none,handoff:pick_file

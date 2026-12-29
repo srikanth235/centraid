@@ -234,6 +234,9 @@ pub fn host_row(
                 [key],
             )?;
         }
+        Kind::Medicine => {
+            db.execute("INSERT INTO medicine(id) VALUES (?1)", [key])?;
+        }
         Kind::Reading => {
             db.execute("INSERT INTO reading(id,person_id,metric,at,value) SELECT ?, self_id,'weight_kg',1,1 FROM vault", [key])?;
         }

@@ -1101,6 +1101,38 @@ WHEN EXISTS (
 )
 BEGIN SELECT RAISE(ABORT, 'Check the weight and repetitions in each set.'); END;
 
+CREATE TABLE medicine (
+  id       BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind     TEXT GENERATED ALWAYS AS ('medicine') VIRTUAL,
+  low_at   INTEGER CHECK (low_at >= 0 AND low_at <= 1000000),
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE medicine_plan (
+  medicine_id BLOB NOT NULL REFERENCES medicine(id) ON DELETE CASCADE,
+  starts_on   TEXT NOT NULL CHECK (date(starts_on) IS starts_on),
+  dose        TEXT NOT NULL CHECK (length(trim(dose)) BETWEEN 1 AND 200),
+  note        TEXT CHECK (note IS NULL OR length(note) <= 4096),
+  rule        TEXT NOT NULL CHECK (length(rule) BETWEEN 1 AND 300),
+  times       TEXT NOT NULL CHECK (json_valid(times) AND json_type(times) = 'array' AND json_array_length(times) BETWEEN 1 AND 24),
+  supply      INTEGER CHECK (supply BETWEEN 0 AND 1000000),
+  PRIMARY KEY (medicine_id, starts_on)
+) STRICT;
+CREATE INDEX medicine_stock ON medicine_plan(medicine_id, starts_on) WHERE supply IS NOT NULL;
+
+CREATE TABLE medicine_dose (
+  medicine_id BLOB NOT NULL REFERENCES medicine(id) ON DELETE CASCADE,
+  day         TEXT NOT NULL CHECK (date(day) IS day),
+  slot        TEXT NOT NULL CHECK (slot GLOB '[0-2][0-9]:[0-5][0-9]' AND slot < '24:00'),
+  status      TEXT NOT NULL,
+  status_domain TEXT GENERATED ALWAYS AS ('dose_status') VIRTUAL,
+  at          INTEGER NOT NULL CHECK (at >= 0),
+  FOREIGN KEY (status, status_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  PRIMARY KEY (medicine_id, day, slot)
+) STRICT;
+CREATE INDEX dose_by_status ON medicine_dose(status, status_domain);
+CREATE INDEX doses_taken ON medicine_dose(medicine_id, day) WHERE status = 'taken';
+
 -- One figure per person, day and metric. `stated_value` is what the health store last reported;
 -- `manual_value` is an explicit member override ("Set daily total") that stays until cleared
 -- ("Use phone's value"). `value` is `COALESCE(manual_value, stated_value)`.
@@ -1813,6 +1845,7 @@ INSERT INTO entity_kind (code, linkable, may_be_top, may_be_named, may_be_unname
   ('account',1,1,1,1), ('goal',0,0,1,0), ('txn',1,1,1,1), ('thread',0,1,1,0), ('locker_item',1,1,1,1),
   ('tag',0,1,1,1), ('category',0,1,1,1), ('workout_kind',0,1,1,1), ('touch_kind',0,1,1,1), ('relation',0,1,1,1),
   ('notebook',0,1,1,1), ('folder',0,1,1,0), ('album',0,1,1,0), ('list',0,1,1,1), ('task_list',0,1,1,1),
+  ('medicine',0,1,1,0),
   ('calendar',0,1,1,1);
 
 -- Where each kind may sit. A concept's parent is of its own kind.
@@ -1841,6 +1874,7 @@ INSERT INTO vocab (domain, code) VALUES
   ('repeat_decision','auto'), ('repeat_decision','add'), ('repeat_decision','change'),
   ('exercise_muscle','arms'), ('exercise_muscle','back'), ('exercise_muscle','chest'),
   ('exercise_muscle','core'), ('exercise_muscle','legs'), ('exercise_muscle','shoulders'), ('exercise_muscle','full_body'),
+  ('dose_status','taken'), ('dose_status','skipped'),
   ('container_kind','notebook'), ('container_kind','folder'), ('container_kind','album'),
   ('container_kind','list'), ('container_kind','task_list'), ('container_kind','calendar'),
   ('palette','blue'), ('palette','mustard'), ('palette','violet'), ('palette','petrol'),

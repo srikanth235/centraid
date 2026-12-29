@@ -2247,6 +2247,42 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        "medicine",
+        "add",
+        "medicine.add",
+        &[
+            mint_req("id"),
+            req("name", Ty::Text),
+            opt("low_at", Ty::Int),
+            req("plan", Ty::Object),
+        ],
+    )
+    .pair("entity.trash")
+    .hand(Handoff::Open),
+    act(
+        "medicine",
+        "edit",
+        "medicine.edit",
+        &[
+            req("id", Ty::Text),
+            req("expected_rev", Ty::Int),
+            opt("zone", Ty::Text),
+            req("plan", Ty::Object),
+        ],
+    )
+    .hand(Handoff::Open),
+    act(
+        "medicine",
+        "record",
+        "medicine.record",
+        &[
+            req("id", Ty::Text),
+            req("expected_rev", Ty::Int),
+            req("dose", Ty::Object),
+        ],
+    )
+    .hand(Handoff::Open),
+    act(
         "workout",
         "add",
         "workout.add",
@@ -2279,7 +2315,10 @@ pub const ACTIONS: &[ActionDecl] = &[
         "health",
         "import",
         "health.import",
-        &[req("kind", Ty::OneOf(&["gym"])), req("input", Ty::Object)],
+        &[
+            req("kind", Ty::OneOf(&["gym", "medicine"])),
+            req("input", Ty::Object),
+        ],
     )
     .pair("entity.trash")
     .hand(Handoff::PickFile),

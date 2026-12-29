@@ -79,6 +79,7 @@ pub mod loan;
 pub mod locker;
 pub mod locker_portable;
 pub mod measurement;
+pub mod medicine;
 pub mod mention;
 pub mod money;
 pub mod money_repeat;
@@ -557,6 +558,7 @@ impl Registry {
             health_log::definitions,
             health_portable::definitions,
             history::definitions,
+            medicine::definitions,
             measurement::definitions,
             locker::definitions,
             goal::definitions,
@@ -685,6 +687,7 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "event.propose",
     "goal.add",
     "workout.add",
+    "medicine.add",
     "note.create",
     "person.add",
     "photo.add",

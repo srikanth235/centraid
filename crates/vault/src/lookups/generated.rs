@@ -18,7 +18,7 @@ pub const LOOKUP_TABLES: [&str; 13] = [
     "vocab",
 ];
 
-codes! { Kind, 26;
+codes! { Kind, 27;
     Person => "person",
     Place => "place",
     Event => "event",
@@ -44,6 +44,7 @@ codes! { Kind, 26;
     Album => "album",
     List => "list",
     TaskList => "task_list",
+    Medicine => "medicine",
     Calendar => "calendar",
 }
 
@@ -94,6 +95,7 @@ pub const KIND_SPECS: [KindSpec; Kind::ALL.len()] = [
         true,
         true,
     ),
+    KindSpec::new(Kind::Medicine, KindGroup::Own, false, true, true, false),
     KindSpec::new(
         Kind::Calendar,
         KindGroup::Container,
