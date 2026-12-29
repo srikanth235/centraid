@@ -181,6 +181,11 @@ impl Scheduler {
             }
             phone.locale.clone_from(&launched.locale);
         }
+        self.whole_again();
+    }
+
+    /// The next set is given whole, even to a shell that was already sent it.
+    pub fn whole_again(&self) {
         self.lock().last = None;
     }
 

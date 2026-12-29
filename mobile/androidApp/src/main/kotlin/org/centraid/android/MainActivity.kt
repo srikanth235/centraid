@@ -42,7 +42,6 @@ import org.centraid.android.session.ShellEffects.VaultIssue
 import org.centraid.android.kit.LocalLaunchHandoff
 import org.centraid.android.kit.KitWords
 import org.centraid.android.kit.OwnerPrompt
-import org.centraid.android.notify.Notify
 import org.centraid.android.notify.NotifyTaps
 import org.centraid.android.room.PhotoLibraryChrome
 import org.centraid.android.room.PhotoViewerChrome
@@ -203,7 +202,7 @@ public class MainActivity : FragmentActivity() {
                         deliverShareFailure(opened)
                         value = opened
                         opened.scope.launch { NotifyTaps.flush(opened.rooms, opened.screens, opened.notificationOwner) }
-                        opened.scope.launch { Notify.drain(applicationContext) }
+                        opened.scope.launch { opened.replayPresses() }
                         awaitCancellation()
                     } finally {
                         rust.detach()

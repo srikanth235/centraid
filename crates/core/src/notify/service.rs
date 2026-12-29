@@ -251,6 +251,9 @@ impl HandleState {
                     },
                     &outbox::DeviceLedger(&device),
                 );
+                // A closed app is opened only for the press, and may be gone before it hears the
+                // event that says what changed.
+                service.scheduler.whole_again();
             }
             None => {}
         }

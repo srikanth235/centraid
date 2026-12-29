@@ -2037,6 +2037,39 @@ fn a_late_press_from_another_vault_is_settled_without_running_after_restart() {
 }
 
 #[test]
+fn a_press_is_answered_with_the_whole_set_even_when_another_reader_heard_it_first() {
+    use wire::NotifyPressOutcome as O;
+    let world = World::new();
+    world.handle.attach_notify(Arc::new(English));
+    world.task(881, "2026-11-27T09:00:00.000Z");
+    world.task(882, "2026-11-27T10:00:00.000Z");
+    let done = press(
+        "press-done",
+        &world.vault_id(),
+        wire::NotificationVerb::Done,
+        &id(881),
+        NOW,
+    );
+    for outcome in [O::Applied, O::Already] {
+        let response = common::ask(
+            &world.handle,
+            wire::request::Kind::Notify(wire::NotifyRequest {
+                kind: Some(wire::notify_request::Kind::Presses(wire::NotifyPresses {
+                    items: vec![done.clone()],
+                })),
+            }),
+        );
+        let wire::response::Kind::Notify(response) = response else {
+            panic!("notification press returns NotifyResponse");
+        };
+        assert_eq!(response.results[0].outcome, outcome as i32);
+        let schedule = response.schedule.expect("the whole set");
+        assert_eq!(schedule.all.len(), 1);
+        assert!(schedule.all[0].open_url.contains(&id(882)));
+    }
+}
+
+#[test]
 fn a_snooze_pressed_long_ago_has_expired_and_a_press_on_a_missing_item_is_declined() {
     use wire::NotifyPressOutcome as O;
     let world = World::new();

@@ -140,6 +140,12 @@ internal object AppSession {
 
         fun drainShareInbox() = rooms.requestShareInboxDrain(ShareInboxWriter.inboxDir(context))
 
+        /** The core opens before its vault does, and refuses a press until then. */
+        suspend fun replayPresses() {
+            notificationOwner.awaitOwner()
+            Notify.replayPresses(context, core)
+        }
+
         suspend fun refreshWidgets(refreshNotifications: Boolean) {
             val owner = if (refreshNotifications) notificationOwner.refresh() else activeVaultOwnerId
             val validOwner = owner.takeIf(String::isNotEmpty)
@@ -501,8 +507,8 @@ internal object AppSession {
             rooms.open(RoomClient.DEFAULT_TAB, tab = RoomClient.DEFAULT_TAB, root = true)
             devRoom?.let { key -> launch { launchDevRoom(rooms, key) } }
             open.drainShareInbox()
-            Notify.replayPresses(context, core)
             open.refreshWidgets(refreshNotifications = true)
+            open.replayPresses()
         }
         return open
     }

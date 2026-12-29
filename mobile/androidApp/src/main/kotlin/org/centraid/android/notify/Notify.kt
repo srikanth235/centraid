@@ -284,7 +284,7 @@ internal object Notify {
         return answerWith(
             outbox = NotifyOutbox(app),
             cancelBanner = { id -> NotificationManagerCompat.from(app).cancel(id, SLOT) },
-            replay = { AppSession.use(app) { open -> replayPresses(app, open.core) } },
+            replay = { AppSession.use(app) { open -> open.replayPresses() } },
             notificationId = notificationId,
             verb = verb,
             entityId = entityId,
@@ -398,12 +398,6 @@ internal object Notify {
         response.schedule?.let { updated ->
             applyAndReport(context, core, updated) { null }
         }
-    }
-
-    suspend fun drain(context: Context) {
-        val app = context.applicationContext
-        if (NotifyOutbox(app).pending().isEmpty()) return
-        AppSession.use(app) { open -> replayPresses(app, open.core) }
     }
 
     private fun cancel(app: Context, store: NotifyStore, manager: NotificationManagerCompat, item: PendingNotification) {
