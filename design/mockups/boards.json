@@ -852,7 +852,7 @@
             {"name": "PhotosSelectDrag", "title": "Photos, selecting, a drag picks a run"},
             {"name": "PhotosSelectionMenu", "title": "Photos, edit selected items"},
             {"name": "PhotoViewerStrip", "title": "Photos viewer, strip of neighbours (proposal)"},
-            {"name": "PhotosOnThisDay", "title": "Photos, on this day (proposal)"},
+            {"name": "PhotosOnThisDay", "title": "Photos, on this day, opened from Home"},
             {"name": "PhotoViewerCamera", "title": "Photos viewer, camera and file details (proposal)"},
             {"name": "PhotosScrolling", "title": "Photos, scrolling shows the zoom switch"},
             {"name": "PhotosMonths", "title": "Photos by month, scrolled"},
