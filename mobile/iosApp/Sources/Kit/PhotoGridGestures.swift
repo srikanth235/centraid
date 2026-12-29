@@ -290,7 +290,6 @@ struct PhotoStrip: View {
                 }
             }
             .frame(width: side, height: item.current ? largeHeight : smallHeight)
-            .frame(height: largeHeight)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay {
                 if item.current {
@@ -298,6 +297,7 @@ struct PhotoStrip: View {
                         .strokeBorder(AppAccent("photos").fill, lineWidth: 2.5)
                 }
             }
+            .frame(height: largeHeight)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(item.thumb.alt)

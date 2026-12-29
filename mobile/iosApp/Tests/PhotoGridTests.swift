@@ -57,6 +57,17 @@ final class PhotoGridTests: XCTestCase {
         XCTAssertLessThanOrEqual(side * 4 + PhotoGridMath.tileGap * 3, 390)
     }
 
+    func testRowsReachTheEdgeAtEveryZoom() throws {
+        for width: CGFloat in [375, 390, 402, 440] {
+            for zoom: Centraid_Core_V1_RoomPhotoZoom in [.all, .months, .years] {
+                let rows = PhotoGridMath.squareRows(tiles: tiles(7), containerWidth: width, zoom: zoom)
+                let items = try XCTUnwrap(rows.first).items
+                let gaps = PhotoGridMath.tileGap * CGFloat(items.count - 1)
+                XCTAssertEqual(items.map(\.side).reduce(gaps, +), width, accuracy: 0.001)
+            }
+        }
+    }
+
     func testLongPressUsesTheHeldTileAndBothEndsOfAHorizontalDrag() {
         let ids = ["a", "b", "c", "d", "e"]
         func held(_ tile: String, _ start: String?, _ end: String?, _ x: CGFloat, _ y: CGFloat) -> [String] {

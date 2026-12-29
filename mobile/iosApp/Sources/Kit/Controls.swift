@@ -518,17 +518,21 @@ private struct HeaderKeyPlate: ViewModifier {
     }
 }
 
-private struct MediaPlateWhenOver: ViewModifier {
+private struct EdgeOverMedia: ViewModifier {
     @Environment(\.overMedia) private var overMedia
 
     func body(content: Content) -> some View {
-        if let overMedia { content.mediaKeyPlate(overMedia) } else { content }
+        content.overlay {
+            if overMedia != nil {
+                Circle().strokeBorder(Color.white.opacity(0.5), lineWidth: 1).allowsHitTesting(false)
+            }
+        }
     }
 }
 
 extension View {
-    /// For a key that draws its own face (the ink circles): the band's plate only over a photograph.
-    func mediaKeyPlateWhenOver() -> some View { modifier(MediaPlateWhenOver()) }
+    /// For the solid ink circles: over a photograph a thin light edge keeps a dark key off a dark sky.
+    func edgeOverMedia() -> some View { modifier(EdgeOverMedia()) }
 
     /// A key over a photograph: the band's plate, light on a light page and dark on a dark one.
     func mediaKeyPlate(_ page: ColorScheme, words: Bool = false) -> some View {

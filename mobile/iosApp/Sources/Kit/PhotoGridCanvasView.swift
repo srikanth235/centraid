@@ -157,6 +157,10 @@ enum PhotoGridMath {
         return min(max(CGFloat(aspectMilli) / 1000, 0.45), 2.5)
     }
 
+    static func side(containerWidth: CGFloat, columns: Int) -> CGFloat {
+        (containerWidth - tileGap * CGFloat(columns - 1)) / CGFloat(columns)
+    }
+
     static func squareRows(
         tiles: [Centraid_Core_V1_RoomPhotoTile],
         containerWidth: CGFloat,
@@ -165,7 +169,7 @@ enum PhotoGridMath {
     ) -> [PhotoSquareRow] {
         guard containerWidth > 0, !tiles.isEmpty else { return [] }
         let columns = columns(for: zoom)
-        let side = ((containerWidth - tileGap * CGFloat(columns - 1)) / CGFloat(columns)).rounded(.down)
+        let side = side(containerWidth: containerWidth, columns: columns)
         return stride(from: 0, to: tiles.count, by: columns).map { start in
             let items = tiles[start..<min(start + columns, tiles.count)].enumerated().map { offset, tile in
                 let index = start + offset
@@ -190,7 +194,7 @@ enum PhotoGridMath {
         viewport: CGFloat
     ) -> [PhotoSectionLayout] {
         let columns = columns(for: zoom)
-        let side = ((containerWidth - tileGap * CGFloat(columns - 1)) / CGFloat(columns)).rounded(.down)
+        let side = side(containerWidth: containerWidth, columns: columns)
         let flat = sections.flatMap { section in section.tiles.map { (tile: $0, date: section.date) } }
         var ranges: [Range<Int>] = []
         var start = 0
@@ -439,7 +443,6 @@ struct PhotoGridCanvasView: View {
             }
         }
         .aspectRatio(CGFloat(columns) / CGFloat(lines), contentMode: .fit)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.bottom, 8)
     }
 
@@ -1002,7 +1005,6 @@ private struct PhotoViewerView: View {
     @State private var dismissDrag: CGFloat = 0
     @State private var chromeHidden = false
     @State private var video: MediaPlayback?
-    @State private var videoPlaying = false
 
     @State private var slideshowPaused = false
     @State private var slideshowHeld = false
@@ -1041,6 +1043,12 @@ private struct PhotoViewerView: View {
             ZStack {
                 ground.ignoresSafeArea()
 
+                if !detailsOpen {
+                    mediaStage(in: wholeScreen(geo))
+                        .ignoresSafeArea()
+                        .offset(y: dismissDrag)
+                        .opacity(pulledOpacity)
+                }
                 VStack(spacing: 0) {
                     if !viewer.slideshow, !viewer.title.isEmpty, !chromeHidden {
                         viewerBar
@@ -1055,20 +1063,19 @@ private struct PhotoViewerView: View {
                             }
                         }
                     } else {
-                        mediaStage(in: geo.size)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .offset(y: dismissDrag)
+                        Spacer(minLength: 0)
                     }
-                    VStack(spacing: 0) {
+                    VStack(spacing: 8) {
                         if !detailsOpen {
                             videoTransport
+                                .bandGround(Capsule(), solid: "bgElev")
+                                .padding(.horizontal, CentraidGeometry.pageMargin)
                             if PhotoGridMath.showsStrip(chromeHidden: chromeHidden, detailsOpen: detailsOpen, slideshow: viewer.slideshow, neighbours: viewer.strip.count) {
                                 PhotoStrip(
                                     items: viewer.strip,
                                     contentPaths: contentPaths,
                                     onPage: emitPage
                                 )
-                                .padding(.bottom, 8)
                             }
                         }
                         if !viewer.slideshow, !chromeHidden {
@@ -1077,7 +1084,7 @@ private struct PhotoViewerView: View {
                     }
                     .pageToolbar()
                 }
-                .opacity(1 - min(dismissDrag / 600, 0.4))
+                .opacity(pulledOpacity)
             }
             .environment(\.colorScheme, viewer.slideshow ? .dark : scheme)
             .statusBarHidden(barsHidden)
@@ -1130,10 +1137,19 @@ private struct PhotoViewerView: View {
         }
     }
 
+    private var pulledOpacity: Double { 1 - min(dismissDrag / 600, 0.4) }
+
+    private func wholeScreen(_ geo: GeometryProxy) -> CGSize {
+        let edges = geo.safeAreaInsets
+        return CGSize(
+            width: geo.size.width + edges.leading + edges.trailing,
+            height: geo.size.height + edges.top + edges.bottom
+        )
+    }
+
     private func releaseVideo() {
         video?.teardown()
         video = nil
-        videoPlaying = false
     }
 
     private func mediaStage(in size: CGSize) -> some View {
@@ -1154,8 +1170,6 @@ private struct PhotoViewerView: View {
                 if isVideo { Color.black } else { Surface.fill }
                 if let video {
                     MediaVideoSurface(player: video.player)
-                        // Refresh the central Play key on state changes without tracking every playback tick.
-                        .onReceive(video.$playing) { videoPlaying = $0 }
                 } else if let imageLocation {
                     ContentImage(
                         path: imageLocation.path,
@@ -1251,9 +1265,7 @@ private struct PhotoViewerView: View {
                         }
                     }
             )
-            if let video, !videoPlaying {
-                MediaPlayKey(identifier: "photo-video-play") { video.toggle() }
-            } else if viewer.slideshow, slideshowHeld {
+            if viewer.slideshow, slideshowHeld {
                 MediaPlayKey(identifier: "photo-slideshow-play") { slideshowHeld = false }
             }
         }
@@ -1265,49 +1277,15 @@ private struct PhotoViewerView: View {
     private var viewerFooter: some View {
         let verbs = viewer.toolbar
         let middle = verbs.count > 2 ? Array(verbs.dropFirst().dropLast()) : []
-        return VStack(spacing: 6) {
-            if !detailsOpen, viewer.hasCurrent, !viewer.current.caption.isEmpty {
-                Text(viewer.current.caption)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
+        return VStack(spacing: 8) {
+            if showsNotes, detailsOpen {
+                viewerNotes.padding(.horizontal, CentraidGeometry.pageMargin)
+            } else if showsNotes {
+                viewerNotes
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .bandGround(RoundedRectangle(cornerRadius: 16, style: .continuous), solid: "bgElev")
                     .padding(.horizontal, CentraidGeometry.pageMargin)
-            }
-            if !viewer.originalNote.isEmpty {
-                let layout = dynamicTypeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                    : AnyLayout(HStackLayout(spacing: 12))
-                layout {
-                    Text(viewer.originalNote)
-                        .kitType(.meta)
-                        .foregroundStyle(Surface.meta)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if viewer.hasOriginalLoad {
-                        Button { callbacks.tap(viewer.originalLoad.selectorID) } label: {
-                            Text(viewer.originalLoad.label)
-                                .kitType(.meta)
-                                .kitStrong()
-                                .foregroundStyle(Surface.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier(viewer.originalLoad.selectorID)
-                    }
-                }
-                .padding(.horizontal, CentraidGeometry.pageMargin)
-            }
-            if !viewer.originalError.isEmpty {
-                Text(viewer.originalError)
-                    .kitType(.meta)
-                    .foregroundStyle(StateColor.red.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
-                    .accessibilityIdentifier("photo-viewer-original-error")
             }
             HStack(spacing: 12) {
                 if let lead = verbs.first {
@@ -1336,55 +1314,88 @@ private struct PhotoViewerView: View {
         }
     }
 
+    private var caption: String {
+        !detailsOpen && viewer.hasCurrent ? viewer.current.caption : ""
+    }
+
+    private var showsNotes: Bool {
+        !caption.isEmpty || !viewer.originalNote.isEmpty || !viewer.originalError.isEmpty
+    }
+
+    private var viewerNotes: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !caption.isEmpty {
+                Text(caption)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.ink)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if !viewer.originalNote.isEmpty {
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                    : AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                    Text(viewer.originalNote)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if viewer.hasOriginalLoad {
+                        Button { callbacks.tap(viewer.originalLoad.selectorID) } label: {
+                            Text(viewer.originalLoad.label)
+                                .kitType(.meta)
+                                .kitStrong()
+                                .foregroundStyle(Surface.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(viewer.originalLoad.selectorID)
+                    }
+                }
+            }
+            if !viewer.originalError.isEmpty {
+                Text(viewer.originalError)
+                    .kitType(.meta)
+                    .foregroundStyle(StateColor.red.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("photo-viewer-original-error")
+            }
+        }
+    }
+
     private func toolbarCircle(_ verb: Centraid_Core_V1_RoomPhotoVerb) -> some View {
         toolbarKey(verb)
             .frame(width: 56, height: 56)
             .bandGround(Circle(), solid: "bgElev", interactive: true)
     }
 
-    /// PhotoViewer's own bar: Close at the leading edge, the day and "07:48 · place" centred, the menu
+    private func barKey(_ icon: String) -> some View {
+        CentraidIconView(iconKey: icon, tint: Surface.ink, size: 18)
+            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+            .contentShape(Circle())
+            .bandGround(Circle(), solid: "bg", interactive: true)
+    }
+
+    /// PhotoViewer's own bar: Back at the leading edge, the day and "07:48 · place" centred, the menu
     /// at the trailing edge.
     private var viewerBar: some View {
         HStack(spacing: 8) {
-            KitIconKey(
-                iconKey: "ChevronLeft",
-                label: KitWords.DISMISS,
-                round: true,
-                glass: true,
-                identifier: viewer.closeSelectorID.isEmpty ? "photo-viewer-close" : viewer.closeSelectorID,
-                action: { callbacks.tap(viewer.closeSelectorID) }
-            )
+            Button { callbacks.tap(viewer.closeSelectorID) } label: { barKey("ChevronLeft") }
+                .buttonStyle(.plain)
+                .accessibilityLabel(KitWords.BACK)
+                .accessibilityIdentifier(viewer.closeSelectorID.isEmpty ? "photo-viewer-close" : viewer.closeSelectorID)
             Spacer(minLength: 0)
-            VStack(spacing: 1) {
-                Text(viewer.title)
-                    .kitType(.key)
-                    .foregroundStyle(Surface.ink)
-                    .kitLineLimit()
-                    .minimumScaleFactor(0.7)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                if !viewer.subtitle.isEmpty {
-                    Text(viewer.subtitle)
-                        .kitType(.meta)
-                        .foregroundStyle(Surface.meta)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            // The corner stays shallow enough for the top line when the date wraps.
-            .bandGround(RoundedRectangle(cornerRadius: 24, style: .continuous), solid: "bgElev")
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("photo-viewer-date")
+            if !detailsOpen { datePill }
             Spacer(minLength: 0)
             if viewer.hasMenu, !viewer.menu.sections.isEmpty {
                 Menu {
                     RoomMenuContent(menu: viewer.menu, onTap: callbacks.tap)
                 } label: {
-                    CentraidIconView(iconKey: "MoreHoriz", tint: Surface.ink, size: 18)
-                        .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                        .bandGround(Circle(), solid: "bg", interactive: true)
+                    barKey("MoreHoriz")
                 }
                 .accessibilityLabel(KitWords.BAND_MORE)
                 .accessibilityIdentifier(viewer.menu.selectorID.isEmpty ? "photo-viewer-menu" : viewer.menu.selectorID)
@@ -1396,6 +1407,31 @@ private struct PhotoViewerView: View {
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .padding(.bottom, 8)
+    }
+
+    private var datePill: some View {
+        VStack(spacing: 1) {
+            Text(viewer.title)
+                .kitType(.key)
+                .foregroundStyle(Surface.ink)
+                .kitLineLimit()
+                .minimumScaleFactor(0.7)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if !viewer.subtitle.isEmpty {
+                Text(viewer.subtitle)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        // The corner stays shallow enough for the top line when the date wraps.
+        .bandGround(RoundedRectangle(cornerRadius: 24, style: .continuous), solid: "bgElev")
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("photo-viewer-date")
     }
 
     private func toolbarKey(_ verb: Centraid_Core_V1_RoomPhotoVerb) -> some View {

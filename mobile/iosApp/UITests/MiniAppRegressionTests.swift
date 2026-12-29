@@ -527,6 +527,7 @@ final class MiniAppRegressionTests: XCTestCase {
         XCTAssertTrue(app.el("photo-viewer-date").exists)
         info.tap()
         XCTAssertTrue(waitFor { info.isSelected })
+        XCTAssertFalse(app.el("photo-viewer-date").exists)
         capture("photos-settled-inline-info")
         info.tap()
         XCTAssertTrue(waitFor { !info.isSelected })
@@ -549,7 +550,7 @@ final class MiniAppRegressionTests: XCTestCase {
             XCTAssertTrue(info.waitForExistence(timeout: 5))
             capture("photos-settled-chrome-restored")
         }
-        let close = app.buttons.matching(NSPredicate(format: "label == %@", "Dismiss")).firstMatch
+        let close = app.buttons.matching(NSPredicate(format: "label == %@", "Back")).firstMatch
         XCTAssertTrue(close.exists)
         XCTAssertEqual(close.identifier, "back")
         if close.exists { close.tap() }

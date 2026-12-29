@@ -1059,6 +1059,7 @@ struct RoomSectionBlock: View {
                 VStack(spacing: 0) {
                     ForEach(Array(section.blocks.enumerated()), id: \.offset) { _, block in
                         RoomBlockView(block: block, callbacks: callbacks)
+                            .padding(.horizontal, block.photoGrid.inPage ? CentraidGeometry.pageMargin : 0)
                     }
                 }
             }

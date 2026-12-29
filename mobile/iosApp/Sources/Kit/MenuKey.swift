@@ -5,6 +5,7 @@ import SwiftUI
 /// PersonMenu): the item's name as the title, a tile on every row, the trash row last.
 struct RoomMenuKey<Face: View>: View {
     let menu: Centraid_Core_V1_RoomMenu
+    var underKey = false
     let onTap: (String) -> Void
     @ViewBuilder let face: () -> Face
 
@@ -22,6 +23,10 @@ struct RoomMenuKey<Face: View>: View {
                         }
                     }
                 }
+        } else if underKey {
+            Button { presented = true } label: { face() }
+                .buttonStyle(.plain)
+                .kitMenu(menu, isPresented: $presented) { onTap($0.selectorID) }
         } else {
             Menu {
                 RoomMenuContent(menu: menu, onTap: onTap)

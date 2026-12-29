@@ -30,7 +30,7 @@ struct KitMenuList: View {
                         if position > 0, !choice {
                             Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline).accessibilityHidden(true)
                         }
-                        row(item, choice: choice, glyph: !section.items.contains(where: \.checked))
+                        row(item, choice: choice)
                     }
                 }
             }
@@ -42,7 +42,7 @@ struct KitMenuList: View {
         .accessibilityIdentifier(menu.selectorID)
     }
 
-    private func row(_ item: Centraid_Core_V1_RoomMenuItem, choice: Bool, glyph: Bool) -> some View {
+    private func row(_ item: Centraid_Core_V1_RoomMenuItem, choice: Bool) -> some View {
         let ink = !item.enabled ? Surface.meta : (item.destructive ? StateColor.red.text : Surface.ink)
         return Button { onTap(item) } label: {
             HStack(spacing: 10) {
@@ -62,7 +62,7 @@ struct KitMenuList: View {
                 if item.chevron {
                     CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
                         .accessibilityHidden(true)
-                } else if glyph, !item.icon.isEmpty {
+                } else if !item.icon.isEmpty {
                     CentraidIconView(iconKey: item.icon, tint: ink, size: 18)
                         .accessibilityHidden(true)
                 }
@@ -76,5 +76,22 @@ struct KitMenuList: View {
         .disabled(!item.enabled)
         .accessibilityAddTraits(item.checked ? .isSelected : [])
         .accessibilityIdentifier(item.selectorID.isEmpty ? "kit-menu-row" : item.selectorID)
+    }
+}
+
+extension View {
+    /// The header's menus use the kit's list: a system menu takes the bar's scheme, which is dark over photographs.
+    func kitMenu(
+        _ menu: Centraid_Core_V1_RoomMenu,
+        isPresented: Binding<Bool>,
+        onPick: @escaping (Centraid_Core_V1_RoomMenuItem) -> Void
+    ) -> some View {
+        popover(isPresented: isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            KitMenuList(menu: menu) { item in
+                isPresented.wrappedValue = false
+                onPick(item)
+            }
+            .presentationCompactAdaptation(.popover)
+        }
     }
 }

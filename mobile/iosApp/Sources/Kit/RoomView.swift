@@ -1353,7 +1353,7 @@ struct RoomHeaderKeyView: View {
     var body: some View {
         switch key.role {
         case .add where key.hasMenu:
-            RoomMenuKey(menu: key.menu, onTap: onTap) {
+            RoomMenuKey(menu: key.menu, underKey: true, onTap: onTap) {
                 KitAccentFace(iconKey: key.icon.isEmpty ? "Plus" : key.icon, grows: grows)
             }
             .disabled(!key.enabled)
@@ -1435,26 +1435,15 @@ struct RoomFilterButton: View {
                     .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
                     .background(Circle().fill(Theme.color("text", scheme)))
                     .contentShape(Rectangle())
-                    .mediaKeyPlateWhenOver()
+                    .edgeOverMedia()
             } else {
                 CentraidIconView(iconKey: "Sliders", tint: Theme.color("text", scheme), size: 18)
                     .headerKeyPlate()
             }
         }
         .buttonStyle(.plain)
-        // ANCHORED UNDER ITS KEY (#1284): the system menu grew out of the key over the title in the
-        // same row; a popover with its arrow on top always opens below the bar.
-        .popover(isPresented: $menuOpen, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-            KitMenuList(menu: filter.menu) { item in
-                if item.opensFilters {
-                    sheetAfterMenu = true
-                    menuOpen = false
-                } else {
-                    menuOpen = false
-                    onTap(item.selectorID)
-                }
-            }
-            .presentationCompactAdaptation(.popover)
+        .kitMenu(filter.menu, isPresented: $menuOpen) { item in
+            if item.opensFilters { sheetAfterMenu = true } else { onTap(item.selectorID) }
         }
         .onChange(of: menuOpen) { _, open in
             if !open, sheetAfterMenu {

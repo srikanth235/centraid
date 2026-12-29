@@ -303,7 +303,6 @@ private struct ZoomableImage: View {
 
 private struct AttachmentPlayer: View {
     let playback: MediaPlayback
-    @State private var playing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -312,11 +311,7 @@ private struct AttachmentPlayer: View {
                     Color.black
                     MediaVideoSurface(player: playback.player)
                         .accessibilityIdentifier("doc-preview-video")
-                    if !playing {
-                        MediaPlayKey(identifier: "doc-preview-play") { playback.toggle() }
-                    }
                 }
-                .onReceive(playback.$playing) { playing = $0 }
             }
             MediaTransport(playback: playback, identifier: "doc-preview")
                 .padding(.vertical, 4)

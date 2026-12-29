@@ -1,13 +1,14 @@
 import SwiftUI
 
-/// The panel under the photo when Info is open, scrolling with the page: the caption field, the
-/// capture line with its Adjust link, the file name, the camera card, then the details blocks (the
-/// place card, albums, tags). It has no header and no Done: a swipe down closes it.
+/// The panel under the photo when Info is open, scrolling with the page: the caption field, when it
+/// was taken, the file name, the camera card, then the details blocks (the place card, albums, tags).
+/// It has no header and no Done: a swipe down closes it.
 struct PhotoViewerInfoPanel: View {
     let viewer: Centraid_Core_V1_RoomPhotoViewer
     let callbacks: RoomCallbacks
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -15,7 +16,12 @@ struct PhotoViewerInfoPanel: View {
                 if viewer.info.hasCaption {
                     RoomFieldView(field: viewer.info.caption, callbacks: callbacks)
                 }
-                whenRow
+                if viewer.info.hasTaken {
+                    factRow(viewer.info.taken)
+                        .kitCard()
+                        .padding(.horizontal, CentraidGeometry.pageMargin)
+                        .accessibilityIdentifier("photo-viewer-when")
+                }
                 if !viewer.info.fileName.isEmpty {
                     Text(viewer.info.fileName)
                         .kitType(.row)
@@ -35,29 +41,6 @@ struct PhotoViewerInfoPanel: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("photo-viewer-details")
-    }
-
-    private var whenRow: some View {
-        HStack(spacing: 8) {
-            Text(viewer.info.whenLine)
-                .kitType(.row)
-                .foregroundStyle(Surface.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("photo-viewer-when")
-            Spacer(minLength: 8)
-            if viewer.info.hasAdjust {
-                Button { callbacks.tap(viewer.info.adjust.selectorID) } label: {
-                    Text(viewer.info.adjust.label)
-                        .kitType(.key)
-                        .foregroundStyle(AppAccent("photos").text)
-                        .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(viewer.info.adjust.selectorID)
-            }
-        }
-        .padding(.horizontal, CentraidGeometry.pageMargin)
     }
 
     private func cameraCard(_ camera: Centraid_Core_V1_RoomPhotoCamera) -> some View {
@@ -135,7 +118,8 @@ struct PhotoViewerInfoPanel: View {
     }
 
     private func factRow(_ fact: Centraid_Core_V1_RoomPhotoFact) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let beside = fact.links.count == 1 && !dynamicTypeSize.isAccessibilitySize
+        return VStack(alignment: .leading, spacing: 0) {
             let content = HStack(alignment: .center, spacing: 12) {
                 CentraidIconView(iconKey: fact.icon, tint: fact.accent ? AppAccent("photos").text : Surface.meta, size: 18)
                 VStack(alignment: .leading, spacing: 0) {
@@ -148,31 +132,38 @@ struct PhotoViewerInfoPanel: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .contentShape(Rectangle())
-            if fact.selectorID.isEmpty {
-                content
-            } else {
-                Button { callbacks.tap(fact.selectorID) } label: { content }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier(fact.selectorID)
-            }
-            if !fact.links.isEmpty {
-                KitWrapLayout(spacing: 16, lineSpacing: 0) {
-                    ForEach(fact.links, id: \.selectorID) { link in
-                        Button { callbacks.tap(link.selectorID) } label: {
-                            Text(link.label)
-                                .kitType(.key)
-                                .foregroundStyle(AppAccent("photos").text)
-                                .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                                .contentShape(Rectangle())
-                        }
+            HStack(spacing: 0) {
+                if fact.selectorID.isEmpty {
+                    content
+                } else {
+                    Button { callbacks.tap(fact.selectorID) } label: { content }
                         .buttonStyle(.plain)
-                        .accessibilityIdentifier(link.selectorID)
-                    }
+                        .accessibilityIdentifier(fact.selectorID)
+                }
+                if beside, let link = fact.links.first {
+                    factLink(link).padding(.trailing, 14)
+                }
+            }
+            if !beside, !fact.links.isEmpty {
+                KitWrapLayout(spacing: 16, lineSpacing: 0) {
+                    ForEach(fact.links, id: \.selectorID) { link in factLink(link) }
                 }
                 .padding(.leading, 44)
                 .padding(.trailing, 14)
                 .padding(.bottom, 4)
             }
         }
+    }
+
+    private func factLink(_ link: Centraid_Core_V1_RoomAction) -> some View {
+        Button { callbacks.tap(link.selectorID) } label: {
+            Text(link.label)
+                .kitType(.key)
+                .foregroundStyle(Surface.ink)
+                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(link.selectorID)
     }
 }

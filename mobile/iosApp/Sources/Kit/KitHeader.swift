@@ -73,6 +73,6 @@ struct KitAccentFace: View {
             .frame(width: CentraidGeometry.targetMinCoarse * factor, height: CentraidGeometry.targetMinCoarse * factor)
             .background(Circle().fill(accent.fill))
             .contentShape(Circle())
-            .mediaKeyPlateWhenOver()
+            .edgeOverMedia()
     }
 }
