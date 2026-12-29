@@ -22,6 +22,7 @@ catalog! {
     plain tab_calendar = ("Calendar", "Calendar");
     plain tab_calendars = ("Calendars", "Calendars");
     plain view_day = ("Day", "Day");
+    plain view_three = ("3 days", "3 days");
     plain view_week = ("Week", "Week");
     plain view_month = ("Month", "Month");
     plain view_list = ("List", "List");
@@ -37,10 +38,14 @@ catalog! {
     plain list_empty = ("Nothing in the next two weeks", "Nothing in the next two weeks");
     plain previous_day = ("Previous day", "Previous day");
     plain next_day = ("Next day", "Next day");
+    plain previous_three = ("Previous 3 days", "Previous 3 days");
+    plain next_three = ("Next 3 days", "Next 3 days");
     plain previous_week = ("Previous week", "Previous week");
     plain next_week = ("Next week", "Next week");
     plain show_year = ("Show {period}", "Show {period}");
     plain previous_month = ("Previous month", "Previous month");
+    plain time_and_place = ("{time}, {place}", "{time}, {place}");
+    plain days_through = ("{first} to {last}", "{first} to {last}");
     plain show_month = ("{period}, show month", "{period}, show month");
     plain next_month = ("Next month", "Next month");
     plain previous_year = ("Previous year", "Previous year");

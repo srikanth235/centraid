@@ -1828,6 +1828,7 @@ enum RoomCalendarView {
   ROOM_CALENDAR_VIEW_MONTH = 3;
   ROOM_CALENDAR_VIEW_LIST = 4;
   ROOM_CALENDAR_VIEW_YEAR = 5;
+  ROOM_CALENDAR_VIEW_THREE_DAYS = 6;
 }
 
 enum RoomCalendarItemKind {
@@ -1869,15 +1870,24 @@ message RoomCalendarDay {
   string a11y_label = 8;
   // Full localized heading on the first day of each month in a Year grid.
   string month_label = 9;
-  // The finished day of the month ("29") and weekday initial ("S"); shells never split `label`.
+  // The finished day of the month ("29") and weekday initial ("S", or "Sun" over the wider columns of
+  // Three days); shells never split `label`.
   string number_label = 10;
   string weekday_initial = 11;
   // Calendar colours that have something on this day: the dots under a week strip day.
   repeated string dot_hue_keys = 12;
   bool weekend = 13;
-  // Overflow such as "+3" after `month_shown` items in Month or two all-day items in Week.
+  // Overflow such as "+3" after `month_shown` items in Month or the two rows of `bars`.
   string more_label = 14;
   uint32 month_shown = 15;
+}
+
+// An all-day item over the columns of Week or Three days it runs across, in one of the two rows drawn.
+message RoomCalendarBar {
+  RoomCalendarItem item = 1;
+  uint32 column = 2;
+  uint32 span = 3;
+  uint32 row = 4;
 }
 
 message RoomCalendarGrid {
@@ -1902,6 +1912,7 @@ message RoomCalendarGrid {
   // The ISO weekday (1 Monday … 7 Sunday) every week in this grid starts on: Year's blank leading cells.
   uint32 first_weekday = 21;
   string overdue_selector_id = 22;
+  repeated RoomCalendarBar bars = 23;
 }
 
 enum RoomPhotoZoom {

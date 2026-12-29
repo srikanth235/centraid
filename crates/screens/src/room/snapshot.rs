@@ -1441,6 +1441,19 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             if !grid.overdue_label.is_empty() {
                 out.line(depth + 1, "overdue", &[("", q(&grid.overdue_label))]);
             }
+            for bar in &grid.bars {
+                let title = bar.item.as_ref().map_or("", |item| item.title.as_str());
+                out.line(
+                    depth + 1,
+                    "bar",
+                    &[
+                        ("", q(title)),
+                        ("column", num(bar.column)),
+                        ("span", num(bar.span)),
+                        ("row", num(bar.row)),
+                    ],
+                );
+            }
             for day in &grid.strip {
                 out.line(
                     depth + 1,

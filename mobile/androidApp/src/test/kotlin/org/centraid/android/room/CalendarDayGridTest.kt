@@ -21,6 +21,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import centraid.core.v1.RoomCalendarBar
 import centraid.core.v1.RoomCalendarDay
 import centraid.core.v1.RoomCalendarGrid
 import centraid.core.v1.RoomCalendarItem
@@ -60,6 +61,8 @@ class CalendarDayGridTest {
         assertSame(twelve, calendarClock(Locale.US, twentyFourHour = false))
         assertEquals("12:00 AM", twelve.time(0))
         assertEquals("12:05 PM", twelve.time(725))
+        assertEquals("12:05", twelve.badge(725))
+        assertEquals("00:05", twentyFour.badge(5))
         assertEquals("1 PM", twelve.marks[13].spoken)
         assertEquals("00:05", twentyFour.time(5))
         assertEquals("13:00", twentyFour.marks[13].spoken)
@@ -108,6 +111,52 @@ class CalendarDayGridTest {
             rule.onNodeWithTag("event").performTouchInput { click() }
         }
         rule.runOnIdle { assertEquals(listOf("event", "event"), taps) }
+    }
+
+    @Test
+    fun dayAndThreeDaysStartEveryEventAtOneStripAndTheClockFitsInIt() {
+        val birthday = RoomCalendarItem(title = "Ana’s birthday", selector_id = "all", all_day = true)
+        val meeting = RoomCalendarItem(title = "Meeting", selector_id = "event", start_minute = 900, end_minute = 960)
+        val today = RoomCalendarDay(day = "2026-11-02", today = true, items = listOf(birthday, meeting))
+        val rest = listOf("2026-11-03", "2026-11-04").map { RoomCalendarDay(day = it) }
+        val day = RoomCalendarGrid(
+            view = RoomCalendarView.ROOM_CALENDAR_VIEW_DAY,
+            days = listOf(today),
+            now_minute = 1439,
+            all_day_label = "all-day",
+        )
+        val three = RoomCalendarGrid(
+            view = RoomCalendarView.ROOM_CALENDAR_VIEW_THREE_DAYS,
+            days = listOf(today) + rest,
+            bars = listOf(RoomCalendarBar(item = birthday, span = 1)),
+            now_minute = 1439,
+        )
+        val shown = mutableStateOf(day)
+        val scale = mutableStateOf(1f)
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(LocalDensity provides Density(2f, scale.value)) {
+                    key(shown.value, scale.value) { CalendarGridCanvas(shown.value, onTap = {}, onCanvas = {}) }
+                }
+            }
+        }
+        fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        for (size in listOf(1f, 1.15f, 1.29f)) {
+            rule.runOnIdle { scale.value = size; shown.value = day }
+            val strip = bounds("event").left
+            if (size == 1f) assertEquals(104f, strip, 0.51f) else assertTrue(strip in 104f..120f)
+            assertEquals(strip, bounds("all").left, 0.51f)
+            assertEquals(bounds("event").right, bounds("all").right, 0.51f)
+            val clock = bounds("calendar-now-time")
+            assertTrue(clock.left >= 0f)
+            assertEquals(strip - 12f, clock.right, 0.51f)
+            assertEquals(strip - 12f, bounds("calendar-hour-22").right, 0.51f)
+            rule.runOnIdle { shown.value = three }
+            assertEquals(strip - 12f, bounds("calendar-now-time").right, 0.51f)
+            assertEquals(strip, bounds("event").left, 0.51f)
+            assertEquals(strip, bounds("all").left, 0.51f)
+            assertEquals(bounds("event").right, bounds("all").right, 1f)
+        }
     }
 
     @Test

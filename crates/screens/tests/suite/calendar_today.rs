@@ -41,7 +41,7 @@ fn a_minute_moves_only_the_clock_on_the_visible_day_and_week() {
             wire::room_event::Kind::Minute(wire::RoomMinute {}),
         )
     };
-    for lens in ["day", "week"] {
+    for lens in ["day", "three", "week"] {
         let menu = format!("key/view/menu/{lens}");
         let before = shown_at(&tap(&handle, page.instance, &menu), "calendar");
         assert!(before.room.as_ref().expect("room").tells_time);

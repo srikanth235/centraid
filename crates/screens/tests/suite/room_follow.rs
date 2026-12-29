@@ -2618,6 +2618,36 @@ fn calendar_navigation_reads_other_years_without_requesting_permission_again() {
 }
 
 #[test]
+fn three_days_ask_the_phone_for_the_days_they_show() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("calendar");
+    shell.tap_id("first/calendar/action");
+    let ask = shell.pump().remove(0);
+    shell.answer(&ask, wire::FollowGrant::Granted, json!({"snapshots":[]}));
+    shell.tap_id("key/view/menu/year");
+    let ask = shell.pump().remove(0);
+    let read = read_of(&ask).calendar_window.clone().unwrap();
+    shell.answer(&ask, wire::FollowGrant::Granted, json!({"snapshots":[]}));
+    shell.tap_id("key/view/menu/three");
+    assert!(
+        shell.pump().is_empty(),
+        "the year just read holds these days"
+    );
+    let asked = (0..30).find_map(|_| {
+        shell.tap_id("cal/next");
+        shell.pump().into_iter().next()
+    });
+    let view = read_of(&asked.unwrap()).calendar_window.clone().unwrap();
+    assert!(view.last_day > read.last_day, "{view:?}");
+    assert_eq!(
+        centraid_screens::kit::civil::plus_days(&view.first_day, 14 + 2 + 14).as_deref(),
+        Some(view.last_day.as_str())
+    );
+}
+
+#[test]
 fn connected_empty_phone_calendar_offers_details_and_month_navigation() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());

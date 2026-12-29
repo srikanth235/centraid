@@ -1,13 +1,35 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
+import UIKit
 import XCTest
 @testable import CentraidApp
 
 final class CanvasTests: XCTestCase {
     func testDayClockFitsTheGutterAndReplacesOnlyCollidingHourMarks() {
-        let width = CalendarGridMath.hourGutterWidth(for: .large, day: true)
-        XCTAssertGreaterThanOrEqual(width - 6, 62)
-        XCTAssertGreaterThan(width, CalendarGridMath.hourGutterWidth(for: .large, day: false))
+        for size in DynamicTypeSize.allCases {
+            let room: CGFloat = CalendarGridMath.stripWidth(for: size) - CalendarGridMath.labelGap
+            let held: DynamicTypeSize = min(size, Theme.reflowSize)
+            let width = { (words: String, rung: KitType) -> CGFloat in
+                let font: UIFont = Theme.uiFont(rung.role, .light, held)
+                return (words as NSString).size(withAttributes: [.font: font]).width
+            }
+            for clock in ["12:59", "23:59", "20:09"] {
+                XCTAssertLessThanOrEqual(width(clock, .badge) + 2 * CalendarGridMath.badgeInset, room, "\(clock) at \(size)")
+            }
+            for hour in ["Noon", "Midday", "23:00"] {
+                XCTAssertLessThanOrEqual(width(hour, .hour), room, "\(hour) at \(size)")
+            }
+            XCTAssertLessThanOrEqual(width("10", .hour) + 1 + width("PM", .ampm), room)
+        }
+        XCTAssertEqual(CalendarGridMath.stripWidth(for: .large), 52)
+        XCTAssertEqual(
+            CalendarGridMath.hourGutterWidth(for: .large, view: .day),
+            CalendarGridMath.hourGutterWidth(for: .large, view: .threeDays)
+        )
+        XCTAssertEqual(CalendarGridMath.nowLabel(minute: 1209, twelveHour: true), "8:09")
+        XCTAssertEqual(CalendarGridMath.nowLabel(minute: 5, twelveHour: true), "12:05")
+        XCTAssertEqual(CalendarGridMath.nowLabel(minute: 1209, twelveHour: false), "20:09")
         XCTAssertTrue(CalendarGridMath.showsHourMark(11, now: nil))
         XCTAssertTrue(CalendarGridMath.showsHourMark(11, now: 635))
         for minute: UInt32 in [636, 647, 648, 660, 668, 674, 680, 684] {

@@ -32,10 +32,16 @@ private const val GRID_TEXT_SCALE: Float = 1.3f
  */
 @Composable
 public fun HoldGridText(content: @Composable () -> Unit) {
-    val density = LocalDensity.current
-    if (density.fontScale <= GRID_TEXT_SCALE) {
+    val held = heldGridDensity()
+    if (LocalDensity.current == held) {
         content()
     } else {
-        CompositionLocalProvider(LocalDensity provides Density(density.density, GRID_TEXT_SCALE)) { content() }
+        CompositionLocalProvider(LocalDensity provides held) { content() }
     }
+}
+
+@Composable
+public fun heldGridDensity(): Density {
+    val density = LocalDensity.current
+    return if (density.fontScale <= GRID_TEXT_SCALE) density else Density(density.density, GRID_TEXT_SCALE)
 }

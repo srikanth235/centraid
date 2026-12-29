@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import centraid.core.v1.RoomCalendarBar
 import centraid.core.v1.RoomCalendarDay
 import centraid.core.v1.RoomCalendarGrid
 import centraid.core.v1.RoomCalendarItem
@@ -119,25 +120,38 @@ class CalendarYearMonthTargetTest {
     }
 
     @Test
-    fun weekShowsTwoAllDayEventsAndTheOverflowLabel() {
-        val day = RoomCalendarDay(
-            day = "2026-11-02",
-            label = "Monday November 2",
-            items = List(3) { RoomCalendarItem(title = "Item $it", selector_id = "item/$it", all_day = true) },
-            more_label = "+1",
+    fun anAllDayBarRunsOverItsDaysAndTheOverflowIsUnderItsDay() {
+        val days = (2..4).map {
+            RoomCalendarDay(day = "2026-11-0$it", label = "Monday November $it", more_label = if (it == 3) "+1" else "")
+        }
+        fun bar(id: String, column: Int, span: Int, row: Int) = RoomCalendarBar(
+            item = RoomCalendarItem(title = id, selector_id = id, all_day = true),
+            column = column,
+            span = span,
+            row = row,
         )
+        val tapped = mutableListOf<String>()
         rule.setContent {
             CentraidTheme(dark = false) {
                 CalendarGridCanvas(
-                    grid = RoomCalendarGrid(view = RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK, days = listOf(day)),
-                    onTap = {},
+                    grid = RoomCalendarGrid(
+                        view = RoomCalendarView.ROOM_CALENDAR_VIEW_THREE_DAYS,
+                        days = days,
+                        bars = listOf(bar("birthday", 0, 1, 0), bar("visit", 1, 2, 0), bar("fair", 1, 1, 1)),
+                    ),
+                    onTap = tapped::add,
                     onCanvas = {},
                 )
             }
         }
-        rule.onNodeWithTag("item/0").assertIsDisplayed()
-        rule.onNodeWithTag("item/1").assertIsDisplayed()
-        assertEquals(0, rule.onAllNodesWithTag("item/2").fetchSemanticsNodes().size)
+        val birthday = rule.onNodeWithTag("birthday").fetchSemanticsNode().boundsInRoot
+        val visit = rule.onNodeWithTag("visit").fetchSemanticsNode().boundsInRoot
+        val fair = rule.onNodeWithTag("fair").fetchSemanticsNode().boundsInRoot
+        assertTrue(visit.width > birthday.width * 1.9f)
+        assertEquals(visit.left, fair.left, 1f)
+        assertTrue(fair.top >= visit.bottom)
+        rule.onNodeWithTag("visit").performClick()
+        assertEquals(listOf("visit"), tapped)
         rule.onNodeWithText("+1", useUnmergedTree = true).assertIsDisplayed()
     }
 

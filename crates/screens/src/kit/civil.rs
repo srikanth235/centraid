@@ -234,6 +234,31 @@ pub fn days(locale: Locale, first: &str, last: &str, today: &str) -> String {
     format!("{} – {}", end(first), end(last))
 }
 
+/// `4 to 6 November 2026`, with the month or the year said twice only when the days straddle it.
+#[must_use]
+pub fn days_through(locale: Locale, first: &str, last: &str) -> String {
+    let said = |day: &str, parts: usize| {
+        let whole = day_and_month(locale, day, &month_of(locale, day))?;
+        Some(match parts {
+            0 => day_of_month_of(day)?.to_string(),
+            1 => whole,
+            _ => format!("{whole} {}", day.get(..4)?),
+        })
+    };
+    let parts = if first.get(..7) == last.get(..7) {
+        0
+    } else {
+        1 + usize::from(first.get(..4) != last.get(..4))
+    };
+    match (said(first, parts), said(last, 2)) {
+        (Some(from), Some(to)) => crate::strings::fill(
+            &crate::strings::calendar::days_through(locale),
+            &[("first", &from), ("last", &to)],
+        ),
+        _ => first.to_owned(),
+    }
+}
+
 /// A birthday: never relative, because the stored day is not the coming one.
 #[must_use]
 pub fn yearly(locale: Locale, stored: &str) -> String {
@@ -495,6 +520,20 @@ mod tests {
         assert_eq!(typed_time("13:00", HourCycle::H24), "13:00");
         assert_eq!(short_in_line(EN, "2026-12-22", TODAY), "yesterday");
         assert_eq!(short_in_line(EN, "2026-12-02", TODAY), "Wed 2 Dec");
+    }
+
+    #[test]
+    fn days_through_says_the_month_and_year_twice_only_across_them() {
+        let said = |first, last| days_through(EN, first, last);
+        assert_eq!(said("2026-11-04", "2026-11-06"), "4 to 6 November 2026");
+        assert_eq!(
+            said("2026-11-30", "2026-12-02"),
+            "30 November to 2 December 2026"
+        );
+        assert_eq!(
+            said("2026-12-31", "2027-01-02"),
+            "31 December 2026 to 2 January 2027"
+        );
     }
 
     #[test]

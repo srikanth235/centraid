@@ -78,6 +78,19 @@ final class BoldTextLayoutTests: XCTestCase {
         let view = CalendarGridCanvasView(grid: grid, onTap: { _ in }, onCanvas: { _ in })
         assertFits("Calendar week grid", view, sizes: [.large, .accessibility3])
 
+        var three = grid
+        three.view = .threeDays
+        three.days = Array(grid.days.prefix(3))
+        for (index, name) in ["Mon", "Tue", "Wed"].enumerated() { three.days[index].weekdayInitial = name }
+        var bar = Centraid_Core_V1_RoomCalendarBar()
+        bar.item.title = "Mum visiting"
+        bar.item.selectorID = "bar"
+        bar.column = 1
+        bar.span = 2
+        three.bars = [bar]
+        let threeDays = CalendarGridCanvasView(grid: three, onTap: { _ in }, onCanvas: { _ in })
+        assertFits("Calendar three days grid", threeDays, sizes: [.large, .accessibility3])
+
         grid.view = .month
         grid.days[0].selected = true
         grid.days[1].today = true

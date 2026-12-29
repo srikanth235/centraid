@@ -321,7 +321,7 @@ fn load_lens(door: &dyn Door) -> String {
     door.device_get(VIEW_PREF_KEY)
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|v| v.get("lens").and_then(Value::as_str).map(str::to_owned))
-        .filter(|s| matches!(s.as_str(), "day" | "week" | "month" | "list" | "year"))
+        .filter(|lens| chrome::VIEWS.contains(&lens.as_str()))
         .unwrap_or_else(|| "day".to_owned())
 }
 
@@ -469,6 +469,7 @@ fn handle_band_tag(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
 
 fn view_enum(lens: &str) -> wire::RoomCalendarView {
     match lens {
+        "three" => wire::RoomCalendarView::ThreeDays,
         "week" => wire::RoomCalendarView::Week,
         "month" => wire::RoomCalendarView::Month,
         "list" => wire::RoomCalendarView::List,
@@ -482,6 +483,7 @@ fn visible_days(lens: &str, anchor: &str, first_weekday: u32) -> Vec<String> {
         return vec![anchor.to_owned()];
     };
     match lens {
+        "three" => chrome::three_days(anchor),
         "week" => chrome::week_days(anchor, first_weekday),
         "month" => chrome::month_grid_days(anchor, first_weekday),
         "year" => {
@@ -1539,7 +1541,7 @@ impl RoomScreen for CalendarRoot {
                     continue;
                 };
                 let time_label = if all_day || start_label.is_empty() || end_minute >= 1440 {
-                    start_label
+                    start_label.clone()
                 } else {
                     format!("{start_label} – {}", minutes_label(b.door, end_minute))
                 };
@@ -1554,6 +1556,18 @@ impl RoomScreen for CalendarRoot {
                     false,
                     false,
                 );
+                let place = ev.location.clone().unwrap_or_default();
+                let (time_label, detail) = if lens != "three" || all_day {
+                    (time_label, place)
+                } else if start_label.is_empty() || place.is_empty() {
+                    (format!("{start_label}{place}"), String::new())
+                } else {
+                    let line = fill(
+                        &words::time_and_place(EN),
+                        &[("time", &start_label), ("place", &place)],
+                    );
+                    (line, String::new())
+                };
                 let selector = occurrence_key.as_ref().map_or_else(
                     || format!("cal/{day}/event/{}", ev.id),
                     |key| format!("cal/{day}/event/{}/occurrence/{key}", ev.id),
@@ -1586,7 +1600,7 @@ impl RoomScreen for CalendarRoot {
                     overdue: false,
                     tentative,
                     a11y_label,
-                    detail: ev.location.clone().unwrap_or_default(),
+                    detail,
                     ..wire::RoomCalendarItem::default()
                 });
             }
@@ -1766,11 +1780,6 @@ impl RoomScreen for CalendarRoot {
             let mut dot_hue_keys: Vec<String> = Vec::new();
             let (month_shown, more_label) = if lens == "month" {
                 month_lines(items.len(), more_count)
-            } else if lens == "week" {
-                (
-                    0,
-                    more_label(all_day_beyond_two(&items), &words::month_more(EN)),
-                )
             } else if lens == "day" {
                 {
                     let hidden = Some(all_day_beyond_two(&items)).filter(|hidden| *hidden > 1);
@@ -1801,7 +1810,11 @@ impl RoomScreen for CalendarRoot {
                 a11y_label,
                 month_label,
                 number_label: chrome::number_label(day),
-                weekday_initial: chrome::weekday_initial(EN, day),
+                weekday_initial: if lens == "three" {
+                    civil::weekday_short(EN, day)
+                } else {
+                    chrome::weekday_initial(EN, day)
+                },
                 dot_hue_keys,
                 weekend: chrome::is_weekend(day),
                 more_label,
@@ -1821,7 +1834,7 @@ impl RoomScreen for CalendarRoot {
             _ => anchor == today,
         };
         let (prev_label, next_label) = chrome::step_labels(EN, &lens);
-        let (grid_days, strip) = if lens == "day" {
+        let (mut grid_days, strip) = if lens == "day" {
             let strip = grid_days
                 .iter()
                 .map(|day| wire::RoomCalendarDay {
@@ -1839,6 +1852,39 @@ impl RoomScreen for CalendarRoot {
         } else {
             (grid_days, Vec::new())
         };
+        let bars = if matches!(lens.as_str(), "three" | "week") {
+            let (bars, left_out) = chrome::bars(
+                grid_days
+                    .iter()
+                    .map(|day| {
+                        let here = format!("cal/{}/", day.day);
+                        day.items
+                            .iter()
+                            .filter(|item| item.all_day)
+                            .map(|item| {
+                                // A reminder that repeats is a new one each day.
+                                let event = item.kind == wire::RoomCalendarItemKind::Event as i32;
+                                let id = item.selector_id.as_str();
+                                chrome::AllDay {
+                                    what: id
+                                        .strip_prefix(&here)
+                                        .filter(|_| event)
+                                        .unwrap_or(id)
+                                        .to_owned(),
+                                    item: item.clone(),
+                                }
+                            })
+                            .collect()
+                    })
+                    .collect(),
+            );
+            for (day, left_out) in grid_days.iter_mut().zip(left_out) {
+                day.more_label = more_label(left_out, &words::month_more(EN));
+            }
+            bars
+        } else {
+            Vec::new()
+        };
         let create_selector_id = blocks::canvas(&mut b.sel, "cal/grid", "cal:canvas");
 
         let list_view = lens == "list";
@@ -1847,6 +1893,7 @@ impl RoomScreen for CalendarRoot {
             anchor_day: anchor.clone(),
             days: if list_view { Vec::new() } else { grid_days },
             now_minute: now_minute_of(&b.door.now_local()),
+            bars,
             prev_selector_id,
             next_selector_id,
             create_selector_id,
@@ -2073,7 +2120,7 @@ impl RoomScreen for CalendarRoot {
 
         content.extend(first::access_off(b, "calendar"));
         if !list_view {
-            if matches!(lens.as_str(), "day" | "week") {
+            if matches!(lens.as_str(), "day" | "three" | "week") {
                 b.clock(timeline_clock);
             }
             content.push(blocks::calendar_grid(grid));
@@ -2178,6 +2225,7 @@ impl RoomScreen for CalendarRoot {
                 self.anchor_day = Some(match lens.as_str() {
                     "month" => shift_month(&cur, -1, preferred),
                     "year" => shift_month(&cur, -12, preferred),
+                    "three" => shift_day(&cur, -chrome::THREE),
                     "week" => shift_day(&cur, -7),
                     _ => shift_day(&cur, -1),
                 });
@@ -2193,6 +2241,7 @@ impl RoomScreen for CalendarRoot {
                 self.anchor_day = Some(match lens.as_str() {
                     "month" => shift_month(&cur, 1, preferred),
                     "year" => shift_month(&cur, 12, preferred),
+                    "three" => shift_day(&cur, chrome::THREE),
                     "week" => shift_day(&cur, 7),
                     _ => shift_day(&cur, 1),
                 });

@@ -1693,7 +1693,8 @@ private fun fillsPage(block: RoomBlock): Boolean =
     block.note_editor?.read_only == false ||
         block.photo_grid?.viewer != null ||
         block.calendar_grid?.view == RoomCalendarView.ROOM_CALENDAR_VIEW_DAY ||
-        block.calendar_grid?.view == RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK
+        block.calendar_grid?.view == RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK ||
+        block.calendar_grid?.view == RoomCalendarView.ROOM_CALENDAR_VIEW_THREE_DAYS
 
 /** Where the page sits, outermost first; every crumb but this page goes there. */
 @OptIn(ExperimentalLayoutApi::class)
