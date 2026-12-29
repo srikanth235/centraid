@@ -22,14 +22,18 @@ pub(in crate::room::photos) enum Ratio {
     Original,
     Square,
     ThreeTwo,
+    Wide,
+    Tall,
 }
 
 impl Ratio {
-    pub const ALL: [Self; 3] = [Self::Original, Self::Square, Self::ThreeTwo];
+    pub const PHOTO: [Self; 3] = [Self::Original, Self::Square, Self::ThreeTwo];
+    pub const VIDEO: [Self; 4] = [Self::Original, Self::Square, Self::Wide, Self::Tall];
 
     pub fn of(id: &str) -> Self {
-        Self::ALL
+        Self::PHOTO
             .into_iter()
+            .chain(Self::VIDEO)
             .find(|ratio| ratio.id() == id)
             .unwrap_or_default()
     }
@@ -39,6 +43,8 @@ impl Ratio {
             Self::Original => "original",
             Self::Square => "square",
             Self::ThreeTwo => "three-two",
+            Self::Wide => "wide",
+            Self::Tall => "tall",
         }
     }
 
@@ -47,6 +53,8 @@ impl Ratio {
             Self::Original => None,
             Self::Square => Some(1.0),
             Self::ThreeTwo => Some(1.5),
+            Self::Wide => Some(16.0 / 9.0),
+            Self::Tall => Some(9.0 / 16.0),
         }
     }
 
@@ -55,6 +63,8 @@ impl Ratio {
             Self::Original => words::edit_ratio_original(EN),
             Self::Square => words::edit_ratio_square(EN),
             Self::ThreeTwo => words::edit_ratio_three_two(EN),
+            Self::Wide => words::edit_ratio_wide(EN),
+            Self::Tall => words::edit_ratio_tall(EN),
         }
     }
 }

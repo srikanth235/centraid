@@ -374,6 +374,7 @@ fn case(name: &str, plan: &Plan, picture: &Picture) -> Value {
     let crop = *plan.crop.now();
     let original = Original {
         size: Some((picture.width, picture.height)),
+        ..Original::default()
     };
     let (x, y, w, h) = crop.milli(original.size);
     json!({

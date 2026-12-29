@@ -355,6 +355,8 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Made {
     pub size: Option<(u32, u32)>,
+    /// Of a video.
+    pub length_ms: Option<u64>,
 }
 
 /// Adds an edited copy of the photo `home` and opens it.
@@ -370,6 +372,9 @@ pub(super) fn add_edited(e: &mut Event<'_>, home: &str, file: Picked, made: Made
     if let Some((width, height)) = made.size {
         input["width"] = json!(width);
         input["height"] = json!(height);
+    }
+    if let Some(length_ms) = made.length_ms {
+        input["duration_s"] = json!(length_ms as f64 / 1000.0);
     }
     let done = match e.door.act(&Act::new("photo.add", input)) {
         Ok(done) => done,

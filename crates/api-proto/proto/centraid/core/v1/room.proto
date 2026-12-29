@@ -360,6 +360,9 @@ message RoomPhotoCrop {
   RoomPhotoSlider slider = 22;
   // Set alone with `selector_id` and `slider_only`: the block is this filmstrip.
   RoomVideoTrim trim = 23;
+  // The play key on a video ("Play the kept part"). The phone plays what `cut` keeps, with `colours`
+  // on it, and nothing is sent.
+  string play_label = 24;
 }
 
 enum RoomPhotoStage {
@@ -488,15 +491,13 @@ message RoomVideoTrim {
   string end_label = 6;
   // "Keeps 0:32 of 1:00".
   string kept_label = 7;
-  // Plays the kept part in the stage above. The phone does this alone.
-  string play_label = 8;
   // What a screen reader calls each handle.
-  string start_name = 9;
-  string end_name = 10;
-  RoomAction start_earlier = 11;
-  RoomAction start_later = 12;
-  RoomAction end_earlier = 13;
-  RoomAction end_later = 14;
+  string start_name = 8;
+  string end_name = 9;
+  RoomAction start_earlier = 10;
+  RoomAction start_later = 11;
+  RoomAction end_earlier = 12;
+  RoomAction end_later = 13;
 }
 
 // AN ITEM'S TAGS AS CHIPS (Photos' details, an editor): each tag a chip, with a remove where it can
@@ -3147,14 +3148,16 @@ message ShellRenderEdit {
   string job_id = 13;
   // Set alone with `job_id`: stop that render. Its own answer is then ignored.
   bool cancel = 14;
-  // Send `RoomPhotoRendering` to this selector as the render moves. Empty for a photo.
+  // Send `RoomPhotoRendering` to this selector as the render moves, no oftener than each hundredth.
+  // Empty for a photo.
   string progress_selector_id = 15;
   // The part of a video to keep. Absent for a photo.
   RoomVideoCut cut = 16;
-  // No frame changes: cut the video at `cut`, and drop its sound if asked, without encoding a frame
-  // again. When false, encode once, at the original's frame rate.
+  // No frame changes: the phone may cut without encoding again, as long as the new video starts and
+  // ends where `cut` says. When false, encode once, at the original's frame rate.
   bool copy_frames = 17;
-  // The size to save. A video's are even. 0 when `copy_frames` is set or the original's size is not known.
+  // The size to save. A video's are even. 0 when `copy_frames` is set, and when the original's size is
+  // not known: then the phone works them out by the same rounding, a video's down to even.
   uint32 out_width = 18;
   uint32 out_height = 19;
   // The colours of a high dynamic range video change, so it is saved in the standard range. When

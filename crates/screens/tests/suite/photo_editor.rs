@@ -792,3 +792,361 @@ mod draw {
         assert!(editor.can_save(), "a drawing alone is a change");
     }
 }
+
+mod video {
+    use super::*;
+
+    const MINUTE: u64 = 60_000;
+
+    impl Editor {
+        fn video(name: &str) -> Self {
+            Self::video_like(name, MINUTE, wire::RoomPhotoMeasured::default())
+        }
+
+        fn video_like(name: &str, length_ms: u64, measured: wire::RoomPhotoMeasured) -> Self {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let handle = phone(dir.path(), name);
+            let staged = stage_bytes(&handle, "video/quicktime", b"the original film");
+            let id = id_of(&command(
+                &handle,
+                "photo.add",
+                json!({
+                    "blob": staged.content_hash, "size": staged.byte_size,
+                    "media_type": "video/quicktime", "title": "Waves",
+                    "width": 1920, "height": 1080, "duration_s": length_ms as f64 / 1000.0,
+                }),
+                "add",
+            ));
+            open(&handle, "photos");
+            let shown = push(&handle, &format!("photos/photo/{id}/edit"));
+            let mut editor = Self {
+                handle,
+                shown,
+                id,
+                seq: 0,
+                _dir: dir,
+            };
+            editor.canvas("edit/crop", Canvas::PhotoMeasured(measured));
+            editor
+        }
+
+        fn trim(&self) -> wire::RoomVideoTrim {
+            self.blocks()
+                .into_iter()
+                .find_map(|block| match block {
+                    wire::room_block::Kind::PhotoCrop(crop) => crop.trim,
+                    _ => None,
+                })
+                .expect("the filmstrip")
+        }
+
+        fn drag(&mut self, start_ms: u64, end_ms: u64, moving: bool) {
+            self.canvas(
+                "edit/trim",
+                Canvas::VideoTrimmed(wire::RoomVideoTrimmed {
+                    start_ms,
+                    end_ms,
+                    moving,
+                }),
+            );
+        }
+
+        fn tabs(&self) -> Vec<String> {
+            self.blocks()
+                .into_iter()
+                .find_map(|block| match block {
+                    wire::room_block::Kind::Actions(actions) if actions.tabs => Some(actions),
+                    _ => None,
+                })
+                .expect("the tools")
+                .actions
+                .into_iter()
+                .map(|action| action.label)
+                .collect()
+        }
+
+        fn progress(&self) -> Option<wire::RoomProgress> {
+            self.blocks().into_iter().find_map(|block| match block {
+                wire::room_block::Kind::Progress(progress) => Some(progress),
+                _ => None,
+            })
+        }
+
+        fn rendering(&mut self, job_id: &str, done_permille: u32) {
+            self.canvas(
+                "edit/crop",
+                Canvas::PhotoRendering(wire::RoomPhotoRendering {
+                    job_id: job_id.to_owned(),
+                    done_permille,
+                }),
+            );
+        }
+
+        fn film(&self) -> Answer {
+            self.drew("Waves.mp4", "video/mp4", b"the new film")
+        }
+    }
+
+    #[test]
+    fn a_video_opens_on_trim_and_has_no_draw_and_no_auto_fix() {
+        let mut editor = Editor::video("video-tools");
+        assert!(editor.text().contains("Edit video"));
+        assert_eq!(editor.tabs(), ["Trim", "Crop", "Adjust", "Filters"]);
+        assert_eq!(editor.trim().kept_label, "Keeps 1:00 of 1:00");
+        editor.tap("edit/tool/adjust");
+        assert!(!editor.text().contains("edit/adjust/auto"));
+        assert_eq!(editor.stage().play_label, "Play the kept part");
+        editor.tap("edit/tool/crop");
+        for ratio in ["Original", "1 : 1", "16 : 9", "9 : 16"] {
+            assert!(editor.text().contains(ratio), "{ratio}");
+        }
+        assert!(!editor.text().contains("3 : 2"));
+        editor.tap("edit/tool/draw");
+        assert!(
+            editor.text().contains("edit/ratio"),
+            "there is no such tool"
+        );
+    }
+
+    #[test]
+    fn trimming_alone_asks_for_a_cut_and_nothing_to_be_drawn_again() {
+        let mut editor = Editor::video("video-trim");
+        assert!(!editor.can_save());
+        editor.drag(5_000, MINUTE, true);
+        editor.drag(11_000, MINUTE, false);
+        editor.drag(11_000, 43_000, false);
+        let trim = editor.trim();
+        assert_eq!(
+            (
+                trim.start_label.as_str(),
+                trim.end_label.as_str(),
+                trim.kept_label.as_str()
+            ),
+            ("0:11", "0:43", "Keeps 0:32 of 1:00")
+        );
+        editor.tap("edit/undo");
+        assert_eq!(
+            (editor.trim().start_ms, editor.trim().end_ms),
+            (11_000, MINUTE)
+        );
+        editor.tap("edit/redo");
+        editor.tap("edit/sound");
+        let asked = editor.save();
+        let plan = &asked.plan;
+        assert_eq!(
+            plan.cut,
+            Some(wire::RoomVideoCut {
+                start_ms: 11_000,
+                end_ms: 43_000,
+                keep_sound: false,
+            })
+        );
+        assert!(plan.copy_frames && !plan.standard_range);
+        assert_eq!((plan.out_width, plan.out_height), (0, 0));
+        assert_eq!(plan.name, "Waves.mov");
+        let before = editor.detail(&editor.id);
+        let film = editor.film();
+        let answer = editor.answer(&asked, film);
+        assert!(said(&answer).contains("Saved as a new video"), "{answer:?}");
+        let copy = editor
+            .photos()
+            .into_iter()
+            .find(|photo| photo.id != editor.id)
+            .expect("the new video");
+        let copy = editor.detail(&copy.id);
+        assert_eq!(copy.form, "video");
+        assert_eq!(copy.duration_s, Some(32.0));
+        assert_eq!((copy.width, copy.height), (Some(1920), Some(1080)));
+        assert_eq!(copy.edited_from.as_deref(), Some(editor.id.as_str()));
+        assert_eq!(
+            editor.detail(&editor.id),
+            before,
+            "the original is untouched"
+        );
+    }
+
+    #[test]
+    fn the_whole_plan_is_drawn_once_and_in_even_numbers() {
+        let mut editor = Editor::video("video-plan");
+        editor.drag(0, 30_000, false);
+        editor.tap("edit/tool/crop");
+        editor.choose("edit/ratio", "tall");
+        editor.tap("edit/tool/adjust");
+        editor.slide("edit/slider", &[20]);
+        editor.tap("edit/tool/filters");
+        editor.choose("edit/filter", "warm");
+        editor.tap("edit/tool/trim");
+        assert_eq!(editor.trim().end_ms, 30_000);
+        let plan = editor.save().plan;
+        assert!(!plan.copy_frames);
+        assert_eq!((plan.out_width, plan.out_height), (606, 1080));
+        assert_eq!(plan.cut.map(|cut| cut.end_ms), Some(30_000));
+        assert!(plan.colours.is_some_and(|colours| !colours.unchanged));
+        assert_eq!(plan.name, "Waves.mp4");
+        assert_eq!(plan.progress_selector_id, "edit/crop");
+    }
+
+    #[test]
+    fn a_handle_moves_a_second_at_a_time_and_stops() {
+        let mut editor = Editor::video_like("video-steps", 3_000, Default::default());
+        let step = |editor: &Editor, which: usize| {
+            let trim = editor.trim();
+            [
+                trim.start_earlier,
+                trim.start_later,
+                trim.end_earlier,
+                trim.end_later,
+            ][which]
+                .clone()
+                .expect("a step")
+        };
+        assert!(!step(&editor, 0).enabled && !step(&editor, 3).enabled);
+        editor.tap("edit/trim/start-later");
+        editor.tap("edit/trim/start-later");
+        assert_eq!(editor.trim().start_ms, 2_000);
+        assert!(!step(&editor, 1).enabled && !step(&editor, 2).enabled);
+        editor.tap("edit/trim/start-earlier");
+        editor.tap("edit/trim/end-earlier");
+        let trim = editor.trim();
+        assert_eq!(
+            (trim.start_ms, trim.end_ms, trim.shortest_ms),
+            (1_000, 2_000, 1_000)
+        );
+        editor.drag(1_900, 2_000, false);
+        assert_eq!(editor.trim().start_ms, 1_000);
+    }
+
+    #[test]
+    fn a_video_with_no_sound_offers_none_to_keep() {
+        let silent = wire::RoomPhotoMeasured {
+            silent: true,
+            ..Default::default()
+        };
+        let editor = Editor::video_like("video-silent", 800, silent);
+        assert!(!editor.text().contains("Keep the sound"));
+        assert!(editor.text().contains("too short to trim"));
+        assert!(!editor.can_save());
+    }
+
+    #[test]
+    fn only_new_colours_take_a_video_out_of_hdr_and_the_page_says_so() {
+        let hdr = wire::RoomPhotoMeasured {
+            high_dynamic_range: true,
+            ..Default::default()
+        };
+        let mut editor = Editor::video_like("video-hdr", MINUTE, hdr);
+        editor.drag(0, 30_000, false);
+        editor.tap("edit/tool/crop");
+        editor.tap("edit/rotate");
+        assert!(!editor.text().contains("HDR"), "{}", editor.text());
+        let asked = editor.save();
+        assert!(!asked.plan.standard_range && !asked.plan.copy_frames);
+        editor.tap("edit/stop");
+        editor.tap("edit/tool/filters");
+        editor.choose("edit/filter", "mono");
+        assert!(editor.text().contains("saved without HDR"));
+        assert!(editor.save().plan.standard_range);
+    }
+
+    #[test]
+    fn saving_shows_how_far_it_is_and_can_be_stopped() {
+        let mut editor = Editor::video("video-stop");
+        editor.drag(0, 30_000, false);
+        let asked = editor.save();
+        let job = asked.plan.job_id.clone();
+        let header = editor
+            .shown
+            .room
+            .as_ref()
+            .and_then(|room| room.header.clone());
+        assert!(header.is_some_and(|header| header.back.is_none() && header.keys.is_empty()));
+        assert!(editor.text().contains("Keep Centraid open"));
+        editor.rendering(&job, 452);
+        editor.rendering("another", 900);
+        editor.rendering(&job, 300);
+        let progress = editor.progress().expect("how far it is");
+        assert_eq!((progress.done, progress.total), (452, 1000));
+        assert_eq!(progress.count_label, "45%");
+
+        let answer = editor.tap("edit/stop");
+        let stop = super::asked(&answer).expect("the phone is told to stop");
+        assert!(stop.plan.cancel && stop.plan.job_id == job);
+        assert!(
+            said(&answer).contains("No new video was saved"),
+            "{answer:?}"
+        );
+        assert_eq!(editor.trim().end_ms, 30_000, "the plan is kept");
+        let film = editor.film();
+        editor.answer(&asked, film);
+        assert_eq!(editor.photos().len(), 1, "a stopped video is never added");
+        assert!(editor.can_save());
+    }
+
+    #[test]
+    fn a_video_that_could_not_be_written_keeps_the_plan_and_says_why() {
+        let mut editor = Editor::video("video-failure");
+        editor.drag(0, 30_000, false);
+        for (reason, words) in [
+            ("storage_full", "this phone is full"),
+            ("too_large", "it is too large"),
+            ("failed", "Couldn’t save the new video"),
+        ] {
+            let asked = editor.save();
+            let answer = editor.answer(&asked, failed(reason, false));
+            assert!(said(&answer).contains(words), "{answer:?}");
+            assert_eq!(editor.trim().end_ms, 30_000);
+        }
+        let asked = editor.save();
+        let still = editor.drew("Waves.jpg", "image/jpeg", b"not a film");
+        editor.answer(&asked, still);
+        assert_eq!(editor.photos().len(), 1);
+    }
+
+    #[test]
+    fn a_plan_is_taken_up_again_when_the_app_closed_while_saving() {
+        let mut editor = Editor::video("video-closed");
+        editor.drag(2_000, 30_000, false);
+        editor.tap("edit/tool/crop");
+        editor.tap("edit/flip");
+        let asked = editor.save();
+        let key = format!("photos/photo/{}/edit", editor.id);
+        open(&editor.handle, "photos");
+        editor.shown = push(&editor.handle, &key);
+        assert!(
+            editor
+                .text()
+                .contains("Centraid closed before the new video was saved"),
+            "{}",
+            editor.text()
+        );
+        assert_eq!(
+            (editor.trim().start_ms, editor.trim().end_ms),
+            (2_000, 30_000)
+        );
+        assert!(editor.stage().flip_horizontal);
+        let film = editor.film();
+        editor.answer(&asked, film);
+        assert_eq!(editor.photos().len(), 1);
+
+        open(&editor.handle, "photos");
+        editor.shown = push(&editor.handle, &key);
+        assert!(
+            !editor.text().contains("Centraid closed"),
+            "it is said once"
+        );
+        assert_eq!(editor.trim().end_ms, MINUTE);
+    }
+
+    #[test]
+    fn leaving_while_a_video_is_saved_asks_and_forgets_the_plan() {
+        let mut editor = Editor::video("video-leave");
+        editor.drag(0, 30_000, false);
+        editor.save();
+        let asked = last(editor.send(wire::room_event::Kind::Dismissed(wire::RoomDismissed {})));
+        assert!(rendered(&asked).contains("Discard"), "{}", rendered(&asked));
+        send(&editor.handle, &asked, tap("confirm/yes"));
+        editor.shown = push(&editor.handle, &format!("photos/photo/{}/edit", editor.id));
+        assert!(!editor.text().contains("Centraid closed"));
+        assert_eq!(editor.trim().end_ms, MINUTE);
+    }
+}

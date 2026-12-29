@@ -1842,6 +1842,32 @@ fn colours_of(colours: Option<&wire::RoomPhotoColours>) -> String {
 }
 
 fn photo_crop_of(out: &mut Out, depth: usize, crop: &wire::RoomPhotoCrop) {
+    if let Some(trim) = &crop.trim {
+        out.line(
+            depth,
+            "trim",
+            &[
+                ("", sel(&crop.selector_id)),
+                ("", q(&trim.kept_label)),
+                ("start", num(trim.start_ms)),
+                ("", q(&trim.start_label)),
+                ("end", num(trim.end_ms)),
+                ("", q(&trim.end_label)),
+                ("length", num(trim.length_ms)),
+            ],
+        );
+        for (name, step) in [
+            (&trim.start_name, &trim.start_earlier),
+            (&trim.start_name, &trim.start_later),
+            (&trim.end_name, &trim.end_earlier),
+            (&trim.end_name, &trim.end_later),
+        ] {
+            if let Some(step) = step {
+                action_of(out, depth + 1, name, step);
+            }
+        }
+        return;
+    }
     if let Some(slider) = &crop.slider {
         out.line(
             depth,
@@ -1889,6 +1915,17 @@ fn photo_crop_of(out: &mut Out, depth: usize, crop: &wire::RoomPhotoCrop) {
             ("histogram_wanted", set(crop.histogram_wanted)),
             ("hint", q(&crop.hint)),
             ("slider", q(&crop.straighten_label)),
+            (
+                "cut",
+                crop.cut
+                    .as_ref()
+                    .map(|cut| {
+                        let sound = if cut.keep_sound { "sound" } else { "no sound" };
+                        format!("{}..{} {sound}", cut.start_ms, cut.end_ms)
+                    })
+                    .unwrap_or_default(),
+            ),
+            ("play", q(&crop.play_label)),
         ],
     );
     if let Some(compare) = &crop.compare {

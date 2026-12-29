@@ -90,19 +90,23 @@ impl Looks {
         }
     }
 
-    pub(super) fn adjust(&self, sel: &mut Sel, plan: &Plan) -> Vec<wire::RoomBlock> {
+    /// `auto` is false for a video, whose frames no one brightness count speaks for.
+    pub(super) fn adjust(&self, sel: &mut Sel, plan: &Plan, auto: bool) -> Vec<wire::RoomBlock> {
         let adjust = plan.adjust.now();
         let panel = self.panel(adjust);
-        let mut keys = vec![wire::RoomAction {
-            primary: panel == Panel::Auto,
-            ..blocks::action(
-                sel,
-                "edit/adjust/auto",
-                &words::adjust_auto(EN),
-                "Wand",
-                Handler::Tag("auto".to_owned()),
-            )
-        }];
+        let mut keys = Vec::new();
+        if auto {
+            keys.push(wire::RoomAction {
+                primary: panel == Panel::Auto,
+                ..blocks::action(
+                    sel,
+                    "edit/adjust/auto",
+                    &words::adjust_auto(EN),
+                    "Wand",
+                    Handler::Tag("auto".to_owned()),
+                )
+            });
+        }
         for slide in Slide::ALL {
             let value = adjust.sliders.get(slide);
             keys.push(wire::RoomAction {

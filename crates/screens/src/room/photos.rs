@@ -2157,7 +2157,7 @@ impl RoomScreen for PhotoViewer {
                     false,
                 );
                 if let Some(action) = edit.action.as_mut() {
-                    action.enabled = photo.form == "photo";
+                    action.enabled = ["photo", "video"].contains(&photo.form.as_str());
                 }
                 edit
             },
