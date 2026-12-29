@@ -322,6 +322,8 @@ struct TransactionExport {
 
 #[derive(Serialize)]
 struct TransferExport {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    made_together: bool,
     outflow_id: String,
     inflow_id: String,
 }
@@ -654,7 +656,7 @@ fn stream_transfers<W: Write>(
 ) -> Result<()> {
     write_array_start(writer, "transfers")?;
     let mut stmt = connection.prepare_cached(
-        "SELECT tr.outflow_id, tr.inflow_id
+        "SELECT tr.outflow_id, tr.inflow_id, tr.made_together
            FROM transfer tr
            JOIN txn to_out ON to_out.id = tr.outflow_id
            JOIN entity eo ON eo.id = tr.outflow_id
@@ -670,6 +672,7 @@ fn stream_transfers<W: Write>(
     let mut first = true;
     while let Some(row) = rows.next()? {
         let item = TransferExport {
+            made_together: row.get(2)?,
             outflow_id: crate::id::get_id(row, 0)?,
             inflow_id: crate::id::get_id(row, 1)?,
         };

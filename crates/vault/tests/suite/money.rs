@@ -1610,6 +1610,156 @@ fn an_ungrouped_category_purge_refuses_multi_part_lines_until_explicit_reassignm
 // 6. Transfers
 // ---------------------------------------------------------------------------------------------
 
+fn move_money(w: &World, from: &str, to: &str) -> Value {
+    json!({
+        "id":w.mint(),"other_id":w.mint(),"account_id":from,"to_account_id":to,
+        "amount_minor":2500,"posted_on":"2026-02-28","title":"Card payment","memo":"For February"
+    })
+}
+
+#[test]
+fn one_transfer_has_two_distinct_lines_and_replay_adds_nothing() {
+    let w = world("one_transfer");
+    let bank = account(&w, "Checking");
+    let savings = account(&w, "Savings");
+    let mut input = move_money(&w, &bank, &savings);
+    input["from_rev"] = json!(0);
+    input["to_rev"] = json!(0);
+    let made = w.ok("txn.transfer", input.clone());
+    assert_eq!(made["created_ids"], json!([input["id"], input["other_id"]]));
+    assert!(w.refused("txn.transfer", input).contains("already"));
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM txn WHERE entered='hand' AND memo='For February'",
+            &[]
+        ),
+        2
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM transfer WHERE made_together", &[]),
+        1
+    );
+    for (account, amount) in [(&bank, -2500), (&savings, 2500)] {
+        assert_eq!(
+            read(&w, |c| money::balance_on(c, account, "2026-02-28")),
+            Some(amount)
+        );
+    }
+    let targets =
+        json!([{"id":made["id"],"expected_rev":0},{"id":made["other_id"],"expected_rev":0}]);
+    w.ok("history.restore_many", json!({"trash_items":targets}));
+    for account in [&bank, &savings] {
+        assert_eq!(
+            read(&w, |c| money::balance_on(c, account, "2026-02-28")),
+            Some(0)
+        );
+    }
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM entity WHERE kind='txn' AND deleted_at IS NOT NULL",
+            &[]
+        ),
+        2
+    );
+}
+
+#[test]
+fn one_transfer_refuses_invalid_or_stale_sides_before_creating_either() {
+    let w = world("move_refusals");
+    let a = account(&w, "Bank");
+    let b = account(&w, "Cash");
+    let eur = account_in(&w, "Euros", "checking", "EUR");
+    let base = move_money(&w, &a, &b);
+    for (field, bad) in [
+        ("to_account_id", json!(a)),
+        ("to_account_id", json!(eur)),
+        ("account_id", json!(w.mint())),
+        ("to_amount_minor", json!(2499)),
+        ("posted_on", json!("2026-02-29")),
+        ("from_rev", json!(300)),
+        ("to_rev", json!(100)),
+        ("other_id", base["id"].clone()),
+        ("other_id", json!("not an id")),
+        ("amount_minor", json!(-1)),
+        ("amount_minor", json!(0)),
+        ("to_amount_minor", json!(0)),
+        ("id", json!(b)),
+    ] {
+        let mut input = base.clone();
+        input[field] = bad;
+        assert!(!w.refused("txn.transfer", input).is_empty());
+        assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM txn", &[]), 0);
+    }
+    let mut good = move_money(&w, &a, &eur);
+    good["to_amount_minor"] = json!(2333);
+    w.ok("txn.transfer", good);
+    assert_eq!(
+        read(&w, |c| money::balance_on(c, &eur, "2026-03-01")),
+        Some(2333)
+    );
+    assert_eq!(
+        read(&w, |c| money::balance_on(c, &a, "2026-03-01")),
+        Some(-2500)
+    );
+}
+
+#[test]
+fn statements_confirm_the_two_sides_in_either_order_without_breaking_the_transfer() {
+    for inbound_first in [true, false] {
+        let w = world(if inbound_first {
+            "in_first"
+        } else {
+            "out_first"
+        });
+        let a = account(&w, "Bank");
+        let b = account_in(&w, "Euros", "checking", "EUR");
+        let mut input = move_money(&w, &a, &b);
+        input["to_amount_minor"] = json!(2300);
+        let made = w.ok("txn.transfer", input);
+        let mut sides = [
+            (&a, "id", "bank:out", -2500),
+            (&b, "other_id", "bank:in", 2300),
+        ];
+        if inbound_first {
+            sides.reverse();
+        }
+        for (account, key, ext, amount) in sides {
+            let hand = made[key].as_str().unwrap();
+            import(&w, account, &[(ext, "2026-03-01", amount, "Transfer")]);
+            let line = stated(&w, ext);
+            assert_ne!(line, hand);
+            let proposals = read(&w, |c| txn::proposed_matches(c, account));
+            assert_eq!(proposals.len(), 1);
+            assert_eq!(proposals[0].hand_id, hand);
+            assert_eq!(proposals[0].statement_id, line);
+            w.ok(
+                "txn.confirm_match",
+                json!({"hand_id":hand,"statement_id":line}),
+            );
+            assert_eq!(stated(&w, ext), hand);
+            assert_eq!(
+                w.one::<i64>(
+                    "SELECT COUNT(*) FROM transfer WHERE outflow_id=?1 AND inflow_id=?2",
+                    &[
+                        made["id"].as_str().unwrap(),
+                        made["other_id"].as_str().unwrap()
+                    ]
+                ),
+                1
+            );
+            import(&w, account, &[(ext, "2026-03-01", amount, "Transfer")]);
+            assert_eq!(
+                w.one::<i64>("SELECT COUNT(*) FROM txn WHERE account_id=?1", &[account]),
+                1
+            );
+        }
+        assert_eq!(
+            w.one::<i64>("SELECT COUNT(*) FROM txn WHERE entered='statement'", &[]),
+            2
+        );
+    }
+}
+
 #[test]
 fn a_transfer_pairs_two_lines_of_two_accounts_in_one_currency_or_two_and_goes_with_either_line() {
     let w = world("transfers");

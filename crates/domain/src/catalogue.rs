@@ -304,6 +304,26 @@ pub const ACTIONS: &[ActionDecl] = &[
     .say_q("edit", &["transaction"], "split"),
     act(
         "txn",
+        "transfer",
+        "txn.transfer",
+        &[
+            req("account_id", Ty::Text),
+            req("amount_minor", Ty::Int),
+            opt("from_rev", Ty::Int),
+            mint_req("id"),
+            opt("memo", Ty::Text),
+            mint_req("other_id"),
+            req("posted_on", Ty::Text),
+            opt("title", Ty::Text),
+            req("to_account_id", Ty::Text),
+            opt("to_amount_minor", Ty::Int),
+            opt("to_rev", Ty::Int),
+        ],
+    )
+    .pair("entity.trash")
+    .hand(Handoff::Open),
+    act(
+        "txn",
         "link_transfer",
         "txn.link_transfer",
         &[req("id", Ty::Text), req("other_id", Ty::Text)],

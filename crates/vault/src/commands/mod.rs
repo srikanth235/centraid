@@ -682,6 +682,7 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "task.add",
     "touch.log",
     "txn.add",
+    "txn.transfer",
     "workout.log",
 ];
 

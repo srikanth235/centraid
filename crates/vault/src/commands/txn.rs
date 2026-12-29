@@ -849,6 +849,99 @@ fn pre_transfer(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 }
 
 #[derive(serde::Deserialize)]
+struct TransferInput {
+    id: String,
+    other_id: String,
+    account_id: String,
+    to_account_id: String,
+    amount_minor: i64,
+    to_amount_minor: Option<i64>,
+    posted_on: String,
+    title: Option<String>,
+    memo: Option<String>,
+    from_rev: Option<i64>,
+    to_rev: Option<i64>,
+}
+
+fn pre_move(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let input: TransferInput = ctx.parse_input()?;
+    let db = ctx.connection();
+    if input.account_id == input.to_account_id {
+        return Ok(Some("Choose two different accounts.".into()));
+    }
+    if input.id == input.other_id || !crate::model::is_minted_id(&input.other_id) {
+        return Ok(Some("Each side needs its own transaction ID.".into()));
+    }
+    if !is_free(db, &input.id)? || !is_free(db, &input.other_id)? {
+        return Ok(Some("One of these payments has already been saved.".into()));
+    }
+    if !is_day(db, &input.posted_on)? {
+        return Ok(Some("Enter a real date.".into()));
+    }
+    if input.amount_minor <= 0 || input.to_amount_minor.is_some_and(|a| a <= 0) {
+        return Ok(Some("Enter a positive amount for each side.".into()));
+    }
+    for (account, rev) in [
+        (&input.account_id, input.from_rev),
+        (&input.to_account_id, input.to_rev),
+    ] {
+        if !is_live(db, account, Kind::Account)? {
+            return Ok(Some("One of those accounts is no longer here.".into()));
+        }
+        if let Some(expected) = rev
+            && crate::history::edit_version(db, account)? != expected
+        {
+            return Ok(Some("The account changed since you opened it.".into()));
+        }
+    }
+    let same: bool = db.query_row(
+        "SELECT a.currency = b.currency FROM account a JOIN account b ON b.id = ?2 WHERE a.id = ?1",
+        [
+            crate::id::parse_id_bytes(&input.account_id)?,
+            crate::id::parse_id_bytes(&input.to_account_id)?,
+        ],
+        |row| row.get(0),
+    )?;
+    Ok(match (same, input.to_amount_minor) {
+        (false, None) => Some("Enter what arrives in the other currency.".into()),
+        (true, Some(amount)) if amount != input.amount_minor => {
+            Some("A transfer in one currency needs equal amounts.".into())
+        }
+        _ => None,
+    })
+}
+
+fn transfer(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let input: TransferInput = ctx.parse_input()?;
+    for (id, account, amount) in [
+        (&input.id, &input.account_id, -input.amount_minor),
+        (
+            &input.other_id,
+            &input.to_account_id,
+            input.to_amount_minor.unwrap_or(input.amount_minor),
+        ),
+    ] {
+        let mut line =
+            json!({"id":id,"account_id":account,"amount_minor":amount,"posted_on":input.posted_on});
+        if let Some(memo) = &input.memo {
+            line["memo"] = json!(memo);
+        }
+        if let Some(title) = &input.title {
+            line["title"] = json!(title);
+        }
+        (ctx.apply)("txn.add", line)?;
+    }
+    ctx.connection().execute(
+        "INSERT INTO transfer (outflow_id, inflow_id, made_together) VALUES (?1, ?2, 1)",
+        [
+            crate::id::parse_id_bytes(&input.id)?,
+            crate::id::parse_id_bytes(&input.other_id)?,
+        ],
+    )?;
+    Ok(json!({"id":input.id,"other_id":input.other_id,"created_ids":[input.id,input.other_id]}))
+}
+
+#[derive(serde::Deserialize)]
 struct LinkTransferInput {
     id: String,
     other_id: String,
@@ -1034,7 +1127,11 @@ fn pre_confirm(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if h.account_id != s.account_id {
         return Ok(Some("Both lines are in one account.".to_owned()));
     }
-    if h.in_transfer || s.in_transfer {
+    if s.in_transfer || (h.in_transfer && (h.amount_minor != s.amount_minor || !connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM transfer WHERE (outflow_id=?1 OR inflow_id=?1) AND made_together)",
+        [crate::id::parse_id_bytes(hand)?],
+        |row| row.get::<_,bool>(0),
+    )?)) {
         return Ok(Some(
             "Unlink the transfer before confirming this line.".to_owned(),
         ));
@@ -1465,6 +1562,34 @@ pub fn definitions() -> Vec<CommandDefinition> {
             Idempotency::Idempotent,
             &[],
             reconsider,
+        ),
+        CommandDefinition::plain(
+            "txn.transfer",
+            "txn",
+            r#"{
+              "type": "object",
+              "required": ["id","other_id","account_id","to_account_id","posted_on","amount_minor"],
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "other_id": { "type": "string", "minLength": 1 },
+                "account_id": { "type": "string", "minLength": 1 },
+                "to_account_id": { "type": "string", "minLength": 1 },
+                "from_rev": { "type": "integer", "minimum": 0 },
+                "to_rev": { "type": "integer", "minimum": 0 },
+                "posted_on": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+                "amount_minor": { "type": "integer", "minimum": 1 },
+                "to_amount_minor": { "type": "integer", "minimum": 1 },
+                "title": { "type": "string", "maxLength": 200 },
+                "memo": { "type": "string", "maxLength": 2000 }
+              }
+            }"#,
+            Idempotency::Once,
+            &[CommandCondition {
+                predicate: "accounts_and_amounts_agree",
+                check: pre_move,
+            }],
+            transfer,
         ),
         CommandDefinition::plain(
             "txn.link_transfer",
