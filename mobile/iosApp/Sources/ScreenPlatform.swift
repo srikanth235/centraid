@@ -287,11 +287,22 @@ enum FilePerformer {
     static func contentTypes(_ accept: [String]) -> [UTType] {
         var types: [UTType] = []
         for entry in accept {
-            let named = entry.trimmingCharacters(in: .whitespaces)
-            if named.isEmpty { continue }
-            let type = named.contains("/")
-                ? UTType(mimeType: named)
-                : UTType(filenameExtension: named.hasPrefix(".") ? String(named.dropFirst()) : named)
+            let named = entry.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            // UTType(mimeType:) resolves specific types only. A family such as image/* would
+            // otherwise fall through to .item and make a movie selectable in an image picker.
+            let type: UTType?
+            switch named {
+            case "": continue
+            case "*/*": return [.item]
+            case "image/*": type = .image
+            case "video/*": type = .movie
+            case "audio/*": type = .audio
+            case "text/*": type = .text
+            default:
+                type = named.contains("/")
+                    ? UTType(mimeType: named)
+                    : UTType(filenameExtension: named.hasPrefix(".") ? String(named.dropFirst()) : named)
+            }
             guard let type, !type.isDynamic else { return [.item] }
             types.append(type)
         }
